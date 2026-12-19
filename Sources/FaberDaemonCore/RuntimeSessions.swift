@@ -178,19 +178,25 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation {
-        if request.platform == .web, let product = Self.formalWebProduct(targetId: request.targetId, device: request.device) {
+        guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { throw JSONRPCError.invalid() }
+        let product = platform == .web ? Self.formalWebProduct(targetId: request.targetId, device: request.device) : nil
+        let runners = manager().runnerRegistry
+        let host = try runners.resolvedHost(for: platform, explicitHost: nil)
+        switch AdapterWorkflow.daemonReservation(
+            formal: product != nil, remote: host != nil, desktop: LocalVMManager.supportedPlatforms.contains(platform)
+        ) {
+        case .browser:
+            guard let product else { throw JSONRPCError.invalid() }
             _ = try webPool.qualifiedBundle(product)
             return .init(platform: .macos, guestRAMBytes: try windows.configuredRAM(platform: .macos, name: nil))
-        }
-        if remoteSSHHost(for: request.platform) != nil {
+        case .remote:
             return .init(platform: request.platform, guestRAMBytes: 0, remoteDesktop: true)
-        }
-        guard let platform = LivePlatform(rawValue: request.platform.rawValue),
-              LocalVMManager.supportedPlatforms.contains(platform) else {
+        case .standard:
             return .init(platform: request.platform)
+        case .guest:
+            let device = try runners.resolvedDevice(for: platform, explicitDevice: request.device)
+            return .init(platform: request.platform, guestRAMBytes: try windows.configuredRAM(platform: platform, name: device))
         }
-        let device = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: request.device)
-        return .init(platform: request.platform, guestRAMBytes: try windows.configuredRAM(platform: platform, name: device))
     }
 
     private var desktop: TartLimaCheckpoint {
@@ -204,16 +210,17 @@ struct RuntimeSessions: SessionRuntime {
             let peers = try manager.loadSessions().filter { $0.platform == platform }
             guard let live = peers.first(where: { $0.sessionId == session.session }),
                   let raw = live.metadata["vmName"] ?? live.metadata["instance"],
-                  !peers.contains(where: { $0.sessionId != live.sessionId &&
-                      (($0.metadata["vmName"] ?? $0.metadata["instance"]) == raw || (platform == .windows && $0.host == live.host))
-                  }) else { throw JSONRPCError.offline("Checkpoint requires one exclusive managed guest.") }
+                  !peers.contains(where: { AdapterWorkflow.checkpointPeer(
+                      same: $0.sessionId == live.sessionId, named: ($0.metadata["vmName"] ?? $0.metadata["instance"]) == raw,
+                      windows: platform == .windows, host: $0.host == live.host
+                  ) }) else { throw JSONRPCError.offline("Checkpoint requires one exclusive managed guest.") }
             let name = try RuntimeInputSanitizer.validateDeviceIdentifier(raw)
             var newPID: pid_t?
             if platform == .windows {
                 newPID = try windowsCheckpoint(operation, live: live, name: name, tag: tag)
             } else {
-                guard live.host == "local", live.metadata["allowHostWindow"] != "1",
-                      session.device == name else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
+                      opted: live.metadata["allowHostWindow"] == "1", matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
                 try desktop.perform(operation, platform: session.platform, name: name, tag: tag)
             }
             if operation == .resume || operation == .suspend {
@@ -282,7 +289,7 @@ struct RuntimeSessions: SessionRuntime {
         let viewport = request.viewport ?? target?.viewport
         let posture = (request.posture ?? target?.posture).flatMap { DevicePosture(rawValue: $0.rawValue) }
         var device = preview?.desktop.defaultDevice ?? request.device
-        if [.ios, .android, .harmony].contains(platform), device == nil,
+        if PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile, device == nil,
            let installation = try? MobileTargetInstallation.load(root: paths.mobileVMRoot, platform: platform) {
             if let posture, [.folded, .halfOpen, .unfolded].contains(posture) {
                 guard let foldable = installation.foldable else { throw JSONRPCError.invalid("No foldable AVD installed.") }
@@ -434,35 +441,44 @@ struct RuntimeSessions: SessionRuntime {
         if platform != .web, let live = manager.activeSession(for: platform, sessionId: session.session) {
             try native.close(live)
         }
-        if [.ios, .android, .harmony].contains(platform) {
+        let lane = AdapterWorkflow.shutdownLane(
+            mobile: PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile,
+            windows: platform == .windows, suspended: session.status == "suspended", web: platform == .web
+        )
+        switch lane {
+        case .mobile:
             return try lifecycle(platform) { try stopMobile(session, manager: manager, platform: platform) }
-        }
-        if session.status == "suspended", platform == .windows {
+        case .suspended:
             try lifecycle(platform) { try manager.forgetStoppedSession(platform: platform, sessionId: session.session) }
             return .stopped
-        }
-        if platform == .macos || platform == .linux {
+        case .desktop:
             return try lifecycle(platform) {
                 let peers = try manager.loadSessions().filter { $0.platform == platform }
                 guard let live = peers.first(where: { $0.sessionId == session.session }) else {
                     throw JSONRPCError.offline("No managed local guest identity.")
                 }
-                if platform == .macos, live.host != "local" {
+                let name = live.metadata["vmName"] ?? live.metadata["instance"]
+                let managed = AdapterWorkflow.isolatedGuest(local: live.host == "local",
+                    opted: live.metadata["allowHostWindow"] == "1", matching: name != nil && name == session.device)
+                let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
+                let plan = AdapterWorkflow.guestShutdown(remote: platform == .macos && live.host != "local",
+                                                         managed: managed, shared: shared)
+                switch plan {
+                case .remote:
                     let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                                    adapterOwnsSession: false, source: "studio")
                     guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
                     return .detached
+                case .reject: throw JSONRPCError.offline("No managed local guest identity.")
+                case .detach: break
+                case .stop:
+                    guard let name else { throw JSONRPCError.offline("Missing guest name.") }
+                    try desktop.stop(platform: session.platform, name: name)
                 }
-                guard live.host == "local",
-                      live.metadata["allowHostWindow"] != "1", let name = live.metadata["vmName"] ?? live.metadata["instance"],
-                      name == session.device else { throw JSONRPCError.offline("No managed local guest identity.") }
-                let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
-                if !shared { try desktop.stop(platform: session.platform, name: name) }
                 try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
-                return shared ? .detached : .stopped
+                return plan == .detach ? .detached : .stopped
             }
-        }
-        if platform == .windows {
+        case .windows:
             return try lifecycle(platform) {
                 let registered = try manager.loadSessions()
                 let matches = registered.filter { $0.sessionId == session.session && $0.platform == platform }
@@ -494,8 +510,7 @@ struct RuntimeSessions: SessionRuntime {
                 try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
                 return shared ? .detached : .stopped
             }
-        }
-        if platform == .web {
+        case .web:
             let closePool = webPool
             let sessionId = session.session
             if let live = manager.activeSession(for: .web, sessionId: sessionId),
@@ -511,9 +526,7 @@ struct RuntimeSessions: SessionRuntime {
                 try manager.forgetStoppedSession(platform: .web, sessionId: sessionId)
                 return .stopped
             }
-            _ = try? RuntimeSync.wait {
-                await closePool.close(session: sessionId)
-            }
+            try RuntimeSync.wait { await closePool.close(session: sessionId) }
         }
         let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                        adapterOwnsSession: platform == .web, source: "studio")
@@ -536,8 +549,8 @@ struct RuntimeSessions: SessionRuntime {
         let change = try JSONValue.object(values).decode(Change.self)
         // Workbench includes its baseline preferences on every route change.
         // Legacy adapters can preview this state but cannot certify those values.
-        guard (change.contrast ?? "normal") == "normal", (change.textScale ?? 1) == 1,
-              (change.locale ?? "en-US") == "en-US" else {
+        guard AdapterWorkflow.baseline(contrast: (change.contrast ?? "normal") == "normal",
+            scale: (change.textScale ?? 1) == 1, locale: (change.locale ?? "en-US") == "en-US") else {
             throw JSONRPCError.offline("This adapter cannot confirm contrast, text scale or locale.")
         }
         let manager = manager(for: session)
@@ -548,20 +561,27 @@ struct RuntimeSessions: SessionRuntime {
         // A fixture query parameter alone proves neither seeding nor readiness.
         let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
 
-        if platform == .linux, let preview = try LinuxPreview(path: session.manifestPath,
-                targetId: session.targetId, device: session.device) {
-            guard change.posture == nil || change.posture == .desktop, change.fixture == nil,
-                  ["system", "light", "dark"].contains(change.theme ?? "system") else {
-                throw JSONRPCError.invalid("Choose a Linux demo route, desktop posture and supported color scheme.")
-            }
+        let preview = platform == .linux ? try LinuxPreview(path: session.manifestPath,
+            targetId: session.targetId, device: session.device) : nil
+        let valid = preview != nil
+            ? (change.posture == nil || change.posture == .desktop) && change.fixture == nil
+                && ["system", "light", "dark"].contains(change.theme ?? "system")
+            : change.viewport == nil && values["_rebuildLinux"] == nil
+                && (change.theme == nil || change.theme.flatMap(LiveTheme.init(rawValue:)) != nil)
+        let lane = AdapterWorkflow.targetLane(
+            linux: preview != nil, web: platform == .web, valid: valid,
+            route: change.routeId != nil || change.theme != nil || change.fixture != nil
+        )
+        switch lane {
+        case .reject:
+            throw JSONRPCError.invalid(preview == nil ? "Unsupported viewport or appearance for this target."
+                : "Choose a Linux demo route, desktop posture and supported color scheme.")
+        case .linux:
+            guard let preview else { throw JSONRPCError.invalid() }
             return try preview.update(live: live, manager: manager, route: change.routeId, theme: change.theme,
                 size: change.viewport, rebuild: values["_rebuildLinux"] == .bool(true), unverified: unverified)
-        }
-        guard change.viewport == nil, values["_rebuildLinux"] == nil,
-              change.theme == nil || change.theme.flatMap(LiveTheme.init(rawValue:)) != nil else {
-            throw JSONRPCError.invalid("Unsupported viewport or appearance for this target.")
-        }
-        if platform == .web {
+        case .navigate, .resize: break
+        case .web:
             let saved = webPool.savedState(for: session.session)
             var resolvedURL = saved?.url ?? live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
             let defaultDesktop = DevicePosture.desktop.defaultViewport
@@ -601,7 +621,9 @@ struct RuntimeSessions: SessionRuntime {
             let targetWidth = resolvedWidth
             let targetHeight = resolvedHeight
             let targetTheme = change.theme ?? saved?.theme ?? live.metadata["theme"]
-            let targetEpoch = session.epoch + 1
+            guard let targetEpoch = BrowserRuntime.epoch(current: session.epoch, supplied: nil) else {
+                throw JSONRPCError.invalid("Web session epoch exhausted.")
+            }
             let unsupportedAppearance = live.metadata["w3cSessionId"] != nil && change.theme != nil
             let sessionId = session.session
             let pool = webPool
@@ -632,7 +654,7 @@ struct RuntimeSessions: SessionRuntime {
                                             sessionId: session.session, source: "studio")
             guard receipt.ok else { throw JSONRPCError.offline("Resize failed") }
         }
-        guard change.routeId != nil || change.theme != nil || change.fixture != nil else {
+        if lane == .resize {
             return TargetUpdate(unverifiedSettings: unverified, perform: resize)
         }
         let routeId = change.routeId ?? live.metadata["routeId"] ?? "base"
@@ -704,7 +726,8 @@ struct RuntimeSessions: SessionRuntime {
     func nativeGuest(_ session: Session) throws -> LiveSession {
         guard session.platform != .web, let platform = LivePlatform(rawValue: session.platform.rawValue),
               let live = manager(for: session).activeSession(for: platform, sessionId: session.session),
-              live.device == session.device, live.status != "suspended" else {
+              AdapterWorkflow.guestMatch(present: live.sessionId == session.session, matching: live.device == session.device,
+                                         suspended: live.status == "suspended") else {
             throw JSONRPCError.offline("Missing or changed guest registration.")
         }
         return live
@@ -850,10 +873,14 @@ private final class WebDriverPool: @unchecked Sendable {
         }
         let productRaw = live.metadata["browserProductKey"] ?? live.device ?? live.metadata["browserProduct"] ?? ""
         let product = try WebBrowserProduct.parse(productRaw)
-        guard live.metadata["driver"] == product.driverName,
-              product.expectedBundleIdentifiers.contains(live.metadata["bundleIdentifier"] ?? ""),
-              live.metadata["browserVersion"]?.isEmpty == false,
-              live.metadata["driverVersion"]?.isEmpty == false else {
+        let browserVersion = live.metadata["browserVersion"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let driverVersion = live.metadata["driverVersion"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard AdapterWorkflow.restoreDriver(
+            driver: live.metadata["driver"] == product.driverName,
+            bundle: product.expectedBundleIdentifiers.contains(live.metadata["bundleIdentifier"] ?? ""),
+            browser: !browserVersion.isEmpty && browserVersion.lowercased() != "unknown",
+            revision: !driverVersion.isEmpty && driverVersion.lowercased() != "unknown"
+        ) else {
             throw JSONRPCError.offline("Persisted WebDriver product proof is incomplete.")
         }
         let captureMode = live.metadata["captureMode"].flatMap(WebBrowserCaptureMode.init(rawValue:)) ?? .screenshotOnly
@@ -862,8 +889,8 @@ private final class WebDriverPool: @unchecked Sendable {
             targetId: product.targetId,
             product: product,
             driver: live.metadata["driver"] ?? product.driverName,
-            browserVersion: live.metadata["browserVersion"] ?? "unknown",
-            driverVersion: live.metadata["driverVersion"] ?? "unknown",
+            browserVersion: browserVersion,
+            driverVersion: driverVersion,
             bundleIdentifier: live.metadata["bundleIdentifier"] ?? "unknown",
             captureMode: captureMode,
             accessibilitySource: axSource,
@@ -973,9 +1000,6 @@ private final class WebDriverPool: @unchecked Sendable {
         epoch: UInt64
     ) async throws {
         if let binding = lock.withLock({ w3cBindings[session] }) {
-            lock.withLock {
-                contexts[session] = ContextState(url: url, width: width, height: height, theme: theme)
-            }
             do {
                 try await w3cClient.navigate(sessionId: binding.w3cSessionId, url: url)
                 _ = try await w3cClient.calibrateViewport(
@@ -983,17 +1007,24 @@ private final class WebDriverPool: @unchecked Sendable {
                     targetCSSWidth: width,
                     targetCSSHeight: height
                 )
+                try lock.withLock {
+                    guard w3cBindings[session]?.w3cSessionId == binding.w3cSessionId else {
+                        throw JSONRPCError.offline("The browser changed during navigation.")
+                    }
+                    contexts[session] = ContextState(url: url, width: width, height: height, theme: theme)
+                    lastCaptures[session] = nil
+                }
             } catch {
                 throw JSONRPCError.offline("W3C WebDriver navigation failed (\(binding.product.displayName)): \(error.localizedDescription)")
             }
             return
         }
         let driver = try ensureDriver()
-        lock.withLock {
-            contexts[session] = ContextState(url: url, width: width, height: height, theme: theme)
-        }
         do {
             try await driver.navigate(session: session, url: url, width: width, height: height, theme: theme, epoch: epoch)
+            lock.withLock {
+                contexts[session] = ContextState(url: url, width: width, height: height, theme: theme)
+            }
         } catch let failure as AgentFailure {
             throw failure
         } catch {
@@ -1012,7 +1043,10 @@ private final class WebDriverPool: @unchecked Sendable {
         if let binding = lock.withLock({ w3cBindings[request.session] }) {
             do {
                 let shot = try await w3cClient.screenshot(sessionId: binding.w3cSessionId, includeIdentifiedElements: true)
-                guard let dom = shot.measurement,
+                guard AdapterWorkflow.driverContext(
+                    known: lock.withLock { w3cBindings[request.session]?.w3cSessionId == binding.w3cSessionId },
+                    matching: request.epoch == sessionEpoch, observed: shot.freshCapture, ready: binding.proof.verified
+                ), let dom = shot.measurement,
                       let size = ReviewEvidenceAvailability.validateDecodablePNG(shot.pngData),
                       ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
                           viewport: dom.viewport.cssViewport, dpr: dom.viewport.devicePixelRatio) else {
@@ -1146,13 +1180,16 @@ private final class WebDriverPool: @unchecked Sendable {
                     fallbackTheme: nil, sessionEpoch: request.epoch)
                 let after = try await w3cClient.probeInteractionState(sessionId: id)
                 // Keydown and click counters alone prove dispatch, not an effect.
-                let changed = after.url != before.url || after.activeElementDescriptor != before.activeElementDescriptor
-                    || after.inputCount > before.inputCount || sample.nodes != previous.nodes
+                let changed = AdapterWorkflow.effectChange(
+                    route: after.url != before.url, focus: after.activeElementDescriptor != before.activeElementDescriptor,
+                    inputs: after.inputCount > before.inputCount, nodes: sample.nodes != previous.nodes
+                )
                 let matched = request.expect.map {
                     $0.route == sample.routeObserved || ($0.route.hasPrefix("/") &&
                         WebControlPlane.join(app: dom.url, open: $0.route) == sample.routeObserved)
                 } ?? true
-                let verified = changed && matched && sample.isGradable && after.url == sample.routeObserved
+                let verified = AdapterWorkflow.effectProof(changed: changed, matched: matched,
+                    gradable: sample.isGradable, consistent: after.url == sample.routeObserved)
                 return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
                     actionId: request.actionId, dispatch: .sent, effect: verified ? .verified : .unverified,
                     settle: sample.settle, routeObserved: sample.routeObserved,

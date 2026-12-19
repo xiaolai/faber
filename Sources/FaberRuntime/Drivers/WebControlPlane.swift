@@ -293,7 +293,11 @@ public actor WebControlPlane {
                 epoch: observation.epoch,
                 settle: observation.settle.rawValue,
                 routeObserved: observation.routeObserved,
-                ok: observation.settle == .stable
+                ok: AdapterWorkflow.matrixReady(
+                    stable: observation.settle == .stable, gradable: observation.isGradable,
+                    identity: observation.platform == .web && observation.session == slot.session,
+                    route: observation.routeObserved != nil && observation.routeObserved == WebDriver.route(from: slot.url)
+                )
             ))
         }
         return receipts

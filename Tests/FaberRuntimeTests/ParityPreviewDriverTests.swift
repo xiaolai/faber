@@ -48,6 +48,21 @@ struct ParityPreviewDriverTests {
         }
     }
 
+    @Test func rejectDisagreeingEngineAndInvalidScroll() async throws {
+        guard let node = PlaywrightBridge.resolveNodeExecutable() else { return }
+        let fake = Self.fake.replacingOccurrences(of: "name: () => name", with: "name: () => 'firefox'")
+        let driver = ParityPreviewDriver(testLaunch: .init(executable: node,
+            arguments: ["-e", fake + "\n" + ParityPreviewDriver.operations, "fake", "container"], environment: [:]))
+        await #expect(throws: WebTransportFault.self) { try await driver.perform(Self.command()) }
+        var command = Self.command(browser: .firefox)
+        _ = try await driver.perform(command)
+        command.action = .scroll
+        command.scroll = 1.01
+        await #expect(throws: WebTransportFault.self) { try await driver.perform(command) }
+        command.action = .close
+        _ = try await driver.perform(command)
+    }
+
     @Test func navigationSettingsScrollAndLiveUpdates() async throws {
         guard let driver = Self.recording() else { return }
         var cmd = Self.command()
@@ -193,7 +208,7 @@ struct ParityPreviewDriverTests {
             if (!options.headless || failedBrowserAlive()) throw Error();
             let alive = true;
             return {
-                version: () => name, isConnected: () => alive, close: async () => { alive = false; },
+                browserType: () => ({name: () => name}), version: () => name, isConnected: () => alive, close: async () => { alive = false; },
                 async newContext({viewport, colorScheme, locale}) {
                     let url, visits = 0, reloads = 0, y = 0, index = 0;
                     const page = {

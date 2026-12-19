@@ -18,7 +18,7 @@ public actor WebDriver: SurfaceDriver {
     private var pendingInputs: [String: UUID] = [:]
     private var ledger: [String: (fingerprint: SHA256.Digest, result: Stored)] = [:]
     private var changes: [String: UUID] = [:]
-    private var snapshotSerial = 0
+    private var snapshotSerial: UInt64 = 0
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
 
     public init(transport: any WebContextTransport, artifacts: URL, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -129,24 +129,28 @@ public actor WebDriver: SurfaceDriver {
         let toPx = [scale, 0, 0, scale, 0, 0]
         let directory = artifacts.appendingPathComponent(request.session, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let cleanURL = directory.appendingPathComponent("clean-\(snapshotSerial + 1).png")
+        guard let serial = BrowserRuntime.epoch(current: snapshotSerial, supplied: nil),
+              let revision = BrowserRuntime.epoch(current: session.latest?.revision ?? 0, supplied: nil) else {
+            throw AgentContractError.invalid("Web snapshot sequence exhausted")
+        }
+        let lifetime = AdapterWorkflow.Limit.lifetime.value
+        let cleanURL = directory.appendingPathComponent("clean-\(serial).png")
         try page.png.write(to: cleanURL)
         var somImage: InspectImage?
         if request.som == true { lastPills = [] }
         if request.som == true && !nodes.isEmpty {
             let rendered = try renderer.render(cleanPNG: page.png, nodes: nodes, toPx: toPx)
             lastPills = rendered.pills
-            let somURL = directory.appendingPathComponent("som-\(snapshotSerial + 1).png")
+            let somURL = directory.appendingPathComponent("som-\(serial).png")
             try rendered.png.write(to: somURL)
             somImage = try InspectImage(image: somURL.path, px: px)
         }
-        snapshotSerial += 1
+        snapshotSerial = serial
         let snapshot = "p\(snapshotSerial)"
-        let revision = (session.latest?.revision ?? 0) + 1
         let binding = Binding(
             epoch: session.epoch,
             snapshot: snapshot,
-            expiresAt: now().addingTimeInterval(30),
+            expiresAt: now().addingTimeInterval(Double(lifetime)),
             nodes: nodes,
             identities: AXIdentityIndex(tree),
             px: px,
@@ -163,9 +167,9 @@ public actor WebDriver: SurfaceDriver {
             epoch: session.epoch,
             snapshot: snapshot,
             revision: revision,
-            expiresInMs: 30_000,
+            expiresInMs: UInt(lifetime) * 1_000,
             platform: .web,
-            routeObserved: route(from: page.href),
+            routeObserved: Self.route(from: page.href),
             observedURLSHA256: request.includeURLDigest == true ? Self.urlDigest(page.href) : nil,
             frame: try InspectFrame(
                 clean: try InspectImage(image: cleanURL.path, px: px),
@@ -303,7 +307,7 @@ public actor WebDriver: SurfaceDriver {
         session = latest
         append(page, to: &session)
         sessions[request.session] = session
-        let observed = route(from: page.href)
+        let observed = Self.route(from: page.href)
         let expected = request.expect?.route
         let effect: ActReceipt.Effect = switch BrowserRuntime.result(expected: expected != nil,
             observed: observed != nil, same: observed == expected) {
@@ -356,7 +360,7 @@ public actor WebDriver: SurfaceDriver {
         SHA256.hash(data: Data(href.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func route(from href: String) -> String? {
+    static func route(from href: String) -> String? {
         let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed) else { return nil }
         switch BrowserRuntime.route(fragment: url.fragment?.isEmpty == false, path: !url.path.isEmpty) {

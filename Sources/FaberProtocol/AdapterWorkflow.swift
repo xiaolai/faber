@@ -173,3 +173,95 @@ extension AdapterWorkflow {
         (5...10).compactMap { faber_adapter_label_v1(tag, UInt8($0)).map { String(cString: $0) } }
     }
 }
+
+extension AdapterWorkflow {
+    package enum DaemonReservation: UInt8 { case standard, guest, remote, browser }
+    package static func daemonReservation(formal: Bool, remote: Bool, desktop: Bool) -> DaemonReservation {
+        DaemonReservation(rawValue: faber_adapter_daemon_reservation_v1(formal, remote, desktop)) ?? .standard
+    }
+
+    package static func checkpointPeer(same: Bool, named: Bool, windows: Bool, host: Bool) -> Bool {
+        faber_adapter_checkpoint_peer_v1(same, named, windows, host)
+    }
+
+    package static func isolatedGuest(local: Bool, opted: Bool, matching: Bool) -> Bool {
+        faber_adapter_isolated_guest_v1(local, opted, matching)
+    }
+
+    package enum ShutdownLane: UInt8 { case desktop, mobile, suspended, windows, web }
+    package static func shutdownLane(mobile: Bool, windows: Bool, suspended: Bool, web: Bool) -> ShutdownLane {
+        ShutdownLane(rawValue: faber_adapter_shutdown_lane_v1(mobile, windows, suspended, web)) ?? .desktop
+    }
+
+    package enum GuestShutdown: UInt8 { case reject, remote, detach, stop }
+    package static func guestShutdown(remote: Bool, managed: Bool, shared: Bool) -> GuestShutdown {
+        GuestShutdown(rawValue: faber_adapter_guest_shutdown_v1(remote, managed, shared)) ?? .reject
+    }
+
+    package static func baseline(contrast: Bool, scale: Bool, locale: Bool) -> Bool {
+        faber_adapter_baseline_v1(contrast, scale, locale)
+    }
+
+    package enum TargetLane: UInt8 { case reject, linux, web, navigate, resize }
+    package static func targetLane(linux: Bool, web: Bool, valid: Bool, route: Bool) -> TargetLane {
+        TargetLane(rawValue: faber_adapter_target_lane_v1(linux, web, valid, route)) ?? .reject
+    }
+
+    package static func guestMatch(present: Bool, matching: Bool, suspended: Bool) -> Bool {
+        faber_adapter_guest_match_v1(present, matching, suspended)
+    }
+
+    package static func restoreDriver(driver: Bool, bundle: Bool, browser: Bool, revision: Bool) -> Bool {
+        faber_adapter_restore_driver_v1(driver, bundle, browser, revision)
+    }
+
+    package static func effectProof(changed: Bool, matched: Bool, gradable: Bool, consistent: Bool) -> Bool {
+        faber_adapter_effect_proof_v1(changed, matched, gradable, consistent)
+    }
+
+    package static func effectChange(route: Bool, focus: Bool, inputs: Bool, nodes: Bool) -> Bool {
+        faber_adapter_effect_change_v1(route, focus, inputs, nodes)
+    }
+
+    package enum PreviewReply: UInt8 { case reject, closed, surface }
+    package static func previewReply(closed: Bool, engine: Bool, version: Bool, geometry: Bool) -> PreviewReply {
+        PreviewReply(rawValue: faber_adapter_preview_reply_v1(closed, engine, version, geometry)) ?? .reject
+    }
+
+    package enum PreviewDelta: UInt8 { case reject, ready, changed, warning, both }
+    package static func previewDelta(same: Bool, changed: Bool, warning: Bool) -> PreviewDelta {
+        PreviewDelta(rawValue: faber_adapter_preview_delta_v1(same, changed, warning)) ?? .reject
+    }
+}
+
+extension AdapterWorkflow {
+    package enum DriverOwner: UInt8 { case reject, attach, reuse }
+    package static func driverOwner(verified: Bool, exists: Bool, same: Bool) -> DriverOwner {
+        DriverOwner(rawValue: faber_adapter_driver_owner_v1(verified, exists, same)) ?? .reject
+    }
+
+    package static func matrixReady(stable: Bool, gradable: Bool, identity: Bool, route: Bool) -> Bool {
+        faber_adapter_matrix_ready_v1(stable, gradable, identity, route)
+    }
+
+    package enum BridgeGeometry: UInt8 { case reject, scale, derive }
+    package static func bridgeGeometry(width: Bool, height: Bool, positive: Bool, scale: Bool) -> BridgeGeometry {
+        BridgeGeometry(rawValue: faber_adapter_bridge_geometry_v1(width, height, positive, scale)) ?? .reject
+    }
+
+    package static func driverContext(known: Bool, matching: Bool, observed: Bool, ready: Bool) -> Bool {
+        faber_adapter_driver_context_v1(known, matching, observed, ready)
+    }
+}
+
+extension AdapterWorkflow {
+    package enum Limit: UInt8 {
+        case gracefulPolls = 1, forcedPolls, pollMilliseconds, lifetime, depth
+        package var value: Int { Int(faber_adapter_driver_limit_v1(rawValue)) }
+    }
+
+    package static func rasterScale(width: Double, height: Double, pixels: (Int, Int)) -> Double? {
+        let scale = faber_adapter_driver_scale_v1(width, height, UInt64(clamping: pixels.0), UInt64(clamping: pixels.1))
+        return BrowserRuntime.validFrame(width: pixels.0, height: pixels.1, scale: scale) ? scale : nil
+    }
+}

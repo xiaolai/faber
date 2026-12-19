@@ -1084,6 +1084,202 @@ pub fn live_ax_bonus(a:u64,c:u64,b:u64)->u64
     if a != 1 {0} else if c == 1 {if b > 15 {36} else {21 + b}} else if b > 15 {16} else {1 + b}
 }
 
+#[total]
+pub fn daemon_reservation(formal:u64,remote:u64,desktop:u64)->u64
+    ensures { formal ≡ 1 → result ≡ 3 }
+    ensures { formal ≡ 0 → remote ≡ 1 → result ≡ 2 }
+    ensures { formal ≡ 0 → remote ≡ 0 → desktop ≡ 1 → result ≡ 1 }
+    ensures { formal ≡ 0 → remote ≡ 0 → desktop ≡ 0 → result ≡ 0 }
+{
+    if formal == 1 {3} else if remote == 1 {2} else if desktop == 1 {1} else {0}
+}
+
+#[total]
+pub fn checkpoint_peer(same:u64,named:u64,windows:u64,host:u64)->u64
+    ensures { same ≡ 1 → result ≡ 0 }
+    ensures { same ≡ 0 → named ≡ 1 → result ≡ 1 }
+    ensures { same ≡ 0 → windows ≡ 1 → host ≡ 1 → result ≡ 1 }
+    ensures { named ≡ 0 → windows ≡ 0 → result ≡ 0 }
+    ensures { named ≡ 0 → host ≡ 0 → result ≡ 0 }
+{
+    if same == 1 {0} else if named == 1 || windows == 1 && host == 1 {1} else {0}
+}
+
+#[total]
+pub fn isolated_guest(local:u64,opted:u64,matching:u64)->u64
+    ensures { local ≡ 0 → result ≡ 0 }
+    ensures { opted ≡ 1 → result ≡ 0 }
+    ensures { matching ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → opted ≡ 0 → matching ≡ 1 → result ≡ 1 }
+{
+    if local == 1 && opted != 1 && matching == 1 {1} else {0}
+}
+
+#[total]
+pub fn shutdown_lane(mobile:u64,windows:u64,suspended:u64,web:u64)->u64
+    ensures { mobile ≡ 1 → result ≡ 1 }
+    ensures { mobile ≡ 0 → windows ≡ 1 → suspended ≡ 1 → result ≡ 2 }
+    ensures { mobile ≡ 0 → windows ≡ 1 → suspended ≡ 0 → result ≡ 3 }
+    ensures { mobile ≡ 0 → windows ≡ 0 → web ≡ 1 → result ≡ 4 }
+    ensures { mobile ≡ 0 → windows ≡ 0 → web ≡ 0 → result ≡ 0 }
+{
+    if mobile == 1 {1} else if windows == 1 {if suspended == 1 {2} else {3}} else if web == 1 {4} else {0}
+}
+
+#[total]
+pub fn guest_shutdown(remote:u64,managed:u64,shared:u64)->u64
+    ensures { remote ≡ 1 → result ≡ 1 }
+    ensures { remote ≡ 0 → managed ≡ 0 → result ≡ 0 }
+    ensures { remote ≡ 0 → managed ≡ 1 → shared ≡ 1 → result ≡ 2 }
+    ensures { remote ≡ 0 → managed ≡ 1 → shared ≡ 0 → result ≡ 3 }
+{
+    if remote == 1 {1} else if managed != 1 {0} else if shared == 1 {2} else {3}
+}
+
+#[total]
+pub fn baseline(contrast:u64,scale:u64,locale:u64)->u64
+    ensures { contrast ≡ 0 → result ≡ 0 }
+    ensures { scale ≡ 0 → result ≡ 0 }
+    ensures { locale ≡ 0 → result ≡ 0 }
+    ensures { contrast ≡ 1 → scale ≡ 1 → locale ≡ 1 → result ≡ 1 }
+{
+    if contrast == 1 && scale == 1 && locale == 1 {1} else {0}
+}
+
+#[total]
+pub fn target_lane(linux:u64,web:u64,valid:u64,route:u64)->u64
+    ensures { valid ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → linux ≡ 1 → result ≡ 1 }
+    ensures { valid ≡ 1 → linux ≡ 0 → web ≡ 1 → result ≡ 2 }
+    ensures { valid ≡ 1 → linux ≡ 0 → web ≡ 0 → route ≡ 1 → result ≡ 3 }
+    ensures { valid ≡ 1 → linux ≡ 0 → web ≡ 0 → route ≡ 0 → result ≡ 4 }
+{
+    if valid != 1 {0} else if linux == 1 {1} else if web == 1 {2} else if route == 1 {3} else {4}
+}
+
+#[total]
+pub fn guest_match(present:u64,matching:u64,suspended:u64)->u64
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { matching ≡ 0 → result ≡ 0 }
+    ensures { suspended ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → matching ≡ 1 → suspended ≡ 0 → result ≡ 1 }
+{
+    if present == 1 && matching == 1 && suspended != 1 {1} else {0}
+}
+
+#[total]
+pub fn restore_driver(driver:u64,bundle:u64,browser:u64,revision:u64)->u64
+    ensures { driver ≡ 0 → result ≡ 0 }
+    ensures { bundle ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 0 → result ≡ 0 }
+    ensures { revision ≡ 0 → result ≡ 0 }
+    ensures { driver ≡ 1 → bundle ≡ 1 → browser ≡ 1 → revision ≡ 1 → result ≡ 1 }
+{
+    if driver == 1 && bundle == 1 && browser == 1 && revision == 1 {1} else {0}
+}
+
+#[total]
+pub fn effect_proof(changed:u64,matched:u64,gradable:u64,consistent:u64)->u64
+    ensures { changed ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → result ≡ 0 }
+    ensures { gradable ≡ 0 → result ≡ 0 }
+    ensures { consistent ≡ 0 → result ≡ 0 }
+    ensures { changed ≡ 1 → matched ≡ 1 → gradable ≡ 1 → consistent ≡ 1 → result ≡ 1 }
+{
+    if changed == 1 && matched == 1 && gradable == 1 && consistent == 1 {1} else {0}
+}
+
+#[total]
+pub fn effect_change(route:u64,focus:u64,inputs:u64,nodes:u64)->u64
+    ensures { route ≡ 1 → result ≡ 1 }
+    ensures { focus ≡ 1 → result ≡ 1 }
+    ensures { inputs ≡ 1 → result ≡ 1 }
+    ensures { nodes ≡ 1 → result ≡ 1 }
+    ensures { route ≡ 0 → focus ≡ 0 → inputs ≡ 0 → nodes ≡ 0 → result ≡ 0 }
+{
+    if route == 1 || focus == 1 || inputs == 1 || nodes == 1 {1} else {0}
+}
+
+#[total]
+pub fn preview_reply(closed:u64,engine:u64,version:u64,geometry:u64)->u64
+    ensures { closed ≡ 1 → result ≡ 1 }
+    ensures { closed ≡ 0 → engine ≡ 0 → result ≡ 0 }
+    ensures { closed ≡ 0 → version ≡ 0 → result ≡ 0 }
+    ensures { closed ≡ 0 → geometry ≡ 0 → result ≡ 0 }
+    ensures { closed ≡ 0 → engine ≡ 1 → version ≡ 1 → geometry ≡ 1 → result ≡ 2 }
+{
+    if closed == 1 {1} else if engine == 1 && version == 1 && geometry == 1 {2} else {0}
+}
+
+#[total]
+pub fn preview_delta(same:u64,changed:u64,warning:u64)->u64
+    ensures { same ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → changed ≡ 1 → warning ≡ 1 → result ≡ 4 }
+    ensures { same ≡ 1 → changed ≡ 1 → warning ≡ 0 → result ≡ 2 }
+    ensures { same ≡ 1 → changed ≡ 0 → warning ≡ 1 → result ≡ 3 }
+    ensures { same ≡ 1 → changed ≡ 0 → warning ≡ 0 → result ≡ 1 }
+{
+    if same != 1 {0} else if changed == 1 {if warning == 1 {4} else {2}} else if warning == 1 {3} else {1}
+}
+
+#[total]
+pub fn driver_owner(verified:u64,exists:u64,same:u64)->u64
+    ensures { verified ≡ 0 → result ≡ 0 }
+    ensures { verified ≡ 1 → exists ≡ 0 → result ≡ 1 }
+    ensures { verified ≡ 1 → exists ≡ 1 → same ≡ 1 → result ≡ 2 }
+    ensures { exists ≡ 1 → same ≡ 0 → result ≡ 0 }
+{
+    if verified != 1 {0} else if exists != 1 {1} else if same == 1 {2} else {0}
+}
+
+#[total]
+pub fn matrix_ready(stable:u64,gradable:u64,identity:u64,route:u64)->u64
+    ensures { stable ≡ 0 → result ≡ 0 }
+    ensures { gradable ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 0 → result ≡ 0 }
+    ensures { route ≡ 0 → result ≡ 0 }
+    ensures { stable ≡ 1 → gradable ≡ 1 → identity ≡ 1 → route ≡ 1 → result ≡ 1 }
+{
+    if stable == 1 && gradable == 1 && identity == 1 && route == 1 {1} else {0}
+}
+
+#[total]
+pub fn bridge_geometry(width:u64,height:u64,positive:u64,scale:u64)->u64
+    ensures { width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { width ≡ 0 → height ≡ 1 → result ≡ 0 }
+    ensures { width ≡ 1 → height ≡ 1 → positive ≡ 0 → result ≡ 0 }
+    ensures { width ≡ 1 → height ≡ 1 → positive ≡ 1 → result ≡ 2 }
+    ensures { width ≡ 0 → height ≡ 0 → scale ≡ 1 → result ≡ 1 }
+    ensures { width ≡ 0 → height ≡ 0 → scale ≡ 0 → result ≡ 0 }
+{
+    if width == 1 && height == 1 && positive == 1 {2} else if width == 0 && height == 0 && scale == 1 {1} else {0}
+}
+
+#[total]
+pub fn driver_context(known:u64,matching:u64,observed:u64,ready:u64)->u64
+    ensures { known ≡ 0 → result ≡ 0 }
+    ensures { matching ≡ 0 → result ≡ 0 }
+    ensures { observed ≡ 0 → result ≡ 0 }
+    ensures { ready ≡ 0 → result ≡ 0 }
+    ensures { known ≡ 1 → matching ≡ 1 → observed ≡ 1 → ready ≡ 1 → result ≡ 1 }
+{
+    if known == 1 && matching == 1 && observed == 1 && ready == 1 {1} else {0}
+}
+
+#[total]
+pub fn driver_limit(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 50 }
+    ensures { g ≡ 2 → result ≡ 10 }
+    ensures { g ≡ 3 → result ≡ 100 }
+    ensures { g ≡ 4 → result ≡ 30 }
+    ensures { g ≡ 5 → result ≡ 128 }
+    ensures { g ≡ 6 → result ≡ 1 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {50} else if g == 2 {10} else if g == 3 {100} else if g == 4 {30} else if g == 5 {128} else if g == 6 {1} else if g == 7 {0} else {0}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1098,7 +1294,7 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
             reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b),begin_action(g,a,c),receipt(a,c,d,b,e),operation(g,a,c),session_read(a,c,d),install_manifest(a,c,d,e),route_pick(a,c,d),publish_project(a,c,d,e),cursor_face(a,c),refresh_reply(a,c,d,e),capture_reply(a,c,d,e),continuation(a,c,d),
             probe_status(a,c,d),
             profile_status(a,c,d,e),
@@ -1140,6 +1336,24 @@ fn main() {
             live_height(g),
             live_android(g),
             live_panes(g),
-            live_ax_bonus(a,c,b));
+            live_ax_bonus(a,c,b),
+            daemon_reservation(a,c,d),
+            checkpoint_peer(a,c,d,e),
+            isolated_guest(a,c,d),
+            shutdown_lane(a,c,d,e),
+            guest_shutdown(a,c,d),
+            baseline(a,c,d),
+            target_lane(a,c,d,e),
+            guest_match(a,c,d),
+            restore_driver(a,c,d,e),
+            effect_proof(a,c,d,e),
+            effect_change(a,c,d,e),
+            preview_reply(a,c,d,e),
+            preview_delta(a,c,d),
+            driver_owner(a,c,d),
+            matrix_ready(a,c,d,e),
+            bridge_geometry(a,c,d,e),
+            driver_context(a,c,d,e),
+            driver_limit(g));
     }
 }

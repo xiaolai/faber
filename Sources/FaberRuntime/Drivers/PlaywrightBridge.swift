@@ -315,7 +315,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         }
         func node(_ item: [String: Any], depth: Int) throws -> RawAccessibilityNode {
             // A malformed node must not silently shift the remaining @e refs.
-            guard depth <= 128, let children = item["children"] as? [[String: Any]],
+            guard depth <= AdapterWorkflow.Limit.depth.value, let children = item["children"] as? [[String: Any]],
                   let role = item["role"] as? String,
                   let x = doubleValue(item["x"]),
                   let y = doubleValue(item["y"]),
@@ -355,19 +355,23 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         // CDP screencasts may be downsampled to CSS pixels even on a 2x display.
         // Derive the frame transform from the actual image and CSS viewport.
         let dpr: Double
-        if let width = doubleValue(object["cssWidth"]), let height = doubleValue(object["cssHeight"]) {
-            guard width > 0, height > 0,
-                  let source = CGImageSourceCreateWithData(png as CFData, nil),
+        let width = doubleValue(object["cssWidth"]), height = doubleValue(object["cssHeight"])
+        let reported = doubleValue(object["dpr"]) ?? 1
+        switch AdapterWorkflow.bridgeGeometry(
+            width: object["cssWidth"] != nil, height: object["cssHeight"] != nil,
+            positive: (width ?? 0) > 0 && (height ?? 0) > 0, scale: reported.isFinite && reported > 0
+        ) {
+        case .reject: throw WebTransportFault.unavailable("Incomplete web viewport.")
+        case .scale: dpr = reported
+        case .derive:
+            guard let width, let height, let source = CGImageSourceCreateWithData(png as CFData, nil),
                   let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let px = properties[kCGImagePropertyPixelWidth] as? Int,
                   let py = properties[kCGImagePropertyPixelHeight] as? Int,
-                  BrowserRuntime.validFrame(width: px, height: py, scale: Double(px) / width),
-                  abs(Double(px) / width * height - Double(py)) <= 1 else {
+                  let scale = AdapterWorkflow.rasterScale(width: width, height: height, pixels: (px, py)) else {
                 throw WebTransportFault.unavailable("Web capture does not match the viewport.")
             }
-            dpr = Double(px) / width
-        } else {
-            dpr = doubleValue(object["dpr"]) ?? 1
+            dpr = scale
         }
         let console = (object["console"] as? [[String: Any]] ?? []).compactMap { item -> WebConsoleLine? in
             guard let message = item["message"] as? String else { return nil }

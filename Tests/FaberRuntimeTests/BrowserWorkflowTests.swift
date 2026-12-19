@@ -5,6 +5,23 @@ import Testing
 
 @Suite("Browser workflow")
 struct BrowserWorkflowTests {
+    @Test func sessionEvidenceAndGeometryMustAgree() {
+        #expect(AdapterWorkflow.driverOwner(verified: false, exists: false, same: false) == .reject)
+        #expect(AdapterWorkflow.driverOwner(verified: true, exists: true, same: false) == .reject)
+        #expect(AdapterWorkflow.driverOwner(verified: true, exists: true, same: true) == .reuse)
+        #expect(!AdapterWorkflow.matrixReady(stable: true, gradable: true, identity: true, route: false))
+        #expect(!AdapterWorkflow.effectProof(changed: true, matched: true, gradable: false, consistent: true))
+        #expect(AdapterWorkflow.daemonReservation(formal: false, remote: true, desktop: true) == .remote)
+        #expect(AdapterWorkflow.shutdownLane(mobile: false, windows: true, suspended: true, web: false) == .suspended)
+        #expect(AdapterWorkflow.guestShutdown(remote: false, managed: true, shared: true) == .detach)
+        #expect(AdapterWorkflow.guestShutdown(remote: false, managed: false, shared: false) == .reject)
+        #expect(AdapterWorkflow.bridgeGeometry(width: true, height: false, positive: true, scale: true) == .reject)
+        #expect(AdapterWorkflow.rasterScale(width: 400, height: 250, pixels: (800, 501)) == 2)
+        #expect(AdapterWorkflow.rasterScale(width: 400, height: 250, pixels: (800, 502)) == nil)
+        #expect(AdapterWorkflow.rasterScale(width: 0, height: 250, pixels: (800, 500)) == nil)
+        #expect(AdapterWorkflow.rasterScale(width: 1, height: .nan, pixels: (800, 500)) == nil)
+    }
+
     @Test func runtimeRepliesAndScopeAreFailClosed() {
         #expect(BrowserRuntime.reply(success: false, stale: false, unknown: false) == .reject)
         #expect(BrowserRuntime.reply(success: false, stale: true, unknown: false) == .typed)

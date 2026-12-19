@@ -53,10 +53,10 @@ public struct DesktopDriverQualification: Codable, Equatable, Sendable {
 /// Command plans for the three desktop OS drivers, plus the QEMU shutdown budget.
 public enum QualifiedDesktopDrivers {
     /// `kill(pid, 0)` polls at 100 ms. Fifty polls is the 5-second SIGTERM budget.
-    public static let sigtermPolls = 50
+    public static let sigtermPolls = AdapterWorkflow.Limit.gracefulPolls.value
     /// One second of `kill(pid, 0)` polls after SIGKILL.
-    public static let sigkillPolls = 10
-    public static let pollIntervalSeconds = 0.1
+    public static let sigkillPolls = AdapterWorkflow.Limit.forcedPolls.value
+    public static let pollIntervalSeconds = Double(AdapterWorkflow.Limit.pollMilliseconds.value) / 1_000
     public static let pinnedMacOSImage = "ghcr.io/cirruslabs/macos-sequoia-base:latest"
     public static let goldenImageName = "faber-win11-arm64-golden.qcow2.zst"
     public static let guestBinary = "/usr/local/bin/faber-macos-guest"

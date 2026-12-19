@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -799,8 +800,14 @@ public actor W3CWebDriverClient {
     /// subsequent navigate, inspect, act, and deleteSession calls operate on the live session.
     public func reattachPersistedSession(_ session: W3CWebDriverSession) throws {
         try Self.validateLoopbackEndpoint(session.endpoint)
-        if ownedSessions[session.sessionId] == nil {
-            ownedSessions[session.sessionId] = session
+        let existing = ownedSessions[session.sessionId]
+        switch AdapterWorkflow.driverOwner(
+            verified: session.proof.verified && !session.sessionId.isEmpty,
+            exists: existing != nil, same: existing == session
+        ) {
+        case .reject: throw WebBrowserIdentityError.protocolError("WebDriver session identity conflict.")
+        case .attach: ownedSessions[session.sessionId] = session
+        case .reuse: break
         }
     }
 
@@ -971,7 +978,7 @@ public actor W3CWebDriverClient {
     }
 
     package func scroll(sessionId: String, fraction: Double) async throws {
-        guard (0...1).contains(fraction) else {
+        guard faber_parity_position_v1(0, 0, fraction) else {
             throw WebBrowserIdentityError.protocolError("Expected a vertical scroll fraction between 0 and 1.")
         }
         let session = try requireOwnedSession(sessionId)
@@ -1061,7 +1068,7 @@ public actor W3CWebDriverClient {
         let raw = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "execute/async"),
                                         bodyObject: ["script": script, "args": []])
         guard let page = try? JSONDecoder().decode(W3CParityMeasurement.self, from: JSONSerialization.data(withJSONObject: raw)),
-              !page.url.isEmpty, (0...1).contains(page.scroll) else {
+              !page.url.isEmpty, faber_parity_position_v1(0, 0, page.scroll) else {
             throw WebBrowserIdentityError.protocolError("WebDriver returned an incomplete page measurement.")
         }
         return page

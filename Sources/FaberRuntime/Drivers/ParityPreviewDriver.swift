@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -10,6 +11,11 @@ public actor ParityPreviewDriver {
         #if FABER_APP_STORE
         throw WebTransportFault.unavailable("Playwright preview is excluded from the App Store build.")
         #else
+        if command.action == .scroll {
+            guard let fraction = command.scroll, faber_parity_position_v1(0, 0, fraction) else {
+                throw WebTransportFault.unavailable("Use a normalized preview scroll position.")
+            }
+        }
         // Actor reentry during a helper request must not let a close erase a newer open.
         let running = bridge?.isRunning == true
         let plan = BrowserRuntime.helper(busy: inFlight.contains(command.session), running: running,
@@ -41,7 +47,40 @@ public actor ParityPreviewDriver {
         let data: Data
         do {
             data = try await helper.request(command)
-            if command.action == .close && helper === bridge { sessions.remove(command.session) }
+            let reply = try JSONDecoder().decode(Reply.self, from: data)
+            if command.action == .close {
+                guard reply.surface == nil else { throw WebTransportFault.unavailable("Unexpected preview close payload.") }
+                if helper === bridge { sessions.remove(command.session) }
+                return nil
+            }
+            guard var surface = reply.surface, let changed = reply.changed,
+                  let engine = reply.engine, let owner = reply.session else {
+                throw WebTransportFault.unavailable("Missing preview identity.")
+            }
+            let version = surface.version.trimmingCharacters(in: .whitespacesAndNewlines)
+            let result = AdapterWorkflow.previewReply(
+                closed: false, engine: engine == command.browser,
+                version: !version.isEmpty && version.lowercased() != "unknown",
+                geometry: BrowserWorkflow.evidence(width: surface.width == command.width,
+                    height: surface.height == command.height, pixels: !surface.png.isEmpty)
+                    && faber_parity_position_v1(0, 0, surface.scroll)
+            )
+            let warning = BrowserWorkflow.warnings(command, observed: surface.scroll).contains(.scroll)
+            let delta = AdapterWorkflow.previewDelta(
+                same: helper === bridge && owner == command.session, changed: changed, warning: warning
+            )
+            guard result == .surface, delta != .reject else {
+                throw WebTransportFault.unavailable("Preview engine or session evidence does not match the request.")
+            }
+            if delta == .changed || delta == .both {
+                surface.elements.removeAll()
+                surface.warnings.append("Page changed during capture. Refresh before annotating.")
+            }
+            if (delta == .warning || delta == .both), let requested = command.scroll {
+                surface.warnings.append(String(format: "Requested scroll %.1f%%, reached %.1f%%.",
+                                               requested * 100, surface.scroll * 100))
+            }
+            return surface
         } catch {
             if helper === bridge && (command.action == .open || command.action == .navigate) {
                 sessions.remove(command.session)
@@ -55,12 +94,16 @@ public actor ParityPreviewDriver {
             }
             throw error
         }
-        return try JSONDecoder().decode(Reply.self, from: data).surface
         #endif
     }
 
     #if !FABER_APP_STORE
-    private struct Reply: Decodable { var surface: ParitySurface? }
+    private struct Reply: Decodable {
+        let surface: ParitySurface?
+        let engine: ParityBrowser?
+        let session: String?
+        let changed: Bool?
+    }
     private var bridge: PlaywrightBridge?
     private var sessions = Set<String>()
     private var inFlight = Set<String>()
@@ -150,7 +193,7 @@ public actor ParityPreviewDriver {
             }
             const page = await context.newPage();
             page.on('popup', popup => popup.close().catch(() => {}));
-            const entry = { browser, page, engine: cmd.browser, locale: cmd.locale, theme: cmd.theme };
+            const entry = { browser, page, engine: browser.browserType().name(), locale: cmd.locale, theme: cmd.theme };
             pages.set(cmd.session, entry);
             return entry;
         } catch (error) {
@@ -192,7 +235,6 @@ public actor ParityPreviewDriver {
         } else if (action === 'reload') {
             response = await page.reload({ waitUntil: 'domcontentloaded' });
         } else if (action === 'scroll') {
-            if (!Number.isFinite(cmd.scroll) || cmd.scroll < 0 || cmd.scroll > 1) throw new Error('invalid scroll');
             await page.evaluate(fraction => {
                 const root = document.scrollingElement || document.documentElement;
                 window.scrollTo({ top: fraction * Math.max(0, root.scrollHeight - window.innerHeight), behavior: 'instant' });
@@ -207,17 +249,11 @@ public actor ParityPreviewDriver {
         const before = await page.evaluate(measure);
         const png = await page.screenshot({ type: 'png', scale: 'css' });
         const frame = await page.evaluate(measure);
-        if (JSON.stringify(before) !== JSON.stringify(frame)) {
-            frame.elements = [];
-            warnings.push('Page changed during capture. Refresh before annotating.');
-        }
-        if (action === 'scroll' && Math.abs(cmd.scroll - frame.scroll) > 0.01 + Number.EPSILON) {
-            const percent = value => (value * 100).toFixed(1) + '%';
-            warnings.push('Requested scroll ' + percent(cmd.scroll) + ', reached ' + percent(frame.scroll) + '.');
-        }
+        const changed = JSON.stringify(before) !== JSON.stringify(frame);
         frame.url = reported(frame.url, entry.host);
         for (const el of frame.elements) if (el.href) el.href = reported(el.href, entry.host);
-        return { ...frame, png: png.toString('base64'), version: browser.version(), warnings };
+        return { session, engine: entry.engine, changed,
+            surface: { ...frame, png: png.toString('base64'), version: browser.version(), warnings } };
     }
 
     const rl = require('node:readline').createInterface({ input: process.stdin });
@@ -229,8 +265,8 @@ public actor ParityPreviewDriver {
             // and all its browser processes instead of replaying an action.
             const deadline = setTimeout(() => process.exit(2), 25000);
             try {
-                const surface = await perform(command);
-                process.stdout.write(JSON.stringify({ id, ok: true, surface }) + '\n');
+                const result = await perform(command);
+                process.stdout.write(JSON.stringify({ id, ok: true, ...result }) + '\n');
             } catch (error) {
                 if (command.action === 'open' || command.action === 'navigate') await close(session);
                 const message = error.message === 'invalid target'

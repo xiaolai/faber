@@ -488,6 +488,208 @@ fn live_tag(kind: u8, s: &str) -> u8 {
 pub unsafe extern "C" fn faber_adapter_tag_v1(kind: u8, value: crate::wall::WallString) -> u8 {
     unsafe { value.text() }.map_or(0, |s| live_tag(kind, s))
 }
+
+#[no_mangle]
+pub extern "C" fn faber_adapter_daemon_reservation_v1(
+    formal: bool,
+    remote: bool,
+    desktop: bool,
+) -> u8 {
+    if formal {
+        3
+    } else if remote {
+        2
+    } else {
+        desktop as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_checkpoint_peer_v1(
+    same: bool,
+    named: bool,
+    windows: bool,
+    host: bool,
+) -> bool {
+    !same && (named || (windows && host))
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_isolated_guest_v1(
+    local: bool,
+    opted: bool,
+    matching: bool,
+) -> bool {
+    local && !opted && matching
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_shutdown_lane_v1(
+    mobile: bool,
+    windows: bool,
+    suspended: bool,
+    web: bool,
+) -> u8 {
+    if mobile {
+        1
+    } else if windows {
+        3 - suspended as u8
+    } else {
+        4 * web as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_guest_shutdown_v1(remote: bool, managed: bool, shared: bool) -> u8 {
+    if remote {
+        1
+    } else if !managed {
+        0
+    } else {
+        3 - shared as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_baseline_v1(contrast: bool, scale: bool, locale: bool) -> bool {
+    contrast && scale && locale
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_target_lane_v1(
+    linux: bool,
+    web: bool,
+    valid: bool,
+    route: bool,
+) -> u8 {
+    if !valid {
+        0
+    } else if linux {
+        1
+    } else if web {
+        2
+    } else {
+        4 - route as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_guest_match_v1(
+    present: bool,
+    matching: bool,
+    suspended: bool,
+) -> bool {
+    present && matching && !suspended
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_restore_driver_v1(
+    driver: bool,
+    bundle: bool,
+    browser: bool,
+    revision: bool,
+) -> bool {
+    driver && bundle && browser && revision
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_effect_proof_v1(
+    changed: bool,
+    matched: bool,
+    gradable: bool,
+    consistent: bool,
+) -> bool {
+    changed && matched && gradable && consistent
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_effect_change_v1(
+    route: bool,
+    focus: bool,
+    inputs: bool,
+    nodes: bool,
+) -> bool {
+    route || focus || inputs || nodes
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_preview_reply_v1(
+    closed: bool,
+    engine: bool,
+    version: bool,
+    geometry: bool,
+) -> u8 {
+    if closed {
+        1
+    } else {
+        2 * u8::from(engine && version && geometry)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_preview_delta_v1(same: bool, changed: bool, warning: bool) -> u8 {
+    if same {
+        1 + changed as u8 + 2 * warning as u8
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_driver_owner_v1(verified: bool, exists: bool, same: bool) -> u8 {
+    if !verified {
+        0
+    } else if !exists {
+        1
+    } else {
+        2 * same as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_matrix_ready_v1(
+    stable: bool,
+    gradable: bool,
+    identity: bool,
+    route: bool,
+) -> bool {
+    stable && gradable && identity && route
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_bridge_geometry_v1(
+    width: bool,
+    height: bool,
+    positive: bool,
+    scale: bool,
+) -> u8 {
+    if width && height && positive {
+        2
+    } else {
+        u8::from(!width && !height && scale)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_driver_context_v1(
+    known: bool,
+    matching: bool,
+    observed: bool,
+    ready: bool,
+) -> bool {
+    known && matching && observed && ready
+}
+
+/// Grace polls, forced-stop polls, poll milliseconds, binding TTL seconds,
+/// maximum DOM depth and allowed raster rounding error.
+#[no_mangle]
+pub extern "C" fn faber_adapter_driver_limit_v1(tag: u8) -> u16 {
+    [0, 50, 10, 100, 30, 128, 1, 0]
+        .get(tag as usize)
+        .copied()
+        .unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_adapter_driver_scale_v1(width: f64, height: f64, px: u64, py: u64) -> f64 {
+    let scale = px as f64 / width;
+    if !scale.is_finite()
+        || scale <= 0.0
+        || !height.is_finite()
+        || height <= 0.0
+        || py == 0
+        || (scale * height - py as f64).abs() > f64::from(faber_adapter_driver_limit_v1(6))
+    {
+        0.0
+    } else {
+        scale
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
