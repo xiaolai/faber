@@ -831,14 +831,12 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 if app is None or (pid and app.get_process_id() != pid):
                     continue
                 aname = (app.get_name() or '').lower()
-                if proc_filter and proc_filter not in aname:
+                if not pid and proc_filter and proc_filter not in aname:
                     continue
                 node = dump(app, 2)
                 if title_filter and title_filter not in json.dumps(node).lower():
                     continue
                 apps.append(node)
-            if pid and not apps:
-                sys.exit("No AT-SPI tree for the managed client")
             return apps
 
         # A GTK redraw can retire an object between enumeration and reading
@@ -846,12 +844,15 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         for attempt in range(3):
             try:
                 apps = snapshot()
-                break
+                if apps or not os.environ.get("FABER_AX_PID"):
+                    break
+                if attempt == 2:
+                    sys.exit("No AT-SPI tree for the managed client")
             except GLib.Error as exc:
                 if exc.domain != "atspi_error" or exc.code != 1 or attempt == 2:
                     raise
-                import time
-                time.sleep(0.05)
+            import time
+            time.sleep(0.05)
 
         root = apps[0] if len(apps) == 1 else {
             'automationId': 'linux-desktop',

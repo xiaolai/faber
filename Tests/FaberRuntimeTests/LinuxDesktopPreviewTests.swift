@@ -112,6 +112,9 @@ struct LinuxDesktopPreviewTests {
         let script = try #require(command.arguments.last)
         #expect(script.contains("faber-mochie-\(desktop.rawValue).service -p MainPID"))
         #expect(script.contains("app.get_process_id() != pid"))
+        #expect(script.contains("if not pid and proc_filter"))
+        #expect(script.contains("if title_filter and title_filter not in"))
+        #expect(script.contains("if apps or not os.environ.get"))
         #expect(script.contains("except GLib.Error as exc"))
         #expect(script.contains("attempt == 2"))
     }
@@ -128,6 +131,64 @@ struct LinuxDesktopPreviewTests {
         #expect(!live.matchesCapture([900, 1440], client: [1120, 740]))
         let missing = try JSONDecoder().decode(LinuxDesktopEvidence.self, from: Data(json.utf8))
         #expect(!missing.matchesCapture([missing.width, missing.height], client: [1120, 740]))
+    }
+
+    @Test("Managed AT-SPI guest script retries complete snapshots and fails closed")
+    func managedSnapshotRetry() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("gi"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "def require_version(*args): pass".write(to: root.appendingPathComponent("gi/__init__.py"), atomically: true, encoding: .utf8)
+        try """
+        import os
+        class GLib:
+            class Error(Exception):
+                domain = "atspi_error"
+                code = 1
+        class App:
+            def get_process_id(self): return 42
+            def get_name(self): return "Demo"
+            def get_child_count(self): return 0
+            def get_role_name(self): return "application"
+        class Atspi:
+            attempts = 0
+            @classmethod
+            def get_desktop(cls, index):
+                cls.attempts += 1
+                with open("attempts", "a") as log: log.write("x")
+                if cls.attempts == 1 and os.environ["MODE"] == "expired": raise GLib.Error()
+                return cls()
+            def get_child_count(self):
+                return int(self.attempts > 1 and os.environ["MODE"] != "empty")
+            def get_child_at_index(self, index): return App()
+        """.write(to: root.appendingPathComponent("gi/repository.py"), atomically: true, encoding: .utf8)
+        for mode in ["expired", "delayed", "empty", "wrong-title"] {
+            let spec = try LinuxLiveAdapter().buildAXTreeCommand(instance: LinuxDesktop.gnome.defaultDevice,
+                process: "different", title: mode == "wrong-title" ? "Missing" : "Demo")
+            let command = try #require(spec.arguments.last)
+            let attempts = root.appendingPathComponent("attempts")
+            try Data().write(to: attempts)
+            let task = Process()
+            task.currentDirectoryURL = root
+            task.executableURL = URL(fileURLWithPath: "/bin/sh")
+            task.arguments = ["-c", "systemctl() { echo 42; }; " + command]
+            task.environment = ["PATH": "/usr/bin:/bin", "PYTHONPATH": root.path, "MODE": mode]
+            let output = Pipe()
+            task.standardOutput = output
+            task.standardError = output
+            try task.run()
+            let bytes = output.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            let success = mode == "expired" || mode == "delayed"
+            #expect(try Data(contentsOf: attempts).count == (success ? 2 : 3))
+            #expect((task.terminationStatus == 0) == success)
+            if success {
+                let node = try LinuxLiveAdapter.parseAXTreeJSON(bytes)
+                #expect(node.name == "Demo")
+            } else {
+                #expect(String(decoding: bytes, as: UTF8.self).contains("No AT-SPI tree"))
+            }
+        }
     }
 
     @Test("Development aliases stay isolated and stable refuses development guests", arguments: LinuxDesktop.allCases)
