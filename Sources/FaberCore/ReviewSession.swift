@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 import Observation
@@ -88,10 +89,11 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
     }
 
     public func refresh() async {
-        guard !revoked, !refreshing else { return }
+        let effect = faber_review_refresh_v1(revoked, refreshing, openRequest != nil, output != nil, cursor != nil)
+        guard effect != 0 else { return }
         refreshing = true
         defer { refreshing = false }
-        if let openRequest {
+        if effect == 1, let openRequest {
             do {
                 let result = try await daemon.review(openRequest)
                 // A temporarily unreadable file can still have reviewable history on disk.
@@ -107,28 +109,28 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
                 writeProblem = "Review unavailable. Start the Faber daemon and enable review to add notes."
             }
         }
-        guard let id = output?.id else {
-            await refreshPreview()
-            return
-        }
+        let next = faber_review_refresh_v1(revoked, false, openRequest != nil, output != nil, cursor != nil)
+        if next == 2 { await refreshPreview(); return }
+        guard let id = output?.id else { return }
         do {
-            var needsHistory = true
-            if let cursor {
+            var needsHistory = next == 4
+            if next == 3, let cursor {
                 let status = try await daemon.review(ReviewRequest(op: .status, outputId: id))
-                guard accept(status) else { return }
+                guard acceptRead(status, output: id) else { return }
+                let now = Date().timeIntervalSince1970
                 let expired = issues.contains {
-                    $0.agent != nil && ($0.expiresAt ?? 0) <= Date().timeIntervalSince1970
+                    faber_review_expired_v1($0.agent != nil, $0.expiresAt ?? .nan, now)
                 }
                 needsHistory = plan(moved: cursor != status.cursor, expired: expired).reload
             }
             if needsHistory {
                 var snapshot = try await daemon.review(ReviewRequest(op: .get, outputId: id))
-                guard accept(snapshot), let current = snapshot.outputs.first(where: { $0.id == id }) else { return }
+                guard acceptRead(snapshot, output: id), let current = snapshot.outputs.first(where: { $0.id == id }) else { return }
                 for _ in 1..<historyPages {
                     guard let offset = snapshot.nextOffset else { break }
                     let page = try await daemon.review(ReviewRequest(op: .get, outputId: id, offset: offset))
                     // An intervening write shifts page boundaries. Retry on the next tick.
-                    guard accept(page), plan(moved: page.cursor != snapshot.cursor, receipt: page).acceptPage else { return }
+                    guard acceptRead(page, output: id), plan(moved: page.cursor != snapshot.cursor, receipt: page).acceptPage else { return }
                     snapshot.revisions.insert(contentsOf: page.revisions, at: 0)
                     snapshot.issues.insert(contentsOf: page.issues, at: 0)
                     snapshot.events.insert(contentsOf: page.events, at: 0)
@@ -139,14 +141,14 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
                 output = current
                 revisions = snapshot.revisions
                 issues = snapshot.issues
-                replies = snapshot.events.filter { $0.op == .reply || $0.op == .deliver }
+                replies = snapshot.events.filter { faber_review_reply_v1($0.op.tag) }
             }
             problem = output?.problem
             let target = targetID
             guard let target, frame?.revision.id != target,
                   let revision = revisions.first(where: { $0.id == target }) else { return }
             let evidence = try await daemon.review(ReviewRequest(op: .evidence, outputId: id, revisionId: target))
-            guard accept(evidence), let data = evidence.data else { return }
+            guard acceptRead(evidence, output: id, revision: target), let data = evidence.data else { return }
             let next = try await Frame(revision: revision, image: decode(data, revision))
             // A pointer down, edit or history selection during the read must win.
             guard plan(cancelled: Task.isCancelled, selected: targetID == target).install else { return }
@@ -156,18 +158,26 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
         }
     }
 
+    private func acceptRead(_ receipt: ReviewReceipt, output id: String, revision: String? = nil) -> Bool {
+        let matches = receipt.outputId == id && (revision == nil || receipt.revisionId == revision)
+        let accepted = accept(receipt)
+        let valid = faber_review_advance_v1(output?.id == id, matches, accepted, Task.isCancelled)
+        if accepted && !matches { problem = "Review response belongs to another output or revision." }
+        return valid
+    }
+
     private func refreshPreview() async {
         do {
             let file = self.file
             let decode = self.decode
             let digest = frame?.revision.digest
             let lastStamp = previewStamp
-            let forceRead = previewCheckedAt.map { Date().timeIntervalSince($0) >= 5 } ?? true
+            let elapsed = previewCheckedAt.map { Date().timeIntervalSince($0) } ?? .infinity
             let result = try await Task.detached(priority: .utility) { () -> (Frame?, Date?)? in
                 let url = file.deletingLastPathComponent().resolvingSymlinksInPath()
                     .appendingPathComponent(file.lastPathComponent)
                 let stamp = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                if !forceRead, let stamp, lastStamp == stamp { return nil }
+                guard faber_review_preview_v1(stamp != nil, stamp == lastStamp, elapsed) else { return nil }
                 let png = try ReviewPNG.read(url)
                 guard digest != png.digest else { return (nil, stamp) }
                 let revision = ReviewRevision(id: png.digest, outputId: "", digest: png.digest,
@@ -204,7 +214,7 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
     public func placePin(_ point: CGPoint) {
         guard plan().pin else { return }
         hold()
-        pin = CGPoint(x: min(max(point.x, 0), 1), y: min(max(point.y, 0), 1))
+        pin = CGPoint(x: faber_review_point_v1(point.x), y: faber_review_point_v1(point.y))
     }
 
     public func clearDraft() {
@@ -228,12 +238,13 @@ public final class ReviewSession<Image: Sendable>: Identifiable {
     }
 
     public func changeAccess(_ action: ReviewOp) async {
-        guard let output, plan().changeAccess, [.stop, .follow, .revokeAccess].contains(action) else { return }
+        let effect = faber_review_amend_v1(action.tag, plan().changeAccess)
+        guard let output, effect != 0 else { return }
         let request = ReviewRequest(op: action, operationId: UUID().uuidString, outputId: output.id,
-                                    foreground: action == .follow ? true : nil)
+                                    foreground: effect == 1 ? true : nil)
         if await write(request) {
-            if action == .revokeAccess { removeAccess() }
-            else { self.output?.following = action == .follow }
+            if effect == 3 { removeAccess() }
+            else { self.output?.following = effect == 1 }
         }
     }
 

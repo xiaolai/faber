@@ -346,3 +346,44 @@ pub extern "C" fn faber_review_values_v1(
         generation > 0,
     )
 }
+
+use faber_review_core::history::session as lifecycle;
+#[no_mangle]
+pub extern "C" fn faber_review_refresh_v1(
+    revoked: bool,
+    pending: bool,
+    opening: bool,
+    online: bool,
+    cursor: bool,
+) -> u8 {
+    lifecycle::refresh(revoked, pending, opening, online, cursor)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_amend_v1(op: u8, permitted: bool) -> u8 {
+    lifecycle::amend(op, permitted)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_advance_v1(
+    current: bool,
+    matching: bool,
+    accepted: bool,
+    cancelled: bool,
+) -> bool {
+    lifecycle::advance(current, matching, accepted, cancelled)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_preview_v1(known: bool, same: bool, elapsed: f64) -> bool {
+    lifecycle::preview(known, same, (0.0..5.0).contains(&elapsed))
+}
+#[no_mangle]
+pub extern "C" fn faber_review_expired_v1(agent: bool, expires: f64, now: f64) -> bool {
+    agent && (!expires.is_finite() || expires <= now)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_point_v1(v: f64) -> f64 {
+    v.clamp(0., 1.)
+}
+#[no_mangle]
+pub extern "C" fn faber_review_reply_v1(op: u8) -> bool {
+    matches!(op, 14 | 18)
+}

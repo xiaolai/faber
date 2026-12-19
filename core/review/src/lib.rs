@@ -138,5 +138,5 @@ impl Receipt {
         Replay::ReturnSaved { current }
     }
 }
-pub mod services;
 pub mod contract;
+pub mod services;

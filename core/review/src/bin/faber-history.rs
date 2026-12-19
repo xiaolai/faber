@@ -47,6 +47,11 @@ fn main() -> io::Result<()> {
         let coordinates =
             contract::coordinates(same_head, automatic, following, success, same_digest) as u8;
         let response = contract::response(same_head, automatic, following, success);
+        use faber_review_core::history::session as lifecycle;
+        let refresh = lifecycle::refresh(same_head, automatic, following, success, same_digest);
+        let amend = lifecycle::amend(op, same_head);
+        let advance = lifecycle::advance(same_head, automatic, following, success) as u8;
+        let preview = lifecycle::preview(same_head, automatic, following) as u8;
         let frame_plan = fetch(same_head, automatic, following, success, same_digest);
         match (Change {
             op: Mutation::Observe,
@@ -68,12 +73,12 @@ fn main() -> io::Result<()> {
         .plan()
         {
             Ok(p) => println!(
-                "[0,{},{},{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response}]",
+                "[0,{},{},{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response},{refresh},{amend},{advance},{preview}]",
                 u8::from(p.insert_revision),
                 u8::from(p.append_event)
             ),
             Err(Failure::Conflict) => {
-                println!("[1,0,0,{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response}]")
+                println!("[1,0,0,{frame},{reload},{bound},{charge},{png},{frame_plan},{access},{field},{coordinates},{response},{refresh},{amend},{advance},{preview}]")
             }
             _ => std::process::exit(1),
         }

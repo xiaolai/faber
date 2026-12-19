@@ -6,7 +6,7 @@ public enum ReviewOp: String, Codable, CaseIterable, Sendable {
     case open, follow, unfollow, stop, revokeAccess, mark, reply, claim, renew, release, deliver, observe
 
     // Stable ABI tags are independent of the declaration order.
-    fileprivate var tag: UInt8 {
+    package var tag: UInt8 {
         switch self {
         case .describe: 0
         case .status: 1

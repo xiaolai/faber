@@ -31,6 +31,8 @@ private actor ReviewClientStub: PNGReviewClient {
             return snapshot
         case .evidence:
             var result = ReviewReceipt()
+            result.outputId = request.outputId
+            result.revisionId = request.revisionId
             result.data = sampleReviewPNG
             return result
         case .mark:

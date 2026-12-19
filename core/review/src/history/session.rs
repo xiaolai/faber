@@ -107,3 +107,40 @@ mod tests {
         assert!(!p.reload && !p.install && !p.reuse && !p.accept && !p.enable);
     }
 }
+
+/// Pick the next asynchronous effect from facts at the last suspension.
+pub fn refresh(revoked: bool, pending: bool, opening: bool, online: bool, cursor: bool) -> u8 {
+    if revoked || pending {
+        0
+    } else if opening {
+        1
+    } else if !online {
+        2
+    } else if cursor {
+        3
+    } else {
+        4
+    }
+}
+pub fn amend(op: u8, permitted: bool) -> u8 {
+    match (op, permitted) {
+        (9, true) => 1,
+        (11, true) => 2,
+        (12, true) => 3,
+        _ => 0,
+    }
+}
+pub fn advance(current: bool, matching: bool, accepted: bool, cancelled: bool) -> bool {
+    current && matching && accepted && !cancelled
+}
+pub fn preview(known: bool, same: bool, fresh: bool) -> bool {
+    !known || !same || !fresh
+}
+#[test]
+fn revoked_and_stale_sessions_do_not_read() {
+    assert_eq!(refresh(true, false, false, false, false), 0);
+    assert_eq!(refresh(false, true, false, true, true), 0);
+    assert!(!advance(true, false, true, false));
+    assert!(!advance(true, true, true, true));
+    assert!(preview(false, true, true));
+}

@@ -5,6 +5,8 @@ import Testing
 
 private actor HistoryTransport: PNGReviewClient {
     var version = 1
+    var mismatch = false
+    func misrouteEvidence() { mismatch = true }
     func publish() { version += 1 }
 
     func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
@@ -21,7 +23,9 @@ private actor HistoryTransport: PNGReviewClient {
                 ReviewRevision(id: "frame-\(index)", outputId: "output", digest: "digest",
                                width: 1, height: 1, sequence: index)
             }
-        case .evidence: receipt.data = Data([UInt8(version)])
+        case .evidence:
+            if mismatch { receipt.revisionId = "unrequested" }
+            receipt.data = Data([UInt8(version)])
         case .open, .status, .revokeAccess: break
         default: throw CocoaError(.featureUnsupported)
         }
@@ -32,6 +36,19 @@ private actor HistoryTransport: PNGReviewClient {
 @Suite("Headless Review session")
 @MainActor
 struct ReviewSessionTests {
+    @Test func wrongRevisionCannotReplaceVisiblePixels() async {
+        let client = HistoryTransport()
+        let model = ReviewSession<Data>(file: URL(fileURLWithPath: "/preview.png"), daemon: client,
+                                        enableReview: true, canConnect: true) { data, _ in data }
+        await model.refresh()
+        await client.publish()
+        await client.misrouteEvidence()
+        await model.refresh()
+        #expect(model.frame?.image == Data([1]))
+        #expect(model.hasNewer)
+        #expect(model.problem != nil)
+    }
+
     @Test(arguments: [true, false])
     func latePixelsCannotOverrideRevocationOrDraft(revoke: Bool) async {
         let client = HistoryTransport()

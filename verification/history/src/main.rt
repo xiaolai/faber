@@ -141,6 +141,42 @@ pub fn response(ok:u64,invalid:u64,gap:u64,conflict:u64) -> u64
     if ok == 1 { 0 } else if invalid == 1 { 2 } else if gap == 1 { 3 } else if conflict == 1 { 4 } else { 5 }
 }
 
+#[total]
+pub fn refresh(revoked:u64,pending:u64,opening:u64,online:u64,cursor:u64) -> u64
+    ensures { revoked ≡ 1 → result ≡ 0 }
+    ensures { pending ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → opening ≡ 1 }
+    ensures { result ≡ 2 → (opening ≡ 0) × (online ≡ 0) }
+    ensures { result ≡ 3 → (online ≡ 1) × (cursor ≡ 1) }
+{
+    if (revoked == 1) | (pending == 1) { 0 } else if opening == 1 { 1 } else if opening != 0 { 0 }
+    else if online == 0 { 2 } else if online != 1 { 0 } else if cursor == 1 { 3 } else { 4 }
+}
+#[total]
+pub fn amend(op:u64,permitted:u64) -> u64
+    ensures { permitted ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → op ≡ 9 }
+    ensures { result ≡ 2 → op ≡ 11 }
+    ensures { result ≡ 3 → op ≡ 12 }
+{
+    if permitted != 1 { 0 } else if op == 9 { 1 } else if op == 11 { 2 } else if op == 12 { 3 } else { 0 }
+}
+#[total]
+pub fn advance(current:u64,matching:u64,accepted:u64,cancelled:u64) -> u64
+    ensures { result ≡ 1 → (current ≡ 1) × (matching ≡ 1) × (accepted ≡ 1) × (cancelled ≡ 0) }
+    ensures { cancelled ≡ 1 → result ≡ 0 }
+{
+    if (current == 1) & (matching == 1) & (accepted == 1) & (cancelled == 0) { 1 } else { 0 }
+}
+#[total]
+pub fn preview(known:u64,same:u64,fresh:u64) -> u64
+    ensures { result ≡ 0 → (known ≡ 1) × (same ≡ 1) × (fresh ≡ 1) }
+    ensures { known ≡ 0 → result ≡ 1 }
+    ensures { fresh ≡ 0 → result ≡ 1 }
+{
+    if (known == 1) & (same == 1) & (fresh == 1) { 0 } else { 1 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -157,9 +193,10 @@ fn main() {
         let key:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let added = append(success, duplicate) as u64;
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {}", conflict(same, automatic, following) as u64, added, emit(automatic, added, changed) as u64, install(same, automatic, following, success) as u64, reload(same, duplicate, changed) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", conflict(same, automatic, following) as u64, added, emit(automatic, added, changed) as u64, install(same, automatic, following, success) as u64, reload(same, duplicate, changed) as u64,
             bind(same,automatic,following,success),object(same,automatic,duplicate,changed),
             image(success,duplicate,same,following),fetch(same,automatic,following,success,duplicate),
-            access(op),field(op,key),coordinates(same,automatic,following,success,duplicate),response(same,automatic,following,success));
+            access(op),field(op,key),coordinates(same,automatic,following,success,duplicate),response(same,automatic,following,success),
+            refresh(same,automatic,following,success,duplicate),amend(op,same),advance(same,automatic,following,success),preview(same,automatic,following));
     }
 }
