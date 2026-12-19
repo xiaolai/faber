@@ -77,7 +77,7 @@ enum LinuxPreviewGuest {
             raise SystemExit("Unsupported Linux desktop key or text outside the US keyboard layout")
         return [layout[c] for c in value]
 
-    keys = strokes(*sys.argv[1:])
+    keys = None if sys.argv[1:] == ["hold"] else strokes(*sys.argv[1:])
     display = socket.socket(socket.AF_UNIX)
     display.settimeout(3)
     display.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
@@ -144,6 +144,12 @@ enum LinuxPreviewGuest {
     finally:
         os.close(fd)
     sync(7)
+    if keys is None:
+        # The holder has no command channel and never injects input.
+        display.settimeout(None)
+        while display.recv(4096):
+            pass
+        raise SystemExit(0)
     def key(code, down):
         send(6, 1, struct.pack("III", int(time.monotonic()*1000)&0xffffffff, code, down))
     for code, shift in keys:
@@ -157,6 +163,27 @@ enum LinuxPreviewGuest {
             send(6, 2, struct.pack("IIII", 0,0,0,0))
     sync(8)
     """#
+
+    // Removing the last keyboard from Sway between bursts makes Mutter lose
+    // key events while it handles the next seat capability change.
+    static let keyboardSetup = """
+    pid=$(systemctl --user show faber-sway.service -p MainPID --value)
+    export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
+    test -S "$SWAYSOCK"
+    if ! systemctl --user is-active --quiet faber-keyboard.service; then
+        systemd-run --user --quiet --collect --unit=faber-keyboard --property=BindsTo=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(keyboard)) hold
+    fi
+    has_keyboard() {
+        swaymsg -r -t get_seats | python3 -c 'import json,sys; seats=json.load(sys.stdin); sys.exit(not (len(seats)==1 and seats[0]["name"]=="seat0" and seats[0]["capabilities"] & 2))'
+    }
+    tries=0
+    until has_keyboard; do
+        tries=$((tries+1))
+        if [ "$tries" -ge 20 ]; then echo "No virtual keyboard on the preview seat" >&2; exit 1; fi
+        sleep 0.05
+    done
+    systemctl --user is-active --quiet faber-keyboard.service
+    """
 
     static let pointerSetup = """
     pid=$(systemctl --user show faber-sway.service -p MainPID --value)

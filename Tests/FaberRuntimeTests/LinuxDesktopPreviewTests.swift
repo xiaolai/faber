@@ -285,7 +285,7 @@ struct LinuxDesktopPreviewTests {
         import os, sys, socket, struct
         script = sys.argv[1]
         compile(script, "<keyboard>", "exec")
-        exec(script.split("keys = strokes(")[0])
+        exec(script.split("keys = None if")[0])
         assert strokes("text", "xyz") == [(45,False),(21,False),(44,False)]
         assert strokes("text", "AbC!") == [(30,True),(48,False),(46,True),(2,True)]
         assert strokes("text", " \t\n") == [(57,False),(15,False),(28,False)]
@@ -337,6 +337,53 @@ struct LinuxDesktopPreviewTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-c", test, LinuxPreviewGuest.keyboard]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
+    @Test("Virtual keyboard requires the guest seat and an active Sway-bound holder")
+    func keyboardStartup() throws {
+        let test = #"""
+        import os, socket, subprocess, sys, tempfile
+        setup = sys.argv[1]
+        stubs = '''
+        set -e
+        systemctl() {
+            if [ "$2" = show ]; then echo 123; return; fi
+            test -e "$XDG_RUNTIME_DIR/active"
+        }
+        systemd-run() {
+            test "$4" = --unit=faber-keyboard
+            test "$5" = --property=BindsTo=faber-sway.service
+            test "$9" = hold
+            test "$MODE" != broken
+            touch "$XDG_RUNTIME_DIR/launched"
+            if [ "$MODE" != died ]; then touch "$XDG_RUNTIME_DIR/active"; fi
+        }
+        swaymsg() {
+            printf '[{"name":"seat0","capabilities":%s}]' "$CAP"
+        }
+        sleep() { :; }
+        '''
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:
+            os.environ["XDG_RUNTIME_DIR"] = d
+            def run(mode="", cap="3"):
+                return subprocess.run(["/bin/bash","-c",stubs+setup],
+                    env=dict(os.environ, MODE=mode, CAP=cap),capture_output=True).returncode
+            assert run() != 0
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(f"{d}/sway-ipc.{os.getuid()}.123.sock")
+                assert run("broken") != 0
+                assert run("died") != 0
+                assert run() == 0
+                os.unlink(d+"/launched")
+                assert run() == 0 and not os.path.exists(d+"/launched")
+                assert run(cap="1") != 0
+        """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["python3", "-c", test, LinuxPreviewGuest.keyboardSetup]
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
