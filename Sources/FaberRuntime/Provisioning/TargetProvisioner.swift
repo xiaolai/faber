@@ -252,6 +252,14 @@ public struct TargetProvisioner: Sendable {
                         remediation: "Cannot find the Faber source root.", exitCode: 3)
         }
         let desktop = LinuxDesktopTemplate.profile(name)
+        if execute, let desktop, name == desktop.defaultDevice,
+           LinuxLiveAdapter(executor: executor).runningDesktop(desktop) {
+            let step = TargetProvisionStep(id: "limactl-existing",
+                detail: "Verified the running \(desktop.title) shell in its isolated guest.",
+                command: "limactl shell \(name) (desktop probe)", state: "done")
+            return make(status: "provisioned", platform: "linux", name: name, channel: channel,
+                        source: "lima", steps: [step], exitCode: 0)
+        }
         let memoryGiB = desktop == nil ? 4 : LinuxDesktopTemplate.memoryGiB()
         let asset = desktop == nil ? "stacks/linux/faber-linux.yaml" : LinuxDesktopTemplate.asset
         let template = root.appendingPathComponent(asset)
@@ -297,7 +305,7 @@ public struct TargetProvisioner: Sendable {
             status: ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,
             artifact: execute ? dest.path : template.path,
-            remediation: ok ? nil : "limactl create failed.", exitCode: ok ? 0 : 1
+            remediation: ok ? nil : "Could not create \(name). For an existing guest, start it and check its shell before retrying.", exitCode: ok ? 0 : 1
         )
     }
 

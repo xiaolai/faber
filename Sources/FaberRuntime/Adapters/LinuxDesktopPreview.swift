@@ -87,6 +87,19 @@ extension LinuxLiveAdapter {
         }
     }
 
+    func runningDesktop(_ desktop: LinuxDesktop) -> Bool {
+        let name = desktop.defaultDevice
+        do {
+            try verifyDesktopGuest(desktop: desktop, instance: name)
+            let result = try executor.execute(guestCommand(name, script: LinuxPreviewGuest.readiness,
+                                                           arguments: [desktop.rawValue]))
+            let expected = LinuxPreviewGuest.compositor(native: true, gnome: desktop == .gnome)
+            return result.exitCode == 0 && result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == expected
+        } catch {
+            return false
+        }
+    }
+
     /// Read-only probe. Never stages, starts, or builds project code.
     public func inspectDesktop(desktop: LinuxDesktop, instance: String) throws -> LinuxDesktopEvidence {
         try verifyDesktopGuest(desktop: desktop, instance: instance)

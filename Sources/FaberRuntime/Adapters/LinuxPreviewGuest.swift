@@ -22,6 +22,13 @@ enum LinuxPreviewGuest {
     print(marker.read_text().strip())
     """#
 
+    /// The existing-guest path may not launch a project merely to test readiness.
+    static let readiness = common + "\n" + #"""
+    if not native:
+        raise SystemExit("Faber: A native Wayland shell is required.")
+    print(shell)
+    """#
+
     static let probe = common + "\n" + #"""
     result = evidence()
     if not result:

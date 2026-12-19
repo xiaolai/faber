@@ -58,8 +58,9 @@ struct LinuxDesktopPreviewTests {
         #expect(yaml.contains("/etc/faber-native-shell"))
         #expect(!yaml.contains("ydotoold"))
         #expect(yaml.contains("/etc/faber-desktop"))
-        #expect(executor.executedSpecs.count == 1)
-        let command = try #require(executor.executedSpecs.first)
+        #expect(executor.executedSpecs.count == 2)
+        #expect(executor.executedSpecs.first?.arguments.last == LinuxPreviewGuest.identity)
+        let command = try #require(executor.executedSpecs.last)
         #expect(command.arguments.contains("--name=\(desktop.defaultDevice)"))
         #expect(command.arguments.last == path.path)
         let memory = LinuxDesktopTemplate.memoryGiB()
@@ -69,6 +70,29 @@ struct LinuxDesktopPreviewTests {
         let marker = try #require(yaml.range(of: "if [ -f /etc/faber-desktop ]"))
         let update = try #require(yaml.range(of: "apt-get update"))
         #expect(marker.lowerBound < update.lowerBound)
+    }
+
+    @Test("Re-provisioning requires proof of the matching running desktop", arguments: LinuxDesktop.allCases)
+    func repeatedProvision(_ desktop: LinuxDesktop) throws {
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for shell in ["sway", "plasma", "gnome-shell"] {
+            let executor = MockCommandExecutor { spec in
+                if spec.arguments.last == LinuxPreviewGuest.identity {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: desktop.rawValue)
+                }
+                if spec.arguments.contains(LinuxPreviewGuest.readiness) {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: shell)
+                }
+                return RuntimeCommandOutput(exitCode: 1)
+            }
+            let provisioner = TargetProvisioner(executor: executor, vmRoot: root, sourceRoot: source, availableBytes: { .max })
+            let receipt = provisioner.provision(platform: "linux", name: desktop.defaultDevice, execute: true)
+            let matching = shell == (desktop == .gnome ? "gnome-shell" : "plasma")
+            #expect(receipt.ok == matching)
+            #expect(executor.executedSpecs.contains { $0.arguments.first == "create" } == !matching)
+        }
     }
 
     @Test("Development aliases stay isolated and stable refuses development guests", arguments: LinuxDesktop.allCases)
