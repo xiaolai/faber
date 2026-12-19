@@ -41,6 +41,8 @@ final class LiveWallViewModel {
     // MARK: - Runtime Capabilities, Active Sessions & Frame Captures
 
     var statusReport: LiveStatusReport?
+    @ObservationIgnored var statusTicket = UUID()
+    @ObservationIgnored var listTicket = UUID()
     var isRefreshingStatus: Bool = false
     var statusError: String?
     var capturedFramePaths: [LivePlatform: String] = [:]

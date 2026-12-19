@@ -652,6 +652,37 @@ pub extern "C" fn faber_wall_cursor_face_v1(valid: bool, after: bool) -> u8 {
     u8::from(valid) * (1 + u8::from(!after))
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_refresh_reply_v1(
+    ticket: bool,
+    project: bool,
+    host: bool,
+    failed: bool,
+) -> u8 {
+    if !ticket {
+        0
+    } else if !project || !host {
+        1
+    } else {
+        2 + u8::from(failed)
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_capture_reply_v1(
+    project: bool,
+    scene: bool,
+    runner: bool,
+    session: bool,
+) -> bool {
+    project && scene && runner && session
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_continue_v1(current: bool, cancelled: bool, pending: bool) -> bool {
+    current && !cancelled && pending
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

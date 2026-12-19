@@ -268,6 +268,19 @@ extension LiveWallPolicy {
         PinReceipt(rawValue: faber_wall_pin_receipt_v1(saved, matched, draft)) ?? .reject
     }
 
+    package enum RefreshReply: UInt8 { case superseded, discard, apply, report }
+    package static func refreshReply(ticket: Bool, project: Bool, host: Bool, failed: Bool) -> RefreshReply {
+        RefreshReply(rawValue: faber_wall_refresh_reply_v1(ticket, project, host, failed)) ?? .discard
+    }
+
+    package static func captureReply(project: Bool, scene: Bool, runner: Bool, session: Bool) -> Bool {
+        faber_wall_capture_reply_v1(project, scene, runner, session)
+    }
+
+    package static func proceed(current: Bool, pending: Bool = true) -> Bool {
+        faber_wall_continue_v1(current, Task.isCancelled, pending)
+    }
+
     package static func publish(deliberate: Bool, repoPath: String?, current: URL?) -> Bool {
         let repo = setting(repoPath).map { URL(fileURLWithPath: $0).standardizedFileURL.path }
         return faber_wall_publish_v1(deliberate, repo != nil, current != nil, repo == current?.standardizedFileURL.path)

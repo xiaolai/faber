@@ -1222,6 +1222,36 @@ struct LiveWallTests {
         #expect(try manager.wallErrorsReport().ok)
     }
 
+    @Test("Only the current host and newest outstanding status probe can publish")
+    @MainActor
+    func overlappingLiveWallProbes() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let manager = LiveSessionManager(executor: StubLiveWallExecutor(),
+            sessionsFileURL: root.appendingPathComponent("sessions.json"),
+            liveWallStateURL: root.appendingPathComponent("wall.json"))
+        let model = LiveWallViewModel(sessionManager: manager, userDefaults: defaults)
+        let old = model.beginProbe()
+        let next = model.beginProbe()
+        model.finishProbe(old, report: nil, error: "old")
+        #expect(model.isRefreshingStatus)
+        #expect(model.statusError == nil)
+        model.remoteHost = "test.invalid"
+        let report = LiveStatusReport(host: "local", activeSessions: [], capabilities: [])
+        model.finishProbe(next, report: report, error: nil)
+        #expect(!model.isRefreshingStatus)
+        #expect(model.statusReport == nil)
+        let current = model.beginProbe()
+        model.finishProbe(current, report: nil, error: "current")
+        #expect(model.statusError == "current")
+        model.finishProbe(old, report: report, error: nil)
+        #expect(model.statusError == "current")
+    }
+
     @Test("An unreadable project snapshot cannot replace the current project's pins or consume its token")
     @MainActor
     func unreadableIncomingSnapshot() throws {

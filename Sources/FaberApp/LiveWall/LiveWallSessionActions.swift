@@ -66,25 +66,49 @@ extension LiveWallViewModel {
     }
     #endif
 
-    /// Probes live adapter capabilities and syncs active sessions & attached VM metadata off `@MainActor`.
-    func refreshStatus() async {
-        let host = effectiveRemoteHost
-        let manager = self.sessionManager
+    struct Probe {
+        let id = UUID()
+        let project: UUID
+        let host: String?
+    }
+
+    func beginProbe() -> Probe {
+        let probe = Probe(project: wallProjectGeneration, host: effectiveRemoteHost)
+        statusTicket = probe.id
         isRefreshingStatus = true
-        statusError = nil
+        return probe
+    }
 
-        let result: Result<LiveStatusReport, Error> = await Task.detached(priority: .userInitiated) {
-            Result { try manager.status(host: host) }
-        }.value
-
+    func finishProbe(_ probe: Probe, report: LiveStatusReport?, error: String?) {
+        let issue = error ?? report?.liveErrors.readError
+        let action = LiveWallPolicy.refreshReply(ticket: probe.id == statusTicket,
+            project: probe.project == wallProjectGeneration, host: probe.host == effectiveRemoteHost,
+            failed: issue != nil || report == nil)
+        guard action != .superseded else { return }
         isRefreshingStatus = false
-        switch result {
-        case .success(let report):
+        switch action {
+        case .apply:
+            guard let report else { return }
+            statusError = nil
             applyStatusReport(report)
             syncFromSharedStateIfAvailable(force: false)
-        case .failure(let error):
-            statusError = error.localizedDescription
-            _ = readSharedSessions(token: manager.sessionsModificationToken())
+        case .report:
+            statusError = issue ?? "The status probe returned no report."
+            _ = readSharedSessions(token: sessionManager.sessionsModificationToken())
+        case .discard, .superseded: break
+        }
+    }
+
+    func refreshStatus() async {
+        let probe = beginProbe()
+        let manager = sessionManager
+        do {
+            let report = try await Task.detached(priority: .userInitiated) {
+                try manager.status(host: probe.host)
+            }.value
+            finishProbe(probe, report: report, error: nil)
+        } catch {
+            finishProbe(probe, report: nil, error: error.localizedDescription)
         }
     }
 
@@ -96,13 +120,11 @@ extension LiveWallViewModel {
 
     /// Synchronous capability refresh helper primarily for deterministic unit tests.
     func refreshCapabilitiesSynchronously() {
-        let host = effectiveRemoteHost
+        let probe = beginProbe()
         do {
-            let report = try sessionManager.status(host: host)
-            applyStatusReport(report)
-            self.statusError = nil
+            finishProbe(probe, report: try sessionManager.status(host: probe.host), error: nil)
         } catch {
-            self.statusError = error.localizedDescription
+            finishProbe(probe, report: nil, error: error.localizedDescription)
         }
     }
 
@@ -110,18 +132,23 @@ extension LiveWallViewModel {
     @discardableResult
     func syncSessionsFromDaemonBridge() async -> [DaemonSessionSummary] {
         guard let bridge = daemonBridge else { return [] }
-        let generation = wallProjectGeneration
+        let probe = Probe(project: wallProjectGeneration, host: effectiveRemoteHost)
+        listTicket = probe.id
+        func reply(failed: Bool) -> LiveWallPolicy.RefreshReply {
+            LiveWallPolicy.refreshReply(ticket: probe.id == listTicket, project: probe.project == wallProjectGeneration,
+                                        host: probe.host == effectiveRemoteHost, failed: failed)
+        }
         let summaries: [DaemonSessionSummary]
         do {
             summaries = try await bridge.listSessions(targetId: nil, platform: nil)
         } catch {
-            guard generation == wallProjectGeneration else { return [] }
+            guard reply(failed: true) == .report else { return [] }
             statusError = error.localizedDescription
             recordStudioError(platform: nil, action: "session.list", message: error.localizedDescription,
                               updateFrameError: false)
             return []
         }
-        guard generation == wallProjectGeneration else { return [] }
+        guard reply(failed: false) == .apply else { return [] }
         for summary in summaries {
             guard let platform = LivePlatform.parse(summary.platform) else { continue }
             selectedPlatforms.insert(platform)
@@ -170,7 +197,7 @@ extension LiveWallViewModel {
             persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
         }
 
-        if effects.contains(.capture), let capReceipt = await performCapture(for: platform) {
+        if LiveWallPolicy.proceed(current: generation == wallProjectGeneration, pending: effects.contains(.capture)), let capReceipt = await performCapture(for: platform) {
             lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
         }
         return session
@@ -260,7 +287,7 @@ extension LiveWallViewModel {
         guard readSharedSessions(token: manager.sessionsModificationToken()) else { return nil }
         if effects.contains(.persist) { persistStudioWallState(actionMessage: receipt.detail) }
 
-        if effects.contains(.capture), let capReceipt = await performCapture(for: platform) {
+        if LiveWallPolicy.proceed(current: generation == wallProjectGeneration, pending: effects.contains(.capture)), let capReceipt = await performCapture(for: platform) {
             lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
         }
         return receipt
@@ -406,14 +433,16 @@ extension LiveWallViewModel {
         if tapSettleNanoseconds > 0 {
             try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
         }
-        guard generation == wallProjectGeneration else { return nil }
-        if effects.contains(.capture), await performCapture(for: platform) != nil {
+        guard LiveWallPolicy.proceed(current: generation == wallProjectGeneration) else { return nil }
+        if LiveWallPolicy.proceed(current: generation == wallProjectGeneration, pending: effects.contains(.capture)), await performCapture(for: platform) != nil {
             lastSessionFeedback = successMessage
         }
         return receipt
     }
 
     func performCapture(for platform: LivePlatform) async -> LiveCaptureReceipt? {
+        let scene = (selectedRouteId, fixture, posture)
+        let session = activeSessions[platform]?.sessionId
         let manager = self.sessionManager
         let routeSlug = RuntimeInputSanitizer.sanitizeFilenameComponent(selectedRoute?.id ?? "snapshot")
         let fileName = "\(platform.rawValue)-\(routeSlug)-\(appearance.rawValue)-\(UUID().uuidString.prefix(8).lowercased()).png"
@@ -447,6 +476,10 @@ extension LiveWallViewModel {
             }
         }.value
 
+        guard LiveWallPolicy.captureReply(project: generation == wallProjectGeneration,
+            scene: scene == (selectedRouteId, fixture, posture) && appearance == currentTheme,
+            runner: host == effectiveRemoteHost && hostWindowOptIn == allowHostWindow && bundleId == effectiveBundleId(for: platform),
+            session: session == activeSessions[platform]?.sessionId) else { return nil }
         guard let (receipt, effects) = complete(result, operation: .capture, platform: platform,
             generation: generation, action: "capture", validate: {
             (LiveWallPolicy.receipt(ok: $0.ok, same: $0.platform == platform, bytes: $0.bytes, path: $0.outputPath),
@@ -537,7 +570,7 @@ extension LiveWallViewModel {
         }
         let generation = wallProjectGeneration
         for platform in targets {
-            guard generation == wallProjectGeneration else { return }
+            guard LiveWallPolicy.proceed(current: generation == wallProjectGeneration) else { return }
             _ = await runFlow(flowId: flowId, platform: platform)
         }
     }
