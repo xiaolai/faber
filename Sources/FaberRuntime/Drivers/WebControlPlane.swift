@@ -105,7 +105,9 @@ public actor WebControlPlane {
         busy.insert(session)
         defer { busy.remove(session) }
         var slot = initial
-        try await driver.open(session: session, url: slot.url, width: slot.width, height: slot.height)
+        // navigate opens a missing context with the requested color scheme before capture.
+        try await driver.navigate(session: session, url: slot.url, width: slot.width,
+                                  height: slot.height, theme: slot.theme)
         slot.latestEpoch = await driver.epoch(of: session)
         var observation: InspectObservation?
         var effect = BrowserWorkflow.step(op, after: .opened)
@@ -163,10 +165,19 @@ public actor WebControlPlane {
         return slot
     }
 
-    public func set(targetId: String, theme: String?) throws -> WebTargetSlot {
+    public func set(targetId: String, theme: String?) async throws -> WebTargetSlot {
         var slot = try lookup(targetId, op: .set, expected: .edit)
+        guard let theme, let scheme = FaberManifest.Theme(rawValue: theme) else {
+            throw ControlPlaneError.usage("A local web theme must be light or dark")
+        }
         let session = slot.session
-        if let theme, !theme.isEmpty { slot.theme = theme }
+        busy.insert(session)
+        defer { busy.remove(session) }
+        try await driver.navigate(session: session, url: slot.url, width: slot.width,
+                                  height: slot.height, theme: scheme.rawValue)
+        slot.theme = scheme.rawValue
+        slot.latestEpoch = await driver.epoch(of: session)
+        slot.latestSnapshot = nil
         slots[session] = slot
         return slot
     }

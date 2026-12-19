@@ -76,8 +76,50 @@ struct BrowserWorkflowTests {
         await #expect(throws: (any Error).self) { try await transport.snapshot(session: slot.session) }
     }
 
+    @Test func themeEditForwardsOnlySupportedSchemesAndPublishesAfterSuccess() async throws {
+        let transport = BrokenCapture()
+        let plane = WebControlPlane(transport: transport, artifacts: FileManager.default.temporaryDirectory)
+        let slot = try await plane.up(targetId: "web", url: "https://example.invalid/home",
+                                      width: 120, height: 100, platform: .web)
+        await #expect(throws: (any Error).self) { try await plane.set(targetId: "web", theme: "invalid") }
+        await transport.failNextNavigation()
+        await #expect(throws: (any Error).self) { try await plane.set(targetId: "web", theme: "dark") }
+        #expect(await plane.list().first?.theme == "light")
+        #expect(await plane.list().first?.latestEpoch == slot.latestEpoch)
+        let changed = try await plane.set(targetId: "web", theme: "dark")
+        #expect(await transport.schemes == ["light", "dark", "dark"])
+        #expect(changed.theme == "dark")
+        #expect(changed.latestEpoch != slot.latestEpoch)
+        let driverEpoch = await plane.driver.epoch(of: slot.session)
+        #expect(changed.latestEpoch == driverEpoch)
+    }
+
+    @Test func themeEditInvalidatesTheBoundSnapshot() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let plane = WebControlPlane(transport: InMemoryWebTransport(), artifacts: dir)
+        let slot = try await plane.up(targetId: "web", url: "https://example.invalid/home",
+                                      width: 320, height: 240, platform: .web)
+        let observation = try await plane.inspect(targetId: slot.targetId, som: false, depth: nil,
+                                                  logs: nil, timeoutMs: 5_000)
+        #expect(await plane.list().first?.latestSnapshot == observation.snapshot)
+        let changed = try await plane.set(targetId: slot.targetId, theme: "dark")
+        #expect(changed.latestSnapshot == nil)
+        #expect(changed.latestEpoch != observation.epoch)
+    }
+
     private actor BrokenCapture: WebContextTransport {
         private(set) var closed: [String] = []
+        private(set) var schemes: [String] = []
+        private var failNavigation = false
+        func failNextNavigation() { failNavigation = true }
+        func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws {
+            schemes.append(theme ?? "missing")
+            if failNavigation {
+                failNavigation = false
+                throw CancellationError()
+            }
+        }
         func open(session: String, url: String, width: Int, height: Int) {}
         func close(session: String) async { closed.append(session) }
         private weak var replacement: WebDriver?
@@ -112,11 +154,12 @@ struct BrowserWorkflowTests {
           desktop:
             target: web
             route: home
-            theme: light
+            theme: dark
         """)
         await #expect(throws: (any Error).self) {
             try await plane.runMatrix(manifest: manifest, onlyScenarios: [], onlyTargets: [])
         }
+        #expect(await transport.schemes == ["dark"])
         #expect(await transport.closed == ["matrix-desktop"])
         #expect(await plane.driver.epoch(of: "matrix-desktop") == nil)
         #expect(await plane.list().isEmpty)
