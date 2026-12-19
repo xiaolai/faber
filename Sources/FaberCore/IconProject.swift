@@ -442,7 +442,7 @@ public struct IconProject: Codable, Equatable, Sendable {
     public static let currentSchemaVersion = 1
     public static let defaultCanvasSize = 1024
     /// Maximum supported square canvas dimension (4096×4096 RGBA = 64 MiB).
-    public static let maxCanvasSize = 4096
+    public static let maxCanvasSize = IconPolicy.maximumCanvas
 
     public var schemaVersion: Int
     public var name: String
@@ -520,14 +520,7 @@ public struct IconProject: Codable, Equatable, Sendable {
     /// freeform transparent-background foreground subject (`false`), honoring explicit overrides
     /// and falling back to each OS's official HIG default.
     public func usesBackgroundPlate(for target: PlatformTarget) -> Bool {
-        switch platformBackgroundStyles[target] ?? .osDefault {
-        case .osDefault:
-            return target.defaultUsesBackgroundPlate
-        case .freeformTransparent:
-            return false
-        case .platedBackground:
-            return true
-        }
+        IconPolicy.plate(for: target, style: platformBackgroundStyles[target] ?? .osDefault)
     }
 
     /// Ordered top-to-bottom stack: all foreground layers (`0` = frontmost) followed by the background last.
@@ -539,19 +532,7 @@ public struct IconProject: Codable, Equatable, Sendable {
 
     /// Validates project metadata, canvas size, layer scales, opacity, and asset path safety.
     public func validate() -> [String] {
-        var issues: [String] = []
-        if schemaVersion < 1 {
-            issues.append("schemaVersion must be >= 1")
-        }
-        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            issues.append("name must not be empty")
-        }
-        if canvasSize <= 0 || canvasSize > IconProject.maxCanvasSize {
-            issues.append("canvasSize (\(canvasSize)) must be in 1...\(IconProject.maxCanvasSize)")
-        }
-        if targets.isEmpty {
-            issues.append("at least one platform target is required")
-        }
+        var issues = IconPolicy.issues(schema: schemaVersion, name: name, targets: targets.count, canvas: canvasSize)
         Self.validateBackground(background, label: "background", issues: &issues)
         for (appearance, bgSpec) in appearanceBackgrounds.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             Self.validateBackground(bgSpec, label: "appearanceBackgrounds.\(appearance.rawValue)", issues: &issues)

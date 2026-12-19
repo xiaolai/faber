@@ -1095,8 +1095,9 @@ final class StudioViewModel {
     }
 
     func moveLayers(from source: IndexSet, to destination: Int) {
-        project.foregroundLayers.move(fromOffsets: source, toOffset: destination)
-        scheduleLiveRender()
+        if project.moveLayers(from: source, to: destination) {
+            scheduleLiveRender()
+        }
     }
 
     func deleteLayer(_ id: UUID) {

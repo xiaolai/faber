@@ -16,12 +16,7 @@ public enum PlatformTarget: String, Codable, CaseIterable, Sendable {
     ///   while `apple-touch-icon` and W3C `maskable` PWA icons always remain containerized full-bleed).
     /// - `true` (**Containerized**) on **Apple** (macOS/iOS 26/27 Liquid Glass), **Android** (Adaptive), and **HarmonyOS NEXT**.
     public var defaultUsesBackgroundPlate: Bool {
-        switch self {
-        case .windows, .linux, .web:
-            return false
-        case .apple, .android, .harmony:
-            return true
-        }
+        IconPolicy.plate(for: self)
     }
 }
 
@@ -47,16 +42,6 @@ public struct IconDocument: Codable, Equatable, Sendable {
     }
 
     public func validate() -> [String] {
-        var issues: [String] = []
-        if schemaVersion < 1 {
-            issues.append("schemaVersion must be >= 1")
-        }
-        if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            issues.append("name must not be empty")
-        }
-        if targets.isEmpty {
-            issues.append("at least one platform target is required")
-        }
-        return issues
+        IconPolicy.issues(schema: schemaVersion, name: name, targets: targets.count)
     }
 }

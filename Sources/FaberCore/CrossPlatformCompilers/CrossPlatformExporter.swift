@@ -250,14 +250,7 @@ public struct IconExportSource: @unchecked Sendable {
     /// Resolves whether `target` should bake an opaque background plate (`true`) or render as a
     /// freeform transparent-background foreground subject (`false`).
     public func usesBackgroundPlate(for target: PlatformTarget) -> Bool {
-        switch platformBackgroundStyles[target] ?? .osDefault {
-        case .osDefault:
-            return target.defaultUsesBackgroundPlate
-        case .freeformTransparent:
-            return false
-        case .platedBackground:
-            return true
-        }
+        IconPolicy.plate(for: target, style: platformBackgroundStyles[target] ?? .osDefault)
     }
 
     /// Produces a flattened opaque square `CGImage` at the requested pixel dimension.

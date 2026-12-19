@@ -1,0 +1,78 @@
+#[total]
+pub fn missing(value: u64) -> bool
+    ensures { result ≡ true → value ≡ 0 }
+    ensures { value ≡ 0 → result ≡ true }
+{
+    value == 0
+}
+
+#[total]
+pub fn canvas_error(canvas: u64) -> bool
+    ensures { result ≡ false → (0 < canvas) × (canvas < 4097) }
+    ensures { 0 < canvas → canvas < 4097 → result ≡ false }
+{
+    (canvas == 0) | (canvas > 4096)
+}
+
+#[total]
+pub fn plate(platform: u64, style: u64) -> bool
+    ensures { style ≡ 1 → result ≡ false }
+    ensures { style ≡ 2 → result ≡ true }
+    ensures { style ≡ 0 → result ≡ true → (platform ≡ 1) ⊎ (platform ≡ 2) ⊎ (platform ≡ 5) }
+    ensures { style ≡ 0 → (platform ≡ 1) ⊎ (platform ≡ 2) ⊎ (platform ≡ 5) → result ≡ true }
+{
+    if style == 0 { (platform == 1) | (platform == 2) | (platform == 5) }
+    else { style == 2 }
+}
+
+#[total]
+pub fn position(n: u64, selected: u64, dest: u64, before: u64, moving: u64, rank: u64) -> u64
+    ensures { result < n + 1 }
+    ensures { before < dest + 1 → before < selected + 1 → dest + selected < n + before + 1 → moving ≡ 1 → rank < selected → result < n }
+    ensures { before < dest + 1 → before < selected + 1 → dest + selected < n + before + 1 → moving ≡ 0 → rank + selected < n → result < n }
+    ensures { moving ≡ 1 → result < n → rank < selected }
+    ensures { moving ≡ 0 → result < n → rank + selected < n }
+    ensures { n < dest → result ≡ n }
+    ensures { n < selected → result ≡ n }
+    ensures { dest < before → result ≡ n }
+    ensures { selected < before → result ≡ n }
+    ensures { moving ≡ 1 → result < n → result + before ≡ dest + rank }
+    ensures { moving ≡ 0 → result < n → rank + before < dest → result ≡ rank }
+    ensures { moving ≡ 0 → result < n → dest < rank + before + 1 → result ≡ rank + selected }
+{
+    if (n < selected) | (n < dest) | (dest < before) | (selected < before) { return n; }
+    let offset = dest - before;
+    let retained = n - selected;
+    if retained < offset { return n; }
+    if (moving == 1) & (rank < selected) { return offset + rank; }
+    if (moving == 0) & (rank < retained) {
+        if rank < offset { return rank; }
+        return rank + selected;
+    }
+    n
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let schema: u64 = fields.next().unwrap().parse().unwrap();
+        let name: u64 = fields.next().unwrap().parse().unwrap();
+        let targets: u64 = fields.next().unwrap().parse().unwrap();
+        let canvas: u64 = fields.next().unwrap().parse().unwrap();
+        let platform: u64 = fields.next().unwrap().parse().unwrap();
+        let style: u64 = fields.next().unwrap().parse().unwrap();
+        let n: u64 = fields.next().unwrap().parse().unwrap();
+        let selected: u64 = fields.next().unwrap().parse().unwrap();
+        let dest: u64 = fields.next().unwrap().parse().unwrap();
+        let before: u64 = fields.next().unwrap().parse().unwrap();
+        let moving: u64 = fields.next().unwrap().parse().unwrap();
+        let rank: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        println!("{} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+            missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
+            position(n, selected, dest, before, moving, rank));
+    }
+}

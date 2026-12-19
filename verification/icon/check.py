@@ -1,0 +1,43 @@
+"""Compare icon metadata and every selected / retained rank in small layer stacks."""
+import argparse
+import itertools
+import json
+import subprocess
+
+
+def cases():
+    maximum = (1 << 64) - 1
+    for meta in itertools.product((0, 1, maximum), range(2), (0, 1, 6),
+                                  (0, 1, 4096, 4097, maximum), range(1, 7), range(3)):
+        yield (*meta, 4, 1, 4, 1, 1, 0)
+    for n in (*range(8), maximum):
+        for selected, dest in itertools.product(range(9), repeat=2):
+            for before in range(selected + 1):
+                for moving in range(2):
+                    limit = selected if moving else n - selected
+                    for rank in {0, max(0, limit - 1), max(0, limit), maximum}:
+                        yield (1, 1, 6, 1024, 3, 0, n, selected, dest, before, moving, rank)
+
+
+def main(model, rust):
+    rows = list(cases())
+    data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
+    def run(*args):
+        return subprocess.check_output(args, text=True, input=data, timeout=60).splitlines()
+    actual, expected = run(rust, "--json"), run(model)
+    if len(actual) != len(rows) or len(expected) != len(rows):
+        raise ValueError("incomplete comparison")
+    for row, got, want in zip(rows, actual, expected):
+        schema, name, targets, canvas, plate, position = map(int, want.split())
+        issues = schema + 2 * name + 4 * targets + 8 * canvas
+        if json.loads(got) != dict(issues=issues, plate=plate, position=position):
+            raise ValueError((row, want, got))
+    print(json.dumps({"ok": True, "iconCases": len(rows)}))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--rust", required=True)
+    args = parser.parse_args()
+    main(args.model, args.rust)

@@ -1,0 +1,6 @@
+[package]
+name = "faber-icon"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Portable icon document, plate and layer decisions"
