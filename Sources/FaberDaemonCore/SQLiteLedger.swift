@@ -244,6 +244,15 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
+    /// A manual interaction invalidates outstanding automation references,
+    /// even when the transport loses the acknowledgement.
+    func expireSnapshots(for session: Session) throws {
+        _ = try lock.withLock {
+            try query("UPDATE snapshots SET expires_at=0 WHERE session_id=? AND epoch=? AND expires_at>0",
+                      [session.session, String(session.epoch)])
+        }
+    }
+
     public func latestSnapshot(session: String) throws -> String? {
         try lock.withLock { try currentSnapshot(session)?.ref }
     }

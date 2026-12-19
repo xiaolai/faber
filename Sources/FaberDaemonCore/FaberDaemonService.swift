@@ -333,7 +333,7 @@ final class DaemonRouter: Sendable {
                 }
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
                 return .object(["resultsBySession": .object([id: .object(result)])])
-            case "act", "inspect", "session.stop", "media.subscribe", "target.activity",
+            case "act", "preview.input", "inspect", "session.stop", "media.subscribe", "target.activity",
                  "target.snapshot", "target.restore", "target.suspend", "target.resume":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 return try withSession(id, method: method, value: value)
@@ -865,6 +865,33 @@ final class DaemonRouter: Sendable {
                     throw JSONRPCError.invalid()
                 }
                 return try checkpoint(op, current)
+            case "preview.input":
+                let request = try value.decode(PreviewInputRequest.self)
+                guard request.session == id, request.epoch == current.epoch, media.matches(request),
+                      let sessions = runtime as? RuntimeSessions else {
+                    throw JSONRPCError.invalid("Preview is stale or unavailable. Refresh the live frame.")
+                }
+                try requireCapability(.capture, for: current)
+                try ledger.expireSnapshots(for: current)
+                do {
+                    let (bytes, kind) = try sessions.sendPreviewInput(request, session: current)
+                    guard let size = LayerNormalizer.rasterDimensions(from: bytes),
+                          let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
+                          bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.invalidLength }
+                    let now = DispatchTime.now().uptimeNanoseconds
+                    let header = try MediaFrameHeader(codec: bytes.starts(with: [0xff, 0xd8]) ? .jpeg : .png,
+                        captureKind: kind, flags: [.keyframe], sessionHash: MediaFrameHeader.sessionHash(id),
+                        generation: current.epoch, seq: now, ptsNs: now, width: width, height: height,
+                        payloadLen: UInt32(bytes.count))
+                    try media.publish(MediaFrame(header: header, payload: bytes))
+                    return .object(["dispatched": .bool(true), "effect": .string("unverified"),
+                                    "session": .string(id), "epoch": .unsigned(current.epoch), "seq": .unsigned(now)])
+                } catch let error as JSONRPCError where error.code == -32602 {
+                    throw error
+                } catch {
+                    // Driver diagnostics may include typed content. Never replay after a lost reply.
+                    throw AgentFailure(code: .outcomeUnknown, message: "Could not confirm guest input and refresh its frame. Check the preview before trying again.")
+                }
             case "media.subscribe":
                 try requireCapability(.capture, for: current)
                 struct Preference: Decodable {

@@ -202,6 +202,47 @@ struct SessionRPCTests {
         #expect(runtime.actions.withLock { $0 } == ["lostCapture"])
     }
 
+    @Test("Manual input uses current pixels without inspect and invalidates automation snapshots")
+    func previewInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let transport = InMemoryWebTransport()
+        let runtime = RuntimeSessions(paths: paths, webTransportFactory: { transport })
+        let service = try FaberDaemonService(paths: paths, runtime: runtime)
+        try service.start()
+        defer { service.stop() }
+        let client = FaberDaemonClient(paths: paths, timeout: 5)
+        let session = try client.call("session.start", params: .object([
+            "targetId": .string("browser"), "platform": .string("web"),
+            "baseURL": .string("https://fixture.test/"), "viewport": .array([.integer(320), .integer(240)])
+        ])).decode(Session.self)
+        let stream = try client.subscribe(session: session.session)
+        defer { stream.close() }
+        let initial = try stream.readFrame()
+        func tap(_ epoch: UInt64, width: Int = 320) throws -> JSONValue {
+            let request = try PreviewInputRequest(session: session.session, epoch: epoch, width: width,
+                height: 240, action: .init(op: .tap, norm: [0.25, 0.5]))
+            return try client.call("preview.input", params: JSONValue(encoding: request))
+        }
+        #expect(throws: (any Error).self) { try tap(session.epoch + 1) }
+        #expect(throws: (any Error).self) { try tap(session.epoch, width: 321) }
+        #expect(await transport.dispatches() == 0)
+        struct Reply: Decodable { let dispatched: Bool; let effect: String }
+        let response = try tap(session.epoch).decode(Reply.self)
+        #expect(response.dispatched && response.effect == "unverified")
+        #expect(try stream.readFrame().header.seq > initial.header.seq)
+        let obs = try inspect(client, session)
+        #expect(obs.routeObserved == "opened")
+        _ = try tap(session.epoch)
+        let stale = try ActRequest(session: session.session, epoch: session.epoch, snapshot: obs.snapshot,
+            actionId: "stale-after-click", action: .init(op: .tap, ref: "@e1"), timeoutMs: 2000)
+        #expect(throws: (any Error).self) { try client.call("act", params: JSONValue(encoding: stale)) }
+        #expect(await transport.dispatches() == 2)
+        await transport.armDroppedReply(session: session.session)
+        #expect(throws: (any Error).self) { try tap(session.epoch) }
+        #expect(await transport.dispatches() == 3)
+    }
+
     @Test("RuntimeSessions drives isolated .web contexts via WebDriver with target.set, STALE_REF, and OUTCOME_UNKNOWN")
     func runtimeSessionsWebDriverBridge() async throws {
         defer { try? FileManager.default.removeItem(at: root) }

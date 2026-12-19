@@ -32,6 +32,13 @@ public final class MediaHub: Sendable {
         return state.withLock { $0.subscriptions.values.contains { $0.hash == hash } }
     }
 
+    func matches(_ request: PreviewInputRequest) -> Bool {
+        state.withLock { state in
+            guard let header = state.streams[MediaFrameHeader.sessionHash(request.session)]?.keyframe?.header else { return false }
+            return header.generation == request.epoch && header.width == request.width && header.height == request.height
+        }
+    }
+
     func hasFrame(session: String, generation: UInt64) -> Bool {
         let hash = MediaFrameHeader.sessionHash(session)
         return state.withLock { $0.streams[hash]?.keyframe?.header.generation == generation }

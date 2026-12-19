@@ -688,6 +688,17 @@ struct RuntimeSessions: SessionRuntime {
         return live
     }
 
+    func sendPreviewInput(_ request: PreviewInputRequest, session: Session) throws -> (Data, CaptureKind) {
+        if session.platform == .web {
+            let pool = webPool
+            let bytes = try RuntimeSync.wait { try await pool.previewInput(request) }
+            return (bytes, .settledStill)
+        }
+        try sendNativeInput(request, session: session)
+        let frame = try native.preview(nativeGuest(session))
+        return (frame.png, frame.captureKind)
+    }
+
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt {
         if session.platform == .web {
             let pool = webPool
@@ -1047,6 +1058,13 @@ private final class WebDriverPool: @unchecked Sendable {
             node.visible = element.visible
             return node
         }
+    }
+
+    func previewInput(_ request: PreviewInputRequest) async throws -> Data {
+        guard let driver = lock.withLock({ w3cBindings[request.session] == nil ? driverInstance : nil }) else {
+            throw JSONRPCError.invalid("Direct control requires an active isolated browser context")
+        }
+        return try await driver.previewInput(request)
     }
 
     func act(request: ActRequest, previous: InspectObservation) async throws -> ActReceipt {

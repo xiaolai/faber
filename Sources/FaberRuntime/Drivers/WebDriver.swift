@@ -138,6 +138,29 @@ public actor WebDriver: SurfaceDriver {
         )
     }
 
+    /// The interactive viewer targets the currently displayed viewport, without
+    /// requiring a usable AX tree or a previously issued element reference.
+    public func previewInput(_ request: PreviewInputRequest) async throws -> Data {
+        let id = request.session
+        guard sessions[id]?.epoch == request.epoch else { throw AgentContractError.invalid("Stale web session") }
+        let page = try await transport.snapshot(session: id)
+        let scale = page.devicePixelRatio
+        guard sessions[id]?.epoch == request.epoch, pixelSize(of: page.png) == [request.width, request.height],
+              scale.isFinite, scale > 0 else { throw AgentContractError.invalid("Preview resized") }
+        let action = request.action
+        let pixels = action.norm.map {
+            [min($0[0] * Double(request.width), Double(request.width - 1)),
+             min($0[1] * Double(request.height), Double(request.height - 1))]
+        } ?? action.xy
+        let resolved = try ActRequest.Action(op: action.op, xy: pixels?.map { $0 / scale },
+            endXY: action.endXY?.map { $0 / scale }, delta: action.delta?.map { $0 / scale },
+            text: action.text, key: action.key, durationMs: action.durationMs)
+        sessions[id]?.latest = nil
+        let result = try await transport.perform(session: id, action: resolved)
+        guard sessions[id]?.epoch == request.epoch else { throw AgentContractError.invalid("Session changed") }
+        return result.png
+    }
+
     public func act(_ request: ActRequest) async throws -> ActReceipt {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
