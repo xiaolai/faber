@@ -320,9 +320,9 @@
     "sha256": "b7fd30613d52f0f71b39c5f7ffc5da24525b923d29bcd6237e97cebece3ea3f1"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
-    "reason": "Tracks pin attempts across epoch and subscription replacement and surfaces placement and daemon acknowledgement errors.",
+    "reason": "Preserves repeated inspection errors and distinguishes changes to the selected preview while pinning.",
     "role": "adapter",
-    "sha256": "6de6b5f6cc13264e7707d1f19a2a6872a9ec47527a5bd86812db3040e52b16c7"
+    "sha256": "1443b8e9f81c2db8e403f7ddae3a99c3c11420b656aec8af14838e88c9737fa1"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Serializes UI dispatch and requests observation after user gestures.",
@@ -970,9 +970,9 @@
     "sha256": "bfd100e412e9c5520f0f6332a7c515d52506d84fb4368dccc6430fb7600a6866"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Resolves bound mobile guests and translates acknowledged SSH session closure into a separate outcome.",
+    "reason": "Checks the selected simulator, declared bundle and installation before launching an existing app. Tracks remote session closure separately.",
     "role": "adapter",
-    "sha256": "551995709ac18d5fe581359e2529cc2cff7f6b0178d15a50eaeb9d04a60302b6"
+    "sha256": "86df61c0813d5991286beed5ef4fc3f53b8c1c8c31fd2058eab31159392296bc"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1265,14 +1265,14 @@
     "sha256": "680070e07b1c0c181c6fdf2cf6b6e125e062980e5ebaac0cb11e101c73984ed3"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Verifies the managed client PID and retries interrupted or temporarily empty AT-SPI observations.",
+    "reason": "Binds AT-SPI filtering and bounded retry to the same managed guest process ID.",
     "role": "adapter",
-    "sha256": "09c2bf9955fc24bd70d38c919df51c844392132637b533cf2f48f962a3963159"
+    "sha256": "36edbcaa637f5e0159af33b57c774c98eb289ed091f7fb151123c0a7cbb05e53"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Queries actual Sway output geometry, shell services and native sockets in the managed guest.",
+    "reason": "Checks guest shell and monitor identity and dismisses an active GNOME overview only during a verified client launch.",
     "role": "adapter",
-    "sha256": "c5b213948d1a8016f9e8821a4423725df4640d6d66c99dd7a657e390e75decb9"
+    "sha256": "1f15f7b3a6bd5fe56667eaae7d4c4505c7e2b00db7a0eab3cd10b742872e01a3"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
