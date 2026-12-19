@@ -33,6 +33,20 @@ struct WorkbenchWorkflowTests {
         #expect(!WorkbenchWorkflow.restoreProject(explicit: true))
     }
 
+    @Test func syncAndDispatchFailuresRemainVisible() {
+        typealias Flow = WorkbenchWorkflow
+        #expect(Flow.syncReply(current: false, failed: true) == .ignore)
+        #expect(Flow.syncReply(current: true, ticket: false, failed: false) == .ignore)
+        #expect(Flow.syncReply(current: true, failed: true) == .report)
+        #expect(Flow.syncReply(current: true, failed: true, preserve: false) == .disconnect)
+        #expect(Flow.changeStatus("settled", error: "failed") == .failed)
+        #expect(Flow.changeStatus("unrecognized", error: nil) == .failed)
+        #expect(Flow.changeStatus("sampled", error: nil) == .sampled)
+        #expect(Flow.changeStatus("SETTLED", error: nil) == .settled)
+        #expect(Flow.failure(remote: true, uncertain: false).issues)
+        #expect(Flow.idle(asleep: false, frame: true, error: true) == .issues)
+    }
+
     @Test func hostEventBoundaries() {
         typealias Flow = WorkbenchWorkflow
         #expect(!Flow.acceptPinReply(current: false, identity: true, pending: true, present: true))

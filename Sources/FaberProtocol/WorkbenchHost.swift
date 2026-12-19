@@ -394,3 +394,22 @@ extension WorkbenchWorkflow {
         faber_workbench_initial_v1(explicit, saved, available)
     }
 }
+
+extension WorkbenchWorkflow {
+    package enum ChangeStatus: UInt8 { case failed, settled, sampled }
+    package static func changeStatus(_ status: String?, error: String?) -> ChangeStatus {
+        var value = status ?? ""
+        let code = value.withUTF8 { faber_workbench_change_status_v1($0.baseAddress, $0.count, error?.isEmpty == false) }
+        return ChangeStatus(rawValue: code) ?? .failed
+    }
+
+    package enum SyncReply: UInt8 { case ignore, apply, report, disconnect }
+    package static func syncReply(current: Bool, ticket: Bool = true, failed: Bool, preserve: Bool = true) -> SyncReply {
+        SyncReply(rawValue: faber_workbench_sync_reply_v1(current, ticket, failed, preserve)) ?? .ignore
+    }
+
+    package enum Idle: UInt8 { case offline, settled, asleep, issues }
+    package static func idle(asleep: Bool, frame: Bool, error: Bool) -> Idle {
+        Idle(rawValue: faber_workbench_idle_v1(asleep, frame, error)) ?? .issues
+    }
+}

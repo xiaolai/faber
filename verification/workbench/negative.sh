@@ -39,3 +39,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/status" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `frame_status` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/else if settled == 1 {1} else {0}/else if settled == 1 {1} else {1}/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/status" >"$scratch/log" 2>&1; then
+    echo "An unknown change acknowledgement was accepted" >&2
+    exit 1
+fi
+grep -F 'error: `change_status` has goals' "$scratch/log"

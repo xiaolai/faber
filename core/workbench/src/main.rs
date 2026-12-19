@@ -132,6 +132,10 @@ fn main() -> ExitCode {
                     comparison(a, b, nums[0]),
                     faber_workbench_sampled_v1(nums[0]) as u8,
                     faber_workbench_initial_v1(a, b, c) as u8,
+                    change_status(a, b, c),
+                    faber_session_failure_v1(a, b),
+                    faber_workbench_sync_reply_v1(a, b, c, s),
+                    faber_workbench_idle_v1(a, b, c),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

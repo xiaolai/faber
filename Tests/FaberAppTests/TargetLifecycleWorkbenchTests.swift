@@ -14,6 +14,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     var sessions: [DaemonSessionSummary] = []
     var capabilities: [FaberPlatform: DaemonRuntimeCapability] = [:]
     var rejectStop = false
+    var changeStatus = "sampled"
+    var rejectPinList = false
     var pinReply: PinRecord?
     private var resolutionRequests: [String] = []
     var pinResolutions: [String] { lock.withLock { resolutionRequests } }
@@ -149,7 +151,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         lock.withLock {
             changes.append((session, routeId, theme, viewport))
             return [session: TargetSetSessionResult(
-                status: "sampled", frameSha256: nil, epoch: UInt64(changes.count + 1), unverifiedSettings: nil, error: nil
+                status: changeStatus, frameSha256: nil, epoch: UInt64(changes.count + 1), unverifiedSettings: nil, error: nil
             )]
         }
     }
@@ -219,7 +221,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func listPins(projectId: String?) async throws -> [PinRecord] {
-        []
+        if rejectPinList { throw DaemonClientError.invalidResponse("pin list rejected") }
+        return []
     }
 
     func verifyPin(pinId: String) async throws -> PinRecord? {
@@ -306,6 +309,38 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.selectedPinId == "permanent")
         #expect(vm.resolvedPins.first?.pinId == "permanent")
         #expect(vm.resolvedPins.first?.resolvedAt == "confirmed")
+    }
+
+    @Test("Failed target status without an error string cannot be accepted or trigger inspection")
+    func failedChangeWithoutMessage() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        bridge.changeStatus = "failed"
+        bridge.suppliesLinuxInspection = true
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge,
+                                    userDefaults: makeIsolatedDefaults())
+        let index = try #require(vm.targets.firstIndex { $0.id == "webDesktop" })
+        vm.targets[index].bindSession("web-session")
+        vm.focusTarget("webDesktop")
+        vm.daemonConnected = true
+        await vm.applyScenarioToScope()
+        #expect(bridge.changes.count == 1)
+        #expect(bridge.inspectedEpochs.isEmpty)
+        #expect(vm.targets[index].statusWord == .issues)
+        #expect(!vm.targets[index].isApplying)
+        #expect(vm.targets[index].lastError?.contains("failed") == true)
+    }
+
+    @Test("Failed pin list remains visible even when session.list succeeded")
+    func failedPinSync() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        bridge.rejectPinList = true
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge,
+                                    userDefaults: makeIsolatedDefaults())
+        await vm.connectAndSyncWithDaemon()
+        #expect(vm.daemonConnected)
+        #expect(vm.lastPinFeedback?.contains("pin list rejected") == true)
+        #expect(vm.runLedger.first?.kind == "pins.op")
+        #expect(vm.runLedger.first?.verdict == "ERROR")
     }
 
     @Test("Route picker intersects target declarations and rejects unrelated scenarios before RPC")

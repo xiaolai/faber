@@ -156,7 +156,7 @@ pub extern "C" fn faber_session_route_v1(declared: bool, alias_match: bool) -> u
 /// bit 0 mark issues, bit 1 refresh without replay.
 #[no_mangle]
 pub extern "C" fn faber_session_failure_v1(remote: bool, uncertain: bool) -> u8 {
-    u8::from(!remote || uncertain) | (u8::from(remote || uncertain) << 1)
+    1 | (u8::from(remote || uncertain) << 1)
 }
 
 /// An era shift is relevant only for an observed, failing comparison.

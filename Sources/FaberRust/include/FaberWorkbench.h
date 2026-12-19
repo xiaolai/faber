@@ -121,3 +121,6 @@ typedef struct {
 } FaberCompareItem;
 typedef struct { size_t matched, focus; uint8_t columns; } FaberComparePlan;
 FaberComparePlan faber_workbench_compare_v1(FaberCompareItem *items, size_t count, bool phone, bool cross);
+uint8_t faber_workbench_change_status_v1(const uint8_t *data, size_t count, bool failed);
+uint8_t faber_workbench_sync_reply_v1(bool current, bool ticket, bool failed, bool preserve);
+uint8_t faber_workbench_idle_v1(bool asleep, bool frame, bool error);

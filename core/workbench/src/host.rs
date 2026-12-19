@@ -601,6 +601,64 @@ pub unsafe extern "C" fn faber_workbench_compare_v1(
     )
 }
 
+pub fn change_status(failed: bool, settled: bool, sampled: bool) -> u8 {
+    if failed {
+        0
+    } else if sampled {
+        2
+    } else {
+        u8::from(settled)
+    }
+}
+
+/// # Safety
+/// The status buffer must be readable for count bytes and remain valid until return.
+#[no_mangle]
+pub unsafe extern "C" fn faber_workbench_change_status_v1(
+    data: *const u8,
+    count: usize,
+    failed: bool,
+) -> u8 {
+    if data.is_null() || count > isize::MAX as usize {
+        return 0;
+    }
+    let status = unsafe { std::slice::from_raw_parts(data, count) };
+    change_status(
+        failed,
+        status.eq_ignore_ascii_case(b"settled"),
+        status.eq_ignore_ascii_case(b"sampled"),
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_sync_reply_v1(
+    current: bool,
+    ticket: bool,
+    failed: bool,
+    preserve: bool,
+) -> u8 {
+    if !current || !ticket {
+        0
+    } else if !failed {
+        1
+    } else if preserve {
+        2
+    } else {
+        3
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_workbench_idle_v1(asleep: bool, frame: bool, error: bool) -> u8 {
+    if error {
+        3
+    } else if asleep {
+        2
+    } else {
+        u8::from(frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

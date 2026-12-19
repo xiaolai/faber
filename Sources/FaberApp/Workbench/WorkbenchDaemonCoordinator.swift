@@ -109,10 +109,17 @@ extension WorkbenchViewModel {
                 stage = .inspected
             case .pins:
                 let project = manifest.project.id
-                if let remote = try? await daemonClient.listPins(projectId: project),
-                   context == projectContext, ticket == syncTicket {
+                do {
+                    let remote = try await daemonClient.listPins(projectId: project)
+                    guard WorkbenchWorkflow.syncReply(current: context == projectContext,
+                        ticket: ticket == syncTicket, failed: false) == .apply else { return }
                     pins = WorkbenchWorkflow.reconcilePins(local: pins, remote: remote, project: project,
-                                                            pending: unsyncedPinIDs)
+                                                           pending: unsyncedPinIDs)
+                } catch {
+                    guard WorkbenchWorkflow.syncReply(current: context == projectContext,
+                        ticket: ticket == syncTicket, failed: true) == .report else { return }
+                    lastPinFeedback = error.localizedDescription
+                    reportSyncFailure("pins.op", error)
                 }
                 stage = .finished
             }
@@ -121,18 +128,28 @@ extension WorkbenchViewModel {
 
     private func reportSessionListFailure(_ error: Error) {
         daemonConnected = false
+        reportSyncFailure("session.list", error)
+    }
+
+    private func reportSyncFailure(_ method: String, _ error: Error) {
         daemonError = error.localizedDescription
+        recordLedgerEntry(kind: method, verdict: "ERROR", detail: error.localizedDescription)
         FaberErrorLog.log(level: .error, source: .app, component: "workbench.daemon",
-                          rpcMethod: "session.list", message: error.localizedDescription)
+                          rpcMethod: method, message: error.localizedDescription)
     }
 
     func refreshRuntimeCapabilities(sync: UUID? = nil) async {
         let context = projectContext
-        guard let capabilities = try? await daemonClient.runtimeCapabilities(),
-              context == projectContext, sync == nil || sync == syncTicket else {
-            return
+        do {
+            let capabilities = try await daemonClient.runtimeCapabilities()
+            guard WorkbenchWorkflow.syncReply(current: context == projectContext,
+                ticket: sync == nil || sync == syncTicket, failed: false) == .apply else { return }
+            applyRuntimeCapabilities(capabilities)
+        } catch {
+            guard WorkbenchWorkflow.syncReply(current: context == projectContext,
+                ticket: sync == nil || sync == syncTicket, failed: true) == .report else { return }
+            reportSyncFailure("runtime.capabilities", error)
         }
-        applyRuntimeCapabilities(capabilities)
     }
 
     private func applyRuntimeCapabilities(_ capabilities: [FaberPlatform: DaemonRuntimeCapability]) {
@@ -156,7 +173,12 @@ extension WorkbenchViewModel {
             applyDaemonSessions(sessions, preservingErrors: preservingErrors)
             return true
         } catch {
-            if context == projectContext && !preservingErrors { reportSessionListFailure(error) }
+            switch WorkbenchWorkflow.syncReply(current: context == projectContext,
+                failed: true, preserve: preservingErrors) {
+            case .disconnect: reportSessionListFailure(error)
+            case .report: reportSyncFailure("session.list", error)
+            case .ignore, .apply: break
+            }
             return false
         }
     }
@@ -346,10 +368,22 @@ extension WorkbenchViewModel {
         targets[idx].lastError = nil
         let context = projectContext
         Task { @MainActor [weak self, daemonClient] in
-            let sessions = try? await daemonClient.listSessions(targetId: id, platform: .linux)
+            let sessions: [DaemonSessionSummary]
+            do {
+                sessions = try await daemonClient.listSessions(targetId: id, platform: .linux)
+            } catch {
+                guard let self, let index = self.targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }),
+                      WorkbenchWorkflow.external(context: context == self.projectContext,
+                        epoch: self.targets[index].epoch == epoch, applying: self.targets[index].isApplying,
+                        matched: false, error: true) == .mismatch else { return }
+                self.targets[index].lastError = error.localizedDescription
+                self.targets[index].statusWord = .issues
+                self.reportSyncFailure("session.list", error)
+                return
+            }
             guard let self, let index = self.targets.firstIndex(where: { $0.id == id && $0.sessionId == sid })
             else { return }
-            let row = sessions?.first(where: { $0.session == sid && $0.targetId == id && $0.epoch == epoch })
+            let row = sessions.first(where: { $0.session == sid && $0.targetId == id && $0.epoch == epoch })
             let effect = WorkbenchWorkflow.external(context: context == self.projectContext,
                 epoch: self.targets[index].epoch == epoch, applying: self.targets[index].isApplying,
                 matched: row.map { self.matchesProject($0, target: self.targets[index]) } == true,
@@ -438,7 +472,13 @@ extension WorkbenchViewModel {
             guard let idx = targets.firstIndex(where: { $0.id == id }) else { continue }
             guard let sid = targets[idx].sessionId else {
                 targets[idx].isApplying = false
-                targets[idx].statusWord = targets[idx].isAsleep ? .asleep : (targets[idx].lastGoodFrame != nil ? .settled : .offline)
+                switch WorkbenchWorkflow.idle(asleep: targets[idx].isAsleep, frame: targets[idx].lastGoodFrame != nil,
+                                              error: targets[idx].auditReceipt?.status == .fail) {
+                case .offline: targets[idx].statusWord = .offline
+                case .asleep: targets[idx].statusWord = .asleep
+                case .settled: targets[idx].statusWord = .settled
+                case .issues: targets[idx].statusWord = .issues
+                }
                 continue
             }
 
@@ -468,10 +508,14 @@ extension WorkbenchViewModel {
                 )
                 guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
                 targets[idx].isApplying = false
+                let changeStatus = WorkbenchWorkflow.changeStatus(results[sid]?.status, error: results[sid]?.error)
                 let decision = WorkbenchWorkflow.receipt(current: context == projectContext,
-                    received: results[sid] != nil, failed: results[sid]?.error?.isEmpty == false,
+                    received: results[sid] != nil, failed: changeStatus == .failed,
                     media: targets[idx].mediaError != nil, epoch: targets[idx].epoch, incoming: results[sid]?.epoch)
-                guard decision != .discard else { continue }
+                guard decision != .discard else {
+                    applyFrameStatus(at: idx)
+                    continue
+                }
                 guard decision != .missing, let res = results[sid] else {
                     let msg = "Missing target.set result for session \(sid)"
                     targets[idx].lastError = msg
@@ -494,7 +538,9 @@ extension WorkbenchViewModel {
                 let unverified = res.unverifiedSettings ?? []
                 targets[idx].unverifiedSettings = unverified
 
-                if decision == .failed, let err = res.error {
+                if decision == .failed {
+                    let err = res.error.flatMap { $0.isEmpty ? nil : $0 }
+                        ?? "Unconfirmed target.set status: \(res.status)"
                     targets[idx].lastError = err
                     targets[idx].statusWord = .issues
                     FaberErrorLog.log(
@@ -516,7 +562,7 @@ extension WorkbenchViewModel {
                         targets[idx].latestObservation = nil
                     }
                     let status = WorkbenchWorkflow.status(sampled: targets[idx].captureKind == .sampledPreview
-                        || res.status.lowercased() == "sampled", extra: !unverified.isEmpty)
+                        || changeStatus == .sampled, extra: !unverified.isEmpty)
                     targets[idx].statusWord = status == .sampled ? .sampled : .live
                     if !unverified.isEmpty {
                         recordLedgerEntry(
@@ -958,52 +1004,21 @@ extension WorkbenchViewModel {
         let agentFailure = (error as? AgentFailure) ?? (error as? DaemonClientError)?.agentFailureValue
         let outcome = WorkbenchWorkflow.outcome(remote: agentFailure != nil, transport: error is POSIXError,
             ambiguous: (error as? DaemonClientError)?.isAmbiguousPostDispatchFailure == true)
-        if outcome == .remote, let failure = agentFailure {
-            targets[idx].lastError = "\(failure.code.rawValue): \(failure.message)"
-            if WorkbenchWorkflow.failure(remote: true, uncertain: failure.code == .outcomeUnknown).issues {
-                targets[idx].statusWord = .issues
-            }
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
-                component: "workbench.\(actionKind)",
-                platform: targets[idx].platform.rawValue,
-                sessionId: targets[idx].sessionId,
-                rpcMethod: actionKind,
-                errorCode: failure.code.rawValue,
-                message: failure.message
-            )
-            recordLedgerEntry(
-                kind: actionKind,
-                verdict: failure.code.rawValue,
-                detail: "\(targets[idx].displayTitle): \(failure.message)"
-            )
-            await refreshSessionsFromDaemon(preservingErrors: true)
-            return
-        }
-
-        let isAmbiguous = outcome == .uncertain
-        targets[idx].lastError = error.localizedDescription
-        targets[idx].statusWord = .issues
+        let uncertain = outcome == .uncertain || agentFailure?.code == .outcomeUnknown
+        let plan = WorkbenchWorkflow.failure(remote: outcome == .remote, uncertain: uncertain)
+        let message = agentFailure?.message ?? error.localizedDescription
+        let code = agentFailure?.code.rawValue ?? (uncertain ? "OUTCOME_UNKNOWN" : nil)
+        targets[idx].lastError = agentFailure.map { "\($0.code.rawValue): \(message)" } ?? message
+        if plan.issues { targets[idx].statusWord = .issues }
         FaberErrorLog.log(
-            level: .error,
-            source: .app,
-            component: "workbench.\(actionKind)",
-            platform: targets[idx].platform.rawValue,
-            sessionId: targets[idx].sessionId,
-            rpcMethod: actionKind,
-            errorCode: isAmbiguous ? "OUTCOME_UNKNOWN" : nil,
-            message: error.localizedDescription,
+            level: .error, source: .app, component: "workbench.\(actionKind)",
+            platform: targets[idx].platform.rawValue, sessionId: targets[idx].sessionId,
+            rpcMethod: actionKind, errorCode: code, message: message,
             remediation: (error as? DaemonClientError)?.remediationMessage
         )
-        recordLedgerEntry(
-            kind: actionKind,
-            verdict: isAmbiguous ? "OUTCOME_UNKNOWN" : "ERROR",
-            detail: "\(targets[idx].displayTitle): \(error.localizedDescription)"
-        )
-        if WorkbenchWorkflow.failure(remote: false, uncertain: isAmbiguous).refresh {
-            await refreshSessionsFromDaemon(preservingErrors: true)
-        }
+        recordLedgerEntry(kind: actionKind, verdict: code ?? "ERROR",
+                          detail: "\(targets[idx].displayTitle): \(message)")
+        if plan.refresh { await refreshSessionsFromDaemon(preservingErrors: true) }
     }
 
     // MARK: - Observation, Contrast & Audit Updates

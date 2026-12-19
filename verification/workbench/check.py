@@ -68,6 +68,8 @@ def main(model, rust):
         expected_policy.extend([4 if a else min(3,n),
                                 0 if a!=b else 1 if not a else {2:1,3:2,6:3,7:4}.get(n,5),
                                 int(n==6), (1-a)*b*c])
+        expected_policy.extend([(1-a)*(2 if c else b), 1+2*max(a,b),
+                                a*b*(1+c*(2-s)), 3 if c else 2 if a else b])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):
