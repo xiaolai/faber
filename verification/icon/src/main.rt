@@ -917,6 +917,31 @@ pub fn cutout(opaque:u64,ratio:u64,size:u64,width:u64) -> u64
     else if (size < 25) & (47 < width) { 2 } else { 1 }
 }
 
+#[total]
+pub fn grain(bucket:u64,brush:u64) -> u64
+    ensures { brush ≡ 0 → bucket < 40 → result ≡ 1 }
+    ensures { brush ≡ 0 → 215 < bucket → result ≡ 2 }
+    ensures { brush ≡ 1 → bucket < 72 → result ≡ 1 }
+    ensures { brush ≡ 1 → 184 < bucket → result ≡ 2 }
+    ensures { 71 < bucket → bucket < 185 → result ≡ 0 }
+{
+    if brush == 1 {
+        if bucket < 72 { 1 } else if 184 < bucket { 2 } else { 0 }
+    } else if bucket < 40 { 1 } else if 215 < bucket { 2 } else { 0 }
+}
+
+#[total]
+pub fn material_steps(preset:u64) -> u64
+    ensures { preset ≡ 1 → result ≡ 3 }
+    ensures { preset ≡ 6 → result ≡ 3 }
+    ensures { preset ≡ 5 → result ≡ 1 }
+    ensures { 1 < preset → preset < 5 → result ≡ 2 }
+    ensures { 6 < preset → result ≡ 0 }
+{
+    if (preset == 1) | (preset == 6) { 3 } else if preset == 5 { 1 }
+    else if (1 < preset) & (preset < 5) { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -940,7 +965,7 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
             publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
@@ -949,6 +974,6 @@ fn main() {
             authorize(current,enabled,n,overridden),launch(current,enabled,overridden),
             timing(n,selected,code,current,enabled),safety(current,enabled,overridden),
             fresh(n,selected),spacing(code),header(schema,current,selected,enabled),
-            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
+            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),grain(code,enabled),material_steps(platform),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
     }
 }

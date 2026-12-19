@@ -32,7 +32,7 @@ def main(model, rust):
     if len(actual) != len(rows) or len(expected) != len(rows):
         raise ValueError("incomplete comparison")
     for row, got, want in zip(rows, actual, expected):
-        schema, name, targets, canvas, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, *pixels = map(int, want.split())
+        schema, name, targets, canvas, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, grain, material_steps, *pixels = map(int, want.split())
         issues = schema + 2 * name + 4 * targets + 8 * canvas
         if json.loads(got) != dict(issues=issues, plate=plate, position=position,
                                   deletion=deletion, publish=publish, refine=refine, scan=scan, background=background, install=install, undo=undo, slug=slug,
@@ -44,7 +44,7 @@ def main(model, rust):
                                   color=color, compiler=compiler, master=master, mask_name=mask_name,
                                   snapshot=snapshot, studio_target=studio_target, render_plan=render_plan, project_scan=project_scan,
                                   stroke=stroke,zone=zone,outside=outside,placement=placement,snap=snap,desktop=desktop,contrast=contrast,
-                                  layer=layer,tray_style=tray_style,work_size=work_size,edge_width=edge_width,cutout=cutout):
+                                  layer=layer,tray_style=tray_style,work_size=work_size,edge_width=edge_width,cutout=cutout,grain=grain,material_steps=material_steps):
             raise ValueError((row, want, got))
     print(json.dumps({"ok": True, "iconCases": len(rows)}))
 

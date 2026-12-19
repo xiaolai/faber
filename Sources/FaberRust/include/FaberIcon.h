@@ -91,3 +91,12 @@ FaberLayerFit faber_icon_layer_v1(size_t,size_t,int64_t,bool);
 FaberTrayPlan faber_icon_tray_plan_v1(bool,uint8_t,size_t,double,double);
 FaberTrayDot faber_icon_dot_v1(size_t,size_t);
 bool faber_icon_mask_v1(uint8_t*,size_t,FaberTrayMask);
+typedef struct {
+    double a[4],b[4],c[4],middle,x,y,u,v,radius;
+    size_t width,height;
+    bool extend;
+} FaberPaint;
+uint8_t faber_icon_material_steps_v1(uint8_t);
+FaberPaint faber_icon_material_v1(uint8_t,uint8_t,size_t);
+bool faber_icon_grain_v1(uint8_t,size_t,uint8_t*,size_t);
+FaberPaint faber_icon_gradient_v1(size_t,bool,double);
