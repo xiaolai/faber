@@ -38,3 +38,7 @@ bool faber_era_sdk_v1(int64_t minimum,int64_t target,int64_t compile);
 bool faber_era_apple_v1(bool shared,bool mac,bool ios);
 uint8_t faber_era_range_v1(const char *target,const char *since,const char *until,bool harmony);
 const char *faber_project_starter_v1(void);
+uint8_t faber_project_manifest_v1(bool loaded,bool missing,bool legacy);
+bool faber_project_editable_v1(bool yaml,bool yml,bool exists);
+const char *faber_project_toolkit_v1(bool gnome);
+uint8_t faber_project_selection_v1(bool web,bool desktop,bool route,bool valid);

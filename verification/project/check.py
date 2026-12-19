@@ -30,7 +30,10 @@ def reference(p, s, flow, profile, op, pt, payload):
     pairs = int((flow or pt) and flow == profile and pt == payload)
     window = 2 if not flow else int(profile and pt)
     scope = next((i for i, v in enumerate((flow, profile, pt, payload), 1) if v), 0)
-    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe, int(not flow or profile or pt or payload), desktop, command, document, publish, pairs, window, scope]
+    manifest = (1 + pt) if flow else 3 * int(profile and not pt)
+    selection = (2 - pt) * payload if profile and not flow else 4 - pt
+    editable = int(pt and (flow or profile))
+    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe, int(not flow or profile or pt or payload), desktop, command, document, publish, pairs, window, scope, manifest, selection, editable]
 
 
 def compare(rows, model, rust):

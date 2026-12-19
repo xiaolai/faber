@@ -34,8 +34,9 @@ package struct ProjectDocument {
 
     package var yamlURL: URL? {
         let yaml = source ?? root.appendingPathComponent(FaberManifest.defaultRelativePath)
-        guard ["yaml", "yml"].contains(yaml.pathExtension.lowercased()),
-              FileManager.default.fileExists(atPath: yaml.path) else { return nil }
+        let suffix = yaml.pathExtension.lowercased()
+        guard faber_project_editable_v1(suffix == "yaml", suffix == "yml",
+                                        FileManager.default.fileExists(atPath: yaml.path)) else { return nil }
         return yaml
     }
 }

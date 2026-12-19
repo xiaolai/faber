@@ -52,6 +52,9 @@ fn main() -> Result<(), &'static str> {
             faber_project_pairs_v1(a, b, c, d) as u16,
             window(a, b, c) as u16,
             faber_project_scope_v1(a, b, c, d) as u16,
+            faber_project_manifest_v1(a, b, c) as u16,
+            faber_project_selection_v1(a, b, c, d) as u16,
+            faber_project_editable_v1(a, b, c) as u16,
         ];
         println!(
             "{:?}",

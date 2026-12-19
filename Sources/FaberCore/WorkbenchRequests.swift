@@ -52,7 +52,8 @@ package struct WorkbenchRequests {
         let source = faber_project_scope_v1(false, false, viewport != nil, spec.viewport != nil)
         let size = (source == 3 ? viewport : spec.viewport) ?? policy.defaultViewport
         let binding = faber_project_scope_v1(spec.platform == .web, spec.desktop != nil, false, false)
-        if binding == 2 && !WorkbenchWorkflow.validViewport(size) { throw Failure.viewport }
+        guard faber_project_selection_v1(spec.platform == .web, spec.desktop != nil, false,
+                                         WorkbenchWorkflow.validViewport(size)) != 0 else { throw Failure.viewport }
         postureScope = WorkbenchPolicy.scope(platform: spec.platform, declared: policy.disclosedPostures.count)
         declared = !manifest.routes.isEmpty
         let ids = WorkbenchWorkflow.routes(manifest, targets: [id], desktops: spec.desktop == nil ? [] : [id]).ids
@@ -66,7 +67,11 @@ package struct WorkbenchRequests {
     }
 
     package func change(session: String, route: String, selection: Selection = .init()) throws -> WorkbenchWorkflow.ChangeRequest {
-        let desktop = faber_project_scope_v1(target.platform == .web, target.desktop != nil, false, false) == 2
+        let layout = faber_project_selection_v1(target.platform == .web, target.desktop != nil,
+                                                !route.isEmpty, start.viewport.map(WorkbenchWorkflow.validViewport) ?? false)
+        guard layout != 0 else { throw Failure.viewport }
+        let desktop = layout == 1 || layout == 2
+        let routeID = layout == 1 || layout == 3 ? route : nil
         let size = desktop ? start.viewport : nil
         switch WorkbenchWorkflow.scenario(populated: true, declared: declared, bound: routes[route] != nil,
                                          viewport: size, contrast: selection.contrast == "increased") {
@@ -77,7 +82,7 @@ package struct WorkbenchRequests {
         }
         let posture = WorkbenchPolicy.broadcast(scope: postureScope, selected: selection.posture ?? start.posture ?? .phone,
                                                 current: start.posture)
-        return .init(session: session, routeId: route.isEmpty ? nil : route, fixture: desktop ? nil : selection.fixture,
+        return .init(session: session, routeId: routeID, fixture: desktop ? nil : selection.fixture,
                      theme: selection.theme, contrast: desktop ? nil : selection.contrast,
                      textScale: desktop ? nil : selection.textScale, locale: desktop ? nil : selection.locale,
                      posture: posture, viewport: size, scope: selection.scope.wireName)

@@ -13,10 +13,7 @@ public enum LinuxDesktop: String, Codable, CaseIterable, Sendable {
         }
     }
     public var toolkit: String {
-        switch self {
-        case .gnome: "gtk4"
-        case .kde: "kirigami"
-        }
+        String(cString: faber_project_toolkit_v1(self == .gnome))
     }
 }
 
@@ -157,7 +154,7 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     }
 
     public static func load(from url: URL) throws -> Self {
-        if url.lastPathComponent == "faber.routes.json" {
+        if faber_project_manifest_v1(true, false, url.lastPathComponent == "faber.routes.json") == 2 {
             return try Self(legacyJSON: Data(contentsOf: url))
         }
         return try parse(yaml: String(contentsOf: url, encoding: .utf8))
@@ -168,7 +165,9 @@ public struct FaberManifest: Codable, Equatable, Sendable {
     public static func load(fromRepo root: URL) throws -> Self {
         do {
             return try load(from: root.appendingPathComponent(defaultRelativePath))
-        } catch CocoaError.fileReadNoSuchFile {
+        } catch {
+            let missing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+            guard faber_project_manifest_v1(false, missing, false) == 3 else { throw error }
             return try load(from: root.appendingPathComponent(legacyRelativePath))
         }
     }

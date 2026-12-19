@@ -259,3 +259,55 @@ mod tests {
         assert_eq!(range("6", "5", Some("6."), false), 5);
     }
 }
+
+/// A missing primary file is the only path to the legacy document.
+#[no_mangle]
+pub extern "C" fn faber_project_manifest_v1(loaded: bool, missing: bool, legacy: bool) -> u8 {
+    match (loaded, missing, legacy) {
+        (true, _, false) => 1,
+        (true, _, true) => 2,
+        (false, true, false) => 3,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_project_editable_v1(yaml: bool, yml: bool, exists: bool) -> bool {
+    exists && (yaml || yml)
+}
+#[no_mangle]
+pub extern "C" fn faber_project_toolkit_v1(gnome: bool) -> *const std::ffi::c_char {
+    if gnome {
+        c"gtk4".as_ptr()
+    } else {
+        c"kirigami".as_ptr()
+    }
+}
+/// The layout decides which fields can accompany a target change.
+#[no_mangle]
+pub extern "C" fn faber_project_selection_v1(
+    web: bool,
+    desktop: bool,
+    route: bool,
+    valid: bool,
+) -> u8 {
+    if !web && desktop {
+        if !valid {
+            0
+        } else if route {
+            1
+        } else {
+            2
+        }
+    } else if route {
+        3
+    } else {
+        4
+    }
+}
+#[test]
+fn manifest_read_failures_are_terminal() {
+    assert_eq!(faber_project_manifest_v1(false, false, false), 0);
+    assert_eq!(faber_project_manifest_v1(false, true, true), 0);
+    assert_eq!(faber_project_manifest_v1(false, true, false), 3);
+    assert_eq!(faber_project_manifest_v1(true, false, false), 1);
+}
