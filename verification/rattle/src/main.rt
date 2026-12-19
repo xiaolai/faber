@@ -1,0 +1,114 @@
+// Millisecond timestamps and positive numeric identities. Zero denotes no owner.
+#[total]
+pub fn held(owner: u64, expiry: u64, now: u64, generation: u64, expected: u64, agent: u64) -> bool
+    ensures { result ≡ true → (owner ≡ agent) × (generation ≡ expected) × (now < expiry) × (0 < owner) }
+    ensures { (owner ≡ agent) → (generation ≡ expected) → (now < expiry) → (0 < owner) → result ≡ true }
+{
+    (owner != 0) & (expiry > now) & (generation == expected) & (owner == agent)
+}
+
+#[total]
+pub fn claim(owner: u64, expiry: u64, now: u64, generation: u64, agent: u64) -> bool
+    ensures { result ≡ true → (0 < agent) × (generation + 1 < 2 ^ 64) × (now + 90000 < 2 ^ 64) }
+    ensures { (0 < owner) → (now < expiry) → result ≡ false }
+    ensures { (0 < agent) → (generation + 1 < 2 ^ 64) → (now + 90000 < 2 ^ 64) → (owner ≡ 0) ⊎ (expiry ≤ now) → result ≡ true }
+{
+    (agent != 0) & ((owner == 0) | (expiry <= now)) & (generation != u64::MAX) & (now <= 18446744073709461615)
+}
+
+#[total]
+pub fn permit(op: u64, current: bool, matches: u64, now: u64) -> bool
+    ensures { result ≡ true → (op ≡ 5) ⊎ (current ≡ true) }
+    ensures { result ≡ true → (op ≡ 2) ⊎ (op ≡ 3) ⊎ (op ≡ 4) ⊎ (op ≡ 5) ⊎ (op ≡ 6) }
+    ensures { op ≡ 1 → result ≡ false }
+    ensures { (op ≡ 5) → (matches ≡ 1) → result ≡ true }
+    ensures { current ≡ true → ((op ≡ 3) ⊎ (op ≡ 4) ⊎ (op ≡ 6)) → result ≡ true }
+    ensures { current ≡ true → op ≡ 2 → now + 90000 < 2 ^ 64 → result ≡ true }
+    ensures { op ≡ 5 → result ≡ true → matches ≡ 1 }
+    ensures { op ≡ 2 → result ≡ true → now + 90000 < 2 ^ 64 }
+{
+    ((op == 5) & (matches == 1)) |
+        (current & (((op == 2) & (now <= 18446744073709461615)) | (op == 3) | (op == 4) | (op == 6)))
+}
+
+#[total]
+pub fn next_generation(generation: u64, take: bool) -> u64
+    ensures { (take ≡ true) → (generation + 1 < 2 ^ 64) → result ≡ generation + 1 }
+    ensures { (take ≡ false) → result ≡ generation }
+{
+    if take && generation < u64::MAX { generation + 1 } else { generation }
+}
+
+#[total]
+pub fn deadline(now: u64) -> u64
+    ensures { now + 90000 < 2 ^ 64 → result ≡ now + 90000 }
+{
+    if now <= 18446744073709461615 { now + 90000 } else { 0 }
+}
+
+#[total]
+pub fn decide(owner: u64, generation: u64, expiry: u64, op: u64, now: u64, agent: u64, expected: u64, matches: u64) -> bool
+    ensures { (op ≡ 1) → (0 < agent) → (generation + 1 < 2 ^ 64) → (now + 90000 < 2 ^ 64) → (owner ≡ 0) ⊎ (expiry ≤ now) → result ≡ true }
+    ensures { (owner ≡ agent) → (generation ≡ expected) → (now < expiry) → (0 < owner) → ((op ≡ 3) ⊎ (op ≡ 4) ⊎ (op ≡ 6) ⊎ ((op ≡ 2) × (now + 90000 < 2 ^ 64))) → result ≡ true }
+    ensures { (op ≡ 1) → (0 < owner) → (now < expiry) → result ≡ false }
+    ensures { (op ≡ 1) → (result ≡ true) → (generation + 1 < 2 ^ 64) × (0 < agent) }
+    ensures { (result ≡ true) → (op ≡ 1) ⊎ (op ≡ 5) ⊎ ((owner ≡ agent) × (generation ≡ expected) × (now < expiry) × (0 < owner)) }
+    ensures { (result ≡ true) → ((op ≡ 1) ⊎ (op ≡ 2)) → now + 90000 < 2 ^ 64 }
+    ensures { (op ≡ 5) → result ≡ true → matches ≡ 1 }
+    ensures { (op ≡ 5) → (matches ≡ 1) → result ≡ true }
+{
+    let current = held(owner, expiry, now, generation, expected, agent);
+    let take = (op == 1) & claim(owner, expiry, now, generation, agent);
+    take | permit(op, current, matches, now)
+}
+
+#[total]
+pub fn next_owner(owner: u64, agent: u64, op: u64, accepted: bool) -> u64
+    ensures { accepted ≡ false → result ≡ owner }
+    ensures { accepted ≡ true → op ≡ 3 → result ≡ 0 }
+    ensures { accepted ≡ true → op ≡ 1 → result ≡ agent }
+    ensures { (op ≡ 2) ⊎ (op ≡ 4) ⊎ (op ≡ 5) ⊎ (op ≡ 6) → result ≡ owner }
+{
+    if accepted & (op == 3) { 0 } else if accepted & (op == 1) { agent } else { owner }
+}
+
+#[total]
+pub fn next_expiry(expiry: u64, now: u64, op: u64, accepted: bool) -> u64
+    ensures { accepted ≡ false → result ≡ expiry }
+    ensures { accepted ≡ true → op ≡ 3 → result ≡ 0 }
+    ensures { accepted ≡ true → (op ≡ 1) ⊎ (op ≡ 2) → now + 90000 < 2 ^ 64 → result ≡ now + 90000 }
+    ensures { (op ≡ 4) ⊎ (op ≡ 5) ⊎ (op ≡ 6) → result ≡ expiry }
+{
+    if accepted & (op == 3) { 0 } else if accepted & ((op == 1) | (op == 2)) { deadline(now) } else { expiry }
+}
+
+#[total]
+pub fn observed(op: u64, accepted: bool) -> bool
+    ensures { result ≡ true → (op ≡ 5) × (accepted ≡ true) }
+    ensures { op ≡ 5 → accepted ≡ true → result ≡ true }
+{
+    accepted & (op == 5)
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let owner: u64 = fields.next().unwrap().parse().unwrap();
+        let generation: u64 = fields.next().unwrap().parse().unwrap();
+        let expiry: u64 = fields.next().unwrap().parse().unwrap();
+        let op: u64 = fields.next().unwrap().parse().unwrap();
+        let now: u64 = fields.next().unwrap().parse().unwrap();
+        let agent: u64 = fields.next().unwrap().parse().unwrap();
+        let expected: u64 = fields.next().unwrap().parse().unwrap();
+        let matches: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let accepted = decide(owner, generation, expiry, op, now, agent, expected, matches);
+        let take = accepted && op == 1;
+        println!("{} {} {} {} {}", accepted as u64, next_owner(owner, agent, op, accepted),
+            next_generation(generation, take), next_expiry(expiry, now, op, accepted),
+            observed(op, accepted) as u64);
+    }
+}
