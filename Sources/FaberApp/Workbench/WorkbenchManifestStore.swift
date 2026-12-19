@@ -73,7 +73,7 @@ extension WorkbenchViewModel {
     }
 
     func findingTag(passed: Bool, platform: FaberPlatform) -> ReviewFindingTag {
-        guard !passed, eraShiftApplies(to: platform) else { return .none }
+        guard WorkbenchWorkflow.eraFinding(observed: true, passed: passed, shifted: eraShiftApplies(to: platform)) else { return .none }
         return .eraShift
     }
 

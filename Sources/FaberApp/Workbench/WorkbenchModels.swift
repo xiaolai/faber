@@ -308,10 +308,12 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
         isApplying = false
     }
 
-    var needsPreviewScene: Bool {
-        desktop != nil && sessionId != nil && (appliedRouteID == nil || linuxRefreshError != nil
-            || (frameGeneration != 0 && frameGeneration != epoch))
+    var previewState: (missing: Bool, sync: Bool) {
+        WorkbenchWorkflow.preview(desktop: desktop != nil, bound: sessionId != nil, applied: appliedRouteID != nil,
+            failed: linuxRefreshError != nil, applying: isApplying, frame: frameGeneration, epoch: epoch)
     }
+
+    var needsPreviewScene: Bool { previewState.missing }
 
     var isRunning: Bool {
         sessionId != nil && !isAsleep

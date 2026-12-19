@@ -160,3 +160,136 @@ package enum WorkbenchWorkflow {
         return true
     }
 }
+
+extension WorkbenchWorkflow {
+    package enum Binding: UInt8 { case keep, detach, bind, desktop, invalidate }
+    package enum Status: UInt8 { case preserve, issues, asleep, sampled, live }
+    package enum Receipt: UInt8 { case discard, missing, failed, resubscribe, inspect }
+    package enum Matrix: UInt8 { case unavailable, sandbox, capture, formal }
+    package enum Stage: UInt8 { case initial, inspected, graded, audited }
+    package enum Effect: UInt8 { case discard, inspect, grade, audit, finish, report }
+
+    package static func binding(_ session: DaemonSessionSummary?, current: String?, busy: Bool,
+                                epoch: UInt64, desktop: Bool) -> Binding {
+        Binding(rawValue: faber_session_step_v1(session != nil, busy, session?.session == current,
+                                               epoch, session?.epoch ?? 0, desktop)) ?? .keep
+    }
+
+    package static func status(media: Bool = false, refresh: Bool = false, preserve: Bool = false,
+                               prior: Bool = false, asleep: Bool = false, sampled: Bool, extra: Bool = false) -> Status {
+        Status(rawValue: faber_session_status_v1(media, refresh, preserve, prior, asleep, sampled, extra)) ?? .preserve
+    }
+
+    package static func capability(desktop: Bool, prior: Bool, verified: Bool) -> Bool {
+        faber_session_capability_v1(desktop, prior, verified)
+    }
+
+    package static func preview(desktop: Bool, bound: Bool, applied: Bool, failed: Bool,
+                                applying: Bool, frame: UInt64, epoch: UInt64) -> (missing: Bool, sync: Bool) {
+        let flags = faber_session_preview_v1(desktop, bound, applied, failed, applying, frame, epoch)
+        return (flags & 1 != 0, flags & 2 != 0)
+    }
+
+    package static func subscribe(bound: Bool, sleeping: Bool, stopping: Bool) -> Bool {
+        faber_session_subscribe_v1(bound, sleeping, stopping)
+    }
+
+    package static func inspection(_ stage: Stage, current: Bool, matching: Bool = true, failed: Bool = false) -> Effect {
+        Effect(rawValue: faber_session_inspect_v1(stage.rawValue, current, matching, failed)) ?? .discard
+    }
+
+    package static func receipt(current: Bool, received: Bool, failed: Bool, media: Bool,
+                                epoch: UInt64, incoming: UInt64?) -> Receipt {
+        Receipt(rawValue: faber_session_result_v1(current, received, failed, media, epoch, incoming ?? epoch)) ?? .discard
+    }
+
+    package static func matrix(sandbox: Bool, path: String?, current: Bool = true,
+                               capture: Bool? = nil, verdict: String? = nil) -> Matrix {
+        let formal = ["PASS", "FAIL"].contains(verdict?.uppercased() ?? "")
+        return Matrix(rawValue: faber_session_matrix_v1(sandbox, path != nil, current,
+                                                        capture.map { $0 ? 1 : 2 } ?? 0, formal)) ?? .unavailable
+    }
+
+    package static func reconcilePins(local: [PinRecord], remote: [PinRecord], project: String,
+                                      pending: Set<String>) -> [PinRecord] {
+        func managed(_ pin: PinRecord) -> Bool {
+            faber_session_pin_merge_v1(pin.projectId == project, pending.contains(pin.pinId))
+        }
+        return local.filter { !managed($0) } + remote.filter(managed)
+    }
+
+    package static func scene(_ route: String, target: String, manifest: FaberManifest) -> String? {
+        let direct = manifest.routes[route]?.targets[target] != nil
+        let alias = manifest.routes.keys.sorted().first { manifest.routes[$0]?.targets[target]?.open == "demo:\(route)" }
+        switch faber_session_route_v1(direct, alias != nil) {
+        case 1: return route
+        case 2: return alias
+        default: return nil
+        }
+    }
+
+    package static func failure(remote: Bool, uncertain: Bool) -> (issues: Bool, refresh: Bool) {
+        let flags = faber_session_failure_v1(remote, uncertain)
+        return (flags & 1 != 0, flags & 2 != 0)
+    }
+
+    package static func eraFinding(observed: Bool, passed: Bool, shifted: Bool) -> Bool {
+        faber_session_scene_v1(observed, passed, shifted)
+    }
+}
+
+extension WorkbenchWorkflow {
+    /// Run only the effects emitted by Rust. Each suspension rechecks session
+    /// identity and the submitted snapshot before publishing a result.
+    @MainActor
+    package static func refresh<Contrast: Sendable>(
+        session: String, epoch: UInt64,
+        current: () -> Bool,
+        displayed: (InspectObservation) -> Bool,
+        inspect: (InspectRequest) async throws -> InspectObservation,
+        grade: (InspectObservation) async -> Contrast,
+        audit: (InspectObservation) async throws -> AuditReceipt,
+        showObservation: (InspectObservation) -> Void,
+        showContrast: (Contrast) -> Void,
+        showAudit: (AuditReceipt) -> Void,
+        report: (Error, String) async -> Void
+    ) async {
+        var stage = Stage.initial
+        var observation: InspectObservation?
+        var contrast: Contrast?
+        var receipt: AuditReceipt?
+        var failure: Error?
+        while true {
+            let matches = observation.map { obs in
+                obs.session == session && obs.epoch == epoch && (stage == .inspected || displayed(obs))
+            } ?? true
+            do {
+                switch inspection(stage, current: current(), matching: matches, failed: failure != nil) {
+                case .discard: return
+                case .inspect:
+                    observation = try await inspect(InspectRequest(session: session, epoch: epoch,
+                        interactive: false, som: false, timeoutMs: 5000))
+                    stage = .inspected
+                case .grade:
+                    guard let observation else { return }
+                    showObservation(observation)
+                    contrast = await grade(observation)
+                    stage = .graded
+                case .audit:
+                    guard let contrast, let observation else { return }
+                    showContrast(contrast)
+                    receipt = try await audit(observation)
+                    stage = .audited
+                case .finish:
+                    if let receipt { showAudit(receipt) }
+                    return
+                case .report:
+                    if let failure { await report(failure, stage == .graded ? "audit.run" : "inspect") }
+                    return
+                }
+            } catch {
+                failure = error
+            }
+        }
+    }
+}

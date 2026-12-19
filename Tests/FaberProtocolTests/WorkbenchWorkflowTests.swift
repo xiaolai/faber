@@ -36,3 +36,37 @@ struct WorkbenchWorkflowTests {
         #expect(pending.isEmpty)
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @MainActor
+    @Test func failedInspectCannotGradeOrReportAStaleFailure() async {
+        for invalidate in [true, false] {
+            var calls: [String] = []
+            var selected = true
+            await WorkbenchWorkflow.refresh(session: "S", epoch: 2, current: { selected },
+                displayed: { _ in false },
+                inspect: { request in
+                    calls.append(request.session)
+                    selected = !invalidate
+                    throw AgentContractError.invalid("missing")
+                },
+                grade: { _ in calls.append("grade"); return 1 },
+                audit: { _ in calls.append("audit"); throw AgentContractError.invalid("unexpected") },
+                showObservation: { _ in calls.append("observation") },
+                showContrast: { _ in calls.append("contrast") },
+                showAudit: { _ in calls.append("receipt") },
+                report: { _, name in calls.append(name) })
+            #expect(calls == (invalidate ? ["S"] : ["S", "inspect"]))
+        }
+    }
+
+    @Test func delayedTargetAndMatrixResults() {
+        #expect(WorkbenchWorkflow.receipt(current: true, received: true, failed: false, media: false,
+                                          epoch: 2, incoming: 1) == .discard)
+        #expect(WorkbenchWorkflow.matrix(sandbox: false, path: "faber.yaml", current: false,
+                                         capture: false, verdict: "PASS") == .unavailable)
+        #expect(WorkbenchWorkflow.matrix(sandbox: false, path: "faber.yaml", capture: true, verdict: "PASS") == .capture)
+        #expect(WorkbenchWorkflow.matrix(sandbox: false, path: "faber.yaml") == .capture)
+        #expect(WorkbenchWorkflow.matrix(sandbox: false, path: "faber.yaml", verdict: "FAIL") == .formal)
+    }
+}

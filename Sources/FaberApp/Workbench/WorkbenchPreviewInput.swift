@@ -44,7 +44,7 @@ struct PreviewInputSource: Equatable {
 
 extension WorkbenchViewModel {
     func previewInputSource(for id: String) -> PreviewInputSource? {
-        guard let target = targetState(id),
+        guard let target = targetState(id: id),
               WorkbenchWorkflow.acceptsInput(focused: id == focusedTargetId, interactive: activeLens == .focus || activeLens == .compare,
                   browser: isBrowserCompareActive, pin: isPinModeEnabled, draft: pendingPinDraft != nil, held: isLiveFrameHeld,
                   asleep: target.isAsleep, busy: target.isBusy, applying: target.isApplying, error: target.mediaError != nil,

@@ -1,4 +1,6 @@
 //! Compare column admission and posture disclosure. The host owns target identity and UI.
+mod session;
+pub use session::*;
 mod workflow;
 pub use workflow::*;
 pub const COLUMNS: u64 = 3;
