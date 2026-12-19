@@ -24,10 +24,12 @@ jobs:
         run: swift test
 
       - name: Verify sandboxed Mac App Store build (-DFABER_APP_STORE)
-        run: swift build -Xswiftc -DFABER_APP_STORE
+        run: swift build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
 
       - name: Run sandboxed Mac App Store test suite (-DFABER_APP_STORE)
-        run: swift test -Xswiftc -DFABER_APP_STORE
+        env:
+          FABER_APP_STORE_TESTS: "1"
+        run: swift test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
 
       - name: Set up Python
         uses: actions/setup-python@v5

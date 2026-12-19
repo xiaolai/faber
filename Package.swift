@@ -159,3 +159,12 @@ let package = Package(
         ),
     ]
 )
+
+// SwiftPM builds every executable during tests. Only Direct ships the CLI
+// and daemon. Keep the sandbox checks for the app and shared libraries.
+if Context.environment["FABER_APP_STORE_TESTS"] == "1" {
+    package.products.removeAll { ["faber", "faberd"].contains($0.name) }
+    package.targets.removeAll {
+        ["FaberCLI", "FaberDaemon", "FaberCLITests", "FaberDaemonCoreTests"].contains($0.name)
+    }
+}

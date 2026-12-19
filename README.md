@@ -68,7 +68,10 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 swift test
 
 # Verify sandboxed Mac App Store build (zero Process() spawns)
-swift build -Xswiftc -DFABER_APP_STORE
+swift build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
+
+# Exercise the sandbox test graph separately from the Direct build
+FABER_APP_STORE_TESTS=1 swift test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
 
 # Run Python conformance & capture driver test suite
 pytest conformance/tests -q

@@ -269,6 +269,7 @@ struct RunnerProfileRegistryTests {
         #expect(stopReceipt.detail.contains("win-runner-lab"))
     }
 
+    #if !FABER_APP_STORE
     @Test("CLI end-to-end: faber live diff, faber audit diff, and faber live runners --json")
     func cliEndToEndDiffAndRunners() throws {
         let dir = try makeTempDir("cli-e2e")
@@ -427,4 +428,5 @@ struct RunnerProfileRegistryTests {
         #expect(CGImageDestinationFinalize(dest))
         return data as Data
     }
+    #endif
 }
