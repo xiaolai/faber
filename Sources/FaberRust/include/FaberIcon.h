@@ -160,3 +160,13 @@ FaberIconImportPlan faber_icon_import_plan_v1(uint8_t,bool,bool);
 // 13..18 begin/end transparency, set brush, solid color, gradient stop, gradient geometry.
 typedef void (*FaberSVGDraw)(void*,uint8_t,const double*,size_t);
 bool faber_icon_svg_v1(const uint8_t*,size_t,size_t,void*,FaberSVGDraw);
+bool faber_icon_relative_v1(const uint8_t*,size_t);
+bool faber_icon_svg_admit_v1(const char*,const char*,const char*,const char*,size_t);
+typedef struct { uint8_t id[16]; double values[5]; size_t slot; } FaberEditRow;
+uint8_t faber_icon_command_v1(FaberEditRow*,size_t,uint8_t,uint64_t,uint8_t,FaberEditRow);
+typedef struct FaberIconGenerations FaberIconGenerations;
+FaberIconGenerations *faber_icon_generations_v1(void);
+void faber_icon_generations_free_v1(FaberIconGenerations*);
+uint64_t faber_icon_generation_v1(FaberIconGenerations*,uint8_t);
+uint8_t faber_icon_job_v1(const FaberIconGenerations*,uint64_t,uint8_t,bool);
+uint8_t faber_icon_completion_v1(const FaberIconGenerations*,uint64_t,bool,bool,uint8_t);

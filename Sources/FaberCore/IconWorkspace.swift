@@ -10,7 +10,15 @@ package final class IconWorkspace {
     private let neutral: SRGBColor
     @ObservationIgnored private let writer = IconAutosave()
     @ObservationIgnored private var autosave: Task<Void, Never>?
-    package private(set) var generation: UInt64 = 0
+    @ObservationIgnored private let generations = WorkspaceGenerations()
+    @ObservationIgnored private var refinementTask: Task<Void, Never>?
+    package var generation: UInt64 { faber_icon_generation_v1(generations.handle, 0) }
+
+    private func beginDocument() {
+        refinementTask?.cancel()
+        _ = faber_icon_generation_v1(generations.handle, 1)
+    }
+
     package var errorMessage: String?
     package var statusMessage: String?
     package init(project: IconProject, assets: [String: Data], neutral: SRGBColor) {
@@ -41,12 +49,14 @@ package final class IconWorkspace {
     package var lastSampledTextureAssetPath: String?
     package var sampledTextureName: String?
     package var customTrayAssetName: String?
+    @discardableResult
     package func syncFromWorkbenchProject(
         name: String,
         bundleIdentifier: String?,
         projectURL: URL? = nil,
         forceReloadIcons: Bool = false
-    ) {
+    ) -> Bool {
+        let before = generation
         let normalizedURL = projectURL?.standardizedFileURL
         let plan = faber_icon_link_v1(normalizedURL != nil, normalizedURL != linkedProjectURL,
             forceReloadIcons, activeProjectIconID != nil, hasManualProjectNameOverride,
@@ -66,6 +76,7 @@ package final class IconWorkspace {
             linkedProjectURL = repoURL
             importDiscoveredIcons(from: repoURL)
         }
+        return !faber_icon_fresh_v1(before, generation)
     }
 
     package func enterStandaloneIconMode() {
@@ -117,7 +128,7 @@ package final class IconWorkspace {
     }
 
     private func loadNeutralStarterCanvas(projectName: String, bundleIdentifier: String?) {
-        generation &+= 1
+        beginDocument()
         let neutralColor = neutral
         assets = [:]
         hiddenLayerIDs = []
@@ -138,7 +149,7 @@ package final class IconWorkspace {
         _ icon: DiscoveredProjectIcon,
         trayIcon: DiscoveredProjectIcon?
     ) {
-        generation &+= 1
+        beginDocument()
         lastSampledTextureAssetPath = nil
         let preservedName = project.name
         let preservedBundleID = project.bundleIdentifier
@@ -554,7 +565,7 @@ extension IconWorkspace {
     package func recover(from directory: URL, allowSamePID: Bool) throws -> Bool {
         guard let snapshot = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePID)
             else { return false }
-        generation &+= 1
+        beginDocument()
         project = snapshot.project
         assets = snapshot.assets
         hiddenLayerIDs = snapshot.hidden
@@ -603,5 +614,118 @@ private extension FaberIconImportPlan {
     var assetName: String {
         let id = UUID().uuidString.prefix(8).lowercased()
         return "\(String(cString: prefix))\(id).\(String(cString: ext))"
+    }
+}
+
+/// Only this handle crosses the host boundary. Rust owns both mutable counters.
+private final class WorkspaceGenerations {
+    let handle = faber_icon_generations_v1()
+    deinit { faber_icon_generations_free_v1(handle) }
+}
+
+extension IconWorkspace {
+    package enum ArtworkInput: UInt8 { case texture = 1, foreground, tray }
+    package enum ArtworkChange {
+        case texture(path: String, name: String)
+        case foreground(name: String, method: SubjectCutoutMethod)
+        case tray(name: String)
+        case failure(Error)
+    }
+
+    /// Retain the picker grant until the decoder finishes, even if the document changes.
+    package func importArtwork(_ input: ArtworkInput, from url: URL,
+                               completion: @escaping @MainActor (ArtworkChange) -> Void) {
+        let accessed = url.startAccessingSecurityScopedResource()
+        let ticket = generation
+        Task {
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            @MainActor func effect(_ ok: Bool) -> UInt8 {
+                faber_icon_job_v1(generations.handle, ticket, input.rawValue, ok)
+            }
+            do {
+                switch input {
+                case .texture:
+                    let result = try await Self.sampleTexture(from: url)
+                    guard effect(true) == 1 else { return }
+                    storeTexture(result.assetName, payload: result.pngData)
+                    completion(.texture(path: result.assetName, name: result.displayName))
+                case .foreground:
+                    let result = try await Self.foreground(from: url)
+                    guard effect(true) == 2 else { return }
+                    insert(result.layer, payload: result.pngData)
+                    completion(.foreground(name: result.layer.name, method: result.method))
+                case .tray:
+                    let result = try await Self.tray(from: url)
+                    guard effect(true) == 3 else { return }
+                    setTray(result.assetName, payload: result.pngData, displayName: result.displayName)
+                    completion(.tray(name: result.displayName))
+                }
+            } catch {
+                if effect(false) == 4 { completion(.failure(error)) }
+            }
+        }
+    }
+
+    package struct RefinedImages {
+        package let dock: CGImage
+        package let studio: CGImage?
+        package let native: Bool
+    }
+
+    /// Snapshot on the main actor. The native executor only runs jobs admitted by Rust.
+    package func preview(appearance: IconAppearance, previewSize: Int, dockSize: Int, faviconSize: Int,
+                         traySize: Int, trayPlacementSize: Int, renderSize: Int, debounce: UInt64,
+                         autosave: Bool, fixture: Bool, enabled: Bool,
+                         currentAppearance: @escaping @MainActor () -> IconAppearance?,
+                         completion: @escaping @MainActor (RefinedImages?) -> Void) throws
+        -> (images: IconPreview, save: Bool, refining: Bool) {
+        refinementTask?.cancel()
+        let ticket = faber_icon_generation_v1(generations.handle, 2)
+        let document = visibleProject
+        let snapshot = assets
+        let images = try IconPreview(project: document, assets: snapshot, appearance: appearance,
+            previewSize: previewSize, dockSize: dockSize, faviconSize: faviconSize,
+            traySize: traySize, trayPlacementSize: trayPlacementSize)
+        let plan = IconFixturePolicy.renderPlan(ok: true, save: autosave, fixture: fixture, enabled: enabled,
+            overridden: document.appearanceBackgrounds[appearance] != nil)
+        if plan.refine {
+            refinementTask = Task { [weak self] in
+                do {
+                    if debounce > 0 { try await Task.sleep(nanoseconds: debounce) }
+                    try Task.checkCancellation()
+                } catch { return }
+                let result = await Self.refine(document, assets: snapshot, appearance: appearance,
+                    renderSize: renderSize, dockSize: dockSize)
+                guard let self else { return }
+                let effect = faber_icon_completion_v1(self.generations.handle, ticket, Task.isCancelled,
+                    currentAppearance() == appearance, result.map { $0.usedIctool ? 2 : 1 } ?? 3)
+                guard effect != Refinement.discard.rawValue else { return }
+                completion(result.map {
+                    RefinedImages(dock: $0.dockImage, studio: effect == Refinement.showNative.rawValue ? $0.studioImage : nil,
+                                  native: $0.usedIctool)
+                })
+            }
+        }
+        return (images, plan.save, plan.refine)
+    }
+}
+
+extension IconWorkspace {
+    package func export(_ targets: Set<PlatformTarget>, to directory: URL,
+                        appearance: IconAppearance) async throws -> IconExportResult {
+        let document = visibleProject
+        let snapshot = assets
+        let ordered = IconFixturePolicy.orderedTargets(targets)
+        return try await Task.detached(priority: .userInitiated) {
+            try IconExportWorkflow.export(project: document, assets: snapshot, targets: ordered, to: directory,
+                                          requireCar: false, appearance: appearance)
+        }.value
+    }
+
+    package func insertStarter(_ payload: Data) {
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+        let starter = IconFixturePolicy.starter(template: nil, templateName: "", emblem: payload,
+                                                emblemName: "fg_starter_\(suffix).png")
+        if let layer = starter.layers.first { insert(layer, payload: payload) }
     }
 }

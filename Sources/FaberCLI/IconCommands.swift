@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberProtocol
 import FaberRuntime
@@ -181,7 +182,7 @@ extension CLIParser {
                     outputPNG = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
                 case "--size":
                     let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                    guard let parsed = Int(raw), parsed > 0, parsed <= IconProject.maxCanvasSize else {
+                    guard let parsed = Int(raw), faber_icon_layer_v1(1, 1, Int64(parsed), false).error == 0 else {
                         throw CLIError.usage("Invalid --size value '\(raw)': expected an integer in 1...\(IconProject.maxCanvasSize).")
                     }
                     canvasSize = parsed
@@ -233,7 +234,7 @@ extension CLIParser {
                     outputPNG = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
                 case "--size":
                     let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
-                    guard let parsed = Int(raw), parsed > 0, parsed <= IconProject.maxCanvasSize else {
+                    guard let parsed = Int(raw), faber_icon_layer_v1(1, 1, Int64(parsed), false).error == 0 else {
                         throw CLIError.usage("Invalid --size value '\(raw)': expected an integer in 1...\(IconProject.maxCanvasSize).")
                     }
                     canvasSize = parsed
@@ -374,38 +375,38 @@ extension CLIRunner {
         let file = URL(fileURLWithPath: path).standardizedFileURL
         let bytes = try SafeFileIO.readRegularFile(relativePath: file.lastPathComponent, under: file.deletingLastPathComponent())
         var project = try decoder.decode(IconProject.self, from: bytes)
-        guard let index = project.foregroundLayers.firstIndex(where: { $0.id == edit.id }) else {
-            throw CLIError.validationFailed(["Unknown layer ID."])
+        let op: UInt8 = switch edit.op {
+        case .transform: 1
+        case .reset: 2
+        case .delete: 3
+        case .move: 4
         }
-        switch edit.op {
-        case .delete:
-            var selection: UUID? = edit.id
-            var hidden: Set<UUID> = []
-            guard project.deleteLayer(edit.id, selection: &selection, hidden: &hidden) else {
-                throw CLIError.validationFailed(["Cannot delete layer."])
-            }
-        case .move:
-            guard let gap = edit.destination, (0...project.foregroundLayers.count).contains(gap) else {
-                throw CLIError.usage("Move requires a valid destination.")
-            }
-            project.moveLayers(from: IndexSet(integer: index), to: gap)
-        case .transform, .reset:
-            var candidate = project.foregroundLayers[index]
-            if edit.op == .reset {
-                candidate.resetTransform()
-            } else {
-                guard [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity].contains(where: { $0 != nil }) else {
-                    throw CLIError.usage("Transform requires at least one transform field.")
-                }
-                candidate.scale = edit.scale ?? candidate.scale
-                candidate.offsetX = edit.offsetX ?? candidate.offsetX
-                candidate.offsetY = edit.offsetY ?? candidate.offsetY
-                candidate.rotationDegrees = edit.rotationDegrees ?? candidate.rotationDegrees
-                candidate.opacity = edit.opacity ?? candidate.opacity
-            }
-            if candidate != project.foregroundLayers[index], !project.editLayer(edit.id, { $0 = candidate }) {
-                throw CLIError.validationFailed(["Invalid layer transform."])
-            }
+        let layers = project.foregroundLayers
+        var rows = layers.enumerated().map { i, layer in
+            FaberEditRow(id: layer.id.uuid, values: (layer.scale, layer.offsetX, layer.offsetY,
+                         layer.rotationDegrees, layer.opacity), slot: i)
+        }
+        let fields = [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity]
+        let mask = fields.enumerated().reduce(UInt8(0)) { bits, pair in
+            pair.element == nil ? bits : bits | (1 << pair.offset)
+        }
+        let request = FaberEditRow(id: edit.id.uuid,
+            values: (edit.scale ?? 0, edit.offsetX ?? 0, edit.offsetY ?? 0,
+                     edit.rotationDegrees ?? 0, edit.opacity ?? 0), slot: 0)
+        let gap = edit.destination.flatMap { UInt64(exactly: $0) } ?? .max
+        switch faber_icon_command_v1(&rows, layers.count, op, gap, mask, request) {
+        case 0: break
+        case 1: throw CLIError.validationFailed(["Unknown layer ID."])
+        case 2: throw CLIError.usage("Transform requires at least one transform field.")
+        case 3: throw CLIError.usage("Move requires a valid destination.")
+        case 5: throw CLIError.validationFailed(["Invalid layer transform."])
+        default: throw CLIError.validationFailed(["Cannot apply layer edit."])
+        }
+        project.foregroundLayers = rows.compactMap { row in
+            guard row.slot != layers.count else { return nil }
+            var layer = layers[row.slot]
+            (layer.scale, layer.offsetX, layer.offsetY, layer.rotationDegrees, layer.opacity) = rows[row.slot].values
+            return layer
         }
         let issues = project.validate()
         guard issues.isEmpty else { throw CLIError.validationFailed(issues) }

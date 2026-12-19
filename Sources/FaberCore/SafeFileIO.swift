@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import Foundation
 
@@ -29,24 +30,11 @@ public enum SafeFileIO {
     /// Splits and validates a relative path into safe non-empty path components.
     /// Rejects leading slashes, `.`, `..`, backslashes, and NUL bytes.
     public static func validatedRelativeComponents(_ relativePath: String) throws -> [String] {
-        guard !relativePath.isEmpty,
-              !relativePath.hasPrefix("/"),
-              !relativePath.contains("\\"),
-              !relativePath.contains("\0")
-        else {
+        let bytes = Array(relativePath.utf8)
+        guard faber_icon_relative_v1(bytes, bytes.count) else {
             throw SafeFileIOError.unsafePath(relativePath)
         }
-
-        let parts = relativePath.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard !parts.isEmpty else {
-            throw SafeFileIOError.unsafePath(relativePath)
-        }
-        for part in parts {
-            if part.isEmpty || part == "." || part == ".." {
-                throw SafeFileIOError.unsafePath(relativePath)
-            }
-        }
-        return parts
+        return bytes.split(separator: 47).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Reads a regular file located at `relativePath` beneath `rootDirectory` without following
@@ -281,39 +269,20 @@ public enum SafeFileIO {
     /// Returns `true` only when the payload parses as well-formed XML with `<svg>` root element,
     /// valid geometry if `viewBox` or `width`/`height` are specified, and non-empty child content.
     public static func isValidSVGData(_ data: Data) -> Bool {
-        guard !data.isEmpty else { return false }
-        let options: XMLNode.Options = [.nodeLoadExternalEntitiesNever]
-        guard let doc = try? XMLDocument(data: data, options: options),
+        guard !data.isEmpty,
+              let doc = try? XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]),
               let root = doc.rootElement(),
-              let rootName = root.localName?.lowercased() ?? root.name?.lowercased(),
-              rootName == "svg"
-        else {
-            return false
+              let name = root.localName ?? root.name else { return false }
+        func attribute(_ key: String, _ body: (UnsafePointer<CChar>?) -> Bool) -> Bool {
+            guard let value = root.attribute(forName: key)?.stringValue else { return body(nil) }
+            return value.withCString { body($0) }
         }
-
-        if let vb = root.attribute(forName: "viewBox")?.stringValue {
-            let tokens = vb.split(whereSeparator: { $0 == " " || $0 == "," || $0 == "\t" || $0 == "\n" || $0 == "\r" })
-            guard tokens.count == 4 else { return false }
-            let nums = tokens.compactMap { Double($0) }
-            guard nums.count == 4, nums.allSatisfy(\.isFinite), nums[2] > 0, nums[3] > 0 else {
-                return false
+        return attribute("viewBox") { view in
+            attribute("width") { width in
+                attribute("height") { height in
+                    faber_icon_svg_admit_v1(name, view, width, height, root.childCount)
+                }
             }
         }
-
-        let parseLen: (String) -> Double? = { s in
-            let cleaned = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                .replacingOccurrences(of: "px", with: "")
-                .replacingOccurrences(of: "pt", with: "")
-            guard let v = Double(cleaned), v.isFinite, v > 0 else { return nil }
-            return v
-        }
-        if let wAttr = root.attribute(forName: "width")?.stringValue, parseLen(wAttr) == nil {
-            return false
-        }
-        if let hAttr = root.attribute(forName: "height")?.stringValue, parseLen(hAttr) == nil {
-            return false
-        }
-
-        return root.childCount > 0
     }
 }

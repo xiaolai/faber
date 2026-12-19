@@ -8,6 +8,7 @@ pub mod document_host;
 pub mod edit;
 pub mod export;
 pub mod fixture;
+pub mod host_input;
 pub mod icon_discovery;
 pub mod icon_manifest;
 pub mod material;
@@ -19,6 +20,7 @@ pub mod studio;
 pub mod svg;
 pub mod texture;
 pub mod tray;
+pub mod workspace;
 pub const MAX_CANVAS: u64 = 4096;
 
 #[no_mangle]

@@ -323,10 +323,10 @@ final class StudioViewModel {
 
     func syncFromWorkbenchProject(name: String, bundleIdentifier: String?, projectURL: URL? = nil,
                                    forceReloadIcons: Bool = false) {
-        let before = workspace.generation
-        workspace.syncFromWorkbenchProject(name: name, bundleIdentifier: bundleIdentifier,
-            projectURL: projectURL, forceReloadIcons: forceReloadIcons)
-        if !IconFixturePolicy.current(before, workspace.generation) { presentWorkspace() }
+        if workspace.syncFromWorkbenchProject(name: name, bundleIdentifier: bundleIdentifier,
+            projectURL: projectURL, forceReloadIcons: forceReloadIcons) {
+            presentWorkspace()
+        }
     }
 
     func enterStandaloneIconMode() {
@@ -471,10 +471,6 @@ final class StudioViewModel {
     var lastExportSummary: StudioExportSummary?
 
     // MARK: - Private Pipeline Controls
-    @ObservationIgnored
-    private var ictoolTask: Task<Void, Never>?
-    @ObservationIgnored
-    private var renderGeneration: UInt64 = 0
     @ObservationIgnored
     private let enableDebouncedIctool: Bool
     @ObservationIgnored
@@ -721,71 +717,42 @@ final class StudioViewModel {
     }
 
     func sampleBackground(from url: URL, undoManager: UndoManager? = nil) {
-        let accessed = url.startAccessingSecurityScopedResource()
-        statusMessage = "Sampling background texture…"
-        errorMessage = nil
-
-        let generation = workspace.generation
-        Task {
-            defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
-            }
-            do {
-                let result = try await IconWorkspace.sampleTexture(from: url)
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-
-                workspace.storeTexture(result.assetName, payload: result.pngData)
-                applyBackgroundTransition(
-                    to: .fullBleedImage(assetPath: result.assetName),
-                    fillMode: .texture,
-                    sampledName: result.displayName,
-                    undoManager: undoManager,
-                    actionName: "Sample Background Texture"
-                )
-                statusMessage = "Sampled texture from \(result.displayName)"
-            } catch {
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-                errorMessage = "Background sampling failed: \(error.localizedDescription)"
-                statusMessage = nil
-            }
-        }
+        presentImport(.texture, from: url, status: "Sampling background texture…",
+                      errorLabel: "Background sampling failed", undoManager: undoManager)
     }
 
-    // MARK: - Foreground Layer Controls
-
     func importForeground(from url: URL) {
-        let accessed = url.startAccessingSecurityScopedResource()
-        statusMessage = "Extracting foreground subject…"
+        presentImport(.foreground, from: url, status: "Extracting foreground subject…",
+                      errorLabel: "Foreground import failed")
+    }
+
+    private func presentImport(_ input: IconWorkspace.ArtworkInput, from url: URL, status: String,
+                               errorLabel: String, undoManager: UndoManager? = nil) {
+        statusMessage = status
         errorMessage = nil
-
-        let generation = workspace.generation
-        Task {
-            defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
-            }
-            do {
-                let result = try await IconWorkspace.foreground(from: url)
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-
-                workspace.insert(result.layer, payload: result.pngData)
-                statusMessage = cutoutSummary(for: result.layer.name, method: result.method)
-                scheduleLiveRender()
-            } catch {
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-                errorMessage = "Foreground import failed: \(error.localizedDescription)"
-                statusMessage = nil
+        workspace.importArtwork(input, from: url) { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .texture(let path, let name):
+                self.applyBackgroundTransition(to: .fullBleedImage(assetPath: path), fillMode: .texture,
+                    sampledName: name, undoManager: undoManager, actionName: "Sample Background Texture")
+                self.statusMessage = "Sampled texture from \(name)"
+            case .foreground(let name, let method):
+                self.statusMessage = self.cutoutSummary(for: name, method: method)
+                self.scheduleLiveRender()
+            case .tray(let name):
+                self.statusMessage = "Loaded custom tray glyph: \(name)"
+                self.scheduleLiveRender()
+            case .failure(let error):
+                self.errorMessage = "\(errorLabel): \(error.localizedDescription)"
+                self.statusMessage = nil
             }
         }
     }
 
     func addStarterEmblem() {
         do {
-            let suffix = UUID().uuidString.prefix(6).lowercased()
-            let assetName = "fg_starter_\(suffix).png"
-            let payload = try StarterArtwork.generateStarterEmblemPNG()
-            let starter = IconFixturePolicy.starter(template: nil, templateName: "", emblem: payload, emblemName: assetName)
-            guard let layer = starter.layers.first else { return }
-            workspace.insert(layer, payload: payload)
+            workspace.insertStarter(try StarterArtwork.generateStarterEmblemPNG())
             errorMessage = nil
             scheduleLiveRender()
         } catch {
@@ -892,45 +859,36 @@ final class StudioViewModel {
     }
 
     func importCustomTray(from url: URL) {
-        let accessed = url.startAccessingSecurityScopedResource()
-        statusMessage = "Importing custom tray glyph…"
-        errorMessage = nil
-
-        let generation = workspace.generation
-        Task {
-            defer {
-                if accessed { url.stopAccessingSecurityScopedResource() }
-            }
-            do {
-                let result = try await IconWorkspace.tray(from: url)
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-
-                workspace.setTray(result.assetName, payload: result.pngData, displayName: result.displayName)
-                statusMessage = "Loaded custom tray glyph: \(result.displayName)"
-                scheduleLiveRender()
-            } catch {
-                guard IconFixturePolicy.current(generation, workspace.generation) else { return }
-                errorMessage = "Custom tray import failed: \(error.localizedDescription)"
-                statusMessage = nil
-            }
-        }
+        presentImport(.tray, from: url, status: "Importing custom tray glyph…", errorLabel: "Custom tray import failed")
     }
 
     // MARK: - Always-Synced Live Preview + Debounced ictool Pipeline
 
     func scheduleLiveRender() {
-        renderGeneration &+= 1
-        let currentGen = renderGeneration
-        let snapshotProject = visibleProject
-        let snapshotAssets = assets
-        let snapshotAppearance = selectedAppearance
-
-        // 1. Immediate calibrated CoreGraphics render (pure 1024×1024 full-bleed canvas + live Dock squircle, zero double-clipping).
+        isIctoolSynced = false
+        usedNativeIctool = false
+        isSyncingIctool = false
         do {
-            let preview = try IconPreview(project: snapshotProject, assets: snapshotAssets, appearance: snapshotAppearance,
-                previewSize: StudioMetrics.livePreviewCanvasSize, dockSize: StudioMetrics.dockIconCanvasSize,
-                faviconSize: StudioMetrics.favicon16PixelSize, traySize: StudioMetrics.trayRenderPixels,
-                trayPlacementSize: Int(StudioMetrics.trayPreview18Size))
+            let plan = try workspace.preview(
+                appearance: selectedAppearance, previewSize: StudioMetrics.livePreviewCanvasSize,
+                dockSize: StudioMetrics.dockIconCanvasSize, faviconSize: StudioMetrics.favicon16PixelSize,
+                traySize: StudioMetrics.trayRenderPixels, trayPlacementSize: Int(StudioMetrics.trayPreview18Size),
+                renderSize: StudioMetrics.ictoolRenderSize, debounce: ictoolDebounceNanoseconds,
+                autosave: enableSessionAutosave, fixture: isolatedExportFixture, enabled: enableDebouncedIctool,
+                currentAppearance: { [weak self] in self?.selectedAppearance }
+            ) { [weak self] images in
+                guard let self else { return }
+                if let images {
+                    self.previewImage = images.dock
+                    if let studio = images.studio { self.studioPreviewImage = studio }
+                    self.isIctoolSynced = true
+                    self.usedNativeIctool = images.native
+                }
+                self.isSyncingIctool = false
+            }
+            isSyncingIctool = plan.refining
+            if plan.save { scheduleSessionAutosave() }
+            let preview = plan.images
             previewImage = preview.previewImage
             studioPreviewImage = preview.studioPreviewImage
             fullBleedCanvasImage = preview.fullBleedCanvasImage
@@ -951,54 +909,6 @@ final class StudioViewModel {
             errorMessage = nil
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
-            return
-        }
-
-        isIctoolSynced = false
-        usedNativeIctool = false
-        ictoolTask?.cancel()
-
-        let plan = IconFixturePolicy.renderPlan(ok: true, save: enableSessionAutosave, fixture: isolatedExportFixture,
-            enabled: enableDebouncedIctool, overridden: snapshotProject.appearanceBackgrounds[snapshotAppearance] != nil)
-        if plan.save { scheduleSessionAutosave() }
-        guard plan.refine else {
-            isSyncingIctool = false
-            return
-        }
-
-        // 2. Debounced (0.6s) background Apple `ictool` compile & render for exact current selection.
-        isSyncingIctool = true
-        let debounceNS = ictoolDebounceNanoseconds
-        ictoolTask = Task { [weak self] in
-            do {
-                if debounceNS > 0 {
-                    try await Task.sleep(nanoseconds: debounceNS)
-                }
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-
-            let rendered = await IconWorkspace.refine(snapshotProject, assets: snapshotAssets,
-                appearance: snapshotAppearance, renderSize: StudioMetrics.ictoolRenderSize,
-                dockSize: StudioMetrics.dockIconCanvasSize)
-            guard let self else { return }
-            let effect = IconWorkspace.refinement(
-                current: IconFixturePolicy.renderCurrent(cancelled: Task.isCancelled, generation: self.renderGeneration == currentGen,
-                    appearance: self.selectedAppearance == snapshotAppearance),
-                enabled: self.enableDebouncedIctool, overridden: false,
-                result: rendered.map { $0.usedIctool ? 2 : 1 } ?? 3)
-            guard effect != .discard else { return }
-
-            if let rendered {
-                self.previewImage = rendered.dockImage
-                if effect == .showNative {
-                    self.studioPreviewImage = rendered.studioImage
-                }
-                self.isIctoolSynced = true
-                self.usedNativeIctool = rendered.usedIctool
-            }
-            self.isSyncingIctool = false
         }
     }
 
@@ -1026,22 +936,14 @@ final class StudioViewModel {
             if accessed { outputDirectory.stopAccessingSecurityScopedResource() }
         }
 
-        let snapshotProject = visibleProject
-        let snapshotAssets = assets
-        let snapshotAppearance = selectedAppearance
-        let orderedTargets = IconFixturePolicy.orderedTargets(targets)
-
-        let summary: StudioExportSummary = try await Task.detached(priority: .userInitiated) {
-            let result = try IconExportWorkflow.export(project: snapshotProject, assets: snapshotAssets,
-                targets: orderedTargets, to: outputDirectory, requireCar: false, appearance: snapshotAppearance)
-            return StudioExportSummary(
-                outputDirectory: outputDirectory,
-                exportedPlatforms: result.outputs.compactMap { PlatformTarget(rawValue: $0.target) },
-                totalFiles: result.totalFiles,
-                warnings: result.outputs.flatMap(\.warnings),
-                assetsCarCompiled: result.assetsCarCompiled
-            )
-        }.value
+        let result = try await workspace.export(targets, to: outputDirectory, appearance: selectedAppearance)
+        let summary = StudioExportSummary(
+            outputDirectory: outputDirectory,
+            exportedPlatforms: result.outputs.compactMap { PlatformTarget(rawValue: $0.target) },
+            totalFiles: result.totalFiles,
+            warnings: result.outputs.flatMap(\.warnings),
+            assetsCarCompiled: result.assetsCarCompiled
+        )
 
         lastExportSummary = summary
         statusMessage = "Exported \(summary.totalFiles) files across \(summary.exportedPlatforms.count) platforms"

@@ -27,6 +27,13 @@ struct IconEditTests {
         #expect(try decoded(edit("move", extra: #","destination":2"#)) == [b, a])
         #expect(edit("transform", extra: #","opacity":1.1"#).exitCode != 0)
         #expect(edit("move").exitCode != 0)
+        #expect(edit("move", extra: #","destination":-1"#).exitCode != 0)
+        #expect(edit("move", extra: #","destination":3"#).exitCode != 0)
+        #expect(edit("transform").exitCode != 0)
+        #expect(try decoded(edit("move", extra: #","destination":1"#)) == [a, b])
+        let changed = try decoded(edit("transform", extra: #","offsetX":9,"rotationDegrees":42"#))
+        #expect(changed[0].offsetX == 9 && changed[0].rotationDegrees == 42)
+        #expect(changed[0].scale == a.scale && changed[1] == b)
         #expect(edit("bogus").exitCode != 0)
         let operation = #"{"op":"delete","id":"\#(a.id.uuidString)"}"#
         let mcp = MCPServer.callTool(name: "faber_icon",
