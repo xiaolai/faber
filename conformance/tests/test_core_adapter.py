@@ -58,7 +58,8 @@ def test_grader_persistent_transport():
     assert core_adapter.evaluate("distance", 13, 6, 12) == 4
 
 
-def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper):
+@pytest.mark.parametrize("broken_rlib", [False, True])
+def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper, broken_rlib):
     manifest = tmp_path / "core/conformance/Cargo.toml"
     manifest.parent.mkdir(parents=True)
     manifest.touch()
@@ -67,11 +68,23 @@ def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper
     def build(path, *extra):
         assert path == manifest
         calls.append(extra)
+        if broken_rlib and not extra:
+            raise subprocess.CalledProcessError(101, "cargo", stderr="missing module")
         return helper if extra else tmp_path / "stale-binary"
 
     monkeypatch.setattr(core_adapter, "_build", build)
     assert core_adapter.command(tmp_path) == (str(helper),)
-    assert calls == [(), ("--target-dir", str(tmp_path / "core/target/conformance-protocol-1"))]
+    assert len(calls) == 2 and calls[0] == ()
+    assert calls[1][0] == "--target-dir"
+    target = Path(calls[1][1])
+    assert target.parent == tmp_path / "core/target"
+    assert target.name.startswith(f"conformance-{core_adapter._PROTOCOL}-")
+    source = manifest.parent / "src/lib.rs"
+    source.parent.mkdir()
+    source.write_text("pub mod registry;")
+    core_adapter.command.cache_clear()
+    core_adapter.command(tmp_path)
+    assert Path(calls[-1][1]) != target
 
 
 def test_incompatible_package_never_builds(tmp_path, monkeypatch):

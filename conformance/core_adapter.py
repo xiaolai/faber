@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import atexit
 import functools
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -17,7 +18,7 @@ def _build(manifest: Path, *extra: str) -> Path:
     build = subprocess.check_output([
         "cargo", "build", "--frozen", "--quiet", "--manifest-path", str(manifest),
         "--bin", "faber-conformance", "--message-format=json", *extra,
-    ], text=True, timeout=90)
+    ], text=True, timeout=90, stderr=subprocess.PIPE)
     for line in build.splitlines():
         item = json.loads(line)
         if item.get("executable") and item["target"]["name"] == "faber-conformance":
@@ -38,13 +39,24 @@ def _compatible(helper: Path) -> bool:
 def command(root: Path) -> tuple[str, ...]:
     manifest = root / "core/conformance/Cargo.toml"
     if manifest.is_file():
-        helper = _build(manifest)
-        if _compatible(helper):
-            return (str(helper),)
-        # Snapshot sync can retain an older binary with a newer mtime than the source.
-        # Rebuild away from shared artifacts without deleting other workers' targets.
-        target = root / "core/target" / f"conformance-protocol-{_PROTOCOL}"
-        helper = _build(manifest, "--target-dir", str(target))
+        # rsync can leave shared artifacts newer than a changed library. An incompatible
+        # binary may link successfully or Cargo may reject a stale rlib during linking.
+        try:
+            helper = _build(manifest)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            if _compatible(helper):
+                return (str(helper),)
+        digest = hashlib.sha256(manifest.read_bytes())
+        for source in sorted((manifest.parent / "src").rglob("*.rs")):
+            digest.update(str(source.relative_to(manifest.parent)).encode())
+            digest.update(source.read_bytes())
+        target = root / "core/target" / f"conformance-{_PROTOCOL}-{digest.hexdigest()[:16]}"
+        try:
+            helper = _build(manifest, "--target-dir", str(target))
+        except subprocess.CalledProcessError as exc:
+            raise RuntimeError(f"Rust conformance build failed: {exc.stderr}") from exc
     else:
         helper = _packaged(root)
     if not _compatible(helper):
