@@ -735,31 +735,10 @@ public enum CrossPlatformImageCodec {
             }
             let cgImage = try LayerNormalizer.cgImage(from: data)
 
+            guard let draw = IconDraw(layer, canvas: canvasSize, width: cgImage.width, height: cgImage.height) else { continue }
             context.saveGState()
-            context.setAlpha(CGFloat(layer.opacity))
-
-            let scaleFactor = canvas / CGFloat(IconProject.defaultCanvasSize)
-            let centerX = canvas * 0.5 + CGFloat(layer.offsetX) * scaleFactor
-            let centerY = canvas * 0.5 - CGFloat(layer.offsetY) * scaleFactor
-
-            context.translateBy(x: centerX, y: centerY)
-            if layer.rotationDegrees != 0 {
-                context.rotate(by: -CGFloat(layer.rotationDegrees) * .pi / 180.0)
-            }
-
-            let drawRect = centeredAspectFitRect(
-                sourceWidth: cgImage.width,
-                sourceHeight: cgImage.height,
-                canvasSize: canvas,
-                scale: layer.scale
-            )
-            let centeredLocal = CGRect(
-                x: -drawRect.width * 0.5,
-                y: -drawRect.height * 0.5,
-                width: drawRect.width,
-                height: drawRect.height
-            )
-            context.draw(cgImage, in: centeredLocal)
+            draw.apply(to: context)
+            context.draw(cgImage, in: draw.rect)
             context.restoreGState()
         }
 

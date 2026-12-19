@@ -77,6 +77,7 @@ enum MCPToolRegistry {
         "pins": "faber_pins",
         "targets": "faber_icon",
         "init": "faber_icon",
+        "icon-edit": "faber_icon",
         "validate": "faber_icon",
         "build": "faber_icon",
         "import-foreground": "faber_icon",
@@ -573,11 +574,12 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_icon",
-                "Icon Smith operations: list targets, initialize, validate, build, import-foreground, or sample-background.",
+                "Icon Smith operations: list targets, initialize, edit, validate, build, import-foreground, or sample-background.",
                 [
-                    "op": enumProp(["targets", "init", "validate", "build", "import-foreground", "sample-background"], "Icon Smith operation."),
+                    "op": enumProp(["targets", "init", "edit", "validate", "build", "import-foreground", "sample-background"], "Icon Smith operation."),
                     "dir": stringProp("Project directory for init."),
                     "input": stringProp("Input project.json, .icon bundle, or image path."),
+                    "edit": stringProp("Layer operation JSON with op (reset, delete, move, transform) and layer UUID id. Move uses destination. Transform uses scale, offsetX, offsetY, rotationDegrees, opacity. Returns the edited project without modifying input."),
                     "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
                     "name": stringProp("Display app name for init."),
                     "appId": stringProp("Bundle / application identifier for init or build."),

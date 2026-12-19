@@ -232,7 +232,8 @@ public enum IconCompositor {
         assets: [String: Data] = [:],
         appearance: IconAppearance = .defaultLight,
         canvasSize: Int? = nil,
-        tintColor: SRGBColor = defaultTintColor
+        tintColor: SRGBColor = defaultTintColor,
+        foregroundOnly: Bool = false
     ) throws -> CGImage {
         let size = canvasSize ?? project.canvasSize
         guard size > 0 else {
@@ -247,7 +248,7 @@ public enum IconCompositor {
             bitsPerComponent: 8,
             bytesPerRow: size * 4,
             space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            bitmapInfo: (foregroundOnly ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue | CGBitmapInfo.byteOrder32Big.rawValue
         ) else {
             throw IconCompositorError.contextCreationFailed
         }
@@ -255,29 +256,32 @@ public enum IconCompositor {
         let bounds = CGRect(x: 0, y: 0, width: CGFloat(size), height: CGFloat(size))
         context.interpolationQuality = .high
 
-        // 1. Render full-bleed background (honoring appearance override when present).
-        let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
-        let effectiveBackground = explicitAppearanceBG ?? project.background
-        let bgImage = try renderBackgroundImage(
-            spec: effectiveBackground,
-            assets: assets,
-            canvasSize: size
-        )
-        context.draw(bgImage, in: bounds)
-
-        // 2. Apply appearance-specific treatment if no explicit override was provided.
-        if explicitAppearanceBG == nil {
-            applyBackgroundAppearanceTreatment(
-                appearance: appearance,
-                tintColor: tintColor,
-                in: context,
-                bounds: bounds,
-                colorSpace: colorSpace
+        if foregroundOnly {
+            context.clear(bounds)
+        } else {
+            // 1. Render full-bleed background (honoring appearance override when present).
+            let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
+            let effectiveBackground = explicitAppearanceBG ?? project.background
+            let bgImage = try renderBackgroundImage(
+                spec: effectiveBackground,
+                assets: assets,
+                canvasSize: size
             )
+            context.draw(bgImage, in: bounds)
+
+            // 2. Apply appearance-specific treatment if no explicit override was provided.
+            if explicitAppearanceBG == nil {
+                applyBackgroundAppearanceTreatment(
+                    appearance: appearance,
+                    tintColor: tintColor,
+                    in: context,
+                    bounds: bounds,
+                    colorSpace: colorSpace
+                )
+            }
         }
 
         // 3. Composite foreground layers back-to-front (index 0 is frontmost).
-        let scaleRatio = CGFloat(size) / CGFloat(canonicalCanvasSize)
         for layer in project.foregroundLayers.reversed() {
             if let allowed = layer.appearances, !allowed.contains(appearance) {
                 continue
@@ -291,8 +295,7 @@ public enum IconCompositor {
                 layer: layer,
                 appearance: appearance,
                 tintColor: tintColor,
-                canvasSize: CGFloat(size),
-                scaleRatio: scaleRatio,
+                canvasSize: size,
                 in: context,
                 colorSpace: colorSpace
             )
@@ -968,18 +971,12 @@ public enum IconCompositor {
         layer: ForegroundLayer,
         appearance: IconAppearance,
         tintColor: SRGBColor,
-        canvasSize: CGFloat,
-        scaleRatio: CGFloat,
+        canvasSize: Int,
         in context: CGContext,
         colorSpace: CGColorSpace
     ) {
-        let clampedOpacity = CGFloat(min(max(layer.opacity, 0.0), 1.0))
-        guard clampedOpacity > 0.0, layer.scale > 0.0 else {
-            return
-        }
-
+        guard let draw = IconDraw(layer, canvas: canvasSize, width: image.width, height: image.height) else { return }
         context.saveGState()
-        context.setAlpha(clampedOpacity)
 
         // Contact shadow cast onto underlying layers.
         if layer.contactShadow.kind != .none && layer.contactShadow.opacity > 0.0 {
@@ -1002,40 +999,14 @@ public enum IconCompositor {
                 )!
             }
             context.setShadow(
-                offset: CGSize(width: 0.0, height: -8.0 * scaleRatio),
-                blur: 18.0 * scaleRatio,
+                offset: CGSize(width: 0.0, height: draw.shadowOffset),
+                blur: draw.shadowBlur,
                 color: shadowColor
             )
         }
 
-        // Transform about canvas center; UI +Y is downward, CoreGraphics +Y is upward.
-        let centerX = canvasSize * 0.5 + CGFloat(layer.offsetX) * scaleRatio
-        let centerY = canvasSize * 0.5 - CGFloat(layer.offsetY) * scaleRatio
-        context.translateBy(x: centerX, y: centerY)
-
-        if layer.rotationDegrees != 0.0 {
-            let radians = -CGFloat(layer.rotationDegrees) * .pi / 180.0
-            context.rotate(by: radians)
-        }
-
-        let drawDimension = canvasSize * CGFloat(layer.scale)
-        let aspect = CGFloat(image.width) / max(1.0, CGFloat(image.height))
-        let drawWidth: CGFloat
-        let drawHeight: CGFloat
-        if aspect >= 1.0 {
-            drawWidth = drawDimension
-            drawHeight = drawDimension / aspect
-        } else {
-            drawHeight = drawDimension
-            drawWidth = drawDimension * aspect
-        }
-
-        let drawRect = CGRect(
-            x: -drawWidth * 0.5,
-            y: -drawHeight * 0.5,
-            width: drawWidth,
-            height: drawHeight
-        )
+        draw.apply(to: context)
+        let drawRect = draw.rect
 
         if appearance == .tinted {
             // Render tinted silhouette accent while preserving alpha & contact shadow.

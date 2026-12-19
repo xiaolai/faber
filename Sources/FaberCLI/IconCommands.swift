@@ -355,3 +355,60 @@ extension CLIParser {
     // MARK: - v2 Subcommand Parsers
 
 }
+
+extension CLIRunner {
+    private struct Edit: Decodable {
+        enum Operation: String, Decodable { case transform, reset, delete, move }
+        let op: Operation
+        let id: UUID
+        let destination: Int?
+        let scale, offsetX, offsetY, rotationDegrees, opacity: Double?
+    }
+
+    /// A deterministic JSON filter. Loading assets is unnecessary for document-only edits.
+    static func runIconEdit(path: String, operation: String) throws -> CLIOutput {
+        let decoder = JSONDecoder()
+        guard let edit = try? decoder.decode(Edit.self, from: Data(operation.utf8)) else {
+            throw CLIError.usage("Invalid icon edit. See 'faber icon-edit --help'.")
+        }
+        let file = URL(fileURLWithPath: path).standardizedFileURL
+        let bytes = try SafeFileIO.readRegularFile(relativePath: file.lastPathComponent, under: file.deletingLastPathComponent())
+        var project = try decoder.decode(IconProject.self, from: bytes)
+        guard let index = project.foregroundLayers.firstIndex(where: { $0.id == edit.id }) else {
+            throw CLIError.validationFailed(["Unknown layer ID."])
+        }
+        switch edit.op {
+        case .delete:
+            var selection: UUID? = edit.id
+            var hidden: Set<UUID> = []
+            guard project.deleteLayer(edit.id, selection: &selection, hidden: &hidden) else {
+                throw CLIError.validationFailed(["Cannot delete layer."])
+            }
+        case .move:
+            guard let gap = edit.destination, (0...project.foregroundLayers.count).contains(gap) else {
+                throw CLIError.usage("Move requires a valid destination.")
+            }
+            project.moveLayers(from: IndexSet(integer: index), to: gap)
+        case .transform, .reset:
+            var candidate = project.foregroundLayers[index]
+            if edit.op == .reset {
+                candidate.resetTransform()
+            } else {
+                guard [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity].contains(where: { $0 != nil }) else {
+                    throw CLIError.usage("Transform requires at least one transform field.")
+                }
+                candidate.scale = edit.scale ?? candidate.scale
+                candidate.offsetX = edit.offsetX ?? candidate.offsetX
+                candidate.offsetY = edit.offsetY ?? candidate.offsetY
+                candidate.rotationDegrees = edit.rotationDegrees ?? candidate.rotationDegrees
+                candidate.opacity = edit.opacity ?? candidate.opacity
+            }
+            if candidate != project.foregroundLayers[index], !project.editLayer(edit.id, { $0 = candidate }) {
+                throw CLIError.validationFailed(["Invalid layer transform."])
+            }
+        }
+        let issues = project.validate()
+        guard issues.isEmpty else { throw CLIError.validationFailed(issues) }
+        return CLIOutput(stdout: try encodeJSON(project) + "\n", stderr: "", exitCode: 0)
+    }
+}

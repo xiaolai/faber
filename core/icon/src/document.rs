@@ -150,3 +150,118 @@ mod tests {
         assert_eq!(deletion(2, 0, 2), 2);
     }
 }
+
+/// Render instructions for a square canvas with a bottom-left origin.
+/// Offsets are measured in the document's canonical 1024-point coordinate system.
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+#[repr(C)]
+pub struct Draw {
+    pub x: f64,
+    pub y: f64,
+    pub radians: f64,
+    pub width: f64,
+    pub height: f64,
+    pub alpha: f64,
+    pub shadow_offset: f64,
+    pub shadow_blur: f64,
+}
+
+pub fn draw(
+    [scale, dx, dy, degrees, opacity]: [f64; 5],
+    canvas: u32,
+    width: u32,
+    height: u32,
+) -> Option<Draw> {
+    if canvas == 0
+        || width == 0
+        || height == 0
+        || scale <= 0.0
+        || opacity <= 0.0
+        || !opacity.is_finite()
+    {
+        return None;
+    }
+    let side = f64::from(canvas);
+    let ratio = side / 1024.;
+    let max_edge = f64::from(width.max(height));
+    let plan = Draw {
+        x: side * 0.5 + dx * ratio,
+        y: side * 0.5 - dy * ratio,
+        radians: -degrees * std::f64::consts::PI / 180.,
+        width: side * scale * (f64::from(width) / max_edge),
+        height: side * scale * (f64::from(height) / max_edge),
+        alpha: opacity.min(1.0),
+        shadow_offset: -8. * ratio,
+        shadow_blur: 18. * ratio,
+    };
+    [plan.x, plan.y, plan.radians, plan.width, plan.height]
+        .into_iter()
+        .all(f64::is_finite)
+        .then_some(plan)
+}
+
+#[test]
+fn geometry_preserves_aspect_and_converts_ui_coordinates() {
+    let t = [0.75, 128., -32., 90., 0.5];
+    let p = draw(t, 256, 6, 3).unwrap();
+    assert_eq!(
+        (p.x, p.y, p.radians, p.width, p.height, p.alpha),
+        (160., 136., -std::f64::consts::FRAC_PI_2, 192., 96., 0.5)
+    );
+    assert_eq!((p.shadow_offset, p.shadow_blur), (-2., 4.5));
+    assert_eq!(draw(t, 256, 3, 6).unwrap().width, 96.);
+    assert!(draw(t, 0, 6, 3).is_none());
+    assert!(draw(t, 256, 0, 3).is_none());
+    for i in 0..5 {
+        let mut invalid = t;
+        invalid[i] = f64::NAN;
+        assert!(draw(invalid, 256, 6, 3).is_none());
+    }
+}
+
+/// A live snapshot excludes hidden layers. A restart snapshot preserves the full document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Snapshot {
+    Live = 1,
+    Recovery,
+    Busy,
+    Conflict,
+    Restore,
+    Ignore,
+}
+
+pub fn save(recovery: bool, exporting: bool, exists: bool) -> Snapshot {
+    match (recovery, exporting, exists) {
+        (false, _, _) => Snapshot::Live,
+        (true, true, _) => Snapshot::Busy,
+        (true, false, true) => Snapshot::Conflict,
+        _ => Snapshot::Recovery,
+    }
+}
+
+pub fn restore(same_process: bool, allow_same: bool) -> Snapshot {
+    if same_process && !allow_same {
+        Snapshot::Ignore
+    } else {
+        Snapshot::Restore
+    }
+}
+
+pub fn undo(background_changed: bool, mode_changed: bool) -> bool {
+    background_changed || mode_changed
+}
+
+#[test]
+fn snapshot_preconditions_and_undo() {
+    for a in [true, false] {
+        for b in [true, false] {
+            assert_eq!(save(false, a, b), Snapshot::Live);
+            assert_eq!(save(true, a, b) == Snapshot::Recovery, !a && !b);
+            assert_eq!(restore(a, b) == Snapshot::Restore, !a || b);
+            assert_eq!(undo(a, b), a || b);
+        }
+    }
+    assert_eq!(save(true, true, true), Snapshot::Busy);
+    assert_eq!(save(true, false, true), Snapshot::Conflict);
+}

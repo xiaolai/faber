@@ -71,6 +71,7 @@ enum CLICommand: Equatable, Sendable {
         grainStrength: Double,
         json: Bool
     )
+    case iconEdit(path: String, operation: String)
     case validate(
         inputPath: String,
         json: Bool
@@ -188,6 +189,13 @@ enum CLIParser {
             return try parseImportForeground(Array(arguments.dropFirst()))
         case "sample-background":
             return try parseSampleBackground(Array(arguments.dropFirst()))
+        case "icon-edit":
+            if arguments.dropFirst().contains("--help") || arguments.dropFirst().contains("-h") {
+                return .help(subcommand: "icon-edit")
+            }
+            let values = arguments.dropFirst().filter { $0 != "--json" }
+            guard values.count == 2 else { throw CLIError.usage("Expected icon-edit <project.json> <operation-json> --json") }
+            return .iconEdit(path: values[0], operation: values[1])
         case "validate":
             return try parseValidate(Array(arguments.dropFirst()))
         case "build":

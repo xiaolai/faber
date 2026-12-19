@@ -49,3 +49,32 @@ pub extern "C" fn faber_icon_reset_v1() -> FaberIconTransform {
 pub extern "C" fn faber_icon_transform_issues_v1(t: FaberIconTransform) -> u8 {
     faber_icon::document::issues([t.scale, t.x, t.y, t.rotation, t.opacity])
 }
+
+#[no_mangle]
+pub extern "C" fn faber_icon_draw_v1(
+    t: FaberIconTransform,
+    canvas: u32,
+    width: u32,
+    height: u32,
+) -> faber_icon::document::Draw {
+    faber_icon::document::draw(
+        [t.scale, t.x, t.y, t.rotation, t.opacity],
+        canvas,
+        width,
+        height,
+    )
+    .unwrap_or_default()
+}
+
+#[no_mangle]
+pub extern "C" fn faber_icon_save_v1(recovery: u8, exporting: u8, exists: u8) -> u8 {
+    faber_icon::document::save(recovery != 0, exporting != 0, exists != 0) as u8
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_restore_v1(same: u8, allow: u8) -> u8 {
+    faber_icon::document::restore(same != 0, allow != 0) as u8
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_undo_v1(background: u8, mode: u8) -> u8 {
+    u8::from(faber_icon::document::undo(background != 0, mode != 0))
+}

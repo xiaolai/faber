@@ -194,6 +194,8 @@ enum CLIRunner {
                     json: json
                 )
 
+            case .iconEdit(let path, let operation):
+                return try runIconEdit(path: path, operation: operation)
             case .validate(let inputPath, let json):
                 return try runValidate(inputPath: inputPath, json: json)
 

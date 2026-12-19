@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+import FaberCore
+@testable import FaberCLI
+
+@Suite("Icon CLI editing")
+struct IconEditTests {
+    @Test func editRoundTrip() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let a = ForegroundLayer(name: "A", assetPath: "a.png")
+        let b = ForegroundLayer(name: "B", assetPath: "b.png")
+        let original = IconProject(name: "Example", foregroundLayers: [a, b])
+        let data = try JSONEncoder().encode(original)
+        try data.write(to: url)
+        func edit(_ op: String, extra: String = "") -> CLIOutput {
+            let request = #"{"op":"\#(op)","id":"\#(a.id.uuidString)"\#(extra)}"#
+            return CLIRunner.run(arguments: ["icon-edit", url.path, request, "--json"])
+        }
+        func decoded(_ result: CLIOutput) throws -> [ForegroundLayer] {
+            #expect(result.exitCode == 0)
+            return try JSONDecoder().decode(IconProject.self, from: Data(result.stdout.utf8)).foregroundLayers
+        }
+        #expect(try decoded(edit("transform", extra: #","opacity":0.7"#))[0].opacity == 0.7)
+        #expect(try decoded(edit("reset"))[0].scale == 0.74)
+        #expect(try decoded(edit("delete")) == [b])
+        #expect(try decoded(edit("move", extra: #","destination":2"#)) == [b, a])
+        #expect(edit("transform", extra: #","opacity":1.1"#).exitCode != 0)
+        #expect(edit("move").exitCode != 0)
+        #expect(edit("bogus").exitCode != 0)
+        let operation = #"{"op":"delete","id":"\#(a.id.uuidString)"}"#
+        let mcp = MCPServer.callTool(name: "faber_icon",
+            arguments: ["op": "edit", "input": url.path, "edit": operation], includeStructuredContent: true)
+        #expect(mcp["isError"] as? Bool == false)
+        let content = try #require(mcp["structuredContent"] as? [String: Any])
+        let result = try JSONSerialization.data(withJSONObject: content)
+        #expect(try JSONDecoder().decode(IconProject.self, from: result).foregroundLayers == [b])
+        let invalid = MCPServer.callTool(name: "faber_icon", arguments: ["op": "edit", "input": url.path])
+        #expect(invalid["isError"] as? Bool == true)
+        #expect(try Data(contentsOf: url) == data)
+    }
+}

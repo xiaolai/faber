@@ -4,6 +4,19 @@ import Testing
 
 @Suite("Shared icon workflows")
 struct IconExportWorkflowTests {
+    @Test func layerDeviceGeometry() throws {
+        var layer = ForegroundLayer(name: "Front", assetPath: "a.png", scale: 0.75,
+                                     offsetX: 128, offsetY: -32, rotationDegrees: 90, opacity: 0.5)
+        let plan = try #require(IconDraw(layer, canvas: 256, width: 6, height: 3))
+        #expect(plan.center == CGPoint(x: 160, y: 136))
+        #expect(plan.rect == CGRect(x: -96, y: -48, width: 192, height: 96))
+        #expect(plan.radians == -.pi / 2)
+        #expect(plan.alpha == 0.5)
+        #expect(plan.shadowBlur == 4.5 && plan.shadowOffset == -2)
+        layer.opacity = 0
+        #expect(IconDraw(layer, canvas: 256, width: 6, height: 3) == nil)
+    }
+
     @Test func orderedEffectsAndPolicy() throws {
         let all = try IconExportWorkflow.plan([.web, .apple, .windows, .web, .apple], previews: true)
         #expect(all == [.icon, .car, .appSet, .legacy, .menu, .previews, .traySource, .web, .windows, .publish])
@@ -53,5 +66,36 @@ struct IconExportWorkflowTests {
         }
         #expect(try Data(contentsOf: old) == Data([1]))
         #expect(!preserve)
+    }
+}
+
+extension IconExportWorkflowTests {
+    @Test func snapshotRoundTripAndConflict() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let live = root.appendingPathComponent("live")
+        let backup = root.appendingPathComponent("recovery")
+        let a = ForegroundLayer(name: "Front", assetPath: "a.svg")
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="20"><rect width="10" height="20"/></svg>"#.utf8)
+        let project = IconProject(name: "Example", foregroundLayers: [a])
+        let assets = [a.assetPath: svg]
+        #expect(!IconSession.shouldRegisterUndo(from: project.background, to: project.background, modeChanged: false))
+        #expect(IconSession.shouldRegisterUndo(from: project.background, to: project.background, modeChanged: true))
+        try IconSession.save(project: project, assets: [:], hidden: [a.id], recovery: false, exporting: true, to: live)
+        let data = try Data(contentsOf: live.appendingPathComponent("faber.json"))
+        #expect(try JSONDecoder().decode(IconProject.self, from: data).foregroundLayers.isEmpty)
+        func save(_ busy: Bool) throws {
+            try IconSession.save(project: project, assets: assets, hidden: [a.id], recovery: true, exporting: busy, to: backup)
+        }
+        #expect(throws: IconSession.UpdateRestartPreconditionError.exportInProgress) { try save(true) }
+        try save(false)
+        #expect(throws: IconSession.UpdateRestartPreconditionError.unrecoveredPreviousSnapshot(backup.path)) { try save(false) }
+        #expect(try IconSession.restore(from: backup) == nil)
+        let snapshot = try IconSession.restore(from: backup, allowSamePIDForTesting: true)
+        let restored = try #require(snapshot)
+        #expect(restored.project == project && restored.assets == assets && restored.hidden == [a.id])
+        try Data("corrupt".utf8).write(to: backup.appendingPathComponent("Assets/a.svg"))
+        #expect(throws: CocoaError.self) { try IconSession.restore(from: backup, allowSamePIDForTesting: true) }
+        #expect(FileManager.default.fileExists(atPath: backup.appendingPathComponent("faber.json").path))
     }
 }

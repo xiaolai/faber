@@ -344,7 +344,7 @@ extension MCPServer {
 
     static func buildIconCommand(_ arguments: [String: Any]) throws -> CLICommand {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-            throw MCPDispatchError("Missing icon op.", hint: "Provide 'op': targets, init, validate, build, import-foreground, or sample-background.")
+            throw MCPDispatchError("Missing icon op.", hint: "Provide 'op': targets, init, edit, validate, build, import-foreground, or sample-background.")
         }
         switch op {
         case "targets":
@@ -362,6 +362,12 @@ extension MCPServer {
                 force: (arguments["force"] as? Bool) == true,
                 json: true
             )
+        case "edit":
+            guard let path = MCPTransport.nonEmptyString(arguments["input"]),
+                  let operation = MCPTransport.nonEmptyString(arguments["edit"]) else {
+                throw MCPDispatchError("Missing icon edit input.", hint: "Supply input project path and edit JSON.")
+            }
+            return .iconEdit(path: path, operation: operation)
         case "validate":
             guard let input = MCPTransport.nonEmptyString(arguments["input"]) else {
                 throw MCPDispatchError("faber_icon(op='validate') requires 'input'.", hint: "Provide 'input' path to faber.json or .icon bundle.")
@@ -420,7 +426,7 @@ extension MCPServer {
                 json: true
             )
         default:
-            throw MCPDispatchError("Unknown icon op '\(op)'.", hint: "Valid ops: targets, init, validate, build, import-foreground, sample-background.")
+            throw MCPDispatchError("Unknown icon op '\(op)'.", hint: "Valid ops: targets, init, edit, validate, build, import-foreground, sample-background.")
         }
     }
 

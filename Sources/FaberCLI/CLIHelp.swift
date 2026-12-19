@@ -81,6 +81,17 @@ extension CLIParser {
               --json                    Emit machine-readable JSON output
               -h, --help                Show this help text
             """
+        case "icon-edit":
+            return """
+            Usage: faber icon-edit <project.json> '<operation-json>' --json
+
+            Prints the edited project JSON. The source file is unchanged.
+            Specify a layer UUID and one operation (transform, reset, delete, move).
+            Transform accepts scale, offsetX, offsetY, rotationDegrees and opacity.
+            Move uses a zero-based gap in the original layer list.
+
+            Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --json
+            """
         case "validate":
             return """
             Usage: faber validate <project.json|.icon> [options]
@@ -267,6 +278,7 @@ extension CLIParser {
               faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--force] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
+              faber icon-edit <project.json> <operation-json> --json
               faber validate <project.json|.icon> [--json]
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--appearance light|dark|clear|tinted|all] [--json]
               faber targets [--json]

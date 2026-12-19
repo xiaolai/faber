@@ -451,39 +451,10 @@ public enum TrayIconRenderer {
                 continue
             }
 
+            guard let draw = IconDraw(layer, canvas: canvasSize, width: cgImage.width, height: cgImage.height) else { continue }
             context.saveGState()
-            context.setAlpha(CGFloat(layer.opacity))
-
-            let scaleFactor = canvas / CGFloat(IconProject.defaultCanvasSize)
-            let centerX = canvas * 0.5 + CGFloat(layer.offsetX) * scaleFactor
-            let centerY = canvas * 0.5 - CGFloat(layer.offsetY) * scaleFactor
-
-            context.translateBy(x: centerX, y: centerY)
-            if layer.rotationDegrees != 0 {
-                context.rotate(by: -CGFloat(layer.rotationDegrees) * .pi / 180.0)
-            }
-
-            let clampedScale = max(0.0, layer.scale)
-            let targetMax = canvas * CGFloat(clampedScale)
-            let srcW = CGFloat(max(1, cgImage.width))
-            let srcH = CGFloat(max(1, cgImage.height))
-            let drawWidth: CGFloat
-            let drawHeight: CGFloat
-            if srcW >= srcH {
-                drawWidth = targetMax
-                drawHeight = targetMax * (srcH / srcW)
-            } else {
-                drawHeight = targetMax
-                drawWidth = targetMax * (srcW / srcH)
-            }
-
-            let localRect = CGRect(
-                x: -drawWidth * 0.5,
-                y: -drawHeight * 0.5,
-                width: drawWidth,
-                height: drawHeight
-            )
-            context.draw(cgImage, in: localRect)
+            draw.apply(to: context)
+            context.draw(cgImage, in: draw.rect)
             context.restoreGState()
         }
 

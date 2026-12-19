@@ -662,6 +662,7 @@ final class StudioViewModel {
     @ObservationIgnored
     private var ictoolTask: Task<Void, Never>?
     @ObservationIgnored
+    private let autosaveWriter = IconAutosave()
     private var sessionAutosaveTask: Task<Void, Never>?
     @ObservationIgnored
     private var renderGeneration: UInt64 = 0
@@ -766,9 +767,7 @@ final class StudioViewModel {
 
     /// Returns a copy of `project` excluding hidden foreground layers for live rendering and export.
     var visibleProject: IconProject {
-        var copy = project
-        copy.foregroundLayers = project.foregroundLayers.filter { !hiddenLayerIDs.contains($0.id) }
-        return copy
+        IconSession.visible(project, hiding: hiddenLayerIDs)
     }
 
     var syncBadgeTitle: String {
@@ -935,7 +934,7 @@ final class StudioViewModel {
         let previousMode = backgroundFillMode
         let previousSampledName = sampledTextureName
 
-        if let undoManager, (previousBackground != newBackground || previousMode != newMode) {
+        if let undoManager, IconSession.shouldRegisterUndo(from: previousBackground, to: newBackground, modeChanged: previousMode != newMode) {
             undoManager.registerUndo(withTarget: self) { target in
                 target.applyBackgroundTransition(
                     to: previousBackground,
@@ -1139,7 +1138,8 @@ final class StudioViewModel {
     func scheduleSessionAutosave() {
         guard enableSessionAutosave else { return }
         sessionAutosaveTask?.cancel()
-        let snapshotProject = visibleProject
+        let snapshotProject = project
+        let snapshotHidden = hiddenLayerIDs
         let snapshotAssets = assets
         let targetDir = sessionDirectoryURL
         let debounceNS = sessionAutosaveDebounceNanoseconds
@@ -1154,39 +1154,17 @@ final class StudioViewModel {
             }
             guard !Task.isCancelled else { return }
 
-            await Task.detached(priority: .utility) {
-                Self.writeSessionSnapshot(
-                    project: snapshotProject,
-                    assets: snapshotAssets,
-                    to: targetDir
-                )
-            }.value
+            do {
+                try await autosaveWriter.write(project: snapshotProject, assets: snapshotAssets,
+                                               hidden: snapshotHidden, to: targetDir)
+            } catch {
+                if !Task.isCancelled { errorMessage = "Autosave failed: \(error.localizedDescription)" }
+            }
         }
     }
 
     #if DirectStudio && !FABER_APP_STORE
-    private struct PendingUpdateStudioSnapshot: Codable {
-        let savedByPID: Int32
-        let project: IconProject
-        let hiddenLayerIDs: [UUID]
-    }
-
-    enum UpdateRestartPreconditionError: LocalizedError, Equatable {
-        case exportInProgress
-        case missingReferencedAsset(String)
-        case unrecoveredPreviousSnapshot(String)
-
-        var errorDescription: String? {
-            switch self {
-            case .exportInProgress:
-                return "Finish the active Icon Studio export before installing the update and restarting."
-            case .missingReferencedAsset(let name):
-                return "Cannot preserve Icon Studio project before restart: missing asset '\(name)'."
-            case .unrecoveredPreviousSnapshot(let path):
-                return "An unrecovered Studio backup still exists at \(path). Inspect or clear it before starting another update."
-            }
-        }
-    }
+    typealias UpdateRestartPreconditionError = IconSession.UpdateRestartPreconditionError
 
     static var pendingUpdateRecoveryDirectoryURL: URL {
         FaberRuntimeProfile.current.dataDir
@@ -1199,63 +1177,12 @@ final class StudioViewModel {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private static func referencedAssetNames(in project: IconProject) -> [String] {
-        var names: Set<String> = []
-        for layer in project.foregroundLayers {
-            names.insert(layer.assetPath)
-        }
-        if case .fullBleedImage(let bgPath) = project.background {
-            names.insert(bgPath)
-        }
-        for bgSpec in project.appearanceBackgrounds.values {
-            if case .fullBleedImage(let bgPath) = bgSpec {
-                names.insert(bgPath)
-            }
-        }
-        if case .customAsset(let trayPath) = project.trayIcon.source {
-            names.insert(trayPath)
-        }
-        return names.sorted()
-    }
-
     /// Saves the full Icon Studio project (including hidden layer visibility and all referenced assets)
     /// into a dedicated recovery directory before self-update termination, throwing if an export is active,
     /// an unrecovered prior snapshot exists, or any asset/write fails. Leaves normal autosave untouched.
     func savePendingUpdateRecoverySnapshot(to directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL) throws {
-        guard !isExporting else {
-            throw UpdateRestartPreconditionError.exportInProgress
-        }
-        let fm = FileManager.default
-        guard !fm.fileExists(atPath: directory.path) else {
-            throw UpdateRestartPreconditionError.unrecoveredPreviousSnapshot(directory.path)
-        }
-
-        let parentDir = directory.deletingLastPathComponent()
-        try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
-        let stagingDir = parentDir.appendingPathComponent(".pending-update-studio-stage-\(UUID().uuidString)", isDirectory: true)
-        let assetsDir = stagingDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
-        defer { try? fm.removeItem(at: stagingDir) }
-
-        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
-        for assetName in Self.referencedAssetNames(in: project) {
-            guard AppleIconBundleCodec.isSafeAssetName(assetName),
-                  let data = assets[assetName] else {
-                throw UpdateRestartPreconditionError.missingReferencedAsset(assetName)
-            }
-            let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-            try data.write(to: assetURL, options: .atomic)
-        }
-
-        let snapshot = PendingUpdateStudioSnapshot(
-            savedByPID: ProcessInfo.processInfo.processIdentifier,
-            project: project,
-            hiddenLayerIDs: Array(hiddenLayerIDs)
-        )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let jsonData = try encoder.encode(snapshot)
-        try jsonData.write(to: stagingDir.appendingPathComponent("faber.json", isDirectory: false), options: .atomic)
-        try fm.moveItem(at: stagingDir, to: directory)
+        try IconSession.save(project: project, assets: assets, hidden: hiddenLayerIDs,
+                             recovery: true, exporting: isExporting, to: directory)
     }
 
     /// Restores a pending pre-update Icon Studio project snapshot on relaunch (if present).
@@ -1266,58 +1193,19 @@ final class StudioViewModel {
         from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL,
         allowSamePIDForTesting: Bool = false
     ) -> Bool {
-        let fm = FileManager.default
-        let projectURL = directory.appendingPathComponent("faber.json", isDirectory: false)
-        guard fm.fileExists(atPath: projectURL.path),
-              let jsonData = try? Data(contentsOf: projectURL),
-              let snapshot = try? JSONDecoder().decode(PendingUpdateStudioSnapshot.self, from: jsonData) else {
+        let snapshot: (project: IconProject, hidden: Set<UUID>, assets: [String: Data])
+        do {
+            guard let recovered = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePIDForTesting)
+                else { return false }
+            snapshot = recovered
+        } catch {
+            sessionAutosaveTask?.cancel()
+            sessionAutosaveTask = nil
             return false
         }
-        if !allowSamePIDForTesting && snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier {
-            return false
-        }
-
-        let assetsDir = directory.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
-        var restoredAssets: [String: Data] = [:]
-        for assetName in Self.referencedAssetNames(in: snapshot.project) {
-            guard AppleIconBundleCodec.isSafeAssetName(assetName) else {
-                sessionAutosaveTask?.cancel()
-                sessionAutosaveTask = nil
-                return false
-            }
-            let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-            guard fm.fileExists(atPath: assetURL.path),
-                  let data = try? Data(contentsOf: assetURL),
-                  !data.isEmpty else {
-                // Fail closed, preserve recovery directory intact, and prevent starter autosave overwrite.
-                sessionAutosaveTask?.cancel()
-                sessionAutosaveTask = nil
-                return false
-            }
-            // Verify asset decodes cleanly BEFORE replacing live state or deleting the recovery directory.
-            if assetName.lowercased().hasSuffix(".svg") {
-                guard SafeFileIO.isValidSVGData(data) else {
-                    sessionAutosaveTask?.cancel()
-                    sessionAutosaveTask = nil
-                    return false
-                }
-            } else {
-                guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      CGImageSourceGetCount(source) > 0,
-                      CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else {
-                    sessionAutosaveTask?.cancel()
-                    sessionAutosaveTask = nil
-                    return false
-                }
-            }
-            restoredAssets[assetName] = data
-        }
-
-        for (name, data) in restoredAssets {
-            assets[name] = data
-        }
+        assets = snapshot.assets
         project = snapshot.project
-        hiddenLayerIDs = Set(snapshot.hiddenLayerIDs)
+        hiddenLayerIDs = snapshot.hidden
         selectedLayerID = snapshot.project.foregroundLayers.first?.id
         switch snapshot.project.background {
         case .solid:
@@ -1328,54 +1216,11 @@ final class StudioViewModel {
             backgroundFillMode = .texture
         }
         syncBackgroundEditorControls(with: snapshot.project.background)
-        try? fm.removeItem(at: directory)
+        Self.clearPendingUpdateRecoverySnapshot(at: directory)
         scheduleLiveRender()
         return true
     }
     #endif
-
-    private nonisolated static func writeSessionSnapshot(
-        project: IconProject,
-        assets: [String: Data],
-        to sessionDir: URL
-    ) {
-        let fm = FileManager.default
-        let assetsDir = sessionDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
-        do {
-            try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
-
-            var referencedAssets: Set<String> = []
-            for layer in project.foregroundLayers {
-                referencedAssets.insert(layer.assetPath)
-            }
-            if case .fullBleedImage(let bgPath) = project.background {
-                referencedAssets.insert(bgPath)
-            }
-            for bgSpec in project.appearanceBackgrounds.values {
-                if case .fullBleedImage(let bgPath) = bgSpec {
-                    referencedAssets.insert(bgPath)
-                }
-            }
-            if case .customAsset(let trayPath) = project.trayIcon.source {
-                referencedAssets.insert(trayPath)
-            }
-
-            for assetName in referencedAssets.sorted() where AppleIconBundleCodec.isSafeAssetName(assetName) {
-                if let data = assets[assetName] {
-                    let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
-                    try data.write(to: assetURL, options: .atomic)
-                }
-            }
-
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let jsonData = try encoder.encode(project)
-            let projectURL = sessionDir.appendingPathComponent("faber.json", isDirectory: false)
-            try jsonData.write(to: projectURL, options: .atomic)
-        } catch {
-            // Non-fatal best-effort autosave; never interrupt live Studio interaction.
-        }
-    }
 
     // MARK: - Tray / Menu Bar Controls
 
@@ -1436,114 +1281,27 @@ final class StudioViewModel {
 
         // 1. Immediate calibrated CoreGraphics render (pure 1024×1024 full-bleed canvas + live Dock squircle, zero double-clipping).
         do {
-            let fullBleedCanvas = try IconCompositor.renderFullBleedCanvas(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                appearance: snapshotAppearance,
-                canvasSize: IconCompositor.canonicalCanvasSize
-            )
-            let fullBleed = try IconCompositor.resize(
-                fullBleedCanvas,
-                to: StudioMetrics.livePreviewCanvasSize,
-                opaque: true
-            )
-            let dockComposite = try IconCompositor.applyMacOSDockSquircleFrame(
-                to: fullBleedCanvas,
-                appearance: snapshotAppearance,
-                canvasSize: StudioMetrics.dockIconCanvasSize
-            )
-            let fittedDock = try IconCompositor.fitForMacDockTile(
-                dockComposite,
-                canvasSize: StudioMetrics.dockIconCanvasSize
-            )
-            fullBleedCanvasImage = fullBleedCanvas
-            fullBleedPreviewImage = fullBleed
-            studioPreviewImage = fullBleed
-            previewImage = fittedDock
-            var backgroundOnlyProject = snapshotProject
-            backgroundOnlyProject.foregroundLayers = []
-            backgroundOnlyPreviewImage = try? IconCompositor.renderFullBleed(
-                project: backgroundOnlyProject,
-                assets: snapshotAssets,
-                appearance: snapshotAppearance,
-                canvasSize: StudioMetrics.livePreviewCanvasSize
-            )
-            let fgOnly = Self.renderForegroundOnly(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                appearance: snapshotAppearance,
-                canvasSize: StudioMetrics.livePreviewCanvasSize
-            )
-            foregroundOnlyPreviewImage = fgOnly
-            freeformDesktopPreviewImage = Self.renderFreeformDesktopPreview(
-                foregroundOnly: fgOnly,
-                fallbackFullBleed: fullBleed,
-                traySpec: snapshotProject.trayIcon,
-                canvasSize: StudioMetrics.livePreviewCanvasSize
-            )
-            let faviconSource = snapshotProject.usesBackgroundPlate(for: .web)
-                ? fullBleed
-                : (freeformDesktopPreviewImage ?? fullBleed)
-            favicon16PreviewImage = Self.downsampleImage(
-                faviconSource,
-                pixelSize: StudioMetrics.favicon16PixelSize
-            )
-            trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.blackTint
-            )
-            trayPreviewDark = try? TrayIconRenderer.renderTrayImage(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.whiteTint
-            )
-            var colorProject = snapshotProject
-            colorProject.trayIcon.renderingMode = .fullColor
-            trayPreviewColor = try? TrayIconRenderer.renderTrayImage(
-                project: colorProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.blackTint
-            )
-            trayPreviewLightAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.blackTint
-            )
-            trayPreviewDarkAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.whiteTint
-            )
-            trayPreviewColorAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-                project: colorProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.blackTint
-            )
-            var notifyProject = snapshotProject
-            notifyProject.trayIcon.renderingMode = .templateMonochrome
-            notifyProject.trayIcon.opticalFit = .trimmedInk
-            androidNotifyPreviewImage = try? TrayIconRenderer.renderTrayImage(
-                project: notifyProject,
-                assets: snapshotAssets,
-                size: StudioMetrics.trayRenderPixels,
-                tintColor: TrayIconRenderer.whiteTint
-            )
-            trayOpticalPlacement = try? TrayIconRenderer.measureTrayPlacement(
-                project: snapshotProject,
-                assets: snapshotAssets,
-                size: Int(StudioMetrics.trayPreview18Size)
-            )
-            craftAuditReport = OpticalCraftAuditor.audit(
-                project: snapshotProject,
-                assets: snapshotAssets
-            )
+            let preview = try IconPreview(project: snapshotProject, assets: snapshotAssets, appearance: snapshotAppearance,
+                previewSize: StudioMetrics.livePreviewCanvasSize, dockSize: StudioMetrics.dockIconCanvasSize,
+                faviconSize: StudioMetrics.favicon16PixelSize, traySize: StudioMetrics.trayRenderPixels,
+                trayPlacementSize: Int(StudioMetrics.trayPreview18Size))
+            previewImage = preview.previewImage
+            studioPreviewImage = preview.studioPreviewImage
+            fullBleedCanvasImage = preview.fullBleedCanvasImage
+            fullBleedPreviewImage = preview.fullBleedPreviewImage
+            backgroundOnlyPreviewImage = preview.backgroundOnlyPreviewImage
+            foregroundOnlyPreviewImage = preview.foregroundOnlyPreviewImage
+            freeformDesktopPreviewImage = preview.freeformDesktopPreviewImage
+            favicon16PreviewImage = preview.favicon16PreviewImage
+            trayPreviewLight = preview.trayPreviewLight
+            trayPreviewDark = preview.trayPreviewDark
+            trayPreviewColor = preview.trayPreviewColor
+            trayPreviewLightAttention = preview.trayPreviewLightAttention
+            trayPreviewDarkAttention = preview.trayPreviewDarkAttention
+            trayPreviewColorAttention = preview.trayPreviewColorAttention
+            androidNotifyPreviewImage = preview.androidNotifyPreviewImage
+            trayOpticalPlacement = preview.trayOpticalPlacement
+            craftAuditReport = preview.craftAuditReport
             errorMessage = nil
             scheduleSessionAutosave()
         } catch {
@@ -1694,120 +1452,5 @@ final class StudioViewModel {
         case .borderDistanceFloodFill:
             return "Imported \(name) via backdrop cutout"
         }
-    }
-
-    /// Renders foreground layers onto a transparent `canvasSize × canvasSize` RGBA bitmap
-    /// using the exact transform geometry as `IconCompositor` so Android/HarmonyOS parallax previews
-    /// can move foreground independently of background with zero double-foreground ghosting.
-    private static func renderForegroundOnly(
-        project: IconProject,
-        assets: [String: Data],
-        appearance: IconAppearance,
-        canvasSize: Int
-    ) -> CGImage? {
-        guard canvasSize > 0 else { return nil }
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        guard let ctx = CGContext(
-            data: nil,
-            width: canvasSize,
-            height: canvasSize,
-            bitsPerComponent: 8,
-            bytesPerRow: canvasSize * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-
-        let size = CGFloat(canvasSize)
-        ctx.interpolationQuality = .high
-        ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
-
-        let scaleRatio = size / CGFloat(IconCompositor.canonicalCanvasSize)
-        for layer in project.foregroundLayers.reversed() {
-            if let allowed = layer.appearances, !allowed.contains(appearance) {
-                continue
-            }
-            guard let rawData = assets[layer.assetPath],
-                  let fgImage = try? LayerNormalizer.cgImage(from: rawData)
-            else {
-                continue
-            }
-
-            let drawSize = size * CGFloat(layer.scale)
-            let centerX = size * 0.5 + CGFloat(layer.offsetX) * scaleRatio
-            let centerY = size * 0.5 - CGFloat(layer.offsetY) * scaleRatio
-
-            ctx.saveGState()
-            ctx.setAlpha(CGFloat(layer.opacity))
-            ctx.translateBy(x: centerX, y: centerY)
-            if layer.rotationDegrees != 0 {
-                ctx.rotate(by: -CGFloat(layer.rotationDegrees) * .pi / 180.0)
-            }
-            if layer.contactShadow.kind != .none, layer.contactShadow.opacity > 0 {
-                let shadowColor = CGColor(
-                    colorSpace: colorSpace,
-                    components: [0, 0, 0, CGFloat(layer.contactShadow.opacity)]
-                )
-                ctx.setShadow(
-                    offset: CGSize(width: 0, height: -10.0 * scaleRatio),
-                    blur: 24.0 * scaleRatio,
-                    color: shadowColor
-                )
-            }
-            let drawRect = CGRect(
-                x: -drawSize * 0.5,
-                y: -drawSize * 0.5,
-                width: drawSize,
-                height: drawSize
-            )
-            ctx.draw(fgImage, in: drawRect)
-            ctx.restoreGState()
-        }
-
-        return ctx.makeImage()
-    }
-
-    /// Renders a trimmed-ink full-color transparent-background subject preview matching
-    /// `IconExportSource.resolvedFreeformImage` for Windows 11 & Linux desktop contexts.
-    private static func renderFreeformDesktopPreview(
-        foregroundOnly: CGImage?,
-        fallbackFullBleed: CGImage,
-        traySpec: TrayIconSpec,
-        canvasSize: Int
-    ) -> CGImage? {
-        guard let fg = foregroundOnly else { return fallbackFullBleed }
-        let ink = OpticalInkMetrics.measure(fg)
-        guard !ink.isEmpty else { return fallbackFullBleed }
-        var spec = traySpec
-        spec.renderingMode = .fullColor
-        spec.opticalFit = .trimmedInk
-        spec.scale = 0.88
-        return (try? TrayIconRenderer.renderTrayImage(from: fg, spec: spec, size: canvasSize)) ?? fg
-    }
-
-    /// Downsamples a `CGImage` to an exact `pixelSize × pixelSize` bitmap (e.g. `16×16` favicon)
-    /// so nearest-neighbor 4× pixel loupes display authentic pixelation.
-    private static func downsampleImage(_ image: CGImage, pixelSize: Int) -> CGImage? {
-        guard pixelSize > 0 else { return nil }
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        guard let ctx = CGContext(
-            data: nil,
-            width: pixelSize,
-            height: pixelSize,
-            bitsPerComponent: 8,
-            bytesPerRow: pixelSize * 4,
-            space: colorSpace,
-            bitmapInfo: bitmapInfo
-        ) else {
-            return nil
-        }
-
-        ctx.interpolationQuality = .high
-        ctx.clear(CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: pixelSize, height: pixelSize))
-        return ctx.makeImage()
     }
 }
