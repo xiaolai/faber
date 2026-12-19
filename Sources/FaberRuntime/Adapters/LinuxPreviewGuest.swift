@@ -205,8 +205,8 @@ enum LinuxPreviewGuest {
     compositor = main_pid("faber-sway.service")
     socket = runtime / f"sway-ipc.{os.getuid()}.{compositor}.sock"
     displays = [s.name for s in runtime.glob("wayland-*") if s.is_socket() and s.name != "wayland-faber"]
-    native = Path("/etc/faber-native-shell").exists()
-    if not compositor or (not native and not socket.is_socket()) or len(displays) != 1:
+    native = Path("/etc/faber-native-shell").is_file()
+    if not compositor or not socket.is_socket() or len(displays) != 1:
         raise SystemExit("Faber: The guest requires a single running virtual display.")
     display = "wayland-faber" if native else displays[0]
     shell = ("\#(compositor(native: true, gnome: true))" if desktop == "gnome" else "\#(compositor(native: true, gnome: false))") if native else "\#(compositor(native: false, gnome: false))"
@@ -237,6 +237,10 @@ enum LinuxPreviewGuest {
         return pid
 
     def verify_shell():
+        if displays != ["wayland-1"] or not (runtime / "wayland-faber").is_socket():
+            raise SystemExit("Faber: Missing native desktop or capture socket.")
+        run("systemctl", "--user", "is-active", "--quiet", "faber-sway.service")
+        run("systemctl", "--user", "is-active", "--quiet", "faber-shell.service")
         import socket as ipc, struct
         if desktop == "gnome":
             owner = bus_owner("org.gnome.Shell", "gnome-shell")

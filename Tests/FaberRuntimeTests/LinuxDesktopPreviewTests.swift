@@ -95,6 +95,27 @@ struct LinuxDesktopPreviewTests {
         }
     }
 
+    @Test("Managed desktop readiness requires both active services, monitor and inner sockets")
+    func nativeSeatReadiness() {
+        let ready = LinuxPreviewGuest.readiness
+        for service in ["faber-sway.service", "faber-shell.service"] {
+            #expect(ready.contains(#""is-active", "--quiet", "\#(service)""#))
+        }
+        #expect(ready.contains(#"displays != ["wayland-1"]"#))
+        #expect(ready.contains(#"not (runtime / "wayland-faber").is_socket()"#))
+        #expect(ready.contains("not socket.is_socket()"))
+    }
+
+    @Test("Managed AT-SPI snapshots bind to the current client and retry disappearing objects", arguments: LinuxDesktop.allCases)
+    func managedTree(_ desktop: LinuxDesktop) throws {
+        let command = try LinuxLiveAdapter().buildAXTreeCommand(instance: desktop.defaultDevice)
+        let script = try #require(command.arguments.last)
+        #expect(script.contains("faber-mochie-\(desktop.rawValue).service -p MainPID"))
+        #expect(script.contains("app.get_process_id() != pid"))
+        #expect(script.contains("except GLib.Error as exc"))
+        #expect(script.contains("attempt == 2"))
+    }
+
     @Test("Development aliases stay isolated and stable refuses development guests", arguments: LinuxDesktop.allCases)
     func runtimeNames(_ desktop: LinuxDesktop) throws {
         let base = "faber-linux-" + desktop.rawValue

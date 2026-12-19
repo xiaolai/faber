@@ -719,7 +719,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         try:
             import gi
             gi.require_version('Atspi', '2.0')
-            from gi.repository import Atspi
+            from gi.repository import Atspi, GLib
         except Exception as exc:
             sys.stderr.write(f"AT-SPI2 unavailable in guest: {exc}\\n")
             sys.exit(2)
@@ -822,19 +822,37 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 'children': children,
             }
 
-        desktop = Atspi.get_desktop(0)
-        apps = []
-        for idx in range(desktop.get_child_count()):
-            app = desktop.get_child_at_index(idx)
-            if app is None:
-                continue
-            aname = (app.get_name() or '').lower()
-            if proc_filter and proc_filter not in aname:
-                continue
-            node = dump(app, 2)
-            if title_filter and title_filter not in json.dumps(node).lower():
-                continue
-            apps.append(node)
+        def snapshot():
+            desktop = Atspi.get_desktop(0)
+            apps = []
+            pid = int(os.environ.get("FABER_AX_PID", "0"))
+            for idx in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(idx)
+                if app is None or (pid and app.get_process_id() != pid):
+                    continue
+                aname = (app.get_name() or '').lower()
+                if proc_filter and proc_filter not in aname:
+                    continue
+                node = dump(app, 2)
+                if title_filter and title_filter not in json.dumps(node).lower():
+                    continue
+                apps.append(node)
+            if pid and not apps:
+                sys.exit("No AT-SPI tree for the managed client")
+            return apps
+
+        # A GTK redraw can retire an object between enumeration and reading
+        # its role. Restart from the root, never grade a partial tree.
+        for attempt in range(3):
+            try:
+                apps = snapshot()
+                break
+            except GLib.Error as exc:
+                if exc.domain != "atspi_error" or exc.code != 1 or attempt == 2:
+                    raise
+                import time
+                time.sleep(0.05)
+
         root = apps[0] if len(apps) == 1 else {
             'automationId': 'linux-desktop',
             'name': 'Desktop',
@@ -849,6 +867,13 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         """
 
         var envExports = ["export FABER_AX_MAX_DEPTH=\(clampedDepth)"]
+        if let desktop = LinuxDesktopTemplate.profile(cleanInstance) {
+            envExports += [
+                "FABER_AX_PID=$(systemctl --user show faber-mochie-\(desktop.rawValue).service -p MainPID --value)",
+                #"test "$FABER_AX_PID" -gt 1 || exit 1"#,
+                "export FABER_AX_PID"
+            ]
+        }
         if let cleanProcess {
             envExports.append("export FABER_AX_PROCESS=\(SSHCommandBuilder.shellQuote(cleanProcess))")
         }
