@@ -90,12 +90,13 @@ extension MobileObservationTests {
             prefix + ["emu", "avd", "name"],
             prefix + ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent,
             prefix + ["emu", "avd", "name"],
-            prefix + ["shell", "am", "start", "-W"] + intent
+            prefix + ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                      "-c", "android.intent.category.LAUNCHER", "-n", "org.example.app/.Main"]
         ])
         let absent = executor(["TestFold", "No activity found", "TestFold"])
         try AndroidLiveAdapter(executor: absent).launchInstalledApp(android(), selection: serial, app: app)
         #expect(absent.executedSpecs.count == 3)
-        for response in ["", "org.other.app/.Main"] {
+        for response in ["", "org.other.app/.Main", app + "/", app + "/.Main -d other", app + "/.A;B", app + "/.A/B"] {
             let mock = executor(["TestFold", response, "TestFold"])
             #expect(throws: LiveRuntimeError.self) {
                 try AndroidLiveAdapter(executor: mock).launchInstalledApp(android(), selection: serial, app: app)

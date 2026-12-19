@@ -371,8 +371,8 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    /// Resolve only the manifest package's main activity. Never pass a
-    /// component name supplied by the guest back to its shell.
+    /// Resolve only the manifest package's main activity. Android may reject
+    /// implicit launcher intents, so validate the class before explicit launch.
     package func launchInstalledApp(_ live: LiveSession, selection: String, app: String) throws {
         let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
         guard live.platform == .android, live.host == "local", let serial = live.device,
@@ -391,10 +391,14 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         }
         let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         if resolution == "No activity found" { return }
-        guard resolution.split(whereSeparator: \.isNewline).last?.hasPrefix(bundle + "/") == true else {
+        guard let component = resolution.split(whereSeparator: \.isNewline).last,
+              component.hasPrefix(bundle + "/"),
+              component.dropFirst(bundle.count + 1).wholeMatch(of: /[.]?[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*/) != nil else {
             throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
         }
-        let launch = try buildADBCommand(device: serial, args: ["shell", "am", "start", "-W"] + intent, host: nil)
+        let launch = try buildADBCommand(device: serial,
+            args: ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                   "-c", "android.intent.category.LAUNCHER", "-n", String(component)], host: nil)
         let receipt = try executor.executeChecked(launch)
         guard receipt.stdoutString.split(whereSeparator: \.isNewline).contains("Status: ok") else {
             throw LiveRuntimeError.ioFailed("Android did not confirm the declared app launch.")
