@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import Foundation
 
@@ -8,16 +9,7 @@ enum SkillTarget: String, CaseIterable, Codable, Equatable, Sendable {
     case cursor
 
     var defaultRelativeSkillPath: String {
-        switch self {
-        case .agy:
-            return ".gemini/antigravity/skills/faber/SKILL.md"
-        case .codex:
-            return ".codex/skills/faber/SKILL.md"
-        case .claude:
-            return ".claude/skills/faber/SKILL.md"
-        case .cursor:
-            return ".cursor/skills/faber/SKILL.md"
-        }
+        String(cString: faber_cmd_skill_path_v1(rawValue))
     }
 
     func skillFileURL(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
@@ -167,7 +159,7 @@ enum SkillCommands {
             }
         }
 
-        if targets != nil && customDir != nil {
+        if faber_cmd_destination_v1(targets != nil, customDir != nil) == 0 {
             throw CLIError.usage("Cannot combine '--target' with '--dir' in 'skill \(subcommand)'.")
         }
         return ParsedTargetOptions(
@@ -208,10 +200,10 @@ enum SkillCommands {
 
     // MARK: - Execution
 
-    private enum PlannedAction {
-        case install
-        case update
-        case upToDate
+    private enum PlannedAction: UInt8 {
+        case install = 1
+        case upToDate = 2
+        case update = 3
     }
 
     static func run(
@@ -251,35 +243,26 @@ enum SkillCommands {
                 }
 
                 var st = stat()
-                let action: PlannedAction
-                if lstat(canonicalURL.path, &st) == 0 {
+                let exists = lstat(canonicalURL.path, &st) == 0
+                let code = errno
+                var same = false
+                if exists {
                     let mode = st.st_mode & S_IFMT
-                    if mode == S_IFLNK {
-                        throw CLIError.runtime("Refusing to overwrite symlink at '\(dest.url.path)'.")
+                    switch faber_cmd_file_v1(mode == S_IFLNK, mode == S_IFDIR, mode == S_IFREG) {
+                    case 0:
+                        let existingData = try Data(contentsOf: canonicalURL)
+                        same = PureSwiftSHA256.hexDigest(of: existingData) == expectedHash
+                    case 1: throw CLIError.runtime("Refusing to overwrite symlink at '\(dest.url.path)'.")
+                    case 2: throw CLIError.runtime("Destination '\(dest.url.path)' is a directory, not a regular file.")
+                    default: throw CLIError.runtime("Destination '\(dest.url.path)' is not a regular file.")
                     }
-                    if mode == S_IFDIR {
-                        throw CLIError.runtime("Destination '\(dest.url.path)' is a directory, not a regular file.")
-                    }
-                    if mode != S_IFREG {
-                        throw CLIError.runtime("Destination '\(dest.url.path)' is not a regular file.")
-                    }
-                    let existingData = try Data(contentsOf: canonicalURL)
-                    let existingHash = PureSwiftSHA256.hexDigest(of: existingData)
-                    if existingHash == expectedHash {
-                        action = .upToDate
-                    } else if !force {
-                        throw CLIError.runtime(
-                            "Existing skill at '\(dest.url.path)' differs from bundled skill. Pass --force to overwrite."
-                        )
-                    } else {
-                        action = .update
-                    }
-                } else {
-                    let err = errno
-                    guard err == ENOENT else {
-                        throw CLIError.runtime("Cannot inspect '\(dest.url.path)': \(String(cString: strerror(err))).")
-                    }
-                    action = .install
+                } else if code != ENOENT {
+                    throw CLIError.runtime("Cannot inspect '\(dest.url.path)': \(String(cString: strerror(code))).")
+                }
+                guard let action = PlannedAction(rawValue: faber_cmd_skill_v1(exists, same, force)) else {
+                    throw CLIError.runtime(
+                        "Existing skill at '\(dest.url.path)' differs from bundled skill. Pass --force to overwrite."
+                    )
                 }
 
                 plannedByCanonicalPath[canonicalKey] = action
@@ -337,7 +320,7 @@ enum SkillCommands {
                 var st = stat()
                 if lstat(dest.url.path, &st) == 0 {
                     let mode = st.st_mode & S_IFMT
-                    guard mode == S_IFREG else {
+                    guard faber_cmd_file_v1(mode == S_IFLNK, mode == S_IFDIR, mode == S_IFREG) == 0 else {
                         throw CLIError.runtime("Skill path '\(dest.url.path)' is not a regular file.")
                     }
                     let existingData: Data
@@ -416,16 +399,13 @@ enum SkillCommands {
             var st = stat()
             if lstat(currentPath, &st) == 0 {
                 let mode = st.st_mode & S_IFMT
-                if mode == S_IFLNK {
-                    var targetSt = stat()
-                    guard stat(currentPath, &targetSt) == 0, (targetSt.st_mode & S_IFMT) == S_IFDIR else {
-                        throw CLIError.runtime("Dangling or non-directory symlink at '\(currentPath)'.")
-                    }
-                    deepestExistingDir = currentPath
-                } else if mode == S_IFDIR {
-                    deepestExistingDir = currentPath
-                } else {
-                    throw CLIError.runtime("Cannot create skill directory beneath non-directory '\(currentPath)'.")
+                var targetSt = stat()
+                let targetDirectory = mode == S_IFLNK && stat(currentPath, &targetSt) == 0
+                    && (targetSt.st_mode & S_IFMT) == S_IFDIR
+                switch faber_cmd_parent_v1(mode == S_IFLNK, mode == S_IFDIR, targetDirectory) {
+                case 1: deepestExistingDir = currentPath
+                case 2: throw CLIError.runtime("Dangling or non-directory symlink at '\(currentPath)'.")
+                default: throw CLIError.runtime("Cannot create skill directory beneath non-directory '\(currentPath)'.")
                 }
             } else {
                 let err = errno
@@ -455,10 +435,10 @@ enum SkillCommands {
         customDir: String?,
         homeDirectory: URL
     ) -> [(label: String, url: URL)] {
-        if let customDir {
+        if faber_cmd_destination_v1(false, customDir != nil) == 2, let customDir {
             let expanded = (customDir as NSString).expandingTildeInPath
             let baseURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
-            let skillURL = baseURL.appendingPathComponent("faber/SKILL.md")
+            let skillURL = baseURL.appendingPathComponent(String(cString: faber_cmd_skill_path_v1("custom")))
             return [("custom", skillURL)]
         }
         return targets.map { ($0.rawValue, $0.skillFileURL(homeDirectory: homeDirectory)) }

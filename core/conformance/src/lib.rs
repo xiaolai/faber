@@ -1,13 +1,14 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
+pub mod audit_discovery;
 pub mod audit_runner;
 pub mod audit_scope;
 pub mod audit_workflow;
 pub mod capture;
 pub mod catalog;
 pub mod cli_audit;
+pub mod cli_operations;
 pub mod controls;
 pub mod desktop_analyzer;
-pub mod audit_discovery;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;

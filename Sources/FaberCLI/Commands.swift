@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 import FaberCore
@@ -453,29 +454,26 @@ enum CLIRunner {
         ].filter { rel in
             fm.fileExists(atPath: projectDir.appendingPathComponent(rel, isDirectory: false).path)
         }
-        if !force && !existingTargets.isEmpty {
+        if !faber_cmd_init_v1(!existingTargets.isEmpty, force) {
             throw CLIError.runtime(
                 "Refusing to overwrite existing project file(s): \(existingTargets.joined(separator: ", ")). Pass --force to overwrite."
             )
         }
 
-        let derivedName: String
-        if let provided = name?.trimmingCharacters(in: .whitespacesAndNewlines), !provided.isEmpty {
-            derivedName = provided
-        } else {
-            let folder = projectDir.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
-            derivedName = folder.isEmpty || folder == "/" ? "MyApp" : folder
-        }
+        let provided = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let folder = projectDir.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = faber_cmd_selection_v1(!provided.isEmpty, !folder.isEmpty && folder != "/")
+        let derivedName = ["MyApp", provided, folder][Int(source)]
 
         let derivedAppId: String
         if let appId = appId?.trimmingCharacters(in: .whitespacesAndNewlines), !appId.isEmpty {
             derivedAppId = try CrossPlatformImageCodec.validateSafeIdentifier(appId)
         } else {
-            let slug = derivedName
-                .lowercased()
-                .replacingOccurrences(of: " ", with: "-")
-                .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
-            derivedAppId = "com.example.\(slug.isEmpty ? "app" : slug)"
+            let capacity = derivedName.utf8.count + 32
+            var bytes = [UInt8](repeating: 0, count: capacity)
+            let size = faber_cmd_identifier_v1(derivedName, &bytes, capacity)
+            guard size > 0 else { throw CLIError.runtime("Cannot derive a project identifier.") }
+            derivedAppId = String(decoding: bytes.prefix(size), as: UTF8.self)
         }
 
         // Generate all payloads in memory BEFORE touching disk so partial failures never corrupt existing files.
@@ -723,9 +721,10 @@ enum CLIRunner {
         appearances: [IconAppearance] = [],
         json: Bool
     ) throws -> CLIOutput {
-        let requireTray = requestedTargets.map { req in
-            req.contains(.apple) || req.contains(.windows) || req.contains(.linux)
-        } ?? true
+        let requested = requestedTargets ?? []
+        let requireTray = faber_cmd_tray_v1(
+            requestedTargets != nil, requested.contains(.apple), requested.contains(.windows), requested.contains(.linux)
+        )
         let loaded = try ProjectLoader.loadAndValidate(from: inputPath, requireTrayAsset: requireTray)
         var project = loaded.project
 
@@ -734,7 +733,8 @@ enum CLIRunner {
             project.bundleIdentifier = validated
         }
 
-        let targets = requestedTargets ?? (project.targets.isEmpty ? PlatformTarget.allCases : project.targets)
+        let selection = faber_cmd_selection_v1(requestedTargets != nil, !project.targets.isEmpty)
+        let targets = [PlatformTarget.allCases, requested, project.targets][Int(selection)]
         let outRoot = URL(fileURLWithPath: outputDirectory).standardizedFileURL
         let result = try IconExportWorkflow.export(project: project, assets: loaded.assets, targets: targets,
             to: outRoot, assetsDirectory: loaded.assetsDirectory, existingBundle: loaded.bundle, previews: appearances)
@@ -794,7 +794,7 @@ enum CLIRunner {
         ctx.clear(CGRect(x: 0, y: 0, width: size, height: size))
 
         // High-contrast geometric diamond + inner cutout mark suited to the selected background material.
-        let isDarkMaterial = (material == .obsidian || material == .emeraldGlow)
+        let isDarkMaterial = faber_cmd_starter_v1(material == .obsidian, material == .emeraldGlow)
         let fillColor: CGColor = isDarkMaterial
             ? CGColor(colorSpace: colorSpace, components: [0.97, 0.98, 1.0, 1.0])!
             : CGColor(colorSpace: colorSpace, components: [0.11, 0.14, 0.22, 1.0])!

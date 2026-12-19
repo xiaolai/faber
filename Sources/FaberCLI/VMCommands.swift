@@ -1,3 +1,4 @@
+import FaberRust
 import FaberDaemonCore
 import FaberRuntime
 import Foundation
@@ -27,24 +28,22 @@ enum VMSubcommand: Equatable, Sendable {
 
 enum VMCommands {
     static func run(_ subcommand: VMSubcommand, vmManager providedVMManager: LocalVMManager? = nil) throws -> CLIOutput {
+        let operation: (start: Bool, setup: Bool, resolve: Bool)
+        switch subcommand {
+        case .start: operation = (true, false, false)
+        case .setup(_, _, _, _, _, _, let resolveOnly, _, _, _): operation = (false, true, resolveOnly)
+        case .status, .list, .stop: operation = (false, false, false)
+        }
+        let reserve = faber_cmd_vm_v1(operation.start, operation.setup, operation.resolve)
         let vmManager: LocalVMManager
         if let providedVMManager {
             vmManager = providedVMManager
         } else {
-            let requiresPersistentCoordinator: Bool
-            switch subcommand {
-            case .start:
-                requiresPersistentCoordinator = true
-            case .setup(_, _, _, _, _, _, let resolveOnly, _, _, _):
-                requiresPersistentCoordinator = !resolveOnly
-            case .status, .list, .stop:
-                requiresPersistentCoordinator = false
-            }
             let coordinator: (any VMReservationCoordinator)?
             #if FABER_APP_STORE
             coordinator = nil
             #else
-            if requiresPersistentCoordinator {
+            if reserve {
                 coordinator = try GuestScheduler.sharedPersistentScheduler(
                     volumeURL: LocalVMManager.defaultVMRootDirectory
                 )
@@ -89,9 +88,10 @@ enum VMCommands {
 
         case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let resolveOnly, let noFetch, let checkpointable, let json):
             let guestName = name ?? (checkpointable ? LocalVMManager.checkpointableLinuxName : nil)
-            if !resolveOnly { try vmManager.accountForRunningGuests(excluding: platform, name: guestName) }
+            if reserve { try vmManager.accountForRunningGuests(excluding: platform, name: guestName) }
             let managed = LocalVMManager.isManagedLinuxDesktop(platform, name: guestName)
-            let fallbackRAM: Int? = managed ? nil : (platform == .linux ? 4 : 8)
+            let memory = faber_cmd_ram_v1(managed, platform == .linux)
+            let fallbackRAM: Int? = memory == 0 ? nil : Int(memory)
             let receipt = try vmManager.setup(
                 platform: platform,
                 name: guestName,
@@ -100,7 +100,7 @@ enum VMCommands {
                 memoryGiB: memoryGiB ?? fallbackRAM,
                 diskGiB: diskGiB ?? 64,
                 resolveOnly: resolveOnly,
-                fetchISO: platform == .windows && image == nil && !noFetch && !resolveOnly,
+                fetchISO: faber_cmd_iso_v1(platform == .windows, image != nil, noFetch, resolveOnly),
                 checkpointable: checkpointable
             )
             if json {
@@ -120,7 +120,7 @@ enum VMCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .start(let platform, let name, let json):
-            try vmManager.accountForRunningGuests(excluding: platform, name: name)
+            if reserve { try vmManager.accountForRunningGuests(excluding: platform, name: name) }
             let receipt = try vmManager.start(platform: platform, name: name)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
@@ -214,19 +214,19 @@ extension CLIParser {
                         image = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
                     case "--cpus":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        guard let parsed = Int(raw), (1...16).contains(parsed) else {
+                        guard let parsed = Int(raw), faber_provision_capacity_v1(parsed, 2, 16, false).cpu == parsed else {
                             throw CLIError.usage("Invalid --cpus value '\(raw)': expected an integer in 1...16.")
                         }
                         cpus = parsed
                     case "--memory-gib":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        guard let parsed = Int(raw), (1...64).contains(parsed) else {
+                        guard let parsed = Int(raw), faber_provision_capacity_v1(1, parsed, 16, true).memory == parsed else {
                             throw CLIError.usage("Invalid --memory-gib value '\(raw)': expected 2...64 or 1 for managed Linux desktops.")
                         }
                         memoryGiB = parsed
                     case "--disk-gib":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        guard let parsed = Int(raw), (16...512).contains(parsed) else {
+                        guard let parsed = Int(raw), faber_provision_capacity_v1(1, 2, parsed, false).disk == parsed else {
                             throw CLIError.usage("Invalid --disk-gib value '\(raw)': expected an integer in 16...512.")
                         }
                         diskGiB = parsed
@@ -244,7 +244,9 @@ extension CLIParser {
                 throw CLIError.usage("Missing required platform argument for 'vm setup'.")
             }
             if TargetProvisioner.mobilePlatforms.contains(resolvedPlatform.rawValue) {
-                guard cpus == nil, memoryGiB == nil, diskGiB == nil, !checkpointable, !noFetch || image != nil else {
+                guard faber_cmd_mobile_options_v1(
+                    cpus != nil || memoryGiB != nil || diskGiB != nil, checkpointable, noFetch, image != nil
+                ) else {
                     throw CLIError.usage("Mobile setup accepts --name, --image, --dry-run and --json.")
                 }
                 if let image {
@@ -253,11 +255,14 @@ extension CLIParser {
                 return .target(.provision(platform: resolvedPlatform.rawValue, name: name, channel: "stable", fromLan: nil,
                                           dryRun: resolveOnly, json: json))
             }
-            if memoryGiB == 1, !LocalVMManager.isManagedLinuxDesktop(resolvedPlatform, name: name) {
+            if let memoryGiB,
+               faber_provision_capacity_v1(
+                   1, memoryGiB, 16, LocalVMManager.isManagedLinuxDesktop(resolvedPlatform, name: name)
+               ).memory != memoryGiB {
                 throw CLIError.usage("Invalid --memory-gib value '1': expected an integer in 2...64.")
             }
             _ = try LocalVMManager.validateVMPlatform(resolvedPlatform)
-            guard !checkpointable || resolvedPlatform == .linux else {
+            guard faber_cmd_checkpoint_v1(checkpointable, resolvedPlatform == .linux) else {
                 throw CLIError.usage("--checkpointable selects the QEMU backend for new Linux guests.")
             }
             return .vm(.setup(

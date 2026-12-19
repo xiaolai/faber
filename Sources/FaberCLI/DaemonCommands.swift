@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberDaemonCore
 #endif
@@ -16,7 +17,7 @@ enum OrthogonalCommands {
         daemonVersion: String?,
         cliVersion: String = CLIConstants.version
     ) -> (mismatch: Bool, warning: String?) {
-        guard let daemonVersion, !daemonVersion.isEmpty, daemonVersion != cliVersion else {
+        guard let daemonVersion, faber_cmd_drift_v1(!daemonVersion.isEmpty, daemonVersion == cliVersion) else {
             return (false, nil)
         }
         let profile = FaberRuntimeProfile.current
@@ -64,7 +65,7 @@ enum OrthogonalCommands {
             }
             let errors = try LiveWallStateStore().errorsReport(limit: 10)
             var payload: [String: Any] = [
-                "ok": listed && !sessionsArray.isEmpty && errors.ok && !drift.mismatch && healthObj["pid"] != nil,
+                "ok": faber_cmd_status_v1(listed, !sessionsArray.isEmpty, errors.ok, !drift.mismatch, healthObj["pid"] != nil),
                 "scope": "daemonAndDiagnostics",
                 "sessionListAvailable": listed,
                 "activeErrorCount": errors.activeErrorCount,
@@ -101,7 +102,7 @@ enum OrthogonalCommands {
         let encodedRows = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))) as? [Any] ?? []
         let errors = try LiveWallStateStore().errorsReport(limit: 10)
         let payload: [String: Any] = [
-            "ok": !rows.isEmpty && errors.ok,
+            "ok": faber_cmd_status_v1(true, !rows.isEmpty, errors.ok, true, true),
             "inventoryAvailable": true,
             "mode": "local",
             "scope": "localInventory",
@@ -152,6 +153,16 @@ enum OrthogonalCommands {
         #endif
     }
 
+    static func cachedCapabilityExit(_ capabilities: [DaemonRuntimeCapability]) -> Int32 {
+        let results = capabilities.map {
+            faber_cmd_record_v1(
+                $0.status == "UNKNOWN" || $0.status.isEmpty, !$0.checkedAt.isEmpty,
+                $0.status == "VERIFIED", !$0.quarantined.isEmpty
+            )
+        }
+        return Int32(faber_cmd_cached_v1(!results.isEmpty, results.allSatisfy { $0 == 0 }, results.contains(3)))
+    }
+
     private static func doctorCached(platform: FaberPlatform?, json: Bool) throws -> CLIOutput {
         struct CapabilitiesEnvelope: Codable {
             let capabilities: [String: DaemonRuntimeCapability]
@@ -182,12 +193,21 @@ enum OrthogonalCommands {
         } else {
             filtered = rawMap
         }
-        let envelope = CapabilitiesEnvelope(capabilities: filtered)
+        struct CachedReceipt: Encodable {
+            let capabilities: [String: DaemonRuntimeCapability]
+            let scope = "cachedCapabilities"
+            let verified = false
+            let status: String
+            let exitCode: Int32
+        }
+        let exit = cachedCapabilityExit(Array(filtered.values))
+        let envelope = CachedReceipt(capabilities: filtered,
+                                     status: exit == 0 ? "CACHED" : (exit == 3 ? "SKIPPED" : "FAIL"), exitCode: exit)
         let lines = filtered.keys.sorted().map { key in
             let cap = filtered[key]!
             return [key, cap.status, cap.remediation].compactMap { $0 }.joined(separator: " ")
         }
-        return emit(envelope, exit: 0, json: json, plain: lines.joined(separator: "\n"))
+        return emit(envelope, exit: exit, json: json, plain: lines.joined(separator: "\n"))
     }
 
     static func daemon(_ verb: DaemonVerb) throws -> CLIOutput {
@@ -332,32 +352,34 @@ func daemonCallResult(
 func listDaemonSessions() throws -> [DaemonSessionSummary] {
     struct ListEnvelope: Decodable { let sessions: [DaemonSessionSummary] }
     let res = try daemonCallResult(method: "session.list", params: [:])
-    guard res.exitCode == 0, let decoded = try? JSONDecoder().decode(ListEnvelope.self, from: res.data) else {
-        return []
+    let envelope = try? JSONDecoder().decode(ListEnvelope.self, from: res.data)
+    guard faber_cmd_listing_v1(res.exitCode == 0, envelope != nil), let decoded = envelope else {
+        throw CLIError.infra("Daemon session inventory unavailable. Check daemon status and retry.")
     }
     return decoded.sessions
 }
 
 func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummary {
     let sessions = try listDaemonSessions()
-    if let exact = sessions.last(where: { $0.session == targetOrSession }) {
-        return exact
-    }
+    let exact = sessions.last { $0.session == targetOrSession }
     let matches = sessions.filter { $0.targetId == targetOrSession }
-    if matches.count > 1 { throw CLIError.usage("Multiple sessions match this target. Pass the session id.") }
-    if let byTarget = matches.first { return byTarget }
+    switch faber_cmd_session_v1(exact != nil, matches.count > 1, !matches.isEmpty) {
+    case 1: if let exact { return exact }
+    case 2: throw CLIError.usage("Multiple sessions match this target. Pass the session id.")
+    case 3: if let session = matches.first { return session }
+    default: break
+    }
     throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
 }
 #endif
 
 func resolvedManifestPathIfPresent(explicit: String?) -> String? {
-    if let explicit, !explicit.isEmpty {
-        return URL(fileURLWithPath: explicit).standardizedFileURL.path
-    }
     let cwdManifest = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         .appendingPathComponent(FaberManifest.defaultRelativePath)
-    if FileManager.default.fileExists(atPath: cwdManifest.path) {
-        return cwdManifest.path
+    switch faber_cmd_selection_v1(explicit?.isEmpty == false, FileManager.default.fileExists(atPath: cwdManifest.path)) {
+    case 1: return explicit.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+    case 2: return cwdManifest.path
+    default: break
     }
     return nil
 }

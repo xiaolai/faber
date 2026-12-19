@@ -2462,6 +2462,296 @@ pub fn source_waiver(same:u64,above:u64,alias:u64) -> u64
     if (same == 1) | (above == 1) { if alias == 1 { 2 } else { 1 } } else { 0 }
 }
 
+#[total]
+pub fn cmd_init(present:u64,force:u64) -> u64
+    ensures { present ≡ 0 → force ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → force ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → force ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → force ≡ 1 → result ≡ 1 }
+{
+    if (present == 1) & (force == 0) { 0 } else { 1 }
+}
+
+#[total]
+pub fn cmd_name(provided:u64,folder:u64) -> u64
+    ensures { provided ≡ 0 → folder ≡ 0 → result ≡ 0 }
+    ensures { provided ≡ 0 → folder ≡ 1 → result ≡ 2 }
+    ensures { provided ≡ 1 → folder ≡ 0 → result ≡ 1 }
+    ensures { provided ≡ 1 → folder ≡ 1 → result ≡ 1 }
+{
+    if provided == 1 { 1 } else if folder == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn cmd_tray(selected:u64,apple:u64,windows:u64,linux:u64) -> u64
+    ensures { selected ≡ 0 → apple ≡ 0 → windows ≡ 0 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 0 → windows ≡ 0 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 0 → windows ≡ 1 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 0 → windows ≡ 1 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 1 → windows ≡ 0 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 1 → windows ≡ 0 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 1 → windows ≡ 1 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 0 → apple ≡ 1 → windows ≡ 1 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 0 → windows ≡ 0 → linux ≡ 0 → result ≡ 0 }
+    ensures { selected ≡ 1 → apple ≡ 0 → windows ≡ 0 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 0 → windows ≡ 1 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 0 → windows ≡ 1 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 1 → windows ≡ 0 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 1 → windows ≡ 0 → linux ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 1 → windows ≡ 1 → linux ≡ 0 → result ≡ 1 }
+    ensures { selected ≡ 1 → apple ≡ 1 → windows ≡ 1 → linux ≡ 1 → result ≡ 1 }
+{
+    if (selected == 0) | (apple == 1) | (windows == 1) | (linux == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_skill(present:u64,same:u64,force:u64) -> u64
+    ensures { present ≡ 0 → same ≡ 0 → force ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → same ≡ 0 → force ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 0 → same ≡ 1 → force ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → same ≡ 1 → force ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → same ≡ 0 → force ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → same ≡ 0 → force ≡ 1 → result ≡ 3 }
+    ensures { present ≡ 1 → same ≡ 1 → force ≡ 0 → result ≡ 2 }
+    ensures { present ≡ 1 → same ≡ 1 → force ≡ 1 → result ≡ 2 }
+{
+    if present == 0 { 1 } else if same == 1 { 2 } else if force == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn cmd_parent(link:u64,directory:u64,target:u64) -> u64
+    ensures { link ≡ 0 → directory ≡ 0 → target ≡ 0 → result ≡ 0 }
+    ensures { link ≡ 0 → directory ≡ 0 → target ≡ 1 → result ≡ 0 }
+    ensures { link ≡ 0 → directory ≡ 1 → target ≡ 0 → result ≡ 1 }
+    ensures { link ≡ 0 → directory ≡ 1 → target ≡ 1 → result ≡ 1 }
+    ensures { link ≡ 1 → directory ≡ 0 → target ≡ 0 → result ≡ 2 }
+    ensures { link ≡ 1 → directory ≡ 0 → target ≡ 1 → result ≡ 1 }
+    ensures { link ≡ 1 → directory ≡ 1 → target ≡ 0 → result ≡ 2 }
+    ensures { link ≡ 1 → directory ≡ 1 → target ≡ 1 → result ≡ 1 }
+{
+    if link == 1 { if target == 1 { 1 } else { 2 } } else if directory == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_file(link:u64,directory:u64,regular:u64) -> u64
+    ensures { link ≡ 0 → directory ≡ 0 → regular ≡ 0 → result ≡ 3 }
+    ensures { link ≡ 0 → directory ≡ 0 → regular ≡ 1 → result ≡ 0 }
+    ensures { link ≡ 0 → directory ≡ 1 → regular ≡ 0 → result ≡ 2 }
+    ensures { link ≡ 0 → directory ≡ 1 → regular ≡ 1 → result ≡ 2 }
+    ensures { link ≡ 1 → directory ≡ 0 → regular ≡ 0 → result ≡ 1 }
+    ensures { link ≡ 1 → directory ≡ 0 → regular ≡ 1 → result ≡ 1 }
+    ensures { link ≡ 1 → directory ≡ 1 → regular ≡ 0 → result ≡ 1 }
+    ensures { link ≡ 1 → directory ≡ 1 → regular ≡ 1 → result ≡ 1 }
+{
+    if link == 1 { 1 } else if directory == 1 { 2 } else if regular == 1 { 0 } else { 3 }
+}
+
+#[total]
+pub fn cmd_vm(start:u64,setup:u64,resolve:u64) -> u64
+    ensures { start ≡ 0 → setup ≡ 0 → resolve ≡ 0 → result ≡ 0 }
+    ensures { start ≡ 0 → setup ≡ 0 → resolve ≡ 1 → result ≡ 0 }
+    ensures { start ≡ 0 → setup ≡ 1 → resolve ≡ 0 → result ≡ 1 }
+    ensures { start ≡ 0 → setup ≡ 1 → resolve ≡ 1 → result ≡ 0 }
+    ensures { start ≡ 1 → setup ≡ 0 → resolve ≡ 0 → result ≡ 1 }
+    ensures { start ≡ 1 → setup ≡ 0 → resolve ≡ 1 → result ≡ 1 }
+    ensures { start ≡ 1 → setup ≡ 1 → resolve ≡ 0 → result ≡ 1 }
+    ensures { start ≡ 1 → setup ≡ 1 → resolve ≡ 1 → result ≡ 1 }
+{
+    if (start == 1) | ((setup == 1) & (resolve == 0)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_iso(windows:u64,supplied:u64,skip:u64,resolve:u64) -> u64
+    ensures { windows ≡ 0 → supplied ≡ 0 → skip ≡ 0 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 0 → skip ≡ 0 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 0 → skip ≡ 1 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 0 → skip ≡ 1 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 1 → skip ≡ 0 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 1 → skip ≡ 0 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 1 → skip ≡ 1 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 0 → supplied ≡ 1 → skip ≡ 1 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 0 → skip ≡ 0 → resolve ≡ 0 → result ≡ 1 }
+    ensures { windows ≡ 1 → supplied ≡ 0 → skip ≡ 0 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 0 → skip ≡ 1 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 0 → skip ≡ 1 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 1 → skip ≡ 0 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 1 → skip ≡ 0 → resolve ≡ 1 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 1 → skip ≡ 1 → resolve ≡ 0 → result ≡ 0 }
+    ensures { windows ≡ 1 → supplied ≡ 1 → skip ≡ 1 → resolve ≡ 1 → result ≡ 0 }
+{
+    if (windows == 1) & (supplied == 0) & (skip == 0) & (resolve == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_ram(managed:u64,linux:u64) -> u64
+    ensures { managed ≡ 0 → linux ≡ 0 → result ≡ 8 }
+    ensures { managed ≡ 0 → linux ≡ 1 → result ≡ 4 }
+    ensures { managed ≡ 1 → linux ≡ 0 → result ≡ 0 }
+    ensures { managed ≡ 1 → linux ≡ 1 → result ≡ 0 }
+{
+    if managed == 1 { 0 } else if linux == 1 { 4 } else { 8 }
+}
+
+#[total]
+pub fn cmd_drift(present:u64,same:u64) -> u64
+    ensures { present ≡ 0 → same ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → same ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → same ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → same ≡ 1 → result ≡ 0 }
+{
+    if (present == 1) & (same == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_status(listed:u64,active:u64,clean:u64,current:u64,healthy:u64) -> u64
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → result ≡ 1 }
+{
+    if (listed == 1) & (active == 1) & (clean == 1) & (current == 1) & (healthy == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_session(exact:u64,duplicate:u64,matchable:u64) -> u64
+    ensures { exact ≡ 0 → duplicate ≡ 0 → matchable ≡ 0 → result ≡ 0 }
+    ensures { exact ≡ 0 → duplicate ≡ 0 → matchable ≡ 1 → result ≡ 3 }
+    ensures { exact ≡ 0 → duplicate ≡ 1 → matchable ≡ 0 → result ≡ 2 }
+    ensures { exact ≡ 0 → duplicate ≡ 1 → matchable ≡ 1 → result ≡ 2 }
+    ensures { exact ≡ 1 → duplicate ≡ 0 → matchable ≡ 0 → result ≡ 1 }
+    ensures { exact ≡ 1 → duplicate ≡ 0 → matchable ≡ 1 → result ≡ 1 }
+    ensures { exact ≡ 1 → duplicate ≡ 1 → matchable ≡ 0 → result ≡ 1 }
+    ensures { exact ≡ 1 → duplicate ≡ 1 → matchable ≡ 1 → result ≡ 1 }
+{
+    if exact == 1 { 1 } else if duplicate == 1 { 2 } else if matchable == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn cmd_cached(available:u64,verified:u64,unknown:u64) -> u64
+    ensures { available ≡ 0 → verified ≡ 0 → unknown ≡ 0 → result ≡ 3 }
+    ensures { available ≡ 0 → verified ≡ 0 → unknown ≡ 1 → result ≡ 3 }
+    ensures { available ≡ 0 → verified ≡ 1 → unknown ≡ 0 → result ≡ 3 }
+    ensures { available ≡ 0 → verified ≡ 1 → unknown ≡ 1 → result ≡ 3 }
+    ensures { available ≡ 1 → verified ≡ 0 → unknown ≡ 0 → result ≡ 1 }
+    ensures { available ≡ 1 → verified ≡ 0 → unknown ≡ 1 → result ≡ 3 }
+    ensures { available ≡ 1 → verified ≡ 1 → unknown ≡ 0 → result ≡ 0 }
+    ensures { available ≡ 1 → verified ≡ 1 → unknown ≡ 1 → result ≡ 3 }
+{
+    if (available == 0) | (unknown == 1) { 3 } else if verified == 1 { 0 } else { 1 }
+}
+
+#[total]
+pub fn cmd_cached_record(unknown:u64,dated:u64,verified:u64,quarantined:u64) -> u64
+    ensures { unknown ≡ 0 → dated ≡ 0 → verified ≡ 0 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 0 → dated ≡ 0 → verified ≡ 0 → quarantined ≡ 1 → result ≡ 3 }
+    ensures { unknown ≡ 0 → dated ≡ 0 → verified ≡ 1 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 0 → dated ≡ 0 → verified ≡ 1 → quarantined ≡ 1 → result ≡ 3 }
+    ensures { unknown ≡ 0 → dated ≡ 1 → verified ≡ 0 → quarantined ≡ 0 → result ≡ 1 }
+    ensures { unknown ≡ 0 → dated ≡ 1 → verified ≡ 0 → quarantined ≡ 1 → result ≡ 1 }
+    ensures { unknown ≡ 0 → dated ≡ 1 → verified ≡ 1 → quarantined ≡ 0 → result ≡ 0 }
+    ensures { unknown ≡ 0 → dated ≡ 1 → verified ≡ 1 → quarantined ≡ 1 → result ≡ 1 }
+    ensures { unknown ≡ 1 → dated ≡ 0 → verified ≡ 0 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 0 → verified ≡ 0 → quarantined ≡ 1 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 0 → verified ≡ 1 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 0 → verified ≡ 1 → quarantined ≡ 1 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 1 → verified ≡ 0 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 1 → verified ≡ 0 → quarantined ≡ 1 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 1 → verified ≡ 1 → quarantined ≡ 0 → result ≡ 3 }
+    ensures { unknown ≡ 1 → dated ≡ 1 → verified ≡ 1 → quarantined ≡ 1 → result ≡ 3 }
+{
+    if (unknown == 1) | (dated == 0) { 3 } else if (verified == 1) & (quarantined == 0) { 0 } else { 1 }
+}
+
+#[total]
+pub fn cmd_mobile_options(hardware:u64,checkpoint:u64,nofetch:u64,image:u64) -> u64
+    ensures { hardware ≡ 0 → checkpoint ≡ 0 → nofetch ≡ 0 → image ≡ 0 → result ≡ 1 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 0 → nofetch ≡ 0 → image ≡ 1 → result ≡ 1 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 0 → nofetch ≡ 1 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 0 → nofetch ≡ 1 → image ≡ 1 → result ≡ 1 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 1 → nofetch ≡ 0 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 1 → nofetch ≡ 0 → image ≡ 1 → result ≡ 0 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 1 → nofetch ≡ 1 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 0 → checkpoint ≡ 1 → nofetch ≡ 1 → image ≡ 1 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 0 → nofetch ≡ 0 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 0 → nofetch ≡ 0 → image ≡ 1 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 0 → nofetch ≡ 1 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 0 → nofetch ≡ 1 → image ≡ 1 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 1 → nofetch ≡ 0 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 1 → nofetch ≡ 0 → image ≡ 1 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 1 → nofetch ≡ 1 → image ≡ 0 → result ≡ 0 }
+    ensures { hardware ≡ 1 → checkpoint ≡ 1 → nofetch ≡ 1 → image ≡ 1 → result ≡ 0 }
+{
+    if (hardware == 1) | (checkpoint == 1) | ((nofetch == 1) & (image == 0)) { 0 } else { 1 }
+}
+
+#[total]
+pub fn cmd_checkpoint_option(checkpoint:u64,linux:u64) -> u64
+    ensures { checkpoint ≡ 0 → linux ≡ 0 → result ≡ 1 }
+    ensures { checkpoint ≡ 0 → linux ≡ 1 → result ≡ 1 }
+    ensures { checkpoint ≡ 1 → linux ≡ 0 → result ≡ 0 }
+    ensures { checkpoint ≡ 1 → linux ≡ 1 → result ≡ 1 }
+{
+    if (checkpoint == 1) & (linux == 0) { 0 } else { 1 }
+}
+
+#[total]
+pub fn cmd_skill_destination(targets:u64,directory:u64) -> u64
+    ensures { targets ≡ 0 → directory ≡ 0 → result ≡ 1 }
+    ensures { targets ≡ 0 → directory ≡ 1 → result ≡ 2 }
+    ensures { targets ≡ 1 → directory ≡ 0 → result ≡ 1 }
+    ensures { targets ≡ 1 → directory ≡ 1 → result ≡ 0 }
+{
+    if (targets == 1) & (directory == 1) { 0 } else if directory == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn cmd_starter(obsidian:u64,emerald:u64) -> u64
+    ensures { obsidian ≡ 0 → emerald ≡ 0 → result ≡ 0 }
+    ensures { obsidian ≡ 0 → emerald ≡ 1 → result ≡ 1 }
+    ensures { obsidian ≡ 1 → emerald ≡ 0 → result ≡ 1 }
+    ensures { obsidian ≡ 1 → emerald ≡ 1 → result ≡ 1 }
+{
+    if (obsidian == 1) | (emerald == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cmd_session_listing(success:u64,decoded:u64) -> u64
+    ensures { success ≡ 0 → decoded ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → decoded ≡ 1 → result ≡ 0 }
+    ensures { success ≡ 1 → decoded ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → decoded ≡ 1 → result ≡ 1 }
+{
+    if (success == 1) & (decoded == 1) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2678,6 +2968,27 @@ fn main() {
                 web_paste(v0,v1),
                 web_label(v0,v1,v2,v3),
                 source_waiver(v0,v1,v2));
+            println!("{} {} {} {} {} {} {} {} {} {} {} {} {}",
+                cmd_init(v0,v1),
+                cmd_name(v0,v1),
+                cmd_tray(v0,v1,v2,v3),
+                cmd_skill(v0,v1,v2),
+                cmd_parent(v0,v1,v2),
+                cmd_file(v0,v1,v2),
+                cmd_vm(v0,v1,v2),
+                cmd_iso(v0,v1,v2,v3),
+                cmd_ram(v0,v1),
+                cmd_drift(v0,v1),
+                cmd_status(v0,v1,v2,v3,v4),
+                cmd_session(v0,v1,v2),
+                cmd_cached(v0,v1,v2));
+            println!("{} {} {} {} {} {}",
+                cmd_cached_record(v0,v1,v2,v3),
+                cmd_mobile_options(v0,v1,v2,v3),
+                cmd_checkpoint_option(v0,v1),
+                cmd_skill_destination(v0,v1),
+                cmd_starter(v0,v1),
+                cmd_session_listing(v0,v1));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

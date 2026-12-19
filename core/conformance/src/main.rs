@@ -339,7 +339,9 @@ fn main() -> ExitCode {
                 u8::from(audit_discovery::route(native, sdk, a, b)),
                 audit_discovery::apple_rule(native, sdk),
                 u8::from(audit_discovery::merge(native, sdk)),
-                u8::from(audit_discovery::faber_cli_token_order_v1(native, sdk, a, b, c)),
+                u8::from(audit_discovery::faber_cli_token_order_v1(
+                    native, sdk, a, b, c,
+                )),
             ];
             println!("{discovery_results:?}");
             let source_results = [
@@ -356,6 +358,33 @@ fn main() -> ExitCode {
                 source_checks::waiver(native, sdk, a),
             ];
             println!("{source_results:?}");
+            let operations_results = [
+                u8::from(cli_operations::faber_cmd_init_v1(native, sdk)),
+                cli_operations::faber_cmd_selection_v1(native, sdk),
+                u8::from(cli_operations::faber_cmd_tray_v1(native, sdk, a, b)),
+                cli_operations::faber_cmd_skill_v1(native, sdk, a),
+                cli_operations::faber_cmd_parent_v1(native, sdk, a),
+                cli_operations::faber_cmd_file_v1(native, sdk, a),
+                u8::from(cli_operations::faber_cmd_vm_v1(native, sdk, a)),
+                u8::from(cli_operations::faber_cmd_iso_v1(native, sdk, a, b)),
+                cli_operations::faber_cmd_ram_v1(native, sdk),
+                u8::from(cli_operations::faber_cmd_drift_v1(native, sdk)),
+                u8::from(cli_operations::faber_cmd_status_v1(native, sdk, a, b, c)),
+                cli_operations::faber_cmd_session_v1(native, sdk, a),
+                cli_operations::faber_cmd_cached_v1(native, sdk, a),
+            ];
+            println!("{operations_results:?}");
+            let option_results = [
+                cli_operations::faber_cmd_record_v1(native, sdk, a, b),
+                u8::from(cli_operations::faber_cmd_mobile_options_v1(
+                    native, sdk, a, b,
+                )),
+                u8::from(cli_operations::faber_cmd_checkpoint_v1(native, sdk)),
+                cli_operations::faber_cmd_destination_v1(native, sdk),
+                u8::from(cli_operations::faber_cmd_starter_v1(native, sdk)),
+                u8::from(cli_operations::faber_cmd_listing_v1(native, sdk)),
+            ];
+            println!("{option_results:?}");
         }
         return ExitCode::SUCCESS;
     }
