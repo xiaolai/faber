@@ -1,4 +1,5 @@
 import FaberRust
+import FaberProtocol
 import Foundation
 import Darwin
 import ImageIO
@@ -50,7 +51,7 @@ extension LocalVMManager {
     }
 
     package func consoleFrame(_ session: LiveSession, width: Int = 0, height: Int = 0,
-                              action: LiveInputAction? = nil) throws -> NativeFrame {
+                              action: LiveInputAction? = nil, wheel: ActRequest.Action? = nil) throws -> NativeFrame {
         guard session.platform == .windows, session.status == "running", session.metadata["transport"] == "qemu-rfb",
               let name = session.metadata["vmName"], name == session.device,
               let pid = session.metadata["vmPID"].flatMap(pid_t.init), pid > 1 else {
@@ -69,7 +70,18 @@ extension LocalVMManager {
         command.height = h
         var text = ""
         switch action {
-        case nil: break
+        case nil:
+            if let wheel {
+                guard wheel.op == .scroll, let point = wheel.norm, point.count == 2,
+                      let delta = wheel.delta, delta.count == 2 else {
+                    throw LiveRuntimeError.invalidInput("Invalid console wheel event.")
+                }
+                command.op = 5
+                command.x = point[0]
+                command.y = point[1]
+                command.endX = delta[0]
+                command.endY = delta[1]
+            }
         case let .tap(x?, y?, nil):
             command.op = 1
             command.x = x

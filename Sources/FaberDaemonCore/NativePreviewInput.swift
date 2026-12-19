@@ -14,6 +14,13 @@ extension RuntimeSessions {
         }
         let live = try nativeGuest(session)
         try validateInputGuest(live, session: session)
+        if live.metadata["transport"] == "qemu-rfb", request.action.op == .scroll {
+            guard try nativeGuest(session) == live else {
+                throw JSONRPCError.offline("The guest changed before scrolling.")
+            }
+            _ = try windows.consoleFrame(live, width: request.width, height: request.height, wheel: request.action)
+            return
+        }
         try native.sendPreviewInput(live, width: request.width, height: request.height) { scale in
             let action = try request.nativeAction(platform: live.platform, scale: scale)
             guard try nativeGuest(session) == live else {

@@ -168,6 +168,34 @@ fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
             }
             pointer(io, end, 0)
         }
+        5 => {
+            // RFB wheel pulses are complete button transitions. Map a CSS-like
+            // positive vertical delta to wheel-down. Never send a stuck button.
+            check(
+                a.width > 0
+                    && a.height > 0
+                    && (0.0..=1.).contains(&a.x)
+                    && (0.0..=1.).contains(&a.y)
+                    && a.end_x.is_finite()
+                    && a.end_y.is_finite()
+                    && (a.end_x != 0. || a.end_y != 0.),
+            )?;
+            let x = (a.x * a.width as f64).min((a.width - 1) as f64);
+            let y = (a.y * a.height as f64).min((a.height - 1) as f64);
+            let p = point(x, y, a.width, a.height)?;
+            pointer(io, p, 0)?;
+            for (delta, negative, positive) in [(a.end_y, 8, 16), (a.end_x, 32, 64)] {
+                if delta == 0. {
+                    continue;
+                }
+                let count = (delta.abs() / 40.).round().clamp(1., 16.) as usize;
+                for _ in 0..count {
+                    pointer(io, p, if delta < 0. { negative } else { positive })?;
+                    pointer(io, p, 0)?;
+                }
+            }
+            Ok(())
+        }
         3 | 4 => {
             check(!text.is_empty())?;
             let mut data = Vec::new();
@@ -341,6 +369,28 @@ mod tests {
             }
             b.shutdown(std::net::Shutdown::Write).unwrap();
             assert!(capture(&mut a, 2, 1).is_err());
+        }
+    }
+    #[test]
+    fn wheel_maps_bottom_edge_and_releases_buttons() {
+        let mut a = action(5);
+        a.y = 1.;
+        a.end_y = -80.;
+        let mut buf = Vec::new();
+        input(&mut buf, &a, "").unwrap();
+        let (packets, extra) = buf.as_chunks::<6>();
+        assert!(extra.is_empty());
+        assert!(packets.iter().all(|p| p[0] == 5 && p[2..] == [0, 1, 0, 0]));
+        assert_eq!(
+            packets.iter().map(|p| p[1]).collect::<Vec<_>>(),
+            [0, 8, 0, 8, 0]
+        );
+        for (x, y) in [(1., f64::NAN), (1.1, 30.), (0.5, 0.)] {
+            a.x = x;
+            a.end_y = y;
+            let mut output = Vec::new();
+            assert!(input(&mut output, &a, "").is_err());
+            assert!(output.is_empty());
         }
     }
     #[test]
