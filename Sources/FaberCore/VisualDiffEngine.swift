@@ -435,11 +435,10 @@ public enum VisualDiffEngine {
                     heatmapRGBA[offset + 3] = 255
                 } else {
                     // Dimmed grayscale backdrop of after image for spatial context.
-                    let lum = Int(
-                        0.299 * Double(afterRGBA[offset])
-                        + 0.587 * Double(afterRGBA[offset + 1])
-                        + 0.114 * Double(afterRGBA[offset + 2])
-                    )
+                    let red = 0.299 * Double(afterRGBA[offset])
+                    let green = 0.587 * Double(afterRGBA[offset + 1])
+                    let blue = 0.114 * Double(afterRGBA[offset + 2])
+                    let lum = Int(red + green + blue)
                     let dimmed = UInt8(clamping: Int(Double(lum) * 0.28) + 14)
                     heatmapRGBA[offset] = dimmed
                     heatmapRGBA[offset + 1] = dimmed
