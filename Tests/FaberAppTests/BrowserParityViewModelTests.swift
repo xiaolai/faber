@@ -1,3 +1,4 @@
+import FaberCore
 import FaberProtocol
 import Foundation
 import Testing

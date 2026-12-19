@@ -6,8 +6,12 @@ trap 'rm -rf "$scratch"' EXIT
 cp -R "$here" "$scratch/parity"
 cp "$here/../prove-model.sh" "$scratch/"
 sed -i 's/count >= 3/count >= 4/' "$scratch/parity/src/main.rt"
-if bash "$scratch/parity/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1; then
-    echo 'Capacity violation accepted' >&2
+rc=0
+bash "$scratch/parity/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `capacity` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    echo 'Expected capacity guarantee failure missing' >&2
     exit 1
 fi
-grep -i 'capacity' "$scratch/check" | head -3
+grep -m3 -E 'capacity|goal returns' "$scratch/check"
+grep -F 'error: `capacity` has goals' "$scratch/check"

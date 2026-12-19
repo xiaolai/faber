@@ -368,7 +368,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         // Explicit opt-in ONLY: allowHostWindow (--allow-host-window) targets local host desktop windows.
-        if options.allowHostWindow {
+        if InteractionPolicy.allowsHost(optedIn: options.allowHostWindow) {
             if let cleanBundleId {
                 if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
                    let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
@@ -1308,7 +1308,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         if let remoteHost = sessionHost(session) {
             return remoteHost
         }
-        if session?.metadata["allowHostWindow"] == "1" {
+        if InteractionPolicy.allowsHost(optedIn: session?.metadata["allowHostWindow"] == "1") {
             return nil
         }
 

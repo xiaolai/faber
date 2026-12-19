@@ -281,6 +281,69 @@ struct WebDriverTests {
     server.listen(port, '127.0.0.1');
     """
 
+    @Test("Preview input rejects stale epochs and resized viewports before dispatch")
+    func previewInputFence() async throws {
+        let harness = try Harness()
+        try await harness.driver.open(session: "preview", url: "http://fixture.test/desktop",
+                                      width: 220, height: 180, epoch: 8)
+        let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.5])
+        for (epoch, width) in [(7, 220), (8, 221)] {
+            let request = try PreviewInputRequest(session: "preview", epoch: UInt64(epoch),
+                                                  width: width, height: 180, action: tap)
+            await #expect(throws: AgentContractError.self) { try await harness.driver.previewInput(request) }
+        }
+        #expect(await harness.driver.dispatches() == 0)
+        let good = try PreviewInputRequest(session: "preview", epoch: 8, width: 220, height: 180, action: tap)
+        let png = try await harness.driver.previewInput(good)
+        #expect(!png.isEmpty)
+        #expect(await harness.driver.dispatches() == 1)
+    }
+
+    @Test("An older preview snapshot cannot authorize input after another dispatch")
+    func supersededInput() async throws {
+        let transport = SuspendedSnapshot()
+        let driver = WebDriver(transport: transport, artifacts: FileManager.default.temporaryDirectory)
+        try await driver.open(session: "preview", url: "http://fixture.test/desktop",
+                              width: 220, height: 180, epoch: 8)
+        let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.5])
+        let request = try PreviewInputRequest(session: "preview", epoch: 8, width: 220, height: 180, action: tap)
+        let old = Task { try await driver.previewInput(request) }
+        defer { transport.release.continuation.finish() }
+        for await _ in transport.started.stream {}
+        _ = try await driver.previewInput(request)
+        transport.release.continuation.finish()
+        await #expect(throws: AgentContractError.self) { try await old.value }
+        #expect(await driver.dispatches() == 1)
+    }
+
+    private actor SuspendedSnapshot: WebContextTransport {
+        let started = AsyncStream<Void>.makeStream()
+        let release = AsyncStream<Void>.makeStream()
+        let base = InMemoryWebTransport()
+        var first = true
+
+        func open(session: String, url: String, width: Int, height: Int) async throws {
+            try await base.open(session: session, url: url, width: width, height: height)
+        }
+
+        func snapshot(session: String) async throws -> WebPageSnapshot {
+            let pause = first
+            first = false
+            if pause { started.continuation.finish() }
+            let page = try await base.snapshot(session: session)
+            if pause { for await _ in release.stream {} }
+            return page
+        }
+
+        func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot {
+            try await base.perform(session: session, action: action)
+        }
+
+        func launches() async -> Int { await base.launches() }
+        func dispatches() async -> Int { await base.dispatches() }
+        func cookies(session: String) async throws -> [String: String] { try await base.cookies(session: session) }
+    }
+
     private struct Harness {
         let transport = InMemoryWebTransport()
         let driver: WebDriver

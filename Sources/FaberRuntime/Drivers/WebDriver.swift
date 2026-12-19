@@ -27,7 +27,7 @@ public actor WebDriver: SurfaceDriver {
         try await transport.open(session: session, url: url, width: width, height: height)
         var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
         state.epoch = epoch ?? (state.epoch + 1)
-        state.latest = nil
+        state.invalidateInput()
         sessions[session] = state
     }
 
@@ -35,7 +35,7 @@ public actor WebDriver: SurfaceDriver {
         try await transport.navigate(session: session, url: url, width: width, height: height, theme: theme)
         var state = sessions[session] ?? Session(epoch: 0, logs: LogRingBuffer())
         state.epoch = epoch ?? (state.epoch + 1)
-        state.latest = nil
+        state.invalidateInput()
         sessions[session] = state
     }
 
@@ -46,7 +46,7 @@ public actor WebDriver: SurfaceDriver {
 
     public func syncEpoch(_ epoch: UInt64, for session: String) {
         if var state = sessions[session], state.epoch != epoch {
-            state.latest = nil
+            state.invalidateInput()
             state.epoch = epoch
             sessions[session] = state
         }
@@ -163,11 +163,16 @@ public actor WebDriver: SurfaceDriver {
     /// requiring a usable AX tree or a previously issued element reference.
     public func previewInput(_ request: PreviewInputRequest) async throws -> Data {
         let id = request.session
-        guard sessions[id]?.epoch == request.epoch else { throw AgentContractError.invalid("Stale web session") }
+        guard let current = sessions[id], current.epoch == request.epoch, !current.dispatching else {
+            throw AgentContractError.invalid("Stale web session")
+        }
         let page = try await transport.snapshot(session: id)
         let scale = page.devicePixelRatio
-        guard sessions[id]?.epoch == request.epoch, pixelSize(of: page.png) == [request.width, request.height],
-              scale.isFinite, scale > 0 else { throw AgentContractError.invalid("Preview resized") }
+        guard let live = sessions[id], InteractionPolicy.allowsInput(
+            sessionMatches: live.epoch == request.epoch,
+            frameMatches: pixelSize(of: page.png) == [request.width, request.height] && scale.isFinite && scale > 0,
+            inputMatches: live.inputGeneration == current.inputGeneration && !live.dispatching
+        ) else { throw AgentContractError.invalid("Preview resized or input superseded") }
         let action = request.action
         let pixels = action.norm.map {
             [min($0[0] * Double(request.width), Double(request.width - 1)),
@@ -176,9 +181,13 @@ public actor WebDriver: SurfaceDriver {
         let resolved = try ActRequest.Action(op: action.op, xy: pixels?.map { $0 / scale },
             endXY: action.endXY?.map { $0 / scale }, delta: action.delta?.map { $0 / scale },
             text: action.text, key: action.key, durationMs: action.durationMs)
+        let token = reserveInput(id)
+        defer { releaseInput(id, token) }
         sessions[id]?.latest = nil
         let result = try await transport.perform(session: id, action: resolved)
-        guard sessions[id]?.epoch == request.epoch else { throw AgentContractError.invalid("Session changed") }
+        guard sessions[id]?.epoch == request.epoch, sessions[id]?.inputGeneration == token else {
+            throw AgentContractError.invalid("Session changed")
+        }
         return result.png
     }
 
@@ -204,7 +213,7 @@ public actor WebDriver: SurfaceDriver {
             ledger[request.actionId] = (fingerprint, .failure(failure))
             return failure
         }
-        guard let current = sessions[request.session], current.epoch == request.epoch,
+        guard let current = sessions[request.session], current.epoch == request.epoch, !current.dispatching,
               let binding = current.latest, binding.snapshot == request.snapshot,
               binding.epoch == request.epoch, now() < binding.expiresAt else { throw stale() }
 
@@ -217,8 +226,12 @@ public actor WebDriver: SurfaceDriver {
               var session = sessions[request.session], session.epoch == request.epoch else { throw stale() }
         append(probe, to: &session)
         sessions[request.session] = session
-        guard session.latest?.snapshot == binding.snapshot, now() < binding.expiresAt,
-              pixelSize(of: probe.png) == binding.px, probe.devicePixelRatio == binding.scale else { throw stale() }
+        guard InteractionPolicy.allowsInput(
+            sessionMatches: session.epoch == request.epoch,
+            frameMatches: session.latest?.snapshot == binding.snapshot && now() < binding.expiresAt
+                && pixelSize(of: probe.png) == binding.px && probe.devicePixelRatio == binding.scale,
+            inputMatches: session.inputGeneration == current.inputGeneration && !session.dispatching
+        ) else { throw stale() }
         let action = request.action
         let w = Double(binding.px[0]) / binding.scale, h = Double(binding.px[1]) / binding.scale
         func inside(_ p: [Double]) -> Bool { (0..<w).contains(p[0]) && (0..<h).contains(p[1]) }
@@ -251,13 +264,16 @@ public actor WebDriver: SurfaceDriver {
         if action.op == .scroll && point == nil { point = [w / 2, h / 2] }
         let resolvedAction = try ActRequest.Action(op: action.op, xy: point, endXY: action.endXY, delta: action.delta,
                                                   text: action.text, key: action.key, durationMs: action.durationMs)
+        let token = reserveInput(request.session)
+        defer { releaseInput(request.session, token) }
         let page: WebPageSnapshot
         do {
             page = try await transport.perform(session: request.session, action: resolvedAction)
         } catch let failure as AgentFailure where failure.code == .staleRef {
             throw stale()
         } catch { throw unknown }
-        guard let latest = sessions[request.session], latest.epoch == request.epoch else { throw unknown }
+        guard let latest = sessions[request.session], latest.epoch == request.epoch,
+              latest.inputGeneration == token else { throw unknown }
         session = latest
         append(page, to: &session)
         sessions[request.session] = session
@@ -337,10 +353,31 @@ public actor WebDriver: SurfaceDriver {
         return [width, height]
     }
 
+    // A second snapshot may have started before this dispatch. Invalidate it
+    // even when the reply is lost and even if a reopened session reuses an epoch.
+    private func reserveInput(_ id: String) -> UUID {
+        let token = UUID()
+        sessions[id]?.inputGeneration = token
+        sessions[id]?.dispatching = true
+        return token
+    }
+
+    private func releaseInput(_ id: String, _ token: UUID) {
+        if sessions[id]?.inputGeneration == token { sessions[id]?.dispatching = false }
+    }
+
     private struct Session {
         var epoch: UInt64
         var logs: LogRingBuffer
         var latest: Binding?
+        var inputGeneration = UUID()
+        var dispatching = false
+
+        mutating func invalidateInput() {
+            latest = nil
+            inputGeneration = UUID()
+            dispatching = false
+        }
     }
 
     private struct Binding {
