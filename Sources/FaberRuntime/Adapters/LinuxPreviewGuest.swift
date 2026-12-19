@@ -305,7 +305,13 @@ enum LinuxPreviewGuest {
         if argv[1::2] != ["--demo-state", "--color-scheme", "--width", "--height"]:
             return None
         scene, theme, width, height = argv[2::2]
-        return dict(desktop=desktop, projectKey=key, pid=pid, appID="im.mochie.app." + desktop,
+        # grim -s 1 captures the complete logical monitor. A nested client's
+        # requested window dimensions are independent of this coordinate space.
+        outputs = [o["rect"] for o in sway("-t", "get_outputs") if o.get("active")]
+        if len(outputs) != 1:
+            raise SystemExit("Faber: Expected one active preview monitor.")
+        pixels = [outputs[0]["width"], outputs[0]["height"]]
+        return dict(monitorPixels=pixels, desktop=desktop, projectKey=key, pid=pid, appID="im.mochie.app." + desktop,
                     toolkit="gtk4" if desktop == "gnome" else "kirigami", observedDesktop=shell,
                     nativeDesktop=native, scene=scene, theme=theme, width=int(width), height=int(height))
     """#

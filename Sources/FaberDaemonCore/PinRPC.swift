@@ -84,7 +84,7 @@ extension DaemonRouter {
                                               device: evidence.session.device) {
                 let proof = try preview.evidence(sessions.nativeGuest(evidence.session))
                 guard metadata.deviceClass == .desktop, try preview.scene(metadata.screenId) == proof.scene,
-                      observation.frame.clean.px == [proof.width, proof.height] else {
+                      proof.matchesCapture(observation.frame.clean.px, client: metadata.scenario.viewport) else {
                     throw JSONRPCError.invalid("The pin scene or viewport differs from the Linux preview.")
                 }
                 scenario = .init(name: scenario.name, appearance: proof.theme, type: "Unverified", locale: "Unverified",

@@ -17,6 +17,12 @@ public struct LinuxDesktopEvidence: Codable, Equatable, Sendable {
     public let width: Int
     public let height: Int
     public let pid: Int
+    public let monitorPixels: [Int]?
+
+    /// A pin is normalized to the complete monitor, not the requested client size.
+    package func matchesCapture(_ pixels: [Int], client: [Int]) -> Bool {
+        client == [width, height] && pixels.count == 2 && pixels.allSatisfy { $0 > 0 } && monitorPixels == pixels
+    }
 
     package static let scenes: Set<String> = {
         var scenes = Set<String>()

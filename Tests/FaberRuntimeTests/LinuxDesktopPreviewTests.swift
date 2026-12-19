@@ -116,6 +116,20 @@ struct LinuxDesktopPreviewTests {
         #expect(script.contains("attempt == 2"))
     }
 
+    @Test("Linux pin coordinates use the measured capture rather than the launch request", arguments: LinuxDesktop.allCases)
+    func pinCapture(_ desktop: LinuxDesktop) throws {
+        let json = proof(desktop, project: FileManager.default.temporaryDirectory).stdoutString
+        let measured = json.replacingOccurrences(of: #""nativeDesktop":false"#,
+            with: #""nativeDesktop":true,"monitorPixels":[1440,900]"#)
+        let live = try JSONDecoder().decode(LinuxDesktopEvidence.self, from: Data(measured.utf8))
+        #expect(live.matchesCapture([1440, 900], client: [1120, 740]))
+        #expect(!live.matchesCapture([1440, 900], client: [1440, 900]))
+        #expect(!live.matchesCapture([live.width, live.height], client: [1120, 740]))
+        #expect(!live.matchesCapture([900, 1440], client: [1120, 740]))
+        let missing = try JSONDecoder().decode(LinuxDesktopEvidence.self, from: Data(json.utf8))
+        #expect(!missing.matchesCapture([missing.width, missing.height], client: [1120, 740]))
+    }
+
     @Test("Development aliases stay isolated and stable refuses development guests", arguments: LinuxDesktop.allCases)
     func runtimeNames(_ desktop: LinuxDesktop) throws {
         let base = "faber-linux-" + desktop.rawValue
