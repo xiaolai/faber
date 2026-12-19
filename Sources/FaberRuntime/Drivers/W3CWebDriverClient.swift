@@ -658,6 +658,9 @@ package struct W3CParityMeasurement: Decodable, Equatable, Sendable {
 public actor W3CWebDriverClient {
     private let transport: any WebDriverHTTPTransport
     private var ownedSessions: [String: W3CWebDriverSession] = [:]
+    // Capability evidence changes after successful input. Only a new ownership
+    // lifetime (including reuse of a driver ID) should invalidate the reply.
+    private var consoleLifetimes: [String: UUID] = [:]
 
     public init(transport: any WebDriverHTTPTransport = URLSessionWebDriverTransport()) {
         self.transport = transport
@@ -756,6 +759,7 @@ public actor W3CWebDriverClient {
             )
             let session = W3CWebDriverSession(sessionId: sessionId, endpoint: endpoint, proof: proof)
             ownedSessions[sessionId] = session
+            consoleLifetimes[sessionId] = UUID()
             return session
         } catch {
             // Immediately tear down a misidentified or drifted session.
@@ -806,7 +810,9 @@ public actor W3CWebDriverClient {
             exists: existing != nil, same: existing == session
         ) {
         case .reject: throw WebBrowserIdentityError.protocolError("WebDriver session identity conflict.")
-        case .attach: ownedSessions[session.sessionId] = session
+        case .attach:
+            ownedSessions[session.sessionId] = session
+            consoleLifetimes[session.sessionId] = UUID()
         case .reuse: break
         }
     }
@@ -1027,8 +1033,9 @@ public actor W3CWebDriverClient {
     /// Pixel-only path. Never call the DOM or accessibility samplers here.
     package func consoleFrame(sessionId: String) async throws -> Data {
         let session = try requireOwnedSession(sessionId)
+        let lifetime = consoleLifetimes[sessionId]
         let data = try await screenshotPNG(session)
-        guard try requireOwnedSession(sessionId) == session else {
+        guard let lifetime, consoleLifetimes[sessionId] == lifetime else {
             throw WebBrowserIdentityError.protocolError("Browser session changed during capture.")
         }
         return data
@@ -1036,9 +1043,10 @@ public actor W3CWebDriverClient {
 
     package func consoleInput(sessionId: String, request: PreviewInputRequest) async throws -> Data {
         let session = try requireOwnedSession(sessionId)
+        let lifetime = consoleLifetimes[sessionId]
         let viewport = try await measureViewport(session: session)
         let scale = viewport.devicePixelRatio
-        guard scale.isFinite, scale > 0, try requireOwnedSession(sessionId) == session,
+        guard scale.isFinite, scale > 0, let lifetime, consoleLifetimes[sessionId] == lifetime,
               ReviewEvidenceAvailability.matchesViewport(width: request.width, height: request.height,
                 viewport: viewport.cssViewport, dpr: scale) else {
             throw AgentContractError.invalid("Browser viewport changed before input.")
@@ -1097,7 +1105,7 @@ public actor W3CWebDriverClient {
             }
         default: throw AgentContractError.invalid("Unsupported browser input.")
         }
-        guard try requireOwnedSession(sessionId) == session else {
+        guard consoleLifetimes[sessionId] == lifetime else {
             throw WebBrowserIdentityError.protocolError("Browser session changed during input. Check the result before continuing.")
         }
         return try await consoleFrame(sessionId: sessionId)
@@ -1360,6 +1368,7 @@ public actor W3CWebDriverClient {
             deletingSession: true
         )
         ownedSessions.removeValue(forKey: sessionId)
+        consoleLifetimes.removeValue(forKey: sessionId)
     }
 
     @discardableResult

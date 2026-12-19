@@ -352,12 +352,12 @@ struct BrowserIdentityTests {
         #expect(dom.elements.first?.found == true)
 
         try await client.performKeyboardActions(sessionId: session.sessionId, keys: ["Escape"])
-        try await client.performPointerClick(sessionId: session.sessionId, x: 120, y: 64)
-
+        // The first pointer command updates the capability proof during dispatch.
         let pointer = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
             action: .init(op: .tap, norm: [0.5, 0.25]))
         let frame = try await client.consoleInput(sessionId: session.sessionId, request: pointer)
         #expect(frame == shot.pngData)
+        try await client.performPointerClick(sessionId: session.sessionId, x: 120, y: 64)
         let scroll = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
             action: .init(op: .scroll, norm: [1, 1], delta: [0.2, -0.2]))
         _ = try await client.consoleInput(sessionId: session.sessionId, request: scroll)

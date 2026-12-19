@@ -262,7 +262,7 @@
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
     "role": "presentation",
-    "sha256": "21c48e0a7cd56e88f210e9855e839c62cd44cc00e208d88821bd68ad8e0559be"
+    "sha256": "68746964f282898e190e27fcd5d5ecd20451f4b05a0d68007ea41574e6254eed"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -1297,7 +1297,7 @@
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Checks compositor ownership, process binding, project and scene without consulting AT-SPI for display.",
     "role": "adapter",
-    "sha256": "5f61f833d0206cf4f76596b5609ab315152a75140c32c3f61002c10e58775334"
+    "sha256": "e63450ec15603cc13e2f3f4476911e065a193a80a966d93c5dbf5533a409a212"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Translates validated pointer and keyboard requests to the owned WebDriver endpoint.",
     "role": "adapter",
-    "sha256": "bc6e848b2defe7d16678141903f6f0f50429b135ea2303e21d8ab62b32f11ba8"
+    "sha256": "9dfbab87180c4bfc8157b549f2330447648ad2e7dc7623152c977734cd803160"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
