@@ -8,6 +8,16 @@ import Testing
 
 @Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
+    @Test func managedDesktopSubscriptionsKeepPublishingAfterTheInitialFrame() {
+        for desktop in LinuxDesktop.allCases {
+            #expect(DaemonRouter.needsPreviewProducer(.linux, device: desktop.defaultDevice))
+        }
+        #expect(!DaemonRouter.needsPreviewProducer(.linux, device: "unmanaged"))
+        #expect(!DaemonRouter.needsPreviewProducer(.web, device: LinuxDesktop.kde.defaultDevice))
+        #expect(DaemonRouter.needsPreviewProducer(.ios, device: nil))
+        #expect(DaemonRouter.needsPreviewProducer(.android, device: nil))
+    }
+
     @Test func firstFrameBudgetCoversColdStartupWithoutChangingControlDeadlines() {
         let client = FaberDaemonClient()
         #expect(client.mediaHandshakeTimeout >= 45 + 9 + 8 + 9)

@@ -12,6 +12,43 @@ enum LinuxPreviewGuest {
         return AdapterWorkflow.label(.compositor, shell.rawValue)!
     }
 
+    /// A headless Sway seat acknowledges cursor commands even with no pointer.
+    /// Bind a wlroots virtual pointer until this guest's compositor exits.
+    static let virtualPointer = #"""
+    #!/usr/bin/python3
+    import os
+    import socket
+    import struct
+
+    def send(obj, opcode, payload):
+        display.sendall(struct.pack("II", obj, ((8 + len(payload)) << 16) | opcode) + payload)
+
+    def read(n):
+        data = display.recv(n, socket.MSG_WAITALL)
+        if len(data) != n:
+            raise SystemExit("Virtual display closed")
+        return data
+
+    display = socket.socket(socket.AF_UNIX)
+    display.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "wayland-1"))
+    send(1, 1, struct.pack("I", 2))  # wl_display.get_registry
+    send(1, 0, struct.pack("I", 3))  # wl_display.sync
+    bound = False
+    while True:
+        obj, word = struct.unpack("II", read(8))
+        payload = read((word >> 16) - 8)
+        if obj == 1 and word & 0xffff == 0:
+            raise SystemExit("Virtual pointer protocol error")
+        if obj == 2 and word & 0xffff == 0 and not bound:
+            _, n = struct.unpack_from("II", payload)
+            if payload[8:8+n] == b"zwlr_virtual_pointer_manager_v1\x00":
+                send(2, 0, payload[:8+(n+3)//4*4] + struct.pack("II", 1, 4))  # bind
+                send(4, 0, struct.pack("II", 0, 5))  # create_virtual_pointer
+                bound = True
+        if obj == 3 and not bound:
+            raise SystemExit("Sway does not provide a virtual pointer")
+    """#
+
     static let identity = #"""
     from pathlib import Path
     marker = Path("/etc/faber-desktop")

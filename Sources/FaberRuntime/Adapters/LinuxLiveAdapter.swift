@@ -586,6 +586,18 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         pid=$(systemctl --user show faber-sway.service -p MainPID --value)
         export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
         test -S "$SWAYSOCK"
+        if ! systemctl --user is-active --quiet faber-pointer.service; then
+            systemd-run --user --quiet --collect --unit=faber-pointer --property=BindsTo=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.virtualPointer))
+        fi
+        has_pointer() {
+            swaymsg -r -t get_seats | python3 -c 'import json,sys; sys.exit(not any(s["name"]=="seat0" and s["capabilities"] & 1 for s in json.load(sys.stdin)))'
+        }
+        tries=0
+        until has_pointer; do
+            tries=$((tries+1))
+            if [ "$tries" -ge 20 ]; then echo "No virtual pointer on the preview seat" >&2; exit 1; fi
+            sleep 0.05
+        done
         cursor() { swaymsg -q seat seat0 cursor "$@"; }
         """
         switch action {

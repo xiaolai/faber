@@ -200,6 +200,12 @@ struct LinuxDesktopPreviewTests {
             #expect(!script.contains("ydotool"))
             #expect(!script.contains("/dev/uinput"))
         }
+        for script in [tap, drag] {
+            #expect(script.contains("zwlr_virtual_pointer_manager_v1"))
+            #expect(script.contains("BindsTo=faber-sway.service"))
+            #expect(script.contains("until has_pointer"))
+        }
+        #expect(!capture.contains("faber-pointer"))
         #expect(tap.contains("cursor set 34 52"))
         #expect(tap.contains("swaymsg -q seat seat0 cursor"))
         #expect(drag.contains("trap 'cursor release button1' EXIT"))

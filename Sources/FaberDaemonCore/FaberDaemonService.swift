@@ -923,7 +923,7 @@ final class DaemonRouter: Sendable {
                 let peer = DaemonServer.requestPeer
                 let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
                                                        peer: peer, dedicated: peer == nil || preference.binding == .token)
-                if [.ios, .android, .harmony].contains(current.platform), runtime is RuntimeSessions {
+                if Self.needsPreviewProducer(current.platform, device: current.device), runtime is RuntimeSessions {
                     startPreview(id)
                 }
                 return subscription
@@ -937,6 +937,13 @@ final class DaemonRouter: Sendable {
             default: throw JSONRPCError(code: -32601, message: "Method not found")
             }
         }
+    }
+
+    // Managed Linux clients also change independently of daemon input (dialogs,
+    // notifications and shell animations). Keep the sampled stream running.
+    static func needsPreviewProducer(_ platform: FaberPlatform, device: String?) -> Bool {
+        if platform == .linux { return LocalVMManager.isManagedLinuxDesktop(.linux, name: device) }
+        return [.ios, .android, .harmony].contains(platform)
     }
 
     /// One producer per subscribed guest. No preview traffic is written into
@@ -959,7 +966,7 @@ final class DaemonRouter: Sendable {
                         guard let size = LayerNormalizer.rasterDimensions(from: frame.png),
                               let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
                               frame.png.count <= MediaFrameHeader.maxPayloadSize else {
-                            throw JSONRPCError.offline("Invalid mobile preview")
+                            throw JSONRPCError.offline("Invalid guest preview")
                         }
                         try self.ledger.recordCaptureKind(frame.captureKind, session: current)
                         let now = DispatchTime.now().uptimeNanoseconds
