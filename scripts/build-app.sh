@@ -288,6 +288,9 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
             find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -prune -exec rm -rf {} +
         fi
     done
+    mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps"
+    install -m 644 "${REPO_ROOT}/tools/faber-win-agent-ps/faber-win-agent.ps1" \
+        "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps/"
     if [[ -f "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
         mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest"
         cp "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift"
@@ -488,6 +491,9 @@ if [[ "${INSTALL_CLI}" -eq 1 ]]; then
             cp -R "${APP_BUNDLE}/Contents/Resources/${asset_dir}" "${CLI_SHARE_DIR}/${asset_dir}"
         fi
     done
+    mkdir -p "${CLI_SHARE_DIR}/tools/faber-win-agent-ps"
+    install -m 644 "${APP_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps/faber-win-agent.ps1" \
+        "${CLI_SHARE_DIR}/tools/faber-win-agent-ps/"
     if [[ -f "${APP_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
         mkdir -p "${CLI_SHARE_DIR}/tools/faber-macos-guest"
         cp "${APP_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift" "${CLI_SHARE_DIR}/tools/faber-macos-guest/faber-macos-guest.swift"

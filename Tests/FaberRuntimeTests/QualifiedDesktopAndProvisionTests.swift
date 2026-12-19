@@ -228,6 +228,9 @@ struct QualifiedDesktopAndProvisionTests {
         try Data("driver".utf8).write(to: virtio.appendingPathComponent("viostor.inf"))
         let executor = RecordingExecutor()
         executor.handler = { spec in
+            if spec.executable == "/usr/bin/hdiutil", let index = spec.arguments.firstIndex(of: "-o") {
+                FileManager.default.createFile(atPath: spec.arguments[index + 1], contents: Data("media".utf8))
+            }
             if spec.executable == "/usr/bin/curl", let index = spec.arguments.firstIndex(of: "-o"), index + 1 < spec.arguments.count {
                 let dest = URL(fileURLWithPath: spec.arguments[index + 1])
                 try? FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -257,7 +260,7 @@ struct QualifiedDesktopAndProvisionTests {
         """
         provisioner.loadESDCatalog = { good }
         let accepted = provisioner.provision(platform: "windows", execute: true)
-        #expect(accepted.exitCode == 0 && accepted.source == "microsoft-esd" && accepted.status == "provisioned")
+        #expect(!accepted.ok && accepted.exitCode == 3 && accepted.source == "microsoft-esd" && accepted.status == "staged")
         let curl = try #require(executor.commands.first { $0.executable == "/usr/bin/curl" })
         #expect(curl.arguments.contains("-C"))
         #expect(curl.arguments.contains("-"))
@@ -267,7 +270,10 @@ struct QualifiedDesktopAndProvisionTests {
         let unattend = try String(contentsOf: staged, encoding: .utf8)
         #expect(unattend.contains("BypassTPMCheck"))
         #expect(unattend.contains(">faber<"))
-        #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("vms/windows/faber-windows/unattend/faber-win-agent").path))
+        let agent = root.appendingPathComponent("vms/windows/faber-windows/unattend/faber-win-agent/faber-win-agent.ps1")
+        #expect(try Data(contentsOf: agent) == Data(contentsOf: packageRoot().appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")))
+        #expect(accepted.artifact?.hasSuffix("faber-unattend.iso") == true)
+        #expect(accepted.remediation?.contains("OpenSSH") == true)
     }
 
     @Test("LAN golden cache is selected only for the requested host")

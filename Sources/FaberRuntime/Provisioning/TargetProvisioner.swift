@@ -578,7 +578,7 @@ public struct TargetProvisioner: Sendable {
             )
             if execute {
                 do {
-                    try stageUnattend(from: unattend, virtio: virtio, to: stage, sourceRoot: sourceRoot)
+                    try stageUnattend(from: unattend, virtio: virtio, to: stage, sourceRoot: root)
                 } catch {
                     return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source, steps: steps,
                                 rejections: rejections, remediation: "Could not stage faber-unattend.", exitCode: 1)
@@ -589,6 +589,10 @@ public struct TargetProvisioner: Sendable {
                 }
             } else {
                 steps.append(TargetProvisionStep(id: "unattend-iso", detail: "Build faber-unattend.iso.", command: hybrid.displayString, state: "planned"))
+            }
+            guard faber_provision_image_produced_v1(execute, FileManager.default.fileExists(atPath: iso.path)) else {
+                return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source,
+                            steps: steps, rejections: rejections, remediation: "Windows driver media was not created.", exitCode: 1)
             }
             if phase == 1 {
                 let dest = vmRoot.appendingPathComponent("windows/\(name)/\(sanitizedFileName(pick.location))")
@@ -611,6 +615,13 @@ public struct TargetProvisioner: Sendable {
                 command: "qemu-img snapshot -c golden \(vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2").path)",
                 state: "deferred"
             ))
+            if execute {
+                // The installation media alone cannot attest to an installed OS or a live agent.
+                return make(status: "staged", platform: "windows", name: name, channel: channel, source: pick.source,
+                            steps: steps, rejections: rejections, artifact: iso.path, sha256: pick.sha256,
+                            remediation: "Windows installation media staged. Complete Windows setup, enable OpenSSH, install faber-win-agent.ps1 and verify guest health before starting a session.",
+                            exitCode: 3)
+            }
         } else if phase == 3 {
             let dest = vmRoot.appendingPathComponent("windows/\(name)/disk.qcow2")
             let unpack = RuntimeCommandSpec(
@@ -756,18 +767,17 @@ public struct TargetProvisioner: Sendable {
         }
     }
 
-    private func stageUnattend(from unattend: URL, virtio: URL, to stage: URL, sourceRoot: URL?) throws {
+    private func stageUnattend(from unattend: URL, virtio: URL, to stage: URL, sourceRoot: URL) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: stage.path) { try fm.removeItem(at: stage) }
         try fm.createDirectory(at: stage, withIntermediateDirectories: true)
         try fm.copyItem(at: unattend, to: stage.appendingPathComponent("Autounattend.xml"))
         try copyDirectory(virtio, to: stage.appendingPathComponent("virtio-win-arm64", isDirectory: true))
-        if let root = sourceRoot {
-            let agent = root.appendingPathComponent("tools/faber-win-agent", isDirectory: true)
-            if fm.fileExists(atPath: agent.path) {
-                try copyDirectory(agent, to: stage.appendingPathComponent("faber-win-agent", isDirectory: true))
-            }
-        }
+        // The runtime invokes the PowerShell agent. C# source is not an executable guest agent.
+        let script = sourceRoot.appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")
+        let agent = stage.appendingPathComponent("faber-win-agent", isDirectory: true)
+        try fm.createDirectory(at: agent, withIntermediateDirectories: true)
+        try fm.copyItem(at: script, to: agent.appendingPathComponent(script.lastPathComponent))
     }
 
     private func copyDirectory(_ source: URL, to dest: URL) throws {

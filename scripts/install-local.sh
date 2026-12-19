@@ -119,7 +119,7 @@ verify_share_stacks() {
     local repo_root
     repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
     local asset
-    for asset in stacks/windows/Autounattend.xml stacks/linux/faber-linux-desktop.yaml \
+    for asset in tools/faber-win-agent-ps/faber-win-agent.ps1 stacks/windows/Autounattend.xml stacks/linux/faber-linux-desktop.yaml \
         tools/faber-macos-guest/faber-macos-guest.swift tools/faber-macos-guest/GuestPolicy.h; do
         if ! cmp -s "${repo_root}/${asset}" "${share_dir}/${asset}"; then
             echo "ERROR: Missing or stale ${asset} after install." >&2
