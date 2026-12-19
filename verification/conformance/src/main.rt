@@ -2048,6 +2048,130 @@ pub fn era_proposed(present:u64,moved:u64) -> u64
     if (present == 0) | (moved == 1) { 1 } else { 0 }
 }
 
+#[total]
+pub fn dom_issue(present:u64,image:u64,button:u64) -> u64
+    ensures { present ≡ 0 → image ≡ 0 → button ≡ 0 → result ≡ 3 }
+    ensures { present ≡ 0 → image ≡ 0 → button ≡ 1 → result ≡ 2 }
+    ensures { present ≡ 0 → image ≡ 1 → button ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 0 → image ≡ 1 → button ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → image ≡ 0 → button ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → image ≡ 0 → button ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → image ≡ 1 → button ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → image ≡ 1 → button ≡ 1 → result ≡ 0 }
+{
+    if present == 1 { 0 } else if image == 1 { 1 } else if button == 1 { 2 } else { 3 }
+}
+
+#[total]
+pub fn dom_landmark(lang:u64,main:u64) -> u64
+    ensures { lang ≡ 0 → main ≡ 0 → result ≡ 3 }
+    ensures { lang ≡ 0 → main ≡ 1 → result ≡ 1 }
+    ensures { lang ≡ 1 → main ≡ 0 → result ≡ 2 }
+    ensures { lang ≡ 1 → main ≡ 1 → result ≡ 0 }
+{
+    if lang == 1 { if main == 1 { 0 } else { 2 } } else if main == 1 { 1 } else { 3 }
+}
+
+#[total]
+pub fn css_shadow(excluded:u64,transparent:u64,zero:u64) -> u64
+    ensures { excluded ≡ 0 → transparent ≡ 0 → zero ≡ 0 → result ≡ 1 }
+    ensures { excluded ≡ 0 → transparent ≡ 0 → zero ≡ 1 → result ≡ 0 }
+    ensures { excluded ≡ 0 → transparent ≡ 1 → zero ≡ 0 → result ≡ 0 }
+    ensures { excluded ≡ 0 → transparent ≡ 1 → zero ≡ 1 → result ≡ 0 }
+    ensures { excluded ≡ 1 → transparent ≡ 0 → zero ≡ 0 → result ≡ 0 }
+    ensures { excluded ≡ 1 → transparent ≡ 0 → zero ≡ 1 → result ≡ 0 }
+    ensures { excluded ≡ 1 → transparent ≡ 1 → zero ≡ 0 → result ≡ 0 }
+    ensures { excluded ≡ 1 → transparent ≡ 1 → zero ≡ 1 → result ≡ 0 }
+{
+    if (excluded == 1) | (transparent == 1) | (zero == 1) { 0 } else { 1 }
+}
+
+#[total]
+pub fn css_layer(incoming:u64,previous:u64) -> u64
+    ensures { incoming ≡ 0 → previous ≡ 0 → result ≡ 1 }
+    ensures { incoming ≡ 0 → previous ≡ 1 → result ≡ 0 }
+    ensures { incoming ≡ 1 → previous ≡ 0 → result ≡ 1 }
+    ensures { incoming ≡ 1 → previous ≡ 1 → result ≡ 1 }
+{
+    if (incoming == 1) | (previous == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn css_outline(style:u64,width:u64,color:u64) -> u64
+    ensures { style ≡ 0 → width ≡ 0 → color ≡ 0 → result ≡ 0 }
+    ensures { style ≡ 0 → width ≡ 0 → color ≡ 1 → result ≡ 0 }
+    ensures { style ≡ 0 → width ≡ 1 → color ≡ 0 → result ≡ 0 }
+    ensures { style ≡ 0 → width ≡ 1 → color ≡ 1 → result ≡ 0 }
+    ensures { style ≡ 1 → width ≡ 0 → color ≡ 0 → result ≡ 0 }
+    ensures { style ≡ 1 → width ≡ 0 → color ≡ 1 → result ≡ 0 }
+    ensures { style ≡ 1 → width ≡ 1 → color ≡ 0 → result ≡ 0 }
+    ensures { style ≡ 1 → width ≡ 1 → color ≡ 1 → result ≡ 1 }
+{
+    if (style == 1) & (width == 1) & (color == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn css_paint(invisible:u64,explicit:u64,longhand:u64) -> u64
+    ensures { invisible ≡ 0 → explicit ≡ 0 → longhand ≡ 0 → result ≡ 1 }
+    ensures { invisible ≡ 0 → explicit ≡ 0 → longhand ≡ 1 → result ≡ 0 }
+    ensures { invisible ≡ 0 → explicit ≡ 1 → longhand ≡ 0 → result ≡ 1 }
+    ensures { invisible ≡ 0 → explicit ≡ 1 → longhand ≡ 1 → result ≡ 1 }
+    ensures { invisible ≡ 1 → explicit ≡ 0 → longhand ≡ 0 → result ≡ 0 }
+    ensures { invisible ≡ 1 → explicit ≡ 0 → longhand ≡ 1 → result ≡ 0 }
+    ensures { invisible ≡ 1 → explicit ≡ 1 → longhand ≡ 0 → result ≡ 1 }
+    ensures { invisible ≡ 1 → explicit ≡ 1 → longhand ≡ 1 → result ≡ 1 }
+{
+    if (explicit == 1) | ((invisible == 0) & (longhand == 0)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn swift_magic_font(arithmetic:u64,folded:u64) -> u64
+    ensures { arithmetic ≡ 0 → folded ≡ 0 → result ≡ 0 }
+    ensures { arithmetic ≡ 0 → folded ≡ 1 → result ≡ 2 }
+    ensures { arithmetic ≡ 1 → folded ≡ 0 → result ≡ 1 }
+    ensures { arithmetic ≡ 1 → folded ≡ 1 → result ≡ 1 }
+{
+    if arithmetic == 1 { 1 } else if folded == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn swift_placeholder(hotkey:u64,allowed:u64,sanitized:u64) -> u64
+    ensures { hotkey ≡ 0 → allowed ≡ 0 → sanitized ≡ 0 → result ≡ 1 }
+    ensures { hotkey ≡ 0 → allowed ≡ 0 → sanitized ≡ 1 → result ≡ 0 }
+    ensures { hotkey ≡ 0 → allowed ≡ 1 → sanitized ≡ 0 → result ≡ 0 }
+    ensures { hotkey ≡ 0 → allowed ≡ 1 → sanitized ≡ 1 → result ≡ 0 }
+    ensures { hotkey ≡ 1 → allowed ≡ 0 → sanitized ≡ 0 → result ≡ 0 }
+    ensures { hotkey ≡ 1 → allowed ≡ 0 → sanitized ≡ 1 → result ≡ 0 }
+    ensures { hotkey ≡ 1 → allowed ≡ 1 → sanitized ≡ 0 → result ≡ 0 }
+    ensures { hotkey ≡ 1 → allowed ≡ 1 → sanitized ≡ 1 → result ≡ 0 }
+{
+    if (hotkey == 1) | (allowed == 1) | (sanitized == 1) { 0 } else { 1 }
+}
+
+#[total]
+pub fn gtk_response(irreversible:u64,destructive:u64) -> u64
+    ensures { irreversible ≡ 0 → destructive ≡ 0 → result ≡ 0 }
+    ensures { irreversible ≡ 0 → destructive ≡ 1 → result ≡ 0 }
+    ensures { irreversible ≡ 1 → destructive ≡ 0 → result ≡ 1 }
+    ensures { irreversible ≡ 1 → destructive ≡ 1 → result ≡ 0 }
+{
+    if (irreversible == 1) & (destructive == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn gtk_shell(window:u64,owner:u64,binding:u64) -> u64
+    ensures { window ≡ 0 → owner ≡ 0 → binding ≡ 0 → result ≡ 0 }
+    ensures { window ≡ 0 → owner ≡ 0 → binding ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 0 → owner ≡ 1 → binding ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 0 → owner ≡ 1 → binding ≡ 1 → result ≡ 0 }
+    ensures { window ≡ 1 → owner ≡ 0 → binding ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 1 → owner ≡ 0 → binding ≡ 1 → result ≡ 1 }
+    ensures { window ≡ 1 → owner ≡ 1 → binding ≡ 0 → result ≡ 1 }
+    ensures { window ≡ 1 → owner ≡ 1 → binding ≡ 1 → result ≡ 1 }
+{
+    if (window == 1) | ((owner == 1) & (binding == 0)) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2232,6 +2356,17 @@ fn main() {
                 audit_harvest(v0,v1),
                 era_adoption(v0,v1,v2,v3),
                 era_proposed(v0,v1));
+            println!("{} {} {} {} {} {} {} {} {} {}",
+                dom_issue(v0,v1,v2),
+                dom_landmark(v0,v1),
+                css_shadow(v0,v1,v2),
+                css_layer(v0,v1),
+                css_outline(v0,v1,v2),
+                css_paint(v0,v1,v2),
+                swift_magic_font(v0,v1),
+                swift_placeholder(v0,v1,v2),
+                gtk_response(v0,v1),
+                gtk_shell(v0,v1,v2));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

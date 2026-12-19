@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":15}}"#);
+        println!(r#"{{"protocol":16}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -318,6 +318,19 @@ fn main() -> ExitCode {
                 u8::from(audit_scope::faber_digest_proposed_v1(native, sdk)),
             ];
             println!("{scope_results:?}");
+            let render_results = [
+                render_checks::issue(native, sdk, a),
+                render_checks::landmark(native, sdk),
+                u8::from(render_checks::visible(native, sdk, a)),
+                u8::from(render_checks::layer(native, sdk)),
+                u8::from(render_checks::outline(native, sdk, a)),
+                u8::from(render_checks::paint(native, sdk, a)),
+                render_checks::font(native, sdk),
+                u8::from(render_checks::visible(native, sdk, a)),
+                u8::from(render_checks::response(native, sdk)),
+                u8::from(render_checks::shell(native, sdk, a)),
+            ];
+            println!("{render_results:?}");
         }
         return ExitCode::SUCCESS;
     }

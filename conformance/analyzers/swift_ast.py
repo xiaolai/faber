@@ -1169,7 +1169,10 @@ def analyze_swift_with_meta(
                 m_sys = SYSTEM_FONT_SIZE_CALL_RE.search(arg.strip())
                 if m_sys:
                     size_expr = m_sys.group(1).strip()
-                    if has_token_arithmetic(size_expr, SWIFT_TOKEN_PREFIXES):
+                    folded_sz = try_fold_numeric_expr(size_expr, local_consts)
+                    font_issue = evaluate("swift-font", has_token_arithmetic(size_expr, SWIFT_TOKEN_PREFIXES),
+                                          folded_sz is not None)
+                    if font_issue == 1:
                         findings.append(
                             make_finding(
                                 "TOK-001",
@@ -1180,8 +1183,7 @@ def analyze_swift_with_meta(
                             )
                         )
                         continue
-                    folded_sz = try_fold_numeric_expr(size_expr, local_consts)
-                    if folded_sz is not None:
+                    if font_issue == 2:
                         findings.append(
                             make_finding(
                                 "TOK-001",
@@ -1309,11 +1311,10 @@ def analyze_swift_with_meta(
                     line_end_b = len(source_bytes)
                 before = source_bytes[line_start_b:start_b].decode("utf-8", errors="replace")
                 after = source_bytes[end_b:line_end_b].decode("utf-8", errors="replace")
-                if is_hotkey_unassigned_context(raw_lines, line_no, lit, col_start=len(before)):
-                    continue
-                if has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)):
-                    continue
-                if SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after):
+                if not evaluate("swift-placeholder",
+                                is_hotkey_unassigned_context(raw_lines, line_no, lit, col_start=len(before)),
+                                has_allow_comment(raw_lines, line_no, "OPT-003", aliases=("status.placeholder",)),
+                                bool(SANITIZER_CALL_BEFORE_RE.search(before) or SANITIZER_AFTER_RE.search(after))):
                     continue
                 findings.append(
                     make_finding(

@@ -762,13 +762,9 @@ def _is_visible_shadow_value(clean_val: str) -> bool:
     if not layers:
         return False
     for layer in layers:
-        if layer in _INVISIBLE_SHADOW_VALS:
-            continue
-        if _is_transparent_color_expr(layer):
-            continue
-        if _is_zero_geometry_shadow_layer(layer):
-            continue
-        return True
+        if evaluate("css-shadow", layer in _INVISIBLE_SHADOW_VALS,
+                    _is_transparent_color_expr(layer), _is_zero_geometry_shadow_layer(layer)):
+            return True
     return False
 
 
@@ -781,7 +777,7 @@ def _effective_box_shadow_is_visible(parsed_decls: Sequence[tuple[str, str, int]
             continue
         is_imp = bool(_IMPORTANT_RE.search(val))
         clean_val = _IMPORTANT_RE.sub("", val).strip().lower()
-        if is_imp or not eff_important:
+        if evaluate("css-layer", is_imp, eff_important):
             eff_val = clean_val
             eff_important = is_imp
     return eff_val is not None and _is_visible_shadow_value(eff_val)
@@ -846,10 +842,10 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
             # Shorthand `outline` resets non-!important earlier longhands (and resets !important longhands if shorthand is !important).
             for lh in ("outline-width", "outline-style", "outline-color"):
                 prev_lh = effective.get(lh)
-                if prev_lh is not None and (is_imp or not prev_lh[1]):
+                if prev_lh is not None and evaluate("css-layer", is_imp, prev_lh[1]):
                     del effective[lh]
         prev = effective.get(prop)
-        if prev is None or is_imp or not prev[1]:
+        if prev is None or evaluate("css-layer", is_imp, prev[1]):
             effective[prop] = (clean_v, is_imp)
     # An !important `outline` shorthand beats non-!important longhand overrides.
     outline_imp = bool("outline" in effective and effective["outline"][1])
@@ -901,14 +897,10 @@ def _effective_outline_is_visible(parsed_decls: Sequence[tuple[str, str, int]]) 
         and not _is_transparent_color_expr(effective["outline-color"][0])
     )
 
-    has_visible_style = shorthand_has_visible_style or explicit_style_visible
-    has_visible_width = (not shorthand_zero_width or explicit_width_visible) and (
-        "outline-width" not in effective
-        or not (effective["outline-width"][1] or not outline_imp)
-        or explicit_width_visible
-    )
-    has_visible_color = not shorthand_transparent or explicit_color_visible
-    return has_visible_style and has_visible_width and has_visible_color
+    longhand = bool(eff_width and evaluate("css-layer", eff_width[1], outline_imp))
+    width = evaluate("css-paint", shorthand_zero_width, explicit_width_visible, longhand)
+    color = evaluate("css-paint", shorthand_transparent, explicit_color_visible, False)
+    return evaluate("css-outline", shorthand_has_visible_style or explicit_style_visible, width, color)
 
 
 def _parse_layer_order(code: str) -> Dict[str, int]:
@@ -1296,7 +1288,7 @@ def _has_focus_visible_indicator(code: str) -> bool:
             is_imp = bool(_IMPORTANT_RE.search(val))
             clean_v = _IMPORTANT_RE.sub("", val).strip().lower()
             prev = effective.get(p)
-            if prev is None or is_imp or not prev[1]:
+            if prev is None or evaluate("css-layer", is_imp, prev[1]):
                 effective[p] = (clean_v, is_imp)
         for p, (v, _) in effective.items():
             if p == "box-shadow":

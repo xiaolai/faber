@@ -79,29 +79,21 @@ DOM_BOUNDS_JS = r"""
 }
 """
 
-FALLBACK_AXE_JS = r"""
-() => {
-  const violations = [];
-  if (!document.documentElement.getAttribute('lang')) {
-    violations.push({id: 'html-has-lang', impact: 'serious', description: '<html> missing lang attribute'});
-  }
-  if (!document.querySelector('main, [role="main"]')) {
-    violations.push({id: 'landmark-one-main', impact: 'moderate', description: 'Document missing <main> landmark'});
-  }
-  document.querySelectorAll('img').forEach((img, idx) => {
-    if (!img.hasAttribute('alt')) {
-      violations.push({id: 'image-alt', impact: 'critical', description: 'Image #' + idx + ' missing alt attribute'});
-    }
-  });
-  document.querySelectorAll('button').forEach((btn, idx) => {
-    const txt = (btn.innerText || btn.getAttribute('aria-label') || '').trim();
-    if (!txt) {
-      violations.push({id: 'button-name', impact: 'critical', description: 'Button #' + idx + ' missing accessible name'});
-    }
-  });
-  return {engine: 'faber-axe-fallback', violations};
-}
+DOM_ACCESSIBILITY_JS = r"""
+() => ({
+  lang: Boolean(document.documentElement.getAttribute('lang')),
+  main: Boolean(document.querySelector('main, [role="main"]')),
+  images: Array.from(document.querySelectorAll('img'), img => img.hasAttribute('alt')),
+  buttons: Array.from(document.querySelectorAll('button'), btn =>
+    Boolean((btn.innerText || '').trim() || (btn.getAttribute('aria-label') || '').trim()))
+})
 """
+
+
+def _fallback_audit(facts: Dict[str, Any]) -> Dict[str, Any]:
+    def flags(name: str) -> str:
+        return "".join(str(int(value)) for value in facts[name]) or "-"
+    return capture.evaluate("dom-check", facts["lang"], facts["main"], flags("images"), flags("buttons"))
 
 
 def _load_playwright() -> Optional[Any]:
@@ -239,12 +231,16 @@ def capture_web(
                         page.add_script_tag(path=str(axe_script_path))
                         axe_result = page.evaluate("async () => await axe.run()")
                     else:
-                        axe_result = page.evaluate(FALLBACK_AXE_JS)
+                        axe_result = _fallback_audit(page.evaluate(DOM_ACCESSIBILITY_JS))
 
                     dom_path.write_text(json.dumps(dom_bounds, indent=2), encoding="utf-8")
                     axe_path.write_text(json.dumps(axe_result, indent=2), encoding="utf-8")
 
-                    violations = axe_result.get("violations", []) if isinstance(axe_result, dict) else []
+                    if not isinstance(axe_result, dict) or not isinstance(axe_result.get("violations"), list):
+                        context.close()
+                        return {"platform": "web", **capture.result("INFRA_ERROR"),
+                                "reason": f"INVALID_AXE_REPORT:{cell_id}", "cells": captured_cells}
+                    violations = axe_result["violations"]
                     total_axe_violations += len(violations)
 
                     issue = capture.record_frame(states_captured, frames, scheme, state_key, png_path, dom_path)

@@ -9,7 +9,7 @@ cargo build --manifest-path core/Cargo.toml --frozen --release -p faber-conforma
 python3 verification/conformance/check.py --model "$out/model" --rust core/target/release/faber-conformance
 ```
 
-181 total functions and 866 postconditions cover blocking, evidence
+191 total functions and 930 postconditions cover blocking, evidence
 precedence, desktop exits, seven toolchain readiness rules, harvest and
 rule selection, baseline drift and grading. The Android negative control
 reverses the emulator condition. A generic compiler failure is rejected.
@@ -39,6 +39,7 @@ native control labels, visibility, large text, overflow and row eligibility. Nin
 CLI pin authority, baseline matching and aggregate verdicts. Seven cover repository initialization,
 Apple fallback, web packages, scheme selection, token prefixes and Linux eras.
 Eleven cover evidence gaps, scope, confidence caps, SDK coverage and digest adoption.
+Ten cover DOM fallback, CSS cascade, Swift font literals and GTK responses.
 Proofs cover the model. Rust comparisons check bounded inputs. Host fact
 collection, color arithmetic and ABI translation need independent tests.
 The installed stack and evidence adapters use the signed Rust helper

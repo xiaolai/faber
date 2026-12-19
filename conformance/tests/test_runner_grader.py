@@ -461,8 +461,8 @@ def test_web_capture_and_runner_with_mocked_playwright(tmp_path: Path) -> None:
                 }
             if "data-faber-" in script:
                 return True
-            if "violations" in script:
-                return {"engine": "faber-axe-fallback", "violations": []}
+            if "document.documentElement.getAttribute('lang')" in script:
+                return {"lang": True, "main": True, "images": [], "buttons": [True]}
             return None
 
     class FakeContext:
@@ -654,3 +654,11 @@ def test_native_ax_description_is_limited_to_system_controls():
     assert GeometryNode.from_dict({**node, "name": ""}, a11y_checked=True).name == ""
     assert GeometryNode.from_dict({**node, "subrole": ""}, a11y_checked=True).name == ""
     assert GeometryNode.from_dict({**node, "label": "Resize"}, a11y_checked=True).name == "Resize"
+
+def test_fallback_browser_accessibility_reports_dom_indices() -> None:
+    from stacks.web.capture import _fallback_audit
+    audit = _fallback_audit({"lang": False, "main": False, "images": [True, False], "buttons": [False, True]})
+    assert [v["id"] for v in audit["violations"]] == ["html-has-lang", "landmark-one-main", "image-alt", "button-name"]
+    assert "Image #1" in audit["violations"][2]["description"]
+    assert "Button #0" in audit["violations"][3]["description"]
+    assert _fallback_audit({"lang": True, "main": True, "images": [], "buttons": []})["violations"] == []

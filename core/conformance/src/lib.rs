@@ -17,6 +17,7 @@ pub mod probe;
 pub mod provenance;
 pub mod receipts;
 pub mod registry;
+pub mod render_checks;
 pub mod repo_init;
 pub mod rules;
 pub mod stack;

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
 from ..core_adapter import evaluate
+
 from ..rules import Finding, make_finding
 from .common import (
     generated_source,
@@ -39,6 +40,7 @@ from .ts_backend import (
     strip_comments_from_tree,
 )
 
+_IRREVERSIBLE = frozenset(evaluate("gtk-irreversible"))
 RUST_TOKEN_PREFIXES = ("ds_tokens::", "DS::", "tokens::")
 
 RUST_LAYOUT_CALLEES: Set[str] = {
@@ -510,7 +512,7 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
                     report(
                         stmt, "linux.actions.single-suggested", "Mark the destructive command with destructive-action."
                     )
-            if _WINDOW_CTOR.search(text) or (owner in windows and not _BINDING.search(text)):
+            if evaluate("gtk-shell", bool(_WINDOW_CTOR.search(text)), owner in windows, bool(_BINDING.search(text))):
                 for child in re.finditer(r"\.(?:set_)?(?:child|content)\s*\(\s*(?:Some\(\s*)?&?\s*", text):
                     arg = text[child.end() :]
                     name = re.match(r"\w+", arg)
@@ -524,7 +526,7 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
             response = re.search(
                 r'\.set_response_appearance\(\s*"(\w+)"\s*,\s*(?:adw::)?ResponseAppearance::(\w+)', text
             )
-            if response and response[1] in {"delete", "erase", "discard", "purge"} and response[2] != "Destructive":
+            if response and evaluate("gtk-response", response[1] in _IRREVERSIBLE, response[2] == "Destructive"):
                 report(stmt, "linux.actions.single-suggested", "Mark an irreversible response as destructive.")
             if _ACTION_STYLE.search(text) or (response and response[2] == "Suggested"):
                 ancestor = owner
