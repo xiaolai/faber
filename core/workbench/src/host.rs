@@ -310,6 +310,40 @@ pub extern "C" fn faber_pin_response_v1(
     u8::from(faber_pin_reply_v1(context, identity, pending, present)) * (1 + u8::from(selected))
 }
 
+#[no_mangle]
+pub extern "C" fn faber_workbench_cells_v1(existing: bool, declared: bool, count: u64) -> u8 {
+    if existing {
+        0
+    } else if declared {
+        5
+    } else {
+        count.min(4) as u8
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_restore_v1(saved: bool, available: bool) -> bool {
+    saved && available
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_project_v1(targets: bool, posture: bool) -> u8 {
+    31 | (u8::from(targets) << 5) | (u8::from(targets && posture) << 6)
+}
+
+#[repr(C)]
+pub struct ReviewDefaults {
+    pub fixture: *const std::ffi::c_char,
+    pub route: *const std::ffi::c_char,
+    pub status: *const std::ffi::c_char,
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_review_defaults_v1() -> ReviewDefaults {
+    ReviewDefaults {
+        fixture: c"Typical".as_ptr(),
+        route: c"inbox".as_ptr(),
+        status: c"INCOMPARABLE".as_ptr(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

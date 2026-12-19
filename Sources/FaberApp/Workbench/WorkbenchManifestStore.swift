@@ -61,15 +61,17 @@ extension WorkbenchViewModel {
 
     func retagReviewFindings() {
         for index in reviewCells.indices {
-            reviewCells[index].findingTag = findingTag(passed: reviewCells[index].passed, platform: reviewCells[index].platform)
+            let cell = reviewCells[index]
+            reviewCells[index].findingTag = findingTag(passed: cell.passed, platform: cell.platform,
+                observed: cell.evidenceStatus != WorkbenchWorkflow.reviewDefaults.status)
         }
         if let cellID = activeDiffState?.cell.id, let cell = reviewCells.first(where: { $0.id == cellID }) {
             activeDiffState?.cell = cell
         }
     }
 
-    func findingTag(passed: Bool, platform: FaberPlatform) -> ReviewFindingTag {
-        guard WorkbenchWorkflow.eraFinding(observed: true, passed: passed, shifted: eraShiftApplies(to: platform)) else { return .none }
+    func findingTag(passed: Bool, platform: FaberPlatform, observed: Bool = true) -> ReviewFindingTag {
+        guard WorkbenchWorkflow.eraFinding(observed: observed, passed: passed, shifted: eraShiftApplies(to: platform)) else { return .none }
         return .eraShift
     }
 
@@ -135,23 +137,35 @@ extension WorkbenchViewModel {
             return
         }
         let url = permissionsManager?.resolveBookmarkedURL(for: saved) ?? URL(fileURLWithPath: saved)
-        if ProjectDocument(url).available { loadProject(at: url) }
+        if WorkbenchWorkflow.restore(saved: !saved.isEmpty, available: ProjectDocument(url).available) { loadProject(at: url) }
     }
 
     func rebuildFromManifest(_ manifest: FaberManifest) {
-        projectGeneration = UUID()
-        isApplyingScenario = false
-        targets = WorkbenchManifestStore.buildTargets(from: manifest)
-        pendingPinDraft = nil
-        selectedPinId = nil
-        selectedLinuxViewport = nil
-        reviewCells = []
-        activeDiffState = nil
-        applyScope = .thisPlatform
-
-        if let primary = WorkbenchWorkflow.primary(targets.map { ($0.deviceClass == .desktop, $0.viewport.first ?? 0) }) {
+        let rebuilt = WorkbenchManifestStore.buildTargets(from: manifest)
+        let primary = WorkbenchWorkflow.primary(rebuilt.map { ($0.deviceClass == .desktop, $0.viewport.first ?? 0) })
+        let reset = WorkbenchWorkflow.projectReset(primary: primary != nil,
+            posture: primary.flatMap { rebuilt[$0].posture } != nil)
+        targets = rebuilt
+        if reset.contains(.generation) {
+            projectGeneration = UUID()
+            isApplyingScenario = false
+            previewQueue.invalidate(context: true)
+        }
+        if reset.contains(.pins) {
+            pendingPinDraft = nil
+            selectedPinId = nil
+        }
+        if reset.contains(.viewport) { selectedLinuxViewport = nil }
+        if reset.contains(.review) {
+            reviewCells = []
+            activeDiffState = nil
+        }
+        if reset.contains(.scope) { applyScope = .thisPlatform }
+        if reset.contains(.focus), let primary {
             selectedDeviceClass = targets[primary].deviceClass
             focusedTargetId = targets[primary].id
+        } else {
+            focusedTargetId = ""
         }
         compareTargetIds = Array(
             orderedCompareCandidates(for: selectedDeviceClass)
@@ -159,15 +173,18 @@ extension WorkbenchViewModel {
                 .map(\.id)
         )
         selectedScreenId = defaultScreenID
-        if let posture = focusedTarget?.posture {
+        if reset.contains(.posture), let posture = focusedTarget?.posture {
             selectedPosture = posture
         }
         populateReviewCellsFromManifestIfEmpty()
     }
 
     func populateReviewCellsFromManifestIfEmpty() {
-        guard reviewCells.isEmpty else { return }
-        if !declaredMatrixScenarios.isEmpty {
+        let defaults = WorkbenchWorkflow.reviewDefaults
+        switch WorkbenchWorkflow.cells(existing: !reviewCells.isEmpty,
+            declared: !declaredMatrixScenarios.isEmpty, count: targets.count) {
+        case .keep: return
+        case .declared:
             reviewCells = declaredMatrixScenarios.map { id, cell in
                 let target = targetState(id: cell.target)
                 return ReviewScenarioCell(
@@ -176,19 +193,20 @@ extension WorkbenchViewModel {
                     platform: target?.platform ?? .web,
                     screenId: cell.route,
                     screenTitle: screenDisplayTitle(for: cell.route),
-                    scenarioName: (cell.fixture ?? "Typical").capitalized,
+                    scenarioName: (cell.fixture ?? defaults.fixture).capitalized,
                     appearance: cell.theme == .dark ? .dark : .light,
                     beforeImagePath: nil,
                     afterImagePath: nil,
                     heatmapImagePath: nil,
-                    passed: true,
+                    passed: false,
                     ssim: nil,
-                    observation: nil
+                    observation: nil,
+                    evidenceStatus: defaults.status
                 )
             }
-        } else {
-            reviewCells = targets.prefix(4).map { target in
-                let routeId = orderedRouteIDs.first ?? "inbox"
+        case .samples(let limit):
+            reviewCells = targets.prefix(limit).map { target in
+                let routeId = orderedRouteIDs.first ?? defaults.route
                 return ReviewScenarioCell(
                     id: "\(target.id)-\(routeId)",
                     targetId: target.id,
@@ -200,9 +218,10 @@ extension WorkbenchViewModel {
                     beforeImagePath: nil,
                     afterImagePath: nil,
                     heatmapImagePath: nil,
-                    passed: true,
+                    passed: false,
                     ssim: nil,
-                    observation: nil
+                    observation: nil,
+                    evidenceStatus: defaults.status
                 )
             }
         }

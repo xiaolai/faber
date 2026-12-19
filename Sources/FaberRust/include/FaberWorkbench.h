@@ -93,3 +93,8 @@ uint8_t faber_workbench_browser_v1(const uint8_t *data, size_t count);
 uint8_t faber_pin_screen_v1(bool applied, bool selected, bool first);
 uint8_t faber_pin_save_v1(bool connected, bool session, bool resolved);
 uint8_t faber_pin_response_v1(bool context, bool pending, bool identity, bool present, bool selected);
+uint8_t faber_workbench_cells_v1(bool existing,bool declared,uint64_t count);
+bool faber_workbench_restore_v1(bool saved,bool available);
+uint8_t faber_workbench_project_v1(bool targets,bool posture);
+typedef struct { const char *fixture, *route, *status; } FaberReviewDefaults;
+FaberReviewDefaults faber_workbench_review_defaults_v1(void);

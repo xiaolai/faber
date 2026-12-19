@@ -224,3 +224,14 @@ extension WorkbenchWorkflowTests {
         #expect(WorkbenchWorkflow.save(connected: true, session: true, resolved: false) == .add)
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func projectReplacementAndSampleEvidence() {
+        #expect(WorkbenchWorkflow.projectReset(primary: false, posture: true) == [.generation, .pins, .viewport, .review, .scope])
+        #expect(WorkbenchWorkflow.cells(existing: true, declared: true, count: 2) == .keep)
+        #expect(WorkbenchWorkflow.cells(existing: false, declared: true, count: 2) == .declared)
+        #expect(WorkbenchWorkflow.cells(existing: false, declared: false, count: 9) == .samples(4))
+        #expect(WorkbenchWorkflow.reviewDefaults.status == "INCOMPARABLE")
+        #expect(!WorkbenchWorkflow.restore(saved: true, available: false))
+    }
+}

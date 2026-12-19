@@ -111,6 +111,9 @@ fn main() -> ExitCode {
                     faber_pin_screen_v1(a, b, c),
                     faber_pin_save_v1(a, b, c),
                     faber_pin_response_v1(a, b, c, s, x),
+                    faber_workbench_cells_v1(a, b, nums[0]),
+                    faber_workbench_restore_v1(a, b) as u8,
+                    faber_workbench_project_v1(a, b),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

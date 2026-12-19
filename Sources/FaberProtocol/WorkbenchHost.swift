@@ -198,3 +198,39 @@ extension WorkbenchWorkflow {
         return PinReply(rawValue: faber_pin_response_v1(current, pending, identity, present, selected)) ?? .ignore
     }
 }
+
+extension WorkbenchWorkflow {
+    package struct ProjectReset: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let generation = Self(rawValue: 1)
+        package static let pins = Self(rawValue: 2)
+        package static let viewport = Self(rawValue: 4)
+        package static let review = Self(rawValue: 8)
+        package static let scope = Self(rawValue: 16)
+        package static let focus = Self(rawValue: 32)
+        package static let posture = Self(rawValue: 64)
+    }
+
+    package static func projectReset(primary: Bool, posture: Bool) -> ProjectReset {
+        ProjectReset(rawValue: faber_workbench_project_v1(primary, posture))
+    }
+
+    package static func restore(saved: Bool, available: Bool) -> Bool {
+        faber_workbench_restore_v1(saved, available)
+    }
+
+    package enum Cells: Equatable { case keep, declared, samples(Int) }
+    package static func cells(existing: Bool, declared: Bool, count: Int) -> Cells {
+        switch faber_workbench_cells_v1(existing, declared, UInt64(clamping: count)) {
+        case 0: return .keep
+        case 5: return .declared
+        case let n: return .samples(Int(n))
+        }
+    }
+
+    package static var reviewDefaults: (fixture: String, route: String, status: String) {
+        let values = faber_workbench_review_defaults_v1()
+        return (String(cString: values.fixture), String(cString: values.route), String(cString: values.status))
+    }
+}
