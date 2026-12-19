@@ -2,8 +2,7 @@ cask "faber" do
   version "0.4.0,11"
   sha256 "ab16cfa4e838a405bed2ed06f4a01c8c89c5311edd1d2f67d7299b77b9828d65"
 
-  url "https://github.com/xiaolai/faber/releases/download/v#{version.csv.first}-build.#{version.csv.second}/Faber-#{version.csv.first}-arm64.dmg",
-      verified: "github.com/xiaolai/faber/"
+  url "https://github.com/xiaolai/faber/releases/download/v#{version.csv.first}-build.#{version.csv.second}/Faber-#{version.csv.first}-arm64.dmg"
   name "Faber Review"
   desc "Review workbench for app previews, design audits and icons"
   homepage "https://github.com/xiaolai/faber"
@@ -15,7 +14,7 @@ cask "faber" do
 
   auto_updates true
   depends_on arch: :arm64
-  depends_on macos: ">= :tahoe"
+  depends_on macos: :tahoe
 
   app "Faber.app"
   binary "#{appdir}/Faber.app/Contents/Helpers/faber", target: "faber"

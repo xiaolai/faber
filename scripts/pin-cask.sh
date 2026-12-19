@@ -18,6 +18,6 @@ if [[ "$remote_digest" != "$local_digest" || ! "$remote_digest" =~ ^[a-f0-9]{64}
     echo "Published image did not match the local final DMG." >&2
     exit 1
 fi
-sed -i '' -E \
-    -e 's|^  url "https://github.com/xiaolai/faber/releases/download/.*|  url "https://github.com/xiaolai/faber/releases/download/v#{version.csv.first}-build.#{version.csv.second}/Faber-#{version.csv.first}-arm64.dmg",|' \
-    -e "s/^  version .*/  version \"$version,$build\"/;s/^  sha256 .*/  sha256 \"$remote_digest\"/" packaging/faber.rb
+# The URL template in the cask uses the two version fields for the release tag.
+grep -Fq '  url "https://github.com/xiaolai/faber/releases/download/v#{version.csv.first}-build.#{version.csv.second}/Faber-#{version.csv.first}-arm64.dmg"' packaging/faber.rb
+sed -i '' -E "s/^  version .*/  version \"$version,$build\"/;s/^  sha256 .*/  sha256 \"$remote_digest\"/" packaging/faber.rb
