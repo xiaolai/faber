@@ -29,15 +29,15 @@ final class ConsolePresentation: Identifiable {
         image = nil
     }
 
-    func refresh() async {
-        guard !busy else { return }
+    func refresh(visible: () -> Bool = { true }) async {
+        guard !busy, visible() else { return }
         let ticket = revision
         do {
             let state = try await call(.status, .init(session: session, epoch: epoch, token: token))
-            guard ticket == revision, !Task.isCancelled else { return }
+            guard ticket == revision, !Task.isCancelled, visible() else { return }
             try present(state)
         } catch {
-            if ticket == revision, !Task.isCancelled, token != nil {
+            if ticket == revision, !Task.isCancelled, visible(), token != nil {
                 warning = "Cannot refresh the frozen frame. " + error.localizedDescription
             }
         }
@@ -147,7 +147,11 @@ extension WorkbenchViewModel {
             }
         }
         while !Task.isCancelled, consoles[targetID] === console {
-            await console.refresh()
+            await console.refresh {
+                guard let target = targetState(id: targetID) else { return false }
+                return target.sessionId == session && target.epoch == epoch &&
+                    !target.isBusy && !target.isApplying && projectContext == context
+            }
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
         }
     }

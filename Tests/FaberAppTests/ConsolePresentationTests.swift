@@ -36,6 +36,22 @@ struct ConsolePresentationTests {
         #expect(!console.blocksInput && console.image == nil)
     }
 
+    @Test("Stopping a tile skips polls and ignores in-flight status")
+    func stopRace() async {
+        var visible = false
+        var requests = 0
+        let console = ConsolePresentation(session: "test", epoch: 1) { _, _ in
+            requests += 1
+            visible = false
+            return .init(session: "test", epoch: 1, token: "late", image: png)
+        }
+        await console.refresh { visible }
+        #expect(requests == 0)
+        visible = true
+        await console.refresh { visible }
+        #expect(requests == 1 && !console.blocksInput)
+    }
+
     @Test("Disconnected or stale replies do not release a frozen surface")
     func failedDismiss() async {
         let console = ConsolePresentation(session: "preview", epoch: 2) { method, _ in

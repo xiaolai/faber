@@ -257,7 +257,7 @@
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Caches server state by tile and decodes server frames for display.",
     "role": "presentation",
-    "sha256": "6a81d7f0501d094c9ad07c07e98b3d93a38ecc4b456eff7718e49e029e864e7b"
+    "sha256": "9a6c6deddc1ca48f3c723acf6051a99fdd4eab2e3a8e4f3c395227d9292d4be2"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
