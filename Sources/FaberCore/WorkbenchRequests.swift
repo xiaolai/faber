@@ -1,0 +1,82 @@
+import FaberProtocol
+import Foundation
+
+/// One manifest-bound target. Both native interaction and smoke checks use this
+/// path, including the posture, binding, route and viewport gates.
+package struct WorkbenchRequests {
+    package enum Failure: LocalizedError {
+        case unknown(String), route, contrast, viewport
+        package var errorDescription: String? {
+            switch self {
+            case .unknown(let id): "Unknown target \(id)"
+            case .route: "Choose a screen declared for this target."
+            case .contrast: "Choose Light or Dark for this Linux preview."
+            case .viewport: "Choose a preview size from 320 × 240 to 1440 × 900."
+            }
+        }
+    }
+
+    package struct Selection {
+        package let theme, fixture, contrast, locale: String
+        package let textScale: Double
+        package let posture: FaberPosture?
+        package let scope: WorkbenchWorkflow.RequestScope
+
+        package init(theme: String = "light", fixture: String = "typical", contrast: String = "normal",
+                     locale: String = "en-US", textScale: Double = 1, posture: FaberPosture? = nil,
+                     scope: WorkbenchWorkflow.RequestScope = .focus) {
+            self.theme = theme
+            self.fixture = fixture.lowercased()
+            self.contrast = contrast
+            self.locale = locale
+            self.textScale = textScale
+            self.posture = posture
+            self.scope = scope
+        }
+    }
+
+    package let target: FaberManifest.Target
+    package let routes: [String: FaberManifest.Binding]
+    package let start: WorkbenchWorkflow.Start
+    private let declared: Bool
+    private let postureScope: WorkbenchPolicy.Scope
+
+    package init(manifest: FaberManifest, id: String, path: String?, viewport: [Int]? = nil,
+                 posture: FaberPosture? = nil) throws {
+        guard let spec = manifest.targets[id] else { throw Failure.unknown(id) }
+        target = spec
+        let current = posture ?? spec.posture
+        let policy = ProjectTargetPolicy(platform: spec.platform, posture: current, profiled: spec.desktop != nil,
+                                         foldableFlow: manifest.hasFoldableFlow)
+        let size = viewport ?? spec.viewport ?? policy.defaultViewport
+        if spec.desktop != nil && !WorkbenchWorkflow.validViewport(size) { throw Failure.viewport }
+        postureScope = WorkbenchPolicy.scope(platform: spec.platform, declared: policy.disclosedPostures.count)
+        declared = !manifest.routes.isEmpty
+        let ids = WorkbenchWorkflow.routes(manifest, targets: [id], desktops: spec.desktop == nil ? [] : [id]).ids
+        routes = Dictionary(uniqueKeysWithValues: ids.compactMap { route in
+            manifest.routes[route]?.targets[id].map { (route, $0) }
+        })
+        start = .init(targetId: id, platform: spec.platform, manifestPath: path, posture: current, viewport: size,
+                      baseURL: spec.platform == .web ? spec.app : nil,
+                      bundleId: spec.platform != .web && spec.desktop == nil ? spec.app : nil,
+                      device: spec.desktop?.defaultDevice)
+    }
+
+    package func change(session: String, route: String, selection: Selection = .init()) throws -> WorkbenchWorkflow.ChangeRequest {
+        let desktop = target.desktop != nil
+        let size = desktop ? start.viewport : nil
+        switch WorkbenchWorkflow.scenario(populated: true, declared: declared, bound: routes[route] != nil,
+                                         viewport: size, contrast: selection.contrast == "increased") {
+        case .unavailable: throw Failure.route
+        case .contrast: throw Failure.contrast
+        case .viewport: throw Failure.viewport
+        case .dispatch: break
+        }
+        let posture = WorkbenchPolicy.broadcast(scope: postureScope, selected: selection.posture ?? start.posture ?? .phone,
+                                                current: start.posture)
+        return .init(session: session, routeId: route.isEmpty ? nil : route, fixture: desktop ? nil : selection.fixture,
+                     theme: selection.theme, contrast: desktop ? nil : selection.contrast,
+                     textScale: desktop ? nil : selection.textScale, locale: desktop ? nil : selection.locale,
+                     posture: posture, viewport: size, scope: selection.scope.wireName)
+    }
+}

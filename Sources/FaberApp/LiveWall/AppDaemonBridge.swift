@@ -388,19 +388,9 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         bundleId: String? = nil,
         device: String? = nil
     ) async throws -> DaemonSessionSummary {
-        var params: [String: JSONValue] = [
-            "targetId": .string(targetId),
-            "platform": .string(platform.rawValue),
-        ]
-        if let manifestPath { params["manifestPath"] = .string(manifestPath) }
-        if let posture { params["posture"] = .string(posture.rawValue) }
-        if let viewport { params["viewport"] = .array(viewport.map { .integer(Int64($0)) }) }
-        if let baseURL { params["baseURL"] = .string(baseURL) }
-        if let bundleId { params["bundleId"] = .string(bundleId) }
-        if let device { params["device"] = .string(device) }
-
-        let firstLinuxBuild = platform == .linux && device != nil
-        let value = try await call(method: "session.start", params: .object(params), timeout: firstLinuxBuild ? 1_860 : 180)
+        let request = WorkbenchWorkflow.Start(targetId: targetId, platform: platform, manifestPath: manifestPath,
+            posture: posture, viewport: viewport, baseURL: baseURL, bundleId: bundleId, device: device)
+        let value = try await call(method: "session.start", params: request.params, timeout: request.timeout)
         struct StartResult: Codable {
             let session: String
             let epoch: UInt64
@@ -475,18 +465,10 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         viewport: [Int]? = nil,
         scope: String? = nil
     ) async throws -> [String: TargetSetSessionResult] {
-        var params: [String: JSONValue] = ["session": .string(session)]
-        if let routeId { params["routeId"] = .string(routeId) }
-        if let fixture { params["fixture"] = .string(fixture) }
-        if let theme { params["theme"] = .string(theme) }
-        if let contrast { params["contrast"] = .string(contrast) }
-        if let textScale { params["textScale"] = .number(textScale) }
-        if let locale { params["locale"] = .string(locale) }
-        if let posture { params["posture"] = .string(posture.rawValue) }
-        if let viewport { params["viewport"] = .array(viewport.map { .integer(Int64($0)) }) }
-        if let scope { params["scope"] = .string(scope) }
-
-        let value = try await call(method: "target.set", params: .object(params), timeout: viewport == nil ? nil : 90)
+        let request = WorkbenchWorkflow.ChangeRequest(session: session, routeId: routeId, fixture: fixture,
+            theme: theme, contrast: contrast, textScale: textScale, locale: locale, posture: posture,
+            viewport: viewport, scope: scope)
+        let value = try await call(method: "target.set", params: request.params, timeout: request.timeout)
         struct Envelope: Codable { let resultsBySession: [String: TargetSetSessionResult] }
         return try decodeValue(Envelope.self, from: value).resultsBySession
     }

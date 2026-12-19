@@ -1,3 +1,4 @@
+import FaberCore
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -32,10 +33,12 @@ struct WorkbenchSmokeTests {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
         defer { try? FileManager.default.removeItem(at: url) }
         try Self.manifest.write(to: url, atomically: true, encoding: .utf8)
+        let shared = try WorkbenchRequests(manifest: FaberManifest.parse(yaml: Self.manifest),
+                                           id: "web", path: url.standardizedFileURL.path)
         var epoch: UInt64 = 1
         var stopped: [String] = []
         var routes: [String] = []
-        let smoke = WorkbenchSmoke(rpc: { method, params, _ in
+        let smoke = WorkbenchSmoke(rpc: { method, params, timeout in
             let fields = try params.decode([String: JSONValue].self)
             switch method {
             case "session.list":
@@ -43,12 +46,17 @@ struct WorkbenchSmokeTests {
                     "targetId": .string(fault == "busy" ? "web" : "other"), "session": .string("existing")
                 ])])])
             case "session.start":
+                #expect(params == shared.start.params)
+                #expect(timeout == shared.start.timeout)
                 #expect(fields["baseURL"] == .string("http://fixture.test"))
                 return .object(["session": .string(fault == "reuse" ? "existing" : "owned"),
                                 "targetId": .string("web"), "platform": .string("web"),
                                 "status": .string("running"), "epoch": .unsigned(epoch)])
             case "target.set":
                 let route = try #require(fields["routeId"]).decode(String.self)
+                let expected = try shared.change(session: "owned", route: route)
+                #expect(params == expected.params)
+                #expect(timeout == expected.timeout)
                 #expect(fields["scope"] == .string("single"))
                 #expect(fields["theme"] == .string("light"))
                 #expect(fields["fixture"] == .string("typical"))

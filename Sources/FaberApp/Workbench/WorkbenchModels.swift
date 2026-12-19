@@ -187,14 +187,6 @@ enum ApplyScope: String, CaseIterable, Identifiable, Hashable, Sendable {
 
     var id: String { rawValue }
     var displayName: String { rawValue }
-
-    var wireValue: String {
-        switch self {
-        case .thisPlatform: "single"
-        case .visiblePeers: "visible"
-        case .allTargets: "all"
-        }
-    }
 }
 
 enum DiffViewMode: String, CaseIterable, Identifiable, Hashable, Sendable {

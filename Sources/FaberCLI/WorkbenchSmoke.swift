@@ -105,36 +105,18 @@ struct WorkbenchSmoke {
             }
         }
 
-        let (target, routes, start, defaults) = try perform("manifest") {
+        let requests = try perform("manifest") {
             let manifest = try FaberManifest.load(from: url)
-            guard let target = manifest.targets[id] else { throw SmokeFailure("Unknown target \(id)") }
-            let routes = manifest.routes.compactMapValues { $0.targets[id] }
-            guard !routes.isEmpty else { throw SmokeFailure("No declared routes for \(id)") }
-            let policy = ProjectTargetPolicy(platform: target.platform, posture: target.posture,
-                                             profiled: target.desktop != nil, foldableFlow: manifest.hasFoldableFlow)
-            var params: [String: JSONValue] = [
-                "targetId": .string(id), "platform": .string(target.platform.rawValue),
-                "manifestPath": .string(url.path), "viewport": try JSONValue(encoding: target.viewport ?? policy.defaultViewport)
-            ]
-            params["posture"] = target.posture.map { .string($0.rawValue) }
-            if let desktop = target.desktop { params["device"] = .string(desktop.defaultDevice) }
-            else { params[target.platform == .web ? "baseURL" : "bundleId"] = target.app.map(JSONValue.string) }
-            record("manifest", true, "\(routes.count) routes")
-            // WorkbenchDaemonCoordinator.applyScenarioToScope on a focused target.
-            var defaults: [String: JSONValue] = ["theme": .string("light"), "scope": .string("single")]
-            if target.desktop != nil {
-                defaults["viewport"] = params["viewport"]
-            } else {
-                defaults["fixture"] = .string("typical")
-                defaults["contrast"] = .string("normal")
-                defaults["textScale"] = .number(1)
-                defaults["locale"] = .string("en-US")
+            guard let focused = WorkbenchWorkflow.RequestScope.focus.targets(focused: id).first else {
+                throw SmokeFailure("No focused target")
             }
-            let scope = WorkbenchPolicy.scope(platform: target.platform, declared: policy.disclosedPostures.count)
-            defaults["posture"] = WorkbenchPolicy.broadcast(scope: scope, selected: target.posture ?? .phone,
-                                                           current: target.posture).map { .string($0.rawValue) }
-            return (target, routes, JSONValue.object(params), defaults)
+            let requests = try WorkbenchRequests(manifest: manifest, id: focused, path: url.path)
+            guard !requests.routes.isEmpty else { throw SmokeFailure("No declared routes for \(id)") }
+            record("manifest", true, "\(requests.routes.count) routes")
+            return requests
         }
+        let target = requests.target
+        let routes = requests.routes
         struct Existing: Decodable { let session, targetId: String }
         struct Sessions: Decodable { let sessions: [Existing] }
         let existing = try perform("session.list") {
@@ -144,7 +126,7 @@ struct WorkbenchSmoke {
             return Set(list.map(\.session))
         }
         let reply = try perform("session.start") {
-            let value = try rpc("session.start", start, target.desktop == nil ? 180 : 1860)
+            let value = try rpc("session.start", requests.start.params, requests.start.timeout)
             let identity = try value.decode(Existing.self)
             guard identity.targetId == id, !identity.session.isEmpty, !existing.contains(identity.session) else {
                 throw SmokeFailure("No new session for target")
@@ -231,10 +213,8 @@ struct WorkbenchSmoke {
             }
             struct Envelope: Decodable { let resultsBySession: [String: Result] }
             let result = try? perform("target.set") {
-                var change = defaults
-                change["session"] = .string(session)
-                change["routeId"] = .string(key)
-                let response = try rpc("target.set", .object(change), 180)
+                let change = try requests.change(session: session, route: key)
+                let response = try rpc("target.set", change.params, change.timeout)
                 guard let result = try response.decode(Envelope.self).resultsBySession[session], result.epoch > epoch else {
                     throw SmokeFailure("Missing or stale target result")
                 }

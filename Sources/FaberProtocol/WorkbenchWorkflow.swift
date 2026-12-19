@@ -317,3 +317,95 @@ extension WorkbenchWorkflow {
         return true
     }
 }
+
+extension WorkbenchWorkflow.RequestScope {
+    package var wireName: String {
+        switch self {
+        case .focus: "single"
+        case .visible: "visible"
+        case .all: "all"
+        }
+    }
+
+    package func targets(focused: String?, comparing: Bool = false, columns: [String] = [],
+                         peers: [String] = [], all: [String] = []) -> [String] {
+        switch WorkbenchWorkflow.scope(self, compare: comparing) {
+        case .focus: focused.map { [$0] } ?? []
+        case .compare: columns
+        case .peers: peers
+        case .all: all
+        case .none: []
+        }
+    }
+}
+
+extension WorkbenchWorkflow {
+    package struct Start: Sendable {
+        package let targetId: String
+        package let platform: FaberPlatform
+        package let manifestPath: String?
+        package let posture: FaberPosture?
+        package let viewport: [Int]?
+        package let baseURL, bundleId, device: String?
+
+        package init(targetId: String, platform: FaberPlatform, manifestPath: String?, posture: FaberPosture?,
+                     viewport: [Int]?, baseURL: String?, bundleId: String?, device: String?) {
+            self.targetId = targetId
+            self.platform = platform
+            self.manifestPath = manifestPath
+            self.posture = posture
+            self.viewport = viewport
+            self.baseURL = baseURL
+            self.bundleId = bundleId
+            self.device = device
+        }
+        package var timeout: TimeInterval { platform == .linux && device != nil ? 1_860 : 180 }
+        package var params: JSONValue {
+            var p: [String: JSONValue] = ["targetId": .string(targetId), "platform": .string(platform.rawValue)]
+            p["manifestPath"] = manifestPath.map(JSONValue.string)
+            p["posture"] = posture.map { .string($0.rawValue) }
+            p["viewport"] = viewport.map { .array($0.map { .integer(Int64($0)) }) }
+            p["baseURL"] = baseURL.map(JSONValue.string)
+            p["bundleId"] = bundleId.map(JSONValue.string)
+            p["device"] = device.map(JSONValue.string)
+            return .object(p)
+        }
+    }
+
+    package struct ChangeRequest: Sendable {
+        package let session: String
+        package let routeId, fixture, theme, contrast, locale, scope: String?
+        package let textScale: Double?
+        package let posture: FaberPosture?
+        package let viewport: [Int]?
+
+        package init(session: String, routeId: String?, fixture: String?, theme: String?, contrast: String?,
+                     textScale: Double?, locale: String?, posture: FaberPosture?, viewport: [Int]?, scope: String?) {
+            self.session = session
+            self.routeId = routeId
+            self.fixture = fixture
+            self.theme = theme
+            self.contrast = contrast
+            self.textScale = textScale
+            self.locale = locale
+            self.posture = posture
+            self.viewport = viewport
+            self.scope = scope
+        }
+
+        package var timeout: TimeInterval { viewport == nil ? 30 : 90 }
+        package var params: JSONValue {
+            var p: [String: JSONValue] = ["session": .string(session)]
+            p["routeId"] = routeId.map(JSONValue.string)
+            p["fixture"] = fixture.map(JSONValue.string)
+            p["theme"] = theme.map(JSONValue.string)
+            p["contrast"] = contrast.map(JSONValue.string)
+            p["textScale"] = textScale.map(JSONValue.number)
+            p["locale"] = locale.map(JSONValue.string)
+            p["posture"] = posture.map { .string($0.rawValue) }
+            p["viewport"] = viewport.map { .array($0.map { .integer(Int64($0)) }) }
+            p["scope"] = scope.map(JSONValue.string)
+            return .object(p)
+        }
+    }
+}

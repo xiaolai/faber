@@ -1,3 +1,4 @@
+import FaberCore
 import FaberConformance
 import FaberProtocol
 import Foundation
@@ -352,19 +353,17 @@ extension WorkbenchViewModel {
 
     // MARK: - Scenario Broadcast & Applying State
 
-    func targetIDsForScope() -> [String] {
-        let requested: WorkbenchWorkflow.RequestScope = switch applyScope {
+    private var requestedScope: WorkbenchWorkflow.RequestScope {
+        switch applyScope {
         case .thisPlatform: .focus
         case .visiblePeers: .visible
         case .allTargets: .all
         }
-        switch WorkbenchWorkflow.scope(requested, compare: activeLens == .compare) {
-        case .focus: return focusedTarget.map { [$0.id] } ?? []
-        case .compare: return compareTargetIds
-        case .peers: return filteredTargetsForActiveClass.map(\.id)
-        case .all: return targets.map(\.id)
-        case .none: return []
-        }
+    }
+
+    func targetIDsForScope() -> [String] {
+        requestedScope.targets(focused: focusedTarget?.id, comparing: activeLens == .compare,
+            columns: compareTargetIds, peers: filteredTargetsForActiveClass.map(\.id), all: targets.map(\.id))
     }
 
     /// Transitions target tiles into `.applying` while strictly preserving `lastGoodFrame`.
@@ -391,11 +390,10 @@ extension WorkbenchViewModel {
             return
         }
         let appearance = selectedAppearance
-        let fixture = selectedScenarioName.lowercased()
-        let typeScale = selectedTypeScale.scaleMultiplier
-        let locale = selectedLocale
+        let selection = WorkbenchRequests.Selection(theme: appearance.themeParam, fixture: selectedScenarioName,
+            contrast: appearance.contrastParam, locale: selectedLocale, textScale: selectedTypeScale.scaleMultiplier,
+            posture: selectedPosture, scope: requestedScope)
         let sharedViewport = linuxPreviewScope.isEmpty ? nil : linuxViewport
-        let scope = applyScope.wireValue
         isApplyingScenario = true
         beginApplyingState(targetIds: scopeIds)
 
@@ -416,36 +414,23 @@ extension WorkbenchViewModel {
                     syncExternalLinuxFrameIfNeeded(at: current)
                 }
             }
-            let viewport = preview ? sharedViewport ?? targets[idx].viewport : nil
-            if let viewport {
-                let decision = WorkbenchWorkflow.scenario(populated: true, declared: true,
-                    bound: manifest.routes[route]?.targets[id] != nil, viewport: viewport,
-                    contrast: appearance == .increaseContrast)
-                let problem: String? = switch decision {
-                case .unavailable: "Choose a screen declared for this Linux client."
-                case .contrast: "Choose Light or Dark for this Linux preview."
-                case .viewport: "Choose a preview size from 320 × 240 to 1440 × 900."
-                case .dispatch: nil
-                }
-                if let problem {
-                    targets[idx].isApplying = false
-                    targets[idx].statusWord = .issues
-                    targets[idx].lastError = problem
-                    continue
-                }
+            let change: WorkbenchWorkflow.ChangeRequest
+            do {
+                let requests = try WorkbenchRequests(manifest: manifest, id: id, path: manifestURL?.path,
+                    viewport: sharedViewport ?? targets[idx].viewport, posture: targets[idx].posture)
+                change = try requests.change(session: sid, route: route, selection: selection)
+            } catch {
+                targets[idx].isApplying = false
+                targets[idx].statusWord = .issues
+                targets[idx].lastError = error.localizedDescription
+                continue
             }
+            let viewport = change.viewport
             do {
                 let results = try await daemonClient.setTargetState(
-                    session: sid,
-                    routeId: route.isEmpty ? nil : route,
-                    fixture: preview ? nil : fixture,
-                    theme: appearance.themeParam,
-                    contrast: preview ? nil : appearance.contrastParam,
-                    textScale: preview ? nil : typeScale,
-                    locale: preview ? nil : locale,
-                    posture: postureForBroadcast(to: targets[idx]),
-                    viewport: viewport,
-                    scope: scope
+                    session: change.session, routeId: change.routeId, fixture: change.fixture, theme: change.theme,
+                    contrast: change.contrast, textScale: change.textScale, locale: change.locale,
+                    posture: change.posture, viewport: change.viewport, scope: change.scope
                 )
                 guard let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
                 targets[idx].isApplying = false
@@ -537,8 +522,12 @@ extension WorkbenchViewModel {
         let target = targets[idx]
         let manifestURL = sessionManifestURL
         let viewport = linuxPreviewScope.contains(where: { $0.id == target.id }) ? linuxViewport : target.viewport
-        if target.desktop != nil && !WorkbenchMetrics.supportsLinuxViewport(viewport) {
-            targets[idx].lastError = "Choose a preview size from 320 × 240 to 1440 × 900."
+        let start: WorkbenchWorkflow.Start
+        do {
+            start = try WorkbenchRequests(manifest: manifest, id: target.id, path: manifestURL?.path,
+                                          viewport: viewport, posture: target.posture).start
+        } catch {
+            targets[idx].lastError = error.localizedDescription
             return
         }
         targets[idx].lifecycleOperation = .starting
@@ -547,14 +536,9 @@ extension WorkbenchViewModel {
 
         do {
             let summary = try await daemonClient.startSession(
-                targetId: target.id,
-                platform: target.platform,
-                manifestPath: manifestURL?.path,
-                posture: target.posture,
-                viewport: viewport,
-                baseURL: target.platform == .web ? manifest.targets[target.id]?.app : nil,
-                bundleId: target.platform != .web && target.desktop == nil ? manifest.targets[target.id]?.app : nil,
-                device: target.desktop?.defaultDevice
+                targetId: start.targetId, platform: start.platform, manifestPath: start.manifestPath,
+                posture: start.posture, viewport: start.viewport, baseURL: start.baseURL,
+                bundleId: start.bundleId, device: start.device
             )
             guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             let captureKind = summary.resolvedCaptureKind
