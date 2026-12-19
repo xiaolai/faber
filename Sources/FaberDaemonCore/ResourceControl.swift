@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import Foundation
 import Synchronization
@@ -112,15 +113,8 @@ extension DaemonRouter {
     }
 
     func configuredGuestRAMBytes(for charge: ResourceGovernor.Reservation) -> UInt64? {
-        switch charge.platform {
-        case .macos, .windows, .linux:
-            return charge.ramBytes > ResourceGovernor.gib ? charge.ramBytes - ResourceGovernor.gib : nil
-        case .ios, .android, .harmony:
-            let overhead = ResourceGovernor.gib / 2
-            return charge.ramBytes > overhead ? charge.ramBytes - overhead : nil
-        case .web:
-            return charge.ramBytes
-        }
+        let bytes = faber_guest_memory_v1(ProjectTargetPolicy.platformID(charge.platform), charge.ramBytes, false)
+        return bytes == 0 && charge.platform != .web ? nil : bytes
     }
 
     private func resolvedCanonicalCaptureKind(for live: LiveSession, platform: FaberPlatform) -> CaptureKind {
@@ -145,7 +139,9 @@ extension DaemonRouter {
         return .sampledPreview
     }
 
-    func guestJobRequest(for request: SessionStart, charge: ResourceGovernor.Reservation) throws -> GuestJobRequest {
+    func guestJobRequest(for request: SessionStart, charge: ResourceGovernor.Reservation,
+                         pinned: RuntimeSessions? = nil) throws -> GuestJobRequest {
+        let runtime: any SessionRuntime = pinned ?? self.runtime
         let resolvedDevice = try (runtime as? RuntimeSessions)?.resolvedGuestDevice(for: request) ?? request.device
         let remoteHost = (runtime as? RuntimeSessions)?.remoteSSHHost(for: request.platform)
         let canonical = GuestScheduler.canonicalGuestDescriptor(
@@ -170,7 +166,8 @@ extension DaemonRouter {
     }
 
     func startSession(_ initial: SessionStart) throws -> JSONValue {
-        // Pin the runner profile selection through charging, lock acquisition and launch.
+        let pinned = try (self.runtime as? RuntimeSessions)?.pinnedForStart()
+        let runtime: any SessionRuntime = pinned ?? self.runtime
         let request: SessionStart
         if let sessions = runtime as? RuntimeSessions, let platform = LivePlatform(rawValue: initial.platform.rawValue),
            LocalVMManager.supportedPlatforms.contains(platform) {
@@ -181,7 +178,7 @@ extension DaemonRouter {
         } else {
             request = initial
         }
-        try requireStartCapability(request)
+        try requireStartCapability(request, pinned: pinned)
         if request.posture != nil && !(request.platform == .linux && request.posture == .desktop &&
             LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device)) {
             try requireCapability(.posture, for: request.platform)
@@ -189,7 +186,7 @@ extension DaemonRouter {
         let entry = try routerSchedulerEntry()
         let scheduler = entry.scheduler
         let charge = try runtime.reservation(for: request)
-        let jobRequest = try guestJobRequest(for: request, charge: charge)
+        let jobRequest = try guestJobRequest(for: request, charge: charge, pinned: pinned)
 
         // Commit durable `.reserving` intent & canonical (host, guest, bootGeneration)
         // reservation BEFORE launching any runtime/VM.
@@ -437,7 +434,8 @@ extension DaemonRouter {
         }
 
         func remoteDesktop(_ live: LiveSession) -> Bool {
-            live.host != "local" && (live.platform == .macos || (live.platform == .windows && live.metadata["vmPID"] == nil))
+            faber_remote_guest_v1(live.platform == .macos, live.platform == .windows, live.host != "local",
+                                  live.metadata["vmPID"] != nil, false, true)
         }
 
         // Recover ONLY legacy SQLiteLedger sessions that predate or sit outside GuestReservationStore.
@@ -785,17 +783,19 @@ public final class GuestScheduler: Sendable {
         let trimmedTarget = targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedTarget = (trimmedTarget?.isEmpty == false) ? trimmedTarget! : nil
 
-        switch platform {
-        case .web:
-            let formalProduct: WebBrowserProduct? = {
-                if let normalizedDevice, let parsed = try? WebBrowserProduct.parse(normalizedDevice) {
-                    return parsed
-                }
-                if let normalizedTarget, let parsed = try? WebBrowserProduct.parse(normalizedTarget) {
-                    return parsed
-                }
-                return nil
-            }()
+        let formalProduct: WebBrowserProduct? = {
+            guard platform == .web else { return nil }
+            if let normalizedDevice, let parsed = try? WebBrowserProduct.parse(normalizedDevice) {
+                return parsed
+            }
+            if let normalizedTarget, let parsed = try? WebBrowserProduct.parse(normalizedTarget) {
+                return parsed
+            }
+            return nil
+        }()
+        let plan = faber_placement_v1(ProjectTargetPolicy.platformID(platform), formalProduct != nil, normalizedDevice != nil)
+        switch plan {
+        case 2, 3, 4:
             if let product = formalProduct {
                 let kind: ResourceGovernor.WorkloadKind
                 switch product {
@@ -819,9 +819,9 @@ public final class GuestScheduler: Sendable {
                 guest: previewGuest,
                 workloadKind: .browserPreview,
                 requiresExclusiveForeground: false,
-                standaloneHostPlatform: normalizedDevice == nil
+                standaloneHostPlatform: plan == 4
             )
-        case .macos, .linux, .windows:
+        case 1:
             let livePlatform = LivePlatform(rawValue: platform.rawValue)
             let vmName = normalizedDevice
                 ?? livePlatform.map(LocalVMManager.defaultVMName(for:))
@@ -833,7 +833,7 @@ public final class GuestScheduler: Sendable {
                 requiresExclusiveForeground: true,
                 standaloneHostPlatform: false
             )
-        case .ios, .android, .harmony:
+        default:
             let deviceKey = normalizedDevice ?? normalizedTarget ?? "default"
             return CanonicalGuestDescriptor(
                 host: canonicalHost,
@@ -1508,14 +1508,7 @@ public final class GuestScheduler: Sendable {
     // MARK: - Private Helpers
 
     private func defaultConfiguredRAM(for platform: FaberPlatform) -> UInt64 {
-        switch platform {
-        case .macos, .windows, .linux:
-            return 8 * ResourceGovernor.gib
-        case .ios, .android, .harmony:
-            return 2 * ResourceGovernor.gib
-        case .web:
-            return ResourceGovernor.WorkloadBudget.defaultInternalRAM(for: .browserPreview)
-        }
+        faber_guest_memory_v1(ProjectTargetPolicy.platformID(platform), 0, true)
     }
 
     private func resolveActiveForegroundJob(
@@ -1580,14 +1573,12 @@ public final class GuestScheduler: Sendable {
         let key = Self.guestKey(host: record.host, guest: record.guest)
         let hostPlatform: FaberPlatform = instance?.platform ?? (record.platform == .web ? .macos : record.platform)
         let hostRAMOverride: UInt64?
-        if let configured = instance?.configuredRAMBytes {
-            hostRAMOverride = configured
-        } else if let configured = record.configuredHostRAMBytes {
-            hostRAMOverride = configured
-        } else if record.ramReservedBytes > ResourceGovernor.gib {
-            hostRAMOverride = record.ramReservedBytes - ResourceGovernor.gib
-        } else {
-            hostRAMOverride = nil
+        let legacy = faber_guest_memory_v1(ProjectTargetPolicy.platformID(hostPlatform), record.ramReservedBytes, false)
+        switch faber_memory_source_v1(instance != nil, record.configuredHostRAMBytes != nil, legacy > 0) {
+        case 1: hostRAMOverride = instance?.configuredRAMBytes
+        case 2: hostRAMOverride = record.configuredHostRAMBytes
+        case 3: hostRAMOverride = legacy
+        default: hostRAMOverride = nil
         }
         let hostRes = ResourceGovernor.Reservation(platform: hostPlatform, guestRAMBytes: hostRAMOverride,
                                                    remoteDesktop: record.host != "local" && record.platform != .web)

@@ -76,7 +76,13 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     reuse = zero if lease_web else 2
     budget = next((i for i, x in enumerate((lease_web, zero, cancel, verified, release), 1) if x), 0)
     queue = next((i for i, x in enumerate((disk==1, disk==2, cancel, verified, release, queued, occupied, fg), 6) if x), 0)
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan, charge, reuse, budget, queue]
+    fits = int(used + adding + active + slots <= limit)
+    denied = (not lease_web, not zero, blocked and state in (1,4,5) and cancel, not verified, not release)
+    capacity = next((i for i, failed in enumerate(denied, 1) if failed), 0)
+    retained = max(used, adding) if lease_web else adding
+    placement = (2 if lease_web else 3 if zero else 4) if state == 7 else int(state in (1,4,5))
+    source = 1 if lease_web else 2 if zero else 3 if verified else 0
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan, charge, reuse, budget, queue, fits, capacity, retained, placement, source, max(0, used - adding)]
 
 
 def compare(rows, model, rust):

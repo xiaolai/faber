@@ -237,11 +237,10 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     private func checkedInstanceUnlocked(_ admission: Admission) throws -> GuestInstance {
         var instance = admission.instance
-        if let prior = try fetchGuestInstanceUnlocked(host: instance.host, guest: instance.guest),
-           prior.state.holdsResources {
-            instance.configuredRAMBytes = max(prior.configuredRAMBytes, instance.configuredRAMBytes)
-            instance.hostRAMReservedBytes = max(prior.hostRAMReservedBytes, instance.hostRAMReservedBytes)
-            instance.hostDiskReservedBytes = max(prior.hostDiskReservedBytes, instance.hostDiskReservedBytes)
+        if let prior = try fetchGuestInstanceUnlocked(host: instance.host, guest: instance.guest) {
+            instance.configuredRAMBytes = faber_retained_v1(prior.state.holdsResources, prior.configuredRAMBytes, instance.configuredRAMBytes)
+            instance.hostRAMReservedBytes = faber_retained_v1(prior.state.holdsResources, prior.hostRAMReservedBytes, instance.hostRAMReservedBytes)
+            instance.hostDiskReservedBytes = faber_retained_v1(prior.state.holdsResources, prior.hostDiskReservedBytes, instance.hostDiskReservedBytes)
             if prior.state.holdsForeground { instance.state = prior.state }
         }
         let totals = try query(.hostTotals, [instance.host, instance.guest])
@@ -250,20 +249,19 @@ public final class GuestReservationStore: @unchecked Sendable {
             guard let value = row[index].flatMap(UInt64.init) else { throw Failure.invalidRecord("Invalid capacity total") }
             return value
         }
-        func check(_ label: String, _ limit: UInt64, _ costs: UInt64...) throws {
-            var remaining = limit
-            for cost in costs {
-                guard cost <= remaining else { throw Failure.capacityInsufficient(label + " exhausted in reservation store") }
-                remaining -= cost
-            }
+        let verdict = try faber_capacity_v1(
+            faber_capacity_fits_v1(admission.ramLimit, used(0), instance.hostRAMReservedBytes, 0, 0),
+            faber_capacity_fits_v1(admission.diskLimit, used(1), instance.hostDiskReservedBytes, used(5), admission.guestDisk),
+            instance.host == "local", ProjectTargetPolicy.platformID(instance.platform),
+            used(2) >= UInt64(clamping: admission.heavyLimit),
+            faber_capacity_fits_v1(admission.guestRAMLimit, used(3), admission.guestRAM, 0, 0),
+            faber_capacity_fits_v1(admission.guestDiskLimit, used(4), admission.guestDisk, 0, 0)
+        )
+        if verdict != 0 {
+            let labels = ["", "Host RAM", "Host disk", "Heavy VM limit", "Guest RAM", "Guest disk"]
+            guard labels.indices.contains(Int(verdict)) else { throw Failure.invalidRecord("Unknown capacity decision") }
+            throw Failure.capacityInsufficient(labels[Int(verdict)] + " exhausted in reservation store")
         }
-        try check("Host RAM", admission.ramLimit, used(0), instance.hostRAMReservedBytes)
-        try check("Host disk", admission.diskLimit, used(1), instance.hostDiskReservedBytes, used(5), admission.guestDisk)
-        if instance.host == "local" && [.macos, .linux, .windows].contains(instance.platform) {
-            try check("Heavy VM limit", UInt64(max(0, admission.heavyLimit)), used(2), 1)
-        }
-        try check("Guest RAM", admission.guestRAMLimit, used(3), admission.guestRAM)
-        try check("Guest disk", admission.guestDiskLimit, used(4), admission.guestDisk)
         return instance
     }
 

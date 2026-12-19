@@ -37,6 +37,12 @@ typedef struct {
 } FaberBudgetPlan;
 FaberGuestCost faber_workload_cost_v1(uint8_t);
 FaberGuestCost faber_guest_cost_v1(uint8_t,bool,bool,uint64_t);
+bool faber_capacity_fits_v1(uint64_t limit,uint64_t a,uint64_t b,uint64_t c,uint64_t d);
+uint8_t faber_capacity_v1(bool ram,bool disk,bool local,uint8_t platform,bool full,bool guest,bool storage);
+uint64_t faber_retained_v1(bool holds,uint64_t prior,uint64_t requested);
+uint8_t faber_placement_v1(uint8_t platform,bool browser,bool device);
+uint8_t faber_memory_source_v1(bool instance,bool record,bool legacy);
+uint64_t faber_guest_memory_v1(uint8_t platform,uint64_t bytes,bool defaults);
 bool faber_guest_heavy_v1(uint8_t,uint64_t);
 uint64_t faber_guest_ceiling_v1(uint64_t);
 size_t faber_guest_slots_v1(uint64_t,int64_t);

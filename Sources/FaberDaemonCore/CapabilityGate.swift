@@ -78,7 +78,8 @@ extension LinuxPreview {
 }
 
 extension DaemonRouter {
-    func requireStartCapability(_ request: SessionStart) throws {
+    func requireStartCapability(_ request: SessionStart, pinned: RuntimeSessions? = nil) throws {
+        let runtime: any SessionRuntime = pinned ?? self.runtime
         // A dedicated desktop boots only after normal scheduler admission. Its launcher
         // checks the guest marker, mount isolation and client identity before registration.
         if request.platform == .linux, let sessions = runtime as? RuntimeSessions,

@@ -128,6 +128,21 @@ struct RuntimeSessions: SessionRuntime {
         }
     }
 
+    private var selectedRunners: RunnerProfileRegistry?
+
+    /// One immutable profile snapshot for the entire admission and launch.
+    func pinnedForStart() throws -> RuntimeSessions {
+        if selectedRunners != nil { return self }
+        var copy = self
+        let profiles = manager().runnerRegistry
+        if profiles.configExists && profiles.source == "default" {
+            copy.selectedRunners = try RunnerProfileRegistry.load(from: profiles.configURL)
+        } else {
+            copy.selectedRunners = profiles
+        }
+        return copy
+    }
+
     private var sessionsURL: URL { paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json") }
 
     private func manager(for session: Session? = nil) -> LiveSessionManager {
@@ -136,7 +151,7 @@ struct RuntimeSessions: SessionRuntime {
             let key = ArtifactStore.sha256(Data(session.session.utf8))
             adapters = [.web: WebLiveAdapter(daemonDirectory: paths.directory.appendingPathComponent("web/\(key)"))]
         }
-        return LiveSessionManager(sessionsFileURL: sessionsURL, customAdapters: adapters)
+        return LiveSessionManager(sessionsFileURL: sessionsURL, customAdapters: adapters, runnerRegistry: selectedRunners)
     }
 
     func resolvedGuestDevice(for request: SessionStart) throws -> String? {
@@ -339,7 +354,7 @@ struct RuntimeSessions: SessionRuntime {
             do {
                 let registrationManager = LiveSessionManager(
                     sessionsFileURL: sessionsURL,
-                    customAdapters: [.web: W3CSessionRegistrationAdapter(session: live)]
+                    customAdapters: [.web: W3CSessionRegistrationAdapter(session: live)], runnerRegistry: selectedRunners
                 )
                 return try registrationManager.start(
                     platform: .web,

@@ -118,7 +118,21 @@ fn main() -> Result<(), &'static str> {
             occupied != 0,
             fg != 0,
         );
-        println!("[{prefix},{effect},{occupancy},{plan},{charge},{reuse},{budget},{queue}]");
+        let fits = budget::faber_capacity_fits_v1(l, r, q, a, s) as u8;
+        let capacity = budget::faber_capacity_v1(
+            web != 0,
+            zero != 0,
+            blocked != 0,
+            state,
+            cancel != 0,
+            verified != 0,
+            release != 0,
+        );
+        let retained = budget::faber_retained_v1(web != 0, r, q);
+        let placement = budget::faber_placement_v1(state, web != 0, zero != 0);
+        let source = budget::faber_memory_source_v1(web != 0, zero != 0, verified != 0);
+        let memory = budget::memory(r, q);
+        println!("[{prefix},{effect},{occupancy},{plan},{charge},{reuse},{budget},{queue},{fits},{capacity},{retained},{placement},{source},{memory}]");
     }
     Ok(())
 }

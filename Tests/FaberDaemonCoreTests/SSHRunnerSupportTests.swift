@@ -62,6 +62,21 @@ struct SSHRunnerSupportTests {
         #expect(fallbackManager.runnerRegistry.configURL == expectedDefaultURL)
     }
 
+    @Test func admissionPinsRunnerUntilLaunchAndRejectsDamagedConfiguration() throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        let directory = paths.databaseURL.deletingLastPathComponent()
+        try writeSiblingRunners(in: directory, macHost: "first.example.com", winHost: "win.example.com")
+        let sessions = RuntimeSessions(paths: paths)
+        let pinned = try sessions.pinnedForStart()
+        try writeSiblingRunners(in: directory, macHost: "second.example.com", winHost: "win.example.com")
+        #expect(pinned.remoteSSHHost(for: .macos) == "first.example.com")
+        #expect(try sessions.pinnedForStart().remoteSSHHost(for: .macos) == "second.example.com")
+        try Data("broken".utf8).write(to: directory.appendingPathComponent("runners.json"))
+        #expect(throws: (any Error).self) { try sessions.pinnedForStart() }
+        #expect(pinned.remoteSSHHost(for: .macos) == "first.example.com")
+    }
+
     @Test func runtimeSessionsResolvesRemoteSSHHostAndAvoidsLocalRAMReservation() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)

@@ -520,7 +520,9 @@ final class DaemonRouter: Sendable {
             }
             let start = SessionStart(targetId: session.targetId, platform: session.platform,
                 device: session.device, posture: nil, viewport: nil, baseURL: nil, bundleId: nil, manifestPath: session.manifestPath)
-            let job = try guestJobRequest(for: start, charge: runtime.reservation(for: start))
+            let pinned = try (runtime as? RuntimeSessions)?.pinnedForStart()
+            let executor: any SessionRuntime = pinned ?? runtime
+            let job = try guestJobRequest(for: start, charge: executor.reservation(for: start), pinned: pinned)
             let result = try guestScheduler().dryRun(job)
             let admitted = result.availability == .available
             return budget(result.usageSnapshot, admitted: admitted,
