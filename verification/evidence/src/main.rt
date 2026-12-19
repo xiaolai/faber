@@ -2259,6 +2259,400 @@ pub fn matrix_candidate(present: u64, reused: u64) -> u64
     if present == 1 && reused == 0 { 1 } else { 0 }
 }
 
+#[total]
+pub fn design_record(decoded: u64, digest: u64, operation: u64, session: u64) -> u64
+    ensures { decoded ≡ 0 → digest ≡ 0 → operation ≡ 0 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 0 → operation ≡ 0 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 0 → operation ≡ 1 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 0 → operation ≡ 1 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 1 → operation ≡ 0 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 1 → operation ≡ 0 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 1 → operation ≡ 1 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 0 → digest ≡ 1 → operation ≡ 1 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 0 → operation ≡ 0 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 0 → operation ≡ 0 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 0 → operation ≡ 1 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 0 → operation ≡ 1 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 1 → operation ≡ 0 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 1 → operation ≡ 0 → session ≡ 1 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 1 → operation ≡ 1 → session ≡ 0 → result ≡ 0 }
+    ensures { decoded ≡ 1 → digest ≡ 1 → operation ≡ 1 → session ≡ 1 → result ≡ 1 }
+{
+    if decoded == 1 && digest == 1 && operation == 1 && session == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn design_frame(bytes: u64, size: u64, positive: u64) -> u64
+    ensures { bytes ≡ 0 → size ≡ 0 → positive ≡ 0 → result ≡ 0 }
+    ensures { bytes ≡ 0 → size ≡ 0 → positive ≡ 1 → result ≡ 0 }
+    ensures { bytes ≡ 0 → size ≡ 1 → positive ≡ 0 → result ≡ 0 }
+    ensures { bytes ≡ 0 → size ≡ 1 → positive ≡ 1 → result ≡ 0 }
+    ensures { bytes ≡ 1 → size ≡ 0 → positive ≡ 0 → result ≡ 0 }
+    ensures { bytes ≡ 1 → size ≡ 0 → positive ≡ 1 → result ≡ 0 }
+    ensures { bytes ≡ 1 → size ≡ 1 → positive ≡ 0 → result ≡ 0 }
+    ensures { bytes ≡ 1 → size ≡ 1 → positive ≡ 1 → result ≡ 1 }
+{
+    if bytes == 1 && size == 1 && positive == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn design_scope(project: u64, session: u64) -> u64
+    ensures { project ≡ 0 → session ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 0 → session ≡ 1 → result ≡ 0 }
+    ensures { project ≡ 1 → session ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → session ≡ 1 → result ≡ 1 }
+{
+    if project == 1 && session == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_path(absolute: u64, clean: u64, flat: u64, png: u64) -> u64
+    ensures { absolute ≡ 0 → clean ≡ 0 → flat ≡ 0 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 0 → flat ≡ 0 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 0 → flat ≡ 1 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 0 → flat ≡ 1 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 1 → flat ≡ 0 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 1 → flat ≡ 0 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 1 → flat ≡ 1 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 0 → clean ≡ 1 → flat ≡ 1 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 0 → flat ≡ 0 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 0 → flat ≡ 0 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 0 → flat ≡ 1 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 0 → flat ≡ 1 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 1 → flat ≡ 0 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 1 → flat ≡ 0 → png ≡ 1 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 1 → flat ≡ 1 → png ≡ 0 → result ≡ 0 }
+    ensures { absolute ≡ 1 → clean ≡ 1 → flat ≡ 1 → png ≡ 1 → result ≡ 1 }
+{
+    if absolute == 1 && clean == 1 && flat == 1 && png == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_lease(issue: u64, lease: u64) -> u64
+    ensures { issue ≡ 0 → lease ≡ 0 → result ≡ 0 }
+    ensures { issue ≡ 0 → lease ≡ 1 → result ≡ 0 }
+    ensures { issue ≡ 1 → lease ≡ 0 → result ≡ 0 }
+    ensures { issue ≡ 1 → lease ≡ 1 → result ≡ 1 }
+{
+    if issue == 1 && lease == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_match(operation: u64, output: u64, cursor: u64) -> u64
+    ensures { operation ≡ 0 → output ≡ 0 → cursor ≡ 0 → result ≡ 0 }
+    ensures { operation ≡ 0 → output ≡ 0 → cursor ≡ 1 → result ≡ 0 }
+    ensures { operation ≡ 0 → output ≡ 1 → cursor ≡ 0 → result ≡ 0 }
+    ensures { operation ≡ 0 → output ≡ 1 → cursor ≡ 1 → result ≡ 0 }
+    ensures { operation ≡ 1 → output ≡ 0 → cursor ≡ 0 → result ≡ 0 }
+    ensures { operation ≡ 1 → output ≡ 0 → cursor ≡ 1 → result ≡ 0 }
+    ensures { operation ≡ 1 → output ≡ 1 → cursor ≡ 0 → result ≡ 0 }
+    ensures { operation ≡ 1 → output ≡ 1 → cursor ≡ 1 → result ≡ 1 }
+{
+    if operation == 1 && output == 1 && cursor == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_hash(supplied: u64, equal: u64) -> u64
+    ensures { supplied ≡ 0 → equal ≡ 0 → result ≡ 0 }
+    ensures { supplied ≡ 0 → equal ≡ 1 → result ≡ 0 }
+    ensures { supplied ≡ 1 → equal ≡ 0 → result ≡ 0 }
+    ensures { supplied ≡ 1 → equal ≡ 1 → result ≡ 1 }
+{
+    if supplied == 1 && equal == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_length(positive: u64, same: u64) -> u64
+    ensures { positive ≡ 0 → same ≡ 0 → result ≡ 0 }
+    ensures { positive ≡ 0 → same ≡ 1 → result ≡ 0 }
+    ensures { positive ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { positive ≡ 1 → same ≡ 1 → result ≡ 1 }
+{
+    if positive == 1 && same == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_target(app: u64, exists: u64, directory: u64) -> u64
+    ensures { app ≡ 0 → exists ≡ 0 → directory ≡ 0 → result ≡ 0 }
+    ensures { app ≡ 0 → exists ≡ 0 → directory ≡ 1 → result ≡ 0 }
+    ensures { app ≡ 0 → exists ≡ 1 → directory ≡ 0 → result ≡ 0 }
+    ensures { app ≡ 0 → exists ≡ 1 → directory ≡ 1 → result ≡ 0 }
+    ensures { app ≡ 1 → exists ≡ 0 → directory ≡ 0 → result ≡ 0 }
+    ensures { app ≡ 1 → exists ≡ 0 → directory ≡ 1 → result ≡ 0 }
+    ensures { app ≡ 1 → exists ≡ 1 → directory ≡ 0 → result ≡ 0 }
+    ensures { app ≡ 1 → exists ≡ 1 → directory ≡ 1 → result ≡ 1 }
+{
+    if app == 1 && exists == 1 && directory == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_candidate(present: u64, newer: u64) -> u64
+    ensures { present ≡ 0 → newer ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → newer ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → newer ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → newer ≡ 1 → result ≡ 1 }
+{
+    if present == 1 && newer == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_validator(parsed: u64, supplied: u64) -> u64
+    ensures { parsed ≡ 0 → supplied ≡ 0 → result ≡ 0 }
+    ensures { parsed ≡ 0 → supplied ≡ 1 → result ≡ 0 }
+    ensures { parsed ≡ 1 → supplied ≡ 0 → result ≡ 0 }
+    ensures { parsed ≡ 1 → supplied ≡ 1 → result ≡ 1 }
+{
+    if parsed == 1 && supplied == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_response(present: u64, success: u64) -> u64
+    ensures { present ≡ 0 → success ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 0 → success ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → success ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → success ≡ 1 → result ≡ 1 }
+{
+    if present == 1 && success == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_helper(required: u64, missing: u64) -> u64
+    ensures { required ≡ 0 → missing ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 0 → missing ≡ 1 → result ≡ 0 }
+    ensures { required ≡ 1 → missing ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 1 → missing ≡ 1 → result ≡ 1 }
+{
+    if required == 1 && missing == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_cleanup(available: u64, pending: u64) -> u64
+    ensures { available ≡ 0 → pending ≡ 0 → result ≡ 0 }
+    ensures { available ≡ 0 → pending ≡ 1 → result ≡ 0 }
+    ensures { available ≡ 1 → pending ≡ 0 → result ≡ 0 }
+    ensures { available ≡ 1 → pending ≡ 1 → result ≡ 1 }
+{
+    if available == 1 && pending == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_team(valid: u64, trimmed: u64) -> u64
+    ensures { valid ≡ 0 → trimmed ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 0 → trimmed ≡ 1 → result ≡ 0 }
+    ensures { valid ≡ 1 → trimmed ≡ 0 → result ≡ 0 }
+    ensures { valid ≡ 1 → trimmed ≡ 1 → result ≡ 1 }
+{
+    if valid == 1 && trimmed == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn swap_agent(stopped: u64, plist: u64) -> u64
+    ensures { stopped ≡ 0 → plist ≡ 0 → result ≡ 0 }
+    ensures { stopped ≡ 0 → plist ≡ 1 → result ≡ 0 }
+    ensures { stopped ≡ 1 → plist ≡ 0 → result ≡ 0 }
+    ensures { stopped ≡ 1 → plist ≡ 1 → result ≡ 1 }
+{
+    if stopped == 1 && plist == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn design_replay(missing: u64, conflict: u64, unknown: u64, valid: u64) -> u64
+    ensures { missing ≡ 0 → conflict ≡ 0 → unknown ≡ 0 → valid ≡ 0 → result ≡ 2 }
+    ensures { missing ≡ 0 → conflict ≡ 0 → unknown ≡ 0 → valid ≡ 1 → result ≡ 3 }
+    ensures { missing ≡ 0 → conflict ≡ 0 → unknown ≡ 1 → valid ≡ 0 → result ≡ 2 }
+    ensures { missing ≡ 0 → conflict ≡ 0 → unknown ≡ 1 → valid ≡ 1 → result ≡ 2 }
+    ensures { missing ≡ 0 → conflict ≡ 1 → unknown ≡ 0 → valid ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 0 → conflict ≡ 1 → unknown ≡ 0 → valid ≡ 1 → result ≡ 1 }
+    ensures { missing ≡ 0 → conflict ≡ 1 → unknown ≡ 1 → valid ≡ 0 → result ≡ 1 }
+    ensures { missing ≡ 0 → conflict ≡ 1 → unknown ≡ 1 → valid ≡ 1 → result ≡ 1 }
+    ensures { missing ≡ 1 → conflict ≡ 0 → unknown ≡ 0 → valid ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 0 → unknown ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 0 → unknown ≡ 1 → valid ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 0 → unknown ≡ 1 → valid ≡ 1 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 1 → unknown ≡ 0 → valid ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 1 → unknown ≡ 0 → valid ≡ 1 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 1 → unknown ≡ 1 → valid ≡ 0 → result ≡ 0 }
+    ensures { missing ≡ 1 → conflict ≡ 1 → unknown ≡ 1 → valid ≡ 1 → result ≡ 0 }
+{
+    if missing == 1 { 0 } else if conflict == 1 { 1 } else if unknown == 1 || valid == 0 { 2 } else { 3 }
+}
+
+#[total]
+pub fn design_result(job: u64, unknown: u64, valid: u64) -> u64
+    ensures { job ≡ 0 → unknown ≡ 0 → valid ≡ 0 → result ≡ 2 }
+    ensures { job ≡ 0 → unknown ≡ 0 → valid ≡ 1 → result ≡ 3 }
+    ensures { job ≡ 0 → unknown ≡ 1 → valid ≡ 0 → result ≡ 2 }
+    ensures { job ≡ 0 → unknown ≡ 1 → valid ≡ 1 → result ≡ 2 }
+    ensures { job ≡ 1 → unknown ≡ 0 → valid ≡ 0 → result ≡ 1 }
+    ensures { job ≡ 1 → unknown ≡ 0 → valid ≡ 1 → result ≡ 1 }
+    ensures { job ≡ 1 → unknown ≡ 1 → valid ≡ 0 → result ≡ 1 }
+    ensures { job ≡ 1 → unknown ≡ 1 → valid ≡ 1 → result ≡ 1 }
+{
+    if job == 1 { 1 } else if unknown == 1 || valid == 0 { 2 } else { 3 }
+}
+
+#[total]
+pub fn design_count(positive: u64, counter: u64, safe: u64) -> u64
+    ensures { positive ≡ 0 → counter ≡ 0 → safe ≡ 0 → result ≡ 0 }
+    ensures { positive ≡ 0 → counter ≡ 0 → safe ≡ 1 → result ≡ 0 }
+    ensures { positive ≡ 0 → counter ≡ 1 → safe ≡ 0 → result ≡ 0 }
+    ensures { positive ≡ 0 → counter ≡ 1 → safe ≡ 1 → result ≡ 0 }
+    ensures { positive ≡ 1 → counter ≡ 0 → safe ≡ 0 → result ≡ 1 }
+    ensures { positive ≡ 1 → counter ≡ 0 → safe ≡ 1 → result ≡ 1 }
+    ensures { positive ≡ 1 → counter ≡ 1 → safe ≡ 0 → result ≡ 0 }
+    ensures { positive ≡ 1 → counter ≡ 1 → safe ≡ 1 → result ≡ 1 }
+{
+    if positive == 1 && (counter == 0 || safe == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_root(required: u64, allowed: u64) -> u64
+    ensures { required ≡ 0 → allowed ≡ 0 → result ≡ 1 }
+    ensures { required ≡ 0 → allowed ≡ 1 → result ≡ 1 }
+    ensures { required ≡ 1 → allowed ≡ 0 → result ≡ 0 }
+    ensures { required ≡ 1 → allowed ≡ 1 → result ≡ 1 }
+{
+    if required == 0 || allowed == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_capture(automatic: u64, opening: u64, path: u64) -> u64
+    ensures { automatic ≡ 0 → opening ≡ 0 → path ≡ 0 → result ≡ 3 }
+    ensures { automatic ≡ 0 → opening ≡ 0 → path ≡ 1 → result ≡ 3 }
+    ensures { automatic ≡ 0 → opening ≡ 1 → path ≡ 0 → result ≡ 3 }
+    ensures { automatic ≡ 0 → opening ≡ 1 → path ≡ 1 → result ≡ 2 }
+    ensures { automatic ≡ 1 → opening ≡ 0 → path ≡ 0 → result ≡ 1 }
+    ensures { automatic ≡ 1 → opening ≡ 0 → path ≡ 1 → result ≡ 1 }
+    ensures { automatic ≡ 1 → opening ≡ 1 → path ≡ 0 → result ≡ 1 }
+    ensures { automatic ≡ 1 → opening ≡ 1 → path ≡ 1 → result ≡ 1 }
+{
+    if automatic == 1 { 1 } else if opening == 1 && path == 1 { 2 } else { 3 }
+}
+
+#[total]
+pub fn review_follow(automatic: u64, following: u64) -> u64
+    ensures { automatic ≡ 0 → following ≡ 0 → result ≡ 1 }
+    ensures { automatic ≡ 0 → following ≡ 1 → result ≡ 1 }
+    ensures { automatic ≡ 1 → following ≡ 0 → result ≡ 0 }
+    ensures { automatic ≡ 1 → following ≡ 1 → result ≡ 1 }
+{
+    if automatic == 0 || following == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn review_source(new: u64, authorized: u64, exists: u64) -> u64
+    ensures { new ≡ 0 → authorized ≡ 0 → exists ≡ 0 → result ≡ 0 }
+    ensures { new ≡ 0 → authorized ≡ 0 → exists ≡ 1 → result ≡ 0 }
+    ensures { new ≡ 0 → authorized ≡ 1 → exists ≡ 0 → result ≡ 0 }
+    ensures { new ≡ 0 → authorized ≡ 1 → exists ≡ 1 → result ≡ 0 }
+    ensures { new ≡ 1 → authorized ≡ 0 → exists ≡ 0 → result ≡ 1 }
+    ensures { new ≡ 1 → authorized ≡ 0 → exists ≡ 1 → result ≡ 1 }
+    ensures { new ≡ 1 → authorized ≡ 1 → exists ≡ 0 → result ≡ 3 }
+    ensures { new ≡ 1 → authorized ≡ 1 → exists ≡ 1 → result ≡ 2 }
+{
+    if new == 0 { 0 } else if authorized == 0 { 1 } else if exists == 1 { 2 } else { 3 }
+}
+
+#[total]
+pub fn review_emit(output: u64, issue: u64, revision: u64) -> u64
+    ensures { output ≡ 0 → issue ≡ 0 → revision ≡ 0 → result ≡ 0 }
+    ensures { output ≡ 0 → issue ≡ 0 → revision ≡ 1 → result ≡ 0 }
+    ensures { output ≡ 0 → issue ≡ 1 → revision ≡ 0 → result ≡ 0 }
+    ensures { output ≡ 0 → issue ≡ 1 → revision ≡ 1 → result ≡ 0 }
+    ensures { output ≡ 1 → issue ≡ 0 → revision ≡ 0 → result ≡ 1 }
+    ensures { output ≡ 1 → issue ≡ 0 → revision ≡ 1 → result ≡ 3 }
+    ensures { output ≡ 1 → issue ≡ 1 → revision ≡ 0 → result ≡ 2 }
+    ensures { output ≡ 1 → issue ≡ 1 → revision ≡ 1 → result ≡ 4 }
+{
+    if output == 0 { 0 } else if issue == 1 && revision == 1 { 4 } else if issue == 1 { 2 } else if revision == 1 { 3 } else { 1 }
+}
+
+#[total]
+pub fn update_archive_check(key: u64, signature: u64, length: u64) -> u64
+    ensures { key ≡ 0 → signature ≡ 0 → length ≡ 0 → result ≡ 0 }
+    ensures { key ≡ 0 → signature ≡ 0 → length ≡ 1 → result ≡ 1 }
+    ensures { key ≡ 0 → signature ≡ 1 → length ≡ 0 → result ≡ 1 }
+    ensures { key ≡ 0 → signature ≡ 1 → length ≡ 1 → result ≡ 1 }
+    ensures { key ≡ 1 → signature ≡ 0 → length ≡ 0 → result ≡ 1 }
+    ensures { key ≡ 1 → signature ≡ 0 → length ≡ 1 → result ≡ 1 }
+    ensures { key ≡ 1 → signature ≡ 1 → length ≡ 0 → result ≡ 1 }
+    ensures { key ≡ 1 → signature ≡ 1 → length ≡ 1 → result ≡ 1 }
+{
+    if key == 1 || signature == 1 || length == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_url(secure: u64, allowed: u64, http: u64) -> u64
+    ensures { secure ≡ 0 → allowed ≡ 0 → http ≡ 0 → result ≡ 0 }
+    ensures { secure ≡ 0 → allowed ≡ 0 → http ≡ 1 → result ≡ 0 }
+    ensures { secure ≡ 0 → allowed ≡ 1 → http ≡ 0 → result ≡ 0 }
+    ensures { secure ≡ 0 → allowed ≡ 1 → http ≡ 1 → result ≡ 1 }
+    ensures { secure ≡ 1 → allowed ≡ 0 → http ≡ 0 → result ≡ 1 }
+    ensures { secure ≡ 1 → allowed ≡ 0 → http ≡ 1 → result ≡ 1 }
+    ensures { secure ≡ 1 → allowed ≡ 1 → http ≡ 0 → result ≡ 1 }
+    ensures { secure ≡ 1 → allowed ≡ 1 → http ≡ 1 → result ≡ 1 }
+{
+    if secure == 1 || (allowed == 1 && http == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn update_retry(success: u64, remaining: u64) -> u64
+    ensures { success ≡ 0 → remaining ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 0 → remaining ≡ 1 → result ≡ 2 }
+    ensures { success ≡ 1 → remaining ≡ 0 → result ≡ 1 }
+    ensures { success ≡ 1 → remaining ≡ 1 → result ≡ 1 }
+{
+    if success == 1 { 1 } else if remaining == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn swap_cleanup(committed: u64, rollback: u64) -> u64
+    ensures { committed ≡ 0 → rollback ≡ 0 → result ≡ 0 }
+    ensures { committed ≡ 0 → rollback ≡ 1 → result ≡ 1 }
+    ensures { committed ≡ 1 → rollback ≡ 0 → result ≡ 1 }
+    ensures { committed ≡ 1 → rollback ≡ 1 → result ≡ 1 }
+{
+    if committed == 1 || rollback == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn swap_target(swapped: u64, backup: u64, present: u64) -> u64
+    ensures { swapped ≡ 0 → backup ≡ 0 → present ≡ 0 → result ≡ 0 }
+    ensures { swapped ≡ 0 → backup ≡ 0 → present ≡ 1 → result ≡ 0 }
+    ensures { swapped ≡ 0 → backup ≡ 1 → present ≡ 0 → result ≡ 0 }
+    ensures { swapped ≡ 0 → backup ≡ 1 → present ≡ 1 → result ≡ 0 }
+    ensures { swapped ≡ 1 → backup ≡ 0 → present ≡ 0 → result ≡ 3 }
+    ensures { swapped ≡ 1 → backup ≡ 0 → present ≡ 1 → result ≡ 3 }
+    ensures { swapped ≡ 1 → backup ≡ 1 → present ≡ 0 → result ≡ 1 }
+    ensures { swapped ≡ 1 → backup ≡ 1 → present ≡ 1 → result ≡ 2 }
+{
+    if swapped == 0 { 0 } else if backup == 0 { 3 } else if present == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn swap_plist(modified: u64, backup: u64) -> u64
+    ensures { modified ≡ 0 → backup ≡ 0 → result ≡ 0 }
+    ensures { modified ≡ 0 → backup ≡ 1 → result ≡ 0 }
+    ensures { modified ≡ 1 → backup ≡ 0 → result ≡ 2 }
+    ensures { modified ≡ 1 → backup ≡ 1 → result ≡ 1 }
+{
+    if modified == 0 { 0 } else if backup == 1 { 1 } else { 2 }
+}
+
+#[total]
+pub fn swap_assets(source: u64, exists: u64, owned: u64) -> u64
+    ensures { source ≡ 0 → exists ≡ 0 → owned ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → exists ≡ 0 → owned ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 0 → exists ≡ 1 → owned ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 0 → exists ≡ 1 → owned ≡ 1 → result ≡ 0 }
+    ensures { source ≡ 1 → exists ≡ 0 → owned ≡ 0 → result ≡ 1 }
+    ensures { source ≡ 1 → exists ≡ 0 → owned ≡ 1 → result ≡ 1 }
+    ensures { source ≡ 1 → exists ≡ 1 → owned ≡ 0 → result ≡ 0 }
+    ensures { source ≡ 1 → exists ≡ 1 → owned ≡ 1 → result ≡ 2 }
+{
+    if source == 0 { 0 } else if exists == 0 { 1 } else if owned == 1 { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2282,7 +2676,7 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
             summary(unique,frozen,visible,failed,complete),
@@ -2307,6 +2701,7 @@ fn main() {
             ax_keep(closed,expired,frozen), ax_continue(expired,frozen,allow), guest_launch(frozen,allow), guest_rollback(allow,writer), rgba_frame(writer,identity,unique,visible), compressed_frame(identity,unique,visible), wda_url(unique,visible,enabled,gradable), wda_ready(visible,enabled), fold_valid(enabled,gradable,rules,route), tree_available(gradable,rules,route), identity_required(rules,route,frame,failed), identity_pid(route,frame,failed,complete), foreground(frame,failed,complete), scene_sheet(failed,complete,closed), scene_selection(complete,closed,expired), scene_verdict(closed,expired), scene_frame(expired,frozen), scene_marker(frozen,allow,writer), capture_save(allow,writer,identity), capture_valid(writer,identity), capture_origin(identity,unique,visible), scene_occlusion(unique,visible,enabled,gradable), scene_snapshot(visible,enabled), scene_window(enabled,gradable), desktop_mac(gradable,rules),
             video_live(closed,expired,frozen,allow), video_recovery(expired,frozen,allow), video_wait(frozen,allow), device_bound(allow,writer,identity,unique), avd_verified(writer,identity), scene_enforce(identity,unique), capture_count(unique,visible,enabled),
             ax_path(closed,expired,frozen), ax_step(expired,frozen,allow), ax_toggle(frozen,allow), selection_item(allow,writer,identity,unique), capture_cell(writer,identity,unique), capture_status(identity,unique,visible), capture_target(unique,visible), capture_session(visible,enabled,gradable),
-            linux_recipe(closed,expired,frozen,allow), linux_inputs(expired,frozen,allow), linux_demo(frozen,allow), linux_bound(allow,writer,identity,unique), linux_evidence(writer,identity,unique,visible), linux_running(identity,unique,visible), linux_watch(unique,visible,enabled,gradable), pilot_target(visible,enabled,gradable), pilot_config(enabled,gradable,rules,route), pilot_identity(gradable,rules,route,frame), pilot_binary(rules,route), pilot_launch(route,frame,failed), pilot_quit(frame,failed,complete), input_linux(failed,complete,closed,expired), input_managed(complete,closed,expired), input_remote(closed,expired), input_windows(expired,frozen), input_owner(frozen,allow), sample_geometry(allow,writer,identity), sample_stable(writer,identity,unique,visible), activity_epoch(identity,unique,visible,enabled), activity_binding(unique,visible,enabled,gradable), activity_hit(visible,enabled,gradable,rules), activity_inside(enabled,gradable), matrix_row(gradable,rules,route,frame), matrix_version(rules,route), matrix_capture(route,frame,failed), matrix_product(frame,failed,complete), matrix_target(failed,complete), matrix_baseline(complete,closed), matrix_attributed(closed,expired), matrix_web_origin(expired,frozen), matrix_route(frozen,allow), matrix_ready(allow,writer), input_mac(writer,identity,unique,visible), sample_finish(identity,unique,visible), matrix_gap(unique,visible,enabled), matrix_result(visible,enabled), matrix_exit(enabled,gradable,rules,route), matrix_session(gradable,rules,route,frame), matrix_settings(rules,route,frame,failed), matrix_candidate(route,frame));
+            linux_recipe(closed,expired,frozen,allow), linux_inputs(expired,frozen,allow), linux_demo(frozen,allow), linux_bound(allow,writer,identity,unique), linux_evidence(writer,identity,unique,visible), linux_running(identity,unique,visible), linux_watch(unique,visible,enabled,gradable), pilot_target(visible,enabled,gradable), pilot_config(enabled,gradable,rules,route), pilot_identity(gradable,rules,route,frame), pilot_binary(rules,route), pilot_launch(route,frame,failed), pilot_quit(frame,failed,complete), input_linux(failed,complete,closed,expired), input_managed(complete,closed,expired), input_remote(closed,expired), input_windows(expired,frozen), input_owner(frozen,allow), sample_geometry(allow,writer,identity), sample_stable(writer,identity,unique,visible), activity_epoch(identity,unique,visible,enabled), activity_binding(unique,visible,enabled,gradable), activity_hit(visible,enabled,gradable,rules), activity_inside(enabled,gradable), matrix_row(gradable,rules,route,frame), matrix_version(rules,route), matrix_capture(route,frame,failed), matrix_product(frame,failed,complete), matrix_target(failed,complete), matrix_baseline(complete,closed), matrix_attributed(closed,expired), matrix_web_origin(expired,frozen), matrix_route(frozen,allow), matrix_ready(allow,writer), input_mac(writer,identity,unique,visible), sample_finish(identity,unique,visible), matrix_gap(unique,visible,enabled), matrix_result(visible,enabled), matrix_exit(enabled,gradable,rules,route), matrix_session(gradable,rules,route,frame), matrix_settings(rules,route,frame,failed), matrix_candidate(route,frame),
+            design_record(closed,expired,frozen,allow), design_frame(expired,frozen,allow), design_scope(frozen,allow), review_path(allow,writer,identity,unique), review_lease(writer,identity), review_match(identity,unique,visible), update_hash(unique,visible), update_length(visible,enabled), update_target(enabled,gradable,rules), update_candidate(gradable,rules), update_validator(rules,route), update_response(route,frame), update_helper(frame,failed), update_cleanup(failed,complete), update_team(complete,closed), swap_agent(closed,expired), design_replay(expired,frozen,allow,writer), design_result(frozen,allow,writer), design_count(allow,writer,identity), review_root(writer,identity), review_capture(identity,unique,visible), review_follow(unique,visible), review_source(visible,enabled,gradable), review_emit(enabled,gradable,rules), update_archive_check(gradable,rules,route), update_url(rules,route,frame), update_retry(route,frame), swap_cleanup(frame,failed), swap_target(failed,complete,closed), swap_plist(complete,closed), swap_assets(closed,expired,frozen));
     }
 }

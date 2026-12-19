@@ -25,7 +25,7 @@ public struct DesignInvariantReport: Equatable, Sendable {
 extension SQLiteLedger {
     private static func advance(_ base: Int64, by delta: Int64, counter: Bool = false) throws -> Int64 {
         let value = faber_design_advance_v1(base, delta)
-        guard value > 0, !counter || value <= DesignContract.maxSafeCounter else {
+        guard faber_flow_design_count_v1(value > 0, counter, value <= DesignContract.maxSafeCounter) else {
             throw DesignContractError.domain(code: .invalidInput, message: "Invalid design interval or counter overflow.")
         }
         return value
@@ -82,13 +82,11 @@ extension SQLiteLedger {
     /// Validates that `data` actually decodes as a real raster image with positive pixel dimensions.
     /// Rejects empty blobs, ASCII text, JSON receipts, and truncated 8-byte PNG signature stubs.
     public static func validateDecodedImage(_ data: Data) -> (width: Int, height: Int)? {
-        guard !data.isEmpty else { return nil }
         #if canImport(ImageIO)
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0,
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              image.width > 0,
-              image.height > 0
+              faber_flow_design_frame_v1(!data.isEmpty, CGImageSourceGetCount(source) > 0,
+                                         image.width > 0 && image.height > 0)
         else {
             return nil
         }
@@ -1334,7 +1332,10 @@ extension SQLiteLedger {
                     operationId: lookupOpId
                 )
             }
-            if let jobId = row[2] {
+            let stored = Self.validatedReceipt(row[3], digest: row[4], project: projectId,
+                                               operation: lookupOpId, session: sessionId)
+            let plan = faber_flow_design_result_v1(row[2] != nil, phase == "outcome_unknown", stored != nil)
+            if plan == 1, let jobId = row[2] {
                 let job = try loadJobLocked(jobId: jobId)
                 let exitCode = faber_design_exit_v1(job.state.rawValue)
                 let unknown = faber_design_submit_v1(job.state.isTerminal, job.state == .outcomeUnknown) == 2
@@ -1352,7 +1353,7 @@ extension SQLiteLedger {
                     retry: unknown ? .reconcile : nil
                 )
             }
-            if phase == "outcome_unknown" {
+            if plan == 2 {
                 return DesignReceipt(
                     op: .result,
                     status: "outcome_unknown",
@@ -1366,25 +1367,8 @@ extension SQLiteLedger {
                     message: "Operation outcome is unknown; reconcile before retrying."
                 )
             }
-            if let receiptJSON = row[3],
-               let stored = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
-            {
-                return try annotateReplayValidityLocked(
-                    stored,
-                    projectId: projectId,
-                    now: nowMs(),
-                    markReplayed: false
-                )
-            }
-            return DesignReceipt(
-                op: .result,
-                status: phase,
-                verified: false,
-                exitCode: 0,
-                operationId: lookupOpId,
-                session: sessionId,
-                projectId: projectId
-            )
+            guard let stored, plan == 3 else { throw Failure.corruptRecord }
+            return try annotateReplayValidityLocked(stored, projectId: projectId, now: nowMs(), markReplayed: false)
         }
     }
 
@@ -1496,15 +1480,30 @@ extension SQLiteLedger {
 
     // MARK: - Private Locked Helpers
 
+    private static func validatedReceipt(_ raw: String?, digest: String?, project: String,
+                                         operation: String, session: String) -> DesignReceipt? {
+        guard let raw else { return nil }
+        let data = Data(raw.utf8)
+        let receipt = try? JSONDecoder().decode(DesignReceipt.self, from: data)
+        let scoped = faber_flow_design_scope_v1(permitsScope(receipt?.projectId, project),
+                                                permitsScope(receipt?.session, session))
+        return faber_flow_design_record_v1(receipt != nil, PureSwiftSHA256.hexDigest(of: data) == digest,
+                                            permitsScope(receipt?.operationId, operation), scoped) ? receipt : nil
+    }
+
     private func lookupOperationLocked(
         projectId: String,
         operationId: String,
         requestDigest: String
     ) throws -> DesignReceipt? {
         let (status, row) = try db.service(.replay, [projectId, operationId, requestDigest])
-        if status == 3 { return nil }
-        guard row.count == 2, let sessionId = row[0] else { throw Failure.corruptRecord }
-        if status == 4 {
+        let stored = row.count == 3 ? row[0].flatMap {
+            Self.validatedReceipt(row[1], digest: row[2], project: projectId, operation: operationId, session: $0)
+        } : nil
+        let plan = faber_flow_design_replay_v1(status == 3, status == 4, status == 5, status == 1 && stored != nil)
+        if plan == 0 { return nil }
+        guard row.count == 3, let sessionId = row[0] else { throw Failure.corruptRecord }
+        if plan == 1 {
             throw DesignContractError.domain(
                 code: .idConflict,
                 message: "Operation ID '\(operationId)' was already used with a different request payload.",
@@ -1513,20 +1512,10 @@ extension SQLiteLedger {
                 session: sessionId
             )
         }
-        if status == 5 {
+        guard plan == 3, let receipt = stored else {
             throw DesignContractError.domain(
                 code: .outcomeUnknown,
-                message: "Operation '\(operationId)' ended with OUTCOME_UNKNOWN; reconcile before retrying.",
-                operationId: operationId,
-                session: sessionId
-            )
-        }
-        guard status == 1, let receiptJSON = row[1],
-              let receipt = try? JSONDecoder().decode(DesignReceipt.self, from: Data(receiptJSON.utf8))
-        else {
-            throw DesignContractError.domain(
-                code: .outcomeUnknown,
-                message: "Stored receipt for '\(operationId)' is missing or unreadable.",
+                message: "Stored receipt for '\(operationId)' is missing, invalid or has an unknown outcome. Reconcile before retrying.",
                 operationId: operationId,
                 session: sessionId
             )

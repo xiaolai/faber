@@ -222,7 +222,7 @@ impl Connection {
                 )?;
             }
             (6, [Some(project), Some(op), Some(digest)]) => {
-                let row=self.row(c"SELECT request_digest,session_id,phase,receipt_json FROM design_ops WHERE project_id=? AND operation_id=?",&[Some(project),Some(op)])?;
+                let row=self.row(c"SELECT request_digest,session_id,phase,receipt_json,receipt_digest FROM design_ops WHERE project_id=? AND operation_id=?",&[Some(project),Some(op)])?;
                 if row.is_empty() {
                     return Ok((MISSING, out));
                 }
@@ -236,6 +236,7 @@ impl Connection {
                 out = vec![
                     row[1].clone(),
                     if status == OK { row[3].clone() } else { None },
+                    if status == OK { row[4].clone() } else { None },
                 ];
             }
             (7, [Some(output), Some(cursor), Some(event), profile, key, digest, receipt]) => {

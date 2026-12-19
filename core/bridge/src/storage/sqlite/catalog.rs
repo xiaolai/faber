@@ -142,7 +142,7 @@ catalog! {
           JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
          WHERE o.session_id = ?
          ORDER BY j.updated_at DESC, j.rowid DESC LIMIT 1",
-    ("operationStatus", 2) => c"SELECT session_id, phase, job_id, receipt_json
+    ("operationStatus", 2) => c"SELECT session_id, phase, job_id, receipt_json, receipt_digest
           FROM design_ops
          WHERE project_id = ? AND operation_id = ?",
     ("evidence", 1) => c"SELECT e.id, e.session_id, e.revision, e.kind, e.scene_digest, e.source_digest,

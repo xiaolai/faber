@@ -14,10 +14,10 @@ struct ReviewSource {
     var output: ReviewOutput
 
     static func open(_ path: String, following: Bool) throws -> Self {
-        guard path.hasPrefix("/"), !path.utf8.contains(0),
-              !path.split(separator: "/").contains("..") else { throw ReviewFailure.invalid }
         let url = URL(fileURLWithPath: path, isDirectory: false)
-        guard url.pathExtension.lowercased() == "png" else { throw ReviewFailure.invalid }
+        guard faber_flow_review_path_v1(path.hasPrefix("/"), !path.utf8.contains(0),
+                                       !path.split(separator: "/").contains(".."),
+                                       url.pathExtension.lowercased() == "png") else { throw ReviewFailure.invalid }
         // Foundation may shorten /private/var to the /var symlink, which the
         // descriptor-based reader must reject. Keep the actual canonical path.
         guard let canonical = realpath(url.deletingLastPathComponent().path, nil) else { throw ReviewFailure.denied }
@@ -166,7 +166,7 @@ struct ReviewEngine {
 
     private func authorized(_ id: String?, requireRoot: Bool = true) throws -> ReviewSource {
         guard let id, let source = try ledger.reviewSource(id: id, profile: profile),
-              !requireRoot || source.authorized else { throw ReviewFailure.denied }
+              faber_flow_review_root_v1(requireRoot, source.authorized) else { throw ReviewFailure.denied }
         return source
     }
 
@@ -174,7 +174,7 @@ struct ReviewEngine {
         guard let key = request.operationId,
               let (id, savedDigest, result) = try ledger.reviewReplay(profile: profile, operation: key) else { return nil }
         let source = try authorized(id)
-        let leased = result.issueId != nil && faber_review_route_v1(request.op.rawValue, 0) == 5
+        let leased = faber_flow_review_lease_v1(result.issueId != nil, faber_review_route_v1(request.op.rawValue, 0) == 5)
         let issue = try result.issueId.flatMap { leased ? try ledger.reviewIssue($0, output: id) : nil }
         guard let generation = UInt64(exactly: result.generation ?? 0),
               let saved = UInt64(exactly: result.cursor),
@@ -187,6 +187,9 @@ struct ReviewEngine {
         guard replay == 1 || replay == 2 else {
             throw ReviewFailure.conflict("The operationId already has another request.")
         }
+        guard let event = result.events.first,
+              faber_flow_review_match_v1(event.op == request.op, event.outputId == id, event.sequence == result.cursor)
+        else { throw ReviewFailure.invalid }
         var receipt = result
         receipt.replayed = true
         receipt.current = replay == 2
@@ -279,15 +282,16 @@ struct ReviewEngine {
         let plan = try ReviewReceiptPlan(request.op, cursor: ledger.reviewCursor(output.id),
                                          append: appendEvent, automatic: automatic)
         receipt.cursor = plan.cursor
-        if plan.includeOutput {
+        let emit = faber_flow_review_emit_v1(plan.includeOutput, issue != nil, revision != nil)
+        if emit != 0 {
             receipt.outputs = [output]
             receipt.revisionId = plan.includeRevision ? issue?.revisionId ?? output.revisionId : nil
             receipt.issueId = issue?.id
-            if let issue {
+            if emit == 2 || emit == 4, let issue {
                 receipt.issues = [issue]
                 receipt.generation = issue.generation
             }
-            if let revision { receipt.revisions = [revision] }
+            if emit == 3 || emit == 4, let revision { receipt.revisions = [revision] }
         }
         if appendEvent {
             let event = ReviewEvent(sequence: receipt.cursor, op: request.op, outputId: output.id,
@@ -308,9 +312,10 @@ struct ReviewEngine {
     }
 
     private func capture(_ request: ReviewRequest, digest: String, automatic: Bool) throws -> ReviewReceipt {
+        let mode = faber_flow_review_capture_v1(automatic, request.op == .open, request.path != nil)
         let initial = try transaction { () throws -> Capture in
-            if !automatic, let receipt = try replay(request, digest: digest) { return .replay(receipt) }
-            if request.op == .open, let path = request.path {
+            if mode != 1, let receipt = try replay(request, digest: digest) { return .replay(receipt) }
+            if mode == 2, let path = request.path {
                 let selected = try ReviewSource.open(path, following: request.following ?? true)
                 if let existing = try ledger.reviewSource(path: selected.path, rootID: selected.rootID, profile: profile) {
                     return .read(existing, isNew: false)
@@ -318,7 +323,7 @@ struct ReviewEngine {
                 return .read(selected, isNew: true)
             }
             let source = try authorized(request.outputId)
-            guard !automatic || source.output.following else { throw ReviewFailure.denied }
+            guard faber_flow_review_follow_v1(automatic, source.output.following) else { throw ReviewFailure.denied }
             return .read(source, isNew: false)
         }
         switch initial {
@@ -326,20 +331,20 @@ struct ReviewEngine {
         case .read(let source, let isNew):
             var capture = snapshot(source, expected: request.digest)
             return try transaction {
-                if !automatic, let receipt = try replay(request, digest: digest) { return receipt }
+                if mode != 1, let receipt = try replay(request, digest: digest) { return receipt }
                 if case .success(let png) = capture,
                    try !ledger.reviewBudget(profile: profile, root: source.rootID, digest: png.digest,
                                             bytes: png.data.count, commit: true) {
                     capture = .failure(.overBudget)
                 }
                 var output: ReviewOutput
-                if isNew {
-                    guard source.authorized else { throw ReviewFailure.denied }
-                    guard try ledger.reviewSource(path: source.path, rootID: source.rootID, profile: profile) == nil
-                    else { throw ReviewFailure.conflict("This file was opened concurrently.") }
-                    output = source.output
-                } else {
-                    output = try authorized(source.output.id).output
+                let allowed = isNew && source.authorized
+                let exists = try allowed && ledger.reviewSource(path: source.path, rootID: source.rootID, profile: profile) != nil
+                switch faber_flow_review_source_v1(isNew, allowed, exists) {
+                case 0: output = try authorized(source.output.id).output
+                case 2: throw ReviewFailure.conflict("This file was opened concurrently.")
+                case 3: output = source.output
+                default: throw ReviewFailure.denied
                 }
                 let head = try output.revisionId.flatMap { try ledger.reviewRevision($0, output: output.id) }
                 let png: ReviewPNG?

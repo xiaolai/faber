@@ -291,6 +291,24 @@ struct ReviewLedgerTests {
         #expect(fresh.ok && fresh.outputId != id)
     }
 
+    @Test func replayRejectsAnEventAndReceiptRewrittenToAnotherOperation() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let daemon = try router()
+        try save(0)
+        let open = ReviewRequest(op: .open, operationId: "open", path: image.path)
+        #expect(try run(daemon, open).ok)
+        #expect(try run(router(), open).replayed)
+        try daemon.ledger.query("""
+            UPDATE review_events SET event_json=json_set(event_json, '$.op', 'observe')
+            """)
+        try daemon.ledger.query("""
+            UPDATE review_ops SET receipt_json=json_set(receipt_json, '$.events[0].op', 'observe')
+            """)
+        let replay = try run(router(), open)
+        #expect(!replay.ok && !replay.replayed)
+        #expect(try daemon.ledger.query("SELECT count(*) FROM review_events") == [["1"]])
+    }
+
     @Test func rollbackLeavesNoEventOrHeadAndRetryCommitsExactlyOnce() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let daemon = try router()

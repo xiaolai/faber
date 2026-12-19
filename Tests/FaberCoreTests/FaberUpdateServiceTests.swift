@@ -894,6 +894,31 @@ struct FaberUpdateServiceTests {
         #expect(!FileManager.default.fileExists(atPath: result.scriptURL.path))
     }
 
+    @Test("Rollback reports a missing app backup even when daemon and CLI recovery succeed")
+    func missingBackupDuringRollback() throws {
+        let env = try SwapScriptTestFixture.create(failDaemonHealth: true)
+        defer { env.cleanup() }
+
+        let script = FaberUpdateVerifier.buildAtomicSwapScript(
+            parentPID: 999_999,
+            stagedAppPath: env.stagedAppURL.path,
+            targetAppPath: env.targetAppURL.path,
+            daemonPlistPath: env.daemonPlistURL.path,
+            cliInstallDir: env.cliBinDir.path,
+            stagingRootPath: env.stagingRootURL.path,
+            failureLogPath: env.failureLogURL.path,
+            backupToken: "test-rollback-health",
+            parentWaitMaxIterations: 2,
+            readinessMaxIterations: 2,
+            launchctlPath: env.fakeLaunchctlURL.path,
+            openPath: env.fakeOpenURL.path
+        )
+        let interrupted = script.replacingOccurrences(of: "SWAPPED=1", with: #"SWAPPED=1; mv "$BACKUP" "$BACKUP.hidden""#)
+        let result = try env.runScript(interrupted)
+        #expect(result.exitCode != 0)
+        #expect(try String(contentsOf: env.failureLogURL, encoding: .utf8).contains("backup is missing"))
+    }
+
     @Test("Executable swap script rolls back bundle, CLI, newly added resource dirs, and daemon on daemon.health failure")
     func executableSwapScriptRollsBackOnDaemonHealthFailure() throws {
         let env = try SwapScriptTestFixture.create(failDaemonHealth: true)

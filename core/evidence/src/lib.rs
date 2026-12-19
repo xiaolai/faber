@@ -1,6 +1,7 @@
 //! Decision codes for the design ledger and evidence-driven pin verification.
 //! The host supplies facts from a consistent snapshot and owns all I/O.
 pub mod design;
+pub mod evidence_workflows;
 pub mod matrix;
 pub mod native_observation;
 pub mod provisioning;

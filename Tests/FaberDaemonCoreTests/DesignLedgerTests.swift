@@ -83,6 +83,28 @@ struct DesignLedgerTests {
         ))
     }
 
+    @Test("Restart replays intact receipts and refuses valid JSON with a stale digest or malformed JSON")
+    func corruptedOperationReceipt() throws {
+        defer { cleanup() }
+        let opened = try openSession(SQLiteLedger(url: database))
+        let ledger = try SQLiteLedger(url: database)
+        let valid = try openSession(ledger)
+        #expect(valid.session == opened.session)
+        var db: OpaquePointer?
+        try #require(sqlite3_open_v2(database.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK)
+        defer { sqlite3_close(db) }
+        for expression in ["receipt_json || ' '", "'{'", "NULL"] {
+            let sql = "UPDATE design_ops SET receipt_json = \(expression) WHERE operation_id = 'open-1'"
+            try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+            #expect(throws: DesignContractError.self) { try openSession(ledger) }
+            let result = try ledger.designResult(try DesignRequest(
+                op: .result, projectId: "proj-1", targetOperationId: "open-1"
+            ))
+            #expect(result.code == .outcomeUnknown)
+            #expect(result.exitCode == 5)
+        }
+    }
+
     @Test("Capture rejects a mismatched target even when the guest preflight is bypassed")
     func rejectsCrossTargetEvidence() throws {
         defer { cleanup() }

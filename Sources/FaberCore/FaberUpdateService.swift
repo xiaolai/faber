@@ -469,10 +469,11 @@ public final class FaberUpdateChecker {
                 }
                 remote = try FaberUpdateFeedParser.parse(data: response.data, platformKey: platformKey)
                 // Commit the validator only after successful parsing.
-                cachedETag = response.etag.flatMap { $0.isEmpty ? nil : $0 }
+                cachedETag = faber_flow_update_validator_v1(true, response.etag?.isEmpty == false) ? response.etag : nil
             }
 
-            if let remote, remote.identity.isNewer(than: currentVersion) {
+            if faber_flow_update_candidate_v1(remote != nil, remote?.identity.isNewer(than: currentVersion) == true),
+               let remote {
                 transition(to: .available(remote), available: remote)
             } else {
                 transition(to: .upToDate, available: nil)
@@ -528,15 +529,15 @@ public enum FaberUpdateVerifier {
     public static func verifySHA256(data: Data, expectedHex: String) throws {
         let normalizedExpected = expectedHex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let actual = sha256Hex(of: data)
-        guard !normalizedExpected.isEmpty, actual == normalizedExpected else {
+        guard faber_flow_update_hash_v1(!normalizedExpected.isEmpty, actual == normalizedExpected) else {
             throw FaberUpdateError.checksumMismatch(expected: normalizedExpected, actual: actual)
         }
     }
 
     /// Legacy builds may omit Sparkle entirely. A partial configuration must never bypass verification.
     static func verifySparkleArchive(data: Data, update: FaberAvailableUpdate, publicKey: String?) throws {
-        guard publicKey != nil || update.edSignature != nil || update.archiveLength != nil else { return }
-        guard let length = update.archiveLength, length > 0, length == Int64(data.count) else {
+        guard faber_flow_update_archive_check_v1(publicKey != nil, update.edSignature != nil, update.archiveLength != nil) else { return }
+        guard let length = update.archiveLength, faber_flow_update_length_v1(length > 0, length == Int64(data.count)) else {
             throw FaberUpdateError.codeSignatureInvalid("Missing or incorrect Sparkle archive length.")
         }
         #if canImport(CryptoKit)
@@ -560,7 +561,7 @@ public enum FaberUpdateVerifier {
             if trimmed.hasPrefix("TeamIdentifier=") {
                 let value = String(trimmed.dropFirst("TeamIdentifier=".count))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty && value.lowercased() != "not set" {
+                if faber_flow_update_team_v1(!value.isEmpty, value.lowercased() != "not set") {
                     return value
                 }
                 return nil
@@ -614,14 +615,11 @@ public enum FaberUpdateVerifier {
             )
         }
 
-        var helpers = ["faber", "faberd"]
-        if FileManager.default.fileExists(atPath: stagedAppURL.appendingPathComponent(
-            "Contents/Resources/conformance/core_adapter.py").path) {
-            helpers.append("faber-conformance")
-        }
-        for helperName in helpers {
+        let conformance = FileManager.default.fileExists(atPath: stagedAppURL.appendingPathComponent(
+            "Contents/Resources/conformance/core_adapter.py").path)
+        for (helperName, required) in [("faber", true), ("faberd", true), ("faber-conformance", conformance)] {
             let helperURL = stagedAppURL.appendingPathComponent("Contents/Helpers/\(helperName)")
-            guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
+            if faber_flow_update_helper_v1(required, !FileManager.default.isExecutableFile(atPath: helperURL.path)) {
                 throw FaberUpdateError.missingDirectHelpers("Contents/Helpers/\(helperName)")
             }
         }
@@ -630,12 +628,10 @@ public enum FaberUpdateVerifier {
     /// Validates that `targetAppURL` is an existing `.app` bundle inside a writable parent directory
     /// BEFORE terminating the app or modifying any daemon state.
     public static func validateTargetBundleWritable(_ targetAppURL: URL) throws {
-        guard targetAppURL.pathExtension.lowercased() == "app" else {
-            throw FaberUpdateError.invalidTargetBundle(targetAppURL.path)
-        }
         let fm = FileManager.default
         var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: targetAppURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        let exists = fm.fileExists(atPath: targetAppURL.path, isDirectory: &isDirectory)
+        guard faber_flow_update_target_v1(targetAppURL.pathExtension.lowercased() == "app", exists, isDirectory.boolValue) else {
             throw FaberUpdateError.invalidTargetBundle(targetAppURL.path)
         }
         let parentDir = targetAppURL.deletingLastPathComponent()
@@ -736,17 +732,24 @@ public enum FaberUpdateVerifier {
         let qPlistContent = shellQuote(plistContent)
         let assetList = cliAssetDirectories.joined(separator: " ")
 
+        // The swap runs after the app exits. Embed every Rust decision for the
+        // filesystem facts the native installer can observe at that point.
+        func cases(_ width: Int, plan: ([Bool]) -> UInt8) -> String {
+            (0..<(1 << width)).map { bits -> String in
+                let flags = (0..<width).reversed().map { (bits & (1 << $0)) != 0 }
+                let pattern = flags.map { $0 ? "1" : "0" }.joined()
+                return "\(pattern)) action=\(plan(flags)) ;;"
+            }.joined(separator: "\n")
+        }
+        let targetCases = cases(3) { faber_flow_swap_target_v1($0[0], $0[1], $0[2]) }
+        let plistCases = cases(2) { faber_flow_swap_plist_v1($0[0], $0[1]) }
+        let agentCases = cases(2) { faber_flow_swap_agent_v1($0[0], $0[1]) ? 1 : 0 }
+        let cleanupCases = cases(2) { faber_flow_swap_cleanup_v1($0[0], $0[1]) ? 1 : 0 }
         let cliSyncBlock: String
         let cliRollbackBlock: String
         if !qCLIDir.isEmpty {
-            // The swap script outlives this process. Freeze the Rust plan for every
-            // filesystem state it can observe after the application has exited.
-            let helperCases = (0..<32).map { bits -> String in
-                let flags = [16, 8, 4, 2, 1].map { bits & $0 != 0 }
-                let pattern = flags.map { $0 ? "1" : "0" }.joined()
-                let action = faber_helper_plan_v1(flags[0], flags[1], flags[2], flags[3], flags[4])
-                return "\(pattern)) action=\(action) ;;"
-            }.joined(separator: "\n")
+            let assetCases = cases(3) { faber_flow_swap_assets_v1($0[0], $0[1], $0[2]) }
+            let helperCases = cases(5) { UInt8(faber_helper_plan_v1($0[0], $0[1], $0[2], $0[3], $0[4])) }
             cliSyncBlock = """
             if [ -d \(qCLIDir) ]; then
               DID_SYNC_CLI=0
@@ -812,13 +815,16 @@ public enum FaberUpdateVerifier {
                   src_asset=\(qResourcesDir)"/${asset_dir}"
                   old_asset="${BACKUP}/Contents/Resources/${asset_dir}"
                   dst_asset=\(qCLIShareDir)"/${asset_dir}"
-                  if [ -d "$src_asset" ]; then
-                    if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
-                      # Only replace existing share/faber resources proven to match the previous bundle.
-                      if [ ! -d "$old_asset" ] || ! diff -rq "$dst_asset" "$old_asset" >/dev/null 2>&1; then
-                        continue
-                      fi
-                    fi
+                  available=0; exists=0; owned=0
+                  if [ -d "$src_asset" ]; then available=1; fi
+                  if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
+                    exists=1
+                    if [ ! -L "$dst_asset" ] && [ -d "$old_asset" ] && diff -rq "$dst_asset" "$old_asset" >/dev/null 2>&1; then owned=1; fi
+                  fi
+                  case "$available$exists$owned" in
+                    \(assetCases)
+                  esac
+                  if [ "$action" -ne 0 ]; then
                     tmp_asset=\(qCLIShareDir)"/.${asset_dir}.update.$$"
                     rm -rf "$tmp_asset" 2>/dev/null || true
                     if ! cp -R "$src_asset" "$tmp_asset"; then
@@ -826,7 +832,7 @@ public enum FaberUpdateVerifier {
                       fail_and_rollback "Failed to stage CLI resource ${asset_dir}."
                       exit 1
                     fi
-                    if [ -e "$dst_asset" ] || [ -L "$dst_asset" ]; then
+                    if [ "$action" -eq 2 ]; then
                       if ! mv "$dst_asset" "${CLI_BACKUP_DIR}/share/${asset_dir}"; then
                         rm -rf "$tmp_asset" 2>/dev/null || true
                         fail_and_rollback "Failed to back up CLI resource ${asset_dir}."
@@ -937,7 +943,10 @@ public enum FaberUpdateVerifier {
 
         cleanup_staging() {
           # Preserve recovery copies if rollback failed so user files are never destroyed.
-          if [ "$UPDATE_COMMITTED" -eq 1 ] || [ "$ROLLBACK_OK" -eq 1 ]; then
+          case "$UPDATE_COMMITTED$ROLLBACK_OK" in
+            \(cleanupCases)
+          esac
+          if [ "$action" -eq 1 ]; then
             rm -rf "$CLI_BACKUP_DIR" 2>/dev/null || true
             rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
           fi
@@ -949,8 +958,17 @@ public enum FaberUpdateVerifier {
 
         rollback() {
           RB_FAILED=0
-          if [ "$SWAPPED" -eq 1 ] && [ -e "$BACKUP" ]; then
-            if [ -e "$TARGET" ]; then
+          backup=0; present=0
+          if [ -e "$BACKUP" ]; then backup=1; fi
+          if [ -e "$TARGET" ]; then present=1; fi
+          case "$SWAPPED$backup$present" in
+            \(targetCases)
+          esac
+          if [ "$action" -eq 3 ]; then
+            RB_FAILED=1
+            append_failure "Rollback cannot restore the previous app because the backup is missing."
+          elif [ "$action" -ne 0 ]; then
+            if [ "$action" -eq 2 ]; then
               rm -rf "$FAILED_TARGET" 2>/dev/null || true
               if ! mv "$TARGET" "$FAILED_TARGET"; then
                 RB_FAILED=1
@@ -965,9 +983,14 @@ public enum FaberUpdateVerifier {
             fi
           fi
           \(cliRollbackBlock)
-          if [ "$PLIST_MODIFIED" -eq 1 ]; then
+          backup=0
+          if [ -e "$DAEMON_PLIST_BACKUP" ]; then backup=1; fi
+          case "$PLIST_MODIFIED$backup" in
+            \(plistCases)
+          esac
+          if [ "$action" -ne 0 ]; then
             "$LAUNCHCTL" bootout "$SERVICE" 2>/dev/null || true
-            if [ -e "$DAEMON_PLIST_BACKUP" ]; then
+            if [ "$action" -eq 1 ]; then
               if ! mv -f "$DAEMON_PLIST_BACKUP" "$DAEMON_PLIST"; then
                 RB_FAILED=1
               fi
@@ -975,16 +998,19 @@ public enum FaberUpdateVerifier {
               rm -f "$DAEMON_PLIST" 2>/dev/null || true
             fi
           fi
-          if [ "$BOOTED_OUT" -eq 1 ]; then
-            if [ -e "$DAEMON_PLIST" ]; then
-              if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null; then
-                RB_FAILED=1
-                append_failure "Rollback failed to re-bootstrap previous faberd LaunchAgent."
-              fi
-              if ! "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null; then
-                RB_FAILED=1
-                append_failure "Rollback failed to restart previous faberd LaunchAgent."
-              fi
+          present=0
+          if [ -e "$DAEMON_PLIST" ]; then present=1; fi
+          case "$BOOTED_OUT$present" in
+            \(agentCases)
+          esac
+          if [ "$action" -eq 1 ]; then
+            if ! "$LAUNCHCTL" bootstrap "$DOMAIN" "$DAEMON_PLIST" 2>/dev/null; then
+              RB_FAILED=1
+              append_failure "Rollback failed to re-bootstrap previous faberd LaunchAgent."
+            fi
+            if ! "$LAUNCHCTL" kickstart -k "$SERVICE" 2>/dev/null; then
+              RB_FAILED=1
+              append_failure "Rollback failed to restart previous faberd LaunchAgent."
             fi
           fi
           if [ -e "$TARGET" ]; then
@@ -1269,13 +1295,14 @@ public final class FaberMacUpdateInstaller {
             throw FaberUpdateError.missingDownloadURL
         }
         let scheme = downloadURL.scheme?.lowercased()
-        if scheme != "https" && !(allowInsecureHTTP && scheme == "http") {
+        if !faber_flow_update_url_v1(scheme == "https", allowInsecureHTTP, scheme == "http") {
             throw FaberUpdateError.insecureDownloadURL(downloadURL.absoluteString)
         }
 
         onState(.downloading(progress: nil))
         let (data, response) = try await session.data(from: downloadURL)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+        let status = (response as? HTTPURLResponse)?.statusCode
+        guard faber_flow_update_response_v1(status != nil, (200...299).contains(status ?? 0)) else {
             throw FaberUpdateError.invalidResponse
         }
 
@@ -1285,7 +1312,7 @@ public final class FaberMacUpdateInstaller {
             .appendingPathComponent(".faber-update-stage-\(UUID().uuidString)", isDirectory: true)
         var committed = false
         defer {
-            if !committed {
+            if faber_flow_update_cleanup_v1(FileManager.default.fileExists(atPath: stagingRoot.path), !committed) {
                 try? FileManager.default.removeItem(at: stagingRoot)
             }
         }
@@ -1435,8 +1462,10 @@ public final class FaberMacUpdateInstaller {
         for attempt in 0..<3 {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.2 * Double(attempt)) }
             let status = try runTool("/usr/bin/hdiutil", ["detach", mountDir.path])
-            if status.exitCode == 0 { return try extracted.get() }
+            let action = faber_flow_update_retry_v1(status.exitCode == 0, attempt < 2)
+            if action == 1 { return try extracted.get() }
             failure = status.stderr
+            if action == 0 { break }
         }
         throw FaberUpdateError.extractionFailed("Cannot detach update image. " + failure)
     }

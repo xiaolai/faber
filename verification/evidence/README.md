@@ -44,12 +44,12 @@ session before expiration. Skipped measurements cannot clear a pin. A known
 failure wins over conflicting positive evidence.
 
 The verification host builds the independent model with `prove.sh`. The
-147 total functions have 1,362 postconditions. Run `check.py --model
+178 total functions have 1,570 postconditions. Run `check.py --model
 MODEL --rust CLI` to compare all 32,768 Boolean inputs with both executables
 and a Python reference. These checks assume valid snapshot facts and do not
 establish end-to-end correctness of the host's measurements or transactions.
 
-The last array contains 42 provisioning decisions followed by 40 observation and 42 daemon decisions. The harness reuses
+The last array contains 42 provisioning decisions followed by 40 observation, 42 daemon, and 31 replay and update decisions. The harness reuses
 the input columns as independent Boolean facts for each function. The
 argument mapping and output order appear in the model entry point and
 the Python reference. They cover VM admission, desktop isolation, mobile
