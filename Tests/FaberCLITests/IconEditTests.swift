@@ -5,6 +5,18 @@ import FaberCore
 
 @Suite("Icon CLI editing")
 struct IconEditTests {
+    @Test("Loader plans canonical references once and gates tray access independently")
+    func referencedAssets() {
+        let names = ["é.png", "e\u{301}.png", "folder/name.png", "../bad.png", "mark.svg", "mark.svg", "a\0.png"]
+        var project = IconProject(name: "Example", foregroundLayers: names.map { ForegroundLayer(name: $0, assetPath: $0) })
+        project.background = .fullBleedImage(assetPath: "back.png")
+        project.trayIcon.source = .customAsset(assetPath: "tray.png")
+        #expect(ProjectLoader.assetPlan(project, requireTrayAsset: false) == ["é.png", "mark.svg", "back.png"])
+        #expect(ProjectLoader.assetPlan(project, requireTrayAsset: true) == ["é.png", "mark.svg", "back.png", "tray.png"])
+        project.trayIcon.source = .customAsset(assetPath: "mark.svg")
+        #expect(ProjectLoader.assetPlan(project, requireTrayAsset: true) == ["é.png", "mark.svg", "back.png"])
+    }
+
     @Test func editRoundTrip() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: url) }

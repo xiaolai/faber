@@ -204,3 +204,13 @@ typedef struct {
 bool faber_icon_check_project_v1(const FaberProjectCheck*,size_t,uint8_t*);
 uint8_t faber_icon_document_slot_v1(uint8_t,bool,bool);
 uint8_t faber_icon_restore_asset_v1(bool,bool);
+
+uint8_t faber_icon_loader_kind_v1(bool,bool,bool,bool);
+uint8_t faber_icon_loader_svg_v1(bool,bool,bool);
+uint8_t faber_icon_loader_raster_v1(bool,bool,bool,bool);
+bool faber_icon_loader_label_v1(bool);
+typedef struct {size_t key; bool tray,safe;} FaberIconAssetRef;
+size_t faber_icon_loader_references_v1(const FaberIconAssetRef*,size_t,bool,size_t*);
+typedef struct {double x,y,scale,opacity;} FaberIconPose;
+FaberIconPose faber_icon_loader_pose_v1(size_t,double,double,bool,double,bool,double);
+const char *faber_icon_loader_name_v1(const char*);

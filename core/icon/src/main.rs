@@ -2,7 +2,7 @@ use faber_icon::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-fn decide(row: &str) -> Option<([u64; 107], [u16; 17])> {
+fn decide(row: &str) -> Option<([u64; 114], [u16; 17])> {
     let mut fields = row.split_ascii_whitespace();
     let mut input = [0u64; 16];
     for value in &mut input[..if fields.clone().count() == 12 { 12 } else { 16 }] {
@@ -159,6 +159,23 @@ fn decide(row: &str) -> Option<([u64; 107], [u16; 17])> {
             project_checks::tray_issue(current == 1, enabled == 1, overridden == 1) as u64,
             workspace::faber_icon_document_slot_v1(code as _, current == 1, enabled == 1) as u64,
             workspace::faber_icon_restore_asset_v1(current == 1, enabled == 1) as u64,
+            loader::faber_icon_loader_kind_v1(
+                current == 1,
+                enabled == 1,
+                overridden == 1,
+                moving == 1,
+            ) as u64,
+            loader::loader_asset(current == 1, enabled == 1, overridden == 1, moving == 1) as u64,
+            loader::faber_icon_loader_svg_v1(current == 1, enabled == 1, overridden == 1) as u64,
+            loader::faber_icon_loader_raster_v1(
+                current == 1,
+                enabled == 1,
+                overridden == 1,
+                moving == 1,
+            ) as u64,
+            loader::faber_icon_loader_label_v1(current == 1) as u64,
+            loader::loader_layer(current == 1, enabled == 1) as u64,
+            loader::loader_offset(current == 1, enabled == 1) as u64,
         ],
         std::array::from_fn(|i| rendition::faber_icon_rendition_v1(i as u8, code as usize).pixels),
     ))
@@ -171,14 +188,14 @@ fn main() -> ExitCode {
     }
     for line in io::stdin().lock().lines() {
         let Some((
-            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, grain, material_steps, ico_dimension, ico_count, tray_asset, variant, zone_size, dock_fit, treatment, visible, cutout_source, flood_step, texture_sample, strip_inset, keep_slot, rank_first, bg_errors, reserve_name, manifest_size, bake_rotation, apple_family, import_kind, alpha_subject, tray_merge, path_arity, svg_operation, svg_paint, svg_depth, relative_component, svg_admit, edit_admit, clock_effect, async_job, init_route, strength_valid, manual_edit, direction, mask_overflow, mask_path, cast_shadow, insert_layer, audit_input, workspace_flag, background_source, layer_role, trim_frame, spec_check, tray_issue, document_slot, restore_asset],
+            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan, stroke, zone, outside, placement, snap, desktop, contrast, layer, tray_style, work_size, edge_width, cutout, grain, material_steps, ico_dimension, ico_count, tray_asset, variant, zone_size, dock_fit, treatment, visible, cutout_source, flood_step, texture_sample, strip_inset, keep_slot, rank_first, bg_errors, reserve_name, manifest_size, bake_rotation, apple_family, import_kind, alpha_subject, tray_merge, path_arity, svg_operation, svg_paint, svg_depth, relative_component, svg_admit, edit_admit, clock_effect, async_job, init_route, strength_valid, manual_edit, direction, mask_overflow, mask_path, cast_shadow, insert_layer, audit_input, workspace_flag, background_source, layer_role, trim_frame, spec_check, tray_issue, document_slot, restore_asset, loader_kind, loader_asset, loader_svg, loader_raster, loader_label, loader_layer, loader_offset],
             pixels,
         )) = line.ok().and_then(|s| decide(&s))
         else {
             eprintln!("Invalid icon facts");
             return ExitCode::from(2);
         };
-        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"stroke\":{stroke},\"zone\":{zone},\"outside\":{outside},\"placement\":{placement},\"snap\":{snap},\"desktop\":{desktop},\"contrast\":{contrast},\"layer\":{layer},\"tray_style\":{tray_style},\"work_size\":{work_size},\"edge_width\":{edge_width},\"cutout\":{cutout},\"grain\":{grain},\"material_steps\":{material_steps},\"ico_dimension\":{ico_dimension},\"ico_count\":{ico_count},\"tray_asset\":{tray_asset},\"variant\":{variant},\"zone_size\":{zone_size},\"dock_fit\":{dock_fit},\"treatment\":{treatment},\"visible\":{visible},\"cutout_source\":{cutout_source},\"flood_step\":{flood_step},\"texture_sample\":{texture_sample},\"strip_inset\":{strip_inset},\"keep_slot\":{keep_slot},\"rank_first\":{rank_first},\"bg_errors\":{bg_errors},\"reserve_name\":{reserve_name},\"manifest_size\":{manifest_size},\"bake_rotation\":{bake_rotation},\"apple_family\":{apple_family},\"import_kind\":{import_kind},\"alpha_subject\":{alpha_subject},\"tray_merge\":{tray_merge},\"path_arity\":{path_arity},\"svg_operation\":{svg_operation},\"svg_paint\":{svg_paint},\"svg_depth\":{svg_depth},\"relative_component\":{relative_component},\"svg_admit\":{svg_admit},\"edit_admit\":{edit_admit},\"clock_effect\":{clock_effect},\"async_job\":{async_job},\"init_route\":{init_route},\"strength_valid\":{strength_valid},\"manual_edit\":{manual_edit},\"direction\":{direction},\"mask_overflow\":{mask_overflow},\"mask_path\":{mask_path},\"cast_shadow\":{cast_shadow},\"insert_layer\":{insert_layer},\"audit_input\":{audit_input},\"workspace_flag\":{workspace_flag},\"background_source\":{background_source},\"layer_role\":{layer_role},\"trim_frame\":{trim_frame},\"spec_check\":{spec_check},\"tray_issue\":{tray_issue},\"document_slot\":{document_slot},\"restore_asset\":{restore_asset},\"pixels\":{pixels:?}}}");
+        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"stroke\":{stroke},\"zone\":{zone},\"outside\":{outside},\"placement\":{placement},\"snap\":{snap},\"desktop\":{desktop},\"contrast\":{contrast},\"layer\":{layer},\"tray_style\":{tray_style},\"work_size\":{work_size},\"edge_width\":{edge_width},\"cutout\":{cutout},\"grain\":{grain},\"material_steps\":{material_steps},\"ico_dimension\":{ico_dimension},\"ico_count\":{ico_count},\"tray_asset\":{tray_asset},\"variant\":{variant},\"zone_size\":{zone_size},\"dock_fit\":{dock_fit},\"treatment\":{treatment},\"visible\":{visible},\"cutout_source\":{cutout_source},\"flood_step\":{flood_step},\"texture_sample\":{texture_sample},\"strip_inset\":{strip_inset},\"keep_slot\":{keep_slot},\"rank_first\":{rank_first},\"bg_errors\":{bg_errors},\"reserve_name\":{reserve_name},\"manifest_size\":{manifest_size},\"bake_rotation\":{bake_rotation},\"apple_family\":{apple_family},\"import_kind\":{import_kind},\"alpha_subject\":{alpha_subject},\"tray_merge\":{tray_merge},\"path_arity\":{path_arity},\"svg_operation\":{svg_operation},\"svg_paint\":{svg_paint},\"svg_depth\":{svg_depth},\"relative_component\":{relative_component},\"svg_admit\":{svg_admit},\"edit_admit\":{edit_admit},\"clock_effect\":{clock_effect},\"async_job\":{async_job},\"init_route\":{init_route},\"strength_valid\":{strength_valid},\"manual_edit\":{manual_edit},\"direction\":{direction},\"mask_overflow\":{mask_overflow},\"mask_path\":{mask_path},\"cast_shadow\":{cast_shadow},\"insert_layer\":{insert_layer},\"audit_input\":{audit_input},\"workspace_flag\":{workspace_flag},\"background_source\":{background_source},\"layer_role\":{layer_role},\"trim_frame\":{trim_frame},\"spec_check\":{spec_check},\"tray_issue\":{tray_issue},\"document_slot\":{document_slot},\"restore_asset\":{restore_asset},\"loader_kind\":{loader_kind},\"loader_asset\":{loader_asset},\"loader_svg\":{loader_svg},\"loader_raster\":{loader_raster},\"loader_label\":{loader_label},\"loader_layer\":{loader_layer},\"loader_offset\":{loader_offset},\"pixels\":{pixels:?}}}");
     }
     ExitCode::SUCCESS
 }
@@ -191,7 +208,7 @@ fn validates_ids() {
             0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0, 2, 1, 1, 1, 4, 1, 0, 0, 0, 1, 0, 0,
             0, 0, 3, 0, 0, 1, 1, 0, 4, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1, 0, 4, 2, 0, 1,
             2, 0, 1, 1, 0, 0, 0, 0, 1, 4, 0, 0, 0, 0, 1, 7, 1, 2, 0, 4, 4, 0, 0, 0, 0, 0, 1, 1, 0,
-            1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 7, 0, 0
+            1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 7, 0, 0, 2, 0, 2, 1, 0, 0, 0
         ])
     );
     assert_eq!(decide("1 1 1 4096 7 2 4 1 4 1 1 0"), None);

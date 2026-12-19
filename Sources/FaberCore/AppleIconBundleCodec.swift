@@ -619,17 +619,19 @@ public enum AppleIconBundleCodec {
         var foregroundLayers: [ForegroundLayer] = []
         for group in foregroundGroups {
             for layer in group.layers {
-                let tx = (layer.position?.translationInPoints.count ?? 0) >= 1 ? layer.position!.translationInPoints[0] : 0.0
-                let ty = (layer.position?.translationInPoints.count ?? 0) >= 2 ? layer.position!.translationInPoints[1] : 0.0
+                let translation = layer.position?.translationInPoints ?? []
+                let pose = faber_icon_loader_pose_v1(translation.count, translation.first ?? 0,
+                    translation.dropFirst().first ?? 0, layer.position != nil, layer.position?.scale ?? 0,
+                    layer.opacity != nil, layer.opacity ?? 0)
                 foregroundLayers.append(
                     ForegroundLayer(
                         name: layer.name,
                         assetPath: layer.imageName,
-                        scale: layer.position?.scale ?? 1.0,
-                        offsetX: tx,
-                        offsetY: ty,
+                        scale: pose.scale,
+                        offsetX: pose.x,
+                        offsetY: pose.y,
                         rotationDegrees: 0.0,
-                        opacity: layer.opacity ?? 1.0,
+                        opacity: pose.opacity,
                         glass: layer.glass,
                         specular: group.specular,
                         translucency: TranslucencySpec(enabled: group.translucency.enabled, value: group.translucency.value),

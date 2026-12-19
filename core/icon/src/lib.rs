@@ -10,6 +10,7 @@ pub mod export;
 pub mod fixture;
 pub mod host_input;
 pub mod icon_discovery;
+pub mod loader;
 pub mod icon_manifest;
 pub mod material;
 pub mod optics;

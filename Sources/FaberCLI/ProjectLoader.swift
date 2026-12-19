@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 import FaberCore
@@ -31,30 +32,23 @@ enum ProjectLoader {
             throw CLIError.validationFailed(["Input path does not exist: '\(url.path)'."])
         }
 
-        if isDir.boolValue {
-            let iconManifestURL = url.appendingPathComponent(AppleIconBundleCodec.manifestFilename, isDirectory: false)
-            let projectJSONURL = url.appendingPathComponent(projectFilename, isDirectory: false)
-            let legacyJSONURL = url.appendingPathComponent(legacyProjectFilename, isDirectory: false)
-
-            if url.pathExtension.lowercased() == "icon" || fm.fileExists(atPath: iconManifestURL.path) {
-                return try loadAppleIconBundle(at: url)
-            }
-            if fm.fileExists(atPath: projectJSONURL.path) {
-                return try loadProjectJSON(at: projectJSONURL, requireTrayAsset: requireTrayAsset)
-            }
-            if fm.fileExists(atPath: legacyJSONURL.path) {
-                return try loadProjectJSON(at: legacyJSONURL, requireTrayAsset: requireTrayAsset)
-            }
+        let manifest = AppleIconBundleCodec.manifestFilename
+        let projectURL = url.appendingPathComponent(projectFilename)
+        let legacyURL = url.appendingPathComponent(legacyProjectFilename)
+        let icon = isDir.boolValue
+            ? url.pathExtension.lowercased() == "icon" || fm.fileExists(atPath: url.appendingPathComponent(manifest).path)
+            : url.lastPathComponent == manifest
+        switch faber_icon_loader_kind_v1(isDir.boolValue, icon, isDir.boolValue && fm.fileExists(atPath: projectURL.path),
+                                       isDir.boolValue && fm.fileExists(atPath: legacyURL.path)) {
+        case 1: return try loadAppleIconBundle(at: isDir.boolValue ? url : url.deletingLastPathComponent())
+        case 2: return try loadProjectJSON(at: url, requireTrayAsset: requireTrayAsset)
+        case 3: return try loadProjectJSON(at: projectURL, requireTrayAsset: requireTrayAsset)
+        case 4: return try loadProjectJSON(at: legacyURL, requireTrayAsset: requireTrayAsset)
+        default:
             throw CLIError.validationFailed([
-                "Directory '\(url.path)' contains neither '\(projectFilename)' nor '\(AppleIconBundleCodec.manifestFilename)'."
+                "Directory '\(url.path)' contains neither '\(projectFilename)' nor '\(manifest)'."
             ])
         }
-
-        if url.lastPathComponent == AppleIconBundleCodec.manifestFilename {
-            return try loadAppleIconBundle(at: url.deletingLastPathComponent())
-        }
-
-        return try loadProjectJSON(at: url, requireTrayAsset: requireTrayAsset)
     }
 
     // MARK: - faber.json Loader
@@ -79,43 +73,11 @@ enum ProjectLoader {
             .appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
         var loadedAssets: [String: Data] = [:]
 
-        // Collect all referenced asset names (preserving order, deduplicated).
-        var referencedAssets: [String] = []
-        var seen: Set<String> = []
-        func registerAsset(_ name: String) {
-            if seen.insert(name).inserted {
-                referencedAssets.append(name)
-            }
-        }
-
-        for layer in project.foregroundLayers {
-            registerAsset(layer.assetPath)
-        }
-        if case .fullBleedImage(let bgPath) = project.background {
-            registerAsset(bgPath)
-        }
-        for appearance in IconAppearance.allCases {
-            if case .fullBleedImage(let bgPath) = project.appearanceBackgrounds[appearance] {
-                registerAsset(bgPath)
-            }
-        }
-        if requireTrayAsset, case .customAsset(let trayPath) = project.trayIcon.source {
-            registerAsset(trayPath)
-        }
-
-        for assetName in referencedAssets {
-            // Unsafe names are already reported by project.validate(); skip filesystem access for safety.
-            guard AppleIconBundleCodec.isSafeAssetName(assetName) else {
-                continue
-            }
-
+        let plannedAssets = assetPlan(project, requireTrayAsset: requireTrayAsset)
+        for assetName in plannedAssets {
             let assetURL = assetsDir.appendingPathComponent(assetName, isDirectory: false)
             do {
                 let assetData = try SafeFileIO.readRegularFile(relativePath: assetName, under: assetsDir)
-                if assetData.isEmpty {
-                    issues.append("Referenced asset '\(assetName)' is empty (0 bytes)")
-                    continue
-                }
                 if let assetIssue = validateAssetPayload(data: assetData, assetName: assetName) {
                     issues.append(assetIssue)
                     continue
@@ -149,6 +111,28 @@ enum ProjectLoader {
             assets: loadedAssets,
             bundle: nil
         )
+    }
+
+    /// Intern names with the same Unicode semantics as the decoded asset dictionary.
+    static func assetPlan(_ project: IconProject, requireTrayAsset: Bool) -> [String] {
+        var names: [String] = []
+        var ids: [String: Int] = [:]
+        var refs: [FaberIconAssetRef] = []
+        func append(_ path: String, tray: Bool = false) {
+            let id = ids[path] ?? ids.count
+            ids[path] = id
+            names.append(path)
+            refs.append(.init(key: id, tray: tray, safe: AppleIconBundleCodec.isSafeAssetName(path)))
+        }
+        for layer in project.foregroundLayers { append(layer.assetPath) }
+        if case .fullBleedImage(let path) = project.background { append(path) }
+        for appearance in IconAppearance.allCases {
+            if case .fullBleedImage(let path) = project.appearanceBackgrounds[appearance] { append(path) }
+        }
+        if case .customAsset(let path) = project.trayIcon.source { append(path, tray: true) }
+        var indices = [Int](repeating: 0, count: refs.count)
+        let count = faber_icon_loader_references_v1(refs, refs.count, requireTrayAsset, &indices)
+        return indices.prefix(count).map { names[$0] }
     }
 
     // MARK: - Apple .icon Bundle Loader
@@ -186,7 +170,7 @@ enum ProjectLoader {
 
     private static func reconstructProject(from bundle: AppleIconBundle, bundleURL: URL) -> IconProject {
         let rawName = bundleURL.deletingPathExtension().lastPathComponent
-        let projectName = rawName.isEmpty ? "AppIcon" : rawName
+        let projectName = rawName.withCString { String(cString: faber_icon_loader_name_v1($0)) }
         return AppleIconBundleCodec.reconstructProject(
             from: bundle,
             name: projectName,
@@ -195,30 +179,28 @@ enum ProjectLoader {
     }
 
     private static func validateAssetPayload(data: Data, assetName: String) -> String? {
-        if assetName.lowercased().hasSuffix(".svg") {
-            guard SafeFileIO.isValidSVGData(data) else {
-                return "Asset '\(assetName)' is not a valid SVG document"
-            }
-            return nil
+        let svg = assetName.lowercased().hasSuffix(".svg")
+        switch faber_icon_loader_svg_v1(data.isEmpty, svg, svg && SafeFileIO.isValidSVGData(data)) {
+        case 0: return nil
+        case 1: return "Referenced asset '\(assetName)' is empty (0 bytes)"
+        case 2: break
+        default: return "Asset '\(assetName)' is not a valid SVG document"
         }
-
-        guard let size = LayerNormalizer.rasterDimensions(from: data) else {
-            return "Asset '\(assetName)' could not be decoded as a valid image"
+        let size = LayerNormalizer.rasterDimensions(from: data)
+        let width = Int(size?.width.rounded() ?? 0)
+        let height = Int(size?.height.rounded() ?? 0)
+        let probe = faber_icon_loader_raster_v1(size != nil, width > 0 && height > 0, width == height, false)
+        var failure: String?
+        if probe == 4 {
+            do { _ = try LayerNormalizer.cgImage(from: data) }
+            catch { failure = error.localizedDescription }
         }
-        let width = Int(size.width.rounded())
-        let height = Int(size.height.rounded())
-        guard width > 0, height > 0 else {
-            return "Asset '\(assetName)' has non-positive dimensions (\(width)x\(height))"
+        switch faber_icon_loader_raster_v1(size != nil, width > 0 && height > 0, width == height, failure == nil) {
+        case 0: return nil
+        case 1: return "Asset '\(assetName)' could not be decoded as a valid image"
+        case 2: return "Asset '\(assetName)' has non-positive dimensions (\(width)x\(height))"
+        case 3: return "Asset '\(assetName)' must be square, got \(width)x\(height)"
+        default: return "Asset '\(assetName)' failed image decoding: \(failure ?? "Unknown decoder error")"
         }
-        guard width == height else {
-            return "Asset '\(assetName)' must be square, got \(width)x\(height)"
-        }
-        // Also ensure full decoding succeeds so corrupt images fail early.
-        do {
-            _ = try LayerNormalizer.cgImage(from: data)
-        } catch {
-            return "Asset '\(assetName)' failed image decoding: \(error.localizedDescription)"
-        }
-        return nil
     }
 }
