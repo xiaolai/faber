@@ -99,9 +99,9 @@ struct NativePreviewInputTests {
         }
         let session = try router.ledger.startSession(targetId: "client", platform: platform, device: device, sessionId: "preview",
                                                      manifestPath: manifestPath)
-        func register(_ metadata: [String: String]) throws {
+        func register(_ metadata: [String: String], endpoint: String? = nil) throws {
             let live = LiveSession(sessionId: session.session, platform: try #require(LivePlatform(rawValue: platform.rawValue)),
-                device: device, posture: nil, host: host, status: "running", startedAt: "", metadata: metadata)
+                device: device, posture: nil, host: endpoint ?? host, status: "running", startedAt: "", metadata: metadata)
             try JSONEncoder().encode([live]).write(to: root.appending(path: "state/live-sessions.json"))
         }
         func send(_ action: ActRequest.Action, width: Int = 320, epoch: UInt64? = nil) throws {
@@ -112,17 +112,21 @@ struct NativePreviewInputTests {
         try register(info)
         let tap = try ActRequest.Action(op: .tap, norm: [0.25, 1])
         if platform == .windows {
-            let runner = host
-            host = "127.0.0.1"
-            try register(info)
+            try register(info, endpoint: "127.0.0.1")
+            let bytes = InMemoryWebTransport.solidPNG(width: 320, height: 240)
+            let header = try MediaFrameHeader(codec: .png, captureKind: .sampledPreview, flags: [.keyframe],
+                sessionHash: MediaFrameHeader.sessionHash(session.session), generation: session.epoch,
+                seq: 1, ptsNs: 1, width: 320, height: 240, payloadLen: UInt32(bytes.count))
+            try router.media.publish(MediaFrame(header: header, payload: bytes))
+            let request = try PreviewInputRequest(session: session.session, epoch: session.epoch,
+                                                   width: 320, height: 240, action: tap)
             do {
-                try send(tap)
+                _ = try router.handle("preview.input", JSONValue(encoding: request))
                 Issue.record("Unmanaged loopback accepted input")
             } catch let error as JSONRPCError {
                 #expect(error.code == -32602)
                 #expect(error.message.contains("Input not sent"))
             }
-            host = runner
             try register(info)
         }
         #expect(throws: JSONRPCError.self) { try send(tap, width: 250) }
