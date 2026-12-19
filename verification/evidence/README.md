@@ -13,7 +13,7 @@ unique_match visible enabled gradable has_rules same_route same_frame
 any_measured_rule_failed all_rules_positively_satisfied
 ```
 
-Send all fifteen flags on a single line. Each JSON array contains four integers.
+Send all fifteen flags on a single line. Each JSON array contains six integers.
 
 | Index | Decision | Values |
 | --- | --- | --- |
@@ -21,13 +21,17 @@ Send all fifteen flags on a single line. Each JSON array contains four integers.
 | 1 | Receipt replay | 0 current, 1 closed, 2 frozen, 3 expired, 4 active with newer lease |
 | 2 | Pin measurement eligibility | 0 skip, 1 measure |
 | 3 | Pin verdict | 0 needs review, 1 still failing, 2 cleared |
+| 4 | Matrix cell | 0 incomparable, 1 pass, 2 fail, 3 observed, 4 skipped |
+| 5 | Matrix run | 0 incomparable, 1 pass, 2 fail, 3 observed, 4 incomplete |
+
+For exhaustive matrix comparisons, the harness also reads columns 1–6 and 14–15 as skip, missing, capture only, readable baseline, readable candidate, blocked, failed and passed. Columns 7, 3, 8, 14 and 15 supply nonempty, capture only, all observed, any failure and all complete for the run summary.
 
 Expired sessions reject writes even when frozen. Replay reports a frozen
 session before expiration. Skipped measurements cannot clear a pin. A known
 failure wins over conflicting positive evidence.
 
 The verification host builds the independent model with `prove.sh`. The
-four total functions have seventeen postconditions. Run `check.py --model
+six total functions have twenty-six postconditions. Run `check.py --model
 MODEL --rust CLI` to compare all 32,768 Boolean inputs with both executables
 and a Python reference. These checks assume valid snapshot facts and do not
 establish end-to-end correctness of the host's measurements or transactions.

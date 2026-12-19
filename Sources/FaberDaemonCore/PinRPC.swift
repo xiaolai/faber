@@ -197,10 +197,7 @@ extension DaemonRouter {
         }
         // Element refs are ephemeral. Only a unique, stable native identity in
         // a comparable view can turn a measured issue into a verified result.
-        let matches = after.nodes.filter {
-            $0.nativeId?.isEmpty == false && $0.nativeId == pin.node?.nativeId && $0.role == pin.node?.role
-        }
-        let node = matches.count == 1 ? matches.first : nil
+        let node = pin.matchingNode(in: after)
         let route = before.routeObserved != nil && before.routeObserved == after.routeObserved
         let frame = before.frame.clean.px == after.frame.clean.px && before.frame.toPx == after.frame.toPx
         let eligible: Bool
@@ -228,16 +225,7 @@ extension DaemonRouter {
                 }
             }
         }
-        let state: PinRecord.Verification
-        #if FABER_RUST_CORE
-        switch faber_pin_verdict_v1(eligible, failed, complete) {
-        case 1: state = .stillFailing
-        case 2: state = .cleared
-        default: state = .needsALook
-        }
-        #else
-        state = failed ? .stillFailing : complete ? .cleared : .needsALook
-        #endif
+        let state = PinRecord.verdict(eligible: eligible, failed: failed, complete: complete)
         let crop = try evidence.crop(node: node, x: pin.nx, y: pin.ny, store: artifacts)
         try ledger.verifyPin(pin, against: after, crop: crop, state: state)
     }

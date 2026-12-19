@@ -18,7 +18,16 @@ def reference(closed, expired, frozen, allow, writer, identity,
         [closed, frozen, expired, not identity], 1) if test), 0)
     gate = int(all((unique, visible, enabled, gradable, rules, route, frame)))
     verdict = gate * (1 if failed else 2 if complete else 0)
-    return [write, replay, gate, verdict]
+    cell = 0
+    if closed:
+        cell = 4
+    elif not expired:
+        if frozen and writer:
+            cell = 3
+        elif not frozen and not identity and allow and writer:
+            cell = 2 if failed else complete
+    summary = (3 if visible else 4) if frozen else (2 if failed else complete)
+    return [write, replay, gate, verdict, cell, summary if unique else 0]
 
 
 def compare(rows, model, rust):

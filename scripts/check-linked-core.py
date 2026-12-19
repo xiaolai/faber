@@ -24,10 +24,16 @@ def fixture(bright):
 def exercise(binaries, root):
     env = dict(os.environ, FABER_HOME=str(root / "profile"))
     cli, daemon = binaries / "faber", binaries / "faberd"
-    for executable, name in [(cli, "visual_compare"), (daemon, "review_apply")]:
+    required = {
+        cli: ("visual_compare", "project_parse", "project_validate", "icon_export_plan"),
+        daemon: ("review_apply", "review_transaction", "review_history", "matrix_cell",
+                 "checkpoint_step", "parity_web"),
+    }
+    for executable, names in required.items():
         symbols = subprocess.check_output(["nm", str(executable)], text=True)
-        if f" T _faber_{name}_v1" not in symbols:
-            raise RuntimeError(f"Missing linked Rust operation {name}")
+        for name in names:
+            if f" T _faber_{name}_v1" not in symbols:
+                raise RuntimeError(f"{executable.name} lacks linked Rust operation {name}")
 
     def run(*args, success=True):
         result = subprocess.run([cli, *args, "--json"], env=env, text=True,

@@ -90,7 +90,14 @@ extension DaemonRouter {
             }
             // Separate capture status (OBSERVED/SKIPPED) from formal A/B verification verdict.
             // matrix.run is capture-only (no Baseline A) and NEVER produces a formal PASS verdict.
-            let captureStatus = reason == nil ? "OBSERVED" : "SKIPPED"
+            let assessed = ReviewEvidenceAvailability.assess(
+                captureOnly: true, captureStatus: reason == nil ? nil : "SKIPPED",
+                verdict: nil, legacy: nil, before: false, after: cell["afterPath"] != nil,
+                missing: reason, reason: nil
+            )
+            let captured = assessed.status == "observed"
+            complete = complete && captured
+            let captureStatus = captured ? "OBSERVED" : "SKIPPED"
             cell["captureStatus"] = .string(captureStatus)
             cell["status"] = .string(captureStatus)
             cell["verificationVerdict"] = .string("INCOMPARABLE")
@@ -98,7 +105,8 @@ extension DaemonRouter {
                 reason ?? "Capture-only run (matrix.run): no Baseline (A) available for formal A/B verification."
             )
             // Legacy wire field: describes capture check only, never formal A/B pass.
-            cell["passed"] = .bool(reason == nil)
+            cell["passed"] = .bool(captured)
+            cell["formallyPassed"] = .bool(assessed.passed)
             cells.append(.object(cell))
         }
 

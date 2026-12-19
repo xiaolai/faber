@@ -25,7 +25,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let replay = faber_design_replay_v1(closed, expired, frozen, identity);
         let gate = faber_pin_gate_v1(unique, visible, enabled, gradable, rules, route, frame);
         let verdict = faber_pin_verdict_v1(gate, failed, complete);
-        println!("[{write},{replay},{},{verdict}]", u8::from(gate));
+        let cell = faber_matrix_cell_v1(
+            closed, expired, frozen, allow, writer, identity, failed, complete,
+        );
+        let summary = faber_matrix_summary_v1(unique, frozen, visible, failed, complete);
+        println!(
+            "[{write},{replay},{},{verdict},{cell},{summary}]",
+            u8::from(gate)
+        );
     }
     Ok(())
 }

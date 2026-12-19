@@ -1,4 +1,7 @@
 import Foundation
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 #if canImport(ImageIO)
 import ImageIO
 #endif
@@ -221,24 +224,31 @@ public enum ReviewEvidenceAvailability {
         evidenceStatuses: [String?],
         captureOnly: Bool
     ) -> (verdict: String, detail: String) {
-        guard !states.isEmpty else {
-            return ("INCOMPARABLE", "0 cells — empty matrix cannot pass")
-        }
-        if captureOnly {
-            let observedCount = zip(states, evidenceStatuses).filter { state, rawStatus in
-                rawStatus?.lowercased() == "observed" && state.hasReadableAfter
-            }.count
-            let skippedCount = states.count - observedCount
-            let verdict = skippedCount == 0 ? "OBSERVED" : "INCOMPLETE"
-            return (verdict, "\(observedCount)/\(states.count) cells observed (capture-only, unverified)")
-        }
+        let observed = zip(states, evidenceStatuses).filter { state, rawStatus in
+            rawStatus?.lowercased() == "observed" && state.hasReadableAfter
+        }.count
         let failCount = states.filter { !$0.isFormallyPassed && !$0.isIncomparable }.count
-        let passCount = states.filter(\.isFormallyPassed).count
+        let passCount = states.filter { $0.isFormallyPassed && !$0.isIncomparable
+            && $0.hasReadableBefore && $0.hasReadableAfter }.count
         let incompleteCount = states.count - failCount - passCount
-        if failCount > 0 {
+        let code: UInt8
+        #if FABER_RUST_CORE
+        code = faber_matrix_summary_v1(!states.isEmpty, captureOnly, observed == states.count,
+                                       failCount > 0, passCount == states.count)
+        #else
+        if states.isEmpty { code = 0 }
+        else if captureOnly { code = observed == states.count ? 3 : 4 }
+        else if failCount > 0 { code = 2 }
+        else { code = incompleteCount > 0 ? 0 : 1 }
+        #endif
+        if states.isEmpty { return ("INCOMPARABLE", "0 cells — empty matrix cannot pass") }
+        if code == 3 || code == 4 {
+            return (code == 3 ? "OBSERVED" : "INCOMPLETE", "\(observed)/\(states.count) cells observed (capture-only, unverified)")
+        }
+        if code == 2 {
             return ("FAIL", "\(passCount)/\(states.count) passed, \(failCount) failed, \(incompleteCount) incomplete")
         }
-        if incompleteCount > 0 {
+        if code != 1 {
             return ("INCOMPARABLE", "\(passCount)/\(states.count) passed, \(incompleteCount) incomparable/incomplete")
         }
         return ("PASS", "\(passCount)/\(states.count) cells formally verified")

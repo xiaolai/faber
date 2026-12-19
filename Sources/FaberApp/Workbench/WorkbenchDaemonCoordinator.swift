@@ -847,58 +847,13 @@ extension WorkbenchViewModel {
 
         let inferredProduct = cell.browserProduct ?? Self.inferredBrowserProduct(for: cell.target)
 
-        // Formal PASS requires: non-capture-only run, both A & B images present, no error/missing reason,
-        // and explicit PASS verdict (or explicit `passed == true` when formal verdict is absent — never `?? true`).
-        let formallyPassed: Bool
-        let evidenceStatus: String
-        let incomparableReason: String?
-
-        if let missingReason, !missingReason.isEmpty {
-            formallyPassed = false
-            evidenceStatus = captureStatus == "SKIPPED" ? "skipped" : "incomparable"
-            incomparableReason = missingReason
-        } else if captureOnly || rawVerdict == "INCOMPARABLE" || !hasBefore || !hasAfter {
-            formallyPassed = false
-            if captureStatus == "SKIPPED" {
-                evidenceStatus = "skipped"
-            } else if captureOnly && hasAfter {
-                evidenceStatus = "observed"
-            } else {
-                evidenceStatus = "incomparable"
-            }
-            if let explicit = cell.incomparableReason, !explicit.isEmpty {
-                incomparableReason = explicit
-            } else if captureOnly {
-                incomparableReason = "Capture-only (OBSERVED): no Baseline (A) for formal verification."
-            } else if !hasBefore && !hasAfter {
-                incomparableReason = "Incomparable: Missing both Baseline (A) and Candidate (B) captures."
-            } else if !hasBefore {
-                incomparableReason = "Incomparable: Missing Baseline (A) capture."
-            } else {
-                incomparableReason = "Incomparable: Missing Candidate (B) capture."
-            }
-        } else if rawVerdict == "FAIL" {
-            formallyPassed = false
-            evidenceStatus = "fail"
-            incomparableReason = nil
-        } else if rawVerdict == "PASS" {
-            formallyPassed = true
-            evidenceStatus = "pass"
-            incomparableReason = nil
-        } else if cell.passed == true {
-            formallyPassed = true
-            evidenceStatus = "pass"
-            incomparableReason = nil
-        } else if cell.passed == false {
-            formallyPassed = false
-            evidenceStatus = "fail"
-            incomparableReason = nil
-        } else {
-            // cell.passed == nil without formal PASS verdict MUST NEVER default to true!
-            formallyPassed = false
-            evidenceStatus = "incomparable"
-            incomparableReason = "Incomparable: Missing formal verification verdict."
-        }
+        let assessment = ReviewEvidenceAvailability.assess(
+            captureOnly: captureOnly, captureStatus: captureStatus, verdict: rawVerdict, legacy: cell.passed,
+            before: hasBefore, after: hasAfter, missing: missingReason, reason: cell.incomparableReason
+        )
+        let formallyPassed = assessment.passed
+        let evidenceStatus = assessment.status
+        let incomparableReason = assessment.reason
 
         let tag: ReviewFindingTag
         if incomparableReason != nil {

@@ -74,21 +74,23 @@ The following decisions have moved into Rust. The last column identifies work le
 
 | Crate under core | Rust decisions in linked builds | Remaining host work |
 |---|---|---|
-| review | Lease transitions, delivery and observation checks, replay currency | Authorization, capture, version creation, transactions, event persistence |
-| project | Posture validity, foldable eligibility, platform order, device and viewport defaults | YAML parsing, discovery, explicit overrides, starter projects |
-| evidence | Design lease and replay eligibility, pin verification and verdict | Identity lookup, evidence gathering, history and export |
+| review | Lease transitions, mutation acceptance, revision creation, replay, session refresh and late frame rejection, transaction sequencing, SQL statement catalog, quota, log windows, foreground watching | Authorization and request decoding, synchronous SQLite port, image reads, polling and async transport |
+| project | YAML tree, numbers and diagnostics, normalized manifest references, geometry, operation eligibility, target defaults and platform ordering | Codable wire shape, command and desktop bindings, legacy upgrades, discovery and file access |
+| evidence | Design lease and replay, pin verification, matrix evidence classification and summary | Evidence collection, positive rule measurements, artifact decode, export and messages |
 | visual | Masked pixel classification, coverage, RGBA heatmap, RGB windowed SSIM | Decode, mask rasterization, dHash, final thresholds, structural and run comparisons |
 | policy | Optical limits and warning flags shared by audit and inspector | Ink and contrast measurement, localization |
-| icon | Document constraints, background plate selection and layer move ranks | Layer identity, asset management, transformations, undo, rendering, export |
+| icon | Edit and transform checks, move and delete, reset, draw geometry, snapshot and undo choices, export ordering and publication eligibility | Asset identity, undo stack, native rasterization and platform compilers, file replacement and recovery I/O |
 | conformance | Blocking status, skipped and failed audits, desktop exit policy, SDK freshness | Analyzer execution, source parsing, registry storage, diagnostics |
-| resources | Admission, eviction eligibility and priority | Inventory, locks, actual reservations, checkpoints and recovery |
-| parity | Hint precedence and thresholds for geometry, style and scrolling | Browser sessions, DOM matching, evidence and navigation |
+| resources | Admission and eviction, FIFO promotion, reservation recovery and cancellation, checkpoint and resume compensation | Inventory, host locks and persistence, invoking hypervisors |
+| parity | Browser operation sequencing, matrix publication, engine dispatch, refresh fences and parity thresholds | Browser transport, DOM queries, driver handles, navigation and evidence collection |
 | workbench | Compare eligibility, column limit, posture visibility and broadcast | Selection, drafts, window routing, session coordination |
 
 The domain CLIs expose numerical test inputs with `--json`. They are not wire replacements for existing `faber` commands. The latter retain their public receipt formats. The C header in [FaberExports.h](../Sources/FaberRust/include/FaberExports.h) is the native entry point. Keep the numeric ID maps in each header local to that ABI. The icon and project platform IDs have different meanings.
 
-### Next service boundary
+### Verification and remaining boundaries
 
-Move one whole transaction at a time. Begin with an authorized Review issue command. Supply a snapshot including the current revision, cursor, prior operation receipt, caller scope and clock. Let the portable application layer own ordering, validations, next state and event construction. Have the host atomically persist those results under an expected cursor. Return the stored receipt on retry. Exercise conflicts across processes and crash recovery before retiring the legacy path. Extend that interface to project edits and pin updates. VM commands also need durable intent and reconciliation before an adapter can safely repeat an external action.
+The linked Review port runs BEGIN, application, COMMIT and any required ROLLBACK under the ledger lock. Failed BEGIN does not roll back a caller transaction. A rejected commit restores the activity snapshot. The event append checks the previous cursor and operation receipts reference a matching event. The host still owns the connection and binds Swift wire payloads. Tests cover deferred commit failure, reopen, replay, invalid streams and late frames.
 
-The current build still contains Swift reference implementations, direct GUI persistence and macOS-specific services. Delete each reference after its replacement runs through the default build graph and the compatibility fixtures can exercise it independently. Full platform ports require additional native bindings and host capability tests.
+Run the independent models with `verification/run.py` on the proof machine and check the report against the source tree with `--check-inputs`. Rattle is absent from the product build graph. Proofs cover the stated total functions. They do not establish parser correctness, SQLite durability, actual guest behavior or platform rendering. Run `scripts/check-review-core.sh` for the clean offline build, both Swift test configurations for adapters, and `scripts/check-linked-core.py` against the linked binaries on an isolated Mac.
+
+The application still contains Swift orchestration in project discovery, local pins, device and browser effects, native rendering, and persistence adapters. The Swift reference configuration remains available for plain SwiftPM. The packaged build uses the linked path. A successful capture and a passing A/B comparison have separate meanings. A cached audit without a positive measurement cannot clear a pin.

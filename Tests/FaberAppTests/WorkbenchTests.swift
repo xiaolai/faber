@@ -664,6 +664,9 @@ struct WorkbenchTests {
         await vm.reverifyPin(id: pin.pinId)
         let verified = try #require(vm.pins.first(where: { $0.pinId == pin.pinId }))
         #expect(verified.verifyState == .stillFailing)
+        vm.updateAuditReceipt(try AuditReceipt(platform: .ios, findings: []), for: "iosMain")
+        await vm.reverifyPin(id: pin.pinId)
+        #expect(vm.pins.first(where: { $0.pinId == pin.pinId })?.verifyState == .needsALook)
         #expect(PinVerifyBadge.title(.stillFailing) == "Still failing")
         _ = HIGInspectorCard(viewModel: vm).body
     }

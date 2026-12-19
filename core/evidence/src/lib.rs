@@ -99,6 +99,47 @@ pub extern "C" fn faber_pin_verdict_v1(eligible: bool, failed: bool, complete: b
     status as u32
 }
 
+/// Cell 0 incomparable, 1 pass, 2 fail, 3 observed, 4 skipped.
+/// Fail dominates conflicting verdict fields. Capture never counts as a pass.
+#[no_mangle]
+pub extern "C" fn faber_matrix_cell_v1(
+    skip: bool,
+    missing: bool,
+    capture: bool,
+    before: bool,
+    after: bool,
+    blocked: bool,
+    fail: bool,
+    pass: bool,
+) -> u8 {
+    match () {
+        _ if skip => 4,
+        _ if missing => 0,
+        _ if capture && after => 3,
+        _ if capture || blocked || !before || !after => 0,
+        _ if fail => 2,
+        _ => u8::from(pass),
+    }
+}
+
+/// Summary uses the same codes except 4 means incomplete capture.
+#[no_mangle]
+pub extern "C" fn faber_matrix_summary_v1(
+    any: bool,
+    capture: bool,
+    observed: bool,
+    failed: bool,
+    complete: bool,
+) -> u8 {
+    match (any, capture, observed, failed) {
+        (false, ..) => 0,
+        (_, true, true, _) => 3,
+        (_, true, false, _) => 4,
+        (_, _, _, true) => 2,
+        _ => u8::from(complete),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

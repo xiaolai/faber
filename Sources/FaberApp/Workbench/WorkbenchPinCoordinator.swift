@@ -322,25 +322,8 @@ extension WorkbenchViewModel {
 
     private func localPinVerification(id: String) -> PinRecord.Verification {
         guard let pin = pins.first(where: { $0.pinId == id }),
-              let target = targetState(id: pin.targetId),
-              let observation = target.latestObservation,
-              let node = pin.node,
-              let nativeID = node.nativeId,
-              !nativeID.isEmpty,
-              !pin.measuredRuleIds.isEmpty else {
-            return .needsALook
-        }
-        let matches = observation.nodes.filter { $0.nativeId == nativeID && $0.role == node.role }
-        guard matches.count == 1, let current = matches.first, let receipt = target.auditReceipt else {
-            return .needsALook
-        }
-        let stillFailing = receipt.findings.contains { finding in
-            finding.ref == current.ref
-                && pin.measuredRuleIds.contains(finding.ruleId)
-                && finding.confidence == .measured
-                && finding.mutedReason == nil
-        }
-        return stillFailing ? .stillFailing : .cleared
+              let target = targetState(id: pin.targetId) else { return .needsALook }
+        return pin.cachedVerdict(observation: target.latestObservation, audit: target.auditReceipt)
     }
 
     private func hitTestNodes(in obs: InspectObservation, normalizedX: Double, normalizedY: Double) -> [InspectNode] {

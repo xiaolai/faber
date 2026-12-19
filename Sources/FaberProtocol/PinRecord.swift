@@ -1,3 +1,7 @@
+#if FABER_RUST_CORE
+import FaberRust
+#endif
+
 /// The confirmed selection and its reproducible agent brief. A nil node pins an area.
 /// A verification result never changes the human-controlled resolution status.
 public struct PinRecord: Codable, Hashable, Sendable {
@@ -104,5 +108,38 @@ public struct PinRecord: Codable, Hashable, Sendable {
         guard try c.decode(String.self, forKey: .scope) == scope else {
             throw AgentContractError.invalid("invalid pin scope")
         }
+    }
+}
+
+extension PinRecord {
+    package func matchingNode(in observation: InspectObservation) -> InspectNode? {
+        guard let node, let stableID = node.nativeId, !stableID.isEmpty else { return nil }
+        let matches = observation.nodes.filter { $0.nativeId == stableID && $0.role == node.role }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    package static func verdict(eligible: Bool, failed: Bool, complete: Bool) -> Verification {
+        #if FABER_RUST_CORE
+        switch faber_pin_verdict_v1(eligible, failed, complete) {
+        case 1: return .stillFailing
+        case 2: return .cleared
+        default: return .needsALook
+        }
+        #else
+        guard eligible else { return .needsALook }
+        return failed ? .stillFailing : complete ? .cleared : .needsALook
+        #endif
+    }
+
+    /// A cached audit can identify an outstanding finding. Only a fresh,
+    /// comparable observation with positive measurements can clear one.
+    package func cachedVerdict(observation: InspectObservation?, audit: AuditReceipt?) -> Verification {
+        guard let observation, let current = matchingNode(in: observation),
+              let ref = current.ref, let audit, !measuredRuleIds.isEmpty else { return .needsALook }
+        let failed = audit.findings.contains {
+            $0.ref == ref && measuredRuleIds.contains($0.ruleId)
+                && $0.confidence == .measured && $0.mutedReason == nil
+        }
+        return Self.verdict(eligible: true, failed: failed, complete: false)
     }
 }
