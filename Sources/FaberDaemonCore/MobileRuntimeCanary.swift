@@ -212,9 +212,11 @@ struct MobileRuntimeCanary {
                   try probe(["emu", "avd", "name"]).split(whereSeparator: \.isNewline).first == Substring(name)
             else { throw DoctorFailure.incompatible("AVD boot, serial, ABI or SDK identity did not match.") }
             let adapter = AndroidLiveAdapter(executor: executor, adbExecutable: adb)
+            let statesOutput = try? probe(["shell", "cmd", "device_state", "print-states"])
             for posture in [DevicePosture.folded, .halfOpen, .unfolded] {
-                _ = try probe(["shell", "cmd", "device_state", "state", String(posture.androidDeviceStateID!)])
-                try adapter.verifyPosture(posture, device: serial, host: nil)
+                let stateID = posture.androidDeviceStateID(fromPrintStates: statesOutput) ?? posture.androidDeviceStateID!
+                _ = try probe(["shell", "cmd", "device_state", "state", String(stateID)])
+                try adapter.verifyPosture(posture, device: serial, host: nil, expectedStateID: stateID)
             }
             try verify(live, kind: .continuousVideo)
         }
