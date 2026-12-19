@@ -1526,6 +1526,8 @@ struct LiveWallTests {
             #expect(!codeOnly.contains("WKWebView"))
             #expect(!codeOnly.contains("LiveWebSurfaceView"))
             #expect(!codeOnly.contains("runLiveSyncLoop"))
+            // UNKNOWN and INCOMPATIBLE can both offer setup for an installed guest.
+            #expect(!codeOnly.contains("Runtime Not Provisioned"))
         }
     }
 }

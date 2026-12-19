@@ -205,9 +205,9 @@
     "sha256": "5af58b99b9d8ce600295f77b987a21848a695ad320b57f195ac397851755b9e2"
   },
   "Sources/FaberApp/LiveWall/MediaSocketFrameView.swift": {
-    "reason": "Draws frames and highlights and projects coordinates. LiveWallPolicy supplies compliance results.",
+    "reason": "Presents an offline frame and preserves runtime remediation without inferring installation state from the availability of setup controls.",
     "role": "presentation",
-    "sha256": "119ff7d0098a7730a83b7395fc0a3309a83d5e3e5a6b5891c8b22fa42e0aa86a"
+    "sha256": "19dbc1ed9bed4ae2f17d476a50637059edc6bc3c4fdfdaf8e03b691cea296db3"
   },
   "Sources/FaberApp/Settings/FaberPermissionsManager.swift": {
     "reason": "Native macOS bookmark, system permission and settings integrations.",
