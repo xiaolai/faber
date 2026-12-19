@@ -494,6 +494,19 @@ struct FaberV3CLIIntegrationTests {
 
         let portableDir = tmp.appendingPathComponent("portable-share", isDirectory: true)
         try FileManager.default.createDirectory(at: portableDir, withIntermediateDirectories: true)
+        // A portable Python adapter must run from the same Rust binary shipped with the app.
+        let helperBuild = Process()
+        helperBuild.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        helperBuild.currentDirectoryURL = Self.packageRootURL
+        helperBuild.arguments = ["cargo", "build", "--frozen", "--manifest-path", "core/Cargo.toml",
+                                 "--target-dir", "core/target", "--release", "-p", "faber-conformance"]
+        try helperBuild.run()
+        helperBuild.waitUntilExit()
+        try #require(helperBuild.terminationStatus == 0)
+        try FileManager.default.copyItem(
+            at: Self.packageRootURL.appendingPathComponent("core/target/release/faber-conformance"),
+            to: portableDir.appendingPathComponent("faber-conformance")
+        )
         try FileManager.default.copyItem(
             at: Self.packageRootURL.appendingPathComponent("conformance"),
             to: portableDir.appendingPathComponent("conformance")

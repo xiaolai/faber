@@ -2,18 +2,28 @@
 from __future__ import annotations
 
 import atexit
+import functools
 import json
 from pathlib import Path
 import subprocess
 import threading
 
 
-def command(root: Path) -> list[str]:
+@functools.lru_cache(maxsize=1)
+def command(root: Path) -> tuple[str, ...]:
     manifest = root / "core/conformance/Cargo.toml"
     if manifest.is_file():
-        return ["cargo", "run", "--frozen", "--quiet", "--manifest-path", str(manifest), "--"]
+        build = subprocess.check_output([
+            "cargo", "build", "--frozen", "--quiet", "--manifest-path", str(manifest),
+            "--bin", "faber-conformance", "--message-format=json",
+        ], text=True, timeout=90)
+        for line in build.splitlines():
+            item = json.loads(line)
+            if item.get("executable") and item["target"]["name"] == "faber-conformance":
+                return (item["executable"],)
+        raise FileNotFoundError("Cargo did not produce the conformance helper")
     if (root / "faber-conformance").is_file():
-        return [str(root / "faber-conformance")]
+        return (str(root / "faber-conformance"),)
     if root.name == "Resources":
         helpers = root.parent / "Helpers"
         candidates = [helpers / name for name in ("faber-conformance", "faber-conformance-dev")]
@@ -24,7 +34,7 @@ def command(root: Path) -> list[str]:
         candidates = []
     for path in candidates:
         if path.is_file():
-            return [str(path)]
+            return (str(path),)
     raise FileNotFoundError("Missing packaged faber-conformance helper")
 
 
@@ -54,7 +64,7 @@ def evaluate(operation, *args):
     with _lock:
         if _worker is None:
             args = command(Path(__file__).resolve().parents[1])
-            _worker = subprocess.Popen(args + ["grade", "--json"], text=True,
+            _worker = subprocess.Popen([*args, "grade", "--json"], text=True,
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         _worker.stdin.write(line + "\n")
         _worker.stdin.flush()

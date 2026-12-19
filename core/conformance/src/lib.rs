@@ -1,4 +1,5 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
+pub mod catalog;
 pub mod grading;
 pub mod receipts;
 pub mod rules;

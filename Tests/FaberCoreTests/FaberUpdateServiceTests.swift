@@ -791,6 +791,28 @@ struct FaberUpdateServiceTests {
         #expect(calls?.contains("bootout") != true)
     }
 
+    @Test("Conformance helper upgrades protect unmanaged copies and roll back managed ones",
+          arguments: ["replace", "rollback", "wrapper"])
+    func conformanceHelperUpgrade(mode: String) throws {
+        let env = try SwapScriptTestFixture.create(failDaemonHealth: mode == "rollback")
+        defer { env.cleanup() }
+        let installed = env.cliBinDir.appendingPathComponent("faber-conformance")
+        let bundled = env.targetAppURL.appendingPathComponent("Contents/Helpers/faber-conformance")
+        try Data("OLD".utf8).write(to: bundled)
+        let original = mode == "wrapper" ? "CUSTOM" : "OLD"
+        try Data(original.utf8).write(to: installed)
+        let script = FaberUpdateVerifier.buildAtomicSwapScript(
+            parentPID: 999_999, stagedAppPath: env.stagedAppURL.path, targetAppPath: env.targetAppURL.path,
+            daemonPlistPath: env.daemonPlistURL.path, cliInstallDir: env.cliBinDir.path,
+            stagingRootPath: env.stagingRootURL.path, failureLogPath: env.failureLogURL.path,
+            backupToken: "test-conformance", parentWaitMaxIterations: 2, readinessMaxIterations: 2,
+            launchctlPath: env.fakeLaunchctlURL.path, openPath: env.fakeOpenURL.path)
+        let result = try env.runScript(script)
+        #expect((result.exitCode == 0) == (mode == "replace"))
+        let content = try String(contentsOf: installed, encoding: .utf8)
+        #expect(content.contains(mode == "replace" ? "NEW_CONFORMANCE" : original))
+    }
+
     @Test("Executable swap script updates bundle-matched CLI copies, preserves custom user wrappers, verifies daemon.health, and cleans staging")
     func executableSwapScriptHappyPathAndCLIOwnership() throws {
         let env = try SwapScriptTestFixture.create(customUserFaberWrapper: true)
@@ -824,6 +846,9 @@ struct FaberUpdateServiceTests {
         // Bundle-matched ~/.local/bin/faberd WAS refreshed along with share/faber resources.
         let faberdCLI = try String(contentsOf: env.cliBinDir.appendingPathComponent("faberd"), encoding: .utf8)
         #expect(faberdCLI.contains("NEW_FABERD_0.3.5"))
+        let helper = env.cliBinDir.appendingPathComponent("faber-conformance")
+        #expect(FileManager.default.isExecutableFile(atPath: helper.path))
+        #expect(try String(contentsOf: helper, encoding: .utf8).contains("NEW_CONFORMANCE"))
         let updatedSchema = try String(contentsOf: env.cliShareDir.appendingPathComponent("schemas/marker.json"), encoding: .utf8)
         #expect(updatedSchema == #"{"version":"0.3.5"}"#)
 
@@ -896,6 +921,7 @@ struct FaberUpdateServiceTests {
         #expect(try String(contentsOf: env.cliBinDir.appendingPathComponent("faber"), encoding: .utf8).contains("OLD_FABER"))
         #expect(try String(contentsOf: env.cliBinDir.appendingPathComponent("faberd"), encoding: .utf8).contains("OLD_FABERD"))
         #expect(try String(contentsOf: env.cliShareDir.appendingPathComponent("schemas/marker.json"), encoding: .utf8) == #"{"version":"0.3.4"}"#)
+        #expect(!FileManager.default.fileExists(atPath: env.cliBinDir.appendingPathComponent("faber-conformance").path))
         // Newly added `guidelines/` directory introduced by 0.3.5 MUST be removed on rollback!
         #expect(!FileManager.default.fileExists(atPath: env.cliShareDir.appendingPathComponent("guidelines").path))
         #expect(try String(contentsOf: env.daemonPlistURL, encoding: .utf8).contains("OLD_PLIST_MARKER"))
@@ -1029,6 +1055,13 @@ private struct SwapScriptTestFixture {
         try oldFaberdScript.write(to: oldTargetFaberd, atomically: true, encoding: .utf8)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: oldTargetFaber.path)
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: oldTargetFaberd.path)
+
+        let adapter = stagedApp.appendingPathComponent("Contents/Resources/conformance/core_adapter.py")
+        try fm.createDirectory(at: adapter.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: adapter)
+        let conformance = stagedApp.appendingPathComponent("Contents/Helpers/faber-conformance")
+        try "#!/bin/sh\necho NEW_CONFORMANCE\n".write(to: conformance, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: conformance.path)
 
         let stagedFaberBody = failDaemonHealth
             ? "#!/bin/sh\necho '{\"mode\":\"local\",\"daemon\":null}'\nexit 0\n"

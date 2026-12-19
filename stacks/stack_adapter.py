@@ -28,7 +28,7 @@ def probe_cmd(cmd: List[str]) -> Dict[str, Any]:
 
 def assess(name: str, tools: Dict[str, Any], sdk: bool = False) -> Dict[str, Any]:
     host = platform.system()
-    args = command(Path(__file__).resolve().parents[1])
+    args = list(command(Path(__file__).resolve().parents[1]))
     args.extend(["stack", "--json", name, host, str(int(sdk))])
     args.extend(k for k, v in tools.items() if v["found"])
     result = json.loads(subprocess.check_output(args, text=True, timeout=30))

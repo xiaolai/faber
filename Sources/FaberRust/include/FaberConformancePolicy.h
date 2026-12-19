@@ -17,3 +17,5 @@ uint8_t faber_grade_v1(bool pass, bool fail, bool infra);
 uint8_t faber_rule_rank_v1(bool id, bool alias, bool scoped, bool engine);
 uint8_t faber_rule_scope_v1(bool start, bool end, bool valid, bool applies);
 bool faber_rule_search_v1(const uint8_t *value, size_t n, const uint8_t *term, size_t m);
+// 0 keep, 1 add, 2 replace, 3 abort. Flags encode linked, needed, executable, exists, owned.
+uint8_t faber_helper_plan_v1(bool linked, bool needed, bool executable, bool exists, bool owned);

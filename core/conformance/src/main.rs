@@ -98,8 +98,19 @@ fn main() -> ExitCode {
                 rules::gate_exit(native, sdk),
                 u8::from(rules::numeric(native, sdk, a, b, c, d)),
                 rules::finding(native, sdk),
+                faber_helper_plan_v1(native, sdk, a, b, c),
             ];
             println!("{policy:?}");
+            let lifecycle = [
+                catalog::citation(native, sdk, a, b),
+                u8::from(catalog::sdk_change(native, sdk)),
+                catalog::candidate(native, sdk, a, b, c, d),
+                catalog::promote(native, sdk, a, b, c, d),
+                catalog::refresh(native, sdk, a, b),
+                catalog::region(native, sdk, a, b),
+                catalog::screen(native, sdk, a),
+            ];
+            println!("{lifecycle:?}");
         }
         return ExitCode::SUCCESS;
     }

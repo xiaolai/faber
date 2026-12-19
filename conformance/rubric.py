@@ -9,6 +9,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
+from .core_adapter import evaluate
 from .grader import Image, Rect, extract_geometry_from_inspect, observation_infra_reason
 from .guidelines import load_platform_patterns, platform_key
 
@@ -111,14 +112,15 @@ def _region(data: dict, file: Optional[Path]) -> Optional[dict]:
                                  or rect.right > viewport.right or rect.bottom > viewport.bottom):
             continue
         visible.append(node)
-    if len(visible) == 1:
+    selection = evaluate("region", len(visible) == 1, _valid(viewport), file is not None, bool(visible))
+    if selection == 1:
         node = visible[0]
         region.update(elementId=node.element_id, bounds=asdict(node.rect), quote=node.role)
-    elif _valid(viewport):
+    elif selection == 2:
         region.update(bounds=asdict(viewport), quote="viewport")
-    elif file is not None:
+    elif selection == 3:
         region.update(bounds=asdict(Rect(0, 0, width, height)), units="px", quote="frame")
-    elif visible:
+    elif selection == 4:
         x, y = min(n.rect.x for n in visible), min(n.rect.y for n in visible)
         union = Rect(x, y, max(n.rect.right for n in visible) - x, max(n.rect.bottom for n in visible) - y)
         region.update(bounds=asdict(union), quote="visible controls")
@@ -155,9 +157,10 @@ def build_rubric(platform: str, metadata: dict, excluded: set, *, inspect: Optio
         candidates = []
     seen = set()
     for screen, data, file in candidates:
-        if screen in seen or not _usable(data, platform):
+        disposition = evaluate("screen", screen in seen, _usable(data, platform), len(seen), MAX_SCREENS)
+        if disposition == 0:
             continue
-        if len(seen) == MAX_SCREENS:
+        if disposition == 2:
             shelf["truncated"] = True
             break
         try:

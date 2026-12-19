@@ -202,6 +202,19 @@ struct ConformanceBridgeTests {
         let copiedConformance = copiedRoot.appendingPathComponent("conformance", isDirectory: true)
         let copiedStacks = copiedRoot.appendingPathComponent("stacks", isDirectory: true)
         try FileManager.default.createDirectory(at: copiedRoot, withIntermediateDirectories: true)
+        // A portable Python adapter must run from the same Rust binary shipped with the app.
+        let helperBuild = Process()
+        helperBuild.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        helperBuild.currentDirectoryURL = Self.repoRootURL
+        helperBuild.arguments = ["cargo", "build", "--frozen", "--manifest-path", "core/Cargo.toml",
+                                 "--target-dir", "core/target", "--release", "-p", "faber-conformance"]
+        try helperBuild.run()
+        helperBuild.waitUntilExit()
+        try #require(helperBuild.terminationStatus == 0)
+        try FileManager.default.copyItem(
+            at: Self.repoRootURL.appendingPathComponent("core/target/release/faber-conformance"),
+            to: copiedRoot.appendingPathComponent("faber-conformance")
+        )
         try FileManager.default.copyItem(at: Self.conformanceDirURL, to: copiedConformance)
         try FileManager.default.copyItem(
             at: Self.conformanceDirURL.deletingLastPathComponent().appendingPathComponent("stacks"),

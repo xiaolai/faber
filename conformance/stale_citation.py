@@ -8,6 +8,8 @@ instead of failing the project, and the HIG Atlas copy is
 
 from __future__ import annotations
 
+from .core_adapter import evaluate as decide
+
 import hashlib
 import json
 import re
@@ -24,13 +26,9 @@ def digest_json(value: Any) -> str:
 
 
 def classify(recorded_sha256: str, observed_sha256: Optional[str], *, verified: bool) -> str:
-    if not verified:
-        return "PARTIAL"
-    if not recorded_sha256:
-        return "PARTIAL"
-    if observed_sha256 and observed_sha256 != recorded_sha256:
-        return "STALE_CITATION"
-    return "OK"
+    status = decide("citation", verified, bool(recorded_sha256), bool(observed_sha256),
+                    observed_sha256 != recorded_sha256)
+    return ("PARTIAL", "OK", "STALE_CITATION")[status]
 
 
 def needs_a_look(count: int) -> str:
@@ -75,11 +73,9 @@ def evaluate(
     for rule_id, citation_id in sorted(rule_citations.items()):
         entry = ledger.get(citation_id, {})
         recorded = str(entry.get("content_sha256") or "")
-        verified = bool(entry.get("verified", True)) and bool(recorded)
+        verified = bool(entry.get("verified", True))
         observed_sha = observed.get(citation_id)
         status = classify(recorded, observed_sha, verified=verified and citation_id in ledger)
-        if citation_id not in ledger:
-            status = "PARTIAL"
         item = {
             "rule": rule_id,
             "citation": citation_id,
@@ -120,6 +116,5 @@ def brake_findings(
 
 def sdk_bump_creates_rules(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     """The SDK clock must not add HIG rules. Returns True when a bump invented rules."""
-    return list(before.get("rules") or []) != list(after.get("rules") or []) and (
-        before.get("sdkVersion") != after.get("sdkVersion")
-    )
+    return decide("sdk", before.get("sdkVersion") != after.get("sdkVersion"),
+                  list(before.get("rules") or []) != list(after.get("rules") or []))

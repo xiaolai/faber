@@ -82,6 +82,23 @@ pub unsafe extern "C" fn faber_rule_search_v1(
     }
 }
 
+/// A standalone adapter must have its matching executable. Never replace a user wrapper.
+#[no_mangle]
+pub extern "C" fn faber_helper_plan_v1(
+    linked: bool,
+    needed: bool,
+    executable: bool,
+    exists: bool,
+    owned: bool,
+) -> u8 {
+    match (linked, needed, executable, exists, owned) {
+        (false, ..) | (_, false, ..) => 0,
+        (_, _, true, false, _) => 1,
+        (_, _, true, true, true) => 2,
+        _ => 3,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

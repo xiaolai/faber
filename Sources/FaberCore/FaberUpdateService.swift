@@ -1,4 +1,5 @@
 #if !FABER_APP_STORE
+import FaberRust
 import FaberProtocol
 import Foundation
 #if canImport(CryptoKit)
@@ -618,7 +619,7 @@ public enum FaberUpdateVerifier {
     }
 
     /// Validates staged bundle identifier, advertised semver + build number, non-downgrade vs installed bundle,
-    /// and presence of BOTH Direct-build helper binaries (`faber` and `faberd`).
+    /// and presence of all required Direct-build helper binaries.
     public static func verifyStagedBundleMetadata(
         stagedAppURL: URL,
         expectedUpdate: FaberAvailableUpdate,
@@ -659,7 +660,12 @@ public enum FaberUpdateVerifier {
             )
         }
 
-        for helperName in ["faber", "faberd"] {
+        var helpers = ["faber", "faberd"]
+        if FileManager.default.fileExists(atPath: stagedAppURL.appendingPathComponent(
+            "Contents/Resources/conformance/core_adapter.py").path) {
+            helpers.append("faber-conformance")
+        }
+        for helperName in helpers {
             let helperURL = stagedAppURL.appendingPathComponent("Contents/Helpers/\(helperName)")
             guard FileManager.default.isExecutableFile(atPath: helperURL.path) else {
                 throw FaberUpdateError.missingDirectHelpers("Contents/Helpers/\(helperName)")
@@ -779,18 +785,54 @@ public enum FaberUpdateVerifier {
         let cliSyncBlock: String
         let cliRollbackBlock: String
         if !qCLIDir.isEmpty {
+            // The swap script outlives this process. Freeze the Rust plan for every
+            // filesystem state it can observe after the application has exited.
+            let helperCases = (0..<32).map { bits -> String in
+                let flags = [16, 8, 4, 2, 1].map { bits & $0 != 0 }
+                let pattern = flags.map { $0 ? "1" : "0" }.joined()
+                let action = faber_helper_plan_v1(flags[0], flags[1], flags[2], flags[3], flags[4])
+                return "\(pattern)) action=\(action) ;;"
+            }.joined(separator: "\n")
             cliSyncBlock = """
             if [ -d \(qCLIDir) ]; then
               DID_SYNC_CLI=0
-              for helper_name in faber faberd; do
-                if [ "$helper_name" = "faber" ]; then
+              for helper_name in faber faberd faber-conformance; do
+                helper_dst=\(qCLIDir)"/${helper_name}"
+                if [ "$helper_name" = "faber-conformance" ]; then
+                  helper_src="${TARGET}/Contents/Helpers/faber-conformance"
+                  old_helper_src="${BACKUP}/Contents/Helpers/faber-conformance"
+                  needed=0; executable=0; exists=0; owned=0
+                  [ -f "${TARGET}/Contents/Resources/conformance/core_adapter.py" ] && needed=1
+                  [ -x "$helper_src" ] && executable=1
+                  if [ -e "$helper_dst" ] || [ -L "$helper_dst" ]; then exists=1; fi
+                  if [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ] && [ -f "$old_helper_src" ] && cmp -s "$helper_dst" "$old_helper_src"; then
+                    owned=1
+                  fi
+                  case "${DID_SYNC_CLI}${needed}${executable}${exists}${owned}" in
+                    \(helperCases)
+                    *) action=3 ;;
+                  esac
+                  case "$action" in
+                    0) continue ;;
+                    1)
+                      tmp_dst=$(mktemp \(qCLIDir)"/.faber-conformance.XXXXXX") || { fail_and_rollback "Could not stage conformance helper."; exit 1; }
+                      if ! (cp "$helper_src" "$tmp_dst" && chmod 755 "$tmp_dst" && ln "$tmp_dst" "$helper_dst"); then
+                        rm -f "$tmp_dst"
+                        fail_and_rollback "Failed to install standalone conformance helper."
+                        exit 1
+                      fi
+                      ADDED_CONFORMANCE="$tmp_dst"
+                      continue ;;
+                    2) : ;;
+                    *) fail_and_rollback "Missing conformance helper or user-owned destination."; exit 1 ;;
+                  esac
+                elif [ "$helper_name" = "faber" ]; then
                   helper_src=\(qNewFaber)
                   old_helper_src="${BACKUP}/Contents/Helpers/faber"
                 else
                   helper_src=\(qNewFaberd)
                   old_helper_src="${BACKUP}/Contents/Helpers/faberd"
                 fi
-                helper_dst=\(qCLIDir)"/${helper_name}"
                 # Only replace standalone copies proven to match the previous bundle's helper.
                 if [ -x "$helper_src" ] && [ -f "$helper_dst" ] && [ ! -L "$helper_dst" ] && [ -f "$old_helper_src" ] && cmp -s "$helper_dst" "$old_helper_src"; then
                   mkdir -p "${CLI_BACKUP_DIR}/bin" || { fail_and_rollback "Failed to create CLI backup directory."; exit 1; }
@@ -857,7 +899,15 @@ public enum FaberUpdateVerifier {
 
             cliRollbackBlock = """
             if [ "$CLI_MODIFIED" -eq 1 ]; then
-              for helper_name in faber faberd; do
+              if [ -n "$ADDED_CONFORMANCE" ]; then
+                added=\(qCLIDir)"/faber-conformance"
+                if [ ! -L "$added" ] && [ "$added" -ef "$ADDED_CONFORMANCE" ]; then
+                  rm -f "$added" || RB_FAILED=1
+                else
+                  RB_FAILED=1
+                fi
+              fi
+              for helper_name in faber faberd faber-conformance; do
                 if [ -f "${CLI_BACKUP_DIR}/bin/${helper_name}" ]; then
                   if ! mv -f "${CLI_BACKUP_DIR}/bin/${helper_name}" \(qCLIDir)"/${helper_name}"; then
                     RB_FAILED=1
@@ -915,6 +965,7 @@ public enum FaberUpdateVerifier {
         BOOTED_OUT=0
         SWAPPED=0
         CLI_MODIFIED=0
+        ADDED_CONFORMANCE=""
         PLIST_MODIFIED=0
         ADDED_ASSET_DIRS=""
         UPDATE_COMMITTED=0
@@ -936,6 +987,7 @@ public enum FaberUpdateVerifier {
             rm -rf "$CLI_BACKUP_DIR" 2>/dev/null || true
             rm -f "$DAEMON_PLIST_BACKUP" 2>/dev/null || true
           fi
+          if [ -n "$ADDED_CONFORMANCE" ]; then rm -f "$ADDED_CONFORMANCE"; fi
           \(stagingCleanupLine)
           rm -f "$0" 2>/dev/null || true
         }

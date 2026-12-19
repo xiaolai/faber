@@ -24,6 +24,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from conformance.core_adapter import evaluate as decide
 from conformance.stale_citation import evaluate, load_ledger, scan_rule_citations
 
 RADAR_LABEL = "review.faber.radar"
@@ -58,7 +59,7 @@ def cleanup_legacy_radar_agents(launch_agents_dir: Optional[Path] = None) -> lis
                 pass
     return cleaned
 
-INTERVAL_SECONDS = 21600
+INTERVAL_SECONDS = decide("interval")
 CADENCE = {
     "runAtLoad": True,
     "startIntervalSeconds": INTERVAL_SECONDS,
@@ -127,15 +128,17 @@ def refresh(
             except ValueError:
                 previous = {}
         last_run = previous.get("lastRun")
-        if due and not force and isinstance(last_run, str):
+        then = None
+        if isinstance(last_run, str):
             try:
                 then = dt.datetime.strptime(last_run, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
             except ValueError:
                 then = None
-            if then is not None and (moment - then).total_seconds() < INTERVAL_SECONDS:
-                return _receipt("NOT_DUE", stamp, alerts=[], detail="The 6h radar interval has not elapsed.")
-
-        if not guidelines.is_dir():
+        age = (moment - then).total_seconds() if then is not None else "never"
+        action = decide("refresh", due, force, guidelines.is_dir(), age)
+        if action == 0:
+            return _receipt("NOT_DUE", stamp, alerts=[], detail="The 6h radar interval has not elapsed.")
+        if action == 1:
             return _receipt("INFRA", stamp, alerts=[], detail=f"Guidelines directory is missing: {guidelines}", exit_code=3)
 
         ledger_path = guidelines / "citations.lock.json"

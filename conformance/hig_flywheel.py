@@ -22,6 +22,7 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from conformance.core_adapter import evaluate
 from conformance import asset_gate
 from conformance.stale_citation import classify
 from conformance.yaml_compat import loads_yaml
@@ -160,63 +161,62 @@ def promote(
     missing = [key for key in REQUIRED if not candidate.get(key)]
     confidence = str(candidate.get("confidence") or "measured")
     citation = str(candidate.get("official_citation") or "")
-    if confidence == "advisory" or not citation:
-        return _result(candidate, False, "ADVISORY", "Uncited prose stays advisory and is not a rule.", 0)
-
     status = classify(
         str(candidate.get("citation_sha256") or ""),
         candidate.get("observed_sha256"),
         verified=bool(candidate.get("citation_sha256")),
     )
-    if status == "STALE_CITATION":
+    tier = str(candidate.get("tier") or "")
+    plan = evaluate("candidate", confidence == "advisory", bool(citation), status == "STALE_CITATION",
+                    bool(missing), tier == "assets", tier == "static")
+    if plan == 0:
+        return _result(candidate, False, "ADVISORY", "Uncited prose stays advisory and is not a rule.", 0)
+    if plan == 1:
         return _result(candidate, False, "STALE_CITATION", "Citation hash changed. The rule was not promoted.", 1)
-    if missing:
+    if plan == 2:
         return _result(candidate, False, "REJECTED", f"Missing fields: {', '.join(missing)}", 1)
 
     bundle = inbox / scar_id
     platform = str(candidate["platform"])
     rule_id = str(candidate["rule_id"])
-    tier = str(candidate["tier"])
     bad = bundle / str(candidate.get("bad") or "bad")
     good = bundle / str(candidate.get("good") or "good")
     clean_name = candidate.get("clean") or ""
     clean = bundle / str(clean_name) if clean_name else None
 
-    if tier == "assets":
+    if plan == 3:
         bad_ids = _asset_ids(bad, platform)
         good_ids = _asset_ids(good, platform)
-        if rule_id not in bad_ids:
-            return _result(candidate, False, "REJECTED", f"bad fixture did not fail {rule_id} (got {bad_ids})", 1)
-        if good_ids:
-            return _result(candidate, False, "REJECTED", f"good fixture failed: {good_ids}", 1)
-        if clean is None or not clean.exists():
-            return _result(candidate, False, "REJECTED", "A clean corpus is required for 0 false positives.", 1)
-        clean_ids = _asset_ids(clean, platform)
-        if clean_ids:
-            return _result(candidate, False, "REJECTED", f"clean corpus false positives: {clean_ids}", 1)
-    elif tier == "static":
+        bad_hit, good_hit = rule_id in bad_ids, bool(good_ids)
+        has_clean = clean is not None and clean.exists()
+        clean_ids = _asset_ids(clean, platform) if has_clean and bad_hit and not good_hit else []
+        clean_hit = bool(clean_ids)
+        problems = (f"bad fixture did not fail {rule_id} (got {bad_ids})",
+                    f"good fixture failed: {good_ids}", f"clean corpus false positives: {clean_ids}")
+    elif plan == 4:
         pattern = str(candidate.get("detect") or "")
         if not pattern:
             return _result(candidate, False, "REJECTED", "Static scars need a detect pattern.", 1)
-        if not _static_hits(bad, pattern):
-            return _result(candidate, False, "REJECTED", "bad fixture did not match the detect pattern.", 1)
-        if _static_hits(good, pattern):
-            return _result(candidate, False, "REJECTED", "good fixture still matches the detect pattern.", 1)
-        if clean is None or not any(clean.rglob("*")):
-            return _result(candidate, False, "REJECTED", "A clean corpus is required for 0 false positives.", 1)
-        if _static_hits(clean, pattern):
-            return _result(candidate, False, "REJECTED", "clean corpus false positive: detect pattern matched.", 1)
+        bad_hit = _static_hits(bad, pattern)
+        good_hit = bad_hit and _static_hits(good, pattern)
+        has_clean = clean is not None and any(clean.rglob("*"))
+        clean_hit = has_clean and bad_hit and not good_hit and _static_hits(clean, pattern)
+        problems = ("bad fixture did not match the detect pattern.", "good fixture still matches the detect pattern.",
+                    "clean corpus false positive: detect pattern matched.")
     else:
         return _result(candidate, False, "REJECTED", f"Unsupported tier '{tier}'.", 1)
 
+    action = evaluate("promote", bad_hit, good_hit, has_clean, clean_hit, apply, rules_path is not None)
+    reasons = (problems[0], problems[1], "A clean corpus is required for 0 false positives.",
+               problems[2], "--apply requires --rules.")
+    if action < len(reasons):
+        return _result(candidate, False, "REJECTED", reasons[action], 1)
     applied = ""
-    if apply:
-        if rules_path is None:
-            return _result(candidate, False, "REJECTED", "--apply requires --rules.", 1)
+    if action == 6:
         _append_rule(rules_path, candidate)
         applied = str(rules_path)
-    _mark(Path(candidate["_path"]), "promoted" if apply else "promotable")
-    return _result(candidate, True, "PROMOTED" if apply else "PROMOTABLE", "Stage B gate passed.", 0, applied)
+    _mark(Path(candidate["_path"]), "promoted" if action == 6 else "promotable")
+    return _result(candidate, True, "PROMOTED" if action == 6 else "PROMOTABLE", "Stage B gate passed.", 0, applied)
 
 
 def _append_rule(path: Path, candidate: Dict[str, Any]) -> None:
