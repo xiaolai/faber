@@ -103,6 +103,47 @@ struct ReviewLedgerTests {
         #expect(try !SQLiteLedger.json(exported).contains(root.lastPathComponent))
     }
 
+    // The standalone Rust CLI replays these same rows in check-review-core.sh.
+    @Test func sharedReviewLeaseTrace() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let trace = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("examples/review-lease-trace.json")
+        let rows = try JSONDecoder().decode([[Int]].self, from: Data(contentsOf: trace))
+        try #require(!rows.isEmpty)
+        let daemon = try router()
+        try save(0)
+        let open = try run(daemon, .init(op: .open, operationId: "open", path: image.path))
+        let output = try #require(open.outputId)
+        let digest = try #require(open.revisions.first?.digest)
+        let mark = try run(daemon, .init(op: .mark, operationId: "mark", outputId: output,
+                                         revisionId: open.revisionId, note: "Original"))
+        let issue = try #require(mark.issueId)
+        let clock = Mutex<Int64>(0)
+        let ledger = try SQLiteLedger(url: paths.databaseURL, nowMs: { clock.withLock { $0 } })
+        let engine = ReviewEngine(ledger: ledger, artifacts: daemon.artifacts)
+        let ops: [Int: ReviewOp] = [1: .claim, 2: .renew, 3: .release, 4: .deliver, 5: .observe, 6: .reply]
+        for (index, row) in rows.enumerated() {
+            try #require(row.count == 10)
+            let op = try #require(ops[row[0]])
+            clock.withLock { $0 = Int64(row[1]) }
+            let expected = row[4] == 1 ? digest : String(repeating: "a", count: 64)
+            let result = engine.run(.init(op: op, operationId: "trace-\(index)", outputId: output,
+                                          issueId: op == .observe ? nil : issue,
+                                          note: op == .reply ? "Reply" : nil,
+                                          agent: row[2] == 0 ? nil : String(row[2]),
+                                          generation: row[3] == 0 ? nil : row[3],
+                                          digest: op == .observe || op == .deliver ? expected : nil))
+            let stored = try #require(try ledger.reviewIssue(issue, output: output))
+            let observed = result.events.contains { $0.op == .observe && $0.digest == digest }
+            let actual = [result.ok ? 1 : 0, Int(stored.agent ?? "0") ?? -1, stored.generation,
+                          Int(((stored.expiresAt ?? 0) * 1000).rounded()), observed ? 1 : 0]
+            #expect(actual == Array(row.suffix(5)), "step \(index)")
+            #expect(stored.revisionId == open.revisionId)
+            if !result.ok { #expect(result.code == (op == .observe ? "gap" : "conflict")) }
+        }
+    }
+
     @Test func leaseCompetitionExpiryDeclarationAndIndependentObservation() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let daemon = try router()

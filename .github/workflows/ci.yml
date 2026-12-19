@@ -7,6 +7,20 @@ on:
     branches: [main]
 
 jobs:
+  review-core:
+    name: Standalone Rust Review Core
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            core
+            scripts/check-review-core.sh
+            examples/review-lease-trace.json
+          sparse-checkout-cone-mode: false
+      - name: Test, build and package offline without proof tools
+        run: bash scripts/check-review-core.sh
+
   swift-and-conformance:
     name: Swift Test, Legacy Sandbox Build & Conformance Tests
     runs-on: macos-26
