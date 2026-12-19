@@ -5,8 +5,10 @@ import atexit
 import functools
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
+import tempfile
 import threading
 
 
@@ -26,6 +28,38 @@ def _build(manifest: Path, *extra: str) -> Path:
     raise FileNotFoundError("Cargo did not produce the conformance helper")
 
 
+def _snapshot_build(manifest: Path, *extra: str) -> Path:
+    # Cargo can unlink target/debug/<name> during another process's build.
+    # Validate and execute exactly the same content-addressed copy.
+    for attempt in range(3):
+        artifact = _build(manifest, *extra)
+        try:
+            binary = artifact.read_bytes()
+        except FileNotFoundError:
+            if attempt == 2:
+                raise
+            continue
+        folder = manifest.parents[1] / "target/faber-workers" / hashlib.sha256(binary).hexdigest()
+        folder.mkdir(parents=True, exist_ok=True)
+        helper = folder / ("faber-conformance.exe" if os.name == "nt" else "faber-conformance")
+        if not helper.is_file():
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as out:
+                temp = Path(out.name)
+                out.write(binary)
+            try:
+                temp.chmod(0o555)
+                try:
+                    os.link(temp, helper)
+                except FileExistsError:
+                    pass  # A concurrent worker already published the identical digest.
+            finally:
+                temp.unlink(missing_ok=True)
+        if helper.is_symlink() or helper.read_bytes() != binary:
+            raise RuntimeError("Rust worker snapshot failed content verification")
+        return helper
+    raise FileNotFoundError("Missing Cargo helper")
+
+
 def _compatible(helper: Path) -> bool:
     try:
         result = subprocess.run([str(helper), "protocol", "--json"], stdin=subprocess.DEVNULL,
@@ -42,8 +76,8 @@ def command(root: Path) -> tuple[str, ...]:
         # rsync can leave shared artifacts newer than a changed library. An incompatible
         # binary may link successfully or Cargo may reject a stale rlib during linking.
         try:
-            helper = _build(manifest)
-        except subprocess.CalledProcessError:
+            helper = _snapshot_build(manifest)
+        except (FileNotFoundError, subprocess.CalledProcessError):
             pass
         else:
             if _compatible(helper):
@@ -54,7 +88,7 @@ def command(root: Path) -> tuple[str, ...]:
             digest.update(source.read_bytes())
         target = root / "core/target" / f"conformance-{_PROTOCOL}-{digest.hexdigest()[:16]}"
         try:
-            helper = _build(manifest, "--target-dir", str(target))
+            helper = _snapshot_build(manifest, "--target-dir", str(target))
         except subprocess.CalledProcessError as exc:
             raise RuntimeError(f"Rust conformance build failed: {exc.stderr}") from exc
     else:

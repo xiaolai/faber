@@ -1,4 +1,5 @@
 """Installed and portable Python transports resolve the matching Rust binary."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -70,10 +71,16 @@ def test_stale_source_binary_rebuilds_in_isolation(tmp_path, monkeypatch, helper
         calls.append(extra)
         if broken_rlib and not extra:
             raise subprocess.CalledProcessError(101, "cargo", stderr="missing module")
-        return helper if extra else tmp_path / "stale-binary"
+        if extra:
+            return helper
+        stale = tmp_path / "stale-binary"
+        stale.write_bytes(b"unsupported executable")
+        return stale
 
     monkeypatch.setattr(core_adapter, "_build", build)
-    assert core_adapter.command(tmp_path) == (str(helper),)
+    snapshot = Path(core_adapter.command(tmp_path)[0])
+    assert snapshot.parent.name == hashlib.sha256(helper.read_bytes()).hexdigest()
+    assert snapshot.read_bytes() == helper.read_bytes()
     assert len(calls) == 2 and calls[0] == ()
     assert calls[1][0] == "--target-dir"
     target = Path(calls[1][1])
@@ -92,3 +99,24 @@ def test_incompatible_package_never_builds(tmp_path, monkeypatch):
     monkeypatch.setattr(core_adapter, "_build", lambda *_: pytest.fail("unexpected Cargo build"))
     with pytest.raises(RuntimeError, match="expected protocol"):
         core_adapter.command(tmp_path)
+
+def test_worker_survives_concurrent_relink(tmp_path, helper, monkeypatch):
+    manifest = tmp_path / "core/conformance/Cargo.toml"
+    manifest.parent.mkdir(parents=True)
+    manifest.touch()
+    artifact = tmp_path / helper.name
+    calls = []
+
+    def relink(*_args):
+        calls.append(True)
+        if len(calls) > 1:
+            shutil.copy2(helper, artifact)
+        return artifact
+
+    monkeypatch.setattr(core_adapter, "_build", relink)
+    command = core_adapter.command(tmp_path)
+    assert len(calls) == 2
+    artifact.unlink()
+    response = subprocess.check_output([*command, "grade", "--json"], text=True,
+                                       input="test-file 1 0 0 0\n")
+    assert json.loads(response) is True
