@@ -825,9 +825,9 @@
     "sha256": "6f79264eb1756c26921b919b91ba93b3bf2b1ddd47aead1b0f04574951b5dd25"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services.",
+    "reason": "Distinguishes acknowledged remote session closure from guest termination and shared local detachment.",
     "role": "adapter",
-    "sha256": "c7ad3519aa8d7ed2b0168812c8af57db1d0cef9f892029ffc63594565d78ba55"
+    "sha256": "83dc2757a736b5dfefc38440076c8e7c3fd62ff2c5033572577bea4b20ebca98"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -890,9 +890,9 @@
     "sha256": "67deb74ef02a5cc45c1df840d741858199492e68cb9a6ab03707e71b0091a598"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Captures native trees and samples. Rust checks stability, action epoch and hit tests.",
+    "reason": "Acquires a second read-only frame and accessibility bracket when Rust rejects the initial sample and the original deadline allows it.",
     "role": "adapter",
-    "sha256": "373dd9156a1db9dbc4b9a217fc983d80b22567c55d25aa16034fc0d82b419871"
+    "sha256": "e761ec578f4c47a490a6760e3ec076466761d9f6f70c4ca83cd9917dc32852ea"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Delivers native pointer and keyboard input for guests admitted by Rust isolation checks.",
@@ -935,9 +935,9 @@
     "sha256": "c28b03ac73ee9551debc42ec7dc09a49517b540c953d22ce79624b37a4333917"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
-    "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions.",
+    "reason": "Reconciles confirmed remote detachment with an idle external lease while retaining local peer checks.",
     "role": "adapter",
-    "sha256": "9045fce78bd395290c212ae0a5aa2e74cc56ce3e4d0dc4541c6788a2c4f56617"
+    "sha256": "ed33e1ad9db65dd8a36136f0700c4075750239190b40983818e99223522900aa"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -970,9 +970,9 @@
     "sha256": "bfd100e412e9c5520f0f6332a7c515d52506d84fb4368dccc6430fb7600a6866"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Resolves mobile device handles with the managed guest resolver before launch or stop.",
+    "reason": "Resolves bound mobile guests and translates acknowledged SSH session closure into a separate outcome.",
     "role": "adapter",
-    "sha256": "8e7ee969db741792966a94f8fdecdc82d86f536447b12aac5e64dd809790bcbe"
+    "sha256": "551995709ac18d5fe581359e2529cc2cff7f6b0178d15a50eaeb9d04a60302b6"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1370,9 +1370,9 @@
     "sha256": "a2ee12a0974f3bc8710c7459240f558075827e2c3b221e14fa68526844044cbb"
   },
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
-    "reason": "Resolves native adapters through Rust runner selection and propagates navigation and persistence errors.",
+    "reason": "Routes Windows stop through the same session-bound agent acknowledgement as direct calls.",
     "role": "adapter",
-    "sha256": "cbaca0dc35a1b188b166f5acdb380d0d20bd95abd22f71ca87a0eda199714236"
+    "sha256": "1588e9ea4bdb17b2f4da65c424bef015f95dcc776a5089e2b3321d4ef281ee35"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
     "reason": "Executes native tap, focus and session effects with Rust interaction and acknowledgement plans.",
