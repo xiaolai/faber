@@ -6,6 +6,21 @@ import FaberProtocol
 
 @Suite("WebDriver single-path inspect and act")
 struct WebDriverTests {
+    #if !FABER_APP_STORE
+    @Test("CDP frame dimensions determine the input transform independently of display DPR")
+    func downsampledCapture() throws {
+        var payload: [String: Any] = [
+            "nodes": [[String: Any]](), "dpr": 2, "cssWidth": 180, "cssHeight": 100,
+            "png": InMemoryWebTransport.solidPNG(width: 180, height: 100).base64EncodedString()
+        ]
+        #expect(try PlaywrightBridge.decode(payload).devicePixelRatio == 1)
+        payload["png"] = InMemoryWebTransport.solidPNG(width: 360, height: 200).base64EncodedString()
+        #expect(try PlaywrightBridge.decode(payload).devicePixelRatio == 2)
+        payload["cssHeight"] = 140
+        #expect(throws: (any Error).self) { try PlaywrightBridge.decode(payload) }
+    }
+    #endif
+
     @Test("Two contexts share one browser and keep separate cookies")
     func isolatesContexts() async throws {
         let harness = try Harness()

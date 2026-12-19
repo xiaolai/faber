@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
+import ImageIO
 
 /// One Node process, one Chromium, many isolated browser contexts.
 /// Screencast frames come from CDP `Page.startScreencast`. A dropped reply does not relaunch or click again.
@@ -349,7 +350,22 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         }
         let nodes = try rawNodes.map { try node($0, depth: 1) }
         let png = Data(base64Encoded: object["png"] as? String ?? "") ?? Data()
-        let dpr = object["dpr"] as? Double ?? (object["dpr"] as? Int).map(Double.init) ?? 1
+        // CDP screencasts may be downsampled to CSS pixels even on a 2x display.
+        // Derive the frame transform from the actual image and CSS viewport.
+        let dpr: Double
+        if let width = doubleValue(object["cssWidth"]), let height = doubleValue(object["cssHeight"]) {
+            guard width > 0, height > 0,
+                  let source = CGImageSourceCreateWithData(png as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let px = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let py = properties[kCGImagePropertyPixelHeight] as? Int,
+                  abs(Double(px) / width * height - Double(py)) <= 1 else {
+                throw WebTransportFault.unavailable("Web capture does not match the viewport.")
+            }
+            dpr = Double(px) / width
+        } else {
+            dpr = doubleValue(object["dpr"]) ?? 1
+        }
         let console = (object["console"] as? [[String: Any]] ?? []).compactMap { item -> WebConsoleLine? in
             guard let message = item["message"] as? String else { return nil }
             return WebConsoleLine(level: item["level"] as? String ?? "log", message: message)
@@ -555,7 +571,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
           isUIComponent: interactive && text.length === 0
         });
       }
-      return { nodes, href: location.href, dpr: window.devicePixelRatio || 1 };
+      return { nodes, href: location.href, cssWidth: window.innerWidth, cssHeight: window.innerHeight, dpr: window.devicePixelRatio || 1 };
     }
     async function sampleDOM(page, capture) {
       // Count consecutive matching observations, bracketing the actual PNG.
