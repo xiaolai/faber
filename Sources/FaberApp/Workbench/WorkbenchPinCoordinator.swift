@@ -58,7 +58,7 @@ extension WorkbenchViewModel {
                 if current?.mediaTicket != target.mediaTicket || current?.epoch != target.epoch ||
                     current?.sessionId != session {
                     lastPinFeedback = "The preview changed. Place the pin again."
-                } else if let error = current?.lastError, error != target.lastError {
+                } else if let error = current?.lastError {
                     lastPinFeedback = error
                 } else {
                     lastPinFeedback = "Could not inspect this scene. Wait for the preview and retry."
