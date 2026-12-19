@@ -52,7 +52,7 @@ def reference(history, prior, clipped, missing, control, same, kind, bits, op, k
     if exists and reuse:
         dispatch = 1
     refresh = 0 if archived or working or pending or not attached else 1 + int(live and not pinned)
-    return [hint, int(metric), web, cell, dispatch, refresh]
+    return [hint, int(metric), web, cell, dispatch, refresh, int(all([history, prior, clipped, missing, control]))]
 
 
 def compare(rows, model, rust):

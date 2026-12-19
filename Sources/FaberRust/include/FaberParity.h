@@ -22,3 +22,4 @@ uint8_t faber_parity_cell_v1(bool selected, bool admitted, bool viewport);
 uint8_t faber_parity_column_v1(uint8_t action, bool exists, bool closing, bool other, bool problem, bool started, bool resize);
 // 0 skip, 1 status, 2 capture.
 uint8_t faber_parity_refresh_v1(bool archived, bool working, bool pending, bool attached, bool live, bool pinned);
+bool faber_parity_frame_v1(bool ok, bool board, bool revision, bool bytes, bool digest);

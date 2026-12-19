@@ -1,7 +1,7 @@
 import CoreGraphics
 import FaberProtocol
 import Foundation
-import ImageIO
+import FaberCore
 import Observation
 
 enum BrowserViewportPreset: String, CaseIterable {
@@ -507,30 +507,7 @@ final class BrowserParityViewModel {
     }
 
     private func loadFrames(_ receipt: ParityReceipt, reusing previous: Evidence? = nil) async -> [ParityBrowser: CGImage] {
-        guard let id = receipt.id, let revision = receipt.revision else { return [:] }
-        var frames: [ParityBrowser: CGImage] = [:]
-        let send = self.send
-        return await withTaskGroup(of: (ParityBrowser, Data?).self) { group in
-            for column in receipt.columns where column.digest != nil {
-                if previous?.receipt.id == id,
-                   previous?.receipt.columns.contains(where: {
-                       $0.browser == column.browser && $0.digest == column.digest
-                   }) == true, let image = previous?.frames[column.browser] {
-                    frames[column.browser] = image
-                    continue
-                }
-                let browser = column.browser
-                group.addTask {
-                    let request = ParityRequest(op: .frame, id: id, browser: browser, revision: revision)
-                    return (browser, try? await send(request).data)
-                }
-            }
-            for await (browser, data) in group {
-                guard let data, let source = CGImageSourceCreateWithData(data as CFData, nil) else { continue }
-                frames[browser] = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            }
-            return frames
-        }
+        await ParityFrames.load(receipt, reusing: previous.map { ($0.receipt, $0.frames) }, send: send)
     }
 
     func closeCurrentBoard() async {

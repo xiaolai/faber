@@ -70,6 +70,10 @@ public struct ReviewPNG: Sendable {
     }
 
     static func decode(_ data: Data) throws -> Self {
+        try decodeImage(data).png
+    }
+
+    static func decodeImage(_ data: Data) throws -> (png: Self, image: CGImage) {
         guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
               data.suffix(12).elementsEqual([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -84,7 +88,7 @@ public struct ReviewPNG: Sendable {
               image.width == width, image.height == height,
               CGImageSourceGetStatus(source) == .statusComplete,
               CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw Failure.invalid }
-        return Self(data: data, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
-                    width: width, height: height)
+        return (Self(data: data, digest: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined(),
+                    width: width, height: height), image)
     }
 }

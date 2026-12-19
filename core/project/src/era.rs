@@ -120,7 +120,12 @@ pub fn field(src: &str, key: &str, field: &str) -> Option<Range<usize>> {
 }
 /// Missing runtime evidence and stale citations always require review.
 #[no_mangle]
-pub extern "C" fn faber_era_attention_v1(pinned: bool, era: bool, floor: bool, stale: bool) -> bool {
+pub extern "C" fn faber_era_attention_v1(
+    pinned: bool,
+    era: bool,
+    floor: bool,
+    stale: bool,
+) -> bool {
     !pinned || era || floor || stale
 }
 

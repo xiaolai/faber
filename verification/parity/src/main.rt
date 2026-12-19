@@ -84,6 +84,16 @@ pub fn refresh(archived:u64, working:u64, pending:u64, attached:u64, live:u64, p
     else if live == 1 && pinned == 0 { 2 } else { 1 }
 }
 
+#[total]
+pub fn frame(ok:u64, board:u64, revision:u64, bytes:u64, digest:u64) -> u64
+    ensures { result ≡ 1 → (ok ≡ 1) × (board ≡ 1) × (revision ≡ 1) }
+    ensures { result ≡ 1 → (bytes ≡ 1) × (digest ≡ 1) }
+    ensures { revision ≡ 0 → result ≡ 0 }
+    ensures { ok ≡ 1 → board ≡ 1 → revision ≡ 1 → bytes ≡ 1 → digest ≡ 1 → result ≡ 1 }
+{
+    if ok == 1 && board == 1 && revision == 1 && bytes == 1 && digest == 1 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -121,6 +131,6 @@ fn main() {
         let live: u64 = fields.next().unwrap().parse().unwrap();
         let pinned: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned));
+        println!("{} {} {} {} {} {} {}", hint(history, prior, clipped, missing, control, same), metric(kind, bits), web(op,known,busy,bound,stage,failed), cell(selected,permitted,viewport), column(action,exists,closing,other,problem,started,resize), refresh(archived,working,pending,attached,live,pinned), frame(history,prior,clipped,missing,control));
     }
 }

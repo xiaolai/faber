@@ -1,4 +1,17 @@
 //! Hint precedence for unambiguous DOM samples. Hosts match keys and format messages.
+/// Validate a frame before caching or displaying it. The host supplies
+/// identity and digest comparisons for the exact requested column.
+#[no_mangle]
+pub extern "C" fn faber_parity_frame_v1(
+    ok: bool,
+    board: bool,
+    revision: bool,
+    bytes: bool,
+    digest: bool,
+) -> bool {
+    ok && board && revision && bytes && digest
+}
+
 #[repr(u32)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum Hint {

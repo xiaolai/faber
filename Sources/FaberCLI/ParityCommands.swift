@@ -1,3 +1,4 @@
+import FaberCore
 import FaberDaemonCore
 import FaberProtocol
 import Foundation
@@ -63,7 +64,11 @@ enum ParityCommands {
         do {
             let params = try JSONValue(encoding: request)
             let result = try client.call("parity.run", params: params, autoLaunch: false, timeout: 90)
-            return output(try result.decode(ParityReceipt.self))
+            let reply = try result.decode(ParityReceipt.self)
+            if request.op == .frame, reply.ok, ParityFrames.validated(reply, for: request) == nil {
+                return output(.init(ok: false, code: "gap", message: "Missing, stale or unreadable browser frame."))
+            }
+            return output(reply)
         } catch let error as POSIXError where error.code == .ENOENT || error.code == .ECONNREFUSED {
             let profile = FaberRuntimeProfile.current
             return output(.init(ok: false, code: "gap",

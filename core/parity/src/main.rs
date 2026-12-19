@@ -74,8 +74,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             row[28] != 0,
             row[29] != 0,
         );
+        let frame = faber_parity_frame_v1(
+            history == 1,
+            prior == 1,
+            clipped == 1,
+            missing == 1,
+            control == 1,
+        ) as u8;
         println!(
-            "[{decision},{},{web},{cell},{column},{refresh}]",
+            "[{decision},{},{web},{cell},{column},{refresh},{frame}]",
             result as u8
         );
     }

@@ -22,6 +22,7 @@ private struct ParityOperationGate: Sendable {
 }
 
 private actor TestBrowserParityBridge {
+    private let frameDigest = "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
     private(set) var requests: [ParityRequest] = []
     private var failedCloses: Set<String> = []
     private var externallyClosed: [String: Bool] = [:]
@@ -37,7 +38,7 @@ private actor TestBrowserParityBridge {
     func send(_ request: ParityRequest) -> ParityReceipt {
         requests.append(request)
         if request.op == .frame {
-            return ParityReceipt(data: Data(base64Encoded:
+            return ParityReceipt(id: request.id, revision: request.revision, data: Data(base64Encoded:
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
             ))
         }
@@ -57,7 +58,7 @@ private actor TestBrowserParityBridge {
         }
         if let id = request.id, request.op == .status, id == "saved" || externallyClosed[id] == true {
             let column = ParityColumn(
-                browser: .webkit, title: "Safari", url: "http://localhost:3000/saved", digest: "saved-frame"
+                browser: .webkit, title: "Safari", url: "http://localhost:3000/saved", digest: frameDigest
             )
             var note = ParityNote(
                 id: "old-note", browser: .webkit, revision: "older-revision", x: 0.25, y: 0.75,
@@ -72,7 +73,7 @@ private actor TestBrowserParityBridge {
             mostRecent.revision = "latest-revision"
             mostRecent.browser = .chromium
             mostRecent.columns = [ParityColumn(
-                browser: .chromium, title: "Chrome", url: "http://localhost:3000/saved", digest: "latest-saved-frame"
+                browser: .chromium, title: "Chrome", url: "http://localhost:3000/saved", digest: frameDigest
             )]
             mostRecent.width = 1440
             mostRecent.height = 900
@@ -97,8 +98,8 @@ private actor TestBrowserParityBridge {
             id: id,
             revision: "revision-1",
             columns: [
-                ParityColumn(browser: .webkit, title: "WebKit", url: url, digest: "frame-1"),
-                ParityColumn(browser: .chromium, title: "Chromium", url: url, digest: "frame-1"),
+                ParityColumn(browser: .webkit, title: "WebKit", url: url, digest: frameDigest),
+                ParityColumn(browser: .chromium, title: "Chromium", url: url, digest: frameDigest),
                 ParityColumn(browser: .firefox, title: "Firefox Preview", url: url, problem: "Runtime unavailable"),
             ],
             width: request.width ?? 1440,
@@ -109,6 +110,28 @@ private actor TestBrowserParityBridge {
 
 @MainActor
 struct BrowserParityViewModelTests {
+    @Test func wrongBoardRevisionDigestOrTruncatedFrameCannotBePinned() async {
+        for fault in ["board", "revision", "digest", "data", "error"] {
+            let bridge = TestBrowserParityBridge()
+            let model = BrowserParityViewModel { request in
+                var reply = await bridge.send(request)
+                if request.op == .frame {
+                    if fault == "board" { reply.id = "other" }
+                    if fault == "revision" { reply.revision = "stale" }
+                    if fault == "data" { reply.data = reply.data.map { Data($0.dropLast()) } }
+                    if fault == "error" { reply.ok = false }
+                } else if fault == "digest" {
+                    for index in reply.columns.indices { reply.columns[index].digest = "mismatch" }
+                }
+                return reply
+            }
+            await model.join("from-cli")
+            #expect(model.evidence?.frames.isEmpty == true)
+            model.startPin(browser: .webkit, x: 0.5, y: 0.5)
+            #expect(model.pinDraft == nil)
+        }
+    }
+
     @Test func enablingPinModeKeepsTheCaptureAlreadyInProgress() async {
         let bridge = TestBrowserParityBridge()
         let gate = ParityOperationGate()
