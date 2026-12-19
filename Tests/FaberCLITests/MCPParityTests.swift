@@ -7,6 +7,40 @@ import Testing
 
 @Suite("Orthogonal CLI and 12-tool MCP parity")
 struct MCPParityTests {
+    @Test("An empty local inventory never certifies Workbench health on CLI or MCP")
+    func emptyLocalInventory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for mcp in [false, true] {
+            let process = Process(), input = Pipe(), output = Pipe()
+            process.executableURL = try Self.locateFaberBinary()
+            process.arguments = mcp ? ["mcp"] : ["status", "--json"]
+            process.environment = ["FABER_CONTROL_MODE": "local", "FABER_HOME": root.path,
+                                   "FABER_WEB_TRANSPORT": "memory"]
+            process.standardInput = input
+            process.standardOutput = output
+            try process.run()
+            if mcp {
+                let request = #"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"faber_status","arguments":{}}}"#
+                try input.fileHandleForWriting.write(contentsOf: Data(request.utf8))
+            }
+            try input.fileHandleForWriting.close()
+            var bytes = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            #expect(process.terminationStatus == 0)
+            if mcp {
+                let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+                let result = try #require(envelope?["result"] as? [String: Any])
+                let content = try #require(result["content"] as? [[String: String]])
+                bytes = Data(try #require(content.first?["text"]).utf8)
+            }
+            let report = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+            #expect(report["ok"] as? Bool == false)
+            #expect((report["sessions"] as? [Any])?.isEmpty == true)
+            #expect((report["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
+        }
+    }
+
     @Test("Persistent MCP clients receive each reply before writing the next request or closing stdin")
     func persistentPipe() throws {
         let process = Process(), input = Pipe(), output = Pipe()

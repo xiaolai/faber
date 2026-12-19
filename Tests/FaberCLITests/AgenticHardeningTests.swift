@@ -196,7 +196,11 @@ struct AgenticHardeningTests {
         #expect(mcpStatus.isError == false)
         let msJSON = try #require(mcpStatus.json)
         #expect(msJSON["mode"] as? String == "local")
-        #expect(msJSON["ok"] as? Bool == csJSON["ok"] as? Bool)
+        // Parallel tests may start a target in the shared plane between queries.
+        #expect(msJSON["inventoryAvailable"] as? Bool == true)
+        if (msJSON["sessions"] as? [Any])?.isEmpty == true {
+            #expect(msJSON["ok"] as? Bool == false)
+        }
         #expect((msJSON["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
         #expect(msJSON["sessions"] != nil && msJSON["targets"] != nil)
 
