@@ -71,5 +71,9 @@ struct ConsolePresentationTests {
         #expect(FrozenConsole.region(from: a, to: a, size: size)
                 == CGRect(x: 0.5, y: 0.5, width: 0, height: 0))
         #expect(FrozenConsole.region(from: a, to: a, size: .zero) == nil)
+        let horizontal = FrozenConsole.region(from: a, to: CGPoint(x: 200, y: 50), size: size)
+        #expect(horizontal?.width == 0.5 && horizontal?.height == 0.01)
+        let vertical = FrozenConsole.region(from: a, to: CGPoint(x: 100, y: 100), size: size)
+        #expect(vertical?.width == 0.005 && vertical?.height == 0.5)
     }
 }

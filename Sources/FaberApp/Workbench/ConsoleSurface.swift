@@ -75,10 +75,12 @@ struct FrozenConsole: View {
         guard size.width > 0, size.height > 0, CGRect(origin: .zero, size: size).contains(start) else { return nil }
         let a = CGPoint(x: start.x / size.width, y: start.y / size.height)
         let b = CGPoint(x: min(1, max(0, end.x / size.width)), y: min(1, max(0, end.y / size.height)))
-        if abs(end.x - start.x) < WorkbenchMetrics.spaceXS || abs(end.y - start.y) < WorkbenchMetrics.spaceXS {
+        if abs(end.x - start.x) < WorkbenchMetrics.spaceXS && abs(end.y - start.y) < WorkbenchMetrics.spaceXS {
             return CGRect(origin: a, size: .zero)
         }
-        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+        let width = max(abs(a.x - b.x), min(1, 1 / size.width))
+        let height = max(abs(a.y - b.y), min(1, 1 / size.height))
+        return CGRect(x: min(a.x, b.x, 1 - width), y: min(a.y, b.y, 1 - height), width: width, height: height)
     }
 
     var body: some View {
@@ -140,7 +142,10 @@ struct FrozenConsole: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onExitCommand { Task { await console.dismiss() } }
+        .onExitCommand {
+            if editing { editing = false }
+            else if isFocused { Task { await console.dismiss() } }
+        }
     }
 }
 
@@ -179,21 +184,23 @@ struct ConsoleNotesSidebar: View {
     }
 
     var body: some View {
-        if let console = viewModel.focusedConsole, !console.notes.isEmpty {
+        if !viewModel.noteSources.isEmpty {
             VStack(alignment: .leading) {
                 Text("Visual Notes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                ForEach(console.notes, id: \.id) { note in
-                    Button {
-                        Task {
-                            if let image = await console.replay(note), viewModel.focusedConsole === console {
-                                selection = Evidence(note: note, image: image)
+                ForEach(viewModel.noteSources, id: \.id) { console in
+                    ForEach(console.notes, id: \.id) { note in
+                        Button {
+                            Task {
+                                if let image = await console.replay(note), viewModel.noteSources.contains(where: { $0 === console }) {
+                                    selection = Evidence(note: note, image: image)
+                                }
                             }
+                        } label: {
+                            Label(note.note, systemImage: "photo")
+                                .lineLimit(WorkbenchMetrics.compactLineLimit)
                         }
-                    } label: {
-                        Label(note.note, systemImage: "photo")
-                            .lineLimit(WorkbenchMetrics.compactLineLimit)
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
             .sheet(item: $selection) { evidence in

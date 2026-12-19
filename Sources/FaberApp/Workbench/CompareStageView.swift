@@ -221,6 +221,7 @@ struct CompareStageView: View {
                     }
                 },
                 inputSource: viewModel.previewInputSource(for: target.id),
+                onGuestKeyFocus: viewModel.guestKeyFocus,
                 onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },
                 onSelectPreview: { viewModel.focusTarget(target.id) },
                 onViewportReadoutChange: { readout in

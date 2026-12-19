@@ -107,6 +107,8 @@ final class WorkbenchViewModel {
     var isPinModeEnabled: Bool = false {
         didSet { previewQueue.invalidate(pin: isPinModeEnabled) }
     }
+    @ObservationIgnored var focusedGuestKeys: PreviewInputSource?
+    var previousConsoles: [String: [ConsolePresentation]] = [:]
     var consoles: [String: ConsolePresentation] = [:]
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []

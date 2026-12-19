@@ -160,6 +160,7 @@ extension WorkbenchViewModel {
         targets = rebuilt
         if reset.contains(.generation) {
             projectGeneration = UUID()
+            previousConsoles.removeAll()
             isApplyingScenario = false
             previewQueue.invalidate(context: true)
         }

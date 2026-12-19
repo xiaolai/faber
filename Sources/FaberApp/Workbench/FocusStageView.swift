@@ -145,6 +145,7 @@ struct FocusStageView: View {
                     Task { await viewModel.placePin(targetId: target.id, normalizedX: nx, normalizedY: ny) }
                 },
                 inputSource: viewModel.previewInputSource(for: target.id),
+                onGuestKeyFocus: viewModel.guestKeyFocus,
                 onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },
                 onViewportReadoutChange: { readout in
                     if let readout {

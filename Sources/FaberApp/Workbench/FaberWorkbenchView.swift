@@ -603,12 +603,13 @@ struct FaberWorkbenchStageView: View {
 
     static func handleStageKeyPress(_ press: KeyPress, viewModel: WorkbenchViewModel) -> KeyPress.Result {
         guard press.modifiers.isEmpty, !viewModel.isBrowserCompareActive else { return .ignored }
-        if let console = viewModel.focusedConsole, console.blocksInput {
-            if press.key == .escape {
-                Task { await console.dismiss() }
-                return .handled
-            }
-            return .ignored
+        // Keep shortcut handling local to the popover or focused frozen surface.
+        if viewModel.focusedConsole?.blocksInput == true { return .ignored }
+        if let source = viewModel.focusedGuestKeys, viewModel.previewInputSource(for: source.targetID) == source {
+            guard let action = PreviewInputSource.keyboard(press.key, characters: press.characters,
+                                                          modifiers: press.modifiers) else { return .ignored }
+            viewModel.enqueuePreviewInput(action, from: source)
+            return .handled
         }
         if press.key == .space {
             viewModel.toggleHoldLiveFrame()

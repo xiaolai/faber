@@ -4,7 +4,7 @@ import SwiftUI
 // The daemon owns the freeze. This cache belongs to exactly one visible tile.
 // Each mutation invalidates older status reads, even in the same epoch.
 @Observable @MainActor
-final class ConsolePresentation {
+final class ConsolePresentation: Identifiable {
     typealias Call = @MainActor (ConsoleOperation, ConsoleOverlayRequest) async throws -> ConsoleOverlayState
     let session: String
     let epoch: UInt64
@@ -21,6 +21,12 @@ final class ConsolePresentation {
         self.session = session
         self.epoch = epoch
         self.call = call
+    }
+
+    func retire() {
+        revision = UUID()
+        token = nil
+        image = nil
     }
 
     func refresh() async {
@@ -70,11 +76,13 @@ final class ConsolePresentation {
     private func update(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async {
         guard !busy else { return }
         revision = UUID()
+        let ticket = revision
         busy = true
         warning = nil
         defer { busy = false }
         do {
             let state = try await call(method, request)
+            guard ticket == revision else { return }
             try present(state)
         } catch {
             warning = error.localizedDescription
@@ -110,14 +118,29 @@ extension WorkbenchViewModel {
 
     var focusedConsole: ConsolePresentation? { focusedTarget.flatMap { console(for: $0) } }
 
+    var noteSources: [ConsolePresentation] {
+        guard let target = focusedTarget else { return [] }
+        let active = console(for: target)
+        let previous = (previousConsoles[target.id] ?? []).reversed().filter {
+            $0.session != active?.session || $0.epoch != active?.epoch
+        }
+        return ([active].compactMap { $0 } + previous).filter { !$0.notes.isEmpty }
+    }
+
     func observeConsole(targetID: String, session: String?, epoch: UInt64) async {
         guard !WorkbenchMode.isAppStoreBuild, let session, !Task.isCancelled else { return }
         let console = ConsolePresentation(session: session, epoch: epoch) { [daemonClient] method, request in
             try await daemonClient.consoleOverlay(method, request)
         }
+        let context = projectContext
         consoles[targetID] = console
         defer {
             if consoles[targetID] === console { consoles[targetID] = nil }
+            console.retire()
+            if projectContext == context, !console.notes.isEmpty {
+                previousConsoles[targetID, default: []].removeAll { $0.session == session && $0.epoch == epoch }
+                previousConsoles[targetID, default: []].append(console)
+            }
         }
         while !Task.isCancelled, consoles[targetID] === console {
             await console.refresh()

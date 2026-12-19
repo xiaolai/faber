@@ -93,6 +93,7 @@ struct MediaSocketFrameView: View {
     var onHoverNormalized: ((Double, Double)?) -> Void = { _ in }
     var onPinTap: ((Double, Double) -> Void)? = nil
     var inputSource: PreviewInputSource? = nil
+    var onGuestKeyFocus: (PreviewInputSource, Bool) -> Void = { _, _ in }
     var onPreviewInput: ((ActRequest.Action, PreviewInputSource) -> Void)? = nil
     var onSelectPreview: (() -> Void)? = nil
     var onViewportReadoutChange: ((String?) -> Void)? = nil
@@ -197,7 +198,7 @@ struct MediaSocketFrameView: View {
                         if isPinModeEnabled {
                             Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
                         } else if let inputSource, let onPreviewInput {
-                            PreviewInputLayer(source: inputSource, forwardsWheel: fitToContainer, send: onPreviewInput)
+                            PreviewInputLayer(source: inputSource, forwardsWheel: fitToContainer, send: onPreviewInput, onFocus: onGuestKeyFocus)
                                 .frame(width: fittedRect.width, height: fittedRect.height)
                                 .offset(x: fittedRect.minX, y: fittedRect.minY)
                         }

@@ -44,6 +44,11 @@ struct PreviewInputSource: Equatable {
 }
 
 extension WorkbenchViewModel {
+    func guestKeyFocus(_ source: PreviewInputSource, active: Bool) {
+        if active { focusedGuestKeys = source }
+        else if focusedGuestKeys == source { focusedGuestKeys = nil }
+    }
+
     func previewInputSource(for id: String) -> PreviewInputSource? {
         guard let target = targetState(id: id), console(for: target)?.blocksInput != true,
               WorkbenchWorkflow.acceptsInput(focused: id == focusedTargetId, interactive: activeLens == .focus || activeLens == .compare,
@@ -133,10 +138,10 @@ struct PreviewInputLayer: View {
     let source: PreviewInputSource
     let forwardsWheel: Bool
     let send: (ActRequest.Action, PreviewInputSource) -> Void
+    let onFocus: (PreviewInputSource, Bool) -> Void
     @FocusState private var acceptsKeys: Bool
     @State private var pointer: CGPoint?
     @State private var began: Date?
-    @State private var scrolling = false
 
     var body: some View {
         GeometryReader { geometry in
@@ -149,13 +154,14 @@ struct PreviewInputLayer: View {
                     .focusable(false)
                     .defaultScrollAnchor(.center)
                     .scrollIndicators(.hidden)
-                    .onScrollPhaseChange { _, phase in
-                        scrolling = phase == .interacting || phase == .decelerating
-                    }
-                    .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { old, new in
-                        guard scrolling, let pointer, size.width > 0, size.height > 0 else { return }
-                        let dx = (new.x - old.x) * CGFloat(source.width) / size.width
-                        let dy = (new.y - old.y) * CGFloat(source.height) / size.height
+                    .onScrollGeometryChange(for: CGRect.self) {
+                        CGRect(origin: $0.contentOffset, size: $0.containerSize)
+                    } action: { old, new in
+                        // A layout can recenter the scroll view without a wheel event.
+                        guard old.size == new.size, old.width > 0, old.height > 0, let pointer,
+                              size.width > 0, size.height > 0 else { return }
+                        let dx = (new.minX - old.minX) * CGFloat(source.width) / size.width
+                        let dy = (new.minY - old.minY) * CGFloat(source.height) / size.height
                         guard abs(dx) + abs(dy) > 0, abs(dx) < CGFloat(source.width), abs(dy) < CGFloat(source.height),
                               let action = try? ActRequest.Action(op: .scroll, norm: [pointer.x, pointer.y],
                                                                   delta: [dx, dy]) else { return }
@@ -200,10 +206,12 @@ struct PreviewInputLayer: View {
                 send(action, source)
                 return .handled
             }
-            .onChange(of: source) { _, _ in
+            .onChange(of: acceptsKeys) { _, active in onFocus(source, active) }
+            .onDisappear { onFocus(source, false) }
+            .onChange(of: source) { old, _ in
+                onFocus(old, false)
                 began = nil
                 acceptsKeys = false
-                scrolling = false
             }
             .accessibilityLabel("Interact with live preview")
         }
