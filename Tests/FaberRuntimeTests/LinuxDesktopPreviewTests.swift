@@ -348,7 +348,6 @@ struct LinuxDesktopPreviewTests {
         import os, socket, subprocess, sys, tempfile
         setup = sys.argv[1]
         stubs = '''
-        set -e
         systemctl() {
             if [ "$2" = show ]; then echo 123; return; fi
             test -e "$XDG_RUNTIME_DIR/active"
@@ -356,31 +355,40 @@ struct LinuxDesktopPreviewTests {
         systemd-run() {
             test "$4" = --unit=faber-keyboard
             test "$5" = --property=BindsTo=faber-sway.service
-            test "$9" = hold
-            test "$MODE" != broken
+            test "$6" = --property=After=faber-sway.service || return 1
+            test "${10}" = hold || return 1
+            test "$MODE" != broken || return 1
             touch "$XDG_RUNTIME_DIR/launched"
             if [ "$MODE" != died ]; then touch "$XDG_RUNTIME_DIR/active"; fi
+            if [ "$MODE" = raced ]; then return 1; fi
         }
         swaymsg() {
             printf '[{"name":"seat0","capabilities":%s}]' "$CAP"
         }
-        sleep() { :; }
+        sleep() {
+            if [ "$1" = 0.10 ]; then touch "$XDG_RUNTIME_DIR/settled"; fi
+        }
         '''
         with tempfile.TemporaryDirectory(dir="/tmp") as d:
             os.environ["XDG_RUNTIME_DIR"] = d
             def run(mode="", cap="3"):
-                return subprocess.run(["/bin/bash","-c",stubs+setup],
+                return subprocess.run(["/bin/bash","-c",stubs+setup+"\nexec true"],
                     env=dict(os.environ, MODE=mode, CAP=cap),capture_output=True).returncode
             assert run() != 0
             with socket.socket(socket.AF_UNIX) as server:
                 server.bind(f"{d}/sway-ipc.{os.getuid()}.123.sock")
                 assert run("broken") != 0
                 assert run("died") != 0
-                assert run() == 0
+                assert run("raced") == 0
+                assert os.path.exists(d+"/settled")
+                os.unlink(d+"/settled")
                 os.unlink(d+"/launched")
                 assert run() == 0 and not os.path.exists(d+"/launched")
+                assert not os.path.exists(d+"/settled")
                 assert run(cap="1") != 0
         """#
+        #expect(LinuxPreviewGuest.launch.contains("faber-keyboard.service"))
+        #expect(!LinuxPreviewGuest.probe.contains("faber-keyboard.service"))
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["python3", "-c", test, LinuxPreviewGuest.keyboardSetup]

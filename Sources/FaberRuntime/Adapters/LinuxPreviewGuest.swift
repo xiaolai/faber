@@ -167,22 +167,29 @@ enum LinuxPreviewGuest {
     // Removing the last keyboard from Sway between bursts makes Mutter lose
     // key events while it handles the next seat capability change.
     static let keyboardSetup = """
+    set -eu
     pid=$(systemctl --user show faber-sway.service -p MainPID --value)
     export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
     test -S "$SWAYSOCK"
-    if ! systemctl --user is-active --quiet faber-keyboard.service; then
-        systemd-run --user --quiet --collect --unit=faber-keyboard --property=BindsTo=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(keyboard)) hold
-    fi
+    active_keyboard() { systemctl --user is-active --quiet faber-keyboard.service; }
     has_keyboard() {
         swaymsg -r -t get_seats | python3 -c 'import json,sys; seats=json.load(sys.stdin); sys.exit(not (len(seats)==1 and seats[0]["name"]=="seat0" and seats[0]["capabilities"] & 2))'
     }
     tries=0
-    until has_keyboard; do
+    until active_keyboard && has_keyboard; do
         tries=$((tries+1))
         if [ "$tries" -ge 20 ]; then echo "No virtual keyboard on the preview seat" >&2; exit 1; fi
+        if ! active_keyboard; then
+            # Concurrent callers may race to start the same unit. Only the
+            # active unit and seat checks above may authorize dispatch.
+            systemd-run --user --quiet --collect --unit=faber-keyboard --property=BindsTo=faber-sway.service --property=After=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(keyboard)) hold || :
+        fi
         sleep 0.05
     done
-    systemctl --user is-active --quiet faber-keyboard.service
+    # Allow nested shells to bind the new keyboard on a cold seat.
+    if [ "$tries" -gt 0 ]; then sleep 0.10; fi
+    test "$(systemctl --user show faber-sway.service -p MainPID --value)" = "$pid"
+    active_keyboard
     """
 
     static let pointerSetup = """
@@ -324,6 +331,8 @@ enum LinuxPreviewGuest {
                    QT_STYLE_OVERRIDE="Breeze", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1")
         if theme != "system":
             env["KDE_COLOR_SCHEME_PATH"] = str(scheme)
+    if native:
+        run("/bin/sh", "-ec", \#(String(reflecting: keyboardSetup)))
     # A new virtual pointer may enter GNOME's hot corner at (0, 0).
     # Attach it before the first window so the user's first tap is never lost.
     if native and desktop == "gnome" and not main_pid("faber-pointer.service"):
