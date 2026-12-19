@@ -1,3 +1,4 @@
+use faber_review_core::actions::*;
 use faber_review_core::services::{
     advance, binding, expired, invariant, live, outcome, provenance, readback, same_lease,
     schedule, workload, CaptureGate, ObservationFacts,
@@ -36,7 +37,7 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]",
+            "[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
             more(count) as u8,
@@ -88,7 +89,37 @@ fn main() -> io::Result<()> {
             .accepts() as u8,
             readback(queued == 1, cancel == 1, deadline == 1, lease == 1),
             same_lease(frozen == 1, valid == 1) as u8,
-            expired(writer == 1, current == 1) as u8
+            expired(writer == 1, current == 1) as u8,
+            faber_journal_matches_v1(
+                queued == 1,
+                cancel == 1,
+                deadline == 1,
+                lease == 1,
+                frozen == 1,
+                valid == 1,
+                writer == 1
+            ) as u8,
+            faber_journal_replay_v1(
+                queued == 1,
+                cancel == 1,
+                deadline == 1,
+                lease == 1,
+                frozen == 1,
+                valid == 1,
+                writer == 1,
+                current == 1
+            ),
+            faber_journal_ack_v1(queued == 1, cancel == 1, deadline == 1),
+            start(queued == 1, cancel == 1, deadline == 1, lease == 1),
+            cached(frozen == 1, valid == 1, writer == 1, current == 1),
+            fresh(
+                used,
+                bytes,
+                frozen == 1,
+                valid == 1,
+                writer == 1,
+                current == 1
+            ) as u8
         );
     }
     Ok(())

@@ -116,3 +116,78 @@ pub extern "C" fn faber_review_watch_v1(following: u32, foreground: u32, recent:
     faber_review_core::storage::watch(following == 1, foreground == 1, recent == 1).into()
 }
 mod sqlite;
+
+#[no_mangle]
+pub extern "C" fn faber_journal_matches_v1(
+    session: bool,
+    identifier: bool,
+    snapshot: bool,
+    epoch: bool,
+    sent: bool,
+    effect: bool,
+    settle: bool,
+) -> bool {
+    faber_review_core::actions::faber_journal_matches_v1(
+        session, identifier, snapshot, epoch, sent, effect, settle,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn faber_journal_replay_v1(
+    saved: bool,
+    request: bool,
+    unsent: bool,
+    unverified: bool,
+    payload: bool,
+    valid: bool,
+    snapshot: bool,
+    epoch: bool,
+) -> u8 {
+    faber_review_core::actions::faber_journal_replay_v1(
+        saved, request, unsent, unverified, payload, valid, snapshot, epoch,
+    )
+}
+
+#[no_mangle]
+pub extern "C" fn faber_journal_ack_v1(stale: bool, matched: bool, typing: bool) -> u8 {
+    faber_review_core::actions::faber_journal_ack_v1(stale, matched, typing)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_journal_start_v1(
+    target: bool,
+    empty: bool,
+    unverified: bool,
+    manifest: bool,
+) -> u8 {
+    faber_review_core::actions::start(target, empty, unverified, manifest)
+}
+#[no_mangle]
+pub extern "C" fn faber_journal_cached_v1(
+    present: bool,
+    decoded: bool,
+    platform: bool,
+    pending: bool,
+) -> u8 {
+    faber_review_core::actions::cached(present, decoded, platform, pending)
+}
+#[no_mangle]
+pub extern "C" fn faber_journal_fresh_v1(
+    now: i64,
+    expiry: i64,
+    session: bool,
+    platform: bool,
+    epoch: bool,
+    reference: bool,
+) -> bool {
+    now >= 0
+        && expiry >= 0
+        && faber_review_core::actions::fresh(
+            now as u64,
+            expiry as u64,
+            session,
+            platform,
+            epoch,
+            reference,
+        )
+}

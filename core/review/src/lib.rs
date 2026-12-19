@@ -139,4 +139,5 @@ impl Receipt {
     }
 }
 pub mod contract;
+pub mod actions;
 pub mod services;

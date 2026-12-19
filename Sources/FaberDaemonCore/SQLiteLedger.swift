@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -52,7 +53,8 @@ public final class SQLiteLedger: @unchecked Sendable {
                              sessionId: String? = nil, manifestPath: String? = nil,
                              ramReservedBytes: UInt64 = 0, diskReservedBytes: UInt64 = 0,
                              unverified: Bool = false) throws -> Session {
-        guard !targetId.isEmpty, sessionId?.isEmpty != true else { throw Failure.invalidSession }
+        let plan = faber_journal_start_v1(!targetId.isEmpty, sessionId?.isEmpty == true, unverified, manifestPath != nil)
+        guard (1...4).contains(plan) else { throw Failure.invalidSession }
         return try transaction {
             let id: String
             if let sessionId {
@@ -61,10 +63,10 @@ public final class SQLiteLedger: @unchecked Sendable {
                 id = try db.nextID(table: "sessions", prefix: FaberRuntimeProfile.current.sessionPrefix + "s")
             }
             let now = String(nowMs())
-            let status = unverified ? "unverified" : "running"
+            let status = plan == 1 || plan == 3 ? "unverified" : "running"
             try query(.createSession, [id, targetId, platform.rawValue, device, posture, status, captureKind.rawValue, now, now, manifestPath,
                       String(ramReservedBytes), String(diskReservedBytes)])
-            if let manifestPath {
+            if plan >= 3, let manifestPath {
                 try recordDesignLiveTargetLocked(id, targetId: targetId, platform: platform, path: manifestPath)
             }
             return Session(session: id, targetId: targetId, platform: platform, device: device, posture: posture,
@@ -151,11 +153,11 @@ public final class SQLiteLedger: @unchecked Sendable {
                              somSHA256: String? = nil, treeSHA256: String? = nil) throws {
         try lock.withLock {
             let now = nowMs()
-            guard let duration = Int64(exactly: observation.expiresInMs),
-                  now <= Int64.max - duration else { throw Failure.corruptRecord }
+            let expiry = faber_design_advance_v1(now, Int64(clamping: observation.expiresInMs))
+            guard expiry > 0 else { throw Failure.corruptRecord }
             try query(.insertSnapshot, [observation.snapshot, String(observation.revision), observation.routeObserved, cleanSHA256,
                       somSHA256, treeSHA256, observation.consistency.rawValue, observation.skewBoundMs.map(String.init),
-                      String(now), String(now + duration), observation.session, observation.platform.rawValue,
+                      String(now), String(expiry), observation.session, observation.platform.rawValue,
                       String(observation.epoch)])
             guard db.changes == 1 else { throw Self.stale() }
         }
@@ -191,14 +193,20 @@ public final class SQLiteLedger: @unchecked Sendable {
         }
     }
 
-    private func currentSnapshot(_ session: String) throws -> (id: String, ref: String, epoch: UInt64)? {
+    private func currentSnapshot(_ session: String, pin: PinRecord? = nil,
+                                 source: InspectObservation? = nil) throws -> (id: String, ref: String, epoch: UInt64)? {
         // Test expiry after selecting the most recent snapshot. An older ref
         // must never become valid again when a newer, shorter-lived one expires.
         let rows = try query(.latestSnapshot, [session])
         guard let row = rows.first else { return nil }
         guard let id = row[0], let ref = row[1], let epoch = row[2].flatMap(UInt64.init),
               let expiry = row[3].flatMap(Int64.init) else { throw Failure.corruptRecord }
-        return expiry > nowMs() ? (id, ref, epoch) : nil
+        let fresh = faber_journal_fresh_v1(
+            nowMs(), expiry, source.map { $0.session == session } ?? true,
+            source.map { $0.platform == pin?.platform } ?? true,
+            source.map { $0.epoch == epoch } ?? true, source.map { $0.snapshot == ref } ?? true
+        )
+        return fresh ? (id, ref, epoch) : nil
     }
 
     /// Reserve the action *before* handing input to the driver. If the daemon
@@ -212,27 +220,33 @@ public final class SQLiteLedger: @unchecked Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let fingerprint = ArtifactStore.sha256(try encoder.encode(request))
         let summary = try Self.json(["op": request.action.op.rawValue, "sha256": fingerprint])
-        func matches(_ receipt: ActReceipt) -> Bool {
-            receipt.session == request.session && receipt.actionId == request.actionId &&
-            receipt.snapshot == request.snapshot && receipt.epoch == request.epoch
+        func matches(_ receipt: ActReceipt, journal: [String?]? = nil) -> Bool {
+            faber_journal_matches_v1(
+                receipt.session == request.session, receipt.actionId == request.actionId,
+                receipt.snapshot == request.snapshot, receipt.epoch == request.epoch,
+                journal.map { receipt.dispatch.rawValue == $0[1] } ?? true,
+                journal.map { receipt.effect.rawValue == $0[2] } ?? true,
+                journal.map { receipt.settle.rawValue == $0[3] } ?? true
+            )
         }
         let cached: ActReceipt? = try transaction {
-            if let row = try query(.actionReceipt,
-                                   [request.actionId]).first {
-                guard row[0] == summary else { throw unknown }
-                if row[1] == "notSent", row[2] == "unverified", row[4] == nil { throw Self.stale(request.actionId) }
-                // A damaged or mismatched receipt does not authorize a replay or
-                // establish a successful outcome for this request.
-                guard let result = row[4],
-                      let receipt = try? JSONDecoder().decode(ActReceipt.self, from: Data(result.utf8)),
-                      matches(receipt), receipt.dispatch.rawValue == row[1],
-                      receipt.effect.rawValue == row[2], receipt.settle.rawValue == row[3] else { throw unknown }
-                return receipt
+            let row = try query(.actionReceipt, [request.actionId]).first
+            let snapshot = row == nil ? try currentSnapshot(request.session) : nil
+            let result = row?[4].flatMap { try? JSONDecoder().decode(ActReceipt.self, from: Data($0.utf8)) }
+            let decision = faber_journal_replay_v1(
+                row != nil, row?[0] == summary, row?[1] == "notSent", row?[2] == "unverified",
+                row?[4] != nil, result.map { matches($0, journal: row) } ?? false,
+                snapshot?.ref == request.snapshot, snapshot?.epoch == request.epoch
+            )
+            switch decision {
+            case 0: break
+            case 1:
+                guard let result else { throw unknown }
+                return result
+            case 2: throw Self.stale(request.actionId)
+            default: throw unknown
             }
-            guard let snapshot = try currentSnapshot(request.session),
-                  snapshot.ref == request.snapshot, snapshot.epoch == request.epoch else {
-                throw Self.stale(request.actionId)
-            }
+            guard let snapshot else { throw unknown }
             try query(.reserveAction, [request.actionId, request.session, String(request.epoch), snapshot.id, summary, String(nowMs())])
             return nil
         }
@@ -241,7 +255,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         let receipt: ActReceipt
         do {
             receipt = try dispatch()
-        } catch let failure as AgentFailure where failure.code == .staleRef {
+        } catch let failure as AgentFailure where faber_journal_ack_v1(failure.code == .staleRef, false, false) == 1 {
             try lock.withLock {
                 _ = try query(.rejectAction,
                           [request.actionId])
@@ -250,13 +264,14 @@ public final class SQLiteLedger: @unchecked Sendable {
         } catch {
             throw unknown
         }
-        guard matches(receipt) else { throw unknown }
+        let ack = faber_journal_ack_v1(false, matches(receipt), request.action.op == .type)
+        guard ack == 2 || ack == 3 else { throw unknown }
         do {
             // Observations may echo sensitive form values. Keep only the action
             // acknowledgement on disk. A new inspect supplies fresh page data.
             let compact = try ActReceipt(session: receipt.session, epoch: receipt.epoch, snapshot: receipt.snapshot,
                                          actionId: receipt.actionId, dispatch: receipt.dispatch, effect: receipt.effect,
-                                         settle: receipt.settle, routeObserved: request.action.op == .type ? nil : receipt.routeObserved)
+                                         settle: receipt.settle, routeObserved: ack == 3 ? receipt.routeObserved : nil)
             try lock.withLock {
                 try query(.finishAction, [receipt.dispatch.rawValue, receipt.effect.rawValue, receipt.settle.rawValue,
                           try Self.json(compact), request.actionId])
@@ -286,8 +301,7 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func insertPin(_ pin: PinRecord, source: InspectObservation, contextDigest: String) throws {
         try transaction {
-            guard let snapshot = try currentSnapshot(pin.session), snapshot.epoch == source.epoch,
-                  snapshot.ref == source.snapshot else { throw Self.stale() }
+            guard let snapshot = try currentSnapshot(pin.session, pin: pin, source: source) else { throw Self.stale() }
             try query(.createPin, [pin.pinId, pin.projectId, pin.session, pin.targetId, pin.platform.rawValue, pin.deviceClass.rawValue,
                       pin.screenId, try Self.json(pin.scenario), String(pin.nx), String(pin.ny), try pin.node.map(Self.json),
                       try Self.json(pin.measuredRuleIds), pin.note, pin.beforeSha256, contextDigest,
@@ -330,8 +344,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     func verifyPin(_ pin: PinRecord, against observation: InspectObservation,
                    crop: String, state: PinRecord.Verification) throws {
         try transaction {
-            guard let snapshot = try currentSnapshot(pin.session), snapshot.epoch == observation.epoch,
-                  snapshot.ref == observation.snapshot else { throw Self.stale() }
+            guard try currentSnapshot(pin.session, pin: pin, source: observation) != nil else { throw Self.stale() }
             try query(.verifyPin,
                       [crop, state.rawValue, pin.pinId])
             guard db.changes == 1 else { throw Failure.invalidSession }
@@ -359,11 +372,13 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func runtimeCapability(_ platform: FaberPlatform, includePending: Bool = false) throws -> RuntimeCapability? {
         try lock.withLock {
-            guard let value = try query(.runtimeCapability,
-                                        [platform.rawValue]).first?[0] else { return nil }
-            if let proof = try? JSONDecoder().decode(RuntimeCapability.self, from: Data(value.utf8)),
-               proof.platform == platform { return proof }
-            guard includePending else { return nil }
+            let value = try query(.runtimeCapability, [platform.rawValue]).first?[0]
+            let proof = value.flatMap { try? JSONDecoder().decode(RuntimeCapability.self, from: Data($0.utf8)) }
+            switch faber_journal_cached_v1(value != nil, proof != nil, proof?.platform == platform, includePending) {
+            case 1: return proof
+            case 2: break
+            default: return nil
+            }
             return RuntimeCapability(platform: platform, fingerprint: nil, checkedAt: "", status: "UNKNOWN",
                 passed: [], quarantined: [], remediation: "No usable receipt. Run faber doctor --deep.")
         }

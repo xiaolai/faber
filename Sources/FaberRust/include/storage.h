@@ -1,5 +1,9 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
+bool faber_journal_matches_v1(bool session,bool identifier,bool snapshot,bool epoch,bool sent,bool effect,bool settle);
+uint8_t faber_journal_replay_v1(bool saved,bool request,bool unsent,bool unverified,bool payload,bool valid,bool snapshot,bool epoch);
+uint8_t faber_journal_ack_v1(bool stale,bool matched,bool typing);
 // Synchronous, borrowed context. The callback returns one on success.
 typedef uint32_t (*FaberStorageStep)(void *, uint32_t);
 uint32_t faber_review_transaction_v1(void *, FaberStorageStep);
@@ -35,3 +39,6 @@ uint32_t faber_sql_query_v1(FaberSQL *,const char *,const uint8_t *,size_t,const
 // restart, 2 suspend, 3 prepare resume, 4 resumed, 5 resume failed, 6 stop.
 // Returns 1 for success, 2 for stale session, 0 for storage failure.
 uint32_t faber_sql_session_v1(FaberSQL *, uint8_t, int64_t, const uint8_t *, size_t);
+uint8_t faber_journal_start_v1(bool target,bool empty,bool unverified,bool manifest);
+uint8_t faber_journal_cached_v1(bool present,bool decoded,bool platform,bool pending);
+bool faber_journal_fresh_v1(int64_t now,int64_t expiry,bool session,bool platform,bool epoch,bool reference);
