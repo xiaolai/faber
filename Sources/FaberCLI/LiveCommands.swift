@@ -241,6 +241,22 @@ enum LiveSubcommand: Equatable, Sendable {
 // MARK: - Live Command Handlers
 
 enum LiveCommands {
+    /// Keep local diagnostics available when the daemon is down. Never start
+    /// a runtime, refresh a guest, or return a frozen screenshot in inventory.
+    private static func inventory<T: Encodable>(_ report: T) throws -> String {
+        guard case .object(var fields) = try JSONValue(encoding: report) else {
+            throw CLIError.usage("Expected a live report.")
+        }
+        let client = FaberDaemonClient.forEnvironment(timeout: 0.5)
+        if FaberDaemonClient.isControlSocketPresent(),
+           let summary = try? client.call("console.inventory", autoLaunch: false) {
+            fields["console"] = summary
+        } else {
+            fields["console"] = .object(["available": .bool(false)])
+        }
+        return try CLIRunner.encodeJSON(JSONValue.object(fields))
+    }
+
     private static func routeDocument(at path: String) throws -> (URL, RouteManifest) {
         let location = LiveWallPolicy.location(URL(fileURLWithPath: path))
         let file = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
@@ -292,7 +308,7 @@ enum LiveCommands {
                 fast: fast
             )
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
+                return CLIOutput(stdout: try inventory(report) + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
             }
             var lines: [String] = ["Faber Live OS Status (host=\(report.host))"]
             lines.append("Inventory only. Workbench verification requires target smoke.")
@@ -815,7 +831,7 @@ enum LiveCommands {
         case .state(let json):
             let report = manager.wallStateReport()
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
+                return CLIOutput(stdout: try inventory(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
             }
             let st = report.state
             var lines: [String] = [
@@ -846,7 +862,7 @@ enum LiveCommands {
         case .errors(let platform, let limit, let clear, let json):
             let report = try manager.wallErrorsReport(platform: platform, limit: limit, clear: clear)
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
+                return CLIOutput(stdout: try inventory(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
             }
             var lines: [String] = [
                 "Faber Live Errors (active=\(report.activeErrorCount), cleared=\(report.cleared ? "yes" : "no"), path=\(report.stateFilePath))",

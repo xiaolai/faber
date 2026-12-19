@@ -258,6 +258,9 @@ final class DaemonRouter: Sendable {
                 return try console(operation, value.decode(ConsoleOverlayRequest.self))
             }
             switch method {
+            case "console.inventory":
+                let sessions = try ledger.sessions(includeSuspended: true)
+                return .object(["available": .bool(true), "sessions": .array(sessions.map(media.consoleSummary))])
             case "daemon.health":
                 return try health()
             case "daemon.logs":

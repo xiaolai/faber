@@ -41,6 +41,13 @@ struct ConsoleOverlayTests {
         #expect(state.image == first)
         #expect(throws: JSONRPCError.self) { try send("overlay.activate") }
         try publish(3, first + Data([0]))
+        struct Inventory: Decodable {
+            struct Row: Decodable { let frozen: Bool; let liveSeq: UInt64; let frozenSeq: UInt64; let verified: Bool }
+            let sessions: [Row]
+        }
+        let report = try router.handle("console.inventory", nil).decode(Inventory.self)
+        let row = try #require(report.sessions.first)
+        #expect(row.frozen && !row.verified && row.liveSeq == 3 && row.frozenSeq == 2)
         #expect(try send("overlay.status").image == first)
         #expect(try send("overlay.status", token: token).image == nil)
         let tap = try PreviewInputRequest(session: id, epoch: epoch, width: 320, height: 240,

@@ -41,6 +41,27 @@ public final class MediaHub: Sendable {
         return state.withLock { $0.subscriptions.values.contains { $0.hash == hash } }
     }
 
+    /// A read-only projection must never retire an overlay on a racing epoch change.
+    func consoleSummary(_ session: Session) -> JSONValue {
+        state.withLock { state in
+            let id = session.session
+            let stream = state.streams[MediaFrameHeader.sessionHash(id)]
+            let frozen = state.overlays[id]?.frame.header
+            let active = frozen?.generation == session.epoch
+            let live = stream?.generation == session.epoch
+            var row: [String: JSONValue] = [
+                "session": .string(id), "epoch": .unsigned(session.epoch),
+                "platform": .string(session.platform.rawValue), "target": .string(session.targetId),
+                "status": .string(session.status), "frozen": .bool(active),
+                "frameAvailable": .bool(live && stream?.keyframe != nil),
+                "verified": .bool(false)
+            ]
+            if live { row["liveSeq"] = stream.map { .unsigned($0.seq) } }
+            if active { row["frozenSeq"] = frozen.map { .unsigned($0.seq) } }
+            return .object(row)
+        }
+    }
+
     func consoleFrame(_ id: String, epoch: UInt64) -> MediaFrame? {
         state.withLock { state in
             guard let stream = state.streams[MediaFrameHeader.sessionHash(id)],
