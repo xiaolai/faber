@@ -72,6 +72,31 @@ pub fn summary(any:u64, capture:u64, observed:u64, failed:u64, complete:u64) -> 
     else if capture != 0 { 4 } else if failed != 0 { 2 } else if complete == 1 { 1 } else { 0 }
 }
 
+#[total]
+pub fn display(observed:u64,skipped:u64,explicit:u64,before:u64,after:u64,incomplete:u64,blocked:u64,failed:u64,passed:u64) -> u64
+    ensures { result ≡ 1 → (before ≡ 1) × (after ≡ 1) × (passed ≡ 1) }
+    ensures { result ≡ 1 → (blocked ≡ 0) × (failed ≡ 0) × (explicit ≡ 0) }
+    ensures { result ≡ 1 → (observed ≡ 0) × (skipped ≡ 0) × (incomplete ≡ 0) }
+    ensures { observed ≡ 1 → result ≡ 3 }
+    ensures { result ≡ 2 → (before ≡ 1) × (after ≡ 1) }
+{
+    if observed != 0 { 3 } else if skipped != 0 { 4 }
+    else if explicit != 0 { if incomplete != 0 { 5 } else { 0 } }
+    else if before != 1 || after != 1 { 0 }
+    else if incomplete != 0 { 5 } else if blocked != 0 { 0 }
+    else if failed != 0 || passed != 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn tally(passed:u64,gap:u64,before:u64,after:u64) -> u64
+    ensures { result ≡ 1 → (passed ≡ 1) × (gap ≡ 0) × (before ≡ 1) × (after ≡ 1) }
+    ensures { gap ≡ 1 → result ≡ 0 }
+    ensures { passed ≡ 0 → gap ≡ 0 → result ≡ 2 }
+{
+    if gap != 0 { 0 } else if passed == 0 { 2 }
+    else if (passed == 1) & (before == 1) & (after == 1) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -95,9 +120,11 @@ fn main() {
         let complete: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let eligible = gate(unique, visible, enabled, gradable, rules, route, frame);
-        println!("{} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
+        println!("{} {} {} {} {} {} {} {}", write_status(closed, expired, frozen, allow, writer, identity),
             replay_status(closed, expired, frozen, identity), eligible, verdict(eligible, failed, complete),
             cell(closed,expired,frozen,allow,writer,identity,failed,complete),
-            summary(unique,frozen,visible,failed,complete));
+            summary(unique,frozen,visible,failed,complete),
+            display(closed,expired,frozen,allow,writer,identity,unique,failed,complete),
+            tally(complete,unique,allow,writer));
     }
 }

@@ -35,9 +35,8 @@ public enum ReviewEvidenceAvailability {
     }
 
     public static func matchesViewport(width: Int, height: Int, viewport: [Int], dpr: Double) -> Bool {
-        viewport.count == 2 && viewport.allSatisfy { $0 > 0 } && dpr.isFinite && dpr > 0
-            && (Double(viewport[0]) * dpr).rounded() == Double(width)
-            && (Double(viewport[1]) * dpr).rounded() == Double(height)
+        guard viewport.count == 2 else { return false }
+        return faber_evidence_viewport_v1(Int64(width), Int64(height), Int64(viewport[0]), Int64(viewport[1]), dpr)
     }
 
     /// Validates that raw bytes decode as a real PNG image with positive pixel dimensions.
@@ -99,121 +98,23 @@ public enum ReviewEvidenceAvailability {
     ) -> CellEvidenceState {
         let hasBefore = isReadableImage(at: beforeImagePath)
         let hasAfter = isReadableImage(at: afterImagePath)
-        let status = evidenceStatus?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
-        let nonPassStatuses: Set<String> = ["observed", "skipped", "incomplete", "incomparable", "fail"]
-
-        if let explicit = incomparableReason?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            let label: String
-            switch status {
-            case "observed": label = "Observed"
-            case "skipped": label = "Skipped"
-            case "incomplete": label = "Incomplete"
-            default: label = "Incomparable"
-            }
-            return CellEvidenceState(
-                hasReadableBefore: hasBefore,
-                hasReadableAfter: hasAfter,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: label,
-                incomparableReason: explicit
-            )
+        let explicit = incomparableReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = withMatrixText(evidenceStatus) {
+            faber_matrix_display_v1($0, passed, explicit?.isEmpty == false, hasBefore, hasAfter)
         }
-
-        if status == "observed" {
-            return CellEvidenceState(
-                hasReadableBefore: hasBefore,
-                hasReadableAfter: hasAfter,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Observed",
-                incomparableReason: "Capture-only (OBSERVED): no Baseline (A) for formal verification."
-            )
+        let detail: String? = switch result.reason {
+        case 0: nil
+        case 2: explicit
+        case 3: observedText
+        case 4: skippedText
+        case 5: "Incomparable: Missing or unreadable Baseline (A) and Candidate (B) captures."
+        case 6: "Incomparable: Missing or unreadable Baseline (A) capture — never borrowing Candidate (B) or recent live frame."
+        case 7: "Incomparable: Missing or unreadable Candidate (B) capture — never borrowing Baseline (A) or recent live frame."
+        default: "Incomparable: Cell evidence is incomplete."
         }
-
-        if status == "skipped" {
-            return CellEvidenceState(
-                hasReadableBefore: hasBefore,
-                hasReadableAfter: hasAfter,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Skipped",
-                incomparableReason: "Cell was skipped during capture."
-            )
-        }
-
-        if !hasBefore && !hasAfter {
-            return CellEvidenceState(
-                hasReadableBefore: false,
-                hasReadableAfter: false,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Incomparable",
-                incomparableReason: "Incomparable: Missing or unreadable Baseline (A) and Candidate (B) captures."
-            )
-        }
-        if !hasBefore {
-            return CellEvidenceState(
-                hasReadableBefore: false,
-                hasReadableAfter: hasAfter,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Incomparable",
-                incomparableReason: "Incomparable: Missing or unreadable Baseline (A) capture — never borrowing Candidate (B) or recent live frame."
-            )
-        }
-        if !hasAfter {
-            return CellEvidenceState(
-                hasReadableBefore: hasBefore,
-                hasReadableAfter: false,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Incomparable",
-                incomparableReason: "Incomparable: Missing or unreadable Candidate (B) capture — never borrowing Baseline (A) or recent live frame."
-            )
-        }
-
-        if status == "incomplete" || status == "incomparable" {
-            return CellEvidenceState(
-                hasReadableBefore: true,
-                hasReadableAfter: true,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: status == "incomplete" ? "Incomplete" : "Incomparable",
-                incomparableReason: "Incomparable: Cell evidence is incomplete."
-            )
-        }
-
-        if status == "fail" || !passed {
-            return CellEvidenceState(
-                hasReadableBefore: true,
-                hasReadableAfter: true,
-                isFormallyPassed: false,
-                isIncomparable: false,
-                badgeLabel: "Fail",
-                incomparableReason: nil
-            )
-        }
-
-        if nonPassStatuses.contains(status) {
-            return CellEvidenceState(
-                hasReadableBefore: true,
-                hasReadableAfter: true,
-                isFormallyPassed: false,
-                isIncomparable: true,
-                badgeLabel: "Incomparable",
-                incomparableReason: "Incomparable: Cell status '\(status)' is not formally passed."
-            )
-        }
-
-        return CellEvidenceState(
-            hasReadableBefore: true,
-            hasReadableAfter: true,
-            isFormallyPassed: true,
-            isIncomparable: false,
-            badgeLabel: "Pass",
-            incomparableReason: nil
-        )
+        return CellEvidenceState(hasReadableBefore: hasBefore, hasReadableAfter: hasAfter,
+            isFormallyPassed: result.status == 1, isIncomparable: result.reason != 0,
+            badgeLabel: badge(result.status), incomparableReason: detail)
     }
 
     /// Shared summary & ledger history verdict calculation from live cell evidence states.
@@ -222,16 +123,16 @@ public enum ReviewEvidenceAvailability {
         evidenceStatuses: [String?],
         captureOnly: Bool
     ) -> (verdict: String, detail: String) {
-        let observed = zip(states, evidenceStatuses).filter { state, rawStatus in
-            rawStatus?.lowercased() == "observed" && state.hasReadableAfter
-        }.count
-        let failCount = states.filter { !$0.isFormallyPassed && !$0.isIncomparable }.count
-        let passCount = states.filter { $0.isFormallyPassed && !$0.isIncomparable
-            && $0.hasReadableBefore && $0.hasReadableAfter }.count
-        let incompleteCount = states.count - failCount - passCount
-        let code: UInt8
-        code = faber_matrix_summary_v1(!states.isEmpty, captureOnly, observed == states.count,
-                                       failCount > 0, passCount == states.count)
+        var counts = FaberMatrixCounts()
+        for (i, state) in states.enumerated() {
+            counts = withMatrixText(evidenceStatuses.indices.contains(i) ? evidenceStatuses[i] : nil) {
+                faber_matrix_count_v1(counts, $0, state.isFormallyPassed, state.isIncomparable,
+                    state.hasReadableBefore, state.hasReadableAfter, captureOnly)
+            }
+        }
+        let code = counts.verdict
+        let (passCount, failCount) = (counts.passed, counts.failed)
+        let (observed, incompleteCount) = (counts.observed, counts.incomplete)
         if states.isEmpty { return ("INCOMPARABLE", "0 cells — empty matrix cannot pass") }
         if code == 3 || code == 4 {
             return (code == 3 ? "OBSERVED" : "INCOMPLETE", "\(observed)/\(states.count) cells observed (capture-only, unverified)")

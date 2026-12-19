@@ -19,6 +19,10 @@ struct MatrixAssessmentTests {
         #expect(verdict("PASS", after: false) == "incomparable")
         #expect(verdict("PASS", gap: "Not verified") == "incomparable")
         #expect(verdict("UNKNOWN") == "incomparable")
+        #expect(verdict("PASS", status: "UNKNOWN") == "incomparable")
+        #expect(verdict("PASS", status: "FAIL") == "fail")
+        #expect(verdict(" pass ", status: " captured ") == "pass")
+        #expect(verdict("PASS", status: "PASS\0FAIL") == "incomparable")
         #expect(verdict(nil, legacy: nil) == "incomparable")
     }
 }

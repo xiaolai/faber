@@ -29,8 +29,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             closed, expired, frozen, allow, writer, identity, failed, complete,
         );
         let summary = faber_matrix_summary_v1(unique, frozen, visible, failed, complete);
+        let badge = matrix::display(
+            closed, expired, frozen, allow, writer, identity, unique, failed, complete,
+        );
+        let count = matrix::tally(complete, unique, allow, writer);
         println!(
-            "[{write},{replay},{},{verdict},{cell},{summary}]",
+            "[{write},{replay},{},{verdict},{cell},{summary},{badge},{count}]",
             u8::from(gate)
         );
     }

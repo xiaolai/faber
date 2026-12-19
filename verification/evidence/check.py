@@ -27,7 +27,15 @@ def reference(closed, expired, frozen, allow, writer, identity,
         elif not frozen and not identity and allow and writer:
             cell = 2 if failed else complete
     summary = (3 if visible else 4) if frozen else (2 if failed else complete)
-    return [write, replay, gate, verdict, cell, summary if unique else 0]
+    badge = 0
+    if closed or expired:
+        badge = 3 if closed else 4
+    elif identity and (frozen or (allow and writer)):
+        badge = 5
+    elif not frozen and allow and writer and not unique:
+        badge = 1 if complete and not failed else 2
+    count = 0 if unique else (2 if not complete else int(allow and writer))
+    return [write, replay, gate, verdict, cell, summary if unique else 0, badge, count]
 
 
 def compare(rows, model, rust):
