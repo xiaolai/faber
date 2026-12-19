@@ -8,6 +8,7 @@ import FaberSpecRegistry
 import Foundation
 
 enum TargetVerb: Equatable, Sendable {
+    case smoke(id: String, manifest: String)
     case list(json: Bool)
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
             device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
@@ -23,6 +24,8 @@ enum TargetVerb: Equatable, Sendable {
 extension OrthogonalCommands {
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
         switch verb {
+        case .smoke(let id, let path):
+            return try WorkbenchSmoke.live.output(id: id, path: path)
         case .list(let json):
             if FaberDaemonClient.controlMode() == "daemon" {
                 let result = try daemonCallResult(method: "session.list", params: [:])
@@ -213,7 +216,7 @@ extension OrthogonalCommands {
 extension CLIParser {
     static func parseTarget(_ args: [String]) throws -> CLICommand {
         guard let verb = args.first else {
-            throw CLIError.usage("Usage: faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import")
+            throw CLIError.usage("Usage: faber target list|smoke|up|down|set|snapshot|restore|suspend|resume|provision|import")
         }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
         if verb == "provision" { return try parseTargetProvision(Array(args.dropFirst())) }
@@ -281,6 +284,11 @@ extension CLIParser {
             return .target(.activity(id: id, background: background, priority: priority ?? 0, json: json))
         }
         switch verb {
+        case "smoke":
+            guard let id, let manifestPath, url == nil, width == nil, height == nil, theme == nil, route == nil else {
+                throw CLIError.usage("Usage: faber target smoke --id <target> --manifest <faber.yaml> --json")
+            }
+            return .target(.smoke(id: id, manifest: manifestPath))
         case "list": return .target(.list(json: json))
         case "up":
             guard let id else { throw CLIError.usage("target up requires --id") }

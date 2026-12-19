@@ -15,6 +15,8 @@ enum OrthogonalHelp {
             return """
             Usage:
               faber target list [--json]
+              faber target smoke --id <idle-target> --manifest <faber.yaml> --json
+                Check Workbench media, every declared route, inspection and live audit on the running daemon.
               faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
               faber target up --id linux-gnome|linux-kde --manifest <faber.yaml> [--json]
               faber target up --id <target> --platform macos|linux|windows [--device <vm>] [--json]

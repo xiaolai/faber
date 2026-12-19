@@ -318,7 +318,7 @@ enum MCPToolRegistry {
         [
             tool(
                 "faber_status",
-                "Report unified control-plane mode (daemon or local), daemon health, and active sessions/targets.",
+                "Report unified control-plane mode (daemon or local), daemon health, and active sessions/targets. Workbench readiness remains unverified. Run faber_target smoke for each target.",
                 [:],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
             ),
@@ -334,9 +334,9 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_target",
-                "Manage a target, including snapshot, restore, suspend, resume, provision, and import.",
+                "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest.",
                 [
-                    "op": enumProp(["list", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
+                    "op": enumProp(["list", "smoke", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
                     "name": stringProp("Device name for provision or import. Linux client guests use faber-linux-gnome or faber-linux-kde."),
                     "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
                     "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),
@@ -349,7 +349,7 @@ enum MCPToolRegistry {
                     "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),
                     "bundleId": stringProp("Native application identifier for up."),
                     "posture": enumProp(postures, "Device posture for up or set."),
-                    "manifest": stringProp("Path to faber.yaml for up. Linux desktop targets infer the matching guest."),
+                    "manifest": stringProp("Path to faber.yaml for up or smoke. Linux desktop targets infer the matching guest."),
                     "route": stringProp("Route id for set."),
                     "routeId": stringProp("Alias for route id."),
                     "background": boolProp("Allow pressure eviction while idle."),
