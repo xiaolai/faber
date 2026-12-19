@@ -112,3 +112,64 @@ extension AdapterWorkflow {
         faber_adapter_daemon_confirm_v1(ack, retired)
     }
 }
+
+extension AdapterWorkflow {
+    package enum LiveAxTier: UInt8 { case none, partialName, partialIdentifier, name, identifier }
+    package static func liveAxTier(identifier: Bool, name: Bool, partialId: Bool, partialName: Bool) -> LiveAxTier {
+        LiveAxTier(rawValue: faber_adapter_live_ax_tier_v1(identifier, name, partialId, partialName)) ?? .none
+    }
+
+    package enum InputPath: UInt8 { case direct, tap, focus }
+    package static func inputPath(targeted: Bool, typing: Bool, direct: Bool, coordinates: Bool) -> InputPath {
+        InputPath(rawValue: faber_adapter_input_path_v1(targeted, typing, direct, coordinates)) ?? .direct
+    }
+
+    package static func logHeader(prefix: Bool, ios: Bool, dashes: Bool) -> Bool {
+        faber_adapter_log_header_v1(prefix, ios, dashes)
+    }
+
+    package static func linuxPreview(scene: Bool, theme: Bool, viewport: Bool) -> Bool {
+        faber_adapter_linux_preview_v1(scene, theme, viewport)
+    }
+
+    package enum LinuxShell: UInt8 { case sway, gnome, plasma }
+    package static func linuxShell(native: Bool, gnome: Bool) -> LinuxShell {
+        LinuxShell(rawValue: faber_adapter_linux_shell_v1(native, gnome)) ?? .sway
+    }
+
+    package static func linuxIdentity(desktop: Bool, toolkit: Bool, process: Bool, shell: Bool) -> Bool {
+        faber_adapter_linux_identity_v1(desktop, toolkit, process, shell)
+    }
+
+    package static func linuxMatches(project: Bool, scene: Bool, theme: Bool, size: Bool) -> Bool {
+        faber_adapter_linux_matches_v1(project, scene, theme, size)
+    }
+
+    package enum FlowEvidence: UInt8 { case none, grade, tree, both }
+    package static func flowEvidence(verify: Bool, visual: Bool, ax: Bool) -> FlowEvidence {
+        FlowEvidence(rawValue: faber_adapter_flow_evidence_v1(verify, visual, ax)) ?? .none
+    }
+}
+
+extension AdapterWorkflow {
+    package enum Kind: UInt8 { case platform, posture, android, assertion, property }
+    package enum Field: UInt8 {
+        case platform, posture, back, syntheticRoot, remediation
+        case backend = 11, family, compositor, buildTarget
+    }
+
+    package static func tag(_ kind: Kind, _ value: String) -> UInt8 {
+        var text = value
+        return text.withUTF8 {
+            faber_adapter_tag_v1(kind.rawValue, FaberWallString(data: $0.baseAddress, count: $0.count))
+        }
+    }
+
+    package static func label(_ field: Field, _ tag: UInt8) -> String? {
+        faber_adapter_label_v1(tag, field.rawValue).map { String(cString: $0) }
+    }
+
+    package static func headers(_ tag: UInt8) -> [String] {
+        (5...10).compactMap { faber_adapter_label_v1(tag, UInt8($0)).map { String(cString: $0) } }
+    }
+}

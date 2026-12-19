@@ -42,7 +42,18 @@ def reference(a, b, c, d, e, f, g):
             a*(1+c*d*(1+e)), a*c*d*e, a*(1-c)*d,
             a*(2-c*d), a*(1-c*(1-d))*(1+e), max(a,(1-c)*d), a*c*d*e, a*c*(2-d), 1-a+2*a*c, a*(2+2*c-d), (1-a)*c*d, a*(1-c)*d, c if a else 3-d*e,
             c if a else (2 if d else 4-e), a*c, 2*a+c, 2-d if c else a*3, 1 if a else 2*c, 2-c if a else 2*d, max(a,c), 4 if e else 1 if a else 2 if c else 3*d,
-            3 if c else d if a else 2*e, 1 if c and not d else a*(2+c), 1-a*c*(1-d), a*c*d*(1+e), a*c]
+            3 if c else d if a else 2*e, 1 if c and not d else a*(2+c), 1-a*c*(1-d), a*c*d*(1+e), a*c,
+            4 if a else 3 if c else 2 if d else e, a*(1+c)*(1-d)*(1-e), max(a,c*d), a*c*d, a*(2-c), a*c*d*e, a*c*d*e, max(a,c)+2*d,
+            [0,2,1,1,3,1,3,1][g],
+            [0,7,2,3,6,1,5,4][g],
+            [0,1,0,0,3,2,0,0][g],
+            [0,1,2,2,1,1,2,3][g],
+            [0,17,17,16,12,19,24,13][g],
+            [0,1920,390,1024,390,841,673,0][g],
+            [0,1080,844,1366,844,841,841,0][g],
+            [0,0,1,0,1,3,2,0][g],
+            [0,2,1,2,1,2,2,0][g],
+            a*(1+c*20+min(15,b))]
 
 
 def compare(rows, model, rust):

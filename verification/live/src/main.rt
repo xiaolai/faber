@@ -860,6 +860,230 @@ pub fn daemon_confirm(ack:u64,retired:u64)->u64
     if ack == 1 && retired == 1 {1} else {0}
 }
 
+#[total]
+pub fn live_ax_tier(identifier:u64,name:u64,partial_id:u64,partial_name:u64)->u64
+    ensures { identifier ≡ 1 → result ≡ 4 }
+    ensures { identifier ≡ 0 → name ≡ 1 → result ≡ 3 }
+    ensures { identifier ≡ 0 → name ≡ 0 → partial_id ≡ 1 → result ≡ 2 }
+    ensures { identifier ≡ 0 → name ≡ 0 → partial_id ≡ 0 → partial_name ≡ 1 → result ≡ 1 }
+    ensures { identifier ≡ 0 → name ≡ 0 → partial_id ≡ 0 → partial_name ≡ 0 → result ≡ 0 }
+{
+    if identifier == 1 {4} else if name == 1 {3} else if partial_id == 1 {2} else if partial_name == 1 {1} else {0}
+}
+
+#[total]
+pub fn input_path(targeted:u64,typing:u64,direct:u64,coordinates:u64)->u64
+    ensures { targeted ≡ 0 → result ≡ 0 }
+    ensures { direct ≡ 1 → result ≡ 0 }
+    ensures { coordinates ≡ 1 → result ≡ 0 }
+    ensures { targeted ≡ 1 → direct ≡ 0 → coordinates ≡ 0 → typing ≡ 0 → result ≡ 1 }
+    ensures { targeted ≡ 1 → direct ≡ 0 → coordinates ≡ 0 → typing ≡ 1 → result ≡ 2 }
+{
+    if targeted != 1 || direct == 1 || coordinates == 1 {0} else if typing == 1 {2} else {1}
+}
+
+#[total]
+pub fn log_header(prefix:u64,ios:u64,dashes:u64)->u64
+    ensures { prefix ≡ 1 → result ≡ 1 }
+    ensures { ios ≡ 1 → dashes ≡ 1 → result ≡ 1 }
+    ensures { prefix ≡ 0 → ios ≡ 0 → result ≡ 0 }
+    ensures { prefix ≡ 0 → dashes ≡ 0 → result ≡ 0 }
+{
+    if prefix == 1 || ios == 1 && dashes == 1 {1} else {0}
+}
+
+#[total]
+pub fn linux_preview(scene:u64,theme:u64,viewport:u64)->u64
+    ensures { scene ≡ 0 → result ≡ 0 }
+    ensures { theme ≡ 0 → result ≡ 0 }
+    ensures { viewport ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 1 → theme ≡ 1 → viewport ≡ 1 → result ≡ 1 }
+{
+    if scene == 1 && theme == 1 && viewport == 1 {1} else {0}
+}
+
+#[total]
+pub fn linux_shell(native:u64,gnome:u64)->u64
+    ensures { native ≡ 0 → result ≡ 0 }
+    ensures { native ≡ 1 → gnome ≡ 1 → result ≡ 1 }
+    ensures { native ≡ 1 → gnome ≡ 0 → result ≡ 2 }
+{
+    if native != 1 {0} else if gnome == 1 {1} else {2}
+}
+
+#[total]
+pub fn linux_identity(desktop:u64,toolkit:u64,process:u64,shell:u64)->u64
+    ensures { desktop ≡ 0 → result ≡ 0 }
+    ensures { toolkit ≡ 0 → result ≡ 0 }
+    ensures { process ≡ 0 → result ≡ 0 }
+    ensures { shell ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 1 → toolkit ≡ 1 → process ≡ 1 → shell ≡ 1 → result ≡ 1 }
+{
+    if desktop == 1 && toolkit == 1 && process == 1 && shell == 1 {1} else {0}
+}
+
+#[total]
+pub fn linux_matches(project:u64,scene:u64,theme:u64,size:u64)->u64
+    ensures { project ≡ 0 → result ≡ 0 }
+    ensures { scene ≡ 0 → result ≡ 0 }
+    ensures { theme ≡ 0 → result ≡ 0 }
+    ensures { size ≡ 0 → result ≡ 0 }
+    ensures { project ≡ 1 → scene ≡ 1 → theme ≡ 1 → size ≡ 1 → result ≡ 1 }
+{
+    if project == 1 && scene == 1 && theme == 1 && size == 1 {1} else {0}
+}
+
+#[total]
+pub fn flow_evidence(verify:u64,visual:u64,ax:u64)->u64
+    ensures { verify ≡ 0 → visual ≡ 0 → ax ≡ 0 → result ≡ 0 }
+    ensures { verify ≡ 0 → visual ≡ 0 → ax ≡ 1 → result ≡ 2 }
+    ensures { verify ≡ 1 → ax ≡ 0 → result ≡ 1 }
+    ensures { visual ≡ 1 → ax ≡ 0 → result ≡ 1 }
+    ensures { verify ≡ 1 → ax ≡ 1 → result ≡ 3 }
+    ensures { visual ≡ 1 → ax ≡ 1 → result ≡ 3 }
+{
+    if ax == 1 {if verify == 1 || visual == 1 {3} else {2}} else if verify == 1 || visual == 1 {1} else {0}
+}
+
+#[total]
+pub fn live_tier(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 2 }
+    ensures { g ≡ 2 → result ≡ 1 }
+    ensures { g ≡ 3 → result ≡ 1 }
+    ensures { g ≡ 4 → result ≡ 3 }
+    ensures { g ≡ 5 → result ≡ 1 }
+    ensures { g ≡ 6 → result ≡ 3 }
+    ensures { g ≡ 7 → result ≡ 1 }
+{
+    if g == 0 {0} else if g == 1 {2} else if g == 2 {1} else if g == 3 {1} else if g == 4 {3} else if g == 5 {1} else if g == 6 {3} else if g == 7 {1} else {0}
+}
+
+#[total]
+pub fn live_order(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 7 }
+    ensures { g ≡ 2 → result ≡ 2 }
+    ensures { g ≡ 3 → result ≡ 3 }
+    ensures { g ≡ 4 → result ≡ 6 }
+    ensures { g ≡ 5 → result ≡ 1 }
+    ensures { g ≡ 6 → result ≡ 5 }
+    ensures { g ≡ 7 → result ≡ 4 }
+{
+    if g == 0 {0} else if g == 1 {7} else if g == 2 {2} else if g == 3 {3} else if g == 4 {6} else if g == 5 {1} else if g == 6 {5} else if g == 7 {4} else {0}
+}
+
+#[total]
+pub fn live_backend(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 1 }
+    ensures { g ≡ 2 → result ≡ 0 }
+    ensures { g ≡ 3 → result ≡ 0 }
+    ensures { g ≡ 4 → result ≡ 3 }
+    ensures { g ≡ 5 → result ≡ 2 }
+    ensures { g ≡ 6 → result ≡ 0 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {1} else if g == 2 {0} else if g == 3 {0} else if g == 4 {3} else if g == 5 {2} else if g == 6 {0} else if g == 7 {0} else {0}
+}
+
+#[total]
+pub fn live_family(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 1 }
+    ensures { g ≡ 2 → result ≡ 2 }
+    ensures { g ≡ 3 → result ≡ 2 }
+    ensures { g ≡ 4 → result ≡ 1 }
+    ensures { g ≡ 5 → result ≡ 1 }
+    ensures { g ≡ 6 → result ≡ 2 }
+    ensures { g ≡ 7 → result ≡ 3 }
+{
+    if g == 0 {0} else if g == 1 {1} else if g == 2 {2} else if g == 3 {2} else if g == 4 {1} else if g == 5 {1} else if g == 6 {2} else if g == 7 {3} else {0}
+}
+
+#[total]
+pub fn live_capabilities(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 17 }
+    ensures { g ≡ 2 → result ≡ 17 }
+    ensures { g ≡ 3 → result ≡ 16 }
+    ensures { g ≡ 4 → result ≡ 12 }
+    ensures { g ≡ 5 → result ≡ 19 }
+    ensures { g ≡ 6 → result ≡ 24 }
+    ensures { g ≡ 7 → result ≡ 13 }
+{
+    if g == 0 {0} else if g == 1 {17} else if g == 2 {17} else if g == 3 {16} else if g == 4 {12} else if g == 5 {19} else if g == 6 {24} else if g == 7 {13} else {0}
+}
+
+#[total]
+pub fn live_width(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 1920 }
+    ensures { g ≡ 2 → result ≡ 390 }
+    ensures { g ≡ 3 → result ≡ 1024 }
+    ensures { g ≡ 4 → result ≡ 390 }
+    ensures { g ≡ 5 → result ≡ 841 }
+    ensures { g ≡ 6 → result ≡ 673 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {1920} else if g == 2 {390} else if g == 3 {1024} else if g == 4 {390} else if g == 5 {841} else if g == 6 {673} else if g == 7 {0} else {0}
+}
+
+#[total]
+pub fn live_height(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 1080 }
+    ensures { g ≡ 2 → result ≡ 844 }
+    ensures { g ≡ 3 → result ≡ 1366 }
+    ensures { g ≡ 4 → result ≡ 844 }
+    ensures { g ≡ 5 → result ≡ 841 }
+    ensures { g ≡ 6 → result ≡ 841 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {1080} else if g == 2 {844} else if g == 3 {1366} else if g == 4 {844} else if g == 5 {841} else if g == 6 {841} else if g == 7 {0} else {0}
+}
+
+#[total]
+pub fn live_android(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 0 }
+    ensures { g ≡ 2 → result ≡ 1 }
+    ensures { g ≡ 3 → result ≡ 0 }
+    ensures { g ≡ 4 → result ≡ 1 }
+    ensures { g ≡ 5 → result ≡ 3 }
+    ensures { g ≡ 6 → result ≡ 2 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {0} else if g == 2 {1} else if g == 3 {0} else if g == 4 {1} else if g == 5 {3} else if g == 6 {2} else if g == 7 {0} else {0}
+}
+
+#[total]
+pub fn live_panes(g:u64)->u64
+    ensures { g ≡ 0 → result ≡ 0 }
+    ensures { g ≡ 1 → result ≡ 2 }
+    ensures { g ≡ 2 → result ≡ 1 }
+    ensures { g ≡ 3 → result ≡ 2 }
+    ensures { g ≡ 4 → result ≡ 1 }
+    ensures { g ≡ 5 → result ≡ 2 }
+    ensures { g ≡ 6 → result ≡ 2 }
+    ensures { g ≡ 7 → result ≡ 0 }
+{
+    if g == 0 {0} else if g == 1 {2} else if g == 2 {1} else if g == 3 {2} else if g == 4 {1} else if g == 5 {2} else if g == 6 {2} else if g == 7 {0} else {0}
+}
+
+#[total]
+pub fn live_ax_bonus(a:u64,c:u64,b:u64)->u64
+    ensures { a ≡ 0 → result ≡ 0 }
+    ensures { a ≡ 1 → c ≡ 0 → b ≡ 0 → result ≡ 1 }
+    ensures { a ≡ 1 → c ≡ 1 → b ≡ 0 → result ≡ 21 }
+    ensures { a ≡ 1 → c ≡ 1 → b ≡ 15 → result ≡ 36 }
+    ensures { a ≡ 1 → c ≡ 0 → b ≡ 15 → result ≡ 16 }
+    ensures { a ≡ 1 → c ≡ 0 → b ≡ 16 → result ≡ 16 }
+    ensures { a ≡ 1 → c ≡ 1 → b ≡ 16 → result ≡ 36 }
+{
+    if a != 1 {0} else if c == 1 {if b > 15 {36} else {21 + b}} else if b > 15 {16} else {1 + b}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -874,7 +1098,7 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
             reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b),begin_action(g,a,c),receipt(a,c,d,b,e),operation(g,a,c),session_read(a,c,d),install_manifest(a,c,d,e),route_pick(a,c,d),publish_project(a,c,d,e),cursor_face(a,c),refresh_reply(a,c,d,e),capture_reply(a,c,d,e),continuation(a,c,d),
             probe_status(a,c,d),
             profile_status(a,c,d,e),
@@ -898,6 +1122,24 @@ fn main() {
             boot_capability(a,c,d),
             guest_identity(a,c,d),
             daemon_stop(a,c,d,e),
-            daemon_confirm(a,c));
+            daemon_confirm(a,c),
+            live_ax_tier(a,c,d,e),
+            input_path(a,c,d,e),
+            log_header(a,c,d),
+            linux_preview(a,c,d),
+            linux_shell(a,c),
+            linux_identity(a,c,d,e),
+            linux_matches(a,c,d,e),
+            flow_evidence(a,c,d),
+            live_tier(g),
+            live_order(g),
+            live_backend(g),
+            live_family(g),
+            live_capabilities(g),
+            live_width(g),
+            live_height(g),
+            live_android(g),
+            live_panes(g),
+            live_ax_bonus(a,c,b));
     }
 }

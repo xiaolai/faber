@@ -1,6 +1,17 @@
+import FaberProtocol
+
 /// Sent as a fixed argv element to the guest Python interpreter. Inspection
 /// deliberately excludes all build and process-management operations.
 enum LinuxPreviewGuest {
+    static func buildTarget(development: Bool) -> String {
+        AdapterWorkflow.label(.buildTarget, development ? 1 : 0)!
+    }
+
+    static func compositor(native: Bool, gnome: Bool) -> String {
+        let shell = AdapterWorkflow.linuxShell(native: native, gnome: gnome)
+        return AdapterWorkflow.label(.compositor, shell.rawValue)!
+    }
+
     static let identity = #"""
     from pathlib import Path
     marker = Path("/etc/faber-desktop")
@@ -21,7 +32,7 @@ enum LinuxPreviewGuest {
     static let launch = common + "\n" + #"""
     import fcntl, shutil
     key, scene, theme, width, height, build_target, staging = sys.argv[2:]
-    if build_target not in ("build", "build-dev"):
+    if build_target not in ("\#(buildTarget(development: false))", "\#(buildTarget(development: true))"):
         raise SystemExit("Faber: Invalid build target.")
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise SystemExit("Faber: Invalid project key.")
@@ -154,7 +165,7 @@ enum LinuxPreviewGuest {
     if not compositor or (not native and not socket.is_socket()) or len(displays) != 1:
         raise SystemExit("Faber: The guest requires a single running virtual display.")
     display = "wayland-faber" if native else displays[0]
-    shell = ("gnome-shell" if desktop == "gnome" else "plasma") if native else "sway"
+    shell = ("\#(compositor(native: true, gnome: true))" if desktop == "gnome" else "\#(compositor(native: true, gnome: false))") if native else "\#(compositor(native: false, gnome: false))"
 
     def sway(*args):
         return json.loads(run("swaymsg", "-s", str(socket), "-r", *args))

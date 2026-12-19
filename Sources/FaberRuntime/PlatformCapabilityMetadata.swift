@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -79,120 +80,31 @@ public struct PlatformCapabilityMetadata: Codable, Equatable, Hashable, Sendable
     }
 
     /// Canonical ordered descriptor table for all 7 Faber platforms.
-    public static let all: [PlatformCapabilityMetadata] = [
-        PlatformCapabilityMetadata(
-            platform: .web,
-            faberPlatform: .web,
-            family: .web,
-            observationDriver: .web,
-            vmBackend: nil,
-            defaultVMName: "faber-web",
-            supportsLocalVM: false,
-            backKeyName: "back",
-            usesPointCoordinates: true,
-            supportsDirectSemanticTap: true,
-            supportsDirectSemanticType: true,
-            installSupported: false,
-            remediationCommand: "npm i -D playwright"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .ios,
-            faberPlatform: .ios,
-            family: .mobile,
-            observationDriver: .mobile,
-            vmBackend: nil,
-            defaultVMName: "faber-ios",
-            supportsLocalVM: false,
-            backKeyName: "back",
-            usesPointCoordinates: true,
-            syntheticRootAutomationId: "ios-root",
-            logHeaderPrefixes: [
-                "Filtering the log data using ",
-                "Skipping info and debug messages",
-                "Timestamp ",
-                "Timestamp\t",
-                "Log      - ",
-                "Activity - ",
-            ],
-            installSupported: true,
-            remediationCommand: "xcode-select --install"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .android,
-            faberPlatform: .android,
-            family: .mobile,
-            observationDriver: .mobile,
-            vmBackend: nil,
-            defaultVMName: "faber-android",
-            supportsLocalVM: false,
-            backKeyName: "KEYCODE_BACK",
-            usesPointCoordinates: false,
-            syntheticRootAutomationId: "android-root",
-            logHeaderPrefixes: [
-                "--------- beginning of ",
-                "--------- switch to ",
-            ],
-            installSupported: true,
-            remediationCommand: "faber target setup android"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .harmony,
-            faberPlatform: .harmony,
-            family: .mobile,
-            observationDriver: .mobile,
-            vmBackend: nil,
-            defaultVMName: "faber-harmony",
-            supportsLocalVM: false,
-            backKeyName: "Back",
-            usesPointCoordinates: false,
-            supportsDirectSemanticType: true,
-            installSupported: true,
-            remediationCommand: "faber target setup harmony"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .macos,
-            faberPlatform: .macos,
-            family: .desktop,
-            observationDriver: .desktop,
-            vmBackend: .tart,
-            defaultVMName: MacOSLiveAdapter.defaultVMName,
-            supportsLocalVM: true,
-            backKeyName: "back",
-            usesPointCoordinates: true,
-            installSupported: true,
-            remediationCommand: "faber vm setup macos"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .linux,
-            faberPlatform: .linux,
-            family: .desktop,
-            observationDriver: .desktop,
-            vmBackend: .lima,
-            defaultVMName: LinuxLiveAdapter.defaultInstanceName,
-            supportsLocalVM: true,
-            supportsCheckpointableLinux: true,
-            backKeyName: "XF86Back",
-            usesPointCoordinates: true,
-            syntheticRootAutomationId: "linux-desktop",
-            installSupported: true,
-            remediationCommand: "faber vm setup linux"
-        ),
-        PlatformCapabilityMetadata(
-            platform: .windows,
-            faberPlatform: .windows,
-            family: .desktop,
-            observationDriver: .desktop,
-            vmBackend: .qemuHVF,
-            defaultVMName: "faber-windows",
-            supportsLocalVM: true,
-            backKeyName: "BrowserBack",
-            usesPointCoordinates: false,
-            supportsDirectSemanticTap: true,
-            supportsDirectSemanticType: true,
-            installSupported: false,
-            remediationCommand: "faber vm setup windows"
-        ),
-    ]
+    public static let all: [PlatformCapabilityMetadata] = (1...LivePlatform.allCases.count).map { index in
+        let tag = UInt8(faber_adapter_live_order_v1(UInt8(index)))
+        let name = AdapterWorkflow.label(.platform, tag)!
+        let family = AdapterWorkflow.label(.family, UInt8(faber_adapter_live_family_v1(tag)))!
+        let backend = AdapterWorkflow.label(.backend, UInt8(faber_adapter_live_backend_v1(tag)))
+        let flags = faber_adapter_live_capabilities_v1(tag)
+        return PlatformCapabilityMetadata(
+            platform: LivePlatform(rawValue: name)!,
+            faberPlatform: FaberPlatform(rawValue: name)!,
+            family: PlatformFamily(rawValue: family)!,
+            observationDriver: ObservationDriverKind(rawValue: family)!,
+            vmBackend: backend.flatMap(PlatformVMBackend.init(rawValue:)),
+            defaultVMName: "faber-" + name,
+            supportsLocalVM: backend != nil,
+            supportsCheckpointableLinux: flags & 2 != 0,
+            backKeyName: AdapterWorkflow.label(.back, tag)!,
+            usesPointCoordinates: flags & 1 != 0,
+            supportsDirectSemanticTap: flags & 4 != 0,
+            supportsDirectSemanticType: flags & 8 != 0,
+            syntheticRootAutomationId: AdapterWorkflow.label(.syntheticRoot, tag),
+            logHeaderPrefixes: AdapterWorkflow.headers(tag),
+            installSupported: flags & 16 != 0,
+            remediationCommand: AdapterWorkflow.label(.remediation, tag)!
+        )
+    }
 
     private static let byLivePlatform: [LivePlatform: PlatformCapabilityMetadata] = Dictionary(
         uniqueKeysWithValues: all.map { ($0.platform, $0) }
@@ -227,12 +139,9 @@ public struct PlatformCapabilityMetadata: Codable, Equatable, Hashable, Sendable
 
     /// Returns `true` if `line` is a tool-emitted log header that should be filtered out of rolling log captures.
     public func isLogHeaderLine(_ line: Substring) -> Bool {
-        if logHeaderPrefixes.contains(where: { line.hasPrefix($0) }) {
-            return true
-        }
-        if platform == .ios && line.allSatisfy({ $0 == "-" }) {
-            return true
-        }
-        return false
+        AdapterWorkflow.logHeader(
+            prefix: logHeaderPrefixes.contains { line.hasPrefix($0) },
+            ios: platform == .ios, dashes: line.allSatisfy { $0 == "-" }
+        )
     }
 }

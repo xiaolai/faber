@@ -186,7 +186,7 @@ pub struct WallString {
     pub count: usize,
 }
 impl WallString {
-    unsafe fn text(&self) -> Option<&str> {
+    pub(crate) unsafe fn text(&self) -> Option<&str> {
         if self.count == 0 {
             return Some("");
         }

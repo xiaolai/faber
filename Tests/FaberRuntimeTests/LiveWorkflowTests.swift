@@ -4,6 +4,29 @@ import Testing
 @testable import FaberRuntime
 
 struct LiveWorkflowTests {
+    @Test func platformPostureAndInputSelection() {
+        #expect(PlatformCapabilityMetadata.all.map(\.platform) == [.web, .ios, .android, .harmony, .macos, .linux, .windows])
+        #expect(LivePlatform.parse("Windows11") == .windows)
+        #expect(LivePlatform.parse(" iPadOS ") == .ios)
+        #expect(LivePlatform.parse("OpenHarmony") == .harmony)
+        #expect(DevicePosture.parse("HALF_OPEN") == .halfOpen)
+        #expect(DevicePosture.parse("Tent")?.defaultViewport.width == 673)
+        #expect(DevicePosture.parse("closed")?.androidDeviceStateID == 0)
+        #expect(DevicePosture.parse("invalid") == nil)
+        #expect(AdapterWorkflow.inputPath(targeted: true, typing: true, direct: false, coordinates: false) == .focus)
+        #expect(AdapterWorkflow.inputPath(targeted: true, typing: false, direct: false, coordinates: true) == .direct)
+        #expect(AdapterWorkflow.flowEvidence(verify: true, visual: false, ax: true) == .both)
+    }
+
+    @Test func staleOffscreenFramesCannotWinTargetSelection() {
+        let bounds = LiveAXBounds(x: 1, y: 2, width: 60, height: 35)
+        let visible = LiveAXNode(automationId: "button", name: "save", controlType: "button",
+                                 bounds: bounds, isEnabled: true, hasKeyboardFocus: false, children: [])
+        let root = LiveAXNode(automationId: "save", name: "save", controlType: "button",
+                              bounds: bounds, isEnabled: true, hasKeyboardFocus: false, isOffscreen: true, children: [visible])
+        #expect(root.findTarget("save") == visible)
+    }
+
     @Test func webShutdownRequiresAcknowledgementAndRetirement() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -31,7 +54,15 @@ struct LiveWorkflowTests {
                                   posture: .phone, host: "local", status: "running", startedAt: "now",
                                   metadata: ["avdName": "OriginalDevice"])
         let adapter = AndroidLiveAdapter(executor: mock)
-        #expect(throws: LiveRuntimeError.self) { try adapter.resolveActiveTargetDevice(session: session, host: nil) }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = LiveSessionManager(
+            executor: mock, sessionsFileURL: root.appendingPathComponent("sessions.json"),
+            customAdapters: [.android: adapter], liveWallStateURL: root.appendingPathComponent("wall.json")
+        )
+        try manager.sessionStore.mutateSessions { _ in [session] }
+        #expect(throws: LiveRuntimeError.self) { try manager.stop(platform: .android, sessionId: session.sessionId) }
+        #expect(try manager.readActiveSessions() == [session])
         #expect(!mock.executedSpecs.contains { $0.arguments.contains("kill") })
     }
 

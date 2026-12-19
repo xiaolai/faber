@@ -35,3 +35,20 @@ if bash "$scratch/live/prove.sh" "$1" "$scratch/failed" >"$scratch/log" 2>&1; th
     exit 1
 fi
 grep -F 'error: `receipt` has goals' "$scratch/log"
+
+# Guest shutdown must not accept a reassigned emulator or an unretired
+# browser. A Sway-only observation must never identify as a native shell.
+upstream="$1"
+reject_adapter_mutation() {
+    local name="$1" pattern="$2"
+    cp "$here/src/main.rt" "$scratch/live/src/main.rt"
+    sed -i "$pattern" "$scratch/live/src/main.rt"
+    if bash "$scratch/live/prove.sh" "$upstream" "$scratch/$name" >"$scratch/log" 2>&1; then
+        echo "Expected $name mutation to fail" >&2
+        exit 1
+    fi
+    grep -F "error: \`$name\` has goals" "$scratch/log"
+}
+reject_adapter_mutation guest_identity 's/bound != 1 || matches == 1/bound != 1 || matches == 0/'
+reject_adapter_mutation daemon_confirm 's/ack == 1 \&\& retired == 1/ack == 1 \&\& retired == 0/'
+reject_adapter_mutation linux_shell 's/if native != 1 {0} else if gnome/if native != 1 {1} else if gnome/'

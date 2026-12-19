@@ -47,6 +47,25 @@ pub struct Expression {
     pub visual: u8,
     pub accessibility: u8,
 }
+pub(crate) fn assertion_key(key: &str) -> u8 {
+    match key {
+        "route" | "currentroute" | "observedroute" => 1,
+        "fromroute" => 2,
+        "toroute" => 3,
+        "platform" => 4,
+        "action" => 5,
+        "posture" => 6,
+        "layout" => 7,
+        "theme" | "appearance" => 8,
+        "bytes" | "capture.bytes" | "screenshot.bytes" => 9,
+        "screenshot.exists" | "capture.exists" => 10,
+        "screenshot.nonempty" | "capture.nonempty" => 11,
+        "visual.verdict" | "visual.grade" => 12,
+        "visual.entropy" | "entropy" => 13,
+        "visual.findingcount" => 14,
+        _ => 0,
+    }
+}
 pub fn expression(s: &str) -> Expression {
     let ops = ["==", "!=", ">=", "<=", ">", "<", " contains "];
     let Some((start, i, op)) = ops
@@ -59,27 +78,7 @@ pub fn expression(s: &str) -> Expression {
     };
     let key = s[..start].trim().to_lowercase();
     let visual = key.starts_with("visual.") || key == "entropy";
-    let builtin = matches!(
-        key.as_str(),
-        "route"
-            | "currentroute"
-            | "observedroute"
-            | "fromroute"
-            | "toroute"
-            | "platform"
-            | "action"
-            | "posture"
-            | "layout"
-            | "theme"
-            | "appearance"
-            | "bytes"
-            | "capture.bytes"
-            | "screenshot.bytes"
-            | "screenshot.exists"
-            | "capture.exists"
-            | "screenshot.nonempty"
-            | "capture.nonempty"
-    );
+    let builtin = assertion_key(&key) != 0;
     if key.is_empty() {
         return Expression::default();
     }

@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import FaberConformance
 import FaberProtocol
@@ -30,41 +31,14 @@ public enum LivePlatform: String, CaseIterable, Codable, Hashable, Sendable, Ide
     }
 
     /// Rollout tier (1 = immediate high-ROI, 2 = native VZ desktop, 3 = vendor-gated).
-    public var tier: Int {
-        switch self {
-        case .web, .ios, .android, .linux: 1
-        case .macos: 2
-        case .harmony, .windows: 3
-        }
-    }
+    public var tier: Int { Int(faber_adapter_live_tier_v1(AdapterWorkflow.tag(.platform, rawValue))) }
 
     public var specPlatformID: PlatformID {
-        switch self {
-        case .web: .web
-        case .ios: .ios
-        case .android: .android
-        case .linux: .linux
-        case .macos: .macos
-        case .harmony: .harmonyos
-        case .windows: .windows
-        }
+        PlatformCapabilityMetadata.descriptor(for: self).faberPlatform.specPlatformID
     }
 
     public static func parse(_ raw: String) -> LivePlatform? {
-        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let direct = LivePlatform(rawValue: normalized) {
-            return direct
-        }
-        switch normalized {
-        case "harmonyos", "harmony-os", "openharmony":
-            return .harmony
-        case "ipados":
-            return .ios
-        case "win", "win11", "windows11":
-            return .windows
-        default:
-            return nil
-        }
+        AdapterWorkflow.label(.platform, AdapterWorkflow.tag(.platform, raw)).flatMap(Self.init(rawValue:))
     }
 }
 
@@ -89,23 +63,13 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
 
     /// Default viewport dimensions (width, height) in logical pixels for web emulation.
     public var defaultViewport: (width: Int, height: Int) {
-        switch self {
-        case .phone, .folded: (390, 844)
-        case .halfOpen: (673, 841)
-        case .unfolded: (841, 841)
-        case .tablet: (1024, 1366)
-        case .desktop: (1920, 1080)
-        }
+        let tag = AdapterWorkflow.tag(.posture, rawValue)
+        return (Int(faber_adapter_live_width_v1(tag)), Int(faber_adapter_live_height_v1(tag)))
     }
 
-    /// Default Android `cmd device_state state <id>` numeric state identifier (legacy `0/1/2` table).
     public var androidDeviceStateID: Int? {
-        switch self {
-        case .phone, .folded: 0
-        case .halfOpen: 1
-        case .unfolded: 2
-        case .tablet, .desktop: nil
-        }
+        let code = faber_adapter_live_android_v1(AdapterWorkflow.tag(.posture, rawValue))
+        return code == 0 ? nil : Int(code) - 1
     }
 
     /// Parses `adb shell cmd device_state print-states` output into a posture-to-state-ID lookup table.
@@ -115,20 +79,10 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
         let pattern = /DeviceState\{[^}]*identifier\s*=\s*([0-9]+)[^}]*name\s*=\s*['"]?([A-Za-z0-9_-]+)['"]?/
         for match in output.matches(of: pattern) {
             guard let id = Int(match.1) else { continue }
-            let name = String(match.2)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .uppercased()
-                .replacingOccurrences(of: "-", with: "_")
-            switch name {
-            case "CLOSED", "FOLDED":
-                if states[.folded] == nil { states[.folded] = id }
-                if states[.phone] == nil { states[.phone] = id }
-            case "HALF_OPENED", "HALF_OPEN", "TENT", "TABLETOP":
-                if states[.halfOpen] == nil { states[.halfOpen] = id }
-            case "OPENED", "OPEN", "FLAT", "UNFOLDED":
-                if states[.unfolded] == nil { states[.unfolded] = id }
-            default:
-                continue
+            let tag = AdapterWorkflow.tag(.android, String(match.2))
+            guard let name = AdapterWorkflow.label(.posture, tag), let posture = Self(rawValue: name) else { continue }
+            for state in Self.allCases where state.androidDeviceStateID == posture.androidDeviceStateID {
+                if states[state] == nil { states[state] = id }
             }
         }
         return states
@@ -143,19 +97,7 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
     }
 
     public static func parse(_ raw: String) -> DevicePosture? {
-        let normalized = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "_", with: "-")
-        if let direct = DevicePosture(rawValue: normalized) {
-            return direct
-        }
-        switch normalized {
-        case "closed": return .folded
-        case "open", "flat": return .unfolded
-        case "halfopen", "tent", "tabletop": return .halfOpen
-        default: return nil
-        }
+        AdapterWorkflow.label(.posture, AdapterWorkflow.tag(.posture, raw)).flatMap(Self.init(rawValue:))
     }
 }
 
@@ -474,48 +416,24 @@ public struct LiveAXNode: Codable, Equatable, Hashable, Sendable {
             return id.lowercased()
         }
 
-        func collect(_ node: LiveAXNode, depth: Int, into list: inout [(node: LiveAXNode, depth: Int)]) {
-            list.append((node, depth))
-            for child in node.children {
-                collect(child, depth: depth + 1, into: &list)
+        var pending: [(LiveAXNode, UInt64)] = [(self, 0)]
+        var best: LiveAXNode?
+        var bestScore: UInt16 = 0
+        while let (node, depth) = pending.popLast() {
+            let identifier = node.automationId.lowercased()
+            let name = node.name.lowercased()
+            let score = faber_adapter_live_ax_score_v1(
+                identifier == lowerQuery || resourceSuffix(node.automationId) == lowerQuery,
+                name == lowerQuery, identifier.contains(lowerQuery), name.contains(lowerQuery),
+                node.bounds.isVisible && node.isOffscreen != true, node.isEnabled, depth
+            )
+            if score > bestScore {
+                best = node
+                bestScore = score
             }
+            for child in node.children.reversed() { pending.append((child, depth + 1)) }
         }
-
-        var flat: [(node: LiveAXNode, depth: Int)] = []
-        collect(self, depth: 0, into: &flat)
-
-        // Score candidates: higher score wins; ties prefer enabled, visible, deeper (more specific) element.
-        func score(_ item: (node: LiveAXNode, depth: Int)) -> Int? {
-            let n = item.node
-            let lowerId = n.automationId.lowercased()
-            let suffixId = resourceSuffix(n.automationId)
-            let lowerName = n.name.lowercased()
-
-            let matchTier: Int
-            if !lowerId.isEmpty && (lowerId == lowerQuery || suffixId == lowerQuery) {
-                matchTier = 400
-            } else if !lowerName.isEmpty && lowerName == lowerQuery {
-                matchTier = 300
-            } else if !lowerId.isEmpty && lowerId.contains(lowerQuery) {
-                matchTier = 200
-            } else if !lowerName.isEmpty && lowerName.contains(lowerQuery) {
-                matchTier = 100
-            } else {
-                return nil
-            }
-
-            let visibleBonus = n.bounds.isVisible ? 40 : 0
-            let enabledBonus = n.isEnabled ? 20 : 0
-            return matchTier + visibleBonus + enabledBonus + min(item.depth, 15)
-        }
-
-        return flat
-            .compactMap { item -> (node: LiveAXNode, score: Int)? in
-                guard let s = score(item) else { return nil }
-                return (item.node, s)
-            }
-            .filter { $0.node.bounds.isVisible }
-            .max(by: { $0.score < $1.score })?.node
+        return best
     }
 }
 

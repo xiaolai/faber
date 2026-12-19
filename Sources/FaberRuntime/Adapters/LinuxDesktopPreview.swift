@@ -117,19 +117,23 @@ extension LinuxLiveAdapter {
         let evidence = try readDesktop(desktop, command: guestCommand(
             instance, script: LinuxPreviewGuest.launch,
             arguments: [desktop.rawValue, key, scene, theme, String(width), String(height),
-                        buildDev ? "build-dev" : "build", rebuild ? staging.lastPathComponent : "-"]
+                        LinuxPreviewGuest.buildTarget(development: buildDev), rebuild ? staging.lastPathComponent : "-"]
         ))
-        guard evidence.projectKey == key, evidence.scene == scene, evidence.theme == theme,
-              evidence.width == width, evidence.height == height else {
+        guard AdapterWorkflow.linuxMatches(
+            project: evidence.projectKey == key, scene: evidence.scene == scene, theme: evidence.theme == theme,
+            size: evidence.width == width && evidence.height == height
+        ) else {
             throw LiveRuntimeError.ioFailed("The live Linux client does not match the requested preview.")
         }
         return evidence
     }
 
     private static func validPreview(_ scene: String, _ theme: String, _ width: Int, _ height: Int) -> Bool {
-        LinuxDesktopEvidence.scenes.contains(scene)
-            && ["system", "light", "dark"].contains(theme)
-            && faber_linux_viewport_v1(Int64(width), Int64(height))
+        AdapterWorkflow.linuxPreview(
+            scene: LinuxDesktopEvidence.scenes.contains(scene),
+            theme: ["system", "light", "dark"].contains(theme),
+            viewport: faber_linux_viewport_v1(Int64(width), Int64(height))
+        )
     }
 
     private func copyDesktopSources(_ desktop: LinuxDesktop, root: URL, staging: URL) throws {
@@ -168,11 +172,11 @@ extension LinuxLiveAdapter {
             )
         }
         guard let evidence = try? JSONDecoder().decode(LinuxDesktopEvidence.self, from: result.stdout),
-              evidence.desktop == desktop, evidence.toolkit == desktop.toolkit,
-              evidence.pid > 1,
-              evidence.observedDesktop == (evidence.nativeDesktop
-                  ? (desktop == .gnome ? "gnome-shell" : "plasma") : "sway"),
-              evidence.appID == "im.mochie.app.\(desktop.rawValue)",
+              AdapterWorkflow.linuxIdentity(
+                desktop: evidence.desktop == desktop, toolkit: evidence.toolkit == desktop.toolkit,
+                process: evidence.pid > 1 && evidence.appID == "im.mochie.app.\(desktop.rawValue)",
+                shell: evidence.observedDesktop == LinuxPreviewGuest.compositor(native: evidence.nativeDesktop, gnome: desktop == .gnome)
+              ),
               evidence.projectKey.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
               Self.validPreview(evidence.scene, evidence.theme, evidence.width, evidence.height) else {
             throw LiveRuntimeError.ioFailed("Invalid \(desktop.title) client or compositor evidence.")

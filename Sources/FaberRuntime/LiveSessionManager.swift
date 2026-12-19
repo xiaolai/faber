@@ -453,48 +453,47 @@ public final class LiveSessionManager: Sendable {
             )
             let effectiveAction: LiveInputAction
             var prefixCommands: [String] = []
+            let target: String?
+            let text: String?
+            let coordinates: Bool
             switch action {
-            case .tap(let x, let y, let target?) where x == nil && y == nil && !capMeta.supportsDirectSemanticTap:
-                let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleanTarget.isEmpty {
-                    effectiveAction = action
-                } else {
-                    let treeReceipt = try axTree(
-                        platform: platform, process: session.metadata["bundleId"], host: host, device: device,
-                        port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow,
-                        sessionId: isNewlySynthesized ? nil : session.sessionId
-                    )
-                    prefixCommands.append(contentsOf: treeReceipt.commands)
-                    guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
-                        throw LiveRuntimeError.invalidInput("Semantic target '\(cleanTarget)' not found in live \(platform.rawValue) AX tree.")
-                    }
-                    let center = matched.bounds.centerPoint
-                    effectiveAction = .tap(x: center.x, y: center.y, target: nil)
+            case .tap(let x, let y, let value):
+                (target, text, coordinates) = (value, nil, x != nil || y != nil)
+            case .type(let typed, let value):
+                (target, text, coordinates) = (value, typed, false)
+            default:
+                (target, text, coordinates) = (nil, nil, false)
+            }
+            let cleanTarget = target?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let path = AdapterWorkflow.inputPath(
+                targeted: !cleanTarget.isEmpty, typing: text != nil,
+                direct: text == nil ? capMeta.supportsDirectSemanticTap : capMeta.supportsDirectSemanticType,
+                coordinates: coordinates
+            )
+            switch path {
+            case .direct:
+                effectiveAction = action
+            case .tap, .focus:
+                let treeReceipt = try axTree(
+                    platform: platform, process: session.metadata["bundleId"], host: host, device: device,
+                    port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow,
+                    sessionId: isNewlySynthesized ? nil : session.sessionId
+                )
+                prefixCommands.append(contentsOf: treeReceipt.commands)
+                guard treeReceipt.ok, treeReceipt.platform == platform,
+                      let matched = treeReceipt.tree.findTarget(cleanTarget) else {
+                    throw LiveRuntimeError.invalidInput("Semantic target '\(cleanTarget)' not found in live \(platform.rawValue) AX tree.")
                 }
-            case .type(let text, let target?) where !capMeta.supportsDirectSemanticType:
-                let cleanTarget = target.trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleanTarget.isEmpty {
-                    effectiveAction = action
-                } else {
-                    let treeReceipt = try axTree(
-                        platform: platform, process: session.metadata["bundleId"], host: host, device: device,
-                        port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow,
-                        sessionId: isNewlySynthesized ? nil : session.sessionId
-                    )
-                    prefixCommands.append(contentsOf: treeReceipt.commands)
-                    guard let matched = treeReceipt.tree.findTarget(cleanTarget) else {
-                        throw LiveRuntimeError.invalidInput("Semantic target '\(cleanTarget)' not found in live \(platform.rawValue) AX tree.")
-                    }
-                    let center = matched.bounds.centerPoint
-                    let focusReceipt = try sessionStore.checkedReceipt(
-                        adapter.input(action: .tap(x: center.x, y: center.y, target: nil), session: session), for: session
-                    )
+                let center = matched.bounds.centerPoint
+                let tap = LiveInputAction.tap(x: center.x, y: center.y, target: nil)
+                if path == .focus, let text {
+                    let focusReceipt = try sessionStore.checkedReceipt(adapter.input(action: tap, session: session), for: session)
                     guard focusReceipt.ok else { return focusReceipt }
                     prefixCommands.append(contentsOf: focusReceipt.commands)
                     effectiveAction = .type(text: text, target: nil)
+                } else {
+                    effectiveAction = tap
                 }
-            default:
-                effectiveAction = action
             }
 
             let receipt = try sessionStore.checkedReceipt(

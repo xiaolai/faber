@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import FaberConformance
 import Foundation
@@ -237,21 +238,29 @@ public struct LiveFlowRunner: Sendable {
                 }
 
                 let expressions = step.assertions.compactMap(LiveWorkflow.Expression.init)
-                let needsVisualGrade = verifyVisual || expressions.contains(where: \.visual)
+                let evidence = AdapterWorkflow.flowEvidence(
+                    verify: verifyVisual, visual: expressions.contains(where: \.visual),
+                    ax: expressions.contains { $0.accessibility && assertionFacts[$0.key] == nil }
+                )
                 var visualGrade: GraderReceipt?
-                if needsVisualGrade {
+                if evidence == .grade || evidence == .both {
                     visualGrade = try grader.gradeCapture(
                         imageURL: shotURL, platform: platform.rawValue, cellId: shotName
                     )
                 }
 
-                let needsAXTree = expressions.contains { $0.accessibility && assertionFacts[$0.key] == nil }
-                let liveAXTree: LiveAXTreeReceipt? = needsAXTree
-                    ? (try? registry.axTree(
+                var liveAXTree: LiveAXTreeReceipt?
+                if evidence == .tree || evidence == .both {
+                    let receipt = try registry.axTree(
                         platform: platform, process: cleanBundleId, host: host, device: device,
                         port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow, sessionId: session.sessionId
-                    ))
-                    : nil
+                    )
+                    guard receipt.ok, receipt.platform == platform else {
+                        throw LiveRuntimeError.ioFailed("Flow assertion could not read the selected platform's accessibility tree.")
+                    }
+                    liveAXTree = receipt
+                    commands.append(contentsOf: receipt.commands)
+                }
 
                 let effectiveTheme = theme ?? session.metadata["theme"].flatMap(LiveTheme.parse)
                 let context = FlowAssertionContext(
@@ -392,32 +401,26 @@ public struct LiveFlowRunner: Sendable {
     }
 
     private static func resolveAssertionValue(for key: String, context: FlowAssertionContext) -> String? {
-        let lowerKey = key.lowercased()
-        if lowerKey == "route" || lowerKey == "currentroute" || lowerKey == "observedroute" {
-            return context.observedRoute
-        }
+        let field = AdapterWorkflow.tag(.assertion, key)
+        if field == 1 { return context.observedRoute }
         if let explicit = context.facts[key] { return explicit }
-        switch lowerKey {
-        case "fromroute": return context.fromRoute
-        case "toroute": return context.toRoute
-        case "platform": return context.platform.rawValue
-        case "action": return context.actionKind.rawValue
-        case "posture": return context.session.posture?.rawValue
-        case "layout":
+        switch field {
+        case 2: return context.fromRoute
+        case 3: return context.toRoute
+        case 4: return context.platform.rawValue
+        case 5: return context.actionKind.rawValue
+        case 6: return context.session.posture?.rawValue
+        case 7:
             guard let posture = context.session.posture else { return nil }
-            switch posture {
-            case .unfolded, .tablet, .desktop, .halfOpen: return "two-pane"
-            case .phone, .folded: return "single-pane"
-            }
-        case "theme", "appearance": return context.theme?.rawValue
-        case "bytes", "capture.bytes", "screenshot.bytes": return String(context.captureBytes)
-        case "screenshot.exists", "capture.exists":
-            return FileManager.default.fileExists(atPath: context.screenshotPath) ? "true" : "false"
-        case "screenshot.nonempty", "capture.nonempty":
-            return context.captureBytes > 8 ? "true" : "false"
-        case "visual.verdict", "visual.grade": return context.visualGrade?.verdict.lowercased()
-        case "visual.entropy", "entropy": return context.visualGrade?.minFrameEntropy.map { String($0) }
-        case "visual.findingcount": return context.visualGrade?.summary.map { String($0.findingCount) }
+            let count = faber_adapter_live_panes_v1(AdapterWorkflow.tag(.posture, posture.rawValue))
+            return count == 2 ? "two-pane" : "single-pane"
+        case 8: return context.theme?.rawValue
+        case 9: return String(context.captureBytes)
+        case 10: return String(FileManager.default.fileExists(atPath: context.screenshotPath))
+        case 11: return String(context.captureBytes > 8)
+        case 12: return context.visualGrade?.verdict.lowercased()
+        case 13: return context.visualGrade?.minFrameEntropy.map { String($0) }
+        case 14: return context.visualGrade?.summary.map { String($0.findingCount) }
         default:
             if let axTree = context.windowsAXTree { return resolveAXAssertionValue(key: key, tree: axTree.tree) }
             return nil
@@ -436,14 +439,15 @@ public struct LiveFlowRunner: Sendable {
             targetId = components[0]
             property = "visible"
         }
+        let field = AdapterWorkflow.tag(.property, property)
         guard let node = findAXNode(matching: targetId, in: tree) else {
-            return (property == "visible") ? "false" : nil
+            return field == 1 ? "false" : nil
         }
-        switch property {
-        case "visible": return (node.bounds.width > 0 && node.bounds.height > 0) ? "true" : "false"
-        case "enabled": return node.isEnabled ? "true" : "false"
-        case "name", "text", "title": return node.name
-        case "controltype", "role": return node.controlType
+        switch field {
+        case 1: return String(node.bounds.isVisible && node.isOffscreen != true)
+        case 2: return String(node.isEnabled)
+        case 3: return node.name
+        case 4: return node.controlType
         default: return nil
         }
     }
