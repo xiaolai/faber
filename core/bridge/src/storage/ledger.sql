@@ -47,3 +47,13 @@ CREATE TABLE IF NOT EXISTS baselines (
     baseline_id TEXT PRIMARY KEY NOT NULL, project_id TEXT, platform TEXT, target_id TEXT, route_id TEXT,
     scenario_hash TEXT, png_sha256 TEXT, ax_sha256 TEXT, metadata_json TEXT, created_at INTEGER
 );
+
+-- Visual evidence cannot satisfy a measured audit or authorize an AX action.
+CREATE TABLE IF NOT EXISTS console_notes (
+    id TEXT PRIMARY KEY NOT NULL,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    epoch INTEGER NOT NULL,
+    activation TEXT NOT NULL,
+    note_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS console_notes_session ON console_notes(session_id,epoch,activation);

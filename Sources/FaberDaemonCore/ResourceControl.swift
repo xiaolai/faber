@@ -487,7 +487,9 @@ extension DaemonRouter {
     }
 
     func stop(_ current: Session) throws -> JSONValue {
-        try withOwnership(current.platform) { try stopUnderOwnershipLock(current) }
+        let result = try withOwnership(current.platform) { try stopUnderOwnershipLock(current) }
+        media.show(nil, session: current.session)
+        return result
     }
 
     private func stopUnderOwnershipLock(_ current: Session) throws -> JSONValue {

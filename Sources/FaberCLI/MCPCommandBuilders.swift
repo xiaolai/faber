@@ -13,8 +13,14 @@ extension MCPServer {
             throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, smoke, input, up, down, set, snapshot, restore, suspend, resume, provision, import).")
         }
         let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) ?? "web"
+        if let operation = ConsoleOperation(rawValue: op) {
+            guard Set(arguments.keys) == ["op", "request"], let body = arguments["request"] as? [String: Any] else {
+                throw MCPDispatchError("Missing console request.", hint: "Provide request with session and epoch.")
+            }
+            return try ConsoleCommand.make(operation, JSONSerialization.data(withJSONObject: body))
+        }
         switch op {
-        case "input":
+        case "input", "console.input":
             return try PreviewInputCommand.build(arguments)
         case "smoke":
             guard let target = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]),

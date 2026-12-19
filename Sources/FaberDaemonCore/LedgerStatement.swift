@@ -91,6 +91,7 @@ enum LedgerStatement: String, CaseIterable {
 
     // ParityEvidence
     case latestParityNotes
+    case consoleNotes, consoleReplay, appendConsoleNote
     case parityHistory
     case parityOperation
     case appendParityNote

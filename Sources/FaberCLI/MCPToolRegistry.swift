@@ -313,6 +313,20 @@ enum MCPToolRegistry {
         ]
     }
 
+    private static var consoleRequestSchema: [String: Any] {
+        let coordinate = numberProp("Normalized fraction of the frozen image.", min: 0, max: 1)
+        return ["type": "object", "description": "Overlay command and normalized visual evidence.",
+                "additionalProperties": false, "required": ["session", "epoch"],
+                "properties": [
+                    "session": stringProp("Console session."),
+                    "epoch": intProp("Session generation.", min: 0),
+                    "token": stringProp("Activation token for save, dismiss or replay."),
+                    "seq": intProp("Optional exact frame sequence.", min: 0),
+                    "x": coordinate, "y": coordinate, "width": coordinate, "height": coordinate,
+                    "note": stringProp("Visual annotation text.")
+                ]]
+    }
+
     private static var previewInputActionSchema: [String: Any] {
         func pair(_ description: String) -> [String: Any] {
             ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2, "description": description]
@@ -353,7 +367,7 @@ enum MCPToolRegistry {
                 "faber_target",
                 "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest. Input dispatches once against an explicit preview frame. Its effect remains unverified. Never retry automatically.",
                 [
-                    "op": enumProp(["list", "smoke", "input", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
+                    "op": enumProp(["list", "smoke", "input", "console.input", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"] + ConsoleOperation.allCases.map(\.rawValue), "Target operation."),
                     "name": stringProp("Device name for provision or import. Linux client guests use faber-linux-gnome or faber-linux-kde."),
                     "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
                     "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),
@@ -364,6 +378,7 @@ enum MCPToolRegistry {
                     "session": stringProp("Exact live frame session for input."),
                     "epoch": intProp("Exact live frame epoch for input.", min: 0),
                     "action": previewInputActionSchema,
+                    "request": consoleRequestSchema,
                     "url": stringProp("Page URL for up."),
                     "platform": enumProp(allPlatforms, "Target platform."),
                     "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),

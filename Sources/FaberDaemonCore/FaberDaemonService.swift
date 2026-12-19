@@ -254,6 +254,9 @@ final class DaemonRouter: Sendable {
             throw err
         }
         do {
+            if let operation = ConsoleOperation(rawValue: method) {
+                return try console(operation, value.decode(ConsoleOverlayRequest.self))
+            }
             switch method {
             case "daemon.health":
                 return try health()
@@ -337,7 +340,7 @@ final class DaemonRouter: Sendable {
                 }
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
                 return .object(["resultsBySession": .object([id: .object(result)])])
-            case "act", "preview.input", "inspect", "session.stop", "media.subscribe", "target.activity",
+            case "act", "console.input", "preview.input", "inspect", "session.stop", "media.subscribe", "target.activity",
                  "target.snapshot", "target.restore", "target.suspend", "target.resume":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 return try withSession(id, method: method, value: value)
@@ -875,9 +878,11 @@ final class DaemonRouter: Sendable {
                     throw JSONRPCError.invalid()
                 }
                 return try checkpoint(op, current)
-            case "preview.input":
+            case "console.input", "preview.input":
                 let request = try value.decode(PreviewInputRequest.self)
-                guard request.session == id, request.epoch == current.epoch, media.matches(request),
+                guard request.session == id,
+                      faber_console_transition_v1(0, request.epoch == current.epoch,
+                        media.overlay(id, epoch: current.epoch) != nil, media.matches(request), false) == 1,
                       let sessions = runtime as? RuntimeSessions else {
                     throw JSONRPCError.invalid("Preview is stale or unavailable. Refresh the live frame.")
                 }
@@ -916,7 +921,7 @@ final class DaemonRouter: Sendable {
                 if !media.hasFrame(session: id, generation: current.epoch) {
                     // A quiet mobile guest needs the first video frame, not
                     // an accessibility snapshot of a still-booting launcher.
-                    if Self.isMobilePreview(current.platform), let sessions = runtime as? RuntimeSessions {
+                    if current.platform != .web, let sessions = runtime as? RuntimeSessions {
                         _ = try publishNativePreview(current, sessions: sessions)
                     } else {
                         let request = try InspectRequest(session: id, epoch: current.epoch, timeoutMs: 10_000)
@@ -947,7 +952,7 @@ final class DaemonRouter: Sendable {
     // notifications and shell animations). Keep the sampled stream running.
     static func needsPreviewProducer(_ platform: FaberPlatform, device: String?) -> Bool {
         if platform == .linux { return LocalVMManager.isManagedLinuxDesktop(.linux, name: device) }
-        return isMobilePreview(platform)
+        return platform == .windows || platform == .macos || isMobilePreview(platform)
     }
 
     static func isMobilePreview(_ platform: FaberPlatform) -> Bool {

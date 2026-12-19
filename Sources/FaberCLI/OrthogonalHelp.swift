@@ -15,6 +15,10 @@ enum OrthogonalHelp {
             return """
             Usage:
               faber target list [--json]
+              faber target overlay.activate|overlay.status|overlay.dismiss --request <json|-> --json
+              faber target annotation.create|annotation.list|annotation.replay --request <json|-> --json
+                Supply session and epoch. Activate freezes a complete frame. Use its token to save or dismiss.
+                Save with normalized x, y, optional width and height, and note. Replay by saved token.
               faber target input --session <session> --epoch <epoch> --width <px> --height <px> --action <json|-> --json
                 Supply all four values from the same live frame. Use --action - to read JSON from stdin for text.
                 Example action: '{"op":"tap","norm":[0.5,0.5]}'. Dispatch does not verify effect. Never replay a lost reply.

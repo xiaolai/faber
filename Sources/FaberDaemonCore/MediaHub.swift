@@ -15,6 +15,7 @@ public final class MediaHub: Sendable {
     }
 
     private struct State {
+        var overlays: [String: FrozenConsole] = [:]
         var streams: [UInt64: Stream] = [:]
         var subscriptions: [String: Subscriber] = [:]
         var listeners: [Data: UnixSocket] = [:]
@@ -38,6 +39,27 @@ public final class MediaHub: Sendable {
     func hasSubscribers(session: String) -> Bool {
         let hash = MediaFrameHeader.sessionHash(session)
         return state.withLock { $0.subscriptions.values.contains { $0.hash == hash } }
+    }
+
+    func consoleFrame(_ id: String, epoch: UInt64) -> MediaFrame? {
+        state.withLock { state in
+            guard let stream = state.streams[MediaFrameHeader.sessionHash(id)],
+                  stream.generation == epoch, let frame = stream.keyframe,
+                  frame.header.seq == stream.seq, frame.header.generation == epoch,
+                  frame.header.codec != .h264AnnexB else { return nil }
+            return frame
+        }
+    }
+
+    func overlay(_ id: String, epoch: UInt64) -> FrozenConsole? {
+        state.withLock { state in
+            if state.overlays[id]?.frame.header.generation != epoch { state.overlays[id] = nil }
+            return state.overlays[id]
+        }
+    }
+
+    func show(_ overlay: FrozenConsole?, session: String) {
+        state.withLock { $0.overlays[session] = overlay }
     }
 
     func matches(_ request: PreviewInputRequest) -> Bool {
@@ -183,6 +205,7 @@ public final class MediaHub: Sendable {
             state.subscriptions.removeAll()
             for socket in state.listeners.values { socket.close() }
             state.listeners.removeAll()
+            state.overlays.removeAll()
             state.streams.removeAll()
         }
     }

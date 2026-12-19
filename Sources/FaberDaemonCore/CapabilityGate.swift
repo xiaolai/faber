@@ -97,10 +97,23 @@ extension DaemonRouter {
               sessions.remoteSSHHost(for: request.platform) != nil, false, true, false) {
             return
         }
+        if request.platform == .windows, let sessions = runtime as? RuntimeSessions,
+           sessions.remoteSSHHost(for: .windows) == nil {
+            let guest = sessions.windows.probeWindowsDefaultVM()
+            // A guest may still be in the installer. The managed launch path
+            // requires matching QEMU ownership and a working display socket.
+            if guest.provisioned, guest.backend == PlatformVMBackend.qemuHVF.rawValue,
+               guest.vmName == (request.device ?? LocalVMManager.defaultVMName(for: .windows)) { return }
+        }
         try requireCapability(.start, for: request.platform)
     }
 
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
+        // A managed display is supplied by the hypervisor. The console driver
+        // checks socket peer PID and VM ownership on connect, independently of SSH.
+        if operation == .capture, session.platform == .windows,
+           let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
+           live.metadata["transport"] == "qemu-rfb", live.metadata["vmPID"] != nil { return }
         let path = faber_proof_path_v1(operation.wireCode, session.platform == .linux)
         if path == 1,
            let sessions = runtime as? RuntimeSessions,

@@ -306,6 +306,9 @@ catalog! {
     ("latestParityNotes", 1) => c"SELECT board, note_json FROM parity_notes WHERE rowid IN (
             SELECT MAX(rowid) FROM parity_notes WHERE profile=? GROUP BY board
         ) ORDER BY rowid DESC",
+    ("consoleNotes", 2) => c"SELECT note_json FROM console_notes WHERE session_id=? AND epoch=? ORDER BY rowid DESC LIMIT 128",
+    ("consoleReplay", 3) => c"SELECT note_json FROM console_notes WHERE session_id=? AND epoch=? AND activation=? ORDER BY rowid DESC LIMIT 128",
+    ("appendConsoleNote", 5) => c"INSERT INTO console_notes(id,session_id,epoch,activation,note_json) VALUES (?,?,?,?,?)",
     ("parityHistory", 2) => c"SELECT note_json FROM parity_notes WHERE profile=? AND board=? ORDER BY rowid",
     ("parityOperation", 3) => c"SELECT request_sha FROM parity_notes WHERE profile=? AND board=? AND operation=?",
     ("appendParityNote", 5) => c"INSERT INTO parity_notes(profile,board,operation,request_sha,note_json) VALUES (?,?,?,?,?)",
