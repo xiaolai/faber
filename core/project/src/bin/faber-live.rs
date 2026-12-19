@@ -57,6 +57,22 @@ fn main() -> Result<(), &'static str> {
             faber_wall_launch_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_base_v1(g as u8, a == 1, c == 1) as u64,
             faber_wall_clamp_v1(b, f),
+            faber_wall_commit_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_clear_error_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_tap_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_capability_v1(g as u8, a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_wall_pin_write_v1(a == 1, c == 1) as u64,
+            faber_wall_pin_receipt_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_incoming_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_read_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_errors_v1(b, a == 1, c == 1),
+            faber_wall_reservation_v1(g as u8, a == 1, c == 1, d == 1) as u64,
+            faber_wall_runner_status_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_matches_v1(a == 1, c == 1) as u64,
+            faber_wall_clear_frame_v1(a == 1, c == 1, b, d == 1) as u64,
+            faber_wall_dismiss_v1(a == 1, c == 1, d == 1, e == 1, f == 1) as u64,
+            faber_wall_record_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_history_v1(b),
         ];
         println!("{result:?}");
     }

@@ -110,14 +110,18 @@ extension LiveWallViewModel {
         )
 
         busyPlatforms.insert(platform)
+        defer { busyPlatforms.remove(platform) }
         lastSessionError = nil
         platformErrors.removeValue(forKey: platform)
 
+        let generation = wallProjectGeneration
         let result: Result<LiveSession, Error> = await Task.detached(priority: .userInitiated) {
             Result { try manager.start(platform: platform, options: options, source: "studio") }
         }.value
 
-        let refresh = LiveWallPolicy.refresh(.start, success: (try? result.get()) != nil)
+        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                           success: (try? result.get()) != nil, operation: .start)
+        guard effect != .ignore else { return nil }
         switch result {
         case .success(let session):
             activeSessions[platform] = session
@@ -129,13 +133,11 @@ extension LiveWallViewModel {
             }
             persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
 
-            if refresh, let capReceipt = await performCapture(for: platform) {
+            if effect == .capture, let capReceipt = await performCapture(for: platform) {
                 lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
             }
-            busyPlatforms.remove(platform)
             return session
         case .failure(let error):
-            busyPlatforms.remove(platform)
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
@@ -156,10 +158,13 @@ extension LiveWallViewModel {
         platformErrors.removeValue(forKey: platform)
         defer { busyPlatforms.remove(platform) }
 
+        let generation = wallProjectGeneration
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result { try manager.stop(platform: platform, sessionId: existingId, host: host, source: "studio") }
         }.value
 
+        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                    success: (try? result.get()) != nil) != .ignore else { return nil }
         switch result {
         case .success(let receipt):
             activeSessions.removeValue(forKey: platform)
@@ -205,9 +210,11 @@ extension LiveWallViewModel {
         let hostWindowOptIn = allowHostWindow
 
         busyPlatforms.insert(platform)
+        defer { busyPlatforms.remove(platform) }
         lastSessionError = nil
         platformErrors.removeValue(forKey: platform)
 
+        let generation = wallProjectGeneration
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
                 try manager.navigate(
@@ -226,7 +233,9 @@ extension LiveWallViewModel {
             }
         }.value
 
-        let refresh = LiveWallPolicy.refresh(.navigate, success: (try? result.get()) != nil)
+        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                           success: (try? result.get()) != nil, operation: .navigate)
+        guard effect != .ignore else { return nil }
         switch result {
         case .success(let receipt):
             selectedRouteId = targetRouteId
@@ -237,13 +246,11 @@ extension LiveWallViewModel {
             applyActiveSessions(manager.loadActiveSessions())
             persistStudioWallState(actionMessage: receipt.detail)
 
-            if refresh, let capReceipt = await performCapture(for: platform) {
+            if effect == .capture, let capReceipt = await performCapture(for: platform) {
                 lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
             }
-            busyPlatforms.remove(platform)
             return receipt
         case .failure(let error):
-            busyPlatforms.remove(platform)
             let msg = error.localizedDescription
             platformErrors[platform] = msg
             lastSessionError = "[\(platform.shortTitle)] \(msg)"
@@ -365,14 +372,16 @@ extension LiveWallViewModel {
             }
         }
 
+        let generation = wallProjectGeneration
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
                 switch action {
-                case .tap(let x, let y, nil) where x != nil && y != nil:
+                case .tap(let x?, let y?, let target) where LiveWallPolicy.directTap(
+                    direct: target == nil, x: Int(exactly: x.rounded()) != nil, y: Int(exactly: y.rounded()) != nil):
                     return try manager.tap(
                         platform: platform,
-                        x: Int(x!.rounded()),
-                        y: Int(y!.rounded()),
+                        x: Int(x.rounded()),
+                        y: Int(y.rounded()),
                         host: host,
                         device: device,
                         allowHostWindow: hostWindowOptIn,
@@ -391,13 +400,16 @@ extension LiveWallViewModel {
             }
         }.value
 
-        let refresh = LiveWallPolicy.refresh(.input, success: (try? result.get()) != nil)
+        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                           success: (try? result.get()) != nil, operation: .input)
+        guard effect != .ignore else { return nil }
         switch result {
         case .success(let receipt):
             if tapSettleNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
             }
-            if refresh, await performCapture(for: platform) != nil {
+            guard generation == wallProjectGeneration else { return nil }
+            if effect == .capture, await performCapture(for: platform) != nil {
                 lastSessionFeedback = successMessage
             }
             return receipt
@@ -425,6 +437,7 @@ extension LiveWallViewModel {
         let currentRepoPath = repoURL?.standardizedFileURL.path
         let hostWindowOptIn = allowHostWindow
 
+        let generation = wallProjectGeneration
         let result: Result<LiveCaptureReceipt, Error> = await Task.detached(priority: .userInitiated) {
             Result {
                 try manager.snapshot(
@@ -443,6 +456,8 @@ extension LiveWallViewModel {
             }
         }.value
 
+        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                    success: (try? result.get()) != nil) != .ignore else { return nil }
         switch result {
         case .success(let receipt):
             platformErrors.removeValue(forKey: platform)
@@ -487,6 +502,7 @@ extension LiveWallViewModel {
         platformErrors.removeValue(forKey: platform)
         defer { busyPlatforms.remove(platform) }
 
+        let generation = wallProjectGeneration
         let result: Result<LiveFlowReport, Error> = await Task.detached(priority: .userInitiated) {
             Result {
                 try manager.runFlow(
@@ -506,6 +522,8 @@ extension LiveWallViewModel {
             }
         }.value
 
+        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
+                                    success: (try? result.get()) != nil) != .ignore else { return nil }
         switch result {
         case .success(let report):
             lastFlowReport = report
@@ -540,7 +558,9 @@ extension LiveWallViewModel {
         let targets = orderedSelectedPlatforms.filter {
             LiveWallPolicy.session($0.faberPlatform, missing: isPlatformNotConfigured($0)).contains(.available)
         }
+        let generation = wallProjectGeneration
         for platform in targets {
+            guard generation == wallProjectGeneration else { return }
             _ = await runFlow(flowId: flowId, platform: platform)
         }
     }

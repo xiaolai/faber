@@ -175,6 +175,7 @@ public struct LivePinnedIssuesExportBundle: Codable, Equatable, Sendable {
 
 /// Machine-readable report returned by `faber live pins list|add|clear [--json]`.
 public struct LivePinsReport: Codable, Equatable, Hashable, Sendable {
+    public let readError: String?
     public let ok: Bool
     public let action: String
     public let stateFilePath: String
@@ -185,8 +186,10 @@ public struct LivePinsReport: Codable, Equatable, Hashable, Sendable {
         ok: Bool = true,
         action: String,
         stateFilePath: String,
-        issues: [LivePinnedIssue]
+        issues: [LivePinnedIssue],
+        readError: String? = nil
     ) {
+        self.readError = readError
         self.ok = ok
         self.action = action
         self.stateFilePath = stateFilePath
@@ -291,6 +294,7 @@ public struct WorkbenchDiagnostics: Codable, Equatable, Hashable, Sendable {
 
 public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
     public let workbench: WorkbenchDiagnostics?
+    public let readError: String?
     public let ok: Bool
     public let stateFilePath: String
     public let updatedAt: String?
@@ -311,8 +315,10 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
         platformErrors: [LiveWallActivePlatformError] = [],
         errorHistory: [LiveErrorHistoryEntry] = [],
         cleared: Bool = false,
-        workbench: WorkbenchDiagnostics? = nil
+        workbench: WorkbenchDiagnostics? = nil,
+        readError: String? = nil
     ) {
+        self.readError = readError
         self.workbench = workbench
         self.ok = ok && (workbench?.errorCount ?? 0) == 0
         self.stateFilePath = stateFilePath
@@ -342,6 +348,7 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
 
 /// Machine-readable report returned by `faber live state [--json]`.
 public struct LiveWallStateReport: Codable, Equatable, Hashable, Sendable {
+    public let readError: String?
     public let ok: Bool
     public let exists: Bool
     public let stateFilePath: String
@@ -353,8 +360,10 @@ public struct LiveWallStateReport: Codable, Equatable, Hashable, Sendable {
         exists: Bool,
         stateFilePath: String,
         state: LiveWallState,
-        activeErrorCount: Int
+        activeErrorCount: Int,
+        readError: String? = nil
     ) {
+        self.readError = readError
         self.ok = ok
         self.exists = exists
         self.stateFilePath = stateFilePath
@@ -369,7 +378,7 @@ public struct LiveWallStateReport: Codable, Equatable, Hashable, Sendable {
 /// with zero manual typing or clicking (Decision #221).
 public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public static let currentSchemaVersion = "1.0"
-    public static let maxErrorHistoryCount = 20
+    public static let maxErrorHistoryCount = LiveWallPolicy.history(.max)
 
     public var schemaVersion: String
     public var updatedAt: String
@@ -435,9 +444,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     }
 
     public func normalizedPinnedIssues(platform filter: LivePlatform? = nil) -> [LivePinnedIssue] {
-        let all = pinnedIssues ?? []
-        guard let filter else { return all }
-        return all.filter { $0.platform == filter }
+        (pinnedIssues ?? []).filter { LiveWallPolicy.matches(filter, $0.platform) }
     }
 
     public mutating func addPinnedIssue(_ issue: LivePinnedIssue) {
@@ -448,11 +455,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     }
 
     public mutating func clearPinnedIssues(platform filter: LivePlatform? = nil) {
-        if let filter {
-            pinnedIssues = (pinnedIssues ?? []).filter { $0.platform != filter }
-        } else {
-            pinnedIssues = []
-        }
+        pinnedIssues = (pinnedIssues ?? []).filter { !LiveWallPolicy.matches(filter, $0.platform) }
     }
 
     public mutating func ensurePlatformVisible(_ platform: LivePlatform) {
@@ -469,7 +472,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
 
     public func activePlatformErrors(platform filter: LivePlatform? = nil) -> [LiveWallActivePlatformError] {
         LivePlatform.allCases.compactMap { p in
-            if let filter, filter != p { return nil }
+            guard LiveWallPolicy.matches(filter, p) else { return nil }
             guard let frame = capturedFrames[p.rawValue],
                   let err = frame.error?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !err.isEmpty else {
@@ -486,15 +489,9 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     }
 
     public func normalizedErrorHistory(platform filter: LivePlatform? = nil, limit: Int = maxErrorHistoryCount) -> [LiveErrorHistoryEntry] {
-        let clampedLimit = max(0, limit)
-        guard clampedLimit > 0 else { return [] }
-        let entries = (errorHistory ?? []).filter { entry in
-            if let filter {
-                return entry.platform == filter
-            }
-            return true
-        }
-        return Array(entries.reversed().prefix(clampedLimit))
+        Array((errorHistory ?? []).reversed().lazy
+            .filter { LiveWallPolicy.matches(filter, $0.platform) }
+            .prefix(LiveWallPolicy.history(limit)))
     }
 
     public mutating func recordError(
@@ -509,7 +506,8 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         timestamp: String = ISO8601DateFormatter().string(from: Date())
     ) {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let effect = LiveWallPolicy.record(trimmed, platform: platform != nil, frame: updateFrameError)
+        guard effect != .ignore else { return }
 
         if let platform {
             lastErrorMessage = "[\(platform.rawValue)] \(trimmed)"
@@ -532,12 +530,9 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
             action: action,
             message: trimmed
         ))
-        if history.count > Self.maxErrorHistoryCount {
-            history.removeFirst(history.count - Self.maxErrorHistoryCount)
-        }
-        errorHistory = history
+        errorHistory = Array(history.suffix(LiveWallPolicy.history(history.count)))
 
-        if updateFrameError, let platform {
+        if effect == .frame, let platform {
             ensurePlatformVisible(platform)
             let prev = capturedFrames[platform.rawValue]
             capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
@@ -566,91 +561,40 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    public mutating func clearPlatformError(_ platform: LivePlatform, actionMessage: String? = nil) {
-        if let existing = capturedFrames[platform.rawValue] {
-            if !existing.path.isEmpty && existing.bytes > 0 {
-                capturedFrames[platform.rawValue] = LiveWallCapturedFrame(
-                    platform: existing.platform,
-                    path: existing.path,
-                    routeId: existing.routeId,
-                    theme: existing.theme,
-                    fixture: existing.fixture,
-                    bytes: existing.bytes,
-                    capturedAt: existing.capturedAt,
-                    source: existing.source,
-                    error: nil
-                )
-            } else if existing.error != nil {
-                capturedFrames.removeValue(forKey: platform.rawValue)
+    private mutating func clearFrames(platform: LivePlatform?, explicit: Bool) {
+        for (key, existing) in capturedFrames where LiveWallPolicy.matches(platform?.rawValue, key) {
+            switch LiveWallPolicy.clearFrame(failed: existing.error != nil, path: existing.path,
+                                             bytes: existing.bytes, explicit: explicit) {
+            case .keep: continue
+            case .restore:
+                capturedFrames[key] = LiveWallCapturedFrame(
+                    platform: existing.platform, path: existing.path, routeId: existing.routeId,
+                    theme: existing.theme, fixture: existing.fixture, bytes: existing.bytes,
+                    capturedAt: existing.capturedAt, source: existing.source)
+            case .remove:
+                capturedFrames.removeValue(forKey: key)
             }
         }
+    }
+
+    public mutating func clearPlatformError(_ platform: LivePlatform, actionMessage: String? = nil) {
+        clearFrames(platform: platform, explicit: false)
         clearBannerErrorIfMatching(platform: platform)
-        if let actionMessage {
-            lastActionMessage = actionMessage
-        }
+        if let actionMessage { lastActionMessage = actionMessage }
     }
 
     public mutating func clearBannerErrorIfMatching(platform: LivePlatform?) {
-        if let platform {
-            if lastBannerError?.platform == platform || (lastBannerError == nil && activePlatformErrors().isEmpty) {
-                lastBannerError = nil
-                lastErrorMessage = nil
-            } else if lastBannerError == nil,
-                      let lastErr = lastErrorMessage,
-                      lastErr.lowercased().hasPrefix("[\(platform.rawValue)]") {
-                lastErrorMessage = nil
-            }
-        } else {
-            lastBannerError = nil
-            lastErrorMessage = nil
-        }
+        guard LiveWallPolicy.dismiss(platform: platform?.rawValue, structured: lastBannerError != nil,
+            same: lastBannerError?.platform == platform, empty: activePlatformErrors().isEmpty,
+            legacy: lastErrorMessage) else { return }
+        lastBannerError = nil
+        lastErrorMessage = nil
     }
 
     public mutating func clearErrors(platform filter: LivePlatform? = nil) {
-        if let filter {
-            if let existing = capturedFrames[filter.rawValue] {
-                if !existing.path.isEmpty && existing.bytes > 0 {
-                    capturedFrames[filter.rawValue] = LiveWallCapturedFrame(
-                        platform: existing.platform,
-                        path: existing.path,
-                        routeId: existing.routeId,
-                        theme: existing.theme,
-                        fixture: existing.fixture,
-                        bytes: existing.bytes,
-                        capturedAt: existing.capturedAt,
-                        source: existing.source,
-                        error: nil
-                    )
-                } else {
-                    capturedFrames.removeValue(forKey: filter.rawValue)
-                }
-            }
-            clearBannerErrorIfMatching(platform: filter)
-            if let history = errorHistory {
-                errorHistory = history.filter { $0.platform != filter }
-            }
-        } else {
-            for (key, existing) in capturedFrames where existing.error != nil {
-                if !existing.path.isEmpty && existing.bytes > 0 {
-                    capturedFrames[key] = LiveWallCapturedFrame(
-                        platform: existing.platform,
-                        path: existing.path,
-                        routeId: existing.routeId,
-                        theme: existing.theme,
-                        fixture: existing.fixture,
-                        bytes: existing.bytes,
-                        capturedAt: existing.capturedAt,
-                        source: existing.source,
-                        error: nil
-                    )
-                } else {
-                    capturedFrames.removeValue(forKey: key)
-                }
-            }
-            lastBannerError = nil
-            lastErrorMessage = nil
-            errorHistory = []
-        }
+        clearFrames(platform: filter, explicit: filter != nil)
+        clearBannerErrorIfMatching(platform: filter)
+        errorHistory = (errorHistory ?? []).filter { !LiveWallPolicy.matches(filter, $0.platform) }
     }
 }
 
@@ -711,10 +655,14 @@ public final class LiveWallStateStore: @unchecked Sendable {
         return "\(mtime):\(size)"
     }
 
-    public func loadIfExists() -> LiveWallState? {
+    public func readIfPresent() throws -> LiveWallState? {
         lock.lock()
         defer { lock.unlock() }
-        return (try? withFileLock(exclusive: false) { loadUnlockedIfExists() }) ?? loadUnlockedIfExists()
+        return try withFileLock(exclusive: false) { try loadUnlockedIfExists() }
+    }
+
+    public func loadIfExists() -> LiveWallState? {
+        try? readIfPresent()
     }
 
     public func load() -> LiveWallState {
@@ -725,17 +673,18 @@ public final class LiveWallStateStore: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         try withFileLock(exclusive: true) {
+            _ = try loadUnlockedIfExists()
             try saveUnlocked(state)
         }
     }
 
     @discardableResult
-    public func update(_ mutate: (inout LiveWallState) -> Void) throws -> LiveWallState {
+    public func update(_ mutate: (inout LiveWallState) throws -> Void) throws -> LiveWallState {
         lock.lock()
         defer { lock.unlock() }
         return try withFileLock(exclusive: true) {
-            var state = loadUnlockedIfExists() ?? LiveWallState()
-            mutate(&state)
+            var state = try loadUnlockedIfExists() ?? LiveWallState()
+            try mutate(&state)
             state.updatedAt = ISO8601DateFormatter().string(from: Date())
             try saveUnlocked(state)
             return state
@@ -744,18 +693,19 @@ public final class LiveWallStateStore: @unchecked Sendable {
 
     /// Reads the shared Live Wall state immediately from local disk with zero SSH or adapter probes.
     public func stateReport() -> LiveWallStateReport {
-        let existing = loadIfExists()
-        let state = existing ?? LiveWallState()
-        let activeCount = state.activePlatformErrors().count + ((state.lastBannerError != nil || !(state.lastErrorMessage?.isEmpty ?? true)) ? 1 : 0)
-        return LiveWallStateReport(
-            ok: true,
-            exists: existing != nil,
-            stateFilePath: fileURL.path,
-            state: state,
-            activeErrorCount: state.activePlatformErrors().isEmpty && state.lastBannerError == nil && (state.lastErrorMessage?.isEmpty ?? true)
-                ? 0
-                : max(state.activePlatformErrors().count, min(activeCount, 1))
-        )
+        do {
+            let existing = try readIfPresent()
+            let state = existing ?? LiveWallState()
+            let count = LiveWallPolicy.activeErrors(platforms: state.activePlatformErrors().count,
+                banner: state.lastBannerError != nil, legacy: state.lastErrorMessage)
+            return LiveWallStateReport(ok: true, exists: existing != nil,
+                stateFilePath: fileURL.path, state: state, activeErrorCount: count)
+        } catch {
+            let message = error.localizedDescription
+            return LiveWallStateReport(ok: false, exists: FileManager.default.fileExists(atPath: fileURL.path),
+                stateFilePath: fileURL.path, state: LiveWallState(lastErrorMessage: message),
+                activeErrorCount: 1, readError: message)
+        }
     }
 
     /// Reads (or clears) active per-platform errors, top-level banner error, and recent error history from disk.
@@ -769,30 +719,34 @@ public final class LiveWallStateStore: @unchecked Sendable {
         let logs = fileURL.deletingLastPathComponent().appendingPathComponent("logs")
         let diagnostics = WorkbenchDiagnostics(directory: logs, platform: filter, limit: limit)
         let state: LiveWallState
-        if clear {
-            state = try update { $0.clearErrors(platform: filter) }
-        } else if let existing = loadIfExists() {
-            state = existing
-        } else {
-            return LiveWallErrorsReport(
-                ok: !FileManager.default.fileExists(atPath: fileURL.path),
-                stateFilePath: fileURL.path, activeErrorCount: 0, workbench: diagnostics
-            )
+        do {
+            if clear {
+                state = try update { $0.clearErrors(platform: filter) }
+            } else if let existing = try readIfPresent() {
+                state = existing
+            } else {
+                return LiveWallErrorsReport(ok: true, stateFilePath: fileURL.path,
+                    activeErrorCount: 0, workbench: diagnostics)
+            }
+        } catch {
+            return LiveWallErrorsReport(ok: false, stateFilePath: fileURL.path, activeErrorCount: 1,
+                lastErrorMessage: error.localizedDescription, workbench: diagnostics, readError: error.localizedDescription)
         }
         let active = state.activePlatformErrors(platform: filter)
         let history = state.normalizedErrorHistory(platform: filter, limit: limit)
         let banner: LiveBannerError? = {
             guard let b = state.lastBannerError else { return nil }
-            if let filter, b.platform != filter { return nil }
+            guard LiveWallPolicy.matches(filter, b.platform) else { return nil }
             return b
         }()
         let topErr: String? = {
             if let banner { return banner.message }
             guard let err = state.lastErrorMessage, !err.isEmpty else { return nil }
-            if let filter, !err.lowercased().hasPrefix("[\(filter.rawValue)]") { return nil }
+            guard LiveWallPolicy.dismiss(platform: filter?.rawValue, structured: false, same: false,
+                empty: false, legacy: err) else { return nil }
             return err
         }()
-        let count = active.isEmpty ? ((banner != nil || topErr != nil) ? 1 : 0) : active.count
+        let count = LiveWallPolicy.activeErrors(platforms: active.count, banner: banner != nil, legacy: topErr)
         return LiveWallErrorsReport(
             ok: count == 0,
             stateFilePath: fileURL.path,
@@ -809,13 +763,13 @@ public final class LiveWallStateStore: @unchecked Sendable {
 
     /// Reads pinned visual issues from `live-wall-state.json`.
     public func pinsReport(platform filter: LivePlatform? = nil) -> LivePinsReport {
-        let issues = load().normalizedPinnedIssues(platform: filter)
-        return LivePinsReport(
-            ok: true,
-            action: "list",
-            stateFilePath: fileURL.path,
-            issues: issues
-        )
+        do {
+            let issues = try readIfPresent()?.normalizedPinnedIssues(platform: filter) ?? []
+            return LivePinsReport(ok: true, action: "list", stateFilePath: fileURL.path, issues: issues)
+        } catch {
+            return LivePinsReport(ok: false, action: "list", stateFilePath: fileURL.path,
+                                  issues: [], readError: error.localizedDescription)
+        }
     }
 
     /// Persists a newly pinned visual issue into `live-wall-state.json`.
@@ -850,12 +804,23 @@ public final class LiveWallStateStore: @unchecked Sendable {
 
     // MARK: - Private File Locking & Atomic Persistence
 
-    private func loadUnlockedIfExists() -> LiveWallState? {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode(LiveWallState.self, from: data) else {
-            return nil
+    private func loadUnlockedIfExists() throws -> LiveWallState? {
+        let data: Data?
+        do {
+            data = try Data(contentsOf: fileURL)
+        } catch CocoaError.fileReadNoSuchFile {
+            data = nil
         }
-        return decoded
+        let decoded = data.flatMap { try? JSONDecoder().decode(LiveWallState.self, from: $0) }
+        switch LiveWallPolicy.read(absent: data == nil, decoded: decoded != nil,
+                                   supported: decoded?.schemaVersion == LiveWallState.currentSchemaVersion) {
+        case .missing: return nil
+        case .existing: return decoded
+        case .reject:
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadCorruptFileError, userInfo: [
+                NSLocalizedDescriptionKey: "Invalid or unsupported Live Wall state at \(fileURL.path). The file was preserved."
+            ])
+        }
     }
 
     private func saveUnlocked(_ state: LiveWallState) throws {
@@ -872,13 +837,11 @@ public final class LiveWallStateStore: @unchecked Sendable {
         try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let lockPath = fileURL.path + ".lock"
         let fd = open(lockPath, O_CREAT | O_RDWR, mode_t(0o600))
-        guard fd >= 0 else {
-            return try body()
-        }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { _ = close(fd) }
         let lockOp = exclusive ? LOCK_EX : LOCK_SH
         while flock(fd, lockOp) != 0 {
-            if errno != EINTR { break }
+            if errno != EINTR { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
         defer { _ = flock(fd, LOCK_UN) }
         return try body()

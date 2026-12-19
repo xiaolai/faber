@@ -21,3 +21,10 @@ if bash "$scratch/live/prove.sh" "$1" "$scratch/snapshot" >"$scratch/log" 2>&1; 
     exit 1
 fi
 grep -F 'error: `snapshot` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/live/src/main.rt"
+sed -i 's/else if decoded == 1/else if decoded == 0/' "$scratch/live/src/main.rt"
+if bash "$scratch/live/prove.sh" "$1" "$scratch/unreadable" >"$scratch/log" 2>&1; then
+    echo "An unreadable wall snapshot was accepted" >&2
+    exit 1
+fi
+grep -F 'error: `read_state` has goals' "$scratch/log"

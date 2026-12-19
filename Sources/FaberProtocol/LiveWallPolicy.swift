@@ -220,3 +220,89 @@ extension LiveWallPolicy {
         Int(faber_wall_clamp_v1(UInt64(clamping: index), UInt64(clamping: count)))
     }
 }
+
+extension LiveWallPolicy {
+    package enum Commit: UInt8 { case ignore, failure, apply, capture }
+    package static func commit(current: Bool, success: Bool, operation: Operation? = nil) -> Commit {
+        let capture = operation.map { refresh($0, success: success) } ?? false
+        return Commit(rawValue: faber_wall_commit_v1(current, success, capture)) ?? .ignore
+    }
+
+    package static func clearError(cleared: Bool, remaining: Bool, failed: Bool) -> Bool {
+        faber_wall_clear_error_v1(cleared, remaining, failed)
+    }
+
+    package static func directTap(direct: Bool, x: Bool, y: Bool) -> Bool {
+        faber_wall_tap_v1(direct, x, y)
+    }
+}
+
+extension LiveWallPolicy {
+    package enum Capability: UInt8 { case stub, ready, noDevice, offline, missing, unavailable }
+    package static func capability(platform: FaberPlatform, implemented: Bool, available: Bool,
+                                    empty: Bool, host: String) -> (Capability, String?) {
+        let remote = bytes(host) { faber_wall_string_v1(1, $0) }
+        let status = faber_wall_capability_v1(ProjectTargetPolicy.platformID(platform), implemented,
+                                              available, empty, remote)
+        return (Capability(rawValue: status) ?? .stub, remote ? host : nil)
+    }
+
+    package enum PinReceipt: UInt8 { case reject, applied, consume }
+    package static func pinReceipt(saved: Bool, matched: Bool, draft: Bool) -> PinReceipt {
+        PinReceipt(rawValue: faber_wall_pin_receipt_v1(saved, matched, draft)) ?? .reject
+    }
+
+    package static func pinWrite(repoPath: String?, current: URL?) -> Bool {
+        let path = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let repo = path.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        return faber_wall_pin_write_v1(path?.isEmpty == false, repo == current?.standardizedFileURL.path)
+    }
+
+    package static func incoming(current: Bool, same: Bool, newer: Bool) -> Bool {
+        faber_wall_incoming_v1(current, same, newer)
+    }
+
+    package enum Read: UInt8 { case missing, existing, reject }
+    package static func read(absent: Bool, decoded: Bool, supported: Bool) -> Read {
+        Read(rawValue: faber_wall_read_v1(absent, decoded, supported)) ?? .reject
+    }
+
+    package static func activeErrors(platforms: Int, banner: Bool, legacy: String?) -> Int {
+        Int(clamping: faber_wall_errors_v1(UInt64(clamping: platforms), banner, legacy?.isEmpty == false))
+    }
+}
+
+extension LiveWallPolicy {
+    package enum Reservation: UInt8 { case none, webGuest, platform }
+    package static func reservation(_ platform: FaberPlatform, preview: Bool, local: Bool, vm: Bool) -> Reservation {
+        Reservation(rawValue: faber_wall_reservation_v1(ProjectTargetPolicy.platformID(platform),
+                                                          preview, local, vm)) ?? .none
+    }
+
+    package static func runnersReady(_ entries: [(enabled: Bool, available: Bool)]) -> Bool {
+        entries.reduce(true) { faber_wall_runner_status_v1($0, $1.enabled, $1.available) }
+    }
+
+    package static func matches<T: Equatable>(_ filter: T?, _ actual: T?) -> Bool {
+        faber_wall_matches_v1(filter != nil, filter == actual)
+    }
+
+    package enum ClearFrame: UInt8 { case keep, restore, remove }
+    package static func clearFrame(failed: Bool, path: String, bytes: Int, explicit: Bool) -> ClearFrame {
+        ClearFrame(rawValue: faber_wall_clear_frame_v1(failed, !path.isEmpty, UInt64(clamping: bytes), explicit)) ?? .keep
+    }
+
+    package static func dismiss(platform: String?, structured: Bool, same: Bool, empty: Bool, legacy: String?) -> Bool {
+        let prefix = platform.map { legacy?.lowercased().hasPrefix("[\($0)]") == true } ?? false
+        return faber_wall_dismiss_v1(platform != nil, structured, same, empty, prefix)
+    }
+
+    package enum Record: UInt8 { case ignore, banner, frame }
+    package static func record(_ message: String, platform: Bool, frame: Bool) -> Record {
+        Record(rawValue: faber_wall_record_v1(!message.isEmpty, platform, frame)) ?? .ignore
+    }
+
+    package static func history(_ count: Int) -> Int {
+        Int(faber_wall_history_v1(UInt64(clamping: count)))
+    }
+}

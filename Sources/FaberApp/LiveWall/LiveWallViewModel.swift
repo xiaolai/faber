@@ -48,6 +48,8 @@ final class LiveWallViewModel {
     var platformErrors: [LivePlatform: String] = [:]
     var activeSessions: [LivePlatform: LiveSession] = [:]
     var attachedVMMetadata: [LivePlatform: LiveSession] = [:]
+    var wallProjectGeneration = UUID()
+    var wallWriteFailed = false
     var busyPlatforms: Set<LivePlatform> = []
     var lastSessionFeedback: String?
     var lastSessionError: String?
@@ -350,50 +352,48 @@ final class LiveWallViewModel {
         }
     }
 
-    /// Formats the capability status label shown in the right-hand `Live Capabilities` inspector.
     func capabilityStatusLabel(for cap: LiveCapabilityStatus) -> String {
-        guard cap.implemented else { return "Phase 3" }
-        let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
-        if cap.available {
-            if cap.platform == .harmony && cap.devices.isEmpty {
-                return remoteTarget.map { "Ready (no device · \($0))" } ?? "Ready (no device)"
-            }
-            return remoteTarget.map { "Ready (\($0))" } ?? "Ready"
-        }
-        if cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows {
-            return remoteTarget.map { "Offline (\($0))" } ?? "Not Configured"
-        }
-        return remoteTarget.map { "Offline (\($0))" } ?? "Installed: No"
+        capabilityLabel(cap, compact: false)
     }
 
-    /// Formats the compact capability badge label shown on each platform surface card.
     func capabilityPillLabel(for cap: LiveCapabilityStatus?, platform: LivePlatform) -> String {
         guard let cap else { return "Tier \(platform.tier)" }
-        if cap.implemented && cap.available {
-            let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
-            if cap.platform == .harmony && cap.devices.isEmpty {
-                return remoteTarget.map { "Ready · No Device · \($0)" } ?? "Ready · No Device"
-            }
-            return remoteTarget.map { "Ready · \($0)" } ?? "Ready"
+        return capabilityLabel(cap, compact: true)
+    }
+
+    private func capabilityLabel(_ cap: LiveCapabilityStatus, compact: Bool) -> String {
+        let (status, host) = LiveWallPolicy.capability(platform: cap.platform.faberPlatform,
+            implemented: cap.implemented, available: cap.available, empty: cap.devices.isEmpty, host: cap.host)
+        let suffix = host.map { compact ? " · \($0)" : " (\($0))" } ?? ""
+        switch status {
+        case .stub: return compact ? "Tier \(cap.tier) Stub" : "Phase 3"
+        case .ready: return "Ready" + suffix
+        case .noDevice:
+            return compact ? "Ready · No Device" + suffix
+                : host.map { "Ready (no device · \($0))" } ?? "Ready (no device)"
+        case .offline: return "Offline" + suffix
+        case .missing: return "Not Configured"
+        case .unavailable: return compact ? "Implemented" : "Installed: No"
         }
-        if cap.implemented {
-            if cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows {
-                let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
-                return remoteTarget.map { "Offline · \($0)" } ?? "Not Configured"
-            }
-            return "Implemented"
-        }
-        return "Tier \(cap.tier) Stub"
     }
 
     // MARK: - Daemon FBM1 Media Stream Sync (Replaces JSON Polling)
 
     /// Subscribes to `faberd` binary `FBM1` frame stream via `AppDaemonBridgeProtocol` without JSON file polling.
     func consumeDaemonFrames(from client: AppDaemonBridgeProtocol, sessionPlatformMap: [String: LivePlatform]) async {
+        let generation = wallProjectGeneration
         client.startMediaStreamListener()
         for await frame in client.mediaFrames {
             if Task.isCancelled { break }
-            if let matched = sessionPlatformMap.first(where: { MediaFrameHeader.sessionHash($0.key) == frame.header.sessionHash }),
+            guard generation == wallProjectGeneration else { break }
+            guard let matched = sessionPlatformMap.first(where: {
+                MediaFrameHeader.sessionHash($0.key) == frame.header.sessionHash
+            }) else { continue }
+            let previous = decodedDaemonFrames[matched.value]
+            let newer = WorkbenchWorkflow.accept(frame.header, held: false, minimum: 0,
+                displayed: previous?.header.generation ?? 0, sequence: previous?.header.seq ?? 0)
+            if LiveWallPolicy.incoming(current: generation == wallProjectGeneration,
+                                       same: previous?.sessionId == matched.key, newer: newer),
                let decoded = DecodedMediaFrame.decode(from: frame, sessionId: matched.key) {
                 decodedDaemonFrames[matched.value] = decoded
             }

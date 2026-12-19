@@ -437,6 +437,130 @@ pub extern "C" fn faber_wall_clamp_v1(index: u64, count: u64) -> u64 {
     index.min(count.saturating_sub(1))
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_commit_v1(current: bool, success: bool, action: bool) -> u8 {
+    match (current, success, action) {
+        (false, _, _) => 0,
+        (_, false, _) => 1,
+        (_, _, false) => 2,
+        _ => 3,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_clear_error_v1(cleared: bool, remaining: bool, failed: bool) -> bool {
+    cleared && !remaining && !failed
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_tap_v1(direct: bool, x: bool, y: bool) -> bool {
+    direct && x && y
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_capability_v1(
+    platform: u8,
+    implemented: bool,
+    available: bool,
+    empty: bool,
+    remote: bool,
+) -> u8 {
+    if !implemented {
+        0
+    } else if available {
+        1 + u8::from(platform == 6 && empty)
+    } else if remote {
+        3
+    } else if faber_wall_missing_v1(platform, implemented, available, remote) {
+        4
+    } else {
+        5
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_pin_write_v1(bound: bool, same: bool) -> bool {
+    !bound || same
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_pin_receipt_v1(saved: bool, matched: bool, draft: bool) -> u8 {
+    u8::from(saved && matched) * (1 + u8::from(draft))
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_incoming_v1(current: bool, same: bool, newer: bool) -> bool {
+    current && (!same || newer)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_read_v1(absent: bool, decoded: bool, supported: bool) -> u8 {
+    if absent {
+        0
+    } else if decoded && supported {
+        1
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_errors_v1(platforms: u64, banner: bool, legacy: bool) -> u64 {
+    platforms.max(u64::from(banner || legacy))
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_reservation_v1(p: u8, browser: bool, local: bool, vm: bool) -> u8 {
+    match (local, p, browser, vm) {
+        (false, _, _, _) => 0,
+        (true, 7, false, _) => 1,
+        (true, _, _, true) => 2,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_runner_status_v1(
+    previous: bool,
+    enabled: bool,
+    available: bool,
+) -> bool {
+    previous && (!enabled || available)
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_matches_v1(filtered: bool, same: bool) -> bool {
+    !filtered || same
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_clear_frame_v1(
+    failed: bool,
+    path: bool,
+    bytes: u64,
+    explicit: bool,
+) -> u8 {
+    if !failed && !explicit {
+        0
+    } else if path && bytes > 0 {
+        1
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_dismiss_v1(
+    filtered: bool,
+    structured: bool,
+    same: bool,
+    empty: bool,
+    prefix: bool,
+) -> bool {
+    !filtered || if structured { same } else { empty || prefix }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_record_v1(message: bool, platform: bool, frame: bool) -> u8 {
+    u8::from(message) * (1 + u8::from(platform && frame))
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_history_v1(count: u64) -> u64 {
+    count.min(20)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -36,6 +36,7 @@ extension LiveWallViewModel {
 
         do {
             let loaded = try RouteManifest.load(from: manifestURL)
+            wallProjectGeneration = UUID()
             self.manifest = loaded
             self.repoURL = resolvedRepoURL
             self.validationResult = RouteValidator.validate(loaded, manifestPath: manifestURL.path)
@@ -73,6 +74,7 @@ extension LiveWallViewModel {
     /// Loads the built-in 12-route / 4-flow Sample App starter manifest.
     func loadSample() {
         let sample = RouteManifest.sampleStarter()
+        wallProjectGeneration = UUID()
         self.manifest = sample
         self.repoURL = nil
         self.validationResult = RouteValidator.validate(sample)
@@ -82,10 +84,7 @@ extension LiveWallViewModel {
         self.activeFlowStepIndex = 0
         self.isShowingFlowAfterState = false
         self.userDefaults.removeObject(forKey: Self.lastOpenedRepoDefaultsKey)
-        _ = try? sessionManager.liveWallStateStore.update { state in
-            state.repoPath = nil
-        }
-        persistStudioWallState(actionMessage: "Loaded Sample App starter")
+        persistStudioWallState(actionMessage: "Loaded Sample App starter", clearRepository: true)
     }
 
     func restoreLastOpenedRepositoryIfAvailable() {
@@ -117,9 +116,16 @@ extension LiveWallViewModel {
 
         guard wallChanged || sessionsChanged else { return }
 
-        if wallChanged, let state = sessionManager.liveWallStateStore.loadIfExists() {
-            guard applySharedWallState(state) else { return }
-            lastWallStateModToken = wallToken
+        if wallChanged {
+            do {
+                if let state = try sessionManager.liveWallStateStore.readIfPresent() {
+                    guard applySharedWallState(state) else { return }
+                    lastWallStateModToken = wallToken
+                }
+            } catch {
+                lastSessionError = error.localizedDescription
+                return
+            }
         } else if wallToken == nil {
             lastWallStateModToken = nil
         }
@@ -247,12 +253,30 @@ extension LiveWallViewModel {
         #endif
     }
 
+    @discardableResult
+    func writeWallState(_ edit: (inout LiveWallState) throws -> Void) -> LiveWallState? {
+        do {
+            let receipt = try sessionManager.liveWallStateStore.update(edit)
+            wallWriteFailed = false
+            // Only a successful read may acknowledge a token from another process.
+            lastWallStateModToken = nil
+            return receipt
+        } catch {
+            wallWriteFailed = true
+            lastSessionError = "Could not save Live Wall state: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
     func persistStudioWallState(
         actionMessage: String? = nil,
-        clearBannerError: Bool = false
+        clearBannerError: Bool = false,
+        clearRepository: Bool = false
     ) {
-        _ = try? sessionManager.liveWallStateStore.update { state in
-            if let repoPath = repoURL?.standardizedFileURL.path {
+        writeWallState { state in
+            if clearRepository {
+                state.repoPath = nil
+            } else if let repoPath = repoURL?.standardizedFileURL.path {
                 state.repoPath = repoPath
             }
             state.selectedRouteId = selectedRouteId
@@ -272,12 +296,10 @@ extension LiveWallViewModel {
                 state.clearBannerErrorIfMatching(platform: nil)
             }
         }
-        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
-        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     func recordStudioFrameSuccess(_ receipt: LiveCaptureReceipt, platform: LivePlatform) {
-        _ = try? sessionManager.liveWallStateStore.update { state in
+        writeWallState { state in
             if let repoPath = repoURL?.standardizedFileURL.path {
                 state.repoPath = repoPath
             }
@@ -298,8 +320,6 @@ extension LiveWallViewModel {
                 actionMessage: "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
             )
         }
-        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
-        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     func recordStudioFrameError(_ errorMessage: String, platform: LivePlatform) {
@@ -307,11 +327,9 @@ extension LiveWallViewModel {
     }
 
     func clearStudioPlatformError(_ platform: LivePlatform, actionMessage: String? = nil) {
-        _ = try? sessionManager.liveWallStateStore.update { state in
+        writeWallState { state in
             state.clearPlatformError(platform, actionMessage: actionMessage)
         }
-        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
-        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     func recordStudioError(
@@ -320,7 +338,7 @@ extension LiveWallViewModel {
         message: String,
         updateFrameError: Bool = true
     ) {
-        _ = try? sessionManager.liveWallStateStore.update { state in
+        writeWallState { state in
             if let repoPath = repoURL?.standardizedFileURL.path {
                 state.repoPath = repoPath
             }
@@ -345,8 +363,6 @@ extension LiveWallViewModel {
                 updateFrameError: updateFrameError
             )
         }
-        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
-        lastSessionsModToken = sessionManager.sessionsModificationToken()
     }
 
     func applyStatusReport(_ report: LiveStatusReport) {
@@ -368,7 +384,7 @@ extension LiveWallViewModel {
                 clearedAny = true
             }
         }
-        if clearedAny && platformErrors.isEmpty && lastSessionError != nil {
+        if LiveWallPolicy.clearError(cleared: clearedAny, remaining: !platformErrors.isEmpty, failed: wallWriteFailed) {
             lastSessionError = nil
         }
     }

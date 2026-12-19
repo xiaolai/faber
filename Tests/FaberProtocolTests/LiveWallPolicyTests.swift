@@ -4,6 +4,45 @@ import Testing
 
 @Suite("Live wall policy through the Rust bridge")
 struct LiveWallPolicyTests {
+    @Test func projectAndWriteFailuresFenceEffects() {
+        #expect(LiveWallPolicy.commit(current: false, success: true, operation: .start) == .ignore)
+        #expect(LiveWallPolicy.commit(current: false, success: false) == .ignore)
+        #expect(LiveWallPolicy.commit(current: true, success: false, operation: .input) == .failure)
+        #expect(LiveWallPolicy.commit(current: true, success: true, operation: .navigate) == .capture)
+        #expect(LiveWallPolicy.commit(current: true, success: true) == .apply)
+        #expect(!LiveWallPolicy.clearError(cleared: true, remaining: false, failed: true))
+        #expect(LiveWallPolicy.clearError(cleared: true, remaining: false, failed: false))
+        #expect(!LiveWallPolicy.directTap(direct: false, x: true, y: true))
+        #expect(!LiveWallPolicy.directTap(direct: true, x: false, y: true))
+        #expect(LiveWallPolicy.directTap(direct: true, x: true, y: true))
+    }
+
+    @Test func stateAndPinReceiptsRejectUntrustedSnapshots() {
+        #expect(LiveWallPolicy.read(absent: true, decoded: false, supported: false) == .missing)
+        #expect(LiveWallPolicy.read(absent: false, decoded: false, supported: false) == .reject)
+        #expect(LiveWallPolicy.read(absent: false, decoded: true, supported: false) == .reject)
+        #expect(LiveWallPolicy.read(absent: false, decoded: true, supported: true) == .existing)
+        #expect(LiveWallPolicy.pinReceipt(saved: false, matched: true, draft: true) == .reject)
+        #expect(LiveWallPolicy.pinReceipt(saved: true, matched: false, draft: true) == .reject)
+        #expect(LiveWallPolicy.pinReceipt(saved: true, matched: true, draft: true) == .consume)
+        #expect(!LiveWallPolicy.incoming(current: true, same: true, newer: false))
+        #expect(LiveWallPolicy.incoming(current: true, same: false, newer: false))
+    }
+
+    @Test func localGuestAccountingAndErrorRecovery() {
+        #expect(LiveWallPolicy.reservation(.web, preview: false, local: true, vm: false) == .webGuest)
+        #expect(LiveWallPolicy.reservation(.web, preview: false, local: false, vm: false) == .none)
+        #expect(LiveWallPolicy.reservation(.macos, preview: false, local: false, vm: true) == .none)
+        #expect(LiveWallPolicy.reservation(.linux, preview: false, local: true, vm: true) == .platform)
+        #expect(!LiveWallPolicy.runnersReady([(true, false), (true, true)]))
+        #expect(LiveWallPolicy.runnersReady([(false, false), (true, true)]))
+        #expect(LiveWallPolicy.clearFrame(failed: true, path: "last", bytes: 0, explicit: false) == .remove)
+        #expect(LiveWallPolicy.clearFrame(failed: true, path: "last", bytes: 1, explicit: false) == .restore)
+        #expect(!LiveWallPolicy.dismiss(platform: "web", structured: true, same: false, empty: true, legacy: nil))
+        #expect(LiveWallPolicy.history(-1) == 0)
+        #expect(LiveWallPolicy.history(.max) == 20)
+    }
+
     @Test func backoffStopsAfterThreeTransportRetries() {
         let reset = POSIXError(.ECONNRESET)
         let delays = (0...3).map { LiveWallPolicy.backoff(reset, attempt: UInt64($0)) }

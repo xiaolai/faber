@@ -248,7 +248,7 @@ enum LiveCommands {
             let resolvedRepoPath: String
             if let repoPath, !repoPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 resolvedRepoPath = repoPath
-            } else if let existingRepo = manager.liveWallStateStore.loadIfExists()?.repoPath, !existingRepo.isEmpty {
+            } else if let existingRepo = try manager.liveWallStateStore.readIfPresent()?.repoPath, !existingRepo.isEmpty {
                 resolvedRepoPath = existingRepo
             } else {
                 throw CLIError.usage("Missing required --repo <path> option for 'live open'.")
@@ -283,7 +283,7 @@ enum LiveCommands {
                 fast: fast
             )
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
             }
             var lines: [String] = ["Faber Live OS Status (host=\(report.host))"]
             for cap in report.capabilities {
@@ -312,7 +312,7 @@ enum LiveCommands {
                     lines.append("  [\(item.platform.rawValue)] \(item.message) (at \(item.capturedAt))")
                 }
             }
-            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
 
         case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let allowHostWindow, let json):
             let scheduler = try GuestScheduler.sharedPersistentScheduler()
@@ -330,13 +330,15 @@ enum LiveCommands {
                 targetId: nil
             )
             let configuredRAM: UInt64?
-            if platform == .web, canonical.workloadKind != .browserPreview {
+            switch LiveWallPolicy.reservation(faberPlatform, preview: canonical.workloadKind == .browserPreview,
+                local: canonical.host == "local", vm: LocalVMManager.supportedPlatforms.contains(platform)) {
+            case .webGuest:
                 configuredRAM = try LocalVMManager(reservationCoordinator: scheduler)
                     .configuredRAM(platform: .macos, name: nil)
-            } else if resolvedHost == nil, LocalVMManager.supportedPlatforms.contains(platform) {
+            case .platform:
                 configuredRAM = try? LocalVMManager(reservationCoordinator: scheduler)
                     .configuredRAM(platform: platform, name: resolvedDevice)
-            } else {
+            case .none:
                 configuredRAM = nil
             }
             let jobRequest = GuestJobRequest(
@@ -723,7 +725,7 @@ enum LiveCommands {
                 }
             case .check(let platforms, let json):
                 report = manager.inspectRunners(probeAvailability: true, platforms: platforms ?? LivePlatform.allCases)
-                let allOK = report.runners.filter(\.enabled).allSatisfy(\.available)
+                let allOK = LiveWallPolicy.runnersReady(report.runners.map { ($0.enabled, $0.available) })
                 runnersExitCode = allOK ? 0 : 1
                 if json {
                     return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: runnersExitCode)
@@ -749,13 +751,16 @@ enum LiveCommands {
             case .list(let platform, let json):
                 let report = manager.pinsReport(platform: platform)
                 if json {
-                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
+                }
+                if let message = report.readError {
+                    return CLIOutput(stdout: "", stderr: message + "\n", exitCode: 1)
                 }
                 var lines = ["Faber Live Pins (\(report.issueCount), path=\(report.stateFilePath))"]
                 for item in report.issues {
                     lines.append("  [\(item.platform.rawValue)] route=\(item.routeId) \(item.normalizedPoint.formattedLabel): \(item.note)")
                 }
-                return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
 
             case .add(let platform, let x, let y, let note, let routeId, let fixture, let theme, let posture, let json):
                 let report = try manager.addPin(
@@ -783,7 +788,14 @@ enum LiveCommands {
             case .export(let platform, let format, let appName, let outputPath, let json):
                 let resolvedFormat: LivePinnedIssueExportFormat = json ? .json : format
                 let resolvedApp = appName ?? "Faber App"
-                let exported = manager.exportPins(app: resolvedApp, platform: platform, format: resolvedFormat)
+                let report = manager.pinsReport(platform: platform)
+                if let message = report.readError {
+                    return CLIOutput(stdout: json ? try CLIRunner.encodeJSON(report) + "\n" : "",
+                                     stderr: message + "\n", exitCode: 1)
+                }
+                let exported = resolvedFormat == .json
+                    ? LivePinnedIssueExporter.exportJSON(app: resolvedApp, issues: report.issues)
+                    : LivePinnedIssueExporter.exportMarkdown(app: resolvedApp, issues: report.issues)
                 if let outputPath {
                     let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
                     try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -795,7 +807,7 @@ enum LiveCommands {
         case .state(let json):
             let report = manager.wallStateReport()
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
             }
             let st = report.state
             var lines: [String] = [
@@ -821,12 +833,12 @@ enum LiveCommands {
                     }
                 }
             }
-            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
 
         case .errors(let platform, let limit, let clear, let json):
             let report = try manager.wallErrorsReport(platform: platform, limit: limit, clear: clear)
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
             }
             var lines: [String] = [
                 "Faber Live Errors (active=\(report.activeErrorCount), cleared=\(report.cleared ? "yes" : "no"), path=\(report.stateFilePath))",
@@ -851,7 +863,7 @@ enum LiveCommands {
                     lines.append("    \(entry.timestamp) [\(entry.platform?.rawValue ?? "global")/\(entry.source)/\(entry.action)] \(entry.message)")
                 }
             }
-            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.readError == nil ? 0 : 1)
         }
     }
 }

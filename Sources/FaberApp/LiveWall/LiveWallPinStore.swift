@@ -17,7 +17,7 @@ extension LiveWallViewModel {
         normalizedX: Double,
         normalizedY: Double,
         note: String? = nil
-    ) -> PinnedIssue {
+    ) -> PinnedIssue? {
         let draft = LiveWallPolicy.draft(route: selectedRoute?.id, note: note, draft: draftPinNote, title: platform.shortTitle)
         let issue = PinnedIssue(
             routeId: draft.route,
@@ -28,10 +28,7 @@ extension LiveWallViewModel {
             normalizedPoint: NormalizedSurfacePoint(x: normalizedX, y: normalizedY),
             note: draft.note
         )
-        if draft.consume {
-            draftPinNote = ""
-        }
-        commitPins { $0.addPinnedIssue(issue) }
+        guard commitPins(consumeDraft: draft.consume, { $0.addPinnedIssue(issue) }) else { return nil }
         return issue
     }
 
@@ -67,16 +64,23 @@ extension LiveWallViewModel {
 
     /// Apply only this edit to the current locked state. A GUI snapshot
     /// may be older than a concurrent CLI or MCP addition.
-    private func commitPins(_ edit: (inout LiveWallState) -> Void) {
-        do {
-            let receipt = try sessionManager.liveWallStateStore.update(edit)
-            pinnedIssues = receipt.normalizedPinnedIssues()
-            // A writer can change the file immediately after the lock is
-            // released. Leave its modification token for the next read.
-            lastWallStateModToken = nil
-        } catch {
-            lastSessionError = error.localizedDescription
+    @discardableResult
+    private func commitPins(consumeDraft: Bool = false, _ edit: (inout LiveWallState) -> Void) -> Bool {
+        var matched = false
+        let receipt = writeWallState { state in
+            matched = LiveWallPolicy.pinWrite(repoPath: state.repoPath, current: repoURL)
+            guard matched else {
+                throw NSError(domain: "Faber.LiveWall", code: 1, userInfo: [
+                    NSLocalizedDescriptionKey: "The shared project changed. Reload it before editing pins."
+                ])
+            }
+            edit(&state)
         }
+        let action = LiveWallPolicy.pinReceipt(saved: receipt != nil, matched: matched, draft: consumeDraft)
+        guard action != .reject, let receipt else { return false }
+        pinnedIssues = receipt.normalizedPinnedIssues()
+        if action == .consume { draftPinNote = "" }
+        return true
     }
 
     func exportPinnedIssuesJSON() -> String {

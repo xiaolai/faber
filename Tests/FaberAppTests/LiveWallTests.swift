@@ -175,12 +175,12 @@ struct LiveWallTests {
         vm.fixture = .error
         vm.posture = .unfolded
 
-        let pin = vm.addPinnedIssue(
+        let pin = try #require(vm.addPinnedIssue(
             platform: .macos,
             normalizedX: 0.42,
             normalizedY: 0.78,
             note: "Inspector divider clips in dark mode"
-        )
+        ))
         #expect(vm.pinnedIssues.count == 1)
         #expect(vm.pinnedIssues(for: .macos).count == 1)
         #expect(vm.pinnedIssues(for: .ios).isEmpty)
@@ -1164,7 +1164,7 @@ struct LiveWallTests {
             liveWallStateURL: root.appendingPathComponent("wall.json"))
         let model = LiveWallViewModel(sessionManager: manager,
             captureOutputDirectory: root.appendingPathComponent("captures"), userDefaults: defaults)
-        let original = model.addPinnedIssue(platform: .ios, normalizedX: 0.4, normalizedY: 0.5, note: "retain")
+        let original = try #require(model.addPinnedIssue(platform: .ios, normalizedX: 0.4, normalizedY: 0.5, note: "retain"))
         let token = model.lastWallStateModToken
         _ = try manager.liveWallStateStore.update {
             $0.repoPath = root.appendingPathComponent("missing").path
@@ -1174,6 +1174,13 @@ struct LiveWallTests {
         #expect(model.repoLoadError != nil)
         #expect(model.pinnedIssues == [original])
         #expect(model.lastWallStateModToken == token)
+        let previous = try Data(contentsOf: manager.liveWallStateStore.fileURL)
+        model.draftPinNote = "not yet saved"
+        #expect(model.addPinnedIssue(platform: .ios, normalizedX: 0.1, normalizedY: 0.2) == nil)
+        #expect(model.pinnedIssues == [original])
+        #expect(model.draftPinNote == "not yet saved")
+        #expect(model.lastSessionError?.contains("project changed") == true)
+        #expect(try Data(contentsOf: manager.liveWallStateStore.fileURL) == previous)
     }
 
     @Test("LiveWallViewModel isolates captureOutputDirectory to temp state dir and reconciles stale host/screencapture errors")

@@ -338,6 +338,164 @@ pub fn clamp_index(index:u64,count:u64)->u64
     if count == 0 {0} else if index < count {index} else {count - 1}
 }
 
+#[total]
+pub fn commit(current:u64,success:u64,action:u64)->u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { current ≡ 1 → success ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 3 → (current ≡ 1) × (success ≡ 1) × (action ≡ 1) }
+    ensures { current ≡ 1 → success ≡ 1 → action ≡ 0 → result ≡ 2 }
+{
+    if current != 1 {0} else if success != 1 {1}
+    else if action == 1 {3} else {2}
+}
+
+#[total]
+pub fn clear_error(cleared:u64,remaining:u64,failed:u64)->u64
+    ensures { failed ≡ 1 → result ≡ 0 }
+    ensures { remaining ≡ 1 → result ≡ 0 }
+    ensures { cleared ≡ 1 → remaining ≡ 0 → failed ≡ 0 → result ≡ 1 }
+{
+    if cleared == 1 && remaining == 0 && failed == 0 {1} else {0}
+}
+
+#[total]
+pub fn tap(direct:u64,x:u64,y:u64)->u64
+    ensures { result ≡ 1 → (direct ≡ 1) × (x ≡ 1) × (y ≡ 1) }
+    ensures { direct ≡ 1 → x ≡ 1 → y ≡ 1 → result ≡ 1 }
+{
+    if direct == 1 && x == 1 && y == 1 {1} else {0}
+}
+
+#[total]
+pub fn capability(platform:u64,implemented:u64,available:u64,empty:u64,remote:u64)->u64
+    ensures { implemented ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (platform ≡ 6) × (available ≡ 1) × (empty ≡ 1) }
+    ensures { implemented ≡ 1 → available ≡ 0 → remote ≡ 1 → result ≡ 3 }
+    ensures { result ≡ 4 → remote ≡ 0 }
+    ensures { implemented ≡ 1 → available ≡ 1 → platform ≡ 6 → empty ≡ 1 → result ≡ 2 }
+{
+    if implemented != 1 {0}
+    else if available == 1 {if platform == 6 && empty == 1 {2} else {1}}
+    else if remote != 0 {3}
+    else if platform == 1 || platform == 4 || platform == 6 {4} else {5}
+}
+
+#[total]
+pub fn pin_write(bound:u64,same:u64)->u64
+    ensures { bound ≡ 0 → result ≡ 1 }
+    ensures { bound ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → result ≡ 1 }
+{
+    if bound == 0 || same == 1 {1} else {0}
+}
+
+#[total]
+pub fn pin_receipt(saved:u64,matched:u64,draft:u64)->u64
+    ensures { saved ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → draft ≡ 1 }
+    ensures { saved ≡ 1 → matched ≡ 1 → draft ≡ 0 → result ≡ 1 }
+{
+    if saved != 1 || matched != 1 {0} else if draft == 1 {2} else {1}
+}
+
+#[total]
+pub fn incoming(current:u64,same:u64,newer:u64)->u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { current ≡ 1 → same ≡ 0 → result ≡ 1 }
+    ensures { same ≡ 1 → newer ≡ 0 → result ≡ 0 }
+{
+    if current == 1 && (same == 0 || newer == 1) {1} else {0}
+}
+
+#[total]
+pub fn read_state(absent:u64,decoded:u64,supported:u64)->u64
+    ensures { absent ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (decoded ≡ 1) × (supported ≡ 1) }
+    ensures { absent ≡ 0 → decoded ≡ 0 → result ≡ 2 }
+    ensures { absent ≡ 0 → supported ≡ 0 → result ≡ 2 }
+{
+    if absent == 1 {0} else if decoded == 1 && supported == 1 {1} else {2}
+}
+
+#[total]
+pub fn active_errors(platforms:u64,banner:u64,legacy:u64)->u64
+    ensures { 0 < platforms → result ≡ platforms }
+    ensures { platforms ≡ 0 → banner ≡ 1 → result ≡ 1 }
+    ensures { platforms ≡ 0 → legacy ≡ 1 → result ≡ 1 }
+    ensures { platforms ≡ 0 → banner ≡ 0 → legacy ≡ 0 → result ≡ 0 }
+{
+    if platforms > 0 {platforms} else if banner == 1 || legacy == 1 {1} else {0}
+}
+
+#[total]
+pub fn reservation(platform:u64,browser:u64,local:u64,vm:u64)->u64
+    ensures { local ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (platform ≡ 7) × (browser ≡ 0) }
+    ensures { result ≡ 2 → vm ≡ 1 }
+    ensures { local ≡ 1 → platform ≡ 7 → browser ≡ 0 → result ≡ 1 }
+{
+    if local != 1 {0} else if platform == 7 && browser == 0 {1} else if vm == 1 {2} else {0}
+}
+
+#[total]
+pub fn runner_status(previous:u64,enabled:u64,available:u64)->u64
+    ensures { previous ≡ 0 → result ≡ 0 }
+    ensures { enabled ≡ 1 → available ≡ 0 → result ≡ 0 }
+    ensures { previous ≡ 1 → enabled ≡ 0 → result ≡ 1 }
+    ensures { previous ≡ 1 → available ≡ 1 → result ≡ 1 }
+{
+    if previous == 1 && (enabled == 0 || available == 1) {1} else {0}
+}
+
+#[total]
+pub fn matches_filter(filtered:u64,same:u64)->u64
+    ensures { filtered ≡ 0 → result ≡ 1 }
+    ensures { filtered ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → result ≡ 1 }
+{
+    if filtered == 0 || same == 1 {1} else {0}
+}
+
+#[total]
+pub fn clear_frame(failed:u64,path:u64,bytes:u64,explicit:u64)->u64
+    ensures { failed ≡ 0 → explicit ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (path ≡ 1) × (0 < bytes) }
+    ensures { failed ≡ 1 → bytes ≡ 0 → result ≡ 2 }
+    ensures { failed ≡ 1 → path ≡ 1 → 0 < bytes → result ≡ 1 }
+{
+    if failed == 0 && explicit == 0 {0} else if path == 1 && bytes > 0 {1} else {2}
+}
+
+#[total]
+pub fn dismiss(filtered:u64,structured:u64,same:u64,empty:u64,prefix:u64)->u64
+    ensures { filtered ≡ 0 → result ≡ 1 }
+    ensures { filtered ≡ 1 → structured ≡ 1 → same ≡ 0 → result ≡ 0 }
+    ensures { filtered ≡ 1 → structured ≡ 0 → prefix ≡ 1 → result ≡ 1 }
+    ensures { structured ≡ 1 → same ≡ 1 → result ≡ 1 }
+{
+    if filtered == 0 {1} else if structured == 1 {if same == 1 {1} else {0}}
+    else if empty == 1 || prefix == 1 {1} else {0}
+}
+
+#[total]
+pub fn record(message:u64,platform:u64,frame:u64)->u64
+    ensures { message ≡ 0 → result ≡ 0 }
+    ensures { message ≡ 1 → platform ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → (message ≡ 1) × (platform ≡ 1) × (frame ≡ 1) }
+{
+    if message != 1 {0} else if platform == 1 && frame == 1 {2} else {1}
+}
+
+#[total]
+pub fn history(count:u64)->u64
+    ensures { result < 21 }
+    ensures { count < 21 → result ≡ count }
+    ensures { 20 < count → result ≡ 20 }
+{
+    if count > 20 {20} else {count}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -352,6 +510,7 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
+            reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b));
     }
 }

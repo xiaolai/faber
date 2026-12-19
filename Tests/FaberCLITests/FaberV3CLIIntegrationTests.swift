@@ -250,6 +250,39 @@ struct FaberV3CLIIntegrationTests {
         #expect(savedState.activePlatforms == [.web, .windows])
     }
 
+    @Test("Corrupt Live Wall state fails CLI reads and survives every attempted edit")
+    func corruptLiveWallState() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("wall.json")
+        let export = root.appendingPathComponent("pins.json")
+        let env = ["FABER_LIVE_WALL_STATE_PATH": file.path,
+                   "FABER_LIVE_SESSIONS_PATH": root.appendingPathComponent("sessions.json").path]
+        let bytes = Data("{".utf8)
+        try bytes.write(to: file)
+        for command in [["state"], ["status", "--no-probe"], ["errors"], ["errors", "--clear"],
+                        ["pins", "list"], ["pins", "export", "--out", export.path]] {
+            let result = try runCLI(["live"] + command + ["--json"], extraEnvironment: env)
+            #expect(result.exitCode != 0)
+            let envelope = try #require(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
+            let report = envelope["liveErrors"] as? [String: Any] ?? envelope
+            #expect(report["ok"] as? Bool == false)
+            #expect((report["readError"] as? String)?.contains("preserved") == true)
+            #expect(try Data(contentsOf: file) == bytes)
+        }
+        #expect(!FileManager.default.fileExists(atPath: export.path))
+        let clear = try runCLI(["live", "pins", "clear", "--json"], extraEnvironment: env)
+        #expect(clear.exitCode != 0)
+        #expect(try Data(contentsOf: file) == bytes)
+        let store = LiveWallStateStore(fileURL: file)
+        let future = try JSONEncoder().encode(LiveWallState(schemaVersion: "999.0"))
+        try future.write(to: file)
+        #expect(throws: (any Error).self) { try store.update { $0.repoPath = nil } }
+        #expect(throws: (any Error).self) { try store.save(LiveWallState()) }
+        #expect(try Data(contentsOf: file) == future)
+    }
+
     @Test("faber live state and live errors inspect legacy/current error state locally and embed liveErrors in live status --json")
     func liveStateAndErrorsCLI() throws {
         let tmp = FileManager.default.temporaryDirectory
