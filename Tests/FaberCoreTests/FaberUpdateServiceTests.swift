@@ -597,17 +597,28 @@ struct FaberUpdateServiceTests {
             sha256: dmgSHA
         )
 
-        func hdiutilInfoContains(_ needle: String) -> Bool {
+        func hdiutilInfoContains(_ needle: String) throws -> Bool {
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
             proc.arguments = ["info"]
             let pipe = Pipe()
             proc.standardOutput = pipe
             proc.standardError = FileHandle.nullDevice
-            guard (try? proc.run()) != nil else { return false }
-            let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            try proc.run()
+            let out = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             proc.waitUntilExit()
+            try #require(proc.terminationStatus == 0 && !out.isEmpty)
             return out.contains(needle)
+        }
+
+        // hdiutil info may lag a successful detach. Require disappearance
+        // within a bounded interval on both the success and rejection paths.
+        func requireDetached(_ path: String) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while try hdiutilInfoContains(path) {
+                try #require(ContinuousClock.now < deadline, "Image still listed after detach")
+                try await Task.sleep(for: .milliseconds(100))
+            }
         }
 
         // 1. Success path: real hdiutil attach -> copy -> detach; mount point must be detached afterwards.
@@ -630,7 +641,7 @@ struct FaberUpdateServiceTests {
         defer { try? fm.removeItem(at: staged.stagingRootURL) }
         #expect(fm.fileExists(atPath: staged.stagedAppURL.appendingPathComponent("Contents/Helpers/faberd").path))
         #expect(detachAttempts.withLock { $0 } >= 2)
-        #expect(hdiutilInfoContains(staged.stagingRootURL.path) == false)
+        try await requireDetached(staged.stagingRootURL.path)
 
         // 2. Failure after DMG mount: mismatched publisher must still detach DMG and remove staging directory.
         let rejectingInstaller = FaberMacUpdateInstaller(session: session) { exe, args in
@@ -654,7 +665,7 @@ struct FaberUpdateServiceTests {
         let leftovers = try fm.contentsOfDirectory(atPath: appsDir.path)
             .filter { $0.hasPrefix(".faber-update-stage-") && $0 != staged.stagingRootURL.lastPathComponent }
         #expect(leftovers.isEmpty)
-        #expect(hdiutilInfoContains(appsDir.path) == false)
+        try await requireDetached(appsDir.path)
     }
 
     @Test("SHA-256 verifier, TeamIdentifier parser, LaunchAgent plist XML, and read-only bundle validation work accurately")

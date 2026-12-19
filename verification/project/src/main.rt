@@ -98,6 +98,16 @@ pub fn recipe(core:u64, build:u64, mainfile:u64, demo:u64) -> u64
     else if demo == 1 { 2 } else { 1 }
 }
 
+#[total]
+pub fn attention(pinned:u64, era:u64, floor:u64, stale:u64) -> u64
+    ensures { result ≡ 0 → pinned ≡ 1 }
+    ensures { result ≡ 0 → (era ≡ 0) × (floor ≡ 0) × (stale ≡ 0) }
+    ensures { pinned ≡ 0 → result ≡ 1 }
+    ensures { pinned ≡ 1 → era ≡ 0 → floor ≡ 0 → stale ≡ 0 → result ≡ 0 }
+{
+    if pinned == 1 && era == 0 && floor == 0 && stale == 0 { 0 } else { 1 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -113,6 +123,6 @@ fn main() {
         let payload:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let k = kind(p,s,profile);
-        println!("{} {} {} {} {} {} {} {} {}", posture(p,s),fold(p,s,flow),rank(p),k,dimension(k,false),dimension(k,true),eligible(op,flow,pt,profile,payload),priority(op,s),recipe(flow,profile,pt,payload));
+        println!("{} {} {} {} {} {} {} {} {} {}", posture(p,s),fold(p,s,flow),rank(p),k,dimension(k,false),dimension(k,true),eligible(op,flow,pt,profile,payload),priority(op,s),recipe(flow,profile,pt,payload),attention(flow,profile,pt,payload));
     }
 }

@@ -25,9 +25,9 @@ def exercise(binaries, root):
     env = dict(os.environ, FABER_HOME=str(root / "profile"))
     cli, daemon = binaries / "faber", binaries / "faberd"
     required = {
-        cli: ("visual_compare", "project_parse", "project_validate", "project_upgrade", "icon_export_plan"),
+        cli: ("visual_compare", "project_parse", "project_validate", "project_upgrade", "era_attention", "icon_export_plan"),
         daemon: ("review_apply", "review_transaction", "review_history", "matrix_cell",
-                 "checkpoint_step", "parity_web", "sql_open", "review_route", "live_frame"),
+                 "checkpoint_step", "parity_web", "sql_open", "sql_statement", "review_route", "live_frame"),
     }
     for executable, names in required.items():
         symbols = subprocess.check_output(["nm", str(executable)], text=True)
@@ -70,6 +70,9 @@ def exercise(binaries, root):
     assert heat.stat().st_size > 0
     masked = run("diff", a, b, "--ignore", "10,0,9,17")
     assert masked["passed"] and masked["ssim"] == 1
+    cards = run("hig", "eras")
+    assert {row["platformKey"] for row in cards} == {"macos", "ios", "android", "linux", "windows", "harmony", "web"}
+    assert all(row["needsAttention"] for row in cards if row["toolsChip"].endswith("missing"))
     with session():
         opened = run("review", "open", a)
         output = opened["outputId"]

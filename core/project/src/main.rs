@@ -42,13 +42,14 @@ fn main() -> Result<(), &'static str> {
             discovery::priority(op, s) as u16,
             discovery::faber_project_recipe_v1(flow == 1, profile == 1, pt == 1, payload == 1)
                 as u16,
+            era::faber_era_attention_v1(flow == 1, profile == 1, pt == 1, payload == 1) as u16,
         ];
         println!(
             "{:?}",
             &result[..if legacy {
                 6
             } else if extended {
-                9
+                10
             } else {
                 7
             }]

@@ -34,6 +34,9 @@ jobs:
           swift --version
           xcodebuild -version || true
 
+      - name: Check core boundaries
+        run: python3 scripts/check-core-boundaries.py
+
       - name: Run Swift test suite
         run: swift test
 

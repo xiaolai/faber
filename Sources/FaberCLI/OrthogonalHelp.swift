@@ -94,6 +94,7 @@ enum OrthogonalHelp {
         case "hig":
             return """
             Usage:
+              faber hig eras [faber.yaml] [--json]
               faber hig list [--platform <os>] [--limit <1-500>] [--offset <n>] [--compact|--full] [--json]
               faber hig rule <id> [--platform <os>] [--json]
               faber hig crosswalk <pattern> [--json]

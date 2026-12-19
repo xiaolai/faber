@@ -27,6 +27,7 @@ struct HIGAuditCommand: Equatable, Sendable {
 }
 
 enum HIGVerb: Equatable, Sendable {
+    case eras(path: String?, json: Bool)
     case list(platform: String?, limit: Int? = nil, offset: Int? = nil, compact: Bool = true, json: Bool)
     case rule(id: String, platform: String?, json: Bool)
     case crosswalk(pattern: String, json: Bool)
@@ -610,6 +611,13 @@ extension OrthogonalCommands {
         // so Mac CLI/MCP and `PortableGuidelinesStore` read the exact same version & bytes.
         let registry = GuidelinesRegistry(specRegistry: .shared)
         switch verb {
+        case .eras(let path, let json):
+            let yaml = try path.map { try String(contentsOfFile: $0, encoding: .utf8) }
+            if let yaml { _ = try FaberManifest.parse(yaml: yaml) }
+            let cards = FaberEraDigest.cards(guidelinesDirectory: try? registry.resolveGuidelinesDirectory(), projectYAML: yaml)
+            return emit(cards, exit: 0, json: json, plain: cards.map {
+                [$0.platformKey, $0.designChip, $0.toolsChip].joined(separator: " · ")
+            }.joined(separator: "\n"))
         case .list(let platform, let limit, let offset, let compact, let json):
             let (resolvedLimit, resolvedOffset): (Int, Int)
             do {
@@ -784,7 +792,7 @@ extension CLIParser {
     }
 
     static func parseHIG(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber hig list|rule|crosswalk|search|brief|learn|promote") }
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber hig eras|list|rule|crosswalk|search|brief|learn|promote") }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "hig") }
         var platform: String?
         var limit: Int?
@@ -820,6 +828,11 @@ extension CLIParser {
         if platform == "harmonyos" { platform = "harmony" }
         if let platform { _ = try faberPlatform(platform) }
         switch verb {
+        case "eras":
+            guard positional.count <= 1, platform == nil, limit == nil, offset == nil else {
+                throw CLIError.usage("Usage: faber hig eras [faber.yaml] [--json]")
+            }
+            return .hig(.eras(path: positional.first, json: json))
         case "list": return .hig(.list(platform: platform, limit: limit, offset: offset, compact: compact, json: json))
         case "rule":
             guard let id = positional.first else { throw CLIError.usage("hig rule requires an id") }

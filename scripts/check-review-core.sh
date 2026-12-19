@@ -27,6 +27,11 @@ shutil.copytree(src, dest, ignore=exclude)
 PY
 cd "$scratch/core"
 clean=(env -i "PATH=$scratch/bin:/usr/bin:/bin" "HOME=$scratch/home" "CARGO_HOME=$scratch/home/cargo" CARGO_NET_OFFLINE=true)
+# rustup's Darwin rust-objcopy resolves LLVM from the selected sysroot.
+toolchain_lib="$(dirname "$cargo")/../lib"
+if [[ $(uname -s) == Darwin && -f "$toolchain_lib/libLLVM.dylib" ]]; then
+    clean+=("DYLD_FALLBACK_LIBRARY_PATH=$toolchain_lib")
+fi
 "${clean[@]}" sh -c '! command -v rattle && ! command -v antt'
 "${clean[@]}" cargo metadata --format-version 1 --locked --offline > "$scratch/metadata.json"
 python3 - "$scratch/metadata.json" <<'PY'

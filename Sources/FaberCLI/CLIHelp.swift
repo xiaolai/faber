@@ -300,7 +300,7 @@ extension CLIParser {
               faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
               faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
               faber matrix --parity <json|-|http(s)://URL> --json
-              faber hig list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]
+              faber hig eras|list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]
               faber pins list|add|verify|resolve|export [--format agent-brief|json|markdown] [--json]
               faber daemon status [--json]
               faber diff <before> <after> [--out <sheet.png>] [--heatmap <heatmap.png>] [--threshold <0.01>] [--min-ssim <0.95>] [--ignore <x,y,w,h>] [--json]

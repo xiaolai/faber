@@ -26,3 +26,4 @@ uint32_t faber_project_probe_v1(const uint8_t *, size_t, const uint8_t *, size_t
 uint8_t faber_project_recipe_v1(bool shared, bool build, bool entry, bool demo);
 typedef struct { size_t start, size; uint8_t result; } FaberEra;
 FaberEra faber_project_era_v1(uint8_t op, const char *text, const char *platform, const char *field, const char *version);
+bool faber_era_attention_v1(bool pinned, bool era, bool floor, bool stale);

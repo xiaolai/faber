@@ -23,7 +23,7 @@ def reference(p, s, flow, profile, op, pt, payload):
     allowed = (flow or pt, pt and profile, payload, 1, 0)[op]
     priority = (0, 1 + min(s, 2), 4 + min(s, 2), 10, 0)[op]
     recipe = int(flow and profile and pt) * (1 + payload)
-    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe]
+    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe, int(not flow or profile or pt or payload)]
 
 
 def compare(rows, model, rust):
