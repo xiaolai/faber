@@ -82,6 +82,24 @@ extension MobileObservationTests {
         #expect(!mock.executedSpecs.contains { $0.arguments.contains("device_state") })
     }
 
+    @Test("Only a killed UiAutomator read retries, with a new identity check", arguments: [137, 1])
+    func failedDump(_ status: Int32) throws {
+        let mock = MockCommandExecutor { spec in
+            switch spec.arguments.last {
+            case "name": return .init(exitCode: 0, stdoutString: "TestFold\nOK\n")
+            case "sys.boot_completed": return .init(exitCode: 0, stdoutString: "1")
+            case "density": return .init(exitCode: 0, stdoutString: "Physical density: 320")
+            default: return .init(exitCode: status)
+            }
+        }
+        let driver = MobileObservationDriver(executor: mock)
+        #expect(throws: LiveRuntimeError.self) { try driver.tree(android()) }
+        let dumps = mock.executedSpecs.filter { $0.arguments.last?.contains("uiautomator dump") == true }
+        #expect(dumps.count == (status == 137 ? 2 : 1))
+        #expect(mock.executedSpecs.filter { $0.arguments.last == "name" }.count == dumps.count)
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("input") })
+    }
+
     @Test("ADB uses the selected AVD, scales pixels to dp and back, and scopes logs to the app PID")
     func androidObservation() throws {
         let mock = MockCommandExecutor { spec in

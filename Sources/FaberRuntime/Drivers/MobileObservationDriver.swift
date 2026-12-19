@@ -274,7 +274,17 @@ public final class MobileObservationDriver: NativeObservationDriver {
             #endif
             root = try IOSLiveAdapter.parseIDBAXJSON(run(ios.buildIDBAXTreeCommand(device: device, host: nil)), maxDepth: 64)
         case .android:
-            let tree = try run(android(session).buildAXTreeCommand(device: device, host: nil))
+            // Android can reap the one-shot UiAutomator process during a route
+            // change. Only the read-only dump may be retried, after rebinding.
+            let first = try executor.execute(android(session).buildAXTreeCommand(device: device, host: nil))
+            let tree: Data
+            switch first.exitCode {
+            case 0: tree = first.stdout
+            case 137:
+                tree = try run(android(session).buildAXTreeCommand(device: bound(session), host: nil))
+            default:
+                throw LiveRuntimeError.ioFailed("Android UI hierarchy unavailable (exit \(first.exitCode)).")
+            }
             root = try AndroidLiveAdapter.parseUIAutomatorXML(tree, maxDepth: 64)
             if session.posture == .unfolded || session.posture == .halfOpen {
                 let xml = String(decoding: tree.prefix(1024), as: UTF8.self)
