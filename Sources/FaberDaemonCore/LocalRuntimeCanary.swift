@@ -2,6 +2,7 @@
 import Darwin
 import FaberProtocol
 import FaberRuntime
+import FaberRust
 import Foundation
 
 extension DaemonPaths {
@@ -21,55 +22,13 @@ struct LocalRuntimeCanary: RuntimeCanary {
 
     private var hostBuild: String { ProcessInfo.processInfo.operatingSystemVersionString }
 
-    private func configuredSSHHost(for platform: FaberPlatform) -> String? {
-        guard [.macos, .windows].contains(platform),
-              let livePlatform = LivePlatform(rawValue: platform.rawValue) else { return nil }
-        let registry: RunnerProfileRegistry
-        if let envURL = FaberPaths.envRunnersConfigURL {
-            registry = RunnerProfileRegistry.loadOrDefault(from: envURL)
-        } else {
-            registry = RunnerProfileRegistry.loadOrDefault()
-        }
-        return try? registry.resolvedHost(for: livePlatform, explicitHost: nil)
-    }
-
-    private func probeSSHRunner(platform: FaberPlatform, host: String) -> LiveCapabilityStatus {
-        switch platform {
-        case .macos: return MacOSLiveAdapter().probe(host: host)
-        case .windows: return WindowsLiveAdapter().probe(host: host)
-        default:
-            return LiveCapabilityStatus(
-                platform: LivePlatform(rawValue: platform.rawValue) ?? .macos,
-                tier: 1, available: false, implemented: false, host: host, tools: []
-            )
-        }
-    }
-
-    private func sshInputs(for platform: FaberPlatform, host: String) throws -> RuntimeInputs {
-        let probe = probeSSHRunner(platform: platform, host: host)
-        let versionSummary = probe.tools
-            .compactMap { tool -> String? in
-                guard let version = tool.version?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !version.isEmpty else { return nil }
-                return "\(tool.tool)=\(version)"
-            }
-            .sorted()
-            .joined(separator: ";")
-        let sdkBuild = "ssh:\(platform.rawValue):\(host):\(versionSummary.isEmpty ? "unknown" : versionSummary)"
-        let markerDir = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/ssh-runner")
-        try FileManager.default.createDirectory(at: markerDir, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
-        let payload = Data((sdkBuild + "\n").utf8)
-        let names = ["toolchain", "agent", "image"]
-        var files: [String: RuntimeComponent] = [:]
-        for name in names {
-            let fileURL = markerDir.appendingPathComponent(name)
-            if (try? Data(contentsOf: fileURL)) != payload {
-                try payload.write(to: fileURL, options: .atomic)
-            }
-            files[name] = RuntimeComponent(fileURL)
-        }
-        return RuntimeInputs(platform: platform, sdkBuild: sdkBuild, hostBuild: hostBuild, files: files)
+    private func configuredSSHHost(for platform: FaberPlatform) throws -> String? {
+        guard faber_remote_guest_v1(platform == .macos, platform == .windows, true, false, true, false),
+              let live = LivePlatform(rawValue: platform.rawValue) else { return nil }
+        let sibling = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
+        let config = FaberPaths.envRunnersConfigURL ??
+            (FileManager.default.fileExists(atPath: sibling.path) ? sibling : RunnerProfileRegistry.defaultConfigURL)
+        return try RunnerProfileRegistry.load(from: config).resolvedHost(for: live, explicitHost: nil)
     }
 
     private func limactlExecutableURL() -> URL? {
@@ -105,15 +64,12 @@ struct LocalRuntimeCanary: RuntimeCanary {
             "faber-linux-gnome", "faber-linux-kde",
             LinuxLiveAdapter.defaultInstanceName,
         ]
-        // Prefer a running Faber-managed instance first.
-        for name in preferredNames {
-            if let match = instances.first(where: { $0.name == name && $0.status.lowercased() == "running" }) {
-                return match
-            }
-        }
-        for name in preferredNames {
-            if let match = instances.first(where: { $0.name == name && ["running", "stopped"].contains($0.status.lowercased()) }) {
-                return match
+        for priority: UInt8 in [2, 1] {
+            for name in preferredNames {
+                if let match = instances.first(where: {
+                    let status = $0.status.lowercased()
+                    return faber_doctor_lima_v1($0.name == name, status == "running", status == "stopped") == priority
+                }) { return match }
             }
         }
         return nil
@@ -128,7 +84,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         }
         let versionOut = (try? run(limactl, ["--version"], timeout: 5))
             .map { String(decoding: $0, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "unknown"
-        let sdkBuild = "lima:\(instance.name):\(versionOut)"
+        let sdkBuild = "observed-lima:\(instance.name):\(versionOut)"
         let markerDir = paths.rootURL.appendingPathComponent("vms/linux/lima-runner")
         try FileManager.default.createDirectory(at: markerDir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
@@ -146,8 +102,8 @@ struct LocalRuntimeCanary: RuntimeCanary {
     }
 
     private func limaInstanceName(from sdkBuild: String) -> String? {
-        guard sdkBuild.hasPrefix("lima:") else { return nil }
-        let remainder = sdkBuild.dropFirst("lima:".count)
+        guard sdkBuild.hasPrefix("observed-lima:") else { return nil }
+        let remainder = sdkBuild.dropFirst("observed-lima:".count)
         guard let colon = remainder.firstIndex(of: ":") else {
             return remainder.isEmpty ? nil : String(remainder)
         }
@@ -172,27 +128,20 @@ struct LocalRuntimeCanary: RuntimeCanary {
               let name = limaInstanceName(from: inputs.sdkBuild) else {
             return CanaryEvidence(failed: CanaryRequirements(.linux).canary)
         }
-        let probeScript = """
-        has_grim=0; command -v grim >/dev/null 2>&1 && has_grim=1
-        has_atspi=0; (python3 -c 'import gi' 2>/dev/null || command -v at-spi-bus-launcher >/dev/null 2>&1 || ls /usr/libexec/at-spi* >/dev/null 2>&1) && has_atspi=1
-        has_noto=0; fc-list : family 2>/dev/null | grep -qi 'Noto Sans CJK' && has_noto=1
-        printf '{"grimPNG":%d,"atSPI2":%d,"notoSansCJKSC":%d}\n' "$has_grim" "$has_atspi" "$has_noto"
-        """
-        struct ProbeResult: Decodable {
-            let grimPNG: Int
-            let atSPI2: Int
-            let notoSansCJKSC: Int
-        }
-        guard let data = try? run(limactl, ["shell", name, "--", "sh", "-c", probeScript], timeout: 20),
-              let parsed = try? JSONDecoder().decode(ProbeResult.self, from: data) else {
-            return CanaryEvidence(failed: CanaryRequirements(.linux).canary)
-        }
-        var passed: Set<String> = ["verifiedStop"]
-        var failed: Set<String> = []
-        if parsed.grimPNG == 1 { passed.insert("grimPNG") } else { failed.insert("grimPNG") }
-        if parsed.atSPI2 == 1 { passed.insert("atSPI2") } else { failed.insert("atSPI2") }
-        if parsed.notoSansCJKSC == 1 { passed.insert("notoSansCJKSC") } else { failed.insert("notoSansCJKSC") }
-        return CanaryEvidence(passed: passed, failed: failed)
+        let session = LiveSession(sessionId: UUID().uuidString, platform: .linux, device: name,
+                                  posture: nil, host: "local", status: "running", startedAt: "")
+        let driver = DesktopObservationDriver()
+        let families = try? run(limactl, ["shell", "--workdir=/tmp", name, "--", "fc-list", ":", "family"], timeout: 10)
+        let fonts = families.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let measured = [
+            "grimPNG": (try? driver.frame(session)) != nil,
+            "atSPI2": (try? driver.tree(session).isEmpty) == false,
+            "notoSansCJKSC": fonts.split(whereSeparator: { $0.isNewline || $0 == "," }).contains {
+                $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Noto Sans CJK SC") == .orderedSame
+            }
+        ]
+        // The guest belongs to the user. A successful read cannot attest shutdown.
+        return CanaryEvidence(passed: Set(measured.compactMap { $0.value ? $0.key : nil }))
     }
 
     func inputs(for platform: FaberPlatform) throws -> RuntimeInputs {
@@ -208,13 +157,15 @@ struct LocalRuntimeCanary: RuntimeCanary {
             }
         }
         let directory = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor")
-        if !FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("faber-canary").path) {
-            if let sshHost = configuredSSHHost(for: platform) {
-                return try sshInputs(for: platform, host: sshHost)
-            }
-            if platform == .linux, let limactl = limactlExecutableURL(), preferredLimaInstance(limactl: limactl) != nil {
-                return try limaInputs()
-            }
+        let driver = FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("faber-canary").path)
+        let remote = try !driver && configuredSSHHost(for: platform) != nil
+        let linux = platform == .linux
+        let lima = linux && !driver && limactlExecutableURL().flatMap { preferredLimaInstance(limactl: $0) } != nil
+        switch faber_doctor_source_v1(remote, driver, linux, lima) {
+        case 1:
+            throw DoctorFailure.unavailable("An SSH runner cannot attest local VM boot, capture or shutdown. Verify the remote target with a Workbench session.")
+        case 2: return try limaInputs()
+        default: break
         }
         let missing = DoctorFailure.unavailable(
             "Install the isolated \(platform.rawValue) doctor driver and verified image with faber target provision \(platform.rawValue).")
@@ -234,12 +185,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     func discover(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
         if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).discover() }
         if inputs.platform == .web { return try discoverBrowser(inputs) }
-        if inputs.sdkBuild.hasPrefix("ssh:"), let sshHost = configuredSSHHost(for: inputs.platform) {
-            let probe = probeSSHRunner(platform: inputs.platform, host: sshHost)
-            let required = CanaryRequirements(inputs.platform).discover
-            return probe.available ? CanaryEvidence(passed: required) : CanaryEvidence(failed: required)
-        }
-        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("lima:") {
+        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:") {
             return try discoverLima(inputs)
         }
         let result = try invoke(inputs, action: "discover", instance: UUID().uuidString)
@@ -257,12 +203,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     func canary(_ inputs: RuntimeInputs, run: inout CanaryRun) throws -> CanaryEvidence {
         if let mobile = inputs.mobile { return try MobileRuntimeCanary(mobile).run(&run) }
         if inputs.platform == .web { return try runBrowser(inputs) }
-        if inputs.sdkBuild.hasPrefix("ssh:"), let sshHost = configuredSSHHost(for: inputs.platform) {
-            let probe = probeSSHRunner(platform: inputs.platform, host: sshHost)
-            let required = CanaryRequirements(inputs.platform).canary
-            return probe.available ? CanaryEvidence(passed: required) : CanaryEvidence(failed: required)
-        }
-        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("lima:") {
+        if inputs.platform == .linux, inputs.sdkBuild.hasPrefix("observed-lima:") {
             return try canaryLima(inputs)
         }
         let instance = run.instance
@@ -273,22 +214,22 @@ struct LocalRuntimeCanary: RuntimeCanary {
         }
         let stop = try invoke(inputs, action: "teardown", instance: instance)
         let operation = inputs.platform == .windows ? "verifiedProcessExit" : "verifiedStop"
-        let stopped = stop.passed.contains(operation) && !stop.failed.contains(operation)
-        if stopped {
-            if inputs.platform == .windows {
-                guard let pid = try boot.get().pid, pid > 1, stop.pid == pid, kill(pid, 0) == -1, errno == ESRCH else {
-                    throw DoctorFailure.unavailable("Windows canary process exit was not verified.")
-                }
-            }
-            run.mayBeRunning = false
-        }
+        let windows = inputs.platform == .windows
+        let pid = (try? boot.get().pid) ?? 0
+        let exited = windows && pid > 1 && stop.pid == pid && kill(pid, 0) == -1 && errno == ESRCH
+        let outcome = faber_driver_stop_v1(stop.passed.contains(operation), stop.failed.contains(operation),
+                                           windows, pid > 1, stop.pid == pid, exited)
+        if outcome == 2 { throw DoctorFailure.unavailable("Windows canary process exit was not verified.") }
+        let stopped = outcome == 1
+        if stopped { run.mayBeRunning = false }
         let result = try boot.get()
         var evidence = result.evidence
         // Only the separate, instance-bound teardown reply can prove a stop.
         evidence.passed.remove(operation)
         if stop.failed.contains(operation) { evidence.failed.insert(operation) }
         if stopped { evidence.passed.insert(operation) }
-        if inputs.platform == .android, result.serial?.wholeMatch(of: /emulator-[0-9]+/) == nil {
+        let serial = Array((result.serial ?? "").utf8)
+        if inputs.platform == .android, !faber_android_serial_v1(serial, serial.count) {
             throw DoctorFailure.incompatible("Android requires an isolated emulator-* target. Physical devices are disabled.")
         }
         return evidence
@@ -311,7 +252,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         let data = try run(driver, [action, "--platform", inputs.platform.rawValue, "--instance", instance,
                                     "--disposable", "--json"], timeout: action == "canary" ? 180 : 20, onLaunch: onLaunch)
         let answer = try JSONDecoder().decode(Answer.self, from: data)
-        guard answer.platform == inputs.platform, answer.instance == instance, answer.isolated else {
+        guard faber_canary_identity_v1(answer.platform == inputs.platform, answer.instance == instance, answer.isolated) else {
             throw DoctorFailure.incompatible("Canary driver did not confirm the requested isolated runtime.")
         }
         return answer

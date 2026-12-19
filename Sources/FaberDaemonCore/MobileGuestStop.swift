@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
+import FaberRust
 import Foundation
 
 extension RuntimeSessions {
@@ -9,44 +10,37 @@ extension RuntimeSessions {
     func stopMobile(_ session: Session, manager: LiveSessionManager, platform: LivePlatform) throws -> StopOutcome {
         let records = try manager.loadSessions()
         let matches = records.filter { $0.sessionId == session.session }
-        guard matches.count == 1, let live = matches.first, live.platform == platform,
-              session.platform.rawValue == platform.rawValue, live.host == "local",
-              let device = live.device, device == session.device else {
+        guard let live = matches.first,
+              faber_mobile_owner_v1(matches.count, live.platform == platform,
+                  session.platform.rawValue == platform.rawValue, live.host == "local",
+                  live.device != nil, live.device == session.device),
+              let device = live.device else {
             throw JSONRPCError.offline("Cannot establish the local mobile guest identity.")
         }
+        let identity: (valid: Bool, key: String)
         switch platform {
-        case .ios:
-            guard UUID(uuidString: device) != nil, live.metadata["simulator"] == device else {
-                throw JSONRPCError.offline("Stopping iOS requires the registered simulator UDID.")
-            }
+        case .ios: identity = (UUID(uuidString: device) != nil, "simulator")
         case .android:
-            guard live.metadata["serial"] == device, device.wholeMatch(of: /emulator-[1-9][0-9]{0,4}/) != nil,
-                  UInt16(device.dropFirst("emulator-".count)) != nil else {
-                throw JSONRPCError.offline("Stopping Android requires the registered emulator serial.")
-            }
-        case .harmony:
-            guard HarmonyOSLiveAdapter.isLocalEmulatorTarget(device), live.metadata["target"] == device,
-                  let name = live.metadata["emulatorName"],
-                  (try? RuntimeInputSanitizer.validateDeviceIdentifier(name)) == name else {
-                throw JSONRPCError.offline("Cannot identify the managed HarmonyOS emulator.")
-            }
-        default:
-            throw JSONRPCError.offline("No verified mobile shutdown protocol for this runtime.")
+            let bytes = Array(device.utf8)
+            identity = (faber_android_serial_v1(bytes, bytes.count), "serial")
+        case .harmony: identity = (HarmonyOSLiveAdapter.isLocalEmulatorTarget(device), "target")
+        default: throw JSONRPCError.offline("No verified mobile shutdown protocol for this runtime.")
         }
-
         let peers = records.filter { $0.platform == platform && $0.host == live.host && $0.sessionId != session.session }
-        let shared = peers.contains { $0.device == device }
-        if !shared {
-            guard !peers.contains(where: { $0.device == nil || $0.device == "booted" ||
-                $0.device?.caseInsensitiveCompare(device) == .orderedSame }) else {
-                throw JSONRPCError.offline("Ambiguous mobile guest ownership. Refresh the session registry.")
-            }
-            if platform == .ios { try stopSimulator(device) }
-            else if platform == .harmony { try stopHarmony(live, target: device) }
-            else { try stopEmulator(device, live: live) }
+        let nameValid = live.metadata["emulatorName"].map { (try? RuntimeInputSanitizer.validateDeviceIdentifier($0)) == $0 }
+        let decision = faber_mobile_stop_v1(ProjectTargetPolicy.platformID(session.platform),
+            identity.valid, live.metadata[identity.key] == device, nameValid == true,
+            peers.contains { $0.device == device },
+            peers.contains { $0.device == nil || $0.device == "booted" || $0.device?.caseInsensitiveCompare(device) == .orderedSame })
+        switch decision {
+        case 1: break
+        case 2: try stopSimulator(device)
+        case 3: try stopEmulator(device, live: live)
+        case 6: try stopHarmony(live, target: device)
+        default: throw JSONRPCError.offline("Cannot verify the registered mobile device or unique ownership. Refresh the session registry.")
         }
         try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
-        return shared ? .detached : .stopped
+        return decision == 1 ? .detached : .stopped
     }
 
     private func mobileCommand(_ tool: String, _ args: [String]) throws -> Data {

@@ -3,6 +3,7 @@ import CryptoKit
 import Darwin
 import FaberProtocol
 import FaberRuntime
+import FaberRust
 import Foundation
 
 /// A bundle is copied as a unit (for example Chromium.app). The actual
@@ -54,9 +55,17 @@ struct RuntimeInputs {
         }
     }
 
+    static func accepts(sdk: String, host: String, paths: [String: String]) -> Bool {
+        let valid = paths.allSatisfy { key, value in
+            let name = Array(key.utf8), binary = Array(value.utf8)
+            return faber_pair_path_v1(name, name.count, binary, binary.count)
+        }
+        return faber_pair_inputs_v1(!sdk.isEmpty, !host.isEmpty, paths["toolchain"] != nil,
+                                    paths["agent"] != nil, paths["image"] != nil, valid)
+    }
+
     func identity() throws -> Identity {
-        guard !sdkBuild.isEmpty, !hostBuild.isEmpty, Set(["toolchain", "agent", "image"]).isSubset(of: files.keys),
-              files.keys.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9-]+/) != nil }) else {
+        guard Self.accepts(sdk: sdkBuild, host: hostBuild, paths: files.mapValues(\.binary)) else {
             throw DoctorFailure.unavailable("No complete toolchain, agent and image for \(platform.rawValue).")
         }
         return try Identity(platform: platform, sdkBuild: sdkBuild, hostBuild: hostBuild,
@@ -92,11 +101,7 @@ struct VerifiedRuntimePair {
         let identity = try JSONDecoder().decode(RuntimeInputs.Identity.self, from: Data(contentsOf: manifest))
         guard identity.platform.rawValue == root.lastPathComponent,
               identity.binaries.keys == identity.sha256.keys,
-              Set(["toolchain", "agent", "image"]).isSubset(of: identity.sha256.keys),
-              identity.binaries.allSatisfy({ name, path in
-                  name.wholeMatch(of: /[A-Za-z0-9-]+/) != nil && !path.hasPrefix("/") &&
-                      !path.split(separator: "/").contains("..")
-              }) else { throw POSIXError(.EINVAL) }
+              RuntimeInputs.accepts(sdk: identity.sdkBuild, host: identity.hostBuild, paths: identity.binaries) else { throw POSIXError(.EINVAL) }
         return identity
     }
 
@@ -112,20 +117,20 @@ struct VerifiedRuntimePair {
     }
 
     func retainPrevious(unless candidate: RuntimeInputs.Identity?) throws {
-        guard fm.fileExists(atPath: current.path) else { return }
-        guard let saved = try? read(current), intact(saved) else {
+        let exists = fm.fileExists(atPath: current.path)
+        let saved = exists ? try? read(current) : nil
+        switch faber_pair_rotate_v1(exists, saved.map(intact) == true, saved == candidate, fm.fileExists(atPath: previous.path)) {
+        case 0: return
+        case 1:
             // Never let a damaged current copy displace a healthy fallback.
             try fm.moveItem(at: current, to: root.appendingPathComponent("damaged-\(UUID().uuidString)"))
-            return
-        }
-        guard saved != candidate else { return }
-        if fm.fileExists(atPath: previous.path) {
+        case 3:
             // Only rotate directories that this store owns.
             _ = try read(previous)
             guard renamex_np(current.path, previous.path, UInt32(RENAME_SWAP)) == 0 else { throw POSIXError(.EIO) }
             try fm.removeItem(at: current)
-        } else {
-            try fm.moveItem(at: current, to: previous)
+        case 2: try fm.moveItem(at: current, to: previous)
+        default: throw POSIXError(.EINVAL)
         }
     }
 
@@ -144,10 +149,11 @@ struct VerifiedRuntimePair {
                 // CoreSimulator can mount its signed runtime on a separate
                 // volume. Only its small manifest may cross that boundary.
                 var info = stat()
-                guard errno == EXDEV, inputs.platform == .ios, name == "image",
-                      component.root.lastPathComponent == "Info.plist", component.binary.isEmpty,
-                      lstat(component.root.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
-                      info.st_size <= 1_048_576 else {
+                let cross = errno == EXDEV
+                let regular = lstat(component.root.path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+                guard faber_pair_copy_v1(cross, inputs.platform == .ios, name == "image",
+                                         component.root.lastPathComponent == "Info.plist" && component.binary.isEmpty,
+                                         regular, info.st_size) else {
                     throw DoctorFailure.unavailable("Unable to retain a verified APFS clone. Check disk space and volume.")
                 }
                 try fm.copyItem(at: component.root, to: copy)

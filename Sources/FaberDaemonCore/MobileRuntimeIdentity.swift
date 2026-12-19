@@ -36,7 +36,8 @@ final class MobileRuntimeIdentity: Sendable {
     private let verified = Mutex<[FaberPlatform: Entry]>([:])
 
     func matches(paths: DaemonPaths, platform: FaberPlatform, fingerprint: String?) -> Bool {
-        guard [.android, .ios, .harmony].contains(platform) else { return true }
+        let code = ProjectTargetPolicy.platformID(platform)
+        guard faber_mobile_stamp_v1(code, false, false, false) != 0 else { return true }
         let directory = paths.mobileVMRoot.appending(path: platform.rawValue)
         let record = directory.appending(path: "installation.json")
         let current = directory.appending(path: "verified-current")
@@ -54,13 +55,13 @@ final class MobileRuntimeIdentity: Sendable {
         guard let fingerprint else { return false }
         do {
             let inputs = try LocalRuntimeCanary(paths: paths).inputs(for: platform)
-            guard inputs.mobile != nil else { return false }
+            guard faber_mobile_stamp_v1(code, true, inputs.mobile != nil, false) == 3 else { return false }
             let files = [record, current.appending(path: "pair.json")] + inputs.files.sorted { $0.key < $1.key }.flatMap { name, file in
                 return [file.url, RuntimeComponent(current.appending(path: name), binary: file.binary).url]
             }
             let before = try files.map(Stamp.init)
             let entry = Entry(fingerprint: fingerprint, stamps: before)
-            if verified.withLock({ $0[platform] == entry }) { return true }
+            if faber_mobile_stamp_v1(code, true, true, verified.withLock({ $0[platform] == entry })) == 2 { return true }
             let identity = try inputs.identity()
             let matching = try identity.fingerprint == fingerprint && VerifiedRuntimePair(root: directory).matches(identity)
             guard faber_mobile_match_v1(true, false, false, false, matching,

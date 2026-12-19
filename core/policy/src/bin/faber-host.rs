@@ -90,6 +90,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             (!faber_portable_catalog_v1(6 + a as u8, op.parse()?).is_null()) as u8,
             faber_portable_frame_v1(if a { 1 } else { -1 }, b as usize),
             faber_portable_dispatch_v1(a, b, c),
+            faber_proof_state_v1(a, b, c, d, e, f),
+            faber_proof_path_v1(op.parse()?, a),
+            faber_mobile_stamp_v1(op.parse()?, a, b, c),
+            faber_doctor_cache_v1(a, b, c, d, e, f) as u8,
+            faber_doctor_mode_v1(a, b, c, d, e),
+            faber_doctor_result_v1(a, b, c, d),
+            faber_doctor_probe_v1(a, b, c),
+            faber_doctor_source_v1(a, b, c, d),
+            faber_doctor_lima_v1(a, b, c),
+            faber_pair_inputs_v1(a, b, c, d, e, f) as u8,
+            faber_pair_rotate_v1(a, b, c, d),
+            faber_pair_copy_v1(a, b, c, d, e, if f { 1048576 } else { 1048577 }) as u8,
+            faber_mobile_owner_v1(a as usize, b, c, d, e, f) as u8,
+            faber_mobile_stop_v1(op.parse()?, a, b, c, d, e),
+            faber_driver_stop_v1(a, b, c, d, e, f),
+            faber_canary_identity_v1(a, b, c) as u8,
         ];
         println!("{out:?}");
     }

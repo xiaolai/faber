@@ -409,6 +409,289 @@ pub extern "C" fn faber_probe_name_v1(platform: u8, op: u8, index: usize) -> Pro
         len: name.len(),
     }
 }
+
+#[no_mangle]
+pub extern "C" fn faber_proof_state_v1(
+    identity: bool,
+    recorded: bool,
+    platform: bool,
+    digest: bool,
+    recognized: bool,
+    incompatible: bool,
+) -> u8 {
+    if !identity {
+        0
+    } else if !recorded {
+        1
+    } else if !platform || !digest || !recognized {
+        0
+    } else if incompatible {
+        3
+    } else {
+        2
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_proof_path_v1(operation: u8, linux: bool) -> u8 {
+    match (operation, linux) {
+        (1..=3 | 6, true) => 1,
+        (1..=3, false) => 2,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_mobile_stamp_v1(
+    platform: u8,
+    fingerprint: bool,
+    mobile: bool,
+    cached: bool,
+) -> u8 {
+    if !matches!(platform, 2 | 3 | 6) {
+        0
+    } else if !fingerprint || !mobile {
+        1
+    } else if cached {
+        2
+    } else {
+        3
+    }
+}
+
+/// # Safety
+/// The status points to len readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_proof_status_v1(status: *const u8, len: usize) -> u8 {
+    if status.is_null() || len > 12 {
+        return 0;
+    }
+    match unsafe { std::slice::from_raw_parts(status, len) } {
+        b"VERIFIED" | b"UNKNOWN" => 1,
+        b"INCOMPATIBLE" => 2,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_doctor_cache_v1(
+    platform: bool,
+    identity: bool,
+    verified: bool,
+    clean: bool,
+    complete: bool,
+    mirror: bool,
+) -> bool {
+    platform && identity && verified && clean && complete && mirror
+}
+#[no_mangle]
+pub extern "C" fn faber_doctor_mode_v1(
+    candidate: bool,
+    pair: bool,
+    deep: bool,
+    mobile: bool,
+    active: bool,
+) -> u8 {
+    if !candidate || !pair {
+        0
+    } else if !deep {
+        1
+    } else if mobile && active {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_doctor_result_v1(
+    present: bool,
+    complete: bool,
+    failed: bool,
+    running: bool,
+) -> u8 {
+    if running {
+        3
+    } else if failed {
+        5
+    } else if !present || !complete {
+        3
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_doctor_probe_v1(required: bool, passed: bool, failed: bool) -> u8 {
+    if !required {
+        0
+    } else if failed {
+        3
+    } else if passed {
+        1
+    } else {
+        2
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_doctor_source_v1(
+    remote: bool,
+    driver: bool,
+    linux: bool,
+    lima: bool,
+) -> u8 {
+    if remote {
+        1
+    } else if driver {
+        3
+    } else if linux && lima {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_doctor_lima_v1(managed: bool, running: bool, stopped: bool) -> u8 {
+    if !managed {
+        0
+    } else if running {
+        2
+    } else if stopped {
+        1
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_pair_inputs_v1(
+    sdk: bool,
+    host: bool,
+    tool: bool,
+    agent: bool,
+    image: bool,
+    paths: bool,
+) -> bool {
+    sdk && host && tool && agent && image && paths
+}
+#[no_mangle]
+pub extern "C" fn faber_pair_rotate_v1(
+    current: bool,
+    valid: bool,
+    skip: bool,
+    previous: bool,
+) -> u8 {
+    if !current {
+        0
+    } else if !valid {
+        1
+    } else if skip {
+        0
+    } else if previous {
+        3
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_pair_copy_v1(
+    cross: bool,
+    ios: bool,
+    image: bool,
+    plist: bool,
+    regular: bool,
+    size: i64,
+) -> bool {
+    cross && ios && image && plist && regular && (1..=1_048_576).contains(&size)
+}
+/// # Safety
+/// Each byte buffer must be readable for its supplied length.
+#[no_mangle]
+pub unsafe extern "C" fn faber_pair_path_v1(
+    name: *const u8,
+    n: usize,
+    path: *const u8,
+    p: usize,
+) -> bool {
+    if name.is_null() || n == 0 || (p > 0 && path.is_null()) {
+        return false;
+    }
+    let name = unsafe { std::slice::from_raw_parts(name, n) };
+    let path = if p == 0 {
+        &[][..]
+    } else {
+        unsafe { std::slice::from_raw_parts(path, p) }
+    };
+    name.iter().all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        && !path.starts_with(b"/")
+        && !path.contains(&0)
+        && !path.split(|b| *b == b'/').any(|s| s == b"..")
+}
+
+#[no_mangle]
+pub extern "C" fn faber_mobile_owner_v1(
+    count: usize,
+    live: bool,
+    session: bool,
+    local: bool,
+    device: bool,
+    same: bool,
+) -> bool {
+    count == 1 && live && session && local && device && same
+}
+#[no_mangle]
+pub extern "C" fn faber_mobile_stop_v1(
+    platform: u8,
+    identified: bool,
+    registered: bool,
+    named: bool,
+    shared: bool,
+    ambiguous: bool,
+) -> u8 {
+    if !matches!(platform, 2 | 3 | 6) || !identified || !registered || (platform == 6 && !named) {
+        0
+    } else if shared {
+        1
+    } else if ambiguous {
+        0
+    } else {
+        platform
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_driver_stop_v1(
+    passed: bool,
+    failed: bool,
+    windows: bool,
+    pid: bool,
+    same: bool,
+    gone: bool,
+) -> u8 {
+    if !passed || failed {
+        0
+    } else if !windows || (pid && same && gone) {
+        1
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_canary_identity_v1(platform: bool, instance: bool, isolated: bool) -> bool {
+    platform && instance && isolated
+}
+/// # Safety
+/// The serial is a readable byte buffer of length len.
+#[no_mangle]
+pub unsafe extern "C" fn faber_android_serial_v1(serial: *const u8, len: usize) -> bool {
+    if serial.is_null() || !(10..=14).contains(&len) {
+        return false;
+    }
+    let Some(port) = unsafe { std::slice::from_raw_parts(serial, len) }.strip_prefix(b"emulator-")
+    else {
+        return false;
+    };
+    port[0] != b'0'
+        && port.iter().all(u8::is_ascii_digit)
+        && std::str::from_utf8(port).is_ok_and(|s| s.parse::<u16>().is_ok())
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -441,5 +724,39 @@ mod tests {
             (plan.offset, plan.count, plan.lost, plan.next),
             (0, 200, 2, 204)
         );
+    }
+    #[test]
+    fn mobile_stop_requires_unambiguous_registration() {
+        for (serial, expected) in [
+            ("emulator-5554", true),
+            ("emulator-0", false),
+            ("emulator-65536", false),
+            ("usb-device", false),
+            ("emulator-0055", false),
+        ] {
+            assert_eq!(
+                unsafe { faber_android_serial_v1(serial.as_ptr(), serial.len()) },
+                expected
+            );
+        }
+        assert_eq!(faber_mobile_stop_v1(3, true, true, false, true, false), 1);
+        assert_eq!(faber_mobile_stop_v1(3, true, true, false, false, true), 0);
+        assert_eq!(faber_mobile_stop_v1(6, true, true, false, false, false), 0);
+    }
+    #[test]
+    fn candidate_names_and_relative_binaries() {
+        for (path, accepted) in [
+            ("", true),
+            ("bin/run", true),
+            ("../bad", false),
+            ("/bad", false),
+            ("bin/../bad", false),
+            ("bin/\0bad", false),
+        ] {
+            assert_eq!(
+                unsafe { faber_pair_path_v1(b"agent".as_ptr(), 5, path.as_ptr(), path.len()) },
+                accepted
+            );
+        }
     }
 }

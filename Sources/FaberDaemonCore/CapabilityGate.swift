@@ -9,8 +9,8 @@ import Foundation
 enum CapabilityOperation: String, Sendable {
     case start, capture, inspect, act, checkpoint, posture, audit
 
-    func requirements(for platform: FaberPlatform) -> Set<String> {
-        let operation: UInt8 = switch self {
+    var wireCode: UInt8 {
+        switch self {
         case .start: 0
         case .capture: 1
         case .inspect: 2
@@ -19,7 +19,10 @@ enum CapabilityOperation: String, Sendable {
         case .posture: 5
         case .audit: 6
         }
-        return Self.probes(platform, operation)
+    }
+
+    func requirements(for platform: FaberPlatform) -> Set<String> {
+        Self.probes(platform, wireCode)
     }
 
     static func probes(_ platform: FaberPlatform, _ operation: UInt8) -> Set<String> {
@@ -50,12 +53,12 @@ extension LinuxPreview {
     }
 
     /// Only invoke the same guest drivers used by the requested operation.
-    func probe(_ operation: CapabilityOperation, live: LiveSession, executor: any RuntimeCommandExecutor) throws {
+    func probe(_ operation: CapabilityOperation, thenInspect: Bool = false, live: LiveSession, executor: any RuntimeCommandExecutor) throws {
         guard live.platform == .linux, live.device == desktop.defaultDevice, live.host == "local" else {
             throw JSONRPCError.offline("The Linux preview guest changed.")
         }
         let driver = DesktopObservationDriver(executor: executor)
-        let checks = operation.requirements(for: .linux)
+        let checks = operation.requirements(for: .linux).union(thenInspect ? CapabilityOperation.inspect.requirements(for: .linux) : [])
         if checks.contains("grimPNG"), (try? driver.frame(live)) == nil {
             throw JSONRPCError.offline("Cannot capture \(desktop.defaultDevice). Check grim and the guest compositor.")
         }
@@ -98,16 +101,17 @@ extension DaemonRouter {
     }
 
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
-        if session.platform == .linux, [.capture, .act, .inspect, .audit].contains(operation),
+        let path = faber_proof_path_v1(operation.wireCode, session.platform == .linux)
+        if path == 1,
            let sessions = runtime as? RuntimeSessions,
            LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device),
            let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: session.device) {
             let live = try sessions.nativeGuest(session)
             _ = try preview.evidence(live)
-            try preview.probe(thenInspect ? .inspect : operation, live: live, executor: sessions.windows.executor)
+            try preview.probe(operation, thenInspect: thenInspect, live: live, executor: sessions.windows.executor)
             return
         }
-        let interactive = [.capture, .inspect, .act].contains(operation)
+        let interactive = path == 2
         if faber_remote_guest_v1(session.platform == .macos, session.platform == .windows,
                                  true, false, false, interactive),
            let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
@@ -127,14 +131,18 @@ extension DaemonRouter {
         // sampled-preview path. A pending or damaged record is not legacy.
         let recorded = try ledger.runtimeCapability(platform, includePending: true)
         let matches = mobileIdentity.matches(paths: paths, platform: platform, fingerprint: recorded?.fingerprint)
-        if matches && recorded == nil { return }
         let proof = recorded ?? RuntimeCapability(platform: platform, fingerprint: nil, checkedAt: "",
             status: "UNKNOWN", passed: [], quarantined: [], remediation: nil)
-        let valid = matches && proof.platform == platform && proof.fingerprint?.wholeMatch(of: /[0-9a-f]{64}/) != nil &&
-            ["VERIFIED", "UNKNOWN", "INCOMPATIBLE"].contains(proof.status)
+        let fingerprint = Array((proof.fingerprint ?? "").utf8)
+        let raw = Array(proof.status.utf8)
+        let status = faber_proof_status_v1(raw, raw.count)
+        let plan = faber_proof_state_v1(matches, recorded != nil, proof.platform == platform,
+            faber_registry_digest_v1(fingerprint, fingerprint.count), status != 0, status == 2)
+        if plan == 1 { return }
+        let valid = plan >= 2
         let decisions = required.map { name in
             (name, faber_proof_requirement_v1(valid, proof.passed.contains(name),
-                proof.quarantined.contains(name), proof.status == "INCOMPATIBLE"))
+                proof.quarantined.contains(name), plan == 3))
         }
         let missing = decisions.compactMap { $0.1 == 0 ? nil : $0.0 }
         guard !missing.isEmpty else { return }

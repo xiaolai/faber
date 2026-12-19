@@ -77,6 +77,22 @@ struct SSHRunnerSupportTests {
         #expect(pinned.remoteSSHHost(for: .macos) == "first.example.com")
     }
 
+    @Test func remoteToolAvailabilityCannotCertifyLocalVirtualization() throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        try writeSiblingRunners(in: paths.databaseURL.deletingLastPathComponent(),
+                                macHost: "first.example.com", winHost: "win.example.com")
+        let capacity = ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in 100 << 30 })
+        let doctor = try RuntimeDoctor(paths: paths, governor: capacity)
+        for platform: FaberPlatform in [.macos, .windows] {
+            let report = try doctor.run(platform: platform, deep: true)
+            #expect(!report.ok && report.exitCode == 3)
+            #expect(report.platforms[0].passed.isEmpty)
+            #expect(report.platforms[0].remediation?.contains("SSH") == true)
+            #expect(capacity.usage.activeHeavyVMs == 0)
+        }
+    }
+
     @Test func runtimeSessionsResolvesRemoteSSHHostAndAvoidsLocalRAMReservation() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)

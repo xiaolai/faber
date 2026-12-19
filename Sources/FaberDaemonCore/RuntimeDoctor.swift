@@ -2,6 +2,7 @@
 import Darwin
 import FaberProtocol
 import FaberRuntime
+import FaberRust
 import Foundation
 
 public struct DoctorPlatformReport: Codable, Sendable {
@@ -108,21 +109,25 @@ public struct RuntimeDoctor: Sendable {
                                                     attributes: [.posixPermissions: 0o700])
         }
         let reports = try (platform.map { [$0] } ?? FaberPlatform.allCases).map { target in
-            let root = [.ios, .android, .harmony].contains(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
+            let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
             let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
             return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
         }
         let verified = reports.filter { $0.status == "VERIFIED" }.count
-        let ok = verified == reports.count
         let incompatible = reports.contains { $0.status == "INCOMPATIBLE" }
-        return DoctorReport(schemaVersion: 1, ok: ok, exitCode: ok ? 0 : incompatible ? 5 : 3,
-            status: ok ? "VERIFIED" : incompatible ? "INCOMPATIBLE" : "UNKNOWN",
+        let code = faber_doctor_result_v1(!reports.isEmpty, verified == reports.count, incompatible, false)
+        return DoctorReport(schemaVersion: 1, ok: code == 0, exitCode: .init(code),
+            status: code == 0 ? "VERIFIED" : code == 5 ? "INCOMPATIBLE" : "UNKNOWN",
             checkedAt: Self.timestamp(), platforms: reports, transport: "local",
             coverage: ["verified": verified, "requested": reports.count],
             sourceDigests: Dictionary(uniqueKeysWithValues: reports.compactMap { report in
                 report.fingerprint.map { (report.platform.rawValue, $0) }
             }), remediation: reports.compactMap(\.remediation),
             findings: reports.flatMap { report in report.quarantined.map { "\(report.platform.rawValue).\($0)" } })
+    }
+
+    private static func mobile(_ platform: FaberPlatform) -> Bool {
+        faber_mobile_stamp_v1(ProjectTargetPolicy.platformID(platform), false, false, false) != 0
     }
 
     private static func timestamp() -> String { ISO8601DateFormatter().string(from: Date()) }
@@ -146,19 +151,21 @@ public struct RuntimeDoctor: Sendable {
             guard inputs.platform == platform else { throw DoctorFailure.incompatible("Wrong runtime. \(retry)") }
             let identity = try inputs.identity()
             fingerprint = try identity.fingerprint
-            if let old = try ledger.runtimeCapability(platform),
-               old.platform == platform, old.fingerprint == fingerprint, old.status == "VERIFIED",
-               old.quarantined.isEmpty, Set(old.passed) == required.all,
-               wall.load().runtimeCapabilities?[platform.rawValue] == old,
-               try pair.matches(identity) {
-                if !deep {
+            if let old = try ledger.runtimeCapability(platform) {
+                let candidate = try faber_doctor_cache_v1(old.platform == platform, old.fingerprint == fingerprint,
+                    old.status == "VERIFIED", old.quarantined.isEmpty, Set(old.passed) == required.all,
+                    wall.readIfPresent()?.runtimeCapabilities?[platform.rawValue] == old)
+                let mobile = Self.mobile(platform)
+                let retained = try candidate && pair.matches(identity)
+                let active = try retained && deep && mobile && !ledger.sessions(platform: platform).isEmpty
+                let mode = faber_doctor_mode_v1(candidate, retained, deep, mobile, active)
+                if mode == 1 {
                     return DoctorPlatformReport(old, steps: steps + ["cache"], cacheHit: true)
                 }
                 // A mobile preview validates the receipt and retained pair on each frame.
                 // Don't revoke a matching proof under an active guest to run a disposable
                 // canary. Return a non-success to the caller requesting fresh evidence.
-                if [.ios, .android, .harmony].contains(platform),
-                   try !ledger.sessions(platform: platform).isEmpty {
+                if mode == 2 {
                     let deferred = RuntimeCapability(platform: platform, fingerprint: fingerprint,
                         checkedAt: Self.timestamp(), status: "UNKNOWN", passed: [],
                         quarantined: required.all.sorted(),
@@ -170,11 +177,20 @@ public struct RuntimeDoctor: Sendable {
             try invalidate(platform)
             try pair.retainPrevious(unless: identity)
             func accept(_ evidence: CanaryEvidence, requiring operations: Set<String>) throws {
-                passed.formUnion(operations.intersection(evidence.passed).subtracting(evidence.failed))
-                if !operations.isDisjoint(with: evidence.failed) {
+                var failed = false
+                var complete = true
+                for key in operations {
+                    switch faber_doctor_probe_v1(true, evidence.passed.contains(key), evidence.failed.contains(key)) {
+                    case 1: passed.insert(key)
+                    case 3: failed = true
+                    default: complete = false
+                    }
+                }
+                let verdict = faber_doctor_result_v1(true, complete, failed, false)
+                if verdict == 5 {
                     throw DoctorFailure.incompatible("Incompatible \(platform.rawValue) operations. \(retry)")
                 }
-                guard operations.isSubset(of: passed) else {
+                guard verdict == 0 else {
                     throw DoctorFailure.unavailable("Incomplete \(platform.rawValue) evidence. \(retry)")
                 }
             }
@@ -185,7 +201,9 @@ public struct RuntimeDoctor: Sendable {
             defer { if !run.mayBeRunning { governor.release(run.instance) } }
             let evidence = try probe.canary(inputs, run: &run)
             try accept(evidence, requiring: required.canary)
-            guard !run.mayBeRunning else { throw DoctorFailure.unavailable("Unverified canary stop.") }
+            guard faber_doctor_result_v1(true, required.all == passed, false, run.mayBeRunning) == 0 else {
+                throw DoctorFailure.unavailable("Incomplete proof or unverified canary stop.")
+            }
             // Verify cloned bytes before publishing the pair. A publication
             // failure after verified teardown still refunds the reservation.
             try governor.checkDiskHeadroom(at: pair.root)
