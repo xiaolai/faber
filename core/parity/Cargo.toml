@@ -1,0 +1,8 @@
+[package]
+name = "faber-parity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Deterministic browser parity policy"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"

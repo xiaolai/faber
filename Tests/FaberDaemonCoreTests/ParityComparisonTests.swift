@@ -135,6 +135,33 @@ struct ParityComparisonTests {
         #expect(combined.contains { $0.contains("…") })
     }
 
+    @Test("History and peer priorities stay distinct for clipped controls")
+    func clippingAndAbsence() {
+        var item = element(x: 0)
+        item.clipped = true
+        let clipped = column(.webkit, [item])
+        let visible = column(.webkit, [element(x: 10)])
+        let missing = column(.chromium, [])
+        #expect(ParityComparison.findings([visible], previous: [clipped]) ==
+                ["Safari · #call-to-action no longer clipped"])
+        #expect(ParityComparison.findings([clipped, missing], previous: []) ==
+                ["#call-to-action may be clipped in Safari"])
+    }
+
+    @Test("Measurement boundaries remain inclusive at the threshold")
+    func exactThresholds() {
+        let base = column(.webkit, [element(x: 0, font: "0px")])
+        let equal = column(.chromium, [element(x: 2, font: "0.01px")])
+        let above = column(.chromium, [element(x: Double(2).nextUp, font: "0.010000000000000002px")])
+        #expect(ParityComparison.findings([base, equal], previous: []).isEmpty)
+        let finding = ParityComparison.findings([base, above], previous: []).first
+        #expect(finding?.contains("fontSize") == true)
+        #expect(finding?.contains("x Safari") == true)
+        let tolerance = 0.01 + Double.ulpOfOne
+        #expect(ParityComparison.scrollAligned(0, tolerance))
+        #expect(!ParityComparison.scrollAligned(0, tolerance.nextUp))
+    }
+
     private func element(key: String = "#call-to-action", x: Double, font: String = "16px") -> ParityElement {
         .init(key: key, tag: "button", text: "", x: x, y: 10, width: 72, height: 30,
               styles: ["fontSize": font])
