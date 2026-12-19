@@ -2,6 +2,7 @@
 import FaberConformance
 import FaberCore
 import FaberProtocol
+import FaberRust
 import Foundation
 
 extension DaemonRouter {
@@ -47,7 +48,7 @@ extension DaemonRouter {
 
     private func visual(_ method: String, _ options: VisualOptions) throws -> JSONValue {
         let masks = options.ignoreRegions ?? []
-        guard masks.allSatisfy({ $0.x >= 0 && $0.y >= 0 && $0.width > 0 && $0.height > 0 }) else {
+        guard masks.allSatisfy({ faber_audit_region_v1(Int64($0.x), Int64($0.y), Int64($0.width), Int64($0.height)) }) else {
             throw JSONRPCError.invalid("Invalid ignore region.")
         }
         let threshold = options.threshold ?? VisualDiffEngine.defaultThreshold
@@ -133,10 +134,12 @@ extension DaemonRouter {
     }
 
     private func paginatedRules(_ all: [GuidelineRule], request: GuidelineQuery) throws -> JSONValue {
-        let offset = max(0, request.offset ?? 0)
-        let limit = min(500, max(1, request.limit ?? 50))
+        let page = faber_portable_page_v1(true, faber_audit_limit_v1(Int64(request.limit ?? 50)),
+                                          Int64(request.offset ?? 0), all.count)
+        let offset = page.offset
+        let limit = page.limit
         let compact = request.compact ?? true
-        let sliced = offset < all.count ? Array(all[offset..<min(all.count, offset + limit)]) : []
+        let sliced = Array(all[page.start..<page.end])
         let encodedRules: JSONValue = if compact {
             try JSONValue(encoding: sliced.map {
                 CompactGuidelineRule(id: $0.id, platform: $0.platform, severity: $0.severity, title: $0.title)
@@ -151,7 +154,7 @@ extension DaemonRouter {
             "count": .integer(Int64(sliced.count)),
             "offset": .integer(Int64(offset)),
             "limit": .integer(Int64(limit)),
-            "truncated": .bool(offset + sliced.count < all.count),
+            "truncated": .bool(page.end < all.count),
             "compact": .bool(compact),
             "rules": encodedRules,
         ])
@@ -185,11 +188,10 @@ extension DaemonRouter {
         }
         guard let bytes = try? artifacts.read(tree),
               let observed = try? JSONDecoder().decode(InspectObservation.self, from: bytes),
-              observed.session == id, observed.epoch == session.epoch, observed.snapshot == ref,
-              observed.platform == session.platform,
               let frame = try? artifacts.read(clean),
               let size = LayerNormalizer.rasterDimensions(from: frame),
-              [Int(size.width), Int(size.height)] == observed.frame.clean.px else {
+              faber_capture_identity_v1(observed.session == id, observed.snapshot == ref, observed.epoch == session.epoch,
+                  observed.platform == session.platform, [Int(size.width), Int(size.height)] == observed.frame.clean.px) else {
             throw JSONRPCError.offline("Missing, corrupt or mismatched observation artifacts.")
         }
         return try Evidence(session: session, observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean),
@@ -198,10 +200,12 @@ extension DaemonRouter {
 
     private func audit(_ request: AuditOptions) throws -> JSONValue {
         let useRubric = request.rubric ?? false
-        let useStatic = request.static ?? (!useRubric && request.targetPath != nil)
-        let useLive = request.live ?? (!useRubric && (request.session != nil || request.snapshot != nil))
-        guard useStatic || useLive || useRubric else { throw JSONRPCError.invalid("Missing audit input.") }
-        let capture = useLive || (useRubric && request.session != nil) ? try evidence(request) : nil
+        let useStatic = faber_audit_choice_v1(request.static != nil, request.static == true, useRubric, request.targetPath != nil)
+        let useLive = faber_audit_choice_v1(request.live != nil, request.live == true, useRubric,
+                                            request.session != nil || request.snapshot != nil)
+        let plan = faber_audit_capture_v1(useStatic, useLive, useRubric, request.session != nil)
+        guard plan != 0 else { throw JSONRPCError.invalid("Missing audit input.") }
+        let capture = plan == 2 ? try evidence(request) : nil
         let platform = capture?.observation.platform ?? request.platform ?? .web
         if useLive, let capture { try requireCapability(.audit, for: capture.session) }
         if useLive, let capture, !capture.observation.isGradable {

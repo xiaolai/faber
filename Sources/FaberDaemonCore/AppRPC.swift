@@ -17,17 +17,27 @@ extension DaemonRouter {
         let allowed = ["op", "manifestPath", "targetId", "routeId", "fixture"]
         guard case .object(let fields) = value, fields.keys.allSatisfy(allowed.contains),
               let request = try? value.decode(AppRequest.self),
-              !request.manifestPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              request.routeId == nil || [.route, .launch].contains(request.op),
-              request.fixture == nil || [.route, .launch, .seed].contains(request.op),
               !request.manifestPath.utf8.contains(0) else { throw JSONRPCError.invalid("Invalid app operation.") }
+        let operation: UInt8 = switch request.op {
+        case .build: 0
+        case .install: 1
+        case .launch: 2
+        case .kill: 3
+        case .seed: 4
+        case .route: 5
+        }
+        func plan(known: Bool = true, custom: Bool = false, only: Bool = true) -> UInt8 {
+            faber_app_call_v1(operation, !request.manifestPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                              request.routeId != nil, request.fixture != nil, known, custom, only)
+        }
+        guard plan() != 0 else { throw JSONRPCError.invalid("Invalid app operation.") }
         let file = URL(fileURLWithPath: request.manifestPath).resolvingSymlinksInPath()
         guard let manifest = try? FaberManifest.load(from: file),
               let target = manifest.targets[request.targetId] else {
             throw JSONRPCError.invalid("Expected a readable Faber manifest and a declared target.")
         }
         let fixture = request.fixture.flatMap { manifest.fixtures[$0]?[request.targetId] }
-        guard request.fixture == nil || fixture != nil else { throw JSONRPCError.invalid("Unknown target fixture.") }
+        let action = plan(known: fixture != nil, custom: target.launchArgs?.isEmpty == false)
 
         func receipt(_ command: String, _ code: Int32, _ detail: String, effect: String? = nil) -> JSONValue {
             var fields: [String: JSONValue] = ["ok": .bool(code == 0), "commands": .array([.string(command)]),
@@ -36,14 +46,15 @@ extension DaemonRouter {
             return .object(fields)
         }
         let hook: FaberManifest.Command?
-        switch request.op {
-        case .build: hook = target.build
-        case .install: hook = target.install
-        case .seed: hook = fixture?.seed
-        case .kill:
+        switch action {
+        case 1: throw JSONRPCError.invalid("Unknown target fixture.")
+        case 2: hook = target.build
+        case 3: hook = target.install
+        case 5: hook = fixture?.seed
+        case 4:
             // Stopping the VM or the host process is not an app-level kill.
             throw JSONRPCError.offline("The target driver does not support isolated app termination.")
-        case .launch, .route:
+        case 6, 7:
             let routes = manifest.routes.filter { $0.value.targets[request.targetId] != nil }
             let chosen: String? = switch faber_route_request_v1(request.routeId != nil, request.op == .launch,
                                                                routes["home"] != nil, routes.count == 1) {
@@ -56,14 +67,14 @@ extension DaemonRouter {
                   let binding = routes[route]?.targets[request.targetId] else {
                 throw JSONRPCError.invalid("Specify a declared route for this target.")
             }
-            if request.op == .launch, target.launchArgs?.isEmpty == false {
+            if action == 6 {
                 throw JSONRPCError.offline("The target driver does not support custom launch arguments.")
             }
             let sessions = try ledger.sessions(targetId: request.targetId, platform: target.platform).filter {
                 guard let path = $0.manifestPath else { return false }
                 return URL(fileURLWithPath: path).resolvingSymlinksInPath().path == file.path
             }
-            guard sessions.count == 1, let session = sessions.first else {
+            guard plan(only: sessions.count == 1) == 7, let session = sessions.first else {
                 throw JSONRPCError.offline("Expected one active session for this manifest and target.")
             }
             var fields: [String: JSONValue] = ["session": .string(session.session), "routeId": .string(route)]
@@ -77,6 +88,7 @@ extension DaemonRouter {
             case 1: return receipt("target.set", 1, "The observed route did not match the request.", effect: "failed")
             default: return receipt("target.set", 3, "Dispatched the route but could not verify it.", effect: "unverified")
             }
+        default: throw JSONRPCError.invalid("Invalid app operation.")
         }
 
         guard let hook else { throw JSONRPCError.invalid("No matching command declared in the manifest.") }

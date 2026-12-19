@@ -704,6 +704,327 @@ pub fn canary_identity(platform:u64,instance:u64,isolated:u64) -> u64
     if platform == 1 && instance == 1 && isolated == 1 { 1 } else { 0 }
 }
 
+#[total]
+pub fn stream_publish(prior:u64,older:u64,same:u64,newer:u64,delta:u64,key:u64) -> u64
+    ensures { prior ≡ 1 → older ≡ 1 → result ≡ 0 }
+    ensures { prior ≡ 1 → same ≡ 1 → newer ≡ 0 → result ≡ 0 }
+    ensures { delta ≡ 1 → key ≡ 0 → result ≡ 1 → (prior ≡ 1) × (same ≡ 1) }
+    ensures { result ≡ 2 → (delta ≡ 0) ⊎ (key ≡ 1) }
+    ensures { prior ≡ 0 → key ≡ 1 → result ≡ 2 }
+{
+    if prior == 1 && (older == 1 || (same == 1 && newer == 0)) { 0 }
+    else if delta == 0 || key == 1 { 2 }
+    else if prior == 1 && same == 1 { 1 } else { 3 }
+}
+#[total]
+pub fn stream_buffer(stale:u64,advance:u64,full:u64) -> u64
+    ensures { stale ≡ 1 → result ≡ 0 }
+    ensures { stale ≡ 0 → advance ≡ 1 → result ≡ 3 }
+    ensures { stale ≡ 0 → advance ≡ 0 → full ≡ 1 → result ≡ 2 }
+    ensures { result ≡ 1 → (stale ≡ 0) × (advance ≡ 0) × (full ≡ 0) }
+{
+    if stale != 0 { 0 } else if advance != 0 { 3 } else if full != 0 { 2 } else { 1 }
+}
+#[total]
+pub fn stream_listener(pending:u64,bound:u64,closed:u64) -> u64
+    ensures { pending ≡ 1 → result ≡ 0 }
+    ensures { bound ≡ 1 → closed ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (closed ≡ 1) × (pending ≡ 0) × (bound ≡ 1) }
+    ensures { pending ≡ 0 → bound ≡ 0 → result ≡ 1 }
+{
+    if pending != 0 { 0 } else if bound == 0 { 1 } else if bound == 1 && closed == 1 { 2 } else { 0 }
+}
+#[total]
+pub fn stream_subscribe(named:u64,rate:u64,peer:u64,dedicated:u64,reuse:u64,full:u64) -> u64
+    ensures { named ≡ 0 → result ≡ 0 }
+    ensures { rate ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (peer ≡ 1) × (dedicated ≡ 0) × (reuse ≡ 1) }
+    ensures { result ≡ 1 → (named ≡ 1) × (rate ≡ 1) × (full ≡ 0) }
+    ensures { named ≡ 1 → rate ≡ 1 → dedicated ≡ 1 → full ≡ 1 → result ≡ 3 }
+{
+    if named != 1 || rate != 1 { 0 } else if peer == 1 && dedicated == 0 && reuse == 1 { 2 }
+    else if full != 0 { 3 } else { 1 }
+}
+#[total]
+pub fn stream_write(writing:u64,socket:u64,frames:u64) -> u64
+    ensures { result ≡ 1 → (writing ≡ 0) × (socket ≡ 1) × (frames ≡ 1) }
+    ensures { writing ≡ 0 → socket ≡ 1 → frames ≡ 1 → result ≡ 1 }
+{
+    if writing == 0 && socket == 1 && frames == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn log_rotate(enabled:u64,occupied:u64,over:u64) -> u64
+    ensures { result ≡ 1 → (enabled ≡ 1) × (occupied ≡ 1) × (over ≡ 1) }
+    ensures { enabled ≡ 1 → occupied ≡ 1 → over ≡ 1 → result ≡ 1 }
+{
+    if enabled == 1 && occupied == 1 && over == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn log_keep(severity:u64,recent:u64) -> u64
+    ensures { result ≡ 1 → (severity ≡ 1) × (recent ≡ 1) }
+    ensures { severity ≡ 1 → recent ≡ 1 → result ≡ 1 }
+{
+    if severity == 1 && recent == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn log_duration(unit:u64,positive:u64,finite:u64) -> u64
+    ensures { positive ≡ 0 → result ≡ 0 }
+    ensures { finite ≡ 0 → result ≡ 0 }
+    ensures { unit ≡ 4 → result ≡ 0 }
+    ensures { unit ≡ 0 → positive ≡ 1 → finite ≡ 1 → result ≡ 1 }
+{
+    if positive == 1 && finite == 1 && unit < 4 { 1 } else { 0 }
+}
+
+#[total]
+pub fn dom_sample(view:u64,visible:u64,editable:u64,nested:u64,link:u64,safe:u64) -> u64
+    ensures { view ≡ 0 → result ≡ 0 }
+    ensures { visible ≡ 0 → result ≡ 0 }
+    ensures { editable ≡ 1 → view ≡ 1 → visible ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 4 → (view ≡ 1) × (visible ≡ 1) × (editable ≡ 0) × (safe ≡ 1) × (link ≡ 1) × (nested ≡ 0) }
+    ensures { result ≡ 3 → (safe ≡ 1) × (link ≡ 1) × (editable ≡ 0) }
+    ensures { result ≡ 2 → (editable ≡ 0) × (nested ≡ 0) }
+{
+    if view != 1 || visible != 1 { 0 }
+    else if editable != 0 { 1 }
+    else if link == 1 && safe == 1 { if nested == 0 { 4 } else { 3 } }
+    else if nested == 0 { 2 } else { 1 }
+}
+
+#[total]
+pub fn tools(disabled:u64,offline:u64,legacy:u64,hig:u64,design:u64,review:u64) -> u64
+    ensures { offline ≡ 1 → hig ≡ 0 → design ≡ 0 → result ≡ 0 }
+    ensures { disabled ≡ 1 → legacy ≡ 0 → result ≡ 0 }
+    ensures { disabled ≡ 0 → offline ≡ 0 → review ≡ 1 → result ≡ 1 }
+{
+    if disabled == 1 { if offline == 0 && legacy == 1 { 1 } else { 0 } }
+    else if offline == 1 { if hig == 1 || design == 1 { 1 } else { 0 } }
+    else if legacy == 1 || design == 1 || review == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn dispatch(allowed:u64,review:u64,design:u64,legacy:u64,restricted:u64,list:u64) -> u64
+    ensures { allowed ≡ 0 → review ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 0 → allowed ≡ 1 }
+    ensures { allowed ≡ 1 → restricted ≡ 1 → list ≡ 0 → result ≡ 4 }
+    ensures { allowed ≡ 1 → list ≡ 1 → result ≡ 0 }
+{
+    if allowed != 1 { if review == 1 { 1 } else if design == 1 { 2 } else if legacy == 1 { 3 } else { 5 } }
+    else if restricted == 1 && list != 1 { 4 } else { 0 }
+}
+#[total]
+pub fn target_set(width:u64,height:u64,activity:u64,other:u64) -> u64
+    ensures { width ≡ 1 → height ≡ 0 → result ≡ 0 }
+    ensures { activity ≡ 1 → other ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 2 → (width ≡ 0) × (height ≡ 0) × (other ≡ 0) }
+{
+    if width != height { 0 } else if activity == 1 { if width == 0 && other == 0 { 2 } else { 0 } } else { 1 }
+}
+#[total]
+pub fn audit_scope(assets:u64,path:u64,target:u64,manifest:u64,rubric:u64,input:u64) -> u64
+    ensures { assets ≡ 1 → path ≡ 0 → target ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → assets ≡ 1 }
+    ensures { result ≡ 4 → (target ≡ 1) × (manifest ≡ 1) × (rubric ≡ 0) × (input ≡ 0) }
+    ensures { assets ≡ 0 → path ≡ 0 → target ≡ 0 → manifest ≡ 0 → rubric ≡ 0 → input ≡ 0 → result ≡ 0 }
+{
+    if assets == 1 { if path == 1 || target == 1 { 2 } else { 1 } }
+    else if path == 0 && target == 0 && manifest == 0 && rubric == 0 && input == 0 { 0 }
+    else if target == 1 && manifest == 1 && rubric == 0 && input == 0 { 4 } else { 3 }
+}
+
+#[total]
+pub fn named_ready(desktop:u64,receipt:u64,success:u64,ready:u64,provisioned:u64,matched:u64) -> u64
+    ensures { result ≡ 2 → (desktop ≡ 1) × (receipt ≡ 1) × (success ≡ 1) × (matched ≡ 1) }
+    ensures { desktop ≡ 0 → result ≡ 0 }
+    ensures { receipt ≡ 0 → result ≡ 0 }
+    ensures { desktop ≡ 1 → receipt ≡ 1 → ready ≡ 0 → provisioned ≡ 0 → result ≡ 1 }
+    ensures { desktop ≡ 1 → receipt ≡ 1 → success ≡ 0 → result ≡ 1 }
+{
+    if desktop != 1 || receipt != 1 { 0 }
+    else if matched == 1 && success == 1 && (ready == 1 || provisioned == 1) { 2 } else { 1 }
+}
+#[total]
+pub fn scene_status(named:u64,running:u64,live:u64,asleep:u64,paused:u64) -> u64
+    ensures { result ≡ 1 → named ≡ 1 }
+    ensures { running ≡ 0 → live ≡ 0 → asleep ≡ 0 → paused ≡ 0 → result ≡ 0 }
+    ensures { asleep ≡ 1 → result ≡ 2 }
+    ensures { paused ≡ 1 → result ≡ 2 }
+{
+    if asleep == 1 || paused == 1 { 2 } else if named == 1 && (running == 1 || live == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn digest_buffers(empty:u64,input:u64,output:u64,sized:u64) -> u64
+    ensures { result ≡ 1 → (output ≡ 1) × (sized ≡ 1) }
+    ensures { empty ≡ 0 → input ≡ 0 → result ≡ 0 }
+    ensures { empty ≡ 1 → output ≡ 1 → sized ≡ 1 → result ≡ 1 }
+{
+    if (empty == 1 || input == 1) && output == 1 && sized == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn app_call(op:u64,path:u64,route:u64,fixture:u64,known:u64,custom:u64,only:u64) -> u64
+    ensures { path ≡ 0 → result ≡ 0 }
+    ensures { op ≡ 6 → result ≡ 0 }
+    ensures { result ≡ 7 → only ≡ 1 }
+    ensures { op ≡ 3 → path ≡ 1 → route ≡ 0 → fixture ≡ 0 → result ≡ 4 }
+    ensures { result ≡ 6 → (op ≡ 2) × (custom ≡ 1) }
+    ensures { op ≡ 4 → route ≡ 1 → result ≡ 0 }
+{
+    if path != 1 || op > 5 || (route == 1 && op != 2 && op != 5) || (fixture == 1 && op != 2 && op != 4 && op != 5) { 0 }
+    else if fixture == 1 && known != 1 { 1 }
+    else if op == 0 { 2 } else if op == 1 { 3 } else if op == 3 { 4 } else if op == 4 { 5 }
+    else if op == 2 && custom == 1 { 6 } else if only != 1 { 8 } else { 7 }
+}
+
+#[total]
+pub fn host_activity(running:u64,paused:u64) -> u64
+    ensures { running ≡ 1 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 1 → result ≡ 1 }
+    ensures { running ≡ 0 → paused ≡ 0 → result ≡ 0 }
+{
+    if running == 1 { 2 } else if paused == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn reclaim(excluded:u64,suspended:u64,background:u64,growth:u64) -> u64
+    ensures { excluded ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (background ≡ 1) × (suspended ≡ 0) }
+    ensures { result ≡ 3 → (growth ≡ 1) × (suspended ≡ 1) }
+    ensures { suspended ≡ 1 → growth ≡ 0 → result ≡ 0 }
+{
+    if excluded == 1 { 0 } else if suspended == 1 { if growth == 1 { 3 } else { 0 } }
+    else if suspended == 0 && background == 1 { 1 } else { 2 }
+}
+#[total]
+pub fn resume_slot(found:u64,running:u64,suspended:u64) -> u64
+    ensures { found ≡ 0 → result ≡ 0 }
+    ensures { running ≡ 1 → result ≡ 0 }
+    ensures { found ≡ 1 → running ≡ 0 → suspended ≡ 1 → result ≡ 2 }
+{
+    if found != 1 || running == 1 { 0 } else if suspended == 1 { 2 } else { 1 }
+}
+#[total]
+pub fn current_victim(pressure:u64,clock:u64,background:u64,suspended:u64) -> u64
+    ensures { result ≡ 1 → (pressure ≡ 1) × (clock ≡ 1) × (background ≡ 1) × (suspended ≡ 0) }
+    ensures { pressure ≡ 1 → clock ≡ 1 → background ≡ 1 → suspended ≡ 0 → result ≡ 1 }
+{
+    if pressure == 1 && clock == 1 && background == 1 && suspended == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn runner_source(explicit:u64,local:u64,enabled:u64,compatible:u64,stored:u64) -> u64
+    ensures { explicit ≡ 1 → local ≡ 1 → result ≡ 0 }
+    ensures { explicit ≡ 1 → local ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → (enabled ≡ 1) × (compatible ≡ 1) × (stored ≡ 1) }
+    ensures { explicit ≡ 0 → enabled ≡ 0 → result ≡ 0 }
+{
+    if explicit == 1 { if local == 1 { 0 } else { 1 } }
+    else if enabled == 1 && compatible == 1 && stored == 1 { 2 } else { 0 }
+}
+#[total]
+pub fn runner_enabled(explicit:u64,enabled:u64,ssh:u64,host:u64) -> u64
+    ensures { explicit ≡ 1 → enabled ≡ 0 → result ≡ 0 }
+    ensures { explicit ≡ 0 → ssh ≡ 1 → host ≡ 0 → result ≡ 0 }
+    ensures { explicit ≡ 0 → ssh ≡ 0 → result ≡ 1 }
+{
+    if explicit == 1 { if enabled == 1 { 1 } else { 0 } }
+    else if ssh == 1 && host == 0 { 0 } else { 1 }
+}
+#[total]
+pub fn runner_default(platform:u64) -> u64
+    ensures { platform ≡ 0 → result ≡ 1 }
+    ensures { platform ≡ 3 → result ≡ 2 }
+    ensures { platform ≡ 4 → result ≡ 3 }
+    ensures { platform ≡ 6 → result ≡ 0 }
+{
+    if platform == 0 { 1 } else if platform == 3 { 2 } else if platform == 4 { 3 } else { 0 }
+}
+
+#[total]
+pub fn capture_identity(session:u64,snapshot:u64,epoch:u64,platform:u64,size:u64) -> u64
+    ensures { result ≡ 1 → (session ≡ 1) × (snapshot ≡ 1) × (epoch ≡ 1) × (platform ≡ 1) × (size ≡ 1) }
+    ensures { session ≡ 1 → snapshot ≡ 1 → epoch ≡ 1 → platform ≡ 1 → size ≡ 1 → result ≡ 1 }
+{
+    if session == 1 && snapshot == 1 && epoch == 1 && platform == 1 && size == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn pin_measure(hit:u64,name:u64,css:u64,interactive:u64,size:u64,named:u64) -> u64
+    ensures { hit ≡ 0 → name ≡ 0 → result ≡ 0 }
+    ensures { hit ≡ 1 → result ≡ 1 → (css ≡ 1) × (interactive ≡ 1) × (size ≡ 1) }
+    ensures { hit ≡ 0 → result ≡ 1 → (name ≡ 1) × (named ≡ 1) }
+{
+    if hit == 1 { if css == 1 && interactive == 1 && size == 1 { 1 } else { 0 } }
+    else if name == 1 && named == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn pin_refresh(current:u64,latest:u64,same:u64,epoch:u64) -> u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { current ≡ 1 → latest ≡ 0 → result ≡ 1 }
+    ensures { latest ≡ 1 → result ≡ 1 → (same ≡ 1) × (epoch ≡ 1) }
+{
+    if current == 1 && (latest == 0 || (same == 1 && epoch == 1)) { 1 } else { 0 }
+}
+#[total]
+pub fn audit_choice(explicit:u64,value:u64,rubric:u64,source:u64) -> u64
+    ensures { explicit ≡ 1 → value ≡ 0 → result ≡ 0 }
+    ensures { explicit ≡ 1 → value ≡ 1 → result ≡ 1 }
+    ensures { explicit ≡ 0 → rubric ≡ 1 → result ≡ 0 }
+    ensures { explicit ≡ 0 → rubric ≡ 0 → source ≡ 1 → result ≡ 1 }
+{
+    if explicit == 1 { if value == 1 { 1 } else { 0 } } else if rubric == 0 && source == 1 { 1 } else { 0 }
+}
+#[total]
+pub fn audit_capture(files:u64,live:u64,rubric:u64,session:u64) -> u64
+    ensures { live ≡ 1 → result ≡ 2 }
+    ensures { rubric ≡ 1 → session ≡ 1 → result ≡ 2 }
+    ensures { files ≡ 0 → live ≡ 0 → rubric ≡ 0 → result ≡ 0 }
+{
+    if live == 1 || (rubric == 1 && session == 1) { 2 } else if files == 1 || rubric == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn base_prefix(scheme:u64,loopback:u64,host:u64) -> u64
+    ensures { scheme ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (scheme ≡ 0) × (loopback ≡ 1) }
+    ensures { scheme ≡ 0 → loopback ≡ 0 → host ≡ 1 → result ≡ 2 }
+{
+    if scheme == 0 && loopback == 1 { 1 } else if scheme == 0 && host == 1 { 2 } else { 0 }
+}
+#[total]
+pub fn link_admit(relative:u64,declared:u64,http:u64,web:u64) -> u64
+    ensures { relative ≡ 1 → result ≡ 1 }
+    ensures { declared ≡ 1 → result ≡ 1 }
+    ensures { relative ≡ 0 → declared ≡ 0 → result ≡ 1 → (http ≡ 1) × (web ≡ 1) }
+{
+    if relative == 1 || declared == 1 || (http == 1 && web == 1) { 1 } else { 0 }
+}
+#[total]
+pub fn flow_input(op:u64,target:u64,point:u64,text:u64,end:u64,posture:u64,duration:u64) -> u64
+    ensures { op ≡ 0 → target ≡ 0 → point ≡ 0 → result ≡ 0 }
+    ensures { op ≡ 1 → result ≡ 1 → text ≡ 1 }
+    ensures { op ≡ 2 → result ≡ 1 → (point ≡ 1) × (end ≡ 1) }
+    ensures { op ≡ 3 → result ≡ 1 → posture ≡ 1 }
+    ensures { op ≡ 4 → result ≡ 1 → duration ≡ 1 }
+    ensures { op ≡ 5 → result ≡ 0 }
+{
+    if (op == 0 && (target == 1 || point == 1)) || (op == 1 && text == 1) || (op == 2 && point == 1 && end == 1) || (op == 3 && posture == 1) || (op == 4 && duration == 1) { 1 } else { 0 }
+}
+#[total]
+pub fn route_start(exists:u64,force:u64,named:u64) -> u64
+    ensures { exists ≡ 1 → force ≡ 0 → result ≡ 0 }
+    ensures { exists ≡ 0 → named ≡ 1 → result ≡ 2 }
+    ensures { force ≡ 1 → named ≡ 0 → result ≡ 1 }
+{
+    if exists == 1 && force == 0 { 0 } else if named == 1 { 2 } else { 1 }
+}
+#[total]
+pub fn graph_edge(source:u64,destination:u64,continuous:u64) -> u64
+    ensures { result ≡ 0 → (source ≡ 1) × (destination ≡ 1) × (continuous ≡ 1) }
+    ensures { source ≡ 1 → destination ≡ 1 → continuous ≡ 1 → result ≡ 0 }
+{
+    if source != 1 { if destination != 1 { if continuous == 1 { 3 } else { 7 } } else if continuous == 1 { 1 } else { 5 } }
+    else if destination != 1 { if continuous == 1 { 2 } else { 6 } } else if continuous == 1 { 0 } else { 4 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -718,9 +1039,9 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let op:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
             action(a,b,c),receipt(a,b,c,d),snapshot(a,b,c,d),proof(a,b,c,d),
             remote(a,b,c,d,e,f),member(op,a,b,c,d,e,f),mobile(a,b,c,d,e,f),cursor(a,b,op),retry(a),
-            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b),portable_dispatch(a,b,c),proof_state(a,b,c,d,e,f),proof_path(op,a),mobile_stamp(op,a,b,c),doctor_cache(a,b,c,d,e,f),doctor_mode(a,b,c,d,e),doctor_result(a,b,c,d),doctor_probe(a,b,c),doctor_source(a,b,c,d),doctor_lima(a,b,c),pair_inputs(a,b,c,d,e,f),pair_rotate(a,b,c,d),pair_copy(a,b,c,d,e,f),mobile_owner(a,b,c,d,e,f),mobile_stop(op,a,b,c,d,e),driver_stop(a,b,c,d,e,f),canary_identity(a,b,c));
+            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b),portable_dispatch(a,b,c),proof_state(a,b,c,d,e,f),proof_path(op,a),mobile_stamp(op,a,b,c),doctor_cache(a,b,c,d,e,f),doctor_mode(a,b,c,d,e),doctor_result(a,b,c,d),doctor_probe(a,b,c),doctor_source(a,b,c,d),doctor_lima(a,b,c),pair_inputs(a,b,c,d,e,f),pair_rotate(a,b,c,d),pair_copy(a,b,c,d,e,f),mobile_owner(a,b,c,d,e,f),mobile_stop(op,a,b,c,d,e),driver_stop(a,b,c,d,e,f),canary_identity(a,b,c),stream_publish(a,b,c,d,e,f),stream_buffer(a,b,c),stream_listener(a,b,c),stream_subscribe(a,b,c,d,e,f),stream_write(a,b,c),log_rotate(a,b,c),log_keep(d,e),log_duration(op,a,b),dom_sample(a,b,c,d,e,f),tools(a,b,c,d,e,f),dispatch(a,b,c,d,e,f),target_set(a,b,c,d),audit_scope(a,b,c,d,e,f),named_ready(a,b,c,d,e,f),scene_status(a,b,c,d,e),digest_buffers(a,b,c,d),app_call(op,a,b,c,d,e,f),host_activity(a,b),reclaim(a,b,c,d),resume_slot(a,b,c),current_victim(c,d,e,f),runner_source(a,b,c,d,e),runner_enabled(a,b,c,d),runner_default(op),capture_identity(a,b,c,d,e),pin_measure(a,b,c,d,e,f),pin_refresh(a,b,c,d),audit_choice(a,b,c,d),audit_capture(c,d,e,f),base_prefix(a,b,c),link_admit(a,b,c,d),flow_input(op,a,b,c,d,e,f),route_start(a,b,c),graph_edge(a,b,c));
     }
 }

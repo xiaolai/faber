@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberProtocol
 import FaberRuntime
@@ -76,14 +77,18 @@ extension MCPServer {
         case "down":
             return .target(.down(id: id, json: true))
         case "set":
-            let viewport = ["width", "height"].compactMap { MCPTransport.intArg(arguments[$0]) }
-            guard viewport.isEmpty || (viewport.count == 2 && arguments["background"] == nil && arguments["priority"] == nil)
-            else { throw MCPDispatchError("Supply width and height together for a Linux desktop preview.") }
-            if let background = arguments["background"] as? Bool {
-                return .target(.activity(id: id, background: background, priority: MCPTransport.intArg(arguments["priority"]) ?? 0, json: true))
+            let viewport = try ["width", "height"].compactMap { try MCPTransport.strictIntArg(arguments[$0], name: $0) }
+            let priority = try MCPTransport.strictIntArg(arguments["priority"], name: "priority")
+            if arguments["background"] != nil && !(arguments["background"] is Bool) {
+                throw MCPDispatchError("Argument 'background' must be a boolean.")
             }
-            if let priority = MCPTransport.intArg(arguments["priority"]) {
-                return .target(.activity(id: id, background: false, priority: priority, json: true))
+            let background = arguments["background"] as? Bool
+            let other = ["theme", "route", "routeId", "posture"].contains { arguments[$0] != nil }
+            switch faber_mcp_set_v1(arguments["width"] != nil, arguments["height"] != nil,
+                                    background != nil || priority != nil, other) {
+            case 2: return .target(.activity(id: id, background: background ?? false, priority: priority ?? 0, json: true))
+            case 1: break
+            default: throw MCPDispatchError("Supply width and height together. Send activity changes separately.")
             }
             return .target(.set(
                 id: id,
@@ -167,7 +172,9 @@ extension MCPServer {
         let geometry = MCPTransport.nonEmptyString(arguments["geometryJson"] ?? arguments["inspectJson"])
         let image = MCPTransport.nonEmptyString(arguments["image"])
 
-        guard isAssets || isRubric || path != nil || target != nil || manifest != nil || bundle != nil || geometry != nil || image != nil else {
+        let scope = faber_mcp_scope_v1(isAssets, path != nil, target != nil, manifest != nil,
+                                       isRubric, bundle != nil || geometry != nil || image != nil)
+        guard scope != 0 else {
             throw MCPDispatchError(
                 "faber_audit requires an explicit scope to prevent unbounded workspace scans.",
                 code: "USAGE_ERROR",
@@ -176,15 +183,14 @@ extension MCPServer {
                 exitCode: 2
             )
         }
-        if isAssets {
+        if scope == 1 || scope == 2 {
             guard let assetPath = path ?? target else {
                 throw MCPDispatchError("faber_audit(assets: true) requires 'path'.", hint: "Provide 'path' pointing to the icon/asset directory to audit.")
             }
             return .assetAudit(AssetAuditCommand(path: assetPath, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
         }
         let explicitPlatform = MCPTransport.nonEmptyString(arguments["platform"])
-        let manifestTarget = target != nil && manifest != nil && !isRubric
-            && (arguments["live"] as? Bool) != true && bundle == nil && geometry == nil && image == nil
+        let manifestTarget = scope == 4 && (arguments["live"] as? Bool) != true
         return .higAudit(HIGAuditCommand(
             targetPath: path,
             targetId: target,
@@ -251,11 +257,11 @@ extension MCPServer {
             return .higImmunity(op == "learn" ? .learn(cmd) : .promote(cmd))
         case "list":
             let limit = try MCPTransport.strictIntArg(arguments["limit"], name: "limit")
-            if let limit, !(1...500).contains(limit) {
+            if faber_portable_page_v1(limit != nil, Int64(limit ?? 0), 0, 0).status == 1 {
                 throw MCPDispatchError("Argument 'limit' must be in 1...500.")
             }
             let offset = try MCPTransport.strictIntArg(arguments["offset"], name: "offset")
-            if let offset, offset < 0 {
+            if faber_portable_page_v1(false, 0, Int64(offset ?? 0), 0).status == 2 {
                 throw MCPDispatchError("Argument 'offset' must be >= 0.")
             }
             let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false
@@ -271,11 +277,11 @@ extension MCPServer {
                 throw MCPDispatchError("faber_hig(op='search') requires 'query'.")
             }
             let limit = try MCPTransport.strictIntArg(arguments["limit"], name: "limit")
-            if let limit, !(1...500).contains(limit) {
+            if faber_portable_page_v1(limit != nil, Int64(limit ?? 0), 0, 0).status == 1 {
                 throw MCPDispatchError("Argument 'limit' must be in 1...500.")
             }
             let offset = try MCPTransport.strictIntArg(arguments["offset"], name: "offset")
-            if let offset, offset < 0 {
+            if faber_portable_page_v1(false, 0, Int64(offset ?? 0), 0).status == 2 {
                 throw MCPDispatchError("Argument 'offset' must be >= 0.")
             }
             let full = (arguments["full"] as? Bool) == true || (arguments["compact"] as? Bool) == false

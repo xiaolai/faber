@@ -29,6 +29,9 @@ struct ParityPreviewDriverTests {
                     #expect(first.url == cmd.url)
                     #expect(first.elements.first?.href == "http://localhost:8123/next")
                     #expect(first.elements.first?.text == "faber-gateway.test:1:0:dark:de-DE")
+                    #expect(first.elements.count == 2)
+                    #expect(first.elements.last?.text == "")
+                    #expect(first.elements.last?.href == nil)
                     #expect(first.png.count == 200_000)
                     cmd.action = .capture
                     let next = try #require(try await driver.perform(cmd))
@@ -217,7 +220,7 @@ struct ParityPreviewDriverTests {
                             const link = {
                                 id: 'link', localName: 'a', childElementCount: 0,
                                 getAttribute: () => null, hasAttribute: () => false, closest: () => null,
-                                matches: s => s === 'a[href]', href: '/next',
+                                querySelector: () => null, matches: s => s === 'a[href]:not([download])', href: '/next',
                                 innerText: [url.hostname, visits, reloads, colorScheme, locale].join(':'),
                                 getBoundingClientRect: () => ({x:0,y:0,width:50,height:20,left:0,right:50,top:0,bottom:20}),
                             };
@@ -226,7 +229,11 @@ struct ParityPreviewDriverTests {
                                 location: url, window: { innerHeight: viewport.height, scrollTo: v => { y = url.pathname === '/snap' ? 500 : v.top; } },
                                 document: {
                                     scrollingElement: { scrollHeight: viewport.height + (url.pathname === '/short' ? 0 : 1000), clientHeight: 50 },
-                                    querySelectorAll: () => [link],
+                                    querySelectorAll: () => [link, {
+                                        ...link, id: 'parent', childElementCount: 1,
+                                        querySelector: s => s.includes('[contenteditable]') ? {} : null,
+                                        get innerText() { throw new Error('read editable descendant'); },
+                                    }],
                                 },
                                 getComputedStyle: () => ({visibility:'visible'}),
                             });

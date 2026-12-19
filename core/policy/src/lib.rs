@@ -2,6 +2,7 @@
 pub mod host;
 pub mod native;
 pub mod operations;
+pub mod stream;
 const LIMITS: [f64; 4] = [0.35, 0.60, 0.02, 2.5];
 
 #[no_mangle]
@@ -63,8 +64,16 @@ mod tests {
     }
 }
 pub mod contour;
+pub mod digest;
+pub mod dom;
+pub mod inspection;
+pub mod inventory;
+pub mod logs;
+pub mod mcp;
 pub mod observation;
 pub mod portable;
+pub mod routes;
+pub mod runners;
 pub mod smoke;
 pub mod spec_registry;
 pub mod update;

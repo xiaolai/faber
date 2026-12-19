@@ -495,3 +495,23 @@ extension BrowserWorkflow {
                                                          command.action == .scroll, aligned))
     }
 }
+
+extension WorkbenchWorkflow {
+    package static func namedReadiness(_ receipt: TargetProvisionReceipt?, device: String?,
+                                       platform: FaberPlatform) -> String? {
+        let status = receipt?.status.lowercased()
+        switch faber_named_ready_v1(device != nil, receipt != nil, receipt?.ok == true, status == "ready",
+                                   status == "provisioned", receipt?.name == device && receipt?.platform == platform.rawValue) {
+        case 0: return nil
+        case 2: return "VERIFIED"
+        default: return "UNKNOWN"
+        }
+    }
+
+    package enum SceneState: UInt8 { case unknown, running, asleep }
+    package static func sceneState(_ session: String, _ status: String?) -> SceneState {
+        let status = status?.lowercased()
+        return SceneState(rawValue: faber_scene_status_v1(!session.isEmpty, status == "running",
+            status == "live", status == "asleep", status == "paused")) ?? .unknown
+    }
+}

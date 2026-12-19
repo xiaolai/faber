@@ -154,6 +154,12 @@ public final class ResourceGovernor: Sendable {
         public let ramBytes, growthBytes: UInt64
         public var heavy: Bool { faber_guest_heavy_v1(ProjectTargetPolicy.platformID(platform), ramBytes) }
 
+        fileprivate init(retaining prior: Reservation, incoming: Reservation) {
+            platform = prior.platform
+            ramBytes = faber_retained_v1(true, prior.ramBytes, incoming.ramBytes)
+            growthBytes = faber_retained_v1(true, prior.growthBytes, incoming.growthBytes)
+        }
+
         public init(platform: FaberPlatform, guestRAMBytes: UInt64? = nil, remoteDesktop: Bool = false) {
             self.platform = platform
             let cost = faber_guest_cost_v1(ProjectTargetPolicy.platformID(platform), remoteDesktop,
@@ -240,7 +246,7 @@ public final class ResourceGovernor: Sendable {
                 volume: URL = LocalVMManager.defaultVMRootDirectory,
                 capacity: @escaping @Sendable (URL) -> UInt64? = ResourceGovernor.availableCapacity) {
         ceilingBytes = Self.memoryCeilingBytes(for: physicalRAM)
-        self.maxActiveHeavyVMs = min(2, max(1, maxActiveHeavyVMs))
+        self.maxActiveHeavyVMs = faber_host_slot_limit_v1(Int64(maxActiveHeavyVMs))
         self.capacity = capacity
         self.volume = volume
     }
@@ -259,9 +265,7 @@ public final class ResourceGovernor: Sendable {
         var ids: [String] = []
         for (id, entry) in workloads {
             disk = disk.addingSaturated(entry.workload.guestInternalDiskBytes)
-            if entry.state != .suspended {
-                ram = ram.addingSaturated(entry.workload.guestInternalRAMBytes)
-            }
+            ram = faber_host_charge_v1(ram, entry.workload.guestInternalRAMBytes, entry.state == .suspended)
             ids.append(id)
         }
         ids.sort()
@@ -290,24 +294,12 @@ public final class ResourceGovernor: Sendable {
     private func reclaimableItems(_ state: Inventory, excludingGuest: String? = nil) -> [ReclaimableItem] {
         var items: [ReclaimableItem] = []
         for (id, entry) in state.entries {
-            if id == excludingGuest { continue }
-            if entry.state == .running || entry.state == .paused {
-                items.append(ReclaimableItem(
-                    id: id,
-                    guestId: id,
-                    action: entry.background ? "suspend" : "stop",
-                    reclaimableRAMBytes: entry.reservation.ramBytes,
-                    reclaimableDiskBytes: entry.background ? 0 : entry.reservation.growthBytes
-                ))
-            } else if entry.state == .suspended, entry.reservation.growthBytes > 0 {
-                items.append(ReclaimableItem(
-                    id: id,
-                    guestId: id,
-                    action: "stop",
-                    reclaimableRAMBytes: 0,
-                    reclaimableDiskBytes: entry.reservation.growthBytes
-                ))
-            }
+            let plan = faber_host_reclaim_v1(id == excludingGuest, entry.state == .suspended,
+                                             entry.background, entry.reservation.growthBytes > 0)
+            guard plan != 0 else { continue }
+            items.append(ReclaimableItem(id: id, guestId: id, action: plan == 1 ? "suspend" : "stop",
+                reclaimableRAMBytes: plan == 3 ? 0 : entry.reservation.ramBytes,
+                reclaimableDiskBytes: plan == 1 ? 0 : entry.reservation.growthBytes))
         }
         return items.sorted { $0.id < $1.id }
     }
@@ -441,33 +433,28 @@ public final class ResourceGovernor: Sendable {
     }
 
     /// Idempotently recover a workload + its host guest on daemon restart without double-deducting.
+    private static func activity(running: Bool, paused: Bool) -> State {
+        switch faber_host_activity_v1(running, paused) {
+        case 2: .running
+        case 1: .paused
+        default: .suspended
+        }
+    }
+
+    private static func recoverEntry(_ existing: Entry?, _ incoming: Reservation,
+                                     _ status: State, _ clock: UInt64) -> Entry {
+        guard let existing else { return Entry(reservation: incoming, state: status, lastUse: clock) }
+        let state = activity(running: existing.state == .running || status == .running,
+                             paused: existing.state == .paused || status == .paused)
+        return Entry(reservation: Reservation(retaining: existing.reservation, incoming: incoming),
+                     state: state, background: existing.background, priority: existing.priority, lastUse: clock)
+    }
+
     public func recoverWorkload(_ workload: WorkloadBudget, state status: State) {
         inventory.withLock { state in
             state.clock &+= 1
-            if let existing = state.entries[workload.guestId] {
-                // Keep the more resource-conservative host state (running/paused over suspended)
-                // and preserve the higher configured RAM/disk reservation so warm reuse never
-                // downgrades a custom-memory guest (e.g. 16 GiB) back to default (8 GiB).
-                let mergedState: State = (existing.state == .running || status == .running) ? .running
-                    : (existing.state == .paused || status == .paused) ? .paused : .suspended
-                let keepIncoming = workload.hostGuestReservation.ramBytes > existing.reservation.ramBytes
-                    || workload.hostGuestReservation.growthBytes > existing.reservation.growthBytes
-                var updated = Entry(
-                    reservation: keepIncoming ? workload.hostGuestReservation : existing.reservation,
-                    state: mergedState,
-                    background: existing.background,
-                    priority: existing.priority,
-                    lastUse: state.clock
-                )
-                updated.state = mergedState
-                state.entries[workload.guestId] = updated
-            } else {
-                state.entries[workload.guestId] = Entry(
-                    reservation: workload.hostGuestReservation,
-                    state: status,
-                    lastUse: state.clock
-                )
-            }
+            state.entries[workload.guestId] = Self.recoverEntry(state.entries[workload.guestId],
+                workload.hostGuestReservation, status, state.clock)
             var guestMap = state.guestWorkloads[workload.guestId] ?? [:]
             guestMap[workload.workloadId] = WorkloadEntry(workload: workload, state: status)
             state.guestWorkloads[workload.guestId] = guestMap
@@ -479,25 +466,8 @@ public final class ResourceGovernor: Sendable {
     public func recoverHostGuest(_ guestId: String, reservation: Reservation, state status: State) {
         inventory.withLock { state in
             state.clock &+= 1
-            if let existing = state.entries[guestId] {
-                let mergedState: State = (existing.state == .running || status == .running) ? .running
-                    : (existing.state == .paused || status == .paused) ? .paused : .suspended
-                let keepIncoming = reservation.ramBytes > existing.reservation.ramBytes
-                    || reservation.growthBytes > existing.reservation.growthBytes
-                state.entries[guestId] = Entry(
-                    reservation: keepIncoming ? reservation : existing.reservation,
-                    state: mergedState,
-                    background: existing.background,
-                    priority: existing.priority,
-                    lastUse: state.clock
-                )
-            } else {
-                state.entries[guestId] = Entry(
-                    reservation: reservation,
-                    state: status,
-                    lastUse: state.clock
-                )
-            }
+            state.entries[guestId] = Self.recoverEntry(state.entries[guestId],
+                reservation, status, state.clock)
         }
     }
 
@@ -538,15 +508,9 @@ public final class ResourceGovernor: Sendable {
         inventory.withLock { state in
             state.guestWorkloads[guestId]?[workloadId]?.state = status
             if let guestMap = state.guestWorkloads[guestId], !guestMap.isEmpty {
-                let allSuspended = guestMap.values.allSatisfy { $0.state == .suspended }
-                let anyRunning = guestMap.values.contains { $0.state == .running }
-                if allSuspended {
-                    state.entries[guestId]?.state = .suspended
-                } else if anyRunning {
-                    state.entries[guestId]?.state = .running
-                } else {
-                    state.entries[guestId]?.state = .paused
-                }
+                state.entries[guestId]?.state = Self.activity(
+                    running: guestMap.values.contains { $0.state == .running },
+                    paused: guestMap.values.contains { $0.state == .paused })
             }
         }
     }
@@ -578,9 +542,8 @@ public final class ResourceGovernor: Sendable {
         var ram = Self.baselineBytes, growth: UInt64 = 0, heavy = 0
         for entry in state.entries.values {
             growth = growth.addingSaturated(entry.reservation.growthBytes)
-            if entry.state == .suspended { continue }
-            ram = ram.addingSaturated(entry.reservation.ramBytes)
-            if entry.reservation.heavy { heavy += 1 }
+            ram = faber_host_charge_v1(ram, entry.reservation.ramBytes, entry.state == .suspended)
+            heavy = Int(faber_host_charge_v1(UInt64(heavy), entry.reservation.heavy ? 1 : 0, entry.state == .suspended))
         }
         return Usage(memoryCeilingBytes: ceilingBytes, reservedBytes: ram, cloneGrowthBytes: growth,
                      activeHeavyVMs: heavy, maxActiveHeavyVMs: maxActiveHeavyVMs, pressure: state.pressure)
@@ -690,10 +653,12 @@ public final class ResourceGovernor: Sendable {
 
     public func reserveResume(_ id: String) throws {
         try inventory.withLock { state in
-            guard let entry = state.entries[id], entry.state != .running else {
+            let existing = state.entries[id]
+            let plan = faber_host_resume_v1(existing != nil, existing?.state == .running, existing?.state == .suspended)
+            guard plan != 0, let entry = existing else {
                 throw LiveRuntimeError.invalidInput("Guest is not paused or suspended")
             }
-            if entry.state == .suspended {
+            if plan == 2 {
                 try check(state, adding: entry.reservation.ramBytes, heavy: entry.reservation.heavy, growth: 0, at: nil)
             }
             state.entries[id]?.state = .running
@@ -740,8 +705,8 @@ public final class ResourceGovernor: Sendable {
     public func isCurrent(_ eviction: Eviction) -> Bool {
         inventory.withLock { state in
             guard let entry = state.entries[eviction.id] else { return false }
-            return state.pressure == eviction.pressure && entry.lastUse == eviction.lastUse
-                && entry.background && entry.state != .suspended
+            return faber_host_victim_v1(state.pressure == eviction.pressure, entry.lastUse == eviction.lastUse,
+                                        entry.background, entry.state == .suspended)
         }
     }
 }

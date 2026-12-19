@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 public enum FaberLogLevel: String, Codable, Equatable, Hashable, Sendable, CaseIterable, Comparable {
@@ -5,7 +6,7 @@ public enum FaberLogLevel: String, Codable, Equatable, Hashable, Sendable, CaseI
     case warn
     case error
 
-    private var rank: Int {
+    fileprivate var rank: UInt8 {
         switch self {
         case .info: 0
         case .warn: 1
@@ -204,14 +205,9 @@ public enum FaberErrorLog {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard trimmed.count >= 2, let unit = trimmed.last else { return nil }
         let numberPart = String(trimmed.dropLast())
-        guard let value = Double(numberPart), value > 0, value.isFinite else { return nil }
-        switch unit {
-        case "s": return value
-        case "m": return value * 60
-        case "h": return value * 3600
-        case "d": return value * 86_400
-        default: return nil
-        }
+        guard let value = Double(numberPart), let ascii = unit.asciiValue else { return nil }
+        let seconds = faber_log_duration_v1(value, ascii)
+        return seconds > 0 ? seconds : nil
     }
 
     /// Resolves a `--since` argument (either a compact duration like `15m`/`1h`/`24h` or an ISO-8601 timestamp).
@@ -252,7 +248,7 @@ public enum FaberErrorLog {
 
                 if maxFileBytes > 0, fm.fileExists(atPath: fileURL.path) {
                     let currentSize = (try? fm.attributesOfItem(atPath: fileURL.path)[.size] as? NSNumber)?.intValue ?? 0
-                    if currentSize > 0 && currentSize + lineData.count > maxFileBytes {
+                    if faber_log_rotate_v1(Int64(currentSize), lineData.count, Int64(maxFileBytes)) {
                         rotateLocked(fileURL: fileURL, maxBackups: maxBackups, fileManager: fm)
                     }
                 }
@@ -370,13 +366,9 @@ public enum FaberErrorLog {
                               let entry = try? decoder.decode(FaberLogEntry.self, from: lineData) else {
                             continue
                         }
-                        if let minLevel = level, entry.level < minLevel {
-                            continue
-                        }
                         let parsedDate = parseTimestamp(entry.timestamp) ?? .distantPast
-                        if let since, parsedDate < since {
-                            continue
-                        }
+                        guard faber_log_keep_v1(entry.level.rank, level?.rank ?? 0,
+                            parsedDate.timeIntervalSince1970, since?.timeIntervalSince1970 ?? -.infinity) else { continue }
                         seq += 1
                         collected.append(IndexedEntry(entry: entry, date: parsedDate, sequence: seq))
                     }
@@ -385,10 +377,8 @@ public enum FaberErrorLog {
         }
 
         collected.sort { lhs, rhs in
-            if lhs.date != rhs.date {
-                return lhs.date < rhs.date
-            }
-            return lhs.sequence < rhs.sequence
+            faber_log_before_v1(lhs.date.timeIntervalSince1970, Int64(lhs.sequence),
+                                rhs.date.timeIntervalSince1970, Int64(rhs.sequence))
         }
 
         return collected.suffix(limit).map { $0.entry.sanitized }
@@ -405,7 +395,7 @@ public enum FaberErrorLog {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             let size = try handle.seekToEnd()
-            let window = 256 * 1024
+            let window = faber_log_window_v1()
             let count = min(size, UInt64(window + 1))
             try handle.seek(toOffset: size - count)
             guard var data = try handle.read(upToCount: Int(count)) else { return [] }

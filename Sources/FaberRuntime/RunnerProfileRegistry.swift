@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 // MARK: - Fleet Runner Profile Models
@@ -161,71 +162,20 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     /// Clean default runner schema covering all 7 platforms with local-first isolation (Decision #254).
     /// Remote SSH hosts remain strictly optional overrides in `~/.config/faber/runners.json` or via `--host`.
     public static var defaultProfiles: [LivePlatform: RunnerProfile] {
-        [
-            .macos: RunnerProfile(
-                platform: .macos,
-                transport: .vm,
-                host: nil,
-                vmName: "faber-macos",
-                device: nil,
-                enabled: true,
-                notes: "Isolated local macOS VM via Tart / Virtualization.framework (optional SSH host override)"
-            ),
-            .ios: RunnerProfile(
-                platform: .ios,
-                transport: .local,
-                host: nil,
-                vmName: nil,
-                device: nil,
-                enabled: true,
-                notes: "Local CoreSimulator"
-            ),
-            .android: RunnerProfile(
-                platform: .android,
-                transport: .local,
-                host: nil,
-                vmName: nil,
-                device: nil,
-                enabled: true,
-                notes: "Local ADB / Android Emulator"
-            ),
-            .linux: RunnerProfile(
-                platform: .linux,
-                transport: .vm,
-                host: nil,
-                vmName: "faber-linux",
-                device: nil,
-                enabled: true,
-                notes: "Isolated local Linux VM via Lima / Virtualization.framework"
-            ),
-            .web: RunnerProfile(
-                platform: .web,
-                transport: .local,
-                host: nil,
-                vmName: nil,
-                device: nil,
-                enabled: true,
-                notes: "Local Playwright / browser"
-            ),
-            .windows: RunnerProfile(
-                platform: .windows,
-                transport: .vm,
-                host: nil,
-                vmName: "faber-windows",
-                device: nil,
-                enabled: true,
-                notes: "Isolated local Windows 11 ARM64 VM via QEMU+HVF / UTM (optional SSH host override)"
-            ),
-            .harmony: RunnerProfile(
-                platform: .harmony,
-                transport: .local,
-                host: nil,
-                vmName: nil,
-                device: nil,
-                enabled: true,
-                notes: "Local DevEco Studio / HDC (optional SSH host override)"
-            ),
-        ]
+        Dictionary(uniqueKeysWithValues: LivePlatform.allCases.map { platform in
+            let (code, notes): (UInt8, String) = switch platform {
+            case .macos: (0, "Isolated local macOS VM via Tart / Virtualization.framework (optional SSH host override)")
+            case .ios: (1, "Local CoreSimulator")
+            case .android: (2, "Local ADB / Android Emulator")
+            case .linux: (4, "Isolated local Linux VM via Lima / Virtualization.framework")
+            case .web: (6, "Local Playwright / browser")
+            case .windows: (3, "Isolated local Windows 11 ARM64 VM via QEMU+HVF / UTM (optional SSH host override)")
+            case .harmony: (5, "Local DevEco Studio / HDC (optional SSH host override)")
+            }
+            let vm = faber_runner_vm_v1(code).map { String(cString: $0) }
+            return (platform, RunnerProfile(platform: platform, transport: vm == nil ? .local : .vm,
+                                            vmName: vm, enabled: true, notes: notes))
+        })
     }
 
     /// Generates a default `RunnerProfilesDocument` ready for serialization to `~/.config/faber/runners.json`.
@@ -304,11 +254,8 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             } else {
                 normalizedHost = nil
             }
-            let defaultEnabled: Bool = {
-                if let explicit = entry.enabled { return explicit }
-                if entry.transport == .ssh { return normalizedHost != nil }
-                return true
-            }()
+            let defaultEnabled = faber_runner_enabled_v1(entry.enabled != nil, entry.enabled == true,
+                                                         entry.transport == .ssh, normalizedHost != nil)
             merged[platform] = RunnerProfile(
                 platform: platform,
                 transport: entry.transport,
@@ -446,40 +393,27 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     /// 3. Otherwise, if the configured profile is enabled with `.ssh` transport and a non-empty host, returns it.
     /// 4. Otherwise returns `nil` (local / VM transport).
     public func resolvedHost(for platform: LivePlatform, explicitHost: String?) throws -> String? {
-        if let explicitHost {
-            let trimmed = explicitHost.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                if trimmed == "local" {
-                    return nil
-                }
-                return try SSHConnectionSpec.parse(trimmed).canonicalHostString
-            }
-        }
-
         let prof = profile(for: platform)
-        guard prof.enabled, prof.transport == .ssh, let rawHost = prof.host else {
-            return nil
+        let explicit = explicitHost?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let stored = prof.host?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch faber_runner_source_v1(!explicit.isEmpty, explicit == "local", prof.enabled,
+                                      prof.transport == .ssh, !stored.isEmpty && stored != "local") {
+        case 1: return try SSHConnectionSpec.parse(explicit).canonicalHostString
+        case 2: return try SSHConnectionSpec.parse(stored).canonicalHostString
+        default: return nil
         }
-        let trimmed = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed != "local" else {
-            return nil
-        }
-        return try SSHConnectionSpec.parse(trimmed).canonicalHostString
     }
 
     /// Resolves the effective device identifier for a platform (explicit `--device` overrides profile default).
     public func resolvedDevice(for platform: LivePlatform, explicitDevice: String?) throws -> String? {
-        if let explicitDevice {
-            let trimmed = explicitDevice.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                return try RuntimeInputSanitizer.validateDeviceIdentifier(trimmed)
-            }
-        }
         let prof = profile(for: platform)
-        if prof.enabled, let profDevice = prof.device?.trimmingCharacters(in: .whitespacesAndNewlines), !profDevice.isEmpty {
-            return try RuntimeInputSanitizer.validateDeviceIdentifier(profDevice)
+        let explicit = explicitDevice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let stored = prof.device?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch faber_runner_source_v1(!explicit.isEmpty, false, prof.enabled, true, !stored.isEmpty) {
+        case 1: return try RuntimeInputSanitizer.validateDeviceIdentifier(explicit)
+        case 2: return try RuntimeInputSanitizer.validateDeviceIdentifier(stored)
+        default: return nil
         }
-        return nil
     }
 }
 

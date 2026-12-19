@@ -40,7 +40,7 @@ extension DaemonRouter {
             let selection = try value.decode(PinSelection.self)
             let evidence = try captureForPin(selection.session)
             let observation = evidence.observation
-            guard (0...1).contains(selection.nx), (0...1).contains(selection.ny),
+            guard faber_pin_position_v1(selection.nx, selection.ny),
                   selection.epoch.map({ $0 == observation.epoch }) != false,
                   selection.snapshot.map({ $0 == observation.snapshot }) != false,
                   selection.targetId.map({ $0 == evidence.session.targetId }) != false,
@@ -156,10 +156,9 @@ extension DaemonRouter {
               let hashes = try ledger.snapshotHashes(session: id, snapshot: ref),
               let tree = hashes.tree, let clean = hashes.clean,
               let observation = try? JSONDecoder().decode(InspectObservation.self, from: artifacts.read(tree)),
-              observation.session == id, observation.snapshot == ref, observation.epoch == session.epoch,
-              observation.platform == session.platform,
               let bytes = try? artifacts.read(clean), let image = try? LayerNormalizer.cgImage(from: bytes),
-              [image.width, image.height] == observation.frame.clean.px else {
+              faber_capture_identity_v1(observation.session == id, observation.snapshot == ref, observation.epoch == session.epoch,
+                  observation.platform == session.platform, [image.width, image.height] == observation.frame.clean.px) else {
             throw JSONRPCError.offline("Inspect the target to obtain a current, intact capture.")
         }
         return PinEvidence(session: session, observation: observation, image: image)
@@ -177,9 +176,9 @@ extension DaemonRouter {
         let pin = stored.record
         let before = try JSONDecoder().decode(InspectObservation.self, from: artifacts.read(stored.sourceTree))
         let latest = try ledger.latestSnapshot(session: pin.session)
-        if latest == nil || latest == before.snapshot,
-           let current = try ledger.sessions().first(where: { $0.session == pin.session }),
-           latest == nil || current.epoch == before.epoch {
+        let active = try ledger.sessions().first(where: { $0.session == pin.session })
+        if faber_pin_refresh_v1(active != nil, latest != nil, latest == before.snapshot, active?.epoch == before.epoch),
+           let current = active {
             let request = try InspectRequest(session: pin.session, epoch: current.epoch, timeoutMs: 10_000)
             _ = try handle("inspect", JSONValue(encoding: request))
         }
@@ -203,14 +202,9 @@ extension DaemonRouter {
             failed = !failures.isDisjoint(with: pin.measuredRuleIds)
             complete = pin.measuredRuleIds.allSatisfy { rule in
                 // Absence from the findings alone may indicate a skipped check.
-                switch rule {
-                case "web.target.hit-area":
-                    let hit = node.hit ?? node.bounds
-                    return after.frame.unit == .csspx && node.interactive && hit.width >= 24 && hit.height >= 24
-                case "a11y.name.missing":
-                    return !node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                default: return false
-                }
+                let hit = node.hit ?? node.bounds
+                return !rule.utf8.contains(0) && faber_pin_measure_v1(rule, after.frame.unit == .csspx,
+                    node.interactive, hit.width, hit.height, !node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         let state = PinRecord.verdict(eligible: eligible, failed: failed, complete: complete)

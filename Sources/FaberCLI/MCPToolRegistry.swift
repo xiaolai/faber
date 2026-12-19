@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -23,13 +24,11 @@ enum MCPToolRegistry {
     }
 
     static func orthogonalToolNames(for profile: DesignBuildProfile) -> [String] {
-        switch profile {
-        case .macDesignDisabled:
-            return legacyMacToolNames
-        case .offlinePortable:
-            return ["faber_hig"] + designToolNames(for: profile)
-        case .macDesignPilot, .macDesignEnabled:
-            return legacyMacToolNames + designToolNames(for: profile) + reviewToolNames
+        let enabled = designToolNames(for: profile)
+        return (legacyMacToolNames + enabled + reviewToolNames).filter { name in
+            faber_mcp_tool_v1(profile == .macDesignDisabled, profile == .offlinePortable,
+                              legacyMacToolNames.contains(name), name == "faber_hig",
+                              enabled.contains(name), reviewToolNames.contains(name))
         }
     }
 

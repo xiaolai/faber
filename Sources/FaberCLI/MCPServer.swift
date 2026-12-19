@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberProtocol
 import FaberRuntime
@@ -173,43 +174,41 @@ enum MCPServer {
         do {
             // Single source of truth: enforce session.profile on tool dispatch.
             let allowedTools = Set(MCPToolRegistry.orthogonalToolNames(for: profile))
-            if !allowedTools.contains(name) {
-                if MCPToolRegistry.reviewToolNames.contains(name) {
-                    throw ReviewCommands.Failure(.failure("gap", "Review is unavailable in this profile.",
-                                                          recovery: "Call tools/list to inspect available tools."))
-                }
-                if isDesignTool {
-                    return MCPTransport.mcpDesignToolError(
-                        op: fallbackDesignOp,
-                        code: .unsupported,
-                        message: "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
-                        hint: "Call tools/list to inspect enabled tools for this build profile.",
-                        includeStructuredContent: includeStructuredContent
-                    )
-                }
-                if MCPToolRegistry.legacyMacToolNames.contains(name) {
-                    return MCPTransport.mcpToolError(
-                        "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
-                        code: "UNSUPPORTED",
-                        hint: "Call tools/list to inspect enabled tools for this build profile.",
-                        exitCode: 3,
-                        includeStructuredContent: includeStructuredContent
-                    )
-                }
+            let higOp = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
+            switch faber_mcp_dispatch_v1(allowedTools.contains(name), MCPToolRegistry.reviewToolNames.contains(name),
+                                         isDesignTool, MCPToolRegistry.legacyMacToolNames.contains(name),
+                                         profile == .offlinePortable && name == "faber_hig", higOp == "list") {
+            case 0: break
+            case 1:
+                throw ReviewCommands.Failure(.failure("gap", "Review is unavailable in this profile.",
+                                                      recovery: "Call tools/list to inspect available tools."))
+            case 2:
+                return MCPTransport.mcpDesignToolError(
+                    op: fallbackDesignOp,
+                    code: .unsupported,
+                    message: "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
+                    hint: "Call tools/list to inspect enabled tools for this build profile.",
+                    includeStructuredContent: includeStructuredContent
+                )
+            case 3:
+                return MCPTransport.mcpToolError(
+                    "Tool '\(name)' is disabled under profile '\(profile.rawValue)'.",
+                    code: "UNSUPPORTED",
+                    hint: "Call tools/list to inspect enabled tools for this build profile.",
+                    exitCode: 3,
+                    includeStructuredContent: includeStructuredContent
+                )
+            case 4:
+                return MCPTransport.mcpToolError(
+                    "Operation '\(higOp)' is disabled under profile '\(profile.rawValue)'; only 'list' is enabled offline.",
+                    code: "UNSUPPORTED",
+                    exitCode: 3,
+                    includeStructuredContent: includeStructuredContent
+                )
+            default:
+                throw MCPDispatchError("Unknown tool '\(name)'.", code: "UNKNOWN_TOOL",
+                                       hint: "Call tools/list to inspect the \(allowedTools.count) available Faber MCP tools.")
             }
-
-            if profile == .offlinePortable && name == "faber_hig" {
-                let higOp = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
-                if higOp != "list" {
-                    return MCPTransport.mcpToolError(
-                        "Operation '\(higOp)' is disabled under profile '\(profile.rawValue)'; only 'list' is enabled offline.",
-                        code: "UNSUPPORTED",
-                        exitCode: 3,
-                        includeStructuredContent: includeStructuredContent
-                    )
-                }
-            }
-
             let command = try buildCommand(name: name, arguments: arguments, profile: profile)
             return MCPTransport.toolResult(
                 CLIRunner.execute(command, wantsJSON: true),

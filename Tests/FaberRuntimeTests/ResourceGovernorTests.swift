@@ -8,6 +8,19 @@ import Testing
 struct ResourceGovernorTests {
     private let gib = ResourceGovernor.gib
 
+    @Test func recoveryPreservesIndependentHighWaterMarks() throws {
+        let governor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in .max })
+        func reservation(_ ram: UInt64, _ disk: UInt64) throws -> ResourceGovernor.Reservation {
+            let data = try JSONSerialization.data(withJSONObject: ["platform": "linux", "ramBytes": ram, "growthBytes": disk])
+            return try JSONDecoder().decode(ResourceGovernor.Reservation.self, from: data)
+        }
+        governor.recoverHostGuest("guest", reservation: try reservation(16 * gib, gib), state: .paused)
+        governor.recoverHostGuest("guest", reservation: try reservation(8 * gib, 2 * gib), state: .suspended)
+        #expect(governor.usage.reservedBytes == ResourceGovernor.baselineBytes + 16 * gib)
+        #expect(governor.usage.cloneGrowthBytes == 2 * gib)
+        #expect(governor.hostGuestState("guest") == .paused)
+    }
+
     @Test func pressureUsesSignedPriorityAndOnlyEligibleGuests() throws {
         let governor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in .max })
         for (id, platform) in [("web", FaberPlatform.web), ("older", .linux), ("newer", .macos)] {

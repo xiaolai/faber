@@ -1,6 +1,7 @@
 #if !FABER_APP_STORE
 import Dispatch
 import FaberProtocol
+import FaberRust
 import Foundation
 import Synchronization
 
@@ -17,6 +18,13 @@ public final class MediaHub: Sendable {
         var streams: [UInt64: Stream] = [:]
         var subscriptions: [String: Subscriber] = [:]
         var listeners: [Data: UnixSocket] = [:]
+
+        mutating func removeListener(_ peer: Data) {
+            listeners.removeValue(forKey: peer)?.close()
+            for (token, sub) in subscriptions where sub.peer == peer && !sub.dedicated {
+                subscriptions.removeValue(forKey: token)?.close()
+            }
+        }
     }
     private let state = Mutex(State())
 
@@ -49,21 +57,26 @@ public final class MediaHub: Sendable {
     }
 
     func subscribe(session: String, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool) throws -> JSONValue {
-        guard !session.isEmpty, maxFps.map({ (1...240).contains($0) }) != false else {
-            throw JSONRPCError(code: -32602, message: "Invalid media subscription")
-        }
         let hash = MediaFrameHeader.sessionHash(session)
         let token = UUID().uuidString
         return try state.withLock { state in
+            // A control RPC can reach us before either the new listener or the
+            // old socket's EOF callback. Never bind a new stream to that socket.
+            if !dedicated, let peer, state.listeners[peer]?.hasReachedEOF == true {
+                state.removeListener(peer)
+            }
             // Re-syncing the Workbench refreshes a subscription, without
             // duplicating frames or exhausting the process subscription budget.
-            if let peer, !dedicated, let old = state.subscriptions.first(where: {
+            let old = state.subscriptions.first {
                 $0.value.peer == peer && !$0.value.dedicated && $0.value.hash == hash
-            }) {
-                state.subscriptions.removeValue(forKey: old.key)?.close()
             }
-            guard state.subscriptions.count < 32 else {
-                throw JSONRPCError(code: -32000, message: "Too many media subscriptions")
+            switch faber_stream_subscribe_v1(!session.isEmpty, Int64(maxFps ?? 1), peer != nil,
+                                              dedicated, old != nil, state.subscriptions.count) {
+            case 1: break
+            case 2:
+                if let old { state.subscriptions.removeValue(forKey: old.key)?.close() }
+            case 3: throw JSONRPCError(code: -32000, message: "Too many media subscriptions")
+            default: throw JSONRPCError(code: -32602, message: "Invalid media subscription")
             }
             let generation = max(generation, state.streams[hash]?.generation ?? 0)
             let subscriber = Subscriber(hash: hash, generation: generation, maxFps: maxFps,
@@ -71,7 +84,7 @@ public final class MediaHub: Sendable {
             if !dedicated, let peer, let socket = state.listeners[peer] { _ = subscriber.attach(socket) }
             if let first = state.streams[hash]?.keyframe { subscriber.enqueue(first) }
             state.subscriptions[token] = subscriber
-            DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak self] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(Int(faber_stream_expiry_v1()))) { [weak self] in
                 self?.expireUnused(token)
             }
             let value = Int64(exactly: generation).map(JSONValue.integer) ?? .unsigned(generation)
@@ -84,12 +97,16 @@ public final class MediaHub: Sendable {
         guard header.payloadLen == frame.payload.count else { throw WireCodecError.invalidLength }
         state.withLock { state in
             let previous = state.streams[header.sessionHash]
-            if let previous, (header.generation, header.seq) <= (previous.generation, previous.seq) { return }
-            let decodable = header.codec != .h264AnnexB || header.flags.contains(.keyframe)
-            let cached = previous?.generation == header.generation ? previous?.keyframe : nil
-            state.streams[header.sessionHash] = Stream(
-                generation: header.generation, seq: header.seq, keyframe: decodable ? frame : cached
-            )
+            let plan = faber_stream_publish_v1(previous != nil, header.generation, header.seq,
+                previous?.generation ?? 0, previous?.seq ?? 0, header.codec == .h264AnnexB, header.flags.contains(.keyframe))
+            let keyframe: MediaFrame?
+            switch plan {
+            case 1: keyframe = previous?.keyframe
+            case 2: keyframe = frame
+            case 3: keyframe = nil
+            default: return
+            }
+            state.streams[header.sessionHash] = Stream(generation: header.generation, seq: header.seq, keyframe: keyframe)
             for subscriber in state.subscriptions.values where subscriber.hash == header.sessionHash {
                 subscriber.enqueue(frame)
             }
@@ -110,9 +127,22 @@ public final class MediaHub: Sendable {
     /// Dedicated clients opt in to a single-use ticket for each socket.
     func attachListener(_ socket: UnixSocket, peer: Data) -> Bool {
         state.withLock { state in
-            guard state.listeners[peer] == nil,
-                  !state.subscriptions.values.contains(where: { $0.peer == peer && $0.dedicated && $0.isPending })
-            else { return false }
+            let prior = state.listeners[peer]
+            let pending = state.subscriptions.values.contains { $0.peer == peer && $0.dedicated && $0.isPending }
+            switch faber_stream_listener_v1(pending, prior != nil, prior?.hasReachedEOF == true) {
+            case 1: break
+            case 2:
+                // A previous writer may still be unwinding. Give the new connection
+                // its own queue so the old writer cannot affect the new stream.
+                for (token, old) in state.subscriptions where old.peer == peer && !old.dedicated {
+                    let stream = state.streams[old.hash]
+                    let next = old.replacement(generation: stream?.generation ?? 0)
+                    old.close()
+                    if let keyframe = stream?.keyframe { next.enqueue(keyframe) }
+                    state.subscriptions[token] = next
+                }
+            default: return false
+            }
             state.listeners[peer] = socket
             for subscriber in state.subscriptions.values where subscriber.peer == peer && !subscriber.dedicated {
                 _ = subscriber.attach(socket)
@@ -121,12 +151,10 @@ public final class MediaHub: Sendable {
         }
     }
 
-    func detachListener(_ peer: Data) {
+    func detachListener(_ peer: Data, socket: UnixSocket) {
         state.withLock { state in
-            state.listeners.removeValue(forKey: peer)?.close()
-            for (token, sub) in state.subscriptions where sub.peer == peer && !sub.dedicated {
-                state.subscriptions.removeValue(forKey: token)?.close()
-            }
+            guard state.listeners[peer] === socket else { return }
+            state.removeListener(peer)
         }
     }
 
@@ -168,6 +196,7 @@ private final class Subscriber: Sendable {
     let dedicated: Bool
     let logsDirectory: URL?
     private let interval: UInt64
+    private let maxFps: Int?
     private struct State {
         var socket: UnixSocket?
         var generation: UInt64
@@ -183,7 +212,14 @@ private final class Subscriber: Sendable {
         self.hash = hash
         self.logsDirectory = logsDirectory
         state = Mutex(State(generation: generation))
-        interval = maxFps.map { 1_000_000_000 / UInt64($0) } ?? 0
+        self.maxFps = maxFps
+        interval = faber_stream_interval_v1(Int64(maxFps ?? 0))
+    }
+
+    func replacement(generation: UInt64) -> Subscriber {
+        let minimum = state.withLock { max($0.generation, generation) }
+        return Subscriber(hash: hash, generation: minimum, maxFps: maxFps, peer: peer,
+                          dedicated: dedicated, logsDirectory: logsDirectory)
     }
 
     var isPending: Bool { state.withLock { $0.socket == nil } }
@@ -199,12 +235,14 @@ private final class Subscriber: Sendable {
 
     func enqueue(_ frame: MediaFrame) {
         state.withLock { state in
-            guard frame.header.generation >= state.generation else { return }
-            if frame.header.generation > state.generation {
+            switch faber_stream_buffer_v1(frame.header.generation, state.generation, state.ring.count) {
+            case 1: break
+            case 2: state.ring.removeFirst()
+            case 3:
                 state.generation = frame.header.generation
                 state.ring.removeAll()
+            default: return
             }
-            if state.ring.count == 2 { state.ring.removeFirst() }
             state.ring.append(frame)
             scheduleIfNeeded(&state)
         }
@@ -219,9 +257,9 @@ private final class Subscriber: Sendable {
     }
 
     private func scheduleIfNeeded(_ state: inout State) {
-        guard !state.writing, state.socket != nil, !state.ring.isEmpty else { return }
+        guard faber_stream_write_v1(state.writing, state.socket != nil, !state.ring.isEmpty) else { return }
         state.writing = true
-        DispatchQueue.global(qos: .utility).asyncAfter(
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(
             deadline: DispatchTime(uptimeNanoseconds: max(state.nextSend, DispatchTime.now().uptimeNanoseconds))
         ) { [weak self] in self?.writeNext() }
     }

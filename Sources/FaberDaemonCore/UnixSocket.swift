@@ -20,6 +20,13 @@ final class UnixSocket: Sendable {
 
     deinit { Darwin.close(fd) }
 
+    /// Observe a closed receive-only channel without consuming input or blocking accept.
+    var hasReachedEOF: Bool {
+        var byte: UInt8 = 0
+        let result = Darwin.recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+        return result == 0 || (result < 0 && (errno == ECONNRESET || errno == ENOTCONN))
+    }
+
     func close() { Darwin.shutdown(fd, SHUT_RDWR) }
 
     func setTimeout(_ seconds: TimeInterval) throws {

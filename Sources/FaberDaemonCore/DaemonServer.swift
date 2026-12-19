@@ -143,7 +143,7 @@ public final class DaemonServer: @unchecked Sendable {
             guard let client = clients.removeValue(forKey: key) else { return }
             switch client.stream?.binding {
             case .ticket(let token): mediaHub.detach(token)
-            case .listener(let identity): mediaHub.detachListener(identity)
+            case .listener(let identity): mediaHub.detachListener(identity, socket: client.socket)
             case nil: break
             }
             client.close()

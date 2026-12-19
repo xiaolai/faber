@@ -1,11 +1,18 @@
 use faber_policy::contour::*;
 use faber_policy::host::*;
+use faber_policy::inspection::*;
+use faber_policy::inventory::*;
+use faber_policy::logs::*;
+use faber_policy::mcp::*;
 use faber_policy::native::*;
 use faber_policy::observation::*;
 use faber_policy::operations::*;
 use faber_policy::portable::*;
+use faber_policy::routes::*;
+use faber_policy::runners::*;
 use faber_policy::smoke::*;
 use faber_policy::spec_registry::*;
+use faber_policy::stream::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !std::env::args().skip(1).eq(["--json"]) {
@@ -106,6 +113,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_mobile_stop_v1(op.parse()?, a, b, c, d, e),
             faber_driver_stop_v1(a, b, c, d, e, f),
             faber_canary_identity_v1(a, b, c) as u8,
+            publish(a, b, c, d, e, f),
+            faber_stream_buffer_v1(
+                if a {
+                    0
+                } else if b {
+                    2
+                } else {
+                    1
+                },
+                1,
+                if c { 2 } else { 1 },
+            ),
+            faber_stream_listener_v1(a, b, c),
+            faber_stream_subscribe_v1(
+                a,
+                if b { 240 } else { 241 },
+                c,
+                d,
+                e,
+                if f { 32 } else { 31 },
+            ),
+            faber_stream_write_v1(a, b, c) as u8,
+            faber_log_rotate_v1(i64::from(b), usize::from(c), i64::from(a)) as u8,
+            faber_log_keep_v1(d as u8, 1, e as u8 as f64, 1.) as u8,
+            (faber_log_duration_v1(
+                if !a {
+                    0.
+                } else if b {
+                    1.
+                } else {
+                    f64::INFINITY
+                },
+                b"smhd".get(op.parse::<usize>()?).copied().unwrap_or(0),
+            ) > 0.) as u8,
+            faber_policy::dom::sample(a, b, c, d, e, f),
+            faber_mcp_tool_v1(a, b, c, d, e, f) as u8,
+            faber_mcp_dispatch_v1(a, b, c, d, e, f),
+            faber_mcp_set_v1(a, b, c, d),
+            faber_mcp_scope_v1(a, b, c, d, e, f),
+            faber_named_ready_v1(a, b, c, d, e, f),
+            faber_scene_status_v1(a, b, c, d, e),
+            faber_policy::digest::buffers(a, b, c, d) as u8,
+            faber_app_call_v1(op.parse()?, a, b, c, d, e, f),
+            faber_host_activity_v1(a, b),
+            faber_host_reclaim_v1(a, b, c, d),
+            faber_host_resume_v1(a, b, c),
+            faber_host_victim_v1(c, d, e, f) as u8,
+            faber_runner_source_v1(a, b, c, d, e),
+            faber_runner_enabled_v1(a, b, c, d) as u8,
+            default_vm(op.parse()?),
+            faber_capture_identity_v1(a, b, c, d, e) as u8,
+            pin_measure(a, b, c, d, e, f) as u8,
+            faber_pin_refresh_v1(a, b, c, d) as u8,
+            faber_audit_choice_v1(a, b, c, d) as u8,
+            faber_audit_capture_v1(c, d, e, f),
+            base_prefix(a, b, c),
+            faber_link_admit_v1(a, b, c, d) as u8,
+            faber_flow_input_v1(op.parse()?, a, b, c, d, e, f) as u8,
+            faber_route_start_v1(a, b, c),
+            faber_graph_edge_v1(a, b, c),
         ];
         println!("{out:?}");
     }

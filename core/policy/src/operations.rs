@@ -692,6 +692,34 @@ pub unsafe extern "C" fn faber_android_serial_v1(serial: *const u8, len: usize) 
         && port.iter().all(u8::is_ascii_digit)
         && std::str::from_utf8(port).is_ok_and(|s| s.parse::<u16>().is_ok())
 }
+/// App wire operations in order: build, install, launch, kill, seed, route.
+#[no_mangle]
+pub extern "C" fn faber_app_call_v1(
+    op: u8,
+    path: bool,
+    route: bool,
+    fixture: bool,
+    known: bool,
+    custom: bool,
+    only: bool,
+) -> u8 {
+    if !path || op > 5 || (route && !matches!(op, 2 | 5)) || (fixture && !matches!(op, 2 | 4 | 5)) {
+        0
+    } else if fixture && !known {
+        1
+    } else {
+        match op {
+            0 => 2,
+            1 => 3,
+            3 => 4,
+            4 => 5,
+            2 if custom => 6,
+            _ if !only => 8,
+            _ => 7,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

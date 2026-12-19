@@ -147,6 +147,8 @@ struct MCPParityTests {
                                                        "width": 950, "height": 700])
         #expect(change == action)
         #expect(throws: (any Error).self) { try CLIParser.parseTarget(["set", "--id", id, "--width", "900"]) }
+        #expect(throws: (any Error).self) { try MCPServer.buildTargetCommand(["op": "set", "priority": 1, "route": "prefs"]) }
+        #expect(throws: (any Error).self) { try MCPServer.buildTargetCommand(["op": "set", "width": "bad", "height": "bad"]) }
         #expect(throws: (any Error).self) { try MCPServer.buildTargetCommand(["op": "set", "id": id, "height": 660]) }
     }
 

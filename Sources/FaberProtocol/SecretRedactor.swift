@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Scrubs credentials and RFC1918 addresses before a log line is stored or returned.
@@ -5,14 +6,12 @@ public struct FaberLogRedactor: Sendable {
     public init() {}
 
     private static let patterns: [(NSRegularExpression, String)] = {
-        let rules = [
-            (#"(?i)\bBearer\s+[A-Za-z0-9._\-+/=]+"#, "Bearer [REDACTED]"),
-            (#"\bsk-[A-Za-z0-9_-]{8,}"#, "[REDACTED]"),
-            (#"\bghp_[A-Za-z0-9_-]{8,}"#, "[REDACTED]"),
-            (#"\bAIza[0-9A-Za-z_\-]{8,}"#, "[REDACTED]"),
-            (#"\b(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b"#, "[REDACTED_IP]"),
-        ]
-        return rules.map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
+        var rules: [(NSRegularExpression, String)] = []
+        while let pattern = faber_log_rule_v1(rules.count, false),
+              let replacement = faber_log_rule_v1(rules.count, true) {
+            rules.append((try! NSRegularExpression(pattern: String(cString: pattern)), String(cString: replacement)))
+        }
+        return rules
     }()
 
     public func redact(_ message: String) -> String {
@@ -30,11 +29,10 @@ public struct FaberLogRedactor: Sendable {
     }
 
     func clipRedacted(_ safe: String, maxBytes: Int = 4096) -> String {
-        var bytes = safe.utf8.prefix(maxBytes)
-        if bytes.count == safe.utf8.count { return safe }
-        while let last = bytes.last, last >= 0x80, String(bytes: bytes, encoding: .utf8) == nil {
-            bytes = bytes.dropLast()
+        var text = safe
+        return text.withUTF8 { bytes in
+            let count = faber_log_prefix_v1(bytes.baseAddress, bytes.count, max(0, maxBytes))
+            return String(decoding: bytes.prefix(count), as: UTF8.self)
         }
-        return String(decoding: bytes, as: UTF8.self)
     }
 }

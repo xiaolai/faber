@@ -559,6 +559,19 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
     }
 
+    @Test("A successful dry run is not a named guest provisioning receipt")
+    func plannedGuestDoesNotVerify() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        bridge.provisionReceiptByPlatform[.linux] = TargetProvisionReceipt(
+            status: "planned", platform: "linux", name: "faber-linux-kde", channel: "stable", source: "lima",
+            steps: [], remediation: nil, exitCode: 0, checkedAt: "2026-12-18T22:20:00Z")
+        await vm.provisionTarget("qt")
+        #expect(vm.targetState(id: "qt")?.runtimeStatus == "UNKNOWN")
+        #expect(vm.targetState(id: "qt")?.lastError != nil)
+        #expect(vm.runLedger.first?.verdict != "READY")
+    }
+
     @Test("GNOME and KDE bind only the matching project, guest and media stream")
     func linuxGuestIsolation() async throws {
         let bridge = MockTargetLifecycleBridge()
@@ -573,6 +586,7 @@ struct TargetLifecycleWorkbenchTests {
         ]
         await vm.connectAndSyncWithDaemon()
         #expect(bridge.subscriptions == ["ours"])
+        #expect(vm.targetState(id: "gtk")?.runtimeStatus != "VERIFIED")
         #expect(vm.targetState(id: "gtk")?.sessionId == "ours")
         #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.1, normalizedY: 0.2) == nil)
         #expect(vm.targetState(id: "qt")?.sessionId == nil)

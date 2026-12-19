@@ -1,4 +1,16 @@
 import Foundation
+import FaberRust
+
+private enum RouteText: UInt8 {
+    case base, join, pair, append, scheme, native
+
+    func callAsFunction(_ x: String, _ y: String = "") -> String {
+        guard !x.utf8.contains(0), !y.utf8.contains(0),
+              let value = faber_route_string_v1(rawValue, x, y) else { return "" }
+        defer { faber_route_free_v1(value) }
+        return String(cString: value)
+    }
+}
 
 // MARK: - Route Graph & Fixture Contract (contracts/faber.routes.json)
 
@@ -152,9 +164,23 @@ public struct RouteFlowAction: Codable, Equatable, Hashable, Sendable {
         self.durationMs = durationMs
     }
 
+    fileprivate var validInput: Bool {
+        let op: UInt8 = switch kind {
+        case .tap: 0
+        case .type: 1
+        case .swipe: 2
+        case .posture: 3
+        case .wait: 4
+        }
+        return faber_flow_input_v1(op, target?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
+            x != nil && y != nil, text?.isEmpty == false, endX != nil && endY != nil,
+            posture != nil, (durationMs ?? 0) >= 0)
+    }
+
     public func toLiveInputAction() throws -> LiveInputAction {
         switch kind {
         case .tap:
+            guard validInput else { throw LiveRuntimeError.invalidInput("Tap requires a target or coordinates.") }
             return .tap(x: x, y: y, target: target)
         case .type:
             guard let text, !text.isEmpty else {
@@ -172,6 +198,7 @@ public struct RouteFlowAction: Codable, Equatable, Hashable, Sendable {
             }
             return .posture(posture)
         case .wait:
+            guard validInput else { throw LiveRuntimeError.invalidInput("Wait duration must be nonnegative.") }
             return .wait(durationMs: max(0, durationMs ?? 250))
         }
     }
@@ -293,19 +320,7 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
 
     public static func normalizedWebBaseURL(_ raw: String?) -> String? {
         guard let trimmed = nonEmptyTrimmed(raw) else { return nil }
-        let lower = trimmed.lowercased()
-        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
-            return trimmed
-        }
-        if !trimmed.contains("://") {
-            if lower.hasPrefix("127.0.0.1") || lower.hasPrefix("localhost") || lower.hasPrefix("[::1]") {
-                return "http://\(trimmed)"
-            }
-            if trimmed.contains(".") || trimmed.contains(":") {
-                return "https://\(trimmed)"
-            }
-        }
-        return trimmed
+        return nonEmptyTrimmed(RouteText.base(trimmed))
     }
 
     private static func nonEmptyTrimmed(_ raw: String?) -> String? {
@@ -364,56 +379,7 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
     /// Resolves any route's deep link or relative path against an HTTP(S) `webBaseURL` cleanly,
     /// preserving any base query parameters without mangling custom-scheme URLs.
     public static func resolveURL(deepLink: String, againstWebBaseURL baseURL: String) -> String {
-        let cleanLink = deepLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedBase = normalizedWebBaseURL(baseURL) ?? baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let lowerLink = cleanLink.lowercased()
-        if lowerLink.hasPrefix("http://") || lowerLink.hasPrefix("https://") {
-            return cleanLink
-        }
-
-        let baseParts = splitQuery(normalizedBase)
-        let cleanBasePrefix = baseParts.prefix.hasSuffix("/")
-            ? String(baseParts.prefix.dropLast())
-            : baseParts.prefix
-
-        let pathAndQuery: String
-        if cleanLink.hasPrefix("/") {
-            pathAndQuery = String(cleanLink.dropFirst())
-        } else if let schemeRange = cleanLink.range(of: "://") {
-            pathAndQuery = String(cleanLink[schemeRange.upperBound...])
-        } else {
-            pathAndQuery = cleanLink
-        }
-
-        let linkParts = splitQuery(pathAndQuery)
-        let cleanRelPath = linkParts.prefix.hasPrefix("/")
-            ? String(linkParts.prefix.dropFirst())
-            : linkParts.prefix
-
-        let joinedBase: String
-        if cleanRelPath.isEmpty {
-            joinedBase = cleanBasePrefix
-        } else {
-            joinedBase = "\(cleanBasePrefix)/\(cleanRelPath)"
-        }
-
-        let mergedQueries = [baseParts.query, linkParts.query].compactMap { q -> String? in
-            guard let q, !q.isEmpty else { return nil }
-            return q
-        }
-        if mergedQueries.isEmpty {
-            return joinedBase
-        }
-        return "\(joinedBase)?\(mergedQueries.joined(separator: "&"))"
-    }
-
-    private static func splitQuery(_ urlString: String) -> (prefix: String, query: String?) {
-        guard let qIdx = urlString.firstIndex(of: "?") else {
-            return (urlString, nil)
-        }
-        let prefix = String(urlString[..<qIdx])
-        let query = String(urlString[urlString.index(after: qIdx)...])
-        return (prefix, query.isEmpty ? nil : query)
+        RouteText.join(baseURL, deepLink)
     }
 
     /// Resolves a route's deepLink template with optional fixture, theme, and HTTP(S) Web base URL.
@@ -431,9 +397,8 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
             } else {
                 resolved = Self.resolveURL(deepLink: resolved, againstWebBaseURL: normalizedBase)
             }
-        } else if resolved.hasPrefix("/") {
-            let trimmedPath = String(resolved.dropFirst())
-            resolved = "\(deepLinkScheme)://\(trimmedPath)"
+        } else {
+            resolved = RouteText.native(deepLinkScheme, resolved)
         }
 
         var queryItems: [(String, String)] = []
@@ -453,28 +418,13 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
         }
 
         guard !queryItems.isEmpty else { return resolved }
-        let separator = resolved.contains("?") ? "&" : "?"
-        let encoded = queryItems.map { key, value in
-            let k = key.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? key
-            let v = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? value
-            return "\(k)=\(v)"
-        }.joined(separator: "&")
-        return "\(resolved)\(separator)\(encoded)"
+        let encoded = queryItems.map { RouteText.pair($0.0, $0.1) }.joined(separator: "&")
+        return RouteText.append(resolved, encoded)
     }
 
     /// Scaffolds a clean starter manifest suitable for `faber routes init`.
     public static func starter(app: String, deepLinkScheme: String? = nil) -> RouteManifest {
-        let sanitizedScheme: String = {
-            if let explicit = deepLinkScheme?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-               !explicit.isEmpty {
-                return explicit
-            }
-            let filtered = app.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "-" }
-            if let first = filtered.first, first.isLetter {
-                return filtered
-            }
-            return "faberapp"
-        }()
+        let sanitizedScheme = RouteText.scheme(app, deepLinkScheme ?? "")
 
         let defaultPlatforms: [LivePlatform] = [.web, .ios, .android]
         let standardFixtures: [RouteFixture] = [
@@ -882,8 +832,9 @@ public struct RouteValidationResult: Codable, Equatable, Hashable, Sendable {
 }
 
 public enum RouteValidator {
-    private static let schemeRegex = try! NSRegularExpression(pattern: "^[A-Za-z][A-Za-z0-9+.-]*$")
-    private static let idRegex = try! NSRegularExpression(pattern: "^[A-Za-z0-9][A-Za-z0-9._/-]*$")
+    private static func valid(_ field: UInt8, _ text: String) -> Bool {
+        !text.utf8.contains(0) && faber_route_valid_v1(field, text)
+    }
 
     public static func validate(_ manifest: RouteManifest, manifestPath: String? = nil) -> RouteValidationResult {
         var diagnostics: [RouteValidationDiagnostic] = []
@@ -906,7 +857,7 @@ public enum RouteValidator {
             ))
         }
 
-        if !matches(schemeRegex, manifest.deepLinkScheme) {
+        if !valid(0, manifest.deepLinkScheme) {
             diagnostics.append(.init(
                 code: "INVALID_SCHEME",
                 severity: .error,
@@ -936,7 +887,7 @@ public enum RouteValidator {
                     message: "Route id must not be empty."
                 ))
             } else {
-                if !matches(idRegex, route.id) {
+                if !valid(1, route.id) {
                     diagnostics.append(.init(
                         code: "ROUTE_ID_INVALID",
                         severity: .error,
@@ -1073,7 +1024,9 @@ public enum RouteValidator {
             var previousToRoute: String?
             for (sIndex, step) in flow.steps.enumerated() {
                 let sPrefix = "\(prefix).steps[\(sIndex)]"
-                if !routeIDs.contains(step.fromRoute) {
+                let faults = faber_graph_edge_v1(routeIDs.contains(step.fromRoute), routeIDs.contains(step.toRoute),
+                                                previousToRoute == nil || previousToRoute == step.fromRoute)
+                if faults & 1 != 0 {
                     diagnostics.append(.init(
                         code: "BROKEN_FLOW_EDGE",
                         severity: .error,
@@ -1081,7 +1034,7 @@ public enum RouteValidator {
                         message: "Flow '\(flow.id)' step \(sIndex) references unknown fromRoute '\(step.fromRoute)'."
                     ))
                 }
-                if !routeIDs.contains(step.toRoute) {
+                if faults & 2 != 0 {
                     diagnostics.append(.init(
                         code: "BROKEN_FLOW_EDGE",
                         severity: .error,
@@ -1089,7 +1042,7 @@ public enum RouteValidator {
                         message: "Flow '\(flow.id)' step \(sIndex) references unknown toRoute '\(step.toRoute)'."
                     ))
                 }
-                if let prev = previousToRoute, prev != step.fromRoute {
+                if faults & 4 != 0, let prev = previousToRoute {
                     diagnostics.append(.init(
                         code: "DISCONTINUOUS_FLOW_EDGE",
                         severity: .error,
@@ -1133,8 +1086,7 @@ public enum RouteValidator {
             return
         }
 
-        if deepLink.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
-            || deepLink.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) {
+        if !valid(3, deepLink) {
             diagnostics.append(.init(
                 code: "INVALID_DEEPLINK",
                 severity: .error,
@@ -1144,26 +1096,7 @@ public enum RouteValidator {
             return
         }
 
-        // Validate balanced template placeholders `{param}`
-        var depth = 0
-        var emptyPlaceholder = false
-        var insideToken = ""
-        for ch in deepLink {
-            if ch == "{" {
-                depth += 1
-                if depth > 1 { break }
-                insideToken = ""
-            } else if ch == "}" {
-                depth -= 1
-                if depth < 0 { break }
-                if insideToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    emptyPlaceholder = true
-                }
-            } else if depth == 1 {
-                insideToken.append(ch)
-            }
-        }
-        if depth != 0 || emptyPlaceholder {
+        if !valid(2, deepLink) {
             diagnostics.append(.init(
                 code: "INVALID_DEEPLINK_TEMPLATE",
                 severity: .error,
@@ -1200,7 +1133,7 @@ public enum RouteValidator {
 
         let expected = expectedScheme.lowercased()
         let isHTTP = (scheme == "http" || scheme == "https")
-        if scheme != expected && !(isHTTP && platforms == [.web]) {
+        if !faber_link_admit_v1(false, scheme == expected, isHTTP, platforms == [.web]) {
             diagnostics.append(.init(
                 code: "DEEPLINK_SCHEME_MISMATCH",
                 severity: .error,
@@ -1217,59 +1150,14 @@ public enum RouteValidator {
         stepIndex: Int,
         diagnostics: inout [RouteValidationDiagnostic]
     ) {
-        switch action.kind {
-        case .tap:
-            let hasTarget = !(action.target?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-            let hasCoords = action.x != nil && action.y != nil
-            if !hasTarget && !hasCoords {
-                diagnostics.append(.init(
-                    code: "INVALID_FLOW_ACTION",
-                    severity: .error,
-                    path: path,
-                    message: "Flow '\(flowId)' step \(stepIndex) 'tap' action requires either 'target' or both 'x' and 'y'."
-                ))
-            }
-        case .type:
-            if action.text?.isEmpty ?? true {
-                diagnostics.append(.init(
-                    code: "INVALID_FLOW_ACTION",
-                    severity: .error,
-                    path: path,
-                    message: "Flow '\(flowId)' step \(stepIndex) 'type' action requires non-empty 'text'."
-                ))
-            }
-        case .swipe:
-            if action.x == nil || action.y == nil || action.endX == nil || action.endY == nil {
-                diagnostics.append(.init(
-                    code: "INVALID_FLOW_ACTION",
-                    severity: .error,
-                    path: path,
-                    message: "Flow '\(flowId)' step \(stepIndex) 'swipe' action requires x, y, endX, and endY."
-                ))
-            }
-        case .posture:
-            if action.posture == nil {
-                diagnostics.append(.init(
-                    code: "INVALID_FLOW_ACTION",
-                    severity: .error,
-                    path: path,
-                    message: "Flow '\(flowId)' step \(stepIndex) 'posture' action requires a 'posture' value."
-                ))
-            }
-        case .wait:
-            if let ms = action.durationMs, ms < 0 {
-                diagnostics.append(.init(
-                    code: "INVALID_FLOW_ACTION",
-                    severity: .error,
-                    path: path,
-                    message: "Flow '\(flowId)' step \(stepIndex) 'wait' action durationMs must be >= 0."
-                ))
-            }
+        guard !action.validInput else { return }
+        let message = switch action.kind {
+        case .tap: "Flow '\(flowId)' step \(stepIndex) 'tap' action requires either 'target' or both 'x' and 'y'."
+        case .type: "Flow '\(flowId)' step \(stepIndex) 'type' action requires non-empty 'text'."
+        case .swipe: "Flow '\(flowId)' step \(stepIndex) 'swipe' action requires x, y, endX, and endY."
+        case .posture: "Flow '\(flowId)' step \(stepIndex) 'posture' action requires a 'posture' value."
+        case .wait: "Flow '\(flowId)' step \(stepIndex) 'wait' action durationMs must be >= 0."
         }
-    }
-
-    private static func matches(_ regex: NSRegularExpression, _ value: String) -> Bool {
-        let range = NSRange(value.startIndex..<value.endIndex, in: value)
-        return regex.firstMatch(in: value, options: [], range: range) != nil
+        diagnostics.append(.init(code: "INVALID_FLOW_ACTION", severity: .error, path: path, message: message))
     }
 }

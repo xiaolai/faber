@@ -281,6 +281,43 @@ pub extern "C" fn faber_surface_input_v1(i: SurfaceInput) -> u8 {
     preview(surface, i.op, i.norm, i.xy, bounded)
 }
 
+/// A session binding alone cannot attest provision of a named desktop.
+/// 0 leaves capability state untouched, 1 unknown, 2 provisioned.
+#[no_mangle]
+pub extern "C" fn faber_named_ready_v1(
+    desktop: bool,
+    receipt: bool,
+    success: bool,
+    ready: bool,
+    provisioned: bool,
+    matched: bool,
+) -> u8 {
+    if !desktop || !receipt {
+        0
+    } else if success && matched && (ready || provisioned) {
+        2
+    } else {
+        1
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_scene_status_v1(
+    named: bool,
+    running: bool,
+    live: bool,
+    asleep: bool,
+    paused: bool,
+) -> u8 {
+    if asleep || paused {
+        2
+    } else if named && (running || live) {
+        1
+    } else {
+        0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -188,6 +188,7 @@ struct FaberErrorLogTests {
         #expect(FaberErrorLog.parseDuration("15m") == 900)
         #expect(FaberErrorLog.parseDuration("1h") == 3600)
         #expect(FaberErrorLog.parseDuration("24h") == 86_400)
+        #expect(FaberErrorLog.parseDuration("1e308d") == nil)
         #expect(FaberErrorLog.parseDuration("bad") == nil)
     }
 }

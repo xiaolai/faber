@@ -8,6 +8,36 @@ import Testing
 
 @Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
+    @Test(arguments: [false, true]) func delayedListenerEOFDoesNotRemoveReplacementStream(controlFirst: Bool) throws {
+        func pair() throws -> (UnixSocket, UnixSocket) {
+            var fds: [Int32] = [-1, -1]
+            try #require(socketpair(AF_UNIX, SOCK_STREAM, 0, &fds) == 0)
+            return try (UnixSocket(descriptor: fds[0], timeout: 2), UnixSocket(descriptor: fds[1], timeout: 2))
+        }
+        let hub = MediaHub(allowsListeners: true)
+        defer { hub.stop() }
+        let peer = Data([1])
+        let (old, reader) = try pair()
+        let (new, next) = try pair()
+        #expect(hub.attachListener(old, peer: peer))
+        #expect(!hub.attachListener(new, peer: peer))
+        _ = try hub.subscribe(session: "s1", generation: 1, maxFps: nil, peer: peer, dedicated: false)
+        try hub.publish(frame(1))
+        #expect(try reader.readFrame() == frame(1))
+        reader.close()
+        if controlFirst {
+            _ = try hub.subscribe(session: "s1", generation: 1, maxFps: nil, peer: peer, dedicated: false)
+            hub.detachListener(peer, socket: old)
+        }
+        try #require(hub.attachListener(new, peer: peer))
+        hub.detachListener(peer, socket: old)
+        #expect(try next.readFrame() == frame(1))
+        try hub.publish(frame(2))
+        #expect(try next.readFrame() == frame(2))
+        hub.detachListener(peer, socket: new)
+        #expect(!hub.hasSubscribers(session: "s1"))
+    }
+
     @Test func previewRetriesOnlyTransientCaptureAndKeepsRPCDetails() {
         let timeout = LiveRuntimeError.ioFailed("No fresh mobile video frame.")
         #expect(PreviewFailure(timeout, consecutive: 1).retry)

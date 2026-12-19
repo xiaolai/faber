@@ -1,3 +1,4 @@
+import FaberRust
 import FaberRuntime
 import Foundation
 
@@ -119,13 +120,13 @@ enum RoutesCommands {
         let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
         let manifestURL = RouteManifest.manifestURL(inRepo: repoURL)
 
-        if fm.fileExists(atPath: manifestURL.path) && !force {
+        let plan = faber_route_start_v1(fm.fileExists(atPath: manifestURL.path), force,
+                                       appName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+        if plan == 0 {
             throw CLIError.runtime("Route manifest already exists at '\(manifestURL.path)'. Pass --force to overwrite.")
         }
 
-        let resolvedApp = appName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            ? appName!
-            : repoURL.lastPathComponent
+        let resolvedApp = plan == 2 ? (appName ?? repoURL.lastPathComponent) : repoURL.lastPathComponent
         let manifest = RouteManifest.starter(app: resolvedApp, deepLinkScheme: scheme)
         try manifest.save(to: manifestURL)
 

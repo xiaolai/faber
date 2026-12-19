@@ -205,14 +205,12 @@ extension WorkbenchViewModel {
                 guard action != .keep else { continue }
                 targets[idx].bindSession(session.session)
                 if action == .desktop || action == .invalidate {
-                    targets[idx].runtimeStatus = "VERIFIED"
-                    targets[idx].runtimeRemediation = nil
                     if action == .invalidate { invalidateLinuxScene(at: idx, epoch: session.epoch) }
                     applyLinuxMetadata(session, at: idx)
                 }
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
-                targets[idx].isAsleep = (status == "asleep" || status == "paused")
+                targets[idx].isAsleep = WorkbenchWorkflow.sceneState(session.session, status) == .asleep
                 switch WorkbenchWorkflow.status(media: targets[idx].mediaError != nil,
                     refresh: targets[idx].linuxRefreshError != nil, preserve: preservingErrors, prior: targets[idx].lastError != nil,
                     asleep: targets[idx].isAsleep, sampled: captureKind == .sampledPreview,
@@ -624,7 +622,7 @@ extension WorkbenchViewModel {
             let effect = WorkbenchEffects.after(.started,
                 current: targets[updatedIdx].lifecycleOperation == .starting,
                 valid: summary.targetId == targetId && matchesProject(summary, target: target),
-                ok: !summary.session.isEmpty && (summary.status == "running" || summary.status == "live"))
+                ok: WorkbenchWorkflow.sceneState(summary.session, summary.status) == .running)
             guard effect != .discard else { return }
             guard effect == .attach else {
                 throw DaemonClientError.invalidResponse("Session start did not identify the requested target.")
@@ -632,8 +630,6 @@ extension WorkbenchViewModel {
             let captureKind = summary.resolvedCaptureKind
             targets[updatedIdx].bindSession(summary.session)
             if target.desktop != nil {
-                targets[updatedIdx].runtimeStatus = "VERIFIED"
-                targets[updatedIdx].runtimeRemediation = nil
                 targets[updatedIdx].viewport = summary.viewport ?? viewport
                 targets[updatedIdx].appliedRouteID = WorkbenchWorkflow.scene(
                     summary.routeId ?? "populated", target: target.id, manifest: manifest)
@@ -756,9 +752,12 @@ extension WorkbenchViewModel {
             let receipt = try await daemonClient.provisionTarget(
                 platform: target.platform, name: target.desktop?.defaultDevice, dryRun: false
             )
+            let readiness = WorkbenchWorkflow.namedReadiness(receipt, device: target.desktop?.defaultDevice,
+                                                             platform: target.platform)
+            let accepted = readiness.map { $0 == "VERIFIED" } ?? receipt.ok
             let next = WorkbenchEffects.after(.provisioned, current: context == projectContext,
                 valid: receipt.platform == target.platform.rawValue &&
-                    (target.desktop == nil || receipt.name == target.desktop?.defaultDevice), ok: receipt.ok)
+                    (target.desktop == nil || receipt.name == target.desktop?.defaultDevice), ok: accepted)
             guard next != .discard else { return }
             guard next == .probe else {
                 throw DaemonClientError.invalidResponse("Provisioning receipt belongs to a different target.")
@@ -766,11 +765,11 @@ extension WorkbenchViewModel {
             await refreshRuntimeCapabilities()
             guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             let effect = WorkbenchEffects.after(.probed, current: targets[updatedIdx].lifecycleOperation == .provisioning,
-                                                 ok: receipt.ok, bound: targets[updatedIdx].sessionId != nil)
+                                                 ok: accepted, bound: targets[updatedIdx].sessionId != nil)
             guard effect != .discard else { return }
             targets[updatedIdx].lifecycleOperation = nil
-            if target.desktop != nil {
-                targets[updatedIdx].runtimeStatus = receipt.ok ? "VERIFIED" : "UNKNOWN"
+            if let readiness {
+                targets[updatedIdx].runtimeStatus = readiness
                 targets[updatedIdx].runtimeRemediation = receipt.remediation
             }
             if let remediation = receipt.remediation, !remediation.isEmpty {
@@ -779,7 +778,7 @@ extension WorkbenchViewModel {
             let detailText = receipt.remediation ?? receipt.status
             recordLedgerEntry(
                 kind: "target.provision",
-                verdict: receipt.ok ? "READY" : receipt.status.uppercased(),
+                verdict: accepted ? "READY" : receipt.status.uppercased(),
                 detail: "\(target.displayTitle): \(detailText)"
             )
             if effect == .online || effect == .offline {

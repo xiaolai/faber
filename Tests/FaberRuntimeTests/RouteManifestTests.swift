@@ -4,6 +4,16 @@ import Testing
 
 @Suite("RouteManifest & RouteValidator Tests")
 struct RouteManifestTests {
+    @Test func loopbackAndQueryBoundaries() throws {
+        #expect(RouteManifest.normalizedWebBaseURL("localhost.example") == "https://localhost.example")
+        #expect(RouteManifest.normalizedWebBaseURL("localhost:8000") == "http://localhost:8000")
+        let manifest = RouteManifest.starter(app: "demo")
+        let route = try #require(manifest.routes.first)
+        let url = manifest.resolveDeepLink(for: route, fixture: "x&theme=dark#section")
+        #expect(url.contains("fixture=x%26theme%3Ddark%23section"))
+        #expect(!url.contains("&theme="))
+    }
+
     @Test("Starter manifest round-trips JSON and passes strict validation")
     func starterManifestValid() throws {
         let manifest = RouteManifest.starter(app: "Gravitas", deepLinkScheme: "gravitas")
