@@ -206,7 +206,14 @@ struct CLIMCPParityGateTests {
             }
         case "array":
             let items = try #require(property["items"] as? [String: Any], "\(path) array missing items schema")
-            #expect(items["type"] as? String == "string", "\(path) array items.type must be 'string'")
+            let coordinates = ["norm", "delta", "xy", "endXY"].map { "faber_target.action." + $0 }
+            if coordinates.contains(path) {
+                #expect(items["type"] as? String == "number", "\(path) requires numeric coordinates")
+                #expect(property["minItems"] as? Int == 2)
+                #expect(property["maxItems"] as? Int == 2)
+            } else {
+                #expect(items["type"] as? String == "string", "\(path) array items.type must be 'string'")
+            }
         case "object":
             try checkClosedObject(property, path: path)
         default:
