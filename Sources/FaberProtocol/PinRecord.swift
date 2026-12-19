@@ -128,11 +128,8 @@ extension PinRecord {
     /// comparable observation with positive measurements can clear one.
     package func cachedVerdict(observation: InspectObservation?, audit: AuditReceipt?) -> Verification {
         guard let observation, let current = matchingNode(in: observation),
-              let ref = current.ref, let audit, !measuredRuleIds.isEmpty else { return .needsALook }
-        let failed = audit.findings.contains {
-            $0.ref == ref && measuredRuleIds.contains($0.ruleId)
-                && $0.confidence == .measured && $0.mutedReason == nil
-        }
+              current.ref != nil, let audit, !measuredRuleIds.isEmpty else { return .needsALook }
+        let failed = WorkbenchWorkflow.pinRuleIDs(node: current, audit: audit).contains { measuredRuleIds.contains($0) }
         return Self.verdict(eligible: true, failed: failed, complete: false)
     }
 }

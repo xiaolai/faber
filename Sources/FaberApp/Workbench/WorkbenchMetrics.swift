@@ -130,7 +130,6 @@ enum WorkbenchMetrics {
     static let pinPopoverAnchorDefaultX: Double = 0.5
     static let pinPopoverAnchorDefaultY: Double = 0.35
     static let pinMarkerSize: CGFloat = 22
-    static let pinMaxCandidates: Int = 3
     static let pinCropThumbHeight: CGFloat = 72
     static let shaPrefixLength: Int = 12
     static let shaShardLength: Int = 2

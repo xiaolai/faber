@@ -13,14 +13,9 @@ extension WorkbenchViewModel {
             hoveredSiblingGapPt = nil
             return
         }
-        let candidates = hitTestNodes(in: obs, normalizedX: nx, normalizedY: ny)
-        guard let primary = candidates.first else {
-            hoveredNode = nil
-            hoveredSiblingGapPt = nil
-            return
-        }
-        hoveredNode = primary
-        hoveredSiblingGapPt = Self.computeNearestSiblingGap(for: primary, in: obs.nodes)
+        let selection = WorkbenchWorkflow.pinSelection(in: obs, nx: nx, ny: ny)
+        hoveredNode = selection.nodes.first
+        hoveredSiblingGapPt = selection.gap
     }
 
     private func pinScreen(for target: WorkbenchTargetState) -> String {
@@ -40,21 +35,16 @@ extension WorkbenchViewModel {
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
         guard let target = targetState(id: targetId), WorkbenchWorkflow.pinAllowed(
             applying: target.isApplying, missingScene: target.needsPreviewScene) else { return nil }
-        let candidates: [InspectNode]
-        if let obs = target.latestObservation {
-            candidates = Array(hitTestNodes(in: obs, normalizedX: normalizedX, normalizedY: normalizedY).prefix(WorkbenchMetrics.pinMaxCandidates))
-        } else {
-            candidates = []
-        }
+        let selection = WorkbenchWorkflow.pinSelection(in: target.latestObservation, nx: normalizedX, ny: normalizedY)
         let draft = PendingPinDraft(
             targetId: targetId,
             sessionId: target.sessionId,
             epoch: target.epoch,
             screenID: pinScreen(for: target),
-            nx: min(max(normalizedX, 0), 1),
-            ny: min(max(normalizedY, 0), 1),
-            candidateNodes: candidates,
-            selectedNodeIndex: candidates.isEmpty ? nil : 0,
+            nx: selection.nx,
+            ny: selection.ny,
+            candidateNodes: selection.nodes,
+            selectedNodeIndex: selection.nodes.indices.first,
             note: ""
         )
         pendingPinDraft = draft
@@ -81,14 +71,7 @@ extension WorkbenchViewModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let finalNote = (cleanedNote?.isEmpty == false) ? cleanedNote : nil
 
-        let measuredRules: [String]
-        if let chosenNode, let ref = chosenNode.ref, let findings = target.auditReceipt?.findings {
-            measuredRules = findings
-                .filter { $0.confidence == .measured && $0.ref == ref && $0.mutedReason == nil }
-                .map(\.ruleId)
-        } else {
-            measuredRules = []
-        }
+        let measuredRules = WorkbenchWorkflow.pinRuleIDs(node: chosenNode, audit: target.auditReceipt)
 
         let scenario = PinRecord.Scenario(
             name: target.desktop == nil ? selectedScenarioName : screenDisplayTitle(for: draft.screenID),
@@ -324,43 +307,5 @@ extension WorkbenchViewModel {
         guard let pin = pins.first(where: { $0.pinId == id }),
               let target = targetState(id: pin.targetId) else { return .needsALook }
         return pin.cachedVerdict(observation: target.latestObservation, audit: target.auditReceipt)
-    }
-
-    private func hitTestNodes(in obs: InspectObservation, normalizedX: Double, normalizedY: Double) -> [InspectNode] {
-        let width = obs.viewport?.width ?? Double(obs.frame.clean.px[0])
-        let height = obs.viewport?.height ?? Double(obs.frame.clean.px[1])
-        let px = normalizedX * width
-        let py = normalizedY * height
-
-        return obs.nodes
-            .filter { node in
-                let b = node.hit ?? node.bounds
-                return px >= b.x && px <= (b.x + b.width) && py >= b.y && py <= (b.y + b.height)
-            }
-            .sorted { lhs, rhs in
-                let lArea = lhs.bounds.width * lhs.bounds.height
-                let rArea = rhs.bounds.width * rhs.bounds.height
-                if abs(lArea - rArea) > 0.5 {
-                    return lArea < rArea
-                }
-                return lhs.interactive && !rhs.interactive
-            }
-    }
-
-    private static func computeNearestSiblingGap(for node: InspectNode, in nodes: [InspectNode]) -> Double? {
-        let siblings = nodes.filter { other in
-            other.ref != node.ref && ((node.parentRef != nil && other.parentRef == node.parentRef) || (node.rowGroup != nil && other.rowGroup == node.rowGroup))
-        }
-        guard !siblings.isEmpty else { return nil }
-        var bestGap: Double?
-        for sib in siblings {
-            let dx = max(0, max(sib.bounds.x - (node.bounds.x + node.bounds.width), node.bounds.x - (sib.bounds.x + sib.bounds.width)))
-            let dy = max(0, max(sib.bounds.y - (node.bounds.y + node.bounds.height), node.bounds.y - (sib.bounds.y + sib.bounds.height)))
-            let dist = (dx > 0 && dy > 0) ? hypot(dx, dy) : max(dx, dy)
-            if bestGap == nil || dist < bestGap! {
-                bestGap = dist
-            }
-        }
-        return bestGap
     }
 }

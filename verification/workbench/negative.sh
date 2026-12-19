@@ -11,3 +11,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `lifecycle` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/ && muted == 0 { 1 }/{ 1 }/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&1; then
+    echo "Muted finding was allowed" >&2
+    exit 1
+fi
+grep -F 'error: `pin_finding` has goals' "$scratch/log"

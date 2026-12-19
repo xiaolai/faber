@@ -189,6 +189,55 @@ pub fn runtime_failure(incompatible:u64, unavailable:u64, desktop:u64, known:u64
     else if unavailable == 1 && (desktop == 1 || known == 0) { 2 } else { 0 }
 }
 
+#[total]
+pub fn pin_hit(horizontal:u64, vertical:u64, hidden:u64) -> u64
+    ensures { hidden ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (horizontal ≡ 1) × (vertical ≡ 1) }
+    ensures { hidden ≡ 0 → horizontal ≡ 1 → vertical ≡ 1 → result ≡ 1 }
+{
+    if hidden == 0 && horizontal == 1 && vertical == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pin_before(tied:u64, smaller:u64, interactive:u64, other:u64) -> u64
+    ensures { tied ≡ 1 → interactive ≡ 1 → other ≡ 0 → result ≡ 1 }
+    ensures { tied ≡ 1 → other ≡ 1 → result ≡ 0 }
+    ensures { tied ≡ 0 → smaller ≡ 1 → result ≡ 1 }
+    ensures { tied ≡ 0 → smaller ≡ 0 → result ≡ 0 }
+{
+    if tied == 1 {
+        if interactive == 1 && other == 0 { 1 } else { 0 }
+    } else if smaller == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pin_sibling(identical:u64, parent:u64, row:u64) -> u64
+    ensures { identical ≡ 1 → result ≡ 0 }
+    ensures { parent ≡ 0 → row ≡ 0 → result ≡ 0 }
+    ensures { identical ≡ 0 → parent ≡ 1 → result ≡ 1 }
+    ensures { identical ≡ 0 → row ≡ 1 → result ≡ 1 }
+{
+    if identical == 0 && (parent == 1 || row == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn pin_finding(measured:u64, matching:u64, muted:u64, runtime:u64) -> u64
+    ensures { runtime ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (measured ≡ 1) × (matching ≡ 1) × (muted ≡ 0) }
+    ensures { runtime ≡ 1 → measured ≡ 1 → matching ≡ 1 → muted ≡ 0 → result ≡ 1 }
+{
+    if runtime == 1 && measured == 1 && matching == 1 && muted == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn pin_limit(n:u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { n < 3 → result ≡ n }
+    ensures { 3 ≤ n → result ≡ 3 }
+{
+    if n < 3 { n } else { 3 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -208,12 +257,13 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
            matrix(a,b,c,platform,cross),session(duplicate,same,cross,declared,count,a),
            sync_next(current,duplicate,same,cross), lifecycle(current,duplicate,same,cross,a,b),
-           runtime_failure(a,b,c,duplicate));
+           runtime_failure(a,b,c,duplicate),pin_hit(a,b,c),pin_before(duplicate,same,cross,c),
+           pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count));
     }
 }

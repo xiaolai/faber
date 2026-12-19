@@ -15,6 +15,8 @@ def main(model, rust):
              for n, d, s, x, a, b, c in itertools.product((0, 1, 2, 127, 128, maximum), *([flag] * 6))]
     rows += [(n, d, s, x, platform, 1, 1, stage, a, b, c)
              for n, d, s, x, a, b, c, platform, stage in itertools.product((0, 1, 2), *([flag] * 6), range(3), range(7))]
+    rows += [(n, d, s, x, 0, 0, 1, 0, a, b, c)
+             for n, d, s, x, a, b, c in itertools.product(range(8), *([flag] * 6))]
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     def run(*args):
         return subprocess.check_output(args, text=True, input=data, timeout=60).splitlines()
@@ -40,6 +42,7 @@ def main(model, rust):
                      8 - b if s and x else 9, 0, 0)
         expected_policy.extend([sync[generation] if d else 0, lifecycle[generation] if d else 0,
                                 1 if a else 2 if b and (c or not d) else 0])
+        expected_policy.extend([a*b*(1-c), x*(1-c) if d else s, (1-d)*max(a,b), a*s*x*(1-c), min(n,3)])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

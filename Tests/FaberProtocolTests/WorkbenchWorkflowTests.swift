@@ -85,3 +85,25 @@ extension WorkbenchWorkflowTests {
         #expect(WorkbenchWorkflow.matrix(sandbox: false, path: "faber.yaml", verdict: "FAIL") == .formal)
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func pinSelectionUsesCaptureTransformAndExcludesHiddenLayers() throws {
+        let frame = try InspectFrame(clean: .init(image: "a.png", px: [400, 320]), unit: .csspx,
+                                     toPx: [2, 0, 0, 2, 20, 10], captureKind: .settledStill)
+        let rect = try AgentRect(x: 2, y: 2, width: 10, height: 10)
+        func node(_ index: Int) -> InspectNode {
+            InspectNode(ref: "@e\(index)", role: "button", name: "Save", bounds: rect,
+                        interactive: index == 5, enabled: true)
+        }
+        var nodes = (1...5).map(node)
+        nodes[0].visible = false
+        let observation = try InspectObservation(
+            session: "s-pin", epoch: 1, snapshot: "pin", revision: 1, platform: .web,
+            frame: frame, nodes: nodes, consistency: .instrumented, settle: .stable)
+        let hit = WorkbenchWorkflow.pinSelection(in: observation, nx: 30.0 / 400, ny: 20.0 / 320)
+        #expect(hit.nodes.compactMap(\.ref) == ["@e5", "@e2", "@e3"])
+        #expect(hit.gap == nil)
+        let area = WorkbenchWorkflow.pinSelection(in: nil, nx: -1, ny: 2)
+        #expect(area.nx == 0 && area.ny == 1 && area.nodes.isEmpty)
+    }
+}

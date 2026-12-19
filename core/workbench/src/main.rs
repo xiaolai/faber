@@ -78,6 +78,11 @@ fn main() -> ExitCode {
                     faber_sync_next_v1(nums[7] as u8, d, s, x),
                     faber_lifecycle_v1(nums[7] as u8, d, s, x, a, b),
                     faber_runtime_failure_v1(a, b, c, d),
+                    pin_hit(a, b, c) as u8,
+                    pin_before(d, s, x, c) as u8,
+                    pin_sibling(d, a, b) as u8,
+                    faber_pin_finding_v1(s, x, c, a) as u8,
+                    pin_limit(nums[0]),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

@@ -47,7 +47,7 @@ extension DaemonRouter {
                   selection.platform.map({ $0 == observation.platform }) != false else {
                 throw JSONRPCError.invalid("Pin location or session identity does not match the capture.")
             }
-            let candidates = evidence.candidates(x: selection.nx, y: selection.ny)
+            let candidates = WorkbenchWorkflow.pinSelection(in: observation, nx: selection.nx, ny: selection.ny).nodes
             if request.op == "candidates" {
                 return .object(["candidates": try JSONValue(encoding: candidates), "snapshot": .string(observation.snapshot)])
             }
@@ -173,9 +173,7 @@ extension DaemonRouter {
             "live": .bool(true), "session": .string(observation.session), "snapshot": .string(observation.snapshot)
         ])).decode(AuditReceipt.self)
         guard receipt.status != .skipped else { throw JSONRPCError.offline("Live measurements unavailable.") }
-        return Set(receipt.findings.filter {
-            $0.ref == node.ref && $0.confidence == .measured && $0.tier == .runtime && $0.mutedReason == nil
-        }.map(\.ruleId))
+        return Set(WorkbenchWorkflow.pinRuleIDs(node: node, audit: receipt))
     }
 
     private func verify(_ stored: SQLiteLedger.StoredPin) throws {
@@ -268,14 +266,6 @@ private struct PinEvidence {
         let m = observation.frame.toPx
         let transform = CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
         return CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height).applying(transform)
-    }
-
-    func candidates(x: Double, y: Double) -> [InspectNode] {
-        let point = CGPoint(x: x * Double(image.width), y: y * Double(image.height))
-        let nodes = observation.nodes.reversed().filter {
-            $0.visible != false && pixels($0.hit ?? $0.bounds).contains(point)
-        }.sorted { $0.bounds.width * $0.bounds.height < $1.bounds.width * $1.bounds.height }
-        return Array(nodes.prefix(3))
     }
 
     func crop(node: InspectNode?, x: Double, y: Double, size: Int = 64, store: ArtifactStore) throws -> String {

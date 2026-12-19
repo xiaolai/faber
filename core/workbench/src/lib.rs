@@ -1,4 +1,6 @@
 //! Compare column admission and posture disclosure. The host owns target identity and UI.
+mod pin;
+pub use pin::*;
 mod effects;
 pub use effects::*;
 mod session;

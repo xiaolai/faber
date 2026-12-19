@@ -40,3 +40,22 @@ bool faber_session_scene_v1(bool populated, bool elevated, bool shifting);
 uint8_t faber_sync_next_v1(uint8_t stage, bool live, bool more, bool ready);
 uint8_t faber_lifecycle_v1(uint8_t stage, bool live, bool valid, bool ok, bool restart, bool bound);
 uint8_t faber_runtime_failure_v1(bool incompatible, bool unavailable, bool desktop, bool known);
+
+#include <stddef.h>
+typedef struct {
+    double x, y, width, height;
+} FaberPinRect;
+typedef struct {
+    FaberPinRect bounds, hit;
+    uint64_t reference, parent, row;
+    bool interactive, has_hit, hidden;
+} FaberPinNode;
+typedef struct {
+    size_t indices[3], count;
+    double gap, nx, ny;
+} FaberPinSelection;
+
+typedef struct { double values[6]; } FaberPinTransform;
+FaberPinSelection faber_pin_select_v1(const FaberPinNode *nodes, size_t count,
+                                     double nx, double ny, double width, double height, FaberPinTransform transform);
+bool faber_pin_finding_v1(bool measured, bool matching, bool muted, bool runtime);
