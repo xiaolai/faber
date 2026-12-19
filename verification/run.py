@@ -1,5 +1,7 @@
 """Build and compare independent Review implementations on a verification host."""
 import argparse
+import contextlib
+import re
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,7 +13,53 @@ import preflight
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
-DOMAINS = ("visual", "policy", "resources", "workbench", "parity", "project", "evidence", "conformance", "icon", "history", "storage", "live")
+# Coverage changes require an explicit review of the comparison space.
+DOMAINS = {
+    "visual": dict(cases=143258, pixelCases=131072),
+    "policy": dict(opticalCases=15625),
+    "resources": dict(cases=168378),
+    "workbench": dict(workbenchCases=34656),
+    "parity": dict(cases=2088, flagCombinations=64),
+    "project": dict(cases=3920),
+    "evidence": dict(cases=32768, flagCombinations=32768),
+    "conformance": dict(conformanceCases=8192),
+    "icon": dict(iconCases=25227),
+    "history": dict(historyCases=64),
+    "storage": dict(storageCases=4756),
+    "live": dict(cases=1792),
+}
+ATLAS = ROOT / "verification/ux_atlas_out/ux_atlas_state.json"
+
+
+def check_coverage(report):
+    def require_hash(record, key):
+        value = record.get(key)
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
+            raise ValueError(f"Missing or invalid {key}")
+
+    cached = json.loads(ATLAS.read_text())
+    ux = report.get("uxAtlas", {})
+    preflight.validate(ux)
+    require_hash(ux, "rustSha256")
+    if (report.get("rattleCommit") != cached["rattle_commit"]
+            or ux.get("models") != cached["models"] or ux.get("sweeps") != cached["sweeps"]
+            or len(ux["rejected"]) != len(cached["negative_controls"])):
+        raise ValueError("Interaction proofs differ from reviewed Atlas")
+    comparison = report.get("comparison", {})
+    if (report.get("depth") != DEPTH or comparison.get("ok") is not True
+            or comparison.get("transitions") != 5031 or comparison.get("searchStates") != 50):
+        raise ValueError("Incomplete Review state search")
+    require_hash(comparison, "traceSha256")
+    domains = report.get("domains", {})
+    if domains.keys() != DOMAINS.keys():
+        raise ValueError("Missing domain results")
+    for name, coverage in DOMAINS.items():
+        result = domains[name]
+        if result.get("ok") is not True or any(result.get(k) != v for k, v in coverage.items()):
+            raise ValueError(f"Incomplete comparison for {name}")
+    for record in (report, *domains.values()):
+        require_hash(record, "modelSha256")
+        require_hash(record, "rustSha256")
 
 
 def digest(path):
@@ -89,18 +137,18 @@ def main():
     mode.add_argument("--upstream", type=Path, help="Rattle language checkout directory")
     mode.add_argument("--check-inputs", type=Path, help="Compare current sources with a saved run")
     args = parser.parse_args()
+    with contextlib.redirect_stdout(sys.stderr):
+        preflight.atlas.run_check()
     if args.check_inputs:
         report = json.loads(args.check_inputs.read_text())
         if report.get("schema") != "faber-verification.v3" or report.get("sources") != sources():
             sys.exit("Verification inputs differ from the report")
-        preflight.validate(report.get("uxAtlas", {}))
-        domains = report.get("domains", {})
-        if (domains.keys() != set(DOMAINS) or any(d.get("ok") is not True for d in domains.values())
-                or report.get("comparison", {}).get("ok") is not True or not report["comparison"].get("transitions")):
-            sys.exit("Incomplete verification report")
+        check_coverage(report)
         print("Verification inputs match")
     else:
-        print(json.dumps(verify(args.upstream.resolve(strict=True), Path.cwd()), indent=2))
+        report = verify(args.upstream.resolve(strict=True), Path.cwd())
+        check_coverage(report)
+        print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":

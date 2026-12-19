@@ -13,6 +13,9 @@ public actor WebDriver: SurfaceDriver {
     private let now: @Sendable () -> Date
     private let renderer = SetOfMarkRenderer()
     private var sessions: [String: Session] = [:]
+    // A replaced viewport can invalidate a snapshot while its write is still
+    // outstanding. Only the original completion may retire that write.
+    private var pendingInputs: [String: UUID] = [:]
     private var ledger: [String: (fingerprint: SHA256.Digest, result: Stored)] = [:]
     private var snapshotSerial = 0
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
@@ -163,7 +166,7 @@ public actor WebDriver: SurfaceDriver {
     /// requiring a usable AX tree or a previously issued element reference.
     public func previewInput(_ request: PreviewInputRequest) async throws -> Data {
         let id = request.session
-        guard let current = sessions[id], current.epoch == request.epoch, !current.dispatching else {
+        guard let current = sessions[id], current.epoch == request.epoch, canDispatch(id) else {
             throw AgentContractError.invalid("Stale web session")
         }
         let page = try await transport.snapshot(session: id)
@@ -171,7 +174,7 @@ public actor WebDriver: SurfaceDriver {
         guard let live = sessions[id], InteractionPolicy.allowsInput(
             sessionMatches: live.epoch == request.epoch,
             frameMatches: pixelSize(of: page.png) == [request.width, request.height] && scale.isFinite && scale > 0,
-            inputMatches: live.inputGeneration == current.inputGeneration && !live.dispatching
+            inputMatches: live.inputGeneration == current.inputGeneration && canDispatch(id)
         ) else { throw AgentContractError.invalid("Preview resized or input superseded") }
         let action = request.action
         let pixels = action.norm.map {
@@ -213,7 +216,7 @@ public actor WebDriver: SurfaceDriver {
             ledger[request.actionId] = (fingerprint, .failure(failure))
             return failure
         }
-        guard let current = sessions[request.session], current.epoch == request.epoch, !current.dispatching,
+        guard let current = sessions[request.session], current.epoch == request.epoch, canDispatch(request.session),
               let binding = current.latest, binding.snapshot == request.snapshot,
               binding.epoch == request.epoch, now() < binding.expiresAt else { throw stale() }
 
@@ -230,7 +233,7 @@ public actor WebDriver: SurfaceDriver {
             sessionMatches: session.epoch == request.epoch,
             frameMatches: session.latest?.snapshot == binding.snapshot && now() < binding.expiresAt
                 && pixelSize(of: probe.png) == binding.px && probe.devicePixelRatio == binding.scale,
-            inputMatches: session.inputGeneration == current.inputGeneration && !session.dispatching
+            inputMatches: session.inputGeneration == current.inputGeneration && canDispatch(request.session)
         ) else { throw stale() }
         let action = request.action
         let w = Double(binding.px[0]) / binding.scale, h = Double(binding.px[1]) / binding.scale
@@ -355,15 +358,19 @@ public actor WebDriver: SurfaceDriver {
 
     // A second snapshot may have started before this dispatch. Invalidate it
     // even when the reply is lost and even if a reopened session reuses an epoch.
+    private func canDispatch(_ id: String) -> Bool {
+        faber_transport_dispatch_v1(pendingInputs[id] == nil ? 0 : 1) == 1
+    }
+
     private func reserveInput(_ id: String) -> UUID {
         let token = UUID()
         sessions[id]?.inputGeneration = token
-        sessions[id]?.dispatching = true
+        pendingInputs[id] = token
         return token
     }
 
     private func releaseInput(_ id: String, _ token: UUID) {
-        if sessions[id]?.inputGeneration == token { sessions[id]?.dispatching = false }
+        if pendingInputs[id] == token { pendingInputs[id] = nil }
     }
 
     private struct Session {
@@ -371,12 +378,10 @@ public actor WebDriver: SurfaceDriver {
         var logs: LogRingBuffer
         var latest: Binding?
         var inputGeneration = UUID()
-        var dispatching = false
 
         mutating func invalidateInput() {
             latest = nil
             inputGeneration = UUID()
-            dispatching = false
         }
     }
 

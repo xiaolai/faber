@@ -144,6 +144,15 @@ pub extern "C" fn faber_host_allowed_v1(opt_in: u8) -> u8 {
     (escalate([2, 2, opt_in.into(), 0, 0, 0])[0] == 0).into()
 }
 
+/// A single web transport serializes all writers, including forwarded preview
+/// input. Navigation changes the observation, never the pending write.
+#[no_mangle]
+pub extern "C" fn faber_transport_dispatch_v1(pending: u8) -> u8 {
+    const AGENT: u64 = 1;
+    const DISPATCH: u64 = 2;
+    lease([AGENT, 0, pending.into(), 0, DISPATCH])[0] as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

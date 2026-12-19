@@ -316,19 +316,45 @@ struct WebDriverTests {
         #expect(await driver.dispatches() == 1)
     }
 
+    @Test("Changing epoch preserves the outstanding input until the transport finishes")
+    func epochDuringInput() async throws {
+        let transport = SuspendedSnapshot(pauseDispatch: true)
+        let driver = WebDriver(transport: transport, artifacts: FileManager.default.temporaryDirectory)
+        try await driver.open(session: "preview", url: "http://fixture.test/desktop",
+                              width: 220, height: 180, epoch: 8)
+        let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.5])
+        func request(_ epoch: UInt64) throws -> PreviewInputRequest {
+            try PreviewInputRequest(session: "preview", epoch: epoch, width: 220, height: 180, action: tap)
+        }
+        let old = try request(8)
+        let next = try request(9)
+        let task = Task { try await driver.previewInput(old) }
+        defer { transport.release.continuation.finish() }
+        for await _ in transport.started.stream {}
+        await driver.syncEpoch(9, for: "preview")
+        await #expect(throws: AgentContractError.self) { try await driver.previewInput(next) }
+        transport.release.continuation.finish()
+        await #expect(throws: AgentContractError.self) { try await task.value }
+        _ = try await driver.previewInput(next)
+        #expect(await driver.dispatches() == 2)
+    }
+
     private actor SuspendedSnapshot: WebContextTransport {
         let started = AsyncStream<Void>.makeStream()
         let release = AsyncStream<Void>.makeStream()
         let base = InMemoryWebTransport()
         var first = true
+        let pauseDispatch: Bool
+
+        init(pauseDispatch: Bool = false) { self.pauseDispatch = pauseDispatch }
 
         func open(session: String, url: String, width: Int, height: Int) async throws {
             try await base.open(session: session, url: url, width: width, height: height)
         }
 
         func snapshot(session: String) async throws -> WebPageSnapshot {
-            let pause = first
-            first = false
+            let pause = first && !pauseDispatch
+            if pause { first = false }
             if pause { started.continuation.finish() }
             let page = try await base.snapshot(session: session)
             if pause { for await _ in release.stream {} }
@@ -336,7 +362,12 @@ struct WebDriverTests {
         }
 
         func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot {
-            try await base.perform(session: session, action: action)
+            if first && pauseDispatch {
+                first = false
+                started.continuation.finish()
+                for await _ in release.stream {}
+            }
+            return try await base.perform(session: session, action: action)
         }
 
         func launches() async -> Int { await base.launches() }

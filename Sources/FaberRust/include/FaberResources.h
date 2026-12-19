@@ -13,3 +13,4 @@ uint8_t faber_evict_before_v1(uint8_t pressure, uint64_t priority, uint64_t last
 
 uint8_t faber_observation_input_allowed_v1(uint8_t session, uint8_t frame, uint8_t input);
 uint8_t faber_host_allowed_v1(uint8_t opt_in);
+uint8_t faber_transport_dispatch_v1(uint8_t pending);
