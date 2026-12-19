@@ -54,14 +54,21 @@ enum OrthogonalCommands {
             let daemonVersion = healthObj["version"] as? String
             let drift = daemonVersionDrift(daemonVersion: daemonVersion)
             var sessionsArray: [Any] = []
+            var listed = false
             if let listResult = try? daemonCallResult(method: "session.list", params: [:]),
                listResult.exitCode == 0,
                let listObj = (try? JSONSerialization.jsonObject(with: listResult.data)) as? [String: Any],
                let rawSessions = listObj["sessions"] as? [Any] {
                 sessionsArray = rawSessions
+                listed = true
             }
+            let errors = try LiveWallStateStore().errorsReport(limit: 10)
             var payload: [String: Any] = [
-                "ok": true,
+                "ok": listed && errors.ok && !drift.mismatch && healthObj["pid"] != nil,
+                "scope": "daemonAndDiagnostics",
+                "sessionListAvailable": listed,
+                "activeErrorCount": errors.activeErrorCount,
+                "workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(errors.workbench)),
                 "mode": "daemon",
                 "profile": FaberRuntimeProfile.current.kind.rawValue,
                 "version": daemonVersion ?? CLIConstants.version,
@@ -82,7 +89,7 @@ enum OrthogonalCommands {
                 return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: warningStderr, exitCode: 0)
             }
             let mismatchSuffix = drift.mismatch ? " daemonVersionMismatch=true" : ""
-            return CLIOutput(stdout: "mode=daemon sessions=\(sessionsArray.count)\(mismatchSuffix)\n", stderr: warningStderr, exitCode: 0)
+            return CLIOutput(stdout: "mode=daemon workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) sessions=\(listed ? String(sessionsArray.count) : "unknown")\(mismatchSuffix)\n", stderr: warningStderr, exitCode: 0)
         }
         let plane = try SharedWebControl.plane()
         let slots = try SyncBridge.wait { await plane.list() }
@@ -95,6 +102,8 @@ enum OrthogonalCommands {
         let payload: [String: Any] = [
             "ok": true,
             "mode": "local",
+            "scope": "localInventory",
+            "workbench": ["verification": "notRun"],
             "profile": FaberRuntimeProfile.current.kind.rawValue,
             "version": CLIConstants.version,
             "transport": transport,

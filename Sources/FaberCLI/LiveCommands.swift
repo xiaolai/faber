@@ -287,7 +287,7 @@ enum LiveCommands {
             }
             var lines: [String] = ["Faber Live OS Status (host=\(report.host))"]
             for cap in report.capabilities {
-                let state = cap.available ? (cap.implemented ? "READY" : "TOOLS_ONLY") : "UNAVAILABLE"
+                let state = cap.available ? (cap.implemented ? "AVAILABLE" : "TOOLS_ONLY") : "UNAVAILABLE"
                 let toolsSummary = cap.tools.map { "\($0.tool)=\($0.available ? "yes" : "no")" }.joined(separator: ", ")
                 lines.append("  [T\(cap.tier)] \(cap.platform.rawValue): \(state) (\(toolsSummary))")
             }
@@ -296,6 +296,9 @@ enum LiveCommands {
                 for sess in report.activeSessions {
                     lines.append("  \(sess.sessionId) [\(sess.platform.rawValue)] host=\(sess.host) device=\(sess.device ?? "default")")
                 }
+            }
+            if let diagnostics = report.liveErrors.workbench {
+                lines.append("Workbench unverified · last hour: \(diagnostics.errorCount) errors, \(diagnostics.warningCount) warnings")
             }
             if report.liveErrors.activeErrorCount > 0 {
                 lines.append("Live Errors (\(report.liveErrors.activeErrorCount)):")
@@ -828,6 +831,12 @@ enum LiveCommands {
             var lines: [String] = [
                 "Faber Live Errors (active=\(report.activeErrorCount), cleared=\(report.cleared ? "yes" : "no"), path=\(report.stateFilePath))",
             ]
+            if let diagnostics = report.workbench {
+                lines.append("Workbench unverified · last hour: \(diagnostics.errorCount) errors, \(diagnostics.warningCount) warnings")
+                for entry in diagnostics.recent {
+                    lines.append("  \(entry.timestamp) [\(entry.source.rawValue)/\(entry.rpcMethod ?? entry.component)] \(entry.message)")
+                }
+            }
             if let banner = report.lastBannerError {
                 lines.append("  banner [\(banner.platform?.rawValue ?? "global")/\(banner.source)/\(banner.action ?? "-")]: \(banner.message) (\(banner.timestamp))")
             } else if let err = report.lastErrorMessage, !err.isEmpty {

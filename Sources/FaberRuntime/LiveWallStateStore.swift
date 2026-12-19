@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 
 // MARK: - CLI-to-Studio Live Wall Sync State
@@ -265,7 +266,31 @@ public struct LiveWallActivePlatformError: Codable, Equatable, Hashable, Sendabl
 }
 
 /// Machine-readable report returned by `faber live errors [--json]` and embedded inside `faber live status --json`.
+public struct WorkbenchDiagnostics: Codable, Equatable, Hashable, Sendable {
+    // A log query cannot certify that a route can be opened or rendered.
+    public let verification: String
+    public let since: String
+    public let errorCount: Int
+    public let warningCount: Int
+    public let recent: [FaberLogEntry]
+
+    public init(directory: URL, platform: LivePlatform? = nil, limit: Int = 20) {
+        let cutoff = Date().addingTimeInterval(-3600)
+        let entries = FaberErrorLog.read(level: .warn, since: cutoff, limit: .max, directory: directory).filter { entry in
+            guard let platform else { return true }
+            let id = (entry.platform ?? entry.sessionId ?? "").lowercased()
+            return id == platform.rawValue || id.hasPrefix(platform.rawValue + "-")
+        }
+        verification = "notRun"
+        since = FaberErrorLog.formatTimestamp(cutoff)
+        errorCount = entries.filter { $0.level == .error }.count
+        warningCount = entries.count - errorCount
+        recent = Array(entries.suffix(max(0, limit)))
+    }
+}
+
 public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
+    public let workbench: WorkbenchDiagnostics?
     public let ok: Bool
     public let stateFilePath: String
     public let updatedAt: String?
@@ -285,9 +310,11 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
         lastBannerError: LiveBannerError? = nil,
         platformErrors: [LiveWallActivePlatformError] = [],
         errorHistory: [LiveErrorHistoryEntry] = [],
-        cleared: Bool = false
+        cleared: Bool = false,
+        workbench: WorkbenchDiagnostics? = nil
     ) {
-        self.ok = ok
+        self.workbench = workbench
+        self.ok = ok && (workbench?.errorCount ?? 0) == 0
         self.stateFilePath = stateFilePath
         self.updatedAt = updatedAt
         self.activeErrorCount = activeErrorCount
@@ -737,40 +764,20 @@ public final class LiveWallStateStore: @unchecked Sendable {
         limit: Int = LiveWallState.maxErrorHistoryCount,
         clear: Bool = false
     ) throws -> LiveWallErrorsReport {
+        let logs = fileURL == Self.defaultFileURL
+            ? FaberErrorLog.defaultLogsDirectory
+            : fileURL.deletingLastPathComponent().appendingPathComponent("logs")
+        let diagnostics = WorkbenchDiagnostics(directory: logs, platform: filter, limit: limit)
+        let state: LiveWallState
         if clear {
-            let updated = try update { state in
-                state.clearErrors(platform: filter)
-            }
-            let active = updated.activePlatformErrors(platform: filter)
-            let history = updated.normalizedErrorHistory(platform: filter, limit: limit)
-            let banner: LiveBannerError? = {
-                guard let b = updated.lastBannerError else { return nil }
-                if let filter, b.platform != filter { return nil }
-                return b
-            }()
-            let topErr: String? = {
-                if let banner { return banner.message }
-                guard let err = updated.lastErrorMessage, !err.isEmpty else { return nil }
-                if let filter, !err.lowercased().hasPrefix("[\(filter.rawValue)]") { return nil }
-                return err
-            }()
-            let count = active.isEmpty ? ((banner != nil || topErr != nil) ? 1 : 0) : active.count
+            state = try update { $0.clearErrors(platform: filter) }
+        } else if let existing = loadIfExists() {
+            state = existing
+        } else {
             return LiveWallErrorsReport(
-                ok: count == 0,
-                stateFilePath: fileURL.path,
-                updatedAt: updated.updatedAt,
-                activeErrorCount: count,
-                lastErrorMessage: topErr,
-                lastBannerError: banner,
-                platformErrors: active,
-                errorHistory: history,
-                cleared: true
+                ok: !FileManager.default.fileExists(atPath: fileURL.path),
+                stateFilePath: fileURL.path, activeErrorCount: 0, workbench: diagnostics
             )
-        }
-
-        let existing = loadIfExists()
-        guard let state = existing else {
-            return LiveWallErrorsReport.empty(stateFilePath: fileURL.path)
         }
         let active = state.activePlatformErrors(platform: filter)
         let history = state.normalizedErrorHistory(platform: filter, limit: limit)
@@ -795,7 +802,8 @@ public final class LiveWallStateStore: @unchecked Sendable {
             lastBannerError: banner,
             platformErrors: active,
             errorHistory: history,
-            cleared: false
+            cleared: clear,
+            workbench: diagnostics
         )
     }
 
