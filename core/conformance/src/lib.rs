@@ -1,6 +1,7 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
 pub mod grading;
 pub mod receipts;
+pub mod rules;
 pub mod stack;
 pub use receipts::*;
 

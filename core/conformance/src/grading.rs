@@ -109,7 +109,7 @@ fn number(text: &str) -> Option<f64> {
     text.parse::<f64>().ok().filter(|x| x.is_finite())
 }
 
-fn bits<const N: usize>(args: &[&str]) -> Option<[bool; N]> {
+pub(crate) fn bits<const N: usize>(args: &[&str]) -> Option<[bool; N]> {
     if args.len() != N {
         return None;
     }
@@ -204,7 +204,7 @@ pub fn request(line: &str) -> Option<String> {
             }
             .to_string()
         }
-        _ => return None,
+        _ => return crate::rules::decide(op, &f),
     })
 }
 fn hex(ch: u8) -> Option<u32> {

@@ -51,6 +51,7 @@ if __package__ in (None, ""):
     from conformance.analyzers.ts_backend import get_backend_name  # type: ignore[import-not-found]
     from conformance.guidelines import PLATFORMS, platform_key  # type: ignore[import-not-found]
     from conformance.provenance import verify_provenance  # type: ignore[import-not-found]
+    from conformance.core_adapter import evaluate
     from conformance.rules import ALL_RULES, Finding, make_finding  # type: ignore[import-not-found]
     from conformance.tier2 import evaluate_tier2  # type: ignore[import-not-found]
 else:
@@ -81,6 +82,7 @@ else:
     from .analyzers.ts_backend import get_backend_name
     from .guidelines import PLATFORMS, platform_key
     from .provenance import verify_provenance
+    from .core_adapter import evaluate
     from .rules import ALL_RULES, Finding, make_finding
     from .tier2 import evaluate_tier2
 
@@ -696,13 +698,13 @@ def run_gate(
     elif tier2_status == "FAIL":
         tier2_status = "PASS"
 
-    failed = any(f.confidence == "measured" and (f.severity == "error" or
-                 (strict and f.severity == "warning")) for f in filtered)
-    infrastructure = tier2_meta.get("exit_code") == 3
+    failed = any(evaluate("blocks", f.confidence == "measured", f.severity == "error",
+                          f.severity == "warning", strict) for f in filtered)
+    exit_code = evaluate("gate", tier2_meta.get("exit_code") == 3, failed)
 
     receipt: Dict[str, Any] = {
-        "verdict": "SKIPPED" if infrastructure else "FAIL" if failed else "PASS",
-        "exitCode": 3 if infrastructure else int(failed),
+        "verdict": {0: "PASS", 1: "FAIL", 3: "SKIPPED"}[exit_code],
+        "exitCode": exit_code,
         "strict": strict,
         "target": str(target),
         "files_scanned": scanned_count,

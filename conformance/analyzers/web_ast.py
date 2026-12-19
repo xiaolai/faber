@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     HEX_COLOR_RE,
@@ -1836,7 +1837,7 @@ def analyze_ts_html(path: Path, source: str) -> List[Finding]:
             if "var(--" in v_clean:
                 continue
             folded = try_fold_numeric_expr(v_clean, local_consts)
-            if folded is not None and folded != 0.0 and not has_allow_comment(raw_lines, line_no, "TOK-001"):
+            if evaluate("numeric", "layout", folded if folded is not None else "none") and not has_allow_comment(raw_lines, line_no, "TOK-001"):
                 findings.append(
                     make_finding(
                         "TOK-001",

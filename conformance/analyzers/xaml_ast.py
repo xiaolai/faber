@@ -8,6 +8,7 @@ import xml.parsers.expat as expat
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import HEX_COLOR_RE, PLACEHOLDER_PATTERNS, is_token_definition_file
 
@@ -71,7 +72,7 @@ def _is_raw_numeric_thickness(val: str) -> bool:
             nums.append(float(p))
         except ValueError:
             return False
-    return any(x != 0.0 for x in nums)
+    return any(evaluate("numeric", "layout", x) for x in nums)
 
 
 def _parse_xaml_with_lines(source: str) -> Tuple[ET.Element, Dict[int, Tuple[int, int]], bytes]:

@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Set
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     LAUNDERING_CONTAINER_RE,
@@ -133,7 +134,7 @@ def analyze_kotlin(path: Path, source: str) -> List[Finding]:
                 continue
 
             folded = try_fold_numeric_expr(val_expr, local_consts)
-            if folded is not None and folded != 0.0:
+            if evaluate("numeric", "layout", folded if folded is not None else "none"):
                 findings.append(
                     make_finding(
                         "TOK-001",

@@ -12,6 +12,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Set, Tuple
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     CallExpr,
@@ -601,7 +602,7 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
                 )
                 continue
             folded = try_fold_numeric_expr(val_expr, local_consts)
-            if folded is not None and folded != 0.0 and folded != -1.0:
+            if evaluate("numeric", "gtk", folded if folded is not None else "none"):
                 findings.append(
                     make_finding(
                         "TOK-001",

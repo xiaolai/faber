@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+from .core_adapter import evaluate
 from .yaml_compat import loads_yaml
 
 
@@ -359,10 +360,11 @@ def _register_pack_rules() -> None:
     for file in sorted(root.glob("*/rules.yaml")):
         for rule in loads_yaml(file.read_text(encoding="utf-8"))["rules"]:
             rid = rule["id"]
-            if rid in ALL_RULES or rule["tier"] == "rubric":
+            tier = evaluate("register", rid in ALL_RULES, rule["tier"] == "rubric", rule["tier"] == "static")
+            if tier == 0:
                 continue
             ALL_RULES[rid] = RuleSpec(
-                rid, file.parent.name, "tier1" if rule["tier"] == "static" else "tier2",
+                rid, file.parent.name, f"tier{tier}",
                 rule["severity"], rule["title"], rule["description"], canonical_id=rid,
                 legacy_alias=next(iter(rule.get("legacy_aliases") or []), None),
                 confidence=rule["confidence"],
@@ -382,14 +384,15 @@ def make_finding(
     confidence: Optional[str] = None,
 ) -> Finding:
     spec = ALL_RULES[rule_id]
+    overrides, excerpt = evaluate("finding", bool(severity), bool(confidence), "x" + snippet.encode().hex())
     return Finding(
         rule_id=rule_id,
         tier=spec.tier,
-        severity=severity or spec.severity,
+        severity=severity if overrides & 1 else spec.severity,
         message=message,
         path=path,
         line=line,
-        snippet=snippet.strip()[:160],
-        confidence=confidence or spec.confidence,
+        snippet=bytes.fromhex(excerpt).decode(),
+        confidence=confidence if overrides & 2 else spec.confidence,
         legacy_alias=spec.legacy_alias,
     )

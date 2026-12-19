@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from ..core_adapter import evaluate
 from ..rules import Finding, make_finding
 from .common import (
     LAUNDERING_CONTAINER_RE,
@@ -934,7 +935,7 @@ def _check_apple_hig_rules(
             if any(p in rhs for p in SWIFT_TOKEN_PREFIXES):
                 continue
             folded = try_fold_numeric_expr(rhs, local_consts)
-            if folded is not None and folded not in {0.0, 0.5, 1.0}:
+            if evaluate("numeric", "swift", folded if folded is not None else "none"):
                 line_no = line_at_offset(code, m.start())
                 findings.append(
                     make_finding(

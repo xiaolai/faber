@@ -92,6 +92,14 @@ fn main() -> ExitCode {
                 grading::obstacle(native, sdk, a, b, c, d),
             ];
             println!("{grades:?}");
+            let policy = [
+                rules::register(native, sdk, a),
+                u8::from(rules::blocks(native, sdk, a, b)),
+                rules::gate_exit(native, sdk),
+                u8::from(rules::numeric(native, sdk, a, b, c, d)),
+                rules::finding(native, sdk),
+            ];
+            println!("{policy:?}");
         }
         return ExitCode::SUCCESS;
     }

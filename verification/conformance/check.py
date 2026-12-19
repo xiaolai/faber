@@ -24,14 +24,14 @@ def main(model, rust):
     actual = run(rust, "stack-matrix", "--json")
     data = "".join("stack " + line for line in data.splitlines(keepends=True))
     expected = run(model)
-    if len(actual) != len(matrix)*3 or len(expected) != len(matrix)*3:
+    if len(actual) != len(matrix)*4 or len(expected) != len(matrix)*4:
         raise ValueError("incomplete stack comparison")
     for i, (got, want) in enumerate(zip(actual, expected)):
-        row = matrix[i//3]
+        row = matrix[i//4]
         values = list(map(int, want.split()))
-        if len(values) != (7, 6, 5)[i%3] or json.loads(got) != values:
+        if len(values) != (7, 6, 5, 5)[i%4] or json.loads(got) != values:
             raise ValueError((row, want, got))
-    print(json.dumps({"ok": True, "conformanceCases": len(rows), "stackCases": len(matrix)*7, "receiptCases": len(matrix)*6, "gradingCases": len(matrix)*5}))
+    print(json.dumps({"ok": True, "conformanceCases": len(rows), "stackCases": len(matrix)*7, "receiptCases": len(matrix)*6, "gradingCases": len(matrix)*5, "ruleCases": len(matrix)*5}))
 
 
 if __name__ == "__main__":

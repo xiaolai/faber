@@ -61,6 +61,7 @@ if __package__ in (None, ""):
     from conformance.analyzers.swift_ast import is_swift_file_for_platform
     from conformance.rubric import build_rubric, MAX_SCREENS
     from conformance.guidelines import PLATFORMS, get_rule_metadata_map, platform_key  # type: ignore[import-not-found]
+    from conformance.core_adapter import evaluate
     from conformance.rules import ALL_RULES, Finding  # type: ignore[import-not-found]
 else:
     from .analyzers import (
@@ -96,6 +97,7 @@ else:
     from .analyzers.swift_ast import is_swift_file_for_platform
     from .rubric import build_rubric, MAX_SCREENS
     from .guidelines import PLATFORMS, get_rule_metadata_map, platform_key
+    from .core_adapter import evaluate
     from .rules import ALL_RULES, Finding
 
 PLATFORM_EXTENSIONS: Dict[str, Set[str]] = {
@@ -580,15 +582,10 @@ def run_unified_audit(
     inferred_count = sum(1 for f in findings if f["confidence"] == "inferred")
     advisory_count = sum(1 for f in findings if f["confidence"] == "advisory")
 
-    blocking = [
-        f
-        for f in findings
-        if f["confidence"] == "measured" and (f["severity"] == "error" or (strict and f["severity"] == "warning"))
-    ]
-    verdict = Verdict.FAIL if blocking else Verdict.PASS
-    exit_code = EXIT_FAIL if blocking else EXIT_PASS
-    if reason == "INVALID_BASELINE":
-        verdict, exit_code = Verdict.INFRA_ERROR, EXIT_INFRA
+    failed = any(evaluate("blocks", f["confidence"] == "measured", f["severity"] == "error",
+                          f["severity"] == "warning", strict) for f in findings)
+    exit_code = evaluate("gate", reason == "INVALID_BASELINE", failed)
+    verdict = {EXIT_PASS: Verdict.PASS, EXIT_FAIL: Verdict.FAIL, EXIT_INFRA: Verdict.INFRA_ERROR}[exit_code]
 
     return {
         "schemaVersion": "1.0",
