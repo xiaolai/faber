@@ -91,4 +91,36 @@ struct SVGRasterizerTests {
             _ = try SVGRasterizer.rasterize(data: bad, canvasSize: 256)
         }
     }
+
+    @Test("SVG clip, transform, gradient, inherited paint and group opacity compose in one render")
+    func clippedGradient() throws {
+        let xml = ##"""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+          <defs>
+            <clipPath id="mask"><rect x="4" y="8" width="40" height="48"/></clipPath>
+            <linearGradient id="fade">
+              <stop offset="0%" stop-color="#ff0000"/>
+              <stop offset="100%" style="stop-color:#0000ff"/>
+            </linearGradient>
+          </defs>
+          <g transform="translate(8,0)" opacity="0.5" clip-path="url(#mask)" style="fill:url(#fade)">
+            <path d="M0 0h48v64h-48Z"/>
+          </g>
+        </svg>
+        """##
+        let image = try SVGRasterizer.rasterize(data: Data(xml.utf8), canvasSize: 64)
+        let bitmap = try #require(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 256,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue))
+        bitmap.clear(CGRect(x: 0, y: 0, width: 64, height: 64))
+        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: 64, height: 64))
+        let pixels = try #require(bitmap.data).assumingMemoryBound(to: UInt8.self)
+        func channel(_ x: Int, _ c: Int) -> UInt8 { pixels[(32 * 64 + x) * 4 + c] }
+        #expect(channel(10, 3) == 0)
+        #expect(channel(54, 3) == 0)
+        #expect(channel(16, 0) > channel(16, 2))
+        #expect(channel(48, 2) > channel(48, 0))
+        #expect((126...129).contains(Int(channel(32, 3))))
+        withExtendedLifetime(bitmap) {}
+    }
 }

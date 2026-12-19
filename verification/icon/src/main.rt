@@ -1172,6 +1172,54 @@ pub fn tray_merge(preserved:u64,collision:u64,custom:u64) -> u64
     if (preserved == 1) & (collision == 0) & (custom == 1) { 1 } else { 0 }
 }
 
+#[total]
+pub fn path_arity(cmd:u64) -> u64
+    ensures { cmd ≡ 77 → result ≡ 2 }
+    ensures { cmd ≡ 76 → result ≡ 2 }
+    ensures { cmd ≡ 84 → result ≡ 2 }
+    ensures { cmd ≡ 72 → result ≡ 1 }
+    ensures { cmd ≡ 86 → result ≡ 1 }
+    ensures { cmd ≡ 81 → result ≡ 4 }
+    ensures { cmd ≡ 83 → result ≡ 4 }
+    ensures { cmd ≡ 67 → result ≡ 6 }
+    ensures { cmd ≡ 65 → result ≡ 7 }
+    ensures { cmd ≡ 90 → result ≡ 0 }
+    ensures { result < 8 }
+{
+    if (cmd == 77) | (cmd == 76) | (cmd == 84) { 2 }
+    else if (cmd == 72) | (cmd == 86) { 1 }
+    else if (cmd == 81) | (cmd == 83) { 4 }
+    else if cmd == 67 { 6 } else if cmd == 65 { 7 } else { 0 }
+}
+
+#[total]
+pub fn svg_operation(hidden:u64,group:u64,shape:u64) -> u64
+    ensures { hidden ≡ 1 → result ≡ 0 }
+    ensures { hidden ≡ 0 → group ≡ 1 → result ≡ 1 }
+    ensures { hidden ≡ 0 → group ≡ 0 → shape ≡ 1 → result ≡ 2 }
+    ensures { group ≡ 0 → shape ≡ 0 → result ≡ 0 }
+{
+    if hidden == 1 { 0 } else if group == 1 { 1 } else if shape == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn svg_paint(enabled:u64,gradient:u64,visible:u64) -> u64
+    ensures { enabled ≡ 0 → result ≡ 0 }
+    ensures { enabled ≡ 1 → gradient ≡ 1 → result ≡ 2 }
+    ensures { enabled ≡ 1 → gradient ≡ 0 → visible ≡ 1 → result ≡ 1 }
+    ensures { gradient ≡ 0 → visible ≡ 0 → result ≡ 0 }
+{
+    if enabled == 0 { 0 } else if gradient == 1 { 2 } else if visible == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn svg_depth(depth:u64) -> u64
+    ensures { depth < 129 → result ≡ 1 }
+    ensures { 128 < depth → result ≡ 0 }
+{
+    if depth < 129 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1195,7 +1243,7 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
             publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
@@ -1204,6 +1252,6 @@ fn main() {
             authorize(current,enabled,n,overridden),launch(current,enabled,overridden),
             timing(n,selected,code,current,enabled),safety(current,enabled,overridden),
             fresh(n,selected),spacing(code),header(schema,current,selected,enabled),
-            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),grain(code,enabled),material_steps(platform),ico_dimension(n,selected),ico_count(code),tray_asset(current,enabled),variant(code,enabled,overridden),zone_size(code),dock_fit(current,enabled,overridden),treatment(code,enabled),visible(current,enabled),cutout_source(current,enabled,overridden),flood_step(current,enabled,overridden),texture_sample(code,current),strip_inset(code),keep_slot(current,n,enabled),rank_first(code,platform,n,selected),bg_errors(current,enabled,overridden),reserve_name(current,enabled,overridden),manifest_size(n,selected),bake_rotation(code),apple_family(platform,code),import_kind(current,enabled,overridden),alpha_subject(code),tray_merge(current,enabled,overridden),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
+            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),grain(code,enabled),material_steps(platform),ico_dimension(n,selected),ico_count(code),tray_asset(current,enabled),variant(code,enabled,overridden),zone_size(code),dock_fit(current,enabled,overridden),treatment(code,enabled),visible(current,enabled),cutout_source(current,enabled,overridden),flood_step(current,enabled,overridden),texture_sample(code,current),strip_inset(code),keep_slot(current,n,enabled),rank_first(code,platform,n,selected),bg_errors(current,enabled,overridden),reserve_name(current,enabled,overridden),manifest_size(n,selected),bake_rotation(code),apple_family(platform,code),import_kind(current,enabled,overridden),alpha_subject(code),tray_merge(current,enabled,overridden),path_arity(code),svg_operation(current,enabled,overridden),svg_paint(current,enabled,overridden),svg_depth(code),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
     }
 }

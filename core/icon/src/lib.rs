@@ -16,6 +16,7 @@ pub mod publication;
 pub mod rendition;
 pub mod session;
 pub mod studio;
+pub mod svg;
 pub mod texture;
 pub mod tray;
 pub const MAX_CANVAS: u64 = 4096;

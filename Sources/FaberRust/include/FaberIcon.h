@@ -155,3 +155,8 @@ typedef struct {
     const char *prefix,*ext;
 } FaberIconImportPlan;
 FaberIconImportPlan faber_icon_import_plan_v1(uint8_t,bool,bool);
+// Synchronous drawing operations. The double buffer is borrowed until each callback returns.
+// 1..4 save, restore, concat matrix, begin path. 5..12 path primitives and clipping.
+// 13..18 begin/end transparency, set brush, solid color, gradient stop, gradient geometry.
+typedef void (*FaberSVGDraw)(void*,uint8_t,const double*,size_t);
+bool faber_icon_svg_v1(const uint8_t*,size_t,size_t,void*,FaberSVGDraw);
