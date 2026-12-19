@@ -26,6 +26,7 @@ public enum IconExportWorkflow {
     enum Effect: UInt64 {
         case icon = 1, car, appSet, legacy, menu, previews, source, traySource
         case android, windows, linux, harmony, web, publish
+        case existing, cleanPartialCar, appleReceipt, skippedCarReceipt
 
         var crossTarget: ExportTarget? {
             switch self {
@@ -58,12 +59,24 @@ public enum IconExportWorkflow {
         faber_icon_publish_v1(requireCar ? 1 : 0, carFailed ? 1 : 0, failed ? 1 : 0) == 1
     }
 
+    private final class ExportPort {
+        let execute: (Effect) throws -> Void
+        var error: Error?
+        init(_ execute: @escaping (Effect) throws -> Void) { self.execute = execute }
+
+        func invoke(_ tag: UInt8) -> Bool {
+            guard let effect = Effect(rawValue: UInt64(tag)) else { return false }
+            do { try execute(effect); return true }
+            catch { self.error = error; return false }
+        }
+    }
+
     public static func export(
         project: IconProject, assets: [String: Data], targets: [PlatformTarget], to root: URL,
         assetsDirectory: URL? = nil, existingBundle: AppleIconBundle? = nil,
         requireCar: Bool = true, appearance: IconAppearance = .defaultLight, previews: [IconAppearance] = []
     ) throws -> IconExportResult {
-        let steps = try plan(targets, previews: !previews.isEmpty)
+        let ids = targets.map(IconPolicy.platformID)
         let fm = FileManager.default
         let staging = root.appendingPathComponent(".faber-stage-\(UUID().uuidString)", isDirectory: true)
         try SafeFileIO.assertNoSymlinkPath(relativePath: staging.lastPathComponent, under: root)
@@ -77,15 +90,15 @@ public enum IconExportWorkflow {
         var carError: Error?
         var source: IconExportSource?
         var paths = [String]()
-        for step in steps {
+        let port = ExportPort { step in
             switch step {
+            case .existing:
+                guard let existingBundle else { throw CocoaError(.coderInvalidValue) }
+                try fm.createDirectory(at: apple, withIntermediateDirectories: false)
+                try AppleIconBundleCodec.write(existingBundle, to: icon)
             case .icon:
                 try fm.createDirectory(at: apple, withIntermediateDirectories: false)
-                if let existingBundle {
-                    try AppleIconBundleCodec.write(existingBundle, to: icon)
-                } else {
-                    _ = try AppleIconCompiler.compileIconBundle(project: project, assets: assets, to: icon)
-                }
+                _ = try AppleIconCompiler.compileIconBundle(project: project, assets: assets, to: icon)
             case .car:
                 do {
                     _ = try AppleIconCompiler.compileAssetsCar(iconBundleURL: icon, outputDir: apple, appIconName: "AppIcon")
@@ -93,13 +106,15 @@ public enum IconExportWorkflow {
                         throw CocoaError(.fileNoSuchFile)
                     }
                 } catch {
-                    guard canPublish(requireCar: requireCar, carFailed: true, failed: false) else { throw error }
                     carError = error
-                    warnings.append("Assets.car compilation skipped: \(error.localizedDescription)")
-                    for name in carOutputs {
-                        let partial = apple.appendingPathComponent(name)
-                        if fm.fileExists(atPath: partial.path) { try fm.removeItem(at: partial) }
-                    }
+                    throw error
+                }
+            case .cleanPartialCar:
+                guard let carError else { throw CocoaError(.coderInvalidValue) }
+                warnings.append("Assets.car compilation skipped: \(carError.localizedDescription)")
+                for name in carOutputs {
+                    let partial = apple.appendingPathComponent(name)
+                    if fm.fileExists(atPath: partial.path) { try fm.removeItem(at: partial) }
                 }
             case .appSet:
                 _ = try AppleIconCompiler.exportAppIconSet(project: project, assets: assets,
@@ -118,17 +133,13 @@ public enum IconExportWorkflow {
             case .source, .traySource:
                 source = try IconExportSource(project: project, assetsDirectory: assetsDirectory,
                     assets: assets, canvasSize: project.canvasSize, resolveTrayAsset: step == .traySource)
+            case .appleReceipt, .skippedCarReceipt:
+                let (files, bytes) = try enumerateFiles(under: apple)
+                outputs.insert(IconTargetOutput(target: "apple", outputDirectory: root.appendingPathComponent("apple").path,
+                    fileCount: files.count, totalBytes: bytes, files: files, warnings: warnings), at: 0)
+                paths += try fm.contentsOfDirectory(atPath: apple.path).sorted().map { "apple/" + $0 }
+                if step == .skippedCarReceipt { paths += carOutputs.map { "apple/" + $0 } }
             case .publish:
-                if targets.contains(.apple) {
-                    let (files, bytes) = try enumerateFiles(under: apple)
-                    outputs.insert(IconTargetOutput(target: "apple", outputDirectory: root.appendingPathComponent("apple").path,
-                        fileCount: files.count, totalBytes: bytes, files: files, warnings: warnings), at: 0)
-                    paths += try fm.contentsOfDirectory(atPath: apple.path).sorted().map { "apple/" + $0 }
-                    if carError != nil { paths += carOutputs.map { "apple/" + $0 } }
-                }
-                guard canPublish(requireCar: requireCar, carFailed: carError != nil, failed: false) else {
-                    throw CocoaError(.fileWriteUnknown)
-                }
                 try publish(paths: paths, staging: staging, root: root, preserveBackup: &preserveBackup)
             default:
                 guard let target = step.crossTarget, let source else { throw CocoaError(.coderInvalidValue) }
@@ -140,9 +151,19 @@ public enum IconExportWorkflow {
                     files: report.generatedFiles, warnings: report.warnings))
             }
         }
+        let status = withExtendedLifetime(port) {
+            ids.withUnsafeBufferPointer { ids in
+                faber_icon_run_v1(ids.baseAddress, ids.count, !previews.isEmpty, requireCar, existingBundle != nil,
+                    Unmanaged.passUnretained(port).toOpaque()) { context, tag in
+                    guard let context else { return false }
+                    return Unmanaged<ExportPort>.fromOpaque(context).takeUnretainedValue().invoke(tag)
+                }
+            }
+        }
+        guard status != 0 else { throw port.error ?? CocoaError(.fileWriteUnknown) }
         return IconExportResult(outputs: outputs,
             appID: try source?.appId ?? appID(bundle: project.bundleIdentifier, name: project.name),
-            assetsCarCompiled: targets.contains(.apple) && carError == nil)
+            assetsCarCompiled: status == 2)
     }
 
     /// Replace only managed paths. Restore earlier replacements in reverse order on an I/O error.

@@ -8,7 +8,7 @@ import FaberCore
 enum StarterArtwork {
     static let defaultAssetName = "fg_starter_emblem.png"
     static let templateSVGAssetName = "FaberIconTemplate.svg"
-    static let templateDefaultScale: Double = 0.84
+    static let templateDefaultScale: Double = IconFixturePolicy.templateScale
 
     /// Loads Faber's bundled Apple Icon Template vector SVG (`FaberIconTemplate.svg`) so
     /// first-launch Studio immediately showcases Faber's own dogfooded studio icon.

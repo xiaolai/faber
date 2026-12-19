@@ -13,11 +13,7 @@ import Foundation
 public enum HarmonyOSCompiler {
     public static let canonicalSize: Int = 1024
     /// HarmonyOS NEXT notification icon specs (`24px` @1x, `48px` @2x, `72px` @3x canonical).
-    public static let notificationAssets: [(filename: String, size: Int)] = [
-        ("ic_notification_24.png", 24),
-        ("ic_notification_48.png", 48),
-        ("ic_notification.png", 72),
-    ]
+    public static let notificationAssets: [(filename: String, size: Int)] = IconRenditions.harmony.assets
 
     public struct LayeredImageManifest: Codable, Equatable, Sendable {
         public struct LayerReferences: Codable, Equatable, Sendable {
@@ -50,8 +46,7 @@ public enum HarmonyOSCompiler {
 
         // 1. Foreground (`1024×1024`, trimmed-ink transparent canvas inside HarmonyOS optical safe zone)
         let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
-        let baseScale = min(0.76, max(0.66, source.foregroundScale))
-        let harmonyForegroundScale = min(0.80, baseScale * fgMeasurement.opticalOvershoot)
+        let harmonyForegroundScale = IconRenditions.Fit.harmony.scale(fgMeasurement.opticalOvershoot, source: source.foregroundScale)
         let foregroundImage = try CrossPlatformImageCodec.renderScaledOnTransparent(
             trimmedForeground,
             size: canonicalSize,
@@ -82,7 +77,7 @@ public enum HarmonyOSCompiler {
         for asset in notificationAssets {
             let notifyImage = try source.resolvedMonochromeNotificationImage(
                 size: asset.size,
-                scale: 0.84,
+                scale: IconRenditions.Fit.notification.scale(),
                 tintColor: TrayIconRenderer.whiteTint
             )
             totalBytes += try CrossPlatformImageCodec.writeFile(

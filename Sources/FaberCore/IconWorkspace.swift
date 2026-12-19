@@ -89,7 +89,8 @@ package final class IconWorkspace {
         errorMessage = nil
         discoveredProjectIcons = result.discoveredIcons
 
-        if let primary = result.primaryAppIcon {
+        let action = faber_icon_scan_v1(result.primaryAppIcon != nil, result.primaryTrayIcon != nil)
+        if action == 1, let primary = result.primaryAppIcon {
             loadDiscoveredProjectIcon(primary, trayIcon: result.primaryTrayIcon)
         } else {
             activeProjectIconID = nil
@@ -98,7 +99,7 @@ package final class IconWorkspace {
                 projectName: project.name,
                 bundleIdentifier: project.bundleIdentifier
             )
-            if let tray = result.primaryTrayIcon {
+            if action == 2, let tray = result.primaryTrayIcon {
                 applyDiscoveredTrayIcon(tray)
             }
             statusMessage = "No app icons found in \(repoURL.lastPathComponent) — using neutral canvas"
@@ -546,6 +547,18 @@ extension IconWorkspace {
         if action == 2 { lastSampledTextureAssetPath = path }
         if case .proceduralMaterial = background { lastSampledTextureAssetPath = nil }
         return previous
+    }
+
+    package func restoreUpdate(from directory: URL, allowSamePID: Bool) -> Bool {
+        let restored = try? recover(from: directory, allowSamePID: allowSamePID)
+        switch faber_icon_restore_action_v1(restored != nil, restored == true) {
+        case 1: cancelAutosave()
+        case 2:
+            try? FileManager.default.removeItem(at: directory)
+            return true
+        default: break
+        }
+        return false
     }
 
     package func recover(from directory: URL, allowSamePID: Bool) throws -> Bool {

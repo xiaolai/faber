@@ -59,46 +59,12 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
         arguments: [String],
         environment: [String: String]
     ) -> FaberDesignFixtureLaunchConfig {
-        func cliOption(_ name: String) -> String? {
-            let prefix = "\(name)="
-            var idx = 0
-            while idx < arguments.count {
-                let arg = arguments[idx]
-                if arg == name {
-                    if idx + 1 < arguments.count, !arguments[idx + 1].hasPrefix("--") {
-                        return arguments[idx + 1]
-                    }
-                    return canonicalExportSheetSceneID
-                }
-                if arg.hasPrefix(prefix) {
-                    return String(arg.dropFirst(prefix.count))
-                }
-                idx += 1
-            }
-            return nil
-        }
-
-        let rawFixture = (
-            cliOption("--design-scene")
-                ?? cliOption("--design-fixture")
-                ?? environment["FABER_DESIGN_SCENE"]
-                ?? environment["FABER_DESIGN_FIXTURE"]
-        )?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fixtureID = (rawFixture?.isEmpty == false) ? rawFixture : nil
-
-        let rawAppName = (
-            cliOption("--design-fixture-app-name")
-                ?? environment["FABER_DESIGN_FIXTURE_APP_NAME"]
-        )?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let appName = (rawAppName?.isEmpty == false) ? rawAppName! : Self.canonicalExportFixtureAppName
-
-        let rawAppearance = (
-            cliOption("--design-fixture-appearance")
-                ?? environment["FABER_DESIGN_FIXTURE_APPEARANCE"]
-        )?.trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
+        let options = IconFixturePolicy.options(arguments, environment: environment)
+        let fixtureID = options.scene
+        let appName = options.name
+        let rawAppearance = options.appearance?.lowercased()
         let plan = IconFixturePolicy.launch(scene: fixtureID?.lowercased() ?? "",
-            appearance: rawAppearance ?? "", targets: cliOption("--design-fixture-selection"))
+            appearance: rawAppearance ?? "", targets: options.selection)
         let failure: FaberDesignFixtureLaunchError? = switch plan.status {
         case 0: nil
         case 2: .unknownAppearance(rawAppearance ?? "")
@@ -143,7 +109,7 @@ struct FaberApp: App {
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var viewModel = StudioViewModel()
+    @State private var viewModel: StudioViewModel
     @State private var permissionsManager: FaberPermissionsManager
     @State private var workbenchViewModel: WorkbenchViewModel
     @State private var atlasViewModel = HIGAtlasViewModel()
@@ -164,6 +130,7 @@ struct FaberApp: App {
             Foundation.exit(2)
         }
         self.fixtureLaunchConfig = config
+        _viewModel = State(initialValue: StudioViewModel(fixtureMode: config.isExportSheetFixture))
         let defaults: UserDefaults
         if config.isExportSheetFixture {
             defaults = FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
@@ -302,30 +269,30 @@ struct FaberApp: App {
                     restoredStudio = viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     workbenchViewModel.restorePendingUpdatePinsIfPresent()
                     #endif
-                    if let projectURL = workbenchViewModel.projectURL {
+                    let startup = IconFixturePolicy.startup(project: workbenchViewModel.projectURL != nil, restored: restoredStudio)
+                    switch startup {
+                    case .sync, .reload:
+                        guard let projectURL = workbenchViewModel.projectURL else { return }
                         viewModel.syncFromWorkbenchProject(
                             name: workbenchViewModel.projectDisplayName,
                             bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
                             projectURL: projectURL,
-                            forceReloadIcons: !restoredStudio
+                            forceReloadIcons: startup == .reload
                         )
-                    } else if !restoredStudio {
+                    case .standalone:
                         viewModel.enterStandaloneIconMode()
+                    case .keep: break
                     }
                     #if DirectStudio && !FABER_APP_STORE
-                    updateController.onBeforeTermination = { [viewModel, workbenchViewModel] in
-                        try workbenchViewModel.savePendingUpdatePinsSnapshot()
-                        do {
-                            try viewModel.savePendingUpdateRecoverySnapshot()
-                        } catch {
-                            WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
-                            throw error
-                        }
+                    let snapshots: @MainActor (Bool) throws -> Void = { [viewModel, workbenchViewModel] cancel in
+                        try IconFixturePolicy.prepare(cancel: cancel,
+                            savePins: { try workbenchViewModel.savePendingUpdatePinsSnapshot() },
+                            saveDocument: { try viewModel.savePendingUpdateRecoverySnapshot() },
+                            clearPins: { WorkbenchViewModel.clearPendingUpdatePinsSnapshot() },
+                            clearDocument: { StudioViewModel.clearPendingUpdateRecoverySnapshot() })
                     }
-                    updateController.onCancelTermination = {
-                        StudioViewModel.clearPendingUpdateRecoverySnapshot()
-                        WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
-                    }
+                    updateController.onBeforeTermination = { try snapshots(false) }
+                    updateController.onCancelTermination = { try? snapshots(true) }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
                         openSettings()

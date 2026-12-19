@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -16,15 +17,15 @@ import Foundation
 /// - `site.webmanifest` (valid W3C Web App Manifest JSON)
 public enum WebPWACompiler {
     /// Standard favicon ICO frame sizes.
-    public static let faviconSizes: [Int] = [16, 32, 48]
+    public static let faviconSizes: [Int] = IconRenditions.favicon.sizes
 
     /// Standalone PNG favicon sizes for `<link rel="icon">`.
-    public static let faviconPNGSizes: [Int] = [16, 32]
+    public static let faviconPNGSizes: [Int] = IconRenditions.faviconPNG.sizes
 
     /// W3C Maskable Icon safe-zone base scale for dense squares (`0.56 <= 0.80 / sqrt(2) ≈ 0.5656`),
     /// scaling optically up to `0.66` for circular/organic trimmed marks.
-    public static let maskableSafeZoneScale: Double = 0.56
-    public static let maxMaskableSafeZoneScale: Double = 0.66
+    public static let maskableSafeZoneScale: Double = IconRenditions.Fit.maskMinimum.scale()
+    public static let maxMaskableSafeZoneScale: Double = IconRenditions.Fit.maskMaximum.scale()
 
     public struct WebManifest: Codable, Equatable, Sendable {
         public struct IconEntry: Codable, Equatable, Sendable {
@@ -88,7 +89,7 @@ public enum WebPWACompiler {
         // Use trimmed-ink placement at small favicon sizes so thin artboard margins never blur or shrink the mark.
         // Honors `.freeformTransparent` override for transparent browser tab favicons while keeping
         // `apple-touch-icon` and PWA `maskable` icons strictly full-bleed opaque per W3C/iOS specs.
-        let crispFaviconScale = min(0.84, 0.76 * fgMeasurement.opticalOvershoot)
+        let crispFaviconScale = IconRenditions.Fit.favicon.scale(fgMeasurement.opticalOvershoot)
         var faviconFrames: [CGImage] = []
         faviconFrames.reserveCapacity(faviconSizes.count)
         for size in faviconSizes {
@@ -102,7 +103,7 @@ public enum WebPWACompiler {
                     opaque: true
                 )
             } else {
-                frame = try source.resolvedFreeformImage(size: size, scale: 0.88)
+                frame = try source.resolvedFreeformImage(size: size, scale: IconRenditions.Fit.freeform.scale())
             }
             faviconFrames.append(frame)
 
@@ -126,10 +127,10 @@ public enum WebPWACompiler {
         // 1b. Dark-mode adaptive `favicon.svg` (`512×512` viewBox with `@media (prefers-color-scheme: dark)`)
         let lightFaviconMaster = useFaviconPlate
             ? try source.flattenedImage(size: 512)
-            : try source.resolvedFreeformImage(size: 512, scale: 0.88)
+            : try source.resolvedFreeformImage(size: 512, scale: IconRenditions.Fit.freeform.scale())
         let darkFaviconMaster = useFaviconPlate
             ? try source.darkFlattenedImage(size: 512)
-            : try source.resolvedFreeformImage(size: 512, scale: 0.88)
+            : try source.resolvedFreeformImage(size: 512, scale: IconRenditions.Fit.freeform.scale())
         let faviconSVGData = try TrayIconRenderer.encodeAdaptiveFaviconSVG(
             lightImage: lightFaviconMaster,
             darkImage: darkFaviconMaster,
@@ -143,11 +144,7 @@ public enum WebPWACompiler {
         generatedFiles.append("favicon.svg")
 
         // 2. `apple-touch-icon.png` (180×180), `icon-192.png` (192×192), `icon-512.png` (512×512)
-        let standardPNGs: [(filename: String, size: Int)] = [
-            ("apple-touch-icon.png", 180),
-            ("icon-192.png", 192),
-            ("icon-512.png", 512),
-        ]
+        let standardPNGs: [(filename: String, size: Int)] = IconRenditions.web.assets
         for entry in standardPNGs {
             let image = try source.flattenedImage(size: entry.size)
             totalBytes += try CrossPlatformImageCodec.writeFile(
@@ -159,9 +156,9 @@ public enum WebPWACompiler {
         }
 
         // 3. `icon-maskable-192.png` & `icon-maskable-512.png` (trimmed-ink inside W3C 80% safe circle, zero double-shrink)
-        let overshootFraction = min(max((fgMeasurement.opticalOvershoot - 1.0) / 0.08, 0.0), 1.0)
-        let maskableScale = maskableSafeZoneScale + (maxMaskableSafeZoneScale - maskableSafeZoneScale) * overshootFraction
-        for maskSize in [192, 512] {
+        let maskableScale = IconRenditions.Fit.maskable.scale(fgMeasurement.opticalOvershoot)
+        let maskSizes = IconRenditions.mask.sizes
+        for maskSize in maskSizes {
             let maskableImage = try CrossPlatformImageCodec.composite(
                 background: source.background,
                 foreground: trimmedForeground,
@@ -185,12 +182,12 @@ public enum WebPWACompiler {
             themeColor: source.themeColorHex,
             backgroundColor: source.backgroundColorHex,
             display: "standalone",
-            icons: [
-                WebManifest.IconEntry(src: "icon-192.png", sizes: "192x192", purpose: "any"),
-                WebManifest.IconEntry(src: "icon-512.png", sizes: "512x512", purpose: "any"),
-                WebManifest.IconEntry(src: "icon-maskable-192.png", sizes: "192x192", purpose: "maskable"),
-                WebManifest.IconEntry(src: "icon-maskable-512.png", sizes: "512x512", purpose: "maskable"),
-            ]
+            icons: Array((0...).lazy.map { faber_icon_mask_name_v1($0) }.prefix { $0 != 0 }).flatMap { variant in
+                let (prefix, purpose) = variant == 1 ? ("icon", "any") : ("icon-maskable", "maskable")
+                return maskSizes.map { size in
+                    return WebManifest.IconEntry(src: "\(prefix)-\(size).png", sizes: "\(size)x\(size)", purpose: purpose)
+                }
+            }
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

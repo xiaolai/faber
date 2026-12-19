@@ -1,9 +1,13 @@
 //! Decisions for an icon document. The caller supplies normalized metadata and layer ranks.
+pub mod artwork;
 pub mod document;
+pub mod document_host;
 pub mod edit;
 pub mod fixture;
 pub mod icon_manifest;
 pub mod publication;
+pub mod rendition;
+pub mod session;
 pub mod studio;
 pub const MAX_CANVAS: u64 = 4096;
 

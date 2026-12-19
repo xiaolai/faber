@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 import CoreGraphics
 
@@ -69,60 +70,38 @@ public struct IconPreview {
             traySpec: project.trayIcon,
             canvasSize: previewSize
         )
-        let faviconSource = project.usesBackgroundPlate(for: .web)
-            ? fullBleed
-            : (freeformDesktopPreviewImage ?? fullBleed)
+        let useFreeform = faber_icon_preview_value_v1(faber_icon_preview_job_v1(9),
+            project.usesBackgroundPlate(for: .web), freeformDesktopPreviewImage != nil) == 1
         favicon16PreviewImage = try? IconCompositor.resize(
-            faviconSource,
-            to: faviconSize
-        )
-        trayPreviewLight = try? TrayIconRenderer.renderTrayImage(
-            project: project,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.blackTint
-        )
-        trayPreviewDark = try? TrayIconRenderer.renderTrayImage(
-            project: project,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.whiteTint
-        )
-        var colorProject = project
-        colorProject.trayIcon.renderingMode = .fullColor
-        trayPreviewColor = try? TrayIconRenderer.renderTrayImage(
-            project: colorProject,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.blackTint
-        )
-        trayPreviewLightAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-            project: project,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.blackTint
-        )
-        trayPreviewDarkAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-            project: project,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.whiteTint
-        )
-        trayPreviewColorAttention = try? TrayIconRenderer.renderAttentionTrayImage(
-            project: colorProject,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.blackTint
-        )
-        var notifyProject = project
-        notifyProject.trayIcon.renderingMode = .templateMonochrome
-        notifyProject.trayIcon.opticalFit = .trimmedInk
-        androidNotifyPreviewImage = try? TrayIconRenderer.renderTrayImage(
-            project: notifyProject,
-            assets: assets,
-            size: traySize,
-            tintColor: TrayIconRenderer.whiteTint
-        )
+            useFreeform ? (freeformDesktopPreviewImage ?? fullBleed) : fullBleed, to: faviconSize)
+
+        func tray(_ index: UInt64) -> CGImage? {
+            let command = faber_icon_preview_job_v1(index)
+            var recipe = project
+            switch command {
+            case 3, 7: recipe.trayIcon.renderingMode = .fullColor
+            case 10:
+                recipe.trayIcon.renderingMode = .templateMonochrome
+                recipe.trayIcon.opticalFit = .trimmedInk
+            case 1, 2, 5, 6: break
+            default: return nil
+            }
+            let tint = command == 3 || command == 7 || command & 2 == 0
+                ? TrayIconRenderer.blackTint : TrayIconRenderer.whiteTint
+            if command & 4 != 0 {
+                return try? TrayIconRenderer.renderAttentionTrayImage(
+                    project: recipe, assets: assets, size: traySize, tintColor: tint)
+            }
+            return try? TrayIconRenderer.renderTrayImage(
+                project: recipe, assets: assets, size: traySize, tintColor: tint)
+        }
+        trayPreviewLight = tray(0)
+        trayPreviewDark = tray(1)
+        trayPreviewColor = tray(2)
+        trayPreviewLightAttention = tray(3)
+        trayPreviewDarkAttention = tray(4)
+        trayPreviewColorAttention = tray(5)
+        androidNotifyPreviewImage = tray(6)
         trayOpticalPlacement = try? TrayIconRenderer.measureTrayPlacement(
             project: project,
             assets: assets,
@@ -142,13 +121,14 @@ public struct IconPreview {
         traySpec: TrayIconSpec,
         canvasSize: Int
     ) -> CGImage? {
-        guard let fg = foregroundOnly else { return fallbackFullBleed }
-        let ink = OpticalInkMetrics.measure(fg)
-        guard !ink.isEmpty else { return fallbackFullBleed }
+        let ink = foregroundOnly.map { !OpticalInkMetrics.measure($0).isEmpty } ?? false
+        guard faber_icon_preview_source_v1(foregroundOnly != nil, ink, false) == 1,
+              let fg = foregroundOnly else { return fallbackFullBleed }
         var spec = traySpec
         spec.renderingMode = .fullColor
         spec.opticalFit = .trimmedInk
-        spec.scale = 0.88
-        return (try? TrayIconRenderer.renderTrayImage(from: fg, spec: spec, size: canvasSize)) ?? fg
+        spec.scale = faber_icon_preview_value_v1(faber_icon_preview_job_v1(7), false, true)
+        let rendered = try? TrayIconRenderer.renderTrayImage(from: fg, spec: spec, size: canvasSize)
+        return faber_icon_preview_source_v1(true, ink, rendered != nil) == 2 ? rendered : fg
     }
 }

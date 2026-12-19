@@ -5,6 +5,42 @@ import Testing
 
 @Suite("WI-001 ExportSceneFixture Tests")
 struct ExportSceneFixtureTests {
+    @Test func stableStarterDigestAndOverridePrecedence() throws {
+        let digest = ExportSceneFixtureValidator.computeStarterDigest(
+            starterAssetBytes: Data([0, 1, 255]), projectName: "Faber", appearance: .defaultLight, scriptVersion: "1")
+        #expect(digest == "b9a227e261e351e724a616288a1d4d4671ea439c1ed2215e53bb2bfaef444355")
+        let config = try FaberDesignFixtureLaunchConfig.parseStrict(
+            arguments: ["app", "--design-fixture=unknown", "--design-scene", "--design-fixture-app-name", "  Café  "],
+            environment: ["FABER_DESIGN_FIXTURE": "unknown", "FABER_DESIGN_FIXTURE_APP_NAME": "ignored"])
+        #expect(config.syntheticAppName == "Café")
+        #expect(config.isExportSheetFixture)
+    }
+
+    @Test func startupKeepsRestoredDocumentsAndFixtureNeverAutosaves() {
+        #expect(IconFixturePolicy.startup(project: true, restored: true) == .sync)
+        #expect(IconFixturePolicy.startup(project: false, restored: true) == .keep)
+        #expect(IconFixturePolicy.startup(project: false, restored: false) == .standalone)
+        #expect(IconFixturePolicy.startup(project: true, restored: false) == .reload)
+        #expect(!IconFixturePolicy.autosave(enabled: true, rendered: true, fixture: true))
+        #expect(IconFixturePolicy.autosave(enabled: true, rendered: true, fixture: false))
+    }
+
+    @Test func recoveryCoordinatorDiscardsOnlyCompletedSnapshots() throws {
+        var events = [String]()
+        func prepare(cancel: Bool) throws {
+            try IconFixturePolicy.prepare(cancel: cancel,
+                savePins: { events.append("pins") },
+                saveDocument: { events.append("document"); throw CocoaError(.fileWriteUnknown) },
+                clearPins: { events.append("clearPins") }, clearDocument: { events.append("clearDocument") })
+        }
+        #expect(throws: CocoaError.self) { try prepare(cancel: false) }
+        #expect(events == ["pins", "document", "clearPins"])
+        events.removeAll()
+        try prepare(cancel: true)
+        #expect(events == ["clearDocument", "clearPins"])
+        #expect(IconFixturePolicy.orderedTargets([.web, .linux, .apple]) == [.apple, .linux, .web])
+    }
+
     private static let syntheticAppName = "Faber Export Fixture"
     private static let overlongSyntheticAppName =
         "Faber Synthetic Verification Studio Project With Deliberately Overlong Multi Segment Application Name 0123456789 Alpha Beta Gamma Delta"

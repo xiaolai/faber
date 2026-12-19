@@ -43,24 +43,24 @@ fn issue(code: u64) -> Issue {
         ..Issue::default()
     }
 }
-struct Input<'a>(&'a [u8]);
+pub(crate) struct Input<'a>(pub(crate) &'a [u8]);
 impl<'a> Input<'a> {
     fn take(&mut self, count: usize) -> Option<&'a [u8]> {
         let (value, rest) = self.0.split_at_checked(count)?;
         self.0 = rest;
         Some(value)
     }
-    fn number(&mut self) -> Option<u64> {
+    pub(crate) fn number(&mut self) -> Option<u64> {
         Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
-    fn flag(&mut self) -> Option<bool> {
+    pub(crate) fn flag(&mut self) -> Option<bool> {
         match self.number()? {
             0 => Some(false),
             1 => Some(true),
             _ => None,
         }
     }
-    fn string(&mut self) -> Option<&'a str> {
+    pub(crate) fn string(&mut self) -> Option<&'a str> {
         let n = self.number()?.try_into().ok()?;
         std::str::from_utf8(self.take(n)?).ok()
     }

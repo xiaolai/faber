@@ -264,6 +264,544 @@ pub fn target(known:u64,seen:u64) -> u64
     if known != 1 { 1 } else if seen != 0 { 2 } else { 0 }
 }
 
+#[total]
+pub fn startup(project:u64, restored:u64) -> u64
+    ensures { restored ≡ 1 → project ≡ 0 → result ≡ 0 }
+    ensures { restored ≡ 1 → project ≡ 1 → result ≡ 2 }
+    ensures { result ≡ 3 → restored ≡ 0 }
+    ensures { result ≡ 1 → project ≡ 0 }
+{
+    if project == 0 { if restored == 0 { 1 } else { 0 } }
+    else if restored == 0 { 3 } else { 2 }
+}
+
+#[total]
+pub fn preference(primary:u64,secondary:u64,env:u64,alias:u64) -> u64
+    ensures { primary ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 3 → (primary ≡ 0) × (secondary ≡ 0) }
+    ensures { result ≡ 4 → (primary ≡ 0) × (secondary ≡ 0) × (env ≡ 0) }
+    ensures { result < 5 }
+{
+    if primary != 0 { 1 } else if secondary != 0 { 2 } else if env != 0 { 3 } else if alias != 0 { 4 } else { 0 }
+}
+
+#[total]
+pub fn starter(index:u64) -> u64
+    ensures { index ≡ 0 → result ≡ 1 }
+    ensures { index ≡ 1 → result ≡ 4 }
+    ensures { index ≡ 2 → result ≡ 2 }
+    ensures { index ≡ 3 → result ≡ 3 }
+    ensures { index ≡ 4 → result ≡ 5 }
+    ensures { result < 6 }
+{
+    if index == 0 { 1 } else if index == 1 { 4 } else if index == 2 { 2 } else if index == 3 { 3 } else if index == 4 { 5 } else { 0 }
+}
+
+#[total]
+pub fn recovery_asset(safe:u64,svg:u64,valid:u64) -> u64
+    ensures { safe ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (safe ≡ 1) × (valid ≡ 1) × (svg ≡ 1) }
+    ensures { result ≡ 2 → (safe ≡ 1) × (valid ≡ 1) × (svg ≡ 0) }
+{
+    if (safe != 1) | (valid != 1) { 0 } else if svg == 1 { 1 } else if svg == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn source(template:u64,emblem:u64) -> u64
+    ensures { template ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 2 → (template ≡ 0) × (emblem ≡ 1) }
+    ensures { template ≡ 0 → emblem ≡ 0 → result ≡ 0 }
+{
+    if template != 0 { 1 } else if emblem == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn preview(foreground:u64,ink:u64,rendered:u64) -> u64
+    ensures { foreground ≡ 0 → result ≡ 0 }
+    ensures { ink ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (foreground ≡ 1) × (ink ≡ 1) × (rendered ≡ 1) }
+    ensures { foreground ≡ 1 → ink ≡ 1 → rendered ≡ 0 → result ≡ 1 }
+{
+    if (foreground != 1) | (ink != 1) { 0 } else if rendered == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn preview_job(index:u64) -> u64
+    ensures { index ≡ 0 → result ≡ 1 }
+    ensures { index ≡ 1 → result ≡ 2 }
+    ensures { index ≡ 2 → result ≡ 3 }
+    ensures { index ≡ 3 → result ≡ 5 }
+    ensures { index ≡ 4 → result ≡ 6 }
+    ensures { index ≡ 5 → result ≡ 7 }
+    ensures { index ≡ 6 → result ≡ 10 }
+    ensures { index ≡ 7 → result ≡ 11 }
+    ensures { index ≡ 8 → result ≡ 12 }
+    ensures { index ≡ 9 → result ≡ 13 }
+    ensures { result < 14 }
+{
+    if index == 0 { 1 } else if index == 1 { 2 } else if index == 2 { 3 }
+    else if index == 3 { 5 } else if index == 4 { 6 } else if index == 5 { 7 }
+    else if index == 6 { 10 } else if index == 7 { 11 } else if index == 8 { 12 }
+    else if index == 9 { 13 } else { 0 }
+}
+
+#[total]
+pub fn autosave(enabled:u64,rendered:u64,fixture:u64) -> u64
+    ensures { result ≡ 1 → (enabled ≡ 1) × (rendered ≡ 1) × (fixture ≡ 0) }
+    ensures { fixture ≡ 1 → result ≡ 0 }
+    ensures { enabled ≡ 1 → rendered ≡ 1 → fixture ≡ 0 → result ≡ 1 }
+{
+    if (enabled == 1) & (rendered == 1) & (fixture == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn advance(ok:u64,car:u64,required:u64) -> u64
+    ensures { ok ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 2 → (car ≡ 1) × (required ≡ 0) × (ok ≡ 0) }
+    ensures { ok ≡ 0 → required ≡ 1 → result ≡ 0 }
+    ensures { ok ≡ 0 → car ≡ 0 → result ≡ 0 }
+{
+    if ok == 1 { 1 } else if (ok == 0) & (car == 1) & (required == 0) { 2 } else { 0 }
+}
+
+#[total]
+pub fn receipt(apple:u64,skipped:u64,success:u64) -> u64
+    ensures { success ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (apple ≡ 1) × (skipped ≡ 0) × (success ≡ 1) }
+    ensures { success ≡ 1 → skipped ≡ 1 → result ≡ 1 }
+{
+    if success != 1 { 0 } else if (apple == 1) & (skipped == 0) { 2 } else { 1 }
+}
+
+#[total]
+pub fn channel(finite:u64,low:u64,high:u64,zero:u64) -> u64
+    ensures { finite ≡ 0 → zero ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 3 → (finite ≡ 1) × (low ≡ 0) × (high ≡ 0) }
+    ensures { finite ≡ 1 → low ≡ 1 → result ≡ 1 }
+    ensures { finite ≡ 1 → low ≡ 0 → high ≡ 1 → result ≡ 2 }
+{
+    if (finite == 0) & (zero == 1) { 0 }
+    else if low != 0 { 1 } else if high != 0 { 2 } else if finite == 1 { 3 } else { 4 }
+}
+
+#[total]
+pub fn metadata(name:u64,path:u64) -> u64
+    ensures { result ≡ 0 → (name ≡ 1) × (path ≡ 1) }
+    ensures { name ≡ 1 → path ≡ 0 → result ≡ 2 }
+    ensures { name ≡ 0 → path ≡ 1 → result ≡ 1 }
+    ensures { name ≡ 0 → path ≡ 0 → result ≡ 3 }
+{
+    if name != 1 { if path == 1 { 1 } else { 3 } } else if path == 1 { 0 } else { 2 }
+}
+
+#[total]
+pub fn android_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 108 }
+    ensures { slot ≡ 1 → result ≡ 162 }
+    ensures { slot ≡ 2 → result ≡ 216 }
+    ensures { slot ≡ 3 → result ≡ 324 }
+    ensures { slot ≡ 4 → result ≡ 432 }
+    ensures { 4 < slot → result ≡ 0 }
+{
+    if slot == 0 { 108 }
+    else if slot == 1 { 162 }
+    else if slot == 2 { 216 }
+    else if slot == 3 { 324 }
+    else if slot == 4 { 432 }
+    else { 0 }
+}
+
+#[total]
+pub fn harmony_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 24 }
+    ensures { slot ≡ 1 → result ≡ 48 }
+    ensures { slot ≡ 2 → result ≡ 72 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 24 }
+    else if slot == 1 { 48 }
+    else if slot == 2 { 72 }
+    else { 0 }
+}
+
+#[total]
+pub fn linux_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 24 }
+    ensures { slot ≡ 2 → result ≡ 32 }
+    ensures { slot ≡ 3 → result ≡ 48 }
+    ensures { slot ≡ 4 → result ≡ 64 }
+    ensures { slot ≡ 5 → result ≡ 128 }
+    ensures { slot ≡ 6 → result ≡ 256 }
+    ensures { slot ≡ 7 → result ≡ 512 }
+    ensures { 7 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 24 }
+    else if slot == 2 { 32 }
+    else if slot == 3 { 48 }
+    else if slot == 4 { 64 }
+    else if slot == 5 { 128 }
+    else if slot == 6 { 256 }
+    else if slot == 7 { 512 }
+    else { 0 }
+}
+
+#[total]
+pub fn symbolic_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 22 }
+    ensures { slot ≡ 2 → result ≡ 24 }
+    ensures { slot ≡ 3 → result ≡ 32 }
+    ensures { slot ≡ 4 → result ≡ 44 }
+    ensures { 4 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 22 }
+    else if slot == 2 { 24 }
+    else if slot == 3 { 32 }
+    else if slot == 4 { 44 }
+    else { 0 }
+}
+
+#[total]
+pub fn favicon_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 32 }
+    ensures { slot ≡ 2 → result ≡ 48 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 32 }
+    else if slot == 2 { 48 }
+    else { 0 }
+}
+
+#[total]
+pub fn png_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 32 }
+    ensures { 1 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 32 }
+    else { 0 }
+}
+
+#[total]
+pub fn web_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 180 }
+    ensures { slot ≡ 1 → result ≡ 192 }
+    ensures { slot ≡ 2 → result ≡ 512 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 180 }
+    else if slot == 1 { 192 }
+    else if slot == 2 { 512 }
+    else { 0 }
+}
+
+#[total]
+pub fn mask_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 192 }
+    ensures { slot ≡ 1 → result ≡ 512 }
+    ensures { 1 < slot → result ≡ 0 }
+{
+    if slot == 0 { 192 }
+    else if slot == 1 { 512 }
+    else { 0 }
+}
+
+#[total]
+pub fn windows_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 24 }
+    ensures { slot ≡ 2 → result ≡ 32 }
+    ensures { slot ≡ 3 → result ≡ 48 }
+    ensures { slot ≡ 4 → result ≡ 64 }
+    ensures { slot ≡ 5 → result ≡ 128 }
+    ensures { slot ≡ 6 → result ≡ 256 }
+    ensures { 6 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 24 }
+    else if slot == 2 { 32 }
+    else if slot == 3 { 48 }
+    else if slot == 4 { 64 }
+    else if slot == 5 { 128 }
+    else if slot == 6 { 256 }
+    else { 0 }
+}
+
+#[total]
+pub fn tray_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 24 }
+    ensures { slot ≡ 2 → result ≡ 32 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 24 }
+    else if slot == 2 { 32 }
+    else { 0 }
+}
+
+#[total]
+pub fn fluent_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 24 }
+    ensures { slot ≡ 2 → result ≡ 32 }
+    ensures { slot ≡ 3 → result ≡ 48 }
+    ensures { slot ≡ 4 → result ≡ 256 }
+    ensures { 4 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 24 }
+    else if slot == 2 { 32 }
+    else if slot == 3 { 48 }
+    else if slot == 4 { 256 }
+    else { 0 }
+}
+
+#[total]
+pub fn badge_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 24 }
+    ensures { slot ≡ 1 → result ≡ 30 }
+    ensures { slot ≡ 2 → result ≡ 36 }
+    ensures { slot ≡ 3 → result ≡ 48 }
+    ensures { slot ≡ 4 → result ≡ 96 }
+    ensures { 4 < slot → result ≡ 0 }
+{
+    if slot == 0 { 24 }
+    else if slot == 1 { 30 }
+    else if slot == 2 { 36 }
+    else if slot == 3 { 48 }
+    else if slot == 4 { 96 }
+    else { 0 }
+}
+
+#[total]
+pub fn msix_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 44 }
+    ensures { slot ≡ 1 → result ≡ 150 }
+    ensures { slot ≡ 2 → result ≡ 50 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 44 }
+    else if slot == 1 { 150 }
+    else if slot == 2 { 50 }
+    else { 0 }
+}
+
+#[total]
+pub fn mac_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 16 }
+    ensures { slot ≡ 1 → result ≡ 32 }
+    ensures { slot ≡ 2 → result ≡ 32 }
+    ensures { slot ≡ 3 → result ≡ 64 }
+    ensures { slot ≡ 4 → result ≡ 128 }
+    ensures { slot ≡ 5 → result ≡ 256 }
+    ensures { slot ≡ 6 → result ≡ 256 }
+    ensures { slot ≡ 7 → result ≡ 512 }
+    ensures { slot ≡ 8 → result ≡ 512 }
+    ensures { slot ≡ 9 → result ≡ 1024 }
+    ensures { 9 < slot → result ≡ 0 }
+{
+    if slot == 0 { 16 }
+    else if slot == 1 { 32 }
+    else if slot == 2 { 32 }
+    else if slot == 3 { 64 }
+    else if slot == 4 { 128 }
+    else if slot == 5 { 256 }
+    else if slot == 6 { 256 }
+    else if slot == 7 { 512 }
+    else if slot == 8 { 512 }
+    else if slot == 9 { 1024 }
+    else { 0 }
+}
+
+#[total]
+pub fn ios_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 40 }
+    ensures { slot ≡ 1 → result ≡ 60 }
+    ensures { slot ≡ 2 → result ≡ 58 }
+    ensures { slot ≡ 3 → result ≡ 87 }
+    ensures { slot ≡ 4 → result ≡ 80 }
+    ensures { slot ≡ 5 → result ≡ 120 }
+    ensures { slot ≡ 6 → result ≡ 120 }
+    ensures { slot ≡ 7 → result ≡ 180 }
+    ensures { 7 < slot → result ≡ 0 }
+{
+    if slot == 0 { 40 }
+    else if slot == 1 { 60 }
+    else if slot == 2 { 58 }
+    else if slot == 3 { 87 }
+    else if slot == 4 { 80 }
+    else if slot == 5 { 120 }
+    else if slot == 6 { 120 }
+    else if slot == 7 { 180 }
+    else { 0 }
+}
+
+#[total]
+pub fn ipad_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 20 }
+    ensures { slot ≡ 1 → result ≡ 40 }
+    ensures { slot ≡ 2 → result ≡ 29 }
+    ensures { slot ≡ 3 → result ≡ 58 }
+    ensures { slot ≡ 4 → result ≡ 40 }
+    ensures { slot ≡ 5 → result ≡ 80 }
+    ensures { slot ≡ 6 → result ≡ 76 }
+    ensures { slot ≡ 7 → result ≡ 152 }
+    ensures { slot ≡ 8 → result ≡ 167 }
+    ensures { 8 < slot → result ≡ 0 }
+{
+    if slot == 0 { 20 }
+    else if slot == 1 { 40 }
+    else if slot == 2 { 29 }
+    else if slot == 3 { 58 }
+    else if slot == 4 { 40 }
+    else if slot == 5 { 80 }
+    else if slot == 6 { 76 }
+    else if slot == 7 { 152 }
+    else if slot == 8 { 167 }
+    else { 0 }
+}
+
+#[total]
+pub fn menu_pixels(slot:u64) -> u64
+    ensures { slot ≡ 0 → result ≡ 18 }
+    ensures { slot ≡ 1 → result ≡ 36 }
+    ensures { slot ≡ 2 → result ≡ 54 }
+    ensures { 2 < slot → result ≡ 0 }
+{
+    if slot == 0 { 18 }
+    else if slot == 1 { 36 }
+    else if slot == 2 { 54 }
+    else { 0 }
+}
+
+#[total]
+pub fn background_group(single:u64,plain:u64,named:u64,multiple:u64) -> u64
+    ensures { result ≡ 1 → (single ≡ 1) × (plain ≡ 1) }
+    ensures { named ≡ 0 → multiple ≡ 0 → result ≡ 0 }
+    ensures { single ≡ 1 → plain ≡ 1 → named ≡ 1 → result ≡ 1 }
+{
+    if (single == 1) & (plain == 1) & ((named == 1) | (multiple == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn asset_name(clean:u64,separator:u64,dot:u64,control:u64) -> u64
+    ensures { result ≡ 1 → (clean ≡ 1) × (separator ≡ 0) × (dot ≡ 0) × (control ≡ 0) }
+    ensures { clean ≡ 1 → separator ≡ 0 → dot ≡ 0 → control ≡ 0 → result ≡ 1 }
+{
+    if (clean == 1) & (separator == 0) & (dot == 0) & (control == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn geometry(scale:u64,pair:u64,finite:u64) -> u64
+    ensures { result ≡ 0 → (scale ≡ 1) × (pair ≡ 1) × (finite ≡ 1) }
+    ensures { scale ≡ 0 → result ≡ 1 }
+    ensures { scale ≡ 1 → pair ≡ 0 → result ≡ 2 }
+{
+    if scale != 1 { 1 } else if (pair != 1) | (finite != 1) { 2 } else { 0 }
+}
+
+#[total]
+pub fn restore_action(success:u64,present:u64) -> u64
+    ensures { success ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → (success ≡ 1) × (present ≡ 1) }
+    ensures { success ≡ 1 → present ≡ 0 → result ≡ 0 }
+{
+    if success != 1 { 1 } else if present == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn current_render(cancelled:u64,generation:u64,appearance:u64) -> u64
+    ensures { result ≡ 1 → (cancelled ≡ 0) × (generation ≡ 1) × (appearance ≡ 1) }
+    ensures { cancelled ≡ 0 → generation ≡ 1 → appearance ≡ 1 → result ≡ 1 }
+{
+    if (cancelled == 0) & (generation == 1) & (appearance == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn color_source(kind:u64) -> u64
+    ensures { kind ≡ 1 → result ≡ 1 }
+    ensures { kind ≡ 2 → result ≡ 2 }
+    ensures { kind ≡ 3 → result ≡ 3 }
+    ensures { kind ≡ 4 → result ≡ 4 }
+{
+    if kind == 1 { 1 } else if kind == 2 { 2 } else if kind == 3 { 3 } else { 4 }
+}
+
+#[total]
+pub fn compiler(available:u64,tinted:u64) -> u64
+    ensures { available ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (available ≡ 1) × (tinted ≡ 1) }
+    ensures { available ≡ 1 → tinted ≡ 0 → result ≡ 1 }
+{
+    if available != 1 { 0 } else if tinted == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn master(ios:u64,ipad:u64,watch:u64) -> u64
+    ensures { ios ≡ 1 → result ≡ 1 }
+    ensures { ipad ≡ 1 → result ≡ 1 }
+    ensures { watch ≡ 1 → result ≡ 1 }
+    ensures { ios ≡ 0 → ipad ≡ 0 → watch ≡ 0 → result ≡ 0 }
+{
+    if (ios == 1) | (ipad == 1) | (watch == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn mask_name(index:u64) -> u64
+    ensures { index ≡ 0 → result ≡ 1 }
+    ensures { index ≡ 1 → result ≡ 2 }
+    ensures { 1 < index → result ≡ 0 }
+{
+    if index == 0 { 1 } else if index == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn snapshot(pins:u64,studio:u64,cancelled:u64) -> u64
+    ensures { cancelled ≡ 1 → result ≡ 4 }
+    ensures { pins ≡ 0 → cancelled ≡ 0 → result ≡ 1 }
+    ensures { pins ≡ 1 → studio ≡ 0 → cancelled ≡ 0 → result ≡ 2 }
+    ensures { result ≡ 3 → (pins ≡ 1) × (studio ≡ 1) × (cancelled ≡ 0) }
+{
+    if cancelled != 0 { 4 } else if pins != 1 { 1 } else if studio != 1 { 2 } else { 3 }
+}
+
+#[total]
+pub fn studio_target(platform:u64,selected:u64) -> u64
+    ensures { selected ≡ 0 → result ≡ 0 }
+    ensures { 6 < platform → result ≡ 0 }
+    ensures { selected ≡ 1 → platform < 7 → result ≡ platform }
+{
+    if (selected == 1) & (platform < 7) { platform } else { 0 }
+}
+
+#[total]
+pub fn render_plan(ok:u64,save:u64,refine:u64) -> u64
+    ensures { ok ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 3 → (ok ≡ 1) × (save ≡ 1) × (refine ≡ 1) }
+    ensures { result ≡ 1 → (ok ≡ 1) × (save ≡ 1) }
+    ensures { result ≡ 2 → (ok ≡ 1) × (refine ≡ 1) }
+{
+    if ok != 1 { 0 }
+    else if save == 1 { if refine == 1 { 3 } else { 1 } }
+    else if refine == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn project_scan(primary:u64,tray:u64) -> u64
+    ensures { primary ≡ 1 → result ≡ 1 }
+    ensures { primary ≡ 0 → tray ≡ 1 → result ≡ 2 }
+    ensures { primary ≡ 0 → tray ≡ 0 → result ≡ 0 }
+{
+    if primary == 1 { 1 } else if tray == 1 { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -287,7 +825,7 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
             publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
@@ -296,6 +834,6 @@ fn main() {
             authorize(current,enabled,n,overridden),launch(current,enabled,overridden),
             timing(n,selected,code,current,enabled),safety(current,enabled,overridden),
             fresh(n,selected),spacing(code),header(schema,current,selected,enabled),
-            binding(current,enabled,overridden,n,moving),target(current,enabled));
+            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
     }
 }

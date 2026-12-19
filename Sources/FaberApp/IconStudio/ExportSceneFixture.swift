@@ -1,4 +1,3 @@
-import CryptoKit
 import FaberCore
 import Foundation
 
@@ -37,10 +36,7 @@ struct ExportSheetSelectionState: Equatable, Sendable {
     /// Canonical sorted member fingerprint so equal-cardinality subsets with different members
     /// always produce distinct identities.
     var canonicalSelectionFingerprint: String {
-        selectedTargets
-            .map(\.rawValue)
-            .sorted()
-            .joined(separator: ",")
+        IconFixturePolicy.fingerprint(selectedTargets)
     }
 
     func isExportDisabled(isExporting: Bool) -> Bool {
@@ -293,20 +289,7 @@ enum ExportSceneFixtureValidator {
         appearance: IconAppearance,
         scriptVersion: String
     ) -> String {
-        var hasher = SHA256()
-        let fields: [Data] = [
-            Data("faber.export-scene-starter.v1".utf8),
-            Data(scriptVersion.utf8),
-            Data(projectName.utf8),
-            Data(appearance.rawValue.utf8),
-            starterAssetBytes,
-        ]
-        for field in fields {
-            var lengthBE = UInt64(field.count).bigEndian
-            withUnsafeBytes(of: &lengthBE) { hasher.update(bufferPointer: $0) }
-            hasher.update(data: field)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        IconFixturePolicy.starterDigest(starterAssetBytes, name: projectName, appearance: appearance, script: scriptVersion)
     }
 
     /// Computes the deterministic starter digest directly from a live `StudioViewModel`,

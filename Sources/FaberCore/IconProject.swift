@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Appearance variants supported by Apple macOS 26/27 & iOS 26/27 icons.
@@ -33,42 +34,18 @@ public struct SRGBColor: Codable, Equatable, Hashable, Sendable {
 
     /// Parses an Apple `"srgb:r,g,b,a"` (or `"extended-srgb:r,g,b,a"`) color string.
     public init?(appleSRGBString: String) {
-        let trimmed = appleSRGBString.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix: String
-        if trimmed.hasPrefix("srgb:") {
-            prefix = "srgb:"
-        } else if trimmed.hasPrefix("extended-srgb:") {
-            prefix = "extended-srgb:"
-        } else {
-            return nil
-        }
-
-        let parts = trimmed.dropFirst(prefix.count).split(separator: ",")
-        guard parts.count == 4,
-              let r = Double(parts[0].trimmingCharacters(in: .whitespaces)),
-              let g = Double(parts[1].trimmingCharacters(in: .whitespaces)),
-              let b = Double(parts[2].trimmingCharacters(in: .whitespaces)),
-              let a = Double(parts[3].trimmingCharacters(in: .whitespaces)),
-              r.isFinite, g.isFinite, b.isFinite, a.isFinite
-        else {
-            return nil
-        }
-
-        self.init(red: r, green: g, blue: b, alpha: a)
+        let input = Array(appleSRGBString.utf8)
+        var rgba = [Double](repeating: 0, count: 4)
+        guard faber_icon_srgb_v1(input, input.count, &rgba) else { return nil }
+        self.init(red: rgba[0], green: rgba[1], blue: rgba[2], alpha: rgba[3])
     }
 
     private static func clamp(_ value: Double) -> Double {
-        guard value.isFinite else { return 0.0 }
-        return min(max(value, 0.0), 1.0)
+        faber_icon_clamp_v1(0, value)
     }
 
-    /// Returns `true` when all four channels are finite and within `0.0...1.0`.
     public var isValid: Bool {
-        red.isFinite && green.isFinite && blue.isFinite && alpha.isFinite
-            && (0.0...1.0).contains(red)
-            && (0.0...1.0).contains(green)
-            && (0.0...1.0).contains(blue)
-            && (0.0...1.0).contains(alpha)
+        [red, green, blue, alpha].allSatisfy { faber_icon_valid_v1(0, $0) }
     }
 
     /// Returns a copy with all channels clamped to `0.0...1.0` (non-finite values become `0.0`).
@@ -147,14 +124,7 @@ public enum MaterialPresetID: String, Codable, CaseIterable, Sendable, Hashable 
 
     /// Default fallback solid fill color for Apple `icon.json` `"fill.solid"`.
     public var fallbackFillColor: SRGBColor {
-        switch self {
-        case .editorialPaper: return .editorialPaperBase
-        case .liquidGlassCeramic: return SRGBColor(red: 0.93725, green: 0.94902, blue: 0.96863, alpha: 1.0)
-        case .obsidian: return .obsidianBase
-        case .emeraldGlow: return .emeraldBase
-        case .crispWhite: return .crispWhiteBase
-        case .brushedTitanium: return SRGBColor(red: 0.72549, green: 0.74510, blue: 0.77647, alpha: 1.0)
-        }
+        BackgroundSpec.proceduralMaterial(self).fallbackFillColor
     }
 
     /// Default PNG filename when exported into an Apple `.icon/Assets/` directory.
@@ -172,16 +142,29 @@ public enum BackgroundSpec: Codable, Equatable, Hashable, Sendable {
 
     /// Fallback sRGB color for Apple `icon.json`'s top-level `"fill.solid"`.
     public var fallbackFillColor: SRGBColor {
+        let kind: UInt8
+        var preset: UInt8 = 0
+        var solid = SRGBColor.crispWhiteBase
+        var gradient = SRGBColor.crispWhiteBase
         switch self {
-        case .solid(let color):
-            return color
-        case .gradient(let spec):
-            return spec.startColor
-        case .proceduralMaterial(let preset):
-            return preset.fallbackFillColor
-        case .fullBleedImage:
-            return .crispWhiteBase
+        case .solid(let color): kind = 1; solid = color
+        case .gradient(let spec): kind = 2; gradient = spec.startColor
+        case .proceduralMaterial(let material):
+            kind = 3
+            preset = switch material {
+            case .editorialPaper: 0
+            case .liquidGlassCeramic: 1
+            case .obsidian: 2
+            case .emeraldGlow: 3
+            case .crispWhite: 4
+            case .brushedTitanium: 5
+            }
+        case .fullBleedImage: kind = 4
         }
+        return SRGBColor(red: faber_icon_color_v1(kind, preset, 0, solid.red, gradient.red),
+                         green: faber_icon_color_v1(kind, preset, 1, solid.green, gradient.green),
+                         blue: faber_icon_color_v1(kind, preset, 2, solid.blue, gradient.blue),
+                         alpha: faber_icon_color_v1(kind, preset, 3, solid.alpha, gradient.alpha))
     }
 }
 
@@ -199,7 +182,7 @@ public struct ShadowSpec: Codable, Equatable, Hashable, Sendable {
 
     public init(kind: ShadowKind = .neutral, opacity: Double = 0.3) {
         self.kind = kind
-        self.opacity = min(max(opacity, 0.0), 1.0)
+        self.opacity = faber_icon_clamp_v1(1, opacity)
     }
 
     public static let none = ShadowSpec(kind: .none, opacity: 0.0)
@@ -213,7 +196,7 @@ public struct TranslucencySpec: Codable, Equatable, Hashable, Sendable {
 
     public init(enabled: Bool = false, value: Double = 0.5) {
         self.enabled = enabled
-        self.value = min(max(value, 0.0), 1.0)
+        self.value = faber_icon_clamp_v1(1, value)
     }
 
     public static let disabled = TranslucencySpec(enabled: false, value: 0.0)
@@ -362,8 +345,8 @@ public struct TrayIconSpec: Codable, Equatable, Hashable, Sendable {
         templateStyle: TrayTemplateStyle = .detailCutout
     ) {
         self.source = source
-        self.scale = min(max(scale, Self.validScaleRange.lowerBound), Self.validScaleRange.upperBound)
-        self.alphaThreshold = min(max(alphaThreshold, Self.validAlphaThresholdRange.lowerBound), Self.validAlphaThresholdRange.upperBound)
+        self.scale = faber_icon_clamp_v1(2, scale)
+        self.alphaThreshold = faber_icon_clamp_v1(3, alphaThreshold)
         self.renderingMode = renderingMode
         self.opticalFit = opticalFit
         self.opticalWeightCompensation = opticalWeightCompensation
@@ -538,10 +521,12 @@ public struct IconProject: Codable, Equatable, Sendable {
             Self.validateBackground(bgSpec, label: "appearanceBackgrounds.\(appearance.rawValue)", issues: &issues)
         }
         for (index, layer) in foregroundLayers.enumerated() {
-            if layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let metadata = faber_icon_metadata_v1(!layer.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                AppleIconBundleCodec.isSafeAssetName(layer.assetPath))
+            if metadata & 1 != 0 {
                 issues.append("foregroundLayers[\(index)].name must not be empty")
             }
-            if !AppleIconBundleCodec.isSafeAssetName(layer.assetPath) {
+            if metadata & 2 != 0 {
                 issues.append("foregroundLayers[\(index)].assetPath '\(layer.assetPath)' is invalid or contains path traversal")
             }
             let issuesMask = IconPolicy.transformIssues(layer)
@@ -560,10 +545,10 @@ public struct IconProject: Codable, Equatable, Sendable {
                 issues.append("trayIcon.source assetPath '\(trayAssetPath)' is invalid or contains path traversal")
             }
         }
-        if !TrayIconSpec.validScaleRange.contains(trayIcon.scale) || !trayIcon.scale.isFinite {
+        if !faber_icon_valid_v1(2, trayIcon.scale) {
             issues.append("trayIcon.scale (\(trayIcon.scale)) must be in \(TrayIconSpec.validScaleRange)")
         }
-        if !TrayIconSpec.validAlphaThresholdRange.contains(trayIcon.alphaThreshold) || !trayIcon.alphaThreshold.isFinite {
+        if !faber_icon_valid_v1(3, trayIcon.alphaThreshold) {
             issues.append("trayIcon.alphaThreshold (\(trayIcon.alphaThreshold)) must be in \(TrayIconSpec.validAlphaThresholdRange)")
         }
         return issues

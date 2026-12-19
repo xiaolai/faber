@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -208,7 +209,9 @@ public enum AppleIconCompiler {
         let rendition = ictoolRendition(for: appearance)
 
         #if !FABER_APP_STORE
-        if let ictoolURL = findIctool(explicitPath: ictoolPath) {
+        let executable = findIctool(explicitPath: ictoolPath)
+        let compiler = faber_icon_compiler_v1(executable != nil, appearance == .tinted)
+        if compiler != 0, let ictoolURL = executable {
             var args = [
                 iconBundleURL.path,
                 "--export-image",
@@ -219,9 +222,9 @@ public enum AppleIconCompiler {
                 "--height", String(height),
                 "--scale", String(scale),
             ]
-            if appearance == .tinted {
-                let effectiveTintColor = tintColor ?? 0.60
-                let effectiveTintStrength = tintStrength ?? 0.72
+            if compiler == 2 {
+                let effectiveTintColor = tintColor ?? faber_icon_tint_v1(false)
+                let effectiveTintStrength = tintStrength ?? faber_icon_tint_v1(true)
                 args.append(contentsOf: ["--tint-color", String(format: "%.3f", effectiveTintColor)])
                 args.append(contentsOf: ["--tint-strength", String(format: "%.3f", effectiveTintStrength)])
             }
@@ -287,18 +290,7 @@ public enum AppleIconCompiler {
         try fm.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tempRoot) }
 
-        let slots: [(filename: String, pixels: Int)] = [
-            ("icon_16x16.png", 16),
-            ("icon_16x16@2x.png", 32),
-            ("icon_32x32.png", 32),
-            ("icon_32x32@2x.png", 64),
-            ("icon_128x128.png", 128),
-            ("icon_128x128@2x.png", 256),
-            ("icon_256x256.png", 256),
-            ("icon_256x256@2x.png", 512),
-            ("icon_512x512.png", 512),
-            ("icon_512x512@2x.png", 1024),
-        ]
+        let slots = IconRenditions.mac.slots
 
         var cachedResized: [Int: Data] = [:]
         for slot in slots {
@@ -334,18 +326,7 @@ public enum AppleIconCompiler {
 
     /// Encodes a standard macOS `.icns` container using pure CoreGraphics PNG chunks (zero subprocesses).
     public static func encodePureCGICNS(master: CGImage) throws -> Data {
-        let chunks: [(osType: String, pixels: Int)] = [
-            ("icp4", 16),
-            ("icp5", 32),
-            ("ic11", 32),
-            ("ic12", 64),
-            ("ic07", 128),
-            ("ic13", 256),
-            ("ic08", 256),
-            ("ic14", 512),
-            ("ic09", 512),
-            ("ic10", 1024),
-        ]
+        let chunks = IconRenditions.mac.slots
 
         var cachedPNGs: [Int: Data] = [:]
         var body = Data()
@@ -403,7 +384,7 @@ public enum AppleIconCompiler {
             )
             : nil
 
-        let needsFullBleed = platformSet.contains(.iOS) || platformSet.contains(.iPadOS) || platformSet.contains(.watchOS)
+        let needsFullBleed = faber_icon_master_v1(platformSet.contains(.iOS), platformSet.contains(.iPadOS), platformSet.contains(.watchOS))
         let fullBleedMaster: CGImage? = needsFullBleed
             ? try IconCompositor.renderFullBleed(
                 project: project,
@@ -437,18 +418,7 @@ public enum AppleIconCompiler {
         }
 
         if let macMaster {
-            let macSlots: [(size: String, scale: String, pixels: Int)] = [
-                ("16x16", "1x", 16),
-                ("16x16", "2x", 32),
-                ("32x32", "1x", 32),
-                ("32x32", "2x", 64),
-                ("128x128", "1x", 128),
-                ("128x128", "2x", 256),
-                ("256x256", "1x", 256),
-                ("256x256", "2x", 512),
-                ("512x512", "1x", 512),
-                ("512x512", "2x", 1024),
-            ]
+            let macSlots = IconRenditions.mac.slots
             for slot in macSlots {
                 let filename = "icon_mac_\(slot.size)@\(slot.scale).png"
                 try writeSlot(
@@ -481,16 +451,7 @@ public enum AppleIconCompiler {
                     size: "1024x1024"
                 )
             )
-            let iosSlots: [(size: String, scale: String, pixels: Int)] = [
-                ("20x20", "2x", 40),
-                ("20x20", "3x", 60),
-                ("29x29", "2x", 58),
-                ("29x29", "3x", 87),
-                ("40x40", "2x", 80),
-                ("40x40", "3x", 120),
-                ("60x60", "2x", 120),
-                ("60x60", "3x", 180),
-            ]
+            let iosSlots = IconRenditions.ios.slots
             for slot in iosSlots {
                 let filename = "icon_ios_\(slot.size)@\(slot.scale).png"
                 try writeSlot(
@@ -510,17 +471,7 @@ public enum AppleIconCompiler {
         }
 
         if platformSet.contains(.iPadOS), let fullBleedMaster {
-            let ipadSlots: [(size: String, scale: String, pixels: Int)] = [
-                ("20x20", "1x", 20),
-                ("20x20", "2x", 40),
-                ("29x29", "1x", 29),
-                ("29x29", "2x", 58),
-                ("40x40", "1x", 40),
-                ("40x40", "2x", 80),
-                ("76x76", "1x", 76),
-                ("76x76", "2x", 152),
-                ("83.5x83.5", "2x", 167),
-            ]
+            let ipadSlots = IconRenditions.ipad.slots
             for slot in ipadSlots {
                 let filename = "icon_ipad_\(slot.size)@\(slot.scale).png"
                 try writeSlot(
@@ -584,11 +535,7 @@ public enum AppleIconCompiler {
         let fm = FileManager.default
         try fm.createDirectory(at: imagesetURL, withIntermediateDirectories: true)
 
-        let slots: [(filename: String, scale: String, pixels: Int)] = [
-            ("MenuBarIconTemplate.png", "1x", 18),
-            ("MenuBarIconTemplate@2x.png", "2x", 36),
-            ("MenuBarIconTemplate@3x.png", "3x", 54),
-        ]
+        let slots = IconRenditions.menu.slots
 
         var generatedFiles: [URL] = []
         var imageEntries: [MenuBarContentsImage] = []

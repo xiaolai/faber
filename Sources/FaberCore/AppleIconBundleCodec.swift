@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -262,18 +263,9 @@ public enum AppleIconBundleCodec {
 
     /// Returns `true` iff `name` is a safe single-component filename with no path traversal or separators.
     public static func isSafeAssetName(_ name: String) -> Bool {
-        guard !name.isEmpty,
-              name == name.trimmingCharacters(in: .whitespacesAndNewlines),
-              !name.hasPrefix("."),
-              !name.contains("/"),
-              !name.contains("\\"),
-              !name.contains(".."),
-              !name.contains("\0"),
-              !name.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
-        else {
-            return false
-        }
-        return true
+        let bytes = Array(name.utf8)
+        let control = name.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) }
+        return faber_icon_filename_v1(bytes, bytes.count, control)
     }
 
     /// Validates an `AppleIconManifest` and its accompanying asset payload map.
@@ -299,13 +291,15 @@ public enum AppleIconBundleCodec {
                 }
 
                 if let position = layer.position {
-                    if !position.scale.isFinite || !ForegroundLayer.validScaleRange.contains(position.scale) {
+                    let xy = position.translationInPoints
+                    let issue = faber_icon_geometry_v1(position.scale, xy.count, xy.first ?? .nan, xy.last ?? .nan)
+                    if issue == 1 {
                         throw AppleIconBundleError.invalidPosition(
                             layerName: layer.name,
                             reason: "scale \(position.scale) outside \(ForegroundLayer.validScaleRange)"
                         )
                     }
-                    if position.translationInPoints.count != 2 || position.translationInPoints.contains(where: { !$0.isFinite }) {
+                    if issue == 2 {
                         throw AppleIconBundleError.invalidPosition(
                             layerName: layer.name,
                             reason: "translation-in-points must contain exactly 2 finite numbers"
@@ -649,20 +643,11 @@ public enum AppleIconBundleCodec {
     }
 
     private static func isExplicitBackgroundGroup(_ group: AppleIconGroup, totalGroupCount: Int) -> Bool {
-        guard group.layers.count == 1, let layer = group.layers.first else { return false }
-        // Never promote a styled, positioned, or translucent foreground layer to full-bleed background.
-        let hasUnstyledFullBleedGeometry = (layer.position == nil)
-            && !layer.glass
-            && !group.specular
-            && (layer.opacity ?? 1.0) >= 0.999
-        guard hasUnstyledFullBleedGeometry else { return false }
-
-        let nameLower = group.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let layerLower = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if nameLower == "background" || layerLower.contains("background") {
-            return true
-        }
-        return totalGroupCount > 1
+        guard let layer = group.layers.first else { return false }
+        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let label = layer.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return faber_icon_bg_group_v1(group.layers.count, totalGroupCount, layer.position != nil,
+            layer.glass, group.specular, layer.opacity ?? 1, name == "background" || label.contains("background"))
     }
 
     private static func uniqueAssetName(preferred: String, avoiding existing: Set<String>) -> String {

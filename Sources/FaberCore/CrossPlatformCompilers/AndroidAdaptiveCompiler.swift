@@ -29,15 +29,11 @@ public enum AndroidAdaptiveCompiler {
     }
 
     /// Standard Android adaptive icon safe-zone diameter ratio (`66dp / 108dp`).
-    public static let adaptiveSafeZoneRatio: Double = 66.0 / 108.0
+    public static let adaptiveSafeZoneRatio: Double = IconRenditions.Fit.adaptiveRatio.scale()
 
-    public static let densities: [DensitySpec] = [
-        DensitySpec(bucket: "mdpi", adaptiveSize: 108, legacySize: 48, notifySize: 24),
-        DensitySpec(bucket: "hdpi", adaptiveSize: 162, legacySize: 72, notifySize: 36),
-        DensitySpec(bucket: "xhdpi", adaptiveSize: 216, legacySize: 96, notifySize: 48),
-        DensitySpec(bucket: "xxhdpi", adaptiveSize: 324, legacySize: 144, notifySize: 72),
-        DensitySpec(bucket: "xxxhdpi", adaptiveSize: 432, legacySize: 192, notifySize: 96),
-    ]
+    public static let densities: [DensitySpec] = IconRenditions.android.slots.map {
+        DensitySpec(bucket: $0.size, adaptiveSize: $0.pixels, legacySize: $0.legacy, notifySize: $0.notify)
+    }
 
     public static func compile(
         source: IconExportSource,
@@ -51,8 +47,7 @@ public enum AndroidAdaptiveCompiler {
         // Dense squares fit at `0.611 × 0.88 ≈ 0.54`; circles/organic shapes receive optical
         // overshoot up to `0.60` while staying strictly inside the 66dp safe circle.
         let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
-        let baseSafeScale = adaptiveSafeZoneRatio * 0.88
-        let safeForegroundScale = min(adaptiveSafeZoneRatio * 0.98, baseSafeScale * fgMeasurement.opticalOvershoot)
+        let safeForegroundScale = IconRenditions.Fit.android.scale(fgMeasurement.opticalOvershoot)
 
         for density in densities {
             let mipmapDir = "res/mipmap-\(density.bucket)"
@@ -125,7 +120,7 @@ public enum AndroidAdaptiveCompiler {
             // 5. Status-bar notification icon (24dp, pure `#FFFFFF` alpha-only monochrome silhouette)
             let notifyImage = try source.resolvedMonochromeNotificationImage(
                 size: density.notifySize,
-                scale: 0.84,
+                scale: IconRenditions.Fit.notification.scale(),
                 tintColor: TrayIconRenderer.whiteTint
             )
             let notifyPath = "\(drawableDir)/ic_stat_notify.png"

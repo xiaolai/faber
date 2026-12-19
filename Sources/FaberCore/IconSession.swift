@@ -28,22 +28,22 @@ public enum IconSession {
     }
 
     private static func referencedAssetNames(in project: IconProject) -> [String] {
-        var names: Set<String> = []
+        var names: [String] = []
         for layer in project.foregroundLayers {
-            names.insert(layer.assetPath)
+            names.append(layer.assetPath)
         }
         if case .fullBleedImage(let bgPath) = project.background {
-            names.insert(bgPath)
+            names.append(bgPath)
         }
         for bgSpec in project.appearanceBackgrounds.values {
             if case .fullBleedImage(let bgPath) = bgSpec {
-                names.insert(bgPath)
+                names.append(bgPath)
             }
         }
         if case .customAsset(let trayPath) = project.trayIcon.source {
-            names.insert(trayPath)
+            names.append(trayPath)
         }
-        return names.sorted()
+        return IconFixturePolicy.assets(names)
     }
 
     public static func shouldRegisterUndo(from previous: BackgroundSpec, to next: BackgroundSpec, modeChanged: Bool) -> Bool {
@@ -85,7 +85,7 @@ public enum IconSession {
                 try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
             case 2:
                 for name in referencedAssetNames(in: document) {
-                    guard AppleIconBundleCodec.isSafeAssetName(name), let bytes = assets[name], !bytes.isEmpty else {
+                    guard IconFixturePolicy.assetPlan(name, available: assets[name]?.isEmpty == false) != 0, let bytes = assets[name] else {
                         throw UpdateRestartPreconditionError.missingReferencedAsset(name)
                     }
                     try bytes.write(to: assetsDir.appendingPathComponent(name), options: .atomic)
@@ -146,10 +146,11 @@ public enum IconSession {
         guard faber_icon_restore_v1(same ? 1 : 0, allowSamePIDForTesting ? 1 : 0) == 5 else { return nil }
         var assets: [String: Data] = [:]
         for name in referencedAssetNames(in: snapshot.project) {
-            guard AppleIconBundleCodec.isSafeAssetName(name) else { throw SafeFileIOError.unsafePath(name) }
+            let plan = IconFixturePolicy.assetPlan(name)
+            guard plan != 0 else { throw SafeFileIOError.unsafePath(name) }
             let path = AppleIconBundleCodec.assetsDirectoryName + "/" + name
             let bytes = try SafeFileIO.readRegularFile(relativePath: path, under: directory)
-            if name.lowercased().hasSuffix(".svg") {
+            if plan == 1 {
                 guard SafeFileIO.isValidSVGData(bytes) else { throw CocoaError(.fileReadCorruptFile) }
             } else {
                 guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),

@@ -2,7 +2,7 @@ use faber_icon::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
-fn decide(row: &str) -> Option<[u64; 20]> {
+fn decide(row: &str) -> Option<([u64; 45], [u16; 17])> {
     let mut fields = row.split_ascii_whitespace();
     let mut input = [0u64; 16];
     for value in &mut input[..if fields.clone().count() == 12 { 12 } else { 16 }] {
@@ -22,44 +22,76 @@ fn decide(row: &str) -> Option<[u64; 20]> {
     {
         return None;
     }
-    Some([
-        faber_icon_issues_v1(schema, name as u8, targets, canvas).into(),
-        faber_icon_plate_v1(platform as u8, style as u8).into(),
-        faber_icon_rank_v1(count, selected, dest, before, moving as u8, rank),
-        document::deletion(count, selected, dest),
-        document::publish(name != 0, moving != 0, style != 0).into(),
-        studio::refinement(current == 1, enabled == 1, overridden == 1, code as u8) as u64,
-        studio::link(
-            current == 1,
-            enabled == 1,
-            overridden == 1,
-            moving == 1,
-            false,
-            false,
-            false,
-        )
-        .scan
-        .into(),
-        edit::background(count, selected, current == 1, enabled == 1, overridden == 1) as u64,
-        publication::install(current != 0, enabled != 0, style, overridden != 0) as u64,
-        publication::undo(current != 0, enabled != 0, overridden != 0) as u64,
-        publication::slug_byte(code as u8) as u64,
-        fixture::faber_icon_authorize_v1(current == 1, enabled == 1, count, overridden == 1) as u64,
-        fixture::launch(current == 1, enabled == 1, overridden == 1) as u64,
-        fixture::faber_icon_timing_v1(count, selected, code, current == 1, enabled == 1) as u64,
-        fixture::faber_icon_safety_v1(current == 1, enabled == 1, overridden == 1) as u64,
-        fixture::faber_icon_fresh_v1(count, selected) as u64,
-        fixture::faber_icon_spacing_v1(code) as u64,
-        icon_manifest::header(schema, current == 1, selected, enabled == 1) as u64,
-        icon_manifest::binding(
-            current == 1,
-            enabled == 1,
-            overridden == 1,
-            count,
-            moving == 1,
-        ) as u64,
-        icon_manifest::target(current == 1, enabled == 1) as u64,
-    ])
+    Some((
+        [
+            faber_icon_issues_v1(schema, name as u8, targets, canvas).into(),
+            faber_icon_plate_v1(platform as u8, style as u8).into(),
+            faber_icon_rank_v1(count, selected, dest, before, moving as u8, rank),
+            document::deletion(count, selected, dest),
+            document::publish(name != 0, moving != 0, style != 0).into(),
+            studio::refinement(current == 1, enabled == 1, overridden == 1, code as u8) as u64,
+            studio::link(
+                current == 1,
+                enabled == 1,
+                overridden == 1,
+                moving == 1,
+                false,
+                false,
+                false,
+            )
+            .scan
+            .into(),
+            edit::background(count, selected, current == 1, enabled == 1, overridden == 1) as u64,
+            publication::install(current != 0, enabled != 0, style, overridden != 0) as u64,
+            publication::undo(current != 0, enabled != 0, overridden != 0) as u64,
+            publication::slug_byte(code as u8) as u64,
+            fixture::faber_icon_authorize_v1(current == 1, enabled == 1, count, overridden == 1)
+                as u64,
+            fixture::launch(current == 1, enabled == 1, overridden == 1) as u64,
+            fixture::faber_icon_timing_v1(count, selected, code, current == 1, enabled == 1) as u64,
+            fixture::faber_icon_safety_v1(current == 1, enabled == 1, overridden == 1) as u64,
+            fixture::faber_icon_fresh_v1(count, selected) as u64,
+            fixture::faber_icon_spacing_v1(code) as u64,
+            icon_manifest::header(schema, current == 1, selected, enabled == 1) as u64,
+            icon_manifest::binding(
+                current == 1,
+                enabled == 1,
+                overridden == 1,
+                count,
+                moving == 1,
+            ) as u64,
+            icon_manifest::target(current == 1, enabled == 1) as u64,
+            session::faber_icon_startup_v1(current == 1, enabled == 1) as u64,
+            session::preference([current == 1, enabled == 1, overridden == 1, moving == 1]) as u64,
+            session::starter(code) as u64,
+            session::recovery_asset(current == 1, enabled == 1, overridden == 1) as u64,
+            session::faber_icon_starter_v1(current == 1, enabled == 1) as u64,
+            session::faber_icon_preview_source_v1(current == 1, enabled == 1, overridden == 1)
+                as u64,
+            session::faber_icon_preview_job_v1(code) as u64,
+            session::faber_icon_autosave_v1(current == 1, enabled == 1, overridden == 1) as u64,
+            document_host::advance(current == 1, enabled == 1, overridden == 1) as u64,
+            document_host::receipt(current == 1, enabled == 1, overridden == 1) as u64,
+            document_host::channel(current == 1, enabled == 1, overridden == 1, moving == 1) as u64,
+            document_host::faber_icon_metadata_v1(current == 1, enabled == 1) as u64,
+            artwork::background_group(current == 1, enabled == 1, overridden == 1, moving == 1)
+                as u64,
+            artwork::asset_name(current == 1, enabled == 1, overridden == 1, moving == 1) as u64,
+            artwork::geometry(current == 1, enabled == 1, overridden == 1) as u64,
+            artwork::faber_icon_restore_action_v1(current == 1, enabled == 1) as u64,
+            artwork::faber_icon_render_current_v1(current == 1, enabled == 1, overridden == 1)
+                as u64,
+            artwork::color_source(code as u8) as u64,
+            artwork::faber_icon_compiler_v1(current == 1, enabled == 1) as u64,
+            artwork::faber_icon_master_v1(current == 1, enabled == 1, overridden == 1) as u64,
+            artwork::faber_icon_mask_name_v1(code as usize) as u64,
+            artwork::snapshot(current == 1, enabled == 1, overridden == 1) as u64,
+            artwork::studio_target(code as u8, current == 1) as u64,
+            artwork::render_plan(current == 1, enabled == 1, overridden == 1) as u64,
+            artwork::faber_icon_scan_v1(current == 1, enabled == 1) as u64,
+        ],
+        std::array::from_fn(|i| rendition::faber_icon_rendition_v1(i as u8, code as usize).pixels),
+    ))
 }
 
 fn main() -> ExitCode {
@@ -68,14 +100,15 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     for line in io::stdin().lock().lines() {
-        let Some(
-            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target],
-        ) = line.ok().and_then(|s| decide(&s))
+        let Some((
+            [issues, plate, position, deletion, publish, refine, scan, background, install, undo, slug, authorize, launch, timing, safety, fresh, spacing, header, binding, target, startup, preference, starter, recovery, source, preview, job, autosave, advance, receipt, channel, metadata, group, asset, geometry, restore, render, color, compiler, master, mask_name, snapshot, studio_target, render_plan, project_scan],
+            pixels,
+        )) = line.ok().and_then(|s| decide(&s))
         else {
             eprintln!("Invalid icon facts");
             return ExitCode::from(2);
         };
-        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target}}}");
+        println!("{{\"issues\":{issues},\"plate\":{plate},\"position\":{position},\"deletion\":{deletion},\"publish\":{publish},\"refine\":{refine},\"scan\":{scan},\"background\":{background},\"install\":{install},\"undo\":{undo},\"slug\":{slug},\"authorize\":{authorize},\"launch\":{launch},\"timing\":{timing},\"safety\":{safety},\"fresh\":{fresh},\"spacing\":{spacing},\"header\":{header},\"binding\":{binding},\"target\":{target},\"startup\":{startup},\"preference\":{preference},\"starter\":{starter},\"recovery\":{recovery},\"source\":{source},\"preview\":{preview},\"job\":{job},\"autosave\":{autosave},\"advance\":{advance},\"receipt\":{receipt},\"channel\":{channel},\"metadata\":{metadata},\"group\":{group},\"asset\":{asset},\"geometry\":{geometry},\"restore\":{restore},\"render\":{render},\"color\":{color},\"compiler\":{compiler},\"master\":{master},\"mask_name\":{mask_name},\"snapshot\":{snapshot},\"studio_target\":{studio_target},\"render_plan\":{render_plan},\"project_scan\":{project_scan},\"pixels\":{pixels:?}}}");
     }
     ExitCode::SUCCESS
 }
@@ -83,8 +116,11 @@ fn main() -> ExitCode {
 #[test]
 fn validates_ids() {
     assert_eq!(
-        decide("1 1 1 4096 3 2 4 1 4 1 1 0"),
-        Some([0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0, 2, 1, 1])
+        decide("1 1 1 4096 3 2 4 1 4 1 1 0").map(|x| x.0),
+        Some([
+            0, 1, 3, 4, 0, 0, 0, 0, 0, 0, 0, 0, 3, 1, 3, 0, 0, 2, 1, 1, 1, 4, 1, 0, 0, 0, 1, 0, 0,
+            0, 0, 3, 0, 0, 1, 1, 0, 4, 0, 0, 1, 1, 0, 0, 0
+        ])
     );
     assert_eq!(decide("1 1 1 4096 7 2 4 1 4 1 1 0"), None);
 }

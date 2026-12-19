@@ -32,3 +32,30 @@ if [[ $rc != 1 ]] || ! grep -Fq 'error: `target` has goals' "$scratch/check"; th
     exit 1
 fi
 grep -F 'error: `target` has goals' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/(fixture == 0) { 1 }/(fixture == 1) { 1 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `autosave` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `autosave` has goals' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/(required == 0) { 2 }/(required == 1) { 2 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `advance` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `advance` has goals' "$scratch/check"
+cp "$here/src/main.rt" "$scratch/icon/src/main.rt"
+sed -i 's/if slot == 0 { 108 }/if slot == 0 { 107 }/' "$scratch/icon/src/main.rt"
+rc=0
+bash "$scratch/icon/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `android_pixels` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    exit 1
+fi
+grep -F 'error: `android_pixels` has goals' "$scratch/check"

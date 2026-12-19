@@ -16,29 +16,19 @@ import Foundation
 /// - `BadgeLogo.scale-{100,125,150,200,400}.png` (`24, 30, 36, 48, 96px` pure-white `#FFFFFF` monochrome silhouette)
 public enum WindowsIconCompiler {
     /// Standard multi-resolution frame sizes embedded inside `app.ico`.
-    public static let icoSizes: [Int] = [16, 24, 32, 48, 64, 128, 256]
+    public static let icoSizes: [Int] = IconRenditions.windows.sizes
 
     /// Standard multi-resolution frame sizes embedded inside `tray.ico`, `tray-light.ico`, `tray-dark.ico`, and `tray-{size}.png`.
-    public static let traySizes: [Int] = [16, 24, 32]
+    public static let traySizes: [Int] = IconRenditions.tray.sizes
 
     /// Standard MSIX/Fluent targetsize PNG variants.
-    public static let targetSizes: [Int] = [16, 24, 32, 48, 256]
+    public static let targetSizes: [Int] = IconRenditions.fluent.sizes
 
     /// Standard MSIX `BadgeLogo` scale factors (`24px` base -> `24, 30, 36, 48, 96px`).
-    public static let badgeLogoScales: [(scale: Int, size: Int)] = [
-        (100, 24),
-        (125, 30),
-        (150, 36),
-        (200, 48),
-        (400, 96),
-    ]
+    public static let badgeLogoScales: [(scale: Int, size: Int)] = IconRenditions.badge.slots.map { ($0.percent, $0.pixels) }
 
     /// Standard MSIX/Fluent tile & Store assets.
-    public static let msixAssets: [(filename: String, size: Int)] = [
-        ("Square44x44Logo.png", 44),
-        ("Square150x150Logo.png", 150),
-        ("StoreLogo.png", 50),
-    ]
+    public static let msixAssets: [(filename: String, size: Int)] = IconRenditions.msix.assets
 
     public static func compile(
         source: IconExportSource,
@@ -56,7 +46,7 @@ public enum WindowsIconCompiler {
         for size in icoSizes {
             let frame = usePlate
                 ? try source.flattenedImage(size: size)
-                : try source.resolvedFreeformImage(size: size, scale: 0.88)
+                : try source.resolvedFreeformImage(size: size, scale: IconRenditions.Fit.freeform.scale())
             icoFrames.append(frame)
         }
         let icoData = try CrossPlatformImageCodec.encodeICO(frames: icoFrames)
@@ -71,7 +61,7 @@ public enum WindowsIconCompiler {
         for asset in msixAssets {
             let image = usePlate
                 ? try source.flattenedImage(size: asset.size)
-                : try source.resolvedFreeformImage(size: asset.size, scale: 0.88)
+                : try source.resolvedFreeformImage(size: asset.size, scale: IconRenditions.Fit.freeform.scale())
             let pngData = try CrossPlatformImageCodec.encodePNG(image)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: pngData,
@@ -95,7 +85,7 @@ public enum WindowsIconCompiler {
 
             // 3b. Unplated dark-taskbar (`Square44x44Logo.targetsize-{size}_altform-unplated.png`)
             let unplatedFilename = "Square44x44Logo.targetsize-\(size)_altform-unplated.png"
-            let unplatedImage = try source.resolvedUnplatedImage(size: size, scale: 0.88)
+            let unplatedImage = try source.resolvedUnplatedImage(size: size, scale: IconRenditions.Fit.freeform.scale())
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(unplatedImage),
                 relativePath: unplatedFilename,
@@ -118,7 +108,7 @@ public enum WindowsIconCompiler {
             let filename = "BadgeLogo.scale-\(badge.scale).png"
             let badgeImage = try source.resolvedMonochromeNotificationImage(
                 size: badge.size,
-                scale: 0.84,
+                scale: IconRenditions.Fit.notification.scale(),
                 tintColor: TrayIconRenderer.whiteTint
             )
             totalBytes += try CrossPlatformImageCodec.writeFile(

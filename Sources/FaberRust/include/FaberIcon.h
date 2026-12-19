@@ -27,3 +27,38 @@ FaberIconLaunch faber_icon_launch_v1(const char *scene, const char *appearance, 
 
 typedef struct { uint64_t code, state, target; } FaberIconManifestIssue;
 FaberIconManifestIssue faber_icon_manifest_v1(const uint8_t *bytes, size_t length);
+uint8_t faber_icon_startup_v1(bool project, bool restored);
+uint8_t faber_icon_asset_v1(const uint8_t*, size_t, bool safe, bool valid);
+typedef void (*FaberIconFieldSink)(void*, uint8_t, const uint8_t*, size_t);
+bool faber_icon_fields_v1(uint8_t, const uint8_t*, size_t, void*, FaberIconFieldSink);
+bool faber_icon_autosave_v1(bool enabled, bool rendered, bool fixture);
+uint8_t faber_icon_starter_v1(bool hasTemplate, bool hasEmblem);
+uint8_t faber_icon_preview_source_v1(bool foreground, bool ink, bool rendered);
+uint8_t faber_icon_preview_job_v1(uint64_t index);
+double faber_icon_preview_value_v1(uint8_t job, bool plated, bool available);
+// 0 failure, 1 success without CAR, 2 success with CAR.
+uint8_t faber_icon_run_v1(const uint8_t*, size_t, bool, bool, bool, void*, bool (*)(void*,uint8_t));
+double faber_icon_clamp_v1(uint8_t kind, double value);
+bool faber_icon_valid_v1(uint8_t kind, double value);
+uint8_t faber_icon_metadata_v1(bool name, bool path);
+bool faber_icon_srgb_v1(const uint8_t*, size_t, double*);
+typedef struct {
+    uint16_t pixels, scale, legacy, notify;
+    const char *label, *filename, *chunk;
+} FaberIconRendition;
+FaberIconRendition faber_icon_rendition_v1(uint8_t family, size_t index);
+double faber_icon_fit_v1(uint8_t kind, double weight, double scale);
+bool faber_icon_bg_group_v1(size_t,size_t,bool,bool,bool,double,bool);
+bool faber_icon_filename_v1(const uint8_t*,size_t,bool);
+uint8_t faber_icon_geometry_v1(double,size_t,double,double);
+uint8_t faber_icon_restore_action_v1(bool,bool);
+bool faber_icon_render_current_v1(bool,bool,bool);
+double faber_icon_color_v1(uint8_t,uint8_t,size_t,double,double);
+uint8_t faber_icon_compiler_v1(bool,bool);
+double faber_icon_tint_v1(bool);
+bool faber_icon_master_v1(bool,bool,bool);
+uint8_t faber_icon_mask_name_v1(size_t);
+bool faber_icon_prepare_v1(bool, void*, bool(*)(void*,uint8_t));
+uint32_t faber_icon_studio_order_v1(uint8_t mask);
+uint8_t faber_icon_render_plan_v1(bool,bool,bool,bool,bool);
+uint8_t faber_icon_scan_v1(bool,bool);

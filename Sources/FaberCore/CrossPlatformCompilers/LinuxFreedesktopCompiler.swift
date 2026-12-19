@@ -9,9 +9,9 @@ import Foundation
 /// - `hicolor/{16x16,22x22,24x24,32x32,44x44}/status/<appId>-attention-symbolic.png`
 /// - `hicolor/scalable/status/<appId>-symbolic.svg`
 public enum LinuxFreedesktopCompiler {
-    public static let sizes: [Int] = [16, 24, 32, 48, 64, 128, 256, 512]
+    public static let sizes: [Int] = IconRenditions.linux.sizes
     /// Covers GNOME (16px), KDE Plasma (22px), XFCE/Ubuntu (24px), and HiDPI (32px, 44px) status trays.
-    public static let symbolicStatusSizes: [Int] = [16, 22, 24, 32, 44]
+    public static let symbolicStatusSizes: [Int] = IconRenditions.symbolic.sizes
 
     public static func compile(
         source: IconExportSource,
@@ -30,7 +30,7 @@ public enum LinuxFreedesktopCompiler {
             let relativePath = "hicolor/\(size)x\(size)/apps/\(safeAppId).png"
             let image = usePlate
                 ? try source.flattenedImage(size: size)
-                : try source.resolvedFreeformImage(size: size, scale: 0.88)
+                : try source.resolvedFreeformImage(size: size, scale: IconRenditions.Fit.freeform.scale())
             let pngData = try CrossPlatformImageCodec.encodePNG(image)
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: pngData,
@@ -45,7 +45,7 @@ public enum LinuxFreedesktopCompiler {
         for size in symbolicStatusSizes {
             let symbolicPath = "hicolor/\(size)x\(size)/status/\(safeAppId)-symbolic.png"
             let symbolicImage = try source.resolvedTrayImage(size: size)
-            if size == 44 { hiResSymbolic = symbolicImage }
+            if size == symbolicStatusSizes.last { hiResSymbolic = symbolicImage }
             totalBytes += try CrossPlatformImageCodec.writeFile(
                 data: try CrossPlatformImageCodec.encodePNG(symbolicImage),
                 relativePath: symbolicPath,
@@ -63,7 +63,7 @@ public enum LinuxFreedesktopCompiler {
             generatedFiles.append(attentionPath)
         }
 
-        let svgMaster = try hiResSymbolic ?? source.resolvedTrayImage(size: 44)
+        guard let svgMaster = hiResSymbolic else { throw CocoaError(.coderInvalidValue) }
         let svgData = try TrayIconRenderer.encodeSymbolicSVG(image: svgMaster, viewBoxSize: 22)
         let svgRelativePath = "hicolor/scalable/status/\(safeAppId)-symbolic.svg"
         totalBytes += try CrossPlatformImageCodec.writeFile(

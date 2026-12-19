@@ -453,6 +453,7 @@ final class StudioViewModel {
     var isExporting: Bool = false
 
     func presentIsolatedExportFixture() {
+        workspace.cancelAutosave()
         isolatedExportFixture = true
         isShowingExportSheet = true
     }
@@ -501,61 +502,30 @@ final class StudioViewModel {
     }
 
     init(
+        fixtureMode: Bool = false,
         enableDebouncedIctool: Bool = true,
         ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
         enableSessionAutosave: Bool? = nil,
         sessionAutosaveDebounceNanoseconds: UInt64 = 300_000_000,
         sessionDirectoryURL: URL? = nil
     ) {
+        self.isolatedExportFixture = fixtureMode
         self.enableDebouncedIctool = enableDebouncedIctool
         self.ictoolDebounceNanoseconds = ictoolDebounceNanoseconds
         self.enableSessionAutosave = enableSessionAutosave ?? enableDebouncedIctool
         self.sessionAutosaveDebounceNanoseconds = sessionAutosaveDebounceNanoseconds
         self.sessionDirectoryURL = sessionDirectoryURL ?? Self.defaultSessionDirectoryURL
 
-        var starterAssets: [String: Data] = [:]
-        var starterLayers: [ForegroundLayer] = []
-        if let templateSVG = StarterArtwork.loadIconTemplateSVGData() {
-            starterAssets[StarterArtwork.templateSVGAssetName] = templateSVG
-            starterLayers.append(
-                ForegroundLayer(
-                    name: "Faber Icon",
-                    assetPath: StarterArtwork.templateSVGAssetName,
-                    scale: StarterArtwork.templateDefaultScale,
-                    offsetX: 0,
-                    offsetY: 0,
-                    rotationDegrees: 0,
-                    opacity: 1.0,
-                    glass: true,
-                    specular: false,
-                    contactShadow: .defaultContact
-                )
-            )
-        } else if let emblemData = try? StarterArtwork.generateStarterEmblemPNG() {
-            starterAssets[StarterArtwork.defaultAssetName] = emblemData
-            starterLayers.append(
-                ForegroundLayer(
-                    name: "Faber Emblem",
-                    assetPath: StarterArtwork.defaultAssetName,
-                    scale: StudioMetrics.defaultLayerScale,
-                    offsetX: 0,
-                    offsetY: 0,
-                    rotationDegrees: 0,
-                    opacity: 1.0,
-                    glass: true,
-                    specular: false,
-                    contactShadow: .defaultContact
-                )
-            )
-        }
-
+        let starterArt = IconFixturePolicy.starter(
+            template: StarterArtwork.loadIconTemplateSVGData(), templateName: StarterArtwork.templateSVGAssetName,
+            emblem: try? StarterArtwork.generateStarterEmblemPNG(), emblemName: StarterArtwork.defaultAssetName)
         let starter = IconProject(
             name: "Faber",
             bundleIdentifier: "review.faber.app",
             background: .solid(BackgroundFillPalette.defaultSolidSwatch.srgb),
-            foregroundLayers: starterLayers
+            foregroundLayers: starterArt.layers
         )
-        self.workspace = IconWorkspace(project: starter, assets: starterAssets, neutral: BackgroundFillPalette.defaultSolidSwatch.srgb)
+        self.workspace = IconWorkspace(project: starter, assets: starterArt.assets, neutral: BackgroundFillPalette.defaultSolidSwatch.srgb)
 
         scheduleLiveRender()
     }
@@ -813,13 +783,8 @@ final class StudioViewModel {
             let suffix = UUID().uuidString.prefix(6).lowercased()
             let assetName = "fg_starter_\(suffix).png"
             let payload = try StarterArtwork.generateStarterEmblemPNG()
-            let layer = ForegroundLayer(
-                name: "Faber Emblem",
-                assetPath: assetName,
-                scale: StudioMetrics.defaultLayerScale,
-                specular: false,
-                contactShadow: .defaultContact
-            )
+            let starter = IconFixturePolicy.starter(template: nil, templateName: "", emblem: payload, emblemName: assetName)
+            guard let layer = starter.layers.first else { return }
             workspace.insert(layer, payload: payload)
             errorMessage = nil
             scheduleLiveRender()
@@ -871,7 +836,7 @@ final class StudioViewModel {
     // MARK: - Live Session Autosave (Debounced ~300ms)
 
     func scheduleSessionAutosave() {
-        guard enableSessionAutosave else { return }
+        guard IconFixturePolicy.autosave(enabled: enableSessionAutosave, rendered: true, fixture: isolatedExportFixture) else { return }
         workspace.scheduleAutosave(to: sessionDirectoryURL, delay: sessionAutosaveDebounceNanoseconds) { [weak self] error in
             self?.errorMessage = "Autosave failed: \(error.localizedDescription)"
         }
@@ -906,14 +871,8 @@ final class StudioViewModel {
         from directory: URL = StudioViewModel.pendingUpdateRecoveryDirectoryURL,
         allowSamePIDForTesting: Bool = false
     ) -> Bool {
-        do {
-            guard try workspace.recover(from: directory, allowSamePID: allowSamePIDForTesting) else { return false }
-        } catch {
-            workspace.cancelAutosave()
-            return false
-        }
+        guard workspace.restoreUpdate(from: directory, allowSamePID: allowSamePIDForTesting) else { return false }
         syncFillMode(for: project.background)
-        Self.clearPendingUpdateRecoverySnapshot(at: directory)
         scheduleLiveRender()
         return true
     }
@@ -990,7 +949,6 @@ final class StudioViewModel {
             trayOpticalPlacement = preview.trayOpticalPlacement
             craftAuditReport = preview.craftAuditReport
             errorMessage = nil
-            scheduleSessionAutosave()
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
             return
@@ -1000,8 +958,10 @@ final class StudioViewModel {
         usedNativeIctool = false
         ictoolTask?.cancel()
 
-        guard IconWorkspace.refinement(current: true, enabled: enableDebouncedIctool,
-            overridden: snapshotProject.appearanceBackgrounds[snapshotAppearance] != nil, result: 0) == .compile else {
+        let plan = IconFixturePolicy.renderPlan(ok: true, save: enableSessionAutosave, fixture: isolatedExportFixture,
+            enabled: enableDebouncedIctool, overridden: snapshotProject.appearanceBackgrounds[snapshotAppearance] != nil)
+        if plan.save { scheduleSessionAutosave() }
+        guard plan.refine else {
             isSyncingIctool = false
             return
         }
@@ -1024,7 +984,8 @@ final class StudioViewModel {
                 dockSize: StudioMetrics.dockIconCanvasSize)
             guard let self else { return }
             let effect = IconWorkspace.refinement(
-                current: !Task.isCancelled && self.renderGeneration == currentGen && self.selectedAppearance == snapshotAppearance,
+                current: IconFixturePolicy.renderCurrent(cancelled: Task.isCancelled, generation: self.renderGeneration == currentGen,
+                    appearance: self.selectedAppearance == snapshotAppearance),
                 enabled: self.enableDebouncedIctool, overridden: false,
                 result: rendered.map { $0.usedIctool ? 2 : 1 } ?? 3)
             guard effect != .discard else { return }
@@ -1068,7 +1029,7 @@ final class StudioViewModel {
         let snapshotProject = visibleProject
         let snapshotAssets = assets
         let snapshotAppearance = selectedAppearance
-        let orderedTargets = PlatformTarget.allCases.filter { targets.contains($0) }
+        let orderedTargets = IconFixturePolicy.orderedTargets(targets)
 
         let summary: StudioExportSummary = try await Task.detached(priority: .userInitiated) {
             let result = try IconExportWorkflow.export(project: snapshotProject, assets: snapshotAssets,
