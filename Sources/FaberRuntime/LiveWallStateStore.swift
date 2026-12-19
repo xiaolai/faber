@@ -764,9 +764,9 @@ public final class LiveWallStateStore: @unchecked Sendable {
         limit: Int = LiveWallState.maxErrorHistoryCount,
         clear: Bool = false
     ) throws -> LiveWallErrorsReport {
-        let logs = fileURL == Self.defaultFileURL
-            ? FaberErrorLog.defaultLogsDirectory
-            : fileURL.deletingLastPathComponent().appendingPathComponent("logs")
+        // Custom wall paths represent a separate store. Never mix an isolated
+        // project or test with unrelated diagnostics from the default profile.
+        let logs = fileURL.deletingLastPathComponent().appendingPathComponent("logs")
         let diagnostics = WorkbenchDiagnostics(directory: logs, platform: filter, limit: limit)
         let state: LiveWallState
         if clear {
