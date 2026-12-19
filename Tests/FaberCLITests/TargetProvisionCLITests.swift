@@ -32,9 +32,9 @@ struct TargetProvisionCLITests {
         let process = Process()
         process.executableURL = try cliExecutableURL()
         process.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
-        for (key, value) in environment { env[key] = value }
-        process.environment = env
+        // Exercise the fixture's own planner even if the developer has a live
+        // daemon or another test changes FABER_HOME while children are starting.
+        process.environment = environment
         let stdout = Pipe()
         let stderr = Pipe()
         process.standardOutput = stdout
@@ -56,6 +56,11 @@ struct TargetProvisionCLITests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let env = [
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "HOME": root.path,
+            "TMPDIR": root.path,
+            "FABER_HOME": root.appendingPathComponent("data").path,
+            "FABER_CONTROL_MODE": "local",
             "FABER_SOURCE_ROOT": packageRoot.path,
             "FABER_VM_ROOT": root.appendingPathComponent("vms").path,
             "FABER_DOWNLOADS_DIR": root.appendingPathComponent("Downloads").path,
