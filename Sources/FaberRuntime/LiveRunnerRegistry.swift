@@ -295,8 +295,9 @@ public struct LiveRunnerRegistry: Sendable {
         switch adapter {
         case is WebLiveAdapter where !peers.isEmpty:
             return detach()
-        case let android as AndroidLiveAdapter where session.device != nil:
+        case let android as AndroidLiveAdapter:
             guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: AndroidLiveAdapter.isEmulatorSerial(device)) else { return detach() }
+            _ = try android.resolveActiveTargetDevice(session: session, host: host)
             stopExecutor = android.executor
             spec = try android.buildADBCommand(device: device, args: ["emu", "kill"], host: host)
         case let ios as IOSLiveAdapter:
@@ -321,8 +322,6 @@ public struct LiveRunnerRegistry: Sendable {
                 sessionId: session.sessionId, host: host,
                 port: session.metadata["port"].flatMap(Int.init), proxyJump: session.metadata["proxyJump"]
             )
-        case is AndroidLiveAdapter where shared:
-            return detach()
         default:
             return try adapter.stop(sessionId: session.sessionId, host: host)
         }

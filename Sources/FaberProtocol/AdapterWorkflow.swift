@@ -47,3 +47,68 @@ package enum AdapterWorkflow {
         SourceChoice(rawValue: faber_adapter_source_choice_v1(bound, matches, saved, exists)) ?? .reject
     }
 }
+
+extension AdapterWorkflow {
+    package enum ConnectedDevice: UInt8 { case disconnected, selected, emulator, physicalOnly, missing }
+    package static func connectedDevice(specified: Bool, present: Bool, emulator: Bool, physical: Bool) -> ConnectedDevice {
+        ConnectedDevice(rawValue: faber_adapter_connected_device_v1(specified, present, emulator, physical)) ?? .disconnected
+    }
+
+    package static func deviceInventory(success: Bool, header: Bool) -> Bool {
+        faber_adapter_device_inventory_v1(success, header)
+    }
+
+    package enum SimulatorRank: UInt8 { case other, runningOther, preferred, runningPreferred }
+    package static func simulatorRank(family: Bool, booted: Bool) -> SimulatorRank {
+        SimulatorRank(rawValue: faber_adapter_simulator_rank_v1(family, booted)) ?? .other
+    }
+
+    package enum SimulatorStart: UInt8 { case discover, reuse, wait, boot }
+    package static func simulatorStart(specified: Bool, known: Bool, ready: Bool) -> SimulatorStart {
+        SimulatorStart(rawValue: faber_adapter_simulator_start_v1(specified, known, ready)) ?? .discover
+    }
+
+    package enum MacTarget: UInt8 { case isolated, remote, host }
+    package static func macTarget(remote: Bool, permitted: Bool) -> MacTarget {
+        MacTarget(rawValue: faber_adapter_mac_target_v1(remote, permitted)) ?? .isolated
+    }
+
+    package enum GuestStart: UInt8 { case unavailable, reuse, start }
+    package static func guestStart(provisioned: Bool, running: Bool, allowCreate: Bool) -> GuestStart {
+        GuestStart(rawValue: faber_adapter_guest_start_v1(provisioned, running, allowCreate)) ?? .unavailable
+    }
+
+    package static func guestAck(success: Bool, already: Bool) -> Bool {
+        faber_adapter_guest_ack_v1(success, already)
+    }
+
+    package enum PreviewEngine: UInt8 { case unknown, defaulted, chromium, webkit, branded }
+    package static func previewEngine(blank: Bool, chromium: Bool, webkit: Bool, branded: Bool) -> PreviewEngine {
+        PreviewEngine(rawValue: faber_adapter_preview_engine_v1(blank, chromium, webkit, branded)) ?? .unknown
+    }
+}
+
+extension AdapterWorkflow {
+    package enum MobileStart: UInt8 { case discover, selected, emulator, managed }
+    package static func mobileStart(specified: Bool, managed: Bool, present: Bool, emulator: Bool) -> MobileStart {
+        MobileStart(rawValue: faber_adapter_mobile_start_v1(specified, managed, present, emulator)) ?? .discover
+    }
+
+    package enum BootCapability: UInt8 { case noTool, guiOnly, unavailable, launch }
+    package static func bootCapability(tool: Bool, emulator: Bool, headless: Bool) -> BootCapability {
+        BootCapability(rawValue: faber_adapter_boot_capability_v1(tool, emulator, headless)) ?? .noTool
+    }
+
+    package static func guestIdentity(emulator: Bool, bound: Bool, matches: Bool) -> Bool {
+        faber_adapter_guest_identity_v1(emulator, bound, matches)
+    }
+
+    package enum DaemonStop: UInt8 { case ignore, stale, shutdown }
+    package static func daemonStop(local: Bool, persistent: Bool, stored: Bool, alive: Bool) -> DaemonStop {
+        DaemonStop(rawValue: faber_adapter_daemon_stop_v1(local, persistent, stored, alive)) ?? .ignore
+    }
+
+    package static func daemonConfirm(ack: Bool, retired: Bool) -> Bool {
+        faber_adapter_daemon_confirm_v1(ack, retired)
+    }
+}

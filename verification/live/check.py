@@ -40,7 +40,9 @@ def reference(a, b, c, d, e, f, g):
             0 if not a else 255 if not c else [255,7,14,20,32,64,128,255][g], 2+c if a else 1+3*d,
             a*(1+2*c*d+4*c*e), c*(1+a+a*d), int(a or not c and not d or c and d and e), a*(2-c),
             a*(1+c*d*(1+e)), a*c*d*e, a*(1-c)*d,
-            a*(2-c*d), a*(1-c*(1-d))*(1+e), max(a,(1-c)*d), a*c*d*e, a*c*(2-d), 1-a+2*a*c, a*(2+2*c-d), (1-a)*c*d, a*(1-c)*d, c if a else 3-d*e]
+            a*(2-c*d), a*(1-c*(1-d))*(1+e), max(a,(1-c)*d), a*c*d*e, a*c*(2-d), 1-a+2*a*c, a*(2+2*c-d), (1-a)*c*d, a*(1-c)*d, c if a else 3-d*e,
+            c if a else (2 if d else 4-e), a*c, 2*a+c, 2-d if c else a*3, 1 if a else 2*c, 2-c if a else 2*d, max(a,c), 4 if e else 1 if a else 2 if c else 3*d,
+            3 if c else d if a else 2*e, 1 if c and not d else a*(2+c), 1-a*c*(1-d), a*c*d*(1+e), a*c]
 
 
 def compare(rows, model, rust):

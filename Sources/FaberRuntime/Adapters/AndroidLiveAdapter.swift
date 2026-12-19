@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Tier 1 Android (Phone + Foldable AVD / Physical Device) live surface adapter using
@@ -226,10 +227,8 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         }
 
         let spec = try buildADBCommand(device: emulatorSerial, args: ["emu", "kill"], host: cleanHost)
-        let out = try executor.execute(spec)
-        let note = out.exitCode == 0
-            ? "Stopped Android emulator session '\(sessionId)'\(emulatorSerial.map { " (\($0))" } ?? "")."
-            : "Detached Android live session '\(sessionId)'."
+        try executor.executeChecked(spec)
+        let note = "Stopped Android emulator session '\(sessionId)'."
         return LiveActionReceipt(
             ok: true,
             platform: .android,
@@ -652,8 +651,10 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     ///   are NEVER silently targeted without explicit opt-in.
     public func resolveActiveTargetDevice(session: LiveSession?, host: String?) throws -> String? {
         if let explicit = session?.device?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            if Self.isEmulatorSerial(explicit), let expected = session?.metadata["avdName"],
-               queryRunningAVDName(serial: explicit, host: host) != expected {
+            let emulator = Self.isEmulatorSerial(explicit)
+            let expected = session?.metadata["avdName"]
+            let matches = emulator && expected != nil && queryRunningAVDName(serial: explicit, host: host) == expected
+            guard AdapterWorkflow.guestIdentity(emulator: emulator, bound: expected != nil, matches: matches) else {
                 throw LiveRuntimeError.ioFailed("The Android emulator serial was reassigned or disconnected.")
             }
             return try RuntimeInputSanitizer.validateDeviceIdentifier(explicit)
@@ -663,20 +664,22 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let devicesOut = try executor.execute(devicesSpec)
         let rawDevicesOut = devicesOut.stdoutString
         let adbLooksReal = rawDevicesOut.hasPrefix("List of devices attached")
-        guard adbLooksReal, devicesOut.exitCode == 0 else {
+        guard AdapterWorkflow.deviceInventory(success: devicesOut.exitCode == 0, header: adbLooksReal) else {
             throw LiveRuntimeError.ioFailed("Cannot verify Android emulator inventory.")
         }
 
-        let bootedDevices = (devicesOut.exitCode == 0) ? Self.parseADBDevices(from: rawDevicesOut) : []
-        if let emulator = bootedDevices.first(where: Self.isEmulatorSerial) {
-            return emulator
-        }
-
-        let physicalDevices = bootedDevices.filter { !Self.isEmulatorSerial($0) }
-        if !physicalDevices.isEmpty {
+        let bootedDevices = Self.parseADBDevices(from: rawDevicesOut)
+        let emulator = bootedDevices.first(where: Self.isEmulatorSerial)
+        switch AdapterWorkflow.connectedDevice(
+            specified: false, present: false, emulator: emulator != nil, physical: !bootedDevices.isEmpty
+        ) {
+        case .emulator: return emulator
+        case .physicalOnly:
+            let physicalDevices = bootedDevices
             throw LiveRuntimeError.invalidInput(
                 "No running Android emulator (`emulator-*`) found on host '\(host ?? "local")'. Refusing to target connected physical Android device(s) (\(physicalDevices.joined(separator: ", "))) without an explicit `--device <serial>`. Run `faber live start --platform android` to boot an Android Emulator, or pass `--device <serial>` to explicitly opt into a physical phone."
             )
+        case .disconnected, .selected, .missing: break
         }
         throw LiveRuntimeError.invalidInput(
             "No running Android emulator (`emulator-*`) found on host '\(host ?? "local")'. Run `faber live start --platform android` to boot an Android AVD."
@@ -698,40 +701,37 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let bootedDevices = (devicesOut.exitCode == 0) ? Self.parseADBDevices(from: rawDevicesOut) : []
         let bootedEmulators = bootedDevices.filter(Self.isEmulatorSerial)
 
-        guard adbLooksReal, devicesOut.exitCode == 0 else {
+        guard AdapterWorkflow.deviceInventory(success: devicesOut.exitCode == 0, header: adbLooksReal) else {
             throw LiveRuntimeError.ioFailed("Cannot verify Android emulator inventory.")
         }
-        if let requestedDevice {
-            let cleanRaw = try RuntimeInputSanitizer.validateDeviceIdentifier(requestedDevice)
-            if cleanRaw.hasPrefix("avd:") {
-                let avdName = String(cleanRaw.dropFirst(4))
-                guard !avdName.isEmpty else {
-                    throw LiveRuntimeError.invalidInput("Android AVD identifier after 'avd:' cannot be empty.")
+        let selector = try requestedDevice.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let plan = AdapterWorkflow.mobileStart(
+            specified: selector != nil, managed: selector?.hasPrefix("avd:") == true,
+            present: selector.map(bootedDevices.contains) ?? false, emulator: !bootedEmulators.isEmpty
+        )
+        switch plan {
+        case .managed:
+            guard let selector, selector.count > 4 else {
+                throw LiveRuntimeError.invalidInput("Android AVD identifier after 'avd:' cannot be empty.")
+            }
+            return try findOrBootAVD(avdName: String(selector.dropFirst(4)), bootedDevices: bootedDevices,
+                                     host: host, commands: &commands, startup: startup)
+        case .selected:
+            guard let selector, !selector.hasPrefix("emulator-") || Self.isEmulatorSerial(selector) else {
+                throw LiveRuntimeError.invalidInput("Invalid Android emulator serial.")
+            }
+            return selector
+        case .emulator:
+            return bootedEmulators.first
+        case .discover:
+            if let selector {
+                guard discoverAVDs(host: host).contains(selector) else {
+                    throw LiveRuntimeError.invalidInput("The requested Android device or AVD was not found.")
                 }
-                return try findOrBootAVD(avdName: avdName, bootedDevices: bootedDevices, host: host, commands: &commands, startup: startup)
+                return try findOrBootAVD(avdName: selector, bootedDevices: bootedDevices, host: host,
+                                         commands: &commands, startup: startup)
             }
-
-            if bootedDevices.contains(cleanRaw) {
-                guard !cleanRaw.hasPrefix("emulator-") || Self.isEmulatorSerial(cleanRaw) else {
-                    throw LiveRuntimeError.invalidInput("Invalid Android emulator serial.")
-                }
-                return cleanRaw
-            }
-
-            // If caller passed a bare AVD name (listed by `emulator -list-avds`) instead of a serial, boot it.
-            let avds = discoverAVDs(host: host)
-            if adbLooksReal, avds.contains(cleanRaw) {
-                return try findOrBootAVD(avdName: cleanRaw, bootedDevices: bootedDevices, host: host, commands: &commands, startup: startup)
-            }
-            throw LiveRuntimeError.invalidInput("The requested Android device or AVD was not found.")
         }
-
-        // Default target selection (no explicit --device): strictly prefer isolated Android Emulators (`emulator-*`).
-        // NEVER silently attach to a connected real physical phone.
-        if let existingEmulator = bootedEmulators.first {
-            return existingEmulator
-        }
-
         let avds = discoverAVDs(host: host)
         guard let targetAVD = avds.first else {
             let physicalDevices = bootedDevices.filter { !Self.isEmulatorSerial($0) }

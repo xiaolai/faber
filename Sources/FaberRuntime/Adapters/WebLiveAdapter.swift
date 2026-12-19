@@ -1,3 +1,4 @@
+import FaberProtocol
 import Darwin
 import Foundation
 
@@ -84,10 +85,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
-        var stoppedDaemon = false
-        if cleanHost == nil {
-            stoppedDaemon = terminateLocalDaemonIfRunning()
-        }
+        let stoppedDaemon = try terminateLocalDaemonIfRunning(local: cleanHost == nil)
         return LiveActionReceipt(
             ok: true,
             platform: .web,
@@ -407,34 +405,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           return { ok: true };
         }
 
-        function httpReq(port, token, reqPath, body) {
-          return new Promise((resolve, reject) => {
-            const data = body ? JSON.stringify(body) : '';
-            const req = http.request({
-              hostname: '127.0.0.1',
-              port,
-              path: reqPath,
-              method: body ? 'POST' : 'GET',
-              headers: {
-                'Authorization': 'Bearer ' + token,
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(data),
-              },
-              timeout: 25000,
-            }, (res) => {
-              let raw = '';
-              res.on('data', (c) => { raw += c; });
-              res.on('end', () => {
-                try { resolve({ status: res.statusCode, json: JSON.parse(raw || '{}') }); }
-                catch { resolve({ status: res.statusCode, json: { error: raw } }); }
-              });
-            });
-            req.on('error', reject);
-            req.on('timeout', () => { req.destroy(new Error('Daemon request timed out')); });
-            if (data) req.write(data);
-            req.end();
-          });
-        }
+        \(Self.daemonRequest)
 
         function daemonSource() {
           return [
@@ -678,24 +649,20 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     public static func resolvePreviewBrowser(
         _ raw: String?
     ) throws -> (engine: String, engineLabel: String, defaulted: Bool) {
-        guard let raw else {
-            return ("chromium", "playwright-chromium", true)
-        }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            return ("chromium", "playwright-chromium", true)
-        }
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let lower = trimmed.lowercased()
-        switch lower {
-        case "chromium":
-            return ("chromium", "playwright-chromium", false)
-        case "webkit":
-            return ("webkit", "playwright-webkit", false)
-        case "safari", "chrome", "firefox", "web-safari", "web-chrome", "web-firefox":
+        switch AdapterWorkflow.previewEngine(
+            blank: lower.isEmpty, chromium: lower == "chromium", webkit: lower == "webkit",
+            branded: ["safari", "chrome", "firefox", "web-safari", "web-chrome", "web-firefox"].contains(lower)
+        ) {
+        case .defaulted: return ("chromium", "playwright-chromium", true)
+        case .chromium: return ("chromium", "playwright-chromium", false)
+        case .webkit: return ("webkit", "playwright-webkit", false)
+        case .branded:
             throw LiveRuntimeError.invalidInput(
                 "USAGE_ERROR: Branded browser '\(trimmed)' requires formal W3C WebDriver verification (safaridriver/chromedriver/geckodriver) and is never silently mapped to Playwright Chromium."
             )
-        default:
+        case .unknown:
             throw LiveRuntimeError.invalidInput(
                 "USAGE_ERROR: Unknown browser '\(trimmed)'. Allowed Playwright preview engines: chromium, webkit. Formal desktop products: safari, chrome, firefox via W3C WebDriver."
             )
@@ -724,15 +691,81 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         return state
     }
 
-    @discardableResult
-    private func terminateLocalDaemonIfRunning() -> Bool {
-        let stateURL = daemonDirectory.appendingPathComponent("daemon.json", isDirectory: false)
-        guard let state = readDaemonState() else {
-            try? FileManager.default.removeItem(at: stateURL)
-            return false
+    private static let daemonRequest = """
+        function httpReq(port, token, reqPath, body) {
+          return new Promise((resolve, reject) => {
+            const data = body ? JSON.stringify(body) : '';
+            const req = http.request({
+              hostname: '127.0.0.1',
+              port,
+              path: reqPath,
+              method: body ? 'POST' : 'GET',
+              headers: {
+                'Authorization': 'Bearer ' + token,
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data),
+              },
+              timeout: 25000,
+            }, (res) => {
+              let raw = '';
+              res.on('data', (c) => { raw += c; });
+              res.on('end', () => {
+                try { resolve({ status: res.statusCode, json: JSON.parse(raw || '{}') }); }
+                catch { resolve({ status: res.statusCode, json: { error: raw } }); }
+              });
+            });
+            req.on('error', reject);
+            req.on('timeout', () => { req.destroy(new Error('Daemon request timed out')); });
+            if (data) req.write(data);
+            req.end();
+          });
         }
-        _ = Darwin.kill(state.pid, SIGTERM)
-        try? FileManager.default.removeItem(at: stateURL)
+        """
+
+    private func terminateLocalDaemonIfRunning(local: Bool) throws -> Bool {
+        let stateURL = daemonDirectory.appendingPathComponent("daemon.json", isDirectory: false)
+        let stored = local && usePersistentDaemon && FileManager.default.fileExists(atPath: stateURL.path)
+        let data = stored ? try Data(contentsOf: stateURL) : nil
+        let state = try data.map { try JSONDecoder().decode(WebDaemonState.self, from: $0) }
+        let alive = state.map { $0.pid > 0 && (Darwin.kill($0.pid, 0) == 0 || errno != ESRCH) } ?? false
+        switch AdapterWorkflow.daemonStop(local: local, persistent: usePersistentDaemon, stored: stored, alive: alive) {
+        case .ignore: return false
+        case .stale:
+            if try Data(contentsOf: stateURL) == data { try FileManager.default.removeItem(at: stateURL) }
+            return false
+        case .shutdown: break
+        }
+        guard let state, (1...65535).contains(state.port), !state.token.isEmpty else {
+            throw LiveRuntimeError.ioFailed("Invalid local Playwright daemon state.")
+        }
+        // A PID can be reused. Only the daemon can acknowledge and retire its own state.
+        let script = """
+        const fs = require('fs');
+        const http = require('http');
+        \(Self.daemonRequest)
+        (async () => {
+          const file = process.argv[1];
+          const info = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (info.pid !== Number(process.argv[2]) || info.port !== Number(process.argv[3])) process.exit(1);
+          const h = await httpReq(info.port, info.token, '/health', null);
+          if (h.status !== 200 || h.json.ok !== true || h.json.pid !== info.pid) process.exit(1);
+          const r = await httpReq(info.port, info.token, '/shutdown', null);
+          if (r.status !== 200 || r.json.ok !== true) process.exit(1);
+          for (let i = 0; i < 100 && fs.existsSync(file); i++) {
+            await new Promise(resolve => setTimeout(resolve, 30));
+          }
+          console.log('ack');
+        })().catch(() => process.exit(1));
+        """
+        let reply = try executor.execute(RuntimeCommandSpec(
+            executable: "node", arguments: ["-e", script, stateURL.path, String(state.pid), String(state.port)]
+        ))
+        guard AdapterWorkflow.daemonConfirm(
+            ack: reply.exitCode == 0 && reply.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == "ack",
+            retired: !FileManager.default.fileExists(atPath: stateURL.path)
+        ) else {
+            throw LiveRuntimeError.ioFailed("Could not confirm shutdown of the local Playwright daemon.")
+        }
         return true
     }
 

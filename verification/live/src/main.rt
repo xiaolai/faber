@@ -729,6 +729,137 @@ pub fn source_choice(bound:u64,matches:u64,saved:u64,exists:u64)->u64
     if bound == 1 {if matches == 1 {1} else {0}} else if saved == 1 && exists == 1 {2} else {3}
 }
 
+#[total]
+pub fn connected_device(specified:u64,present:u64,emulator:u64,physical:u64)->u64
+    ensures { specified ≡ 1 → present ≡ 1 → result ≡ 1 }
+    ensures { specified ≡ 1 → present ≡ 0 → result ≡ 0 }
+    ensures { specified ≡ 0 → emulator ≡ 1 → result ≡ 2 }
+    ensures { specified ≡ 0 → emulator ≡ 0 → physical ≡ 1 → result ≡ 3 }
+    ensures { specified ≡ 0 → emulator ≡ 0 → physical ≡ 0 → result ≡ 4 }
+{
+    if specified == 1 {if present == 1 {1} else {0}} else if emulator == 1 {2} else if physical == 1 {3} else {4}
+}
+
+#[total]
+pub fn device_inventory(success:u64,header:u64)->u64
+    ensures { success ≡ 0 → result ≡ 0 }
+    ensures { header ≡ 0 → result ≡ 0 }
+    ensures { success ≡ 1 → header ≡ 1 → result ≡ 1 }
+{
+    if success == 1 && header == 1 {1} else {0}
+}
+
+#[total]
+pub fn simulator_rank(family:u64,booted:u64)->u64
+    ensures { family ≡ 1 → booted ≡ 1 → result ≡ 3 }
+    ensures { family ≡ 1 → booted ≡ 0 → result ≡ 2 }
+    ensures { family ≡ 0 → booted ≡ 1 → result ≡ 1 }
+    ensures { family ≡ 0 → booted ≡ 0 → result ≡ 0 }
+{
+    if family == 1 {if booted == 1 {3} else {2}} else if booted == 1 {1} else {0}
+}
+
+#[total]
+pub fn simulator_start(specified:u64,known:u64,ready:u64)->u64
+    ensures { known ≡ 1 → ready ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 1 → ready ≡ 0 → result ≡ 2 }
+    ensures { specified ≡ 1 → known ≡ 0 → result ≡ 3 }
+    ensures { specified ≡ 0 → known ≡ 0 → result ≡ 0 }
+{
+    if known == 1 {if ready == 1 {1} else {2}} else if specified == 1 {3} else {0}
+}
+
+#[total]
+pub fn mac_target(remote:u64,permitted:u64)->u64
+    ensures { remote ≡ 1 → result ≡ 1 }
+    ensures { remote ≡ 0 → permitted ≡ 1 → result ≡ 2 }
+    ensures { remote ≡ 0 → permitted ≡ 0 → result ≡ 0 }
+{
+    if remote == 1 {1} else if permitted == 1 {2} else {0}
+}
+
+#[total]
+pub fn guest_start(provisioned:u64,running:u64,allow_create:u64)->u64
+    ensures { provisioned ≡ 1 → running ≡ 1 → result ≡ 1 }
+    ensures { provisioned ≡ 1 → running ≡ 0 → result ≡ 2 }
+    ensures { provisioned ≡ 0 → allow_create ≡ 0 → result ≡ 0 }
+    ensures { provisioned ≡ 0 → allow_create ≡ 1 → result ≡ 2 }
+{
+    if provisioned == 1 {if running == 1 {1} else {2}} else if allow_create == 1 {2} else {0}
+}
+
+#[total]
+pub fn guest_ack(success:u64,already:u64)->u64
+    ensures { success ≡ 1 → result ≡ 1 }
+    ensures { already ≡ 1 → result ≡ 1 }
+    ensures { success ≡ 0 → already ≡ 0 → result ≡ 0 }
+{
+    if success == 1 || already == 1 {1} else {0}
+}
+
+#[total]
+pub fn preview_engine(blank:u64,chromium:u64,webkit:u64,branded:u64)->u64
+    ensures { branded ≡ 1 → result ≡ 4 }
+    ensures { branded ≡ 0 → blank ≡ 1 → result ≡ 1 }
+    ensures { branded ≡ 0 → blank ≡ 0 → chromium ≡ 1 → result ≡ 2 }
+    ensures { branded ≡ 0 → blank ≡ 0 → chromium ≡ 0 → webkit ≡ 1 → result ≡ 3 }
+    ensures { branded ≡ 0 → blank ≡ 0 → chromium ≡ 0 → webkit ≡ 0 → result ≡ 0 }
+{
+    if branded == 1 {4} else if blank == 1 {1} else if chromium == 1 {2} else if webkit == 1 {3} else {0}
+}
+
+#[total]
+pub fn mobile_start(specified:u64,managed:u64,present:u64,emulator:u64)->u64
+    ensures { managed ≡ 1 → result ≡ 3 }
+    ensures { managed ≡ 0 → specified ≡ 1 → present ≡ 1 → result ≡ 1 }
+    ensures { managed ≡ 0 → specified ≡ 1 → present ≡ 0 → result ≡ 0 }
+    ensures { managed ≡ 0 → specified ≡ 0 → emulator ≡ 1 → result ≡ 2 }
+    ensures { managed ≡ 0 → specified ≡ 0 → emulator ≡ 0 → result ≡ 0 }
+{
+    if managed == 1 {3} else if specified == 1 {if present == 1 {1} else {0}} else if emulator == 1 {2} else {0}
+}
+
+#[total]
+pub fn boot_capability(tool:u64,emulator:u64,headless:u64)->u64
+    ensures { emulator ≡ 1 → headless ≡ 0 → result ≡ 1 }
+    ensures { emulator ≡ 0 → tool ≡ 0 → result ≡ 0 }
+    ensures { emulator ≡ 0 → tool ≡ 1 → result ≡ 2 }
+    ensures { emulator ≡ 1 → headless ≡ 1 → tool ≡ 0 → result ≡ 0 }
+    ensures { emulator ≡ 1 → headless ≡ 1 → tool ≡ 1 → result ≡ 3 }
+{
+    if emulator == 1 && headless != 1 {1} else if tool != 1 {0} else if emulator != 1 {2} else {3}
+}
+
+#[total]
+pub fn guest_identity(emulator:u64,bound:u64,matches:u64)->u64
+    ensures { emulator ≡ 0 → result ≡ 1 }
+    ensures { bound ≡ 0 → result ≡ 1 }
+    ensures { matches ≡ 1 → result ≡ 1 }
+    ensures { emulator ≡ 1 → bound ≡ 1 → matches ≡ 0 → result ≡ 0 }
+{
+    if emulator != 1 || bound != 1 || matches == 1 {1} else {0}
+}
+
+#[total]
+pub fn daemon_stop(local:u64,persistent:u64,stored:u64,alive:u64)->u64
+    ensures { local ≡ 0 → result ≡ 0 }
+    ensures { persistent ≡ 0 → result ≡ 0 }
+    ensures { stored ≡ 0 → result ≡ 0 }
+    ensures { local ≡ 1 → persistent ≡ 1 → stored ≡ 1 → alive ≡ 0 → result ≡ 1 }
+    ensures { local ≡ 1 → persistent ≡ 1 → stored ≡ 1 → alive ≡ 1 → result ≡ 2 }
+{
+    if local != 1 || persistent != 1 || stored != 1 {0} else if alive == 1 {2} else {1}
+}
+
+#[total]
+pub fn daemon_confirm(ack:u64,retired:u64)->u64
+    ensures { ack ≡ 0 → result ≡ 0 }
+    ensures { retired ≡ 0 → result ≡ 0 }
+    ensures { ack ≡ 1 → retired ≡ 1 → result ≡ 1 }
+{
+    if ack == 1 && retired == 1 {1} else {0}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -743,7 +874,7 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
             reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b),begin_action(g,a,c),receipt(a,c,d,b,e),operation(g,a,c),session_read(a,c,d),install_manifest(a,c,d,e),route_pick(a,c,d),publish_project(a,c,d,e),cursor_face(a,c),refresh_reply(a,c,d,e),capture_reply(a,c,d,e),continuation(a,c,d),
             probe_status(a,c,d),
             profile_status(a,c,d,e),
@@ -754,6 +885,19 @@ fn main() {
             stop_result(a,c,d),
             stop_target(a,c,d),
             manage_windows(a,c,d),
-            source_choice(a,c,d,e));
+            source_choice(a,c,d,e),
+            connected_device(a,c,d,e),
+            device_inventory(a,c),
+            simulator_rank(a,c),
+            simulator_start(a,c,d),
+            mac_target(a,c),
+            guest_start(a,c,d),
+            guest_ack(a,c),
+            preview_engine(a,c,d,e),
+            mobile_start(a,c,d,e),
+            boot_capability(a,c,d),
+            guest_identity(a,c,d),
+            daemon_stop(a,c,d,e),
+            daemon_confirm(a,c));
     }
 }

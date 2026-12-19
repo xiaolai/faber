@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Tier 3 HarmonyOS NEXT live surface adapter using Huawei DevEco Studio 6.1+ Emulator CLI
@@ -131,23 +132,31 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             }
             return result
         }
-        if !managed, let requestedDevice, hdcTargets.contains(requestedDevice) { return try session(requestedDevice) }
-        if requestedDevice == nil, let connected = hdcTargets.first(where: Self.isLocalEmulatorTarget) {
-            return try session(connected)
+        let emulator = hdcTargets.first(where: Self.isLocalEmulatorTarget)
+        switch AdapterWorkflow.mobileStart(
+            specified: requestedDevice != nil, managed: managed,
+            present: requestedDevice.map(hdcTargets.contains) ?? false, emulator: emulator != nil
+        ) {
+        case .selected:
+            guard let requestedDevice else { throw LiveRuntimeError.ioFailed("Missing HarmonyOS target.") }
+            return try session(requestedDevice)
+        case .emulator:
+            guard let emulator else { throw LiveRuntimeError.ioFailed("Missing HarmonyOS emulator.") }
+            return try session(emulator)
+        case .discover, .managed: break
         }
-
-        if emulatorProbe.available && !emuInfo.supportsHeadlessCLI {
-            throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: hostLabel)
-        }
-
-        guard emulatorProbe.available && hdcProbe.available else {
-            if !hdcProbe.available {
-                throw LiveRuntimeError.missingTool(
-                    platform: .harmony,
-                    tool: "hdc",
-                    detail: "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or configure a remote HarmonyOS host in ~/.config/faber/runners.json."
-                )
-            }
+        switch AdapterWorkflow.bootCapability(
+            tool: hdcProbe.available, emulator: emulatorProbe.available, headless: emuInfo.supportsHeadlessCLI
+        ) {
+        case .launch: break
+        case .guiOnly: throw guiOnlyEmulatorError(emuInfo: emuInfo, hostLabel: hostLabel)
+        case .noTool:
+            throw LiveRuntimeError.missingTool(
+                platform: .harmony,
+                tool: "hdc",
+                detail: "Install Huawei DevEco Studio SDK (`hdc` and `Emulator`) or configure a remote HarmonyOS host in ~/.config/faber/runners.json."
+            )
+        case .unavailable:
             throw LiveRuntimeError.invalidInput(
                 "No HarmonyOS device connected ('hdc list targets' returned [Empty]) and DevEco Emulator is unavailable on '\(hostLabel)'."
             )
@@ -194,10 +203,8 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let names = emulator.supportsHeadlessCLI ? discoverEmulators(host: cleanHost) : []
         if names.count == 1, let emuName = names.first {
             let spec = try buildStopEmulatorCommand(emulatorName: emuName, host: cleanHost)
-            let out = try executor.execute(spec)
-            let note = out.exitCode == 0
-                ? "Stopped HarmonyOS NEXT headless emulator session '\(sessionId)' (\(emuName))."
-                : "Detached HarmonyOS NEXT live session '\(sessionId)'."
+            try executor.executeChecked(spec)
+            let note = "Stopped HarmonyOS NEXT headless emulator session '\(sessionId)' (\(emuName))."
             return LiveActionReceipt(
                 ok: true,
                 platform: .harmony,
@@ -638,14 +645,18 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     private func resolveConnectedTarget(requestedTarget: String?, host: String?) throws -> String? {
         let cleanReq = try requestedTarget.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let active = discoverHDCTargets(host: host)
-        if let cleanReq {
-            guard active.contains(cleanReq) else { throw LiveRuntimeError.ioFailed("The registered HarmonyOS target disconnected.") }
-            return cleanReq
-        }
-        guard let target = active.first(where: Self.isLocalEmulatorTarget) else {
+        let emulator = active.first(where: Self.isLocalEmulatorTarget)
+        switch AdapterWorkflow.connectedDevice(
+            specified: cleanReq != nil, present: cleanReq.map(active.contains) ?? false,
+            emulator: emulator != nil, physical: !active.isEmpty
+        ) {
+        case .selected: return cleanReq
+        case .emulator: return emulator
+        case .disconnected:
+            throw LiveRuntimeError.ioFailed("The registered HarmonyOS target disconnected.")
+        case .physicalOnly, .missing:
             throw LiveRuntimeError.ioFailed("No local HarmonyOS emulator is connected.")
         }
-        return target
     }
 
     // MARK: - Private Helpers

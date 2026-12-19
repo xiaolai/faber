@@ -1,3 +1,4 @@
+import FaberProtocol
 #if canImport(ApplicationServices) && canImport(AppKit)
 import AppKit
 import ApplicationServices
@@ -616,8 +617,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let udid: String
             let runtimeVersion: [Int]
             let isSpecialtyRuntime: Bool
-            let isBooted: Bool
-            let matchesTargetFamily: Bool
+            let rank: AdapterWorkflow.SimulatorRank
             let isStandardName: Bool
             let name: String
             let index: Int
@@ -641,8 +641,9 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                     udid: udid,
                     runtimeVersion: parsedRuntime.version,
                     isSpecialtyRuntime: parsedRuntime.isSpecialty,
-                    isBooted: state.caseInsensitiveCompare("Booted") == .orderedSame,
-                    matchesTargetFamily: matchesTargetFamily,
+                    rank: AdapterWorkflow.simulatorRank(
+                        family: matchesTargetFamily, booted: state.caseInsensitiveCompare("Booted") == .orderedSame
+                    ),
                     isStandardName: preferIPad ? name.hasPrefix("iPad") : name.hasPrefix("iPhone"),
                     name: name,
                     index: idx
@@ -652,8 +653,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         guard !candidates.isEmpty else { return nil }
         let sorted = candidates.sorted { lhs, rhs in
-            if lhs.matchesTargetFamily != rhs.matchesTargetFamily { return lhs.matchesTargetFamily }
-            if lhs.isBooted != rhs.isBooted { return lhs.isBooted }
+            if lhs.rank != rhs.rank { return lhs.rank.rawValue > rhs.rank.rawValue }
             if lhs.runtimeVersion != rhs.runtimeVersion {
                 return compareVersions(lhs.runtimeVersion, rhs.runtimeVersion) > 0
             }
@@ -718,29 +718,32 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let bootedOut = try executor.execute(listBootedSpec)
         let bootedDevices = (bootedOut.exitCode == 0) ? Self.parseBootedSimulators(from: bootedOut.stdout) : []
 
+        let candidate: BootedSimulatorDevice?
         if let explicitDevice {
-            if let alreadyBooted = bootedDevices.first(where: { $0.udid.caseInsensitiveCompare(explicitDevice) == .orderedSame }) {
-                if alreadyBooted.state.caseInsensitiveCompare("Booted") != .orderedSame {
-                    let statusSpec = try buildBootStatusCommand(device: explicitDevice, host: host)
-                    commands.append(statusSpec.displayString)
-                    try executor.executeChecked(statusSpec)
-                }
-                return alreadyBooted.udid
-            }
-            try bootAndAwait(device: explicitDevice, host: host, commands: &commands, startup: startup)
-            return explicitDevice
+            candidate = bootedDevices.first { $0.udid.caseInsensitiveCompare(explicitDevice) == .orderedSame }
+        } else if preferIPad {
+            candidate = bootedDevices.first { $0.name.localizedCaseInsensitiveContains("iPad") }
+        } else {
+            candidate = bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first
         }
-
-        let familyBooted: BootedSimulatorDevice? = preferIPad
-            ? bootedDevices.first(where: { $0.name.localizedCaseInsensitiveContains("iPad") })
-            : (bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first)
-        if let preferredBooted = familyBooted {
-            if preferredBooted.state.caseInsensitiveCompare("Booted") != .orderedSame {
-                let statusSpec = try buildBootStatusCommand(device: preferredBooted.udid, host: host)
+        let plan = AdapterWorkflow.simulatorStart(
+            specified: explicitDevice != nil, known: candidate != nil,
+            ready: candidate?.state.caseInsensitiveCompare("Booted") == .orderedSame
+        )
+        switch plan {
+        case .wait, .reuse:
+            guard let candidate else { throw LiveRuntimeError.ioFailed("Missing booted simulator.") }
+            if plan == .wait {
+                let statusSpec = try buildBootStatusCommand(device: candidate.udid, host: host)
                 commands.append(statusSpec.displayString)
                 try executor.executeChecked(statusSpec)
             }
-            return preferredBooted.udid
+            return candidate.udid
+        case .boot:
+            guard let explicitDevice else { throw LiveRuntimeError.ioFailed("Missing requested simulator.") }
+            try bootAndAwait(device: explicitDevice, host: host, commands: &commands, startup: startup)
+            return explicitDevice
+        case .discover: break
         }
 
         // No matching simulator booted: discover newest available iPad (for .tablet) or iPhone UDID and boot headlessly.
@@ -761,7 +764,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         commands.append(bootSpec.displayString)
         let bootOut = try executor.execute(bootSpec)
         // simctl boot exits 149 when already booted — treat that as idempotent success.
-        if bootOut.exitCode != 0 && !bootOut.stderrString.localizedCaseInsensitiveContains("Booted") {
+        guard AdapterWorkflow.guestAck(success: bootOut.exitCode == 0, already: bootOut.stderrString.localizedCaseInsensitiveContains("Booted")) else {
             throw LiveRuntimeError.commandFailed(
                 command: bootSpec.displayString,
                 exitCode: bootOut.exitCode,

@@ -335,7 +335,10 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             .flatMap { $0.isEmpty ? nil : $0 }
             .map(RuntimeInputSanitizer.validateBundleIdentifier)
 
-        if let host {
+        let target = AdapterWorkflow.macTarget(
+            remote: host != nil, permitted: InteractionPolicy.allowsHost(optedIn: options.allowHostWindow)
+        )
+        if target == .remote, let host {
             // Remote macOS build mini offload: verify reachability via `sw_vers -productVersion`.
             let pingSpec = try buildRemoteAttachCommand(host: host)
             let out = try executor.execute(pingSpec)
@@ -368,7 +371,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         // Explicit opt-in ONLY: allowHostWindow (--allow-host-window) targets local host desktop windows.
-        if InteractionPolicy.allowsHost(optedIn: options.allowHostWindow) {
+        if target == .host {
             if let cleanBundleId {
                 if (try? resolveWindowID(bundleId: cleanBundleId, host: nil)) == nil,
                    let activateSpec = try? buildActivateBundleCommand(bundleId: cleanBundleId, host: nil) {
@@ -1305,11 +1308,14 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     /// Ensures non-remote macOS actions never touch the host desktop unless `--allow-host-window` is enabled.
     /// Returns the SSH target host (`remoteHost` or isolated Tart guest IP) or `nil` ONLY when explicit `allowHostWindow` opt-in is set.
     private func resolveIsolatedTargetHost(session: LiveSession?) throws -> String? {
-        if let remoteHost = sessionHost(session) {
-            return remoteHost
-        }
-        if InteractionPolicy.allowsHost(optedIn: session?.metadata["allowHostWindow"] == "1") {
-            return nil
+        let remoteHost = sessionHost(session)
+        switch AdapterWorkflow.macTarget(
+            remote: remoteHost != nil,
+            permitted: InteractionPolicy.allowsHost(optedIn: session?.metadata["allowHostWindow"] == "1")
+        ) {
+        case .remote: return remoteHost
+        case .host: return nil
+        case .isolated: break
         }
 
         let prober = ToolProber(executor: executor)

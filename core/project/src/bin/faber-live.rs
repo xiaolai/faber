@@ -95,6 +95,19 @@ fn main() -> Result<(), &'static str> {
             faber_adapter_stop_target_v1(a == 1, c == 1, d == 1) as u64,
             faber_adapter_manage_windows_v1(a == 1, c == 1, d == 1) as u64,
             faber_adapter_source_choice_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_connected_device_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_device_inventory_v1(a == 1, c == 1) as u64,
+            faber_adapter_simulator_rank_v1(a == 1, c == 1) as u64,
+            faber_adapter_simulator_start_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_mac_target_v1(a == 1, c == 1) as u64,
+            faber_adapter_guest_start_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_guest_ack_v1(a == 1, c == 1) as u64,
+            faber_adapter_preview_engine_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_mobile_start_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_boot_capability_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_guest_identity_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_daemon_stop_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_daemon_confirm_v1(a == 1, c == 1) as u64,
         ];
         println!("{result:?}");
     }

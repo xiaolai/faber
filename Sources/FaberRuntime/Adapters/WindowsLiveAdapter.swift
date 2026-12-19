@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 // MARK: - Windows Agent Structured Models
@@ -88,7 +89,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
             let vmInfo = LocalVMManager(executor: executor).probeWindowsDefaultVM()
 
-            if vmInfo.provisioned && vmInfo.state == "running",
+            if AdapterWorkflow.guestStart(provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false) == .reuse,
                let status = try? health(host: "127.0.0.1", port: port ?? 2222, proxyJump: nil) {
                 let agentProbe = LiveToolProbe(
                     tool: Self.agentExecutable,
@@ -109,6 +110,9 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             }
 
             let note: String = {
+                if vmInfo.provisioned && vmInfo.state == "running" {
+                    return "Windows VM is running but the Windows agent health check failed."
+                }
                 if vmInfo.provisioned {
                     return "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) \(vmInfo.state). Run 'faber vm start windows' (or pass --host <ssh>)."
                 }
@@ -121,7 +125,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             return LiveCapabilityStatus(
                 platform: .windows,
                 tier: platform.tier,
-                available: vmInfo.provisioned && vmInfo.state == "running",
+                available: false,
                 implemented: true,
                 host: hostLabel,
                 tools: [qemu, utm],
@@ -227,21 +231,18 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             let vmManager = LocalVMManager(executor: executor)
             let vmName = options.device ?? "faber-windows"
             let vmInfo = vmManager.probeWindowsDefaultVM()
-            if vmInfo.provisioned {
-                if vmInfo.state != "running" {
-                    _ = try vmManager.start(platform: .windows, name: vmName)
-                }
-                let localSSH = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: options.port ?? 2222, explicitProxyJump: nil)
-                sshSpec = localSSH
-            } else {
-                let prober = ToolProber(executor: executor)
-                guard prober.probeTool("pwsh", versionArgs: ["--version"], host: nil).available else {
-                    throw LiveRuntimeError.invalidInput(
-                        "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
-                    )
-                }
-                sshSpec = nil
+            switch AdapterWorkflow.guestStart(
+                provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
+            ) {
+            case .unavailable:
+                throw LiveRuntimeError.invalidInput(
+                    "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                )
+            case .start:
+                _ = try vmManager.start(platform: .windows, name: vmName)
+            case .reuse: break
             }
+            sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: options.port ?? 2222, explicitProxyJump: nil)
         }
         let hostLabel = sshSpec?.canonicalHostString ?? "local"
         let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
@@ -303,10 +304,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     ) throws -> LiveActionReceipt {
         let cleanHost = normalizedRemoteHost(host)
         let spec = try buildAgentStopCommand(sessionId: sessionId, host: cleanHost, port: port, proxyJump: proxyJump)
-        let out = try executor.execute(spec)
-        let detail = out.exitCode == 0
-            ? "Stopped Windows 11 live session '\(sessionId)' via faber-win-agent.ps1."
-            : "Detached Windows 11 live session '\(sessionId)'."
+        try executor.executeChecked(spec)
+        let detail = "Stopped Windows 11 live session '\(sessionId)' via faber-win-agent.ps1."
         return LiveActionReceipt(
             ok: true,
             platform: .windows,

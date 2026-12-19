@@ -1,8 +1,52 @@
+import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberRuntime
 
 struct LiveWorkflowTests {
+    @Test func webShutdownRequiresAcknowledgementAndRetirement() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let state = root.appendingPathComponent("daemon.json")
+        let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0, stdoutString: "ack") }
+        let adapter = WebLiveAdapter(executor: mock, daemonDirectory: root)
+        let invalid = Data("invalid".utf8)
+        try invalid.write(to: state)
+        #expect(throws: DecodingError.self) { try adapter.stop(sessionId: "web", host: nil) }
+        #expect(try Data(contentsOf: state) == invalid)
+        let record = try JSONSerialization.data(withJSONObject: [
+            "pid": ProcessInfo.processInfo.processIdentifier, "port": 12345, "token": UUID().uuidString
+        ])
+        try record.write(to: state)
+        #expect(throws: LiveRuntimeError.self) { try adapter.stop(sessionId: "web", host: nil) }
+        #expect(try Data(contentsOf: state) == record)
+        #expect(mock.executedSpecs.count == 1)
+        #expect(mock.executedSpecs.first?.executable == "node")
+    }
+
+    @Test func reassignedAndroidSerialCannotBeStopped() throws {
+        let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0, stdoutString: "OtherDevice\nOK\n") }
+        let session = LiveSession(sessionId: "android-test", platform: .android, device: "emulator-5554",
+                                  posture: .phone, host: "local", status: "running", startedAt: "now",
+                                  metadata: ["avdName": "OriginalDevice"])
+        let adapter = AndroidLiveAdapter(executor: mock)
+        #expect(throws: LiveRuntimeError.self) { try adapter.resolveActiveTargetDevice(session: session, host: nil) }
+        #expect(!mock.executedSpecs.contains { $0.arguments.contains("kill") })
+    }
+
+    @Test func isolationAndEnginePoliciesAreFailClosed() {
+        #expect(AdapterWorkflow.macTarget(remote: false, permitted: false) == .isolated)
+        #expect(AdapterWorkflow.macTarget(remote: true, permitted: true) == .remote)
+        #expect(AdapterWorkflow.guestStart(provisioned: false, running: true, allowCreate: false) == .unavailable)
+        #expect(AdapterWorkflow.guestStart(provisioned: false, running: false, allowCreate: true) == .start)
+        #expect(AdapterWorkflow.connectedDevice(specified: true, present: false, emulator: true, physical: true) == .disconnected)
+        #expect(AdapterWorkflow.connectedDevice(specified: false, present: false, emulator: false, physical: true) == .physicalOnly)
+        #expect(AdapterWorkflow.previewEngine(blank: true, chromium: true, webkit: true, branded: true) == .branded)
+        #expect(AdapterWorkflow.simulatorStart(specified: true, known: true, ready: false) == .wait)
+        #expect(AdapterWorkflow.simulatorStart(specified: false, known: false, ready: false) == .discover)
+    }
+
     @Test func explicitManifestPreservesItsContainingFolder() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }

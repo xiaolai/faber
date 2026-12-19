@@ -185,24 +185,22 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let instance = try options.device.map(LinuxDesktopTemplate.validatedName)
             ?? Self.defaultInstanceName
 
-        if let knownState = lookupLimaInstanceStatus(instance: instance, host: host) {
-            if knownState.localizedCaseInsensitiveContains("running") {
-                // Already running; reuse active VM instance cleanly.
-            } else {
-                let startSpec = try buildStartCommand(instance: instance, host: host)
-                let out = try executor.execute(startSpec)
-                if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
-                    throw LiveRuntimeError.commandFailed(
-                        command: startSpec.displayString,
-                        exitCode: out.exitCode,
-                        stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                    )
-                }
-            }
-        } else {
+        let state = lookupLimaInstanceStatus(instance: instance, host: host)
+        switch AdapterWorkflow.guestStart(
+            provisioned: state != nil,
+            running: state?.caseInsensitiveCompare("running") == .orderedSame,
+            allowCreate: true
+        ) {
+        case .reuse: break
+        case .unavailable:
+            throw LiveRuntimeError.invalidInput("No Linux VM provisioned. Run faber vm setup linux.")
+        case .start:
             let startSpec = try buildStartCommand(instance: instance, host: host)
             let out = try executor.execute(startSpec)
-            if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("already running") {
+            guard AdapterWorkflow.guestAck(
+                success: out.exitCode == 0,
+                already: out.stderrString.localizedCaseInsensitiveContains("already running")
+            ) else {
                 throw LiveRuntimeError.commandFailed(
                     command: startSpec.displayString,
                     exitCode: out.exitCode,
