@@ -576,9 +576,9 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
       // Explicit app state belongs to the rendered document. URL parameters
       // alone cannot show that a fixture was seeded or a text scale applied.
       const observedSettings = {};
-      const root = document.documentElement?.dataset;
-      if (root?.faberFixture) observedSettings.fixture = root.faberFixture;
-      if (root?.faberTextScale) observedSettings.textScale = root.faberTextScale;
+      const applied = document.documentElement?.dataset;
+      if (applied?.faberFixture) observedSettings.fixture = applied.faberFixture;
+      if (applied?.faberTextScale) observedSettings.textScale = applied.faberTextScale;
       if (window.navigator?.language) observedSettings.locale = window.navigator.language;
       if (window.matchMedia?.('(prefers-contrast: no-preference)').matches &&
           window.matchMedia?.('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
