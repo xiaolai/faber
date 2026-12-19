@@ -1,4 +1,7 @@
 #if !FABER_APP_STORE
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import Darwin
 import Dispatch
 import FaberCore
@@ -76,7 +79,63 @@ struct ReviewEngine {
     let artifacts: ArtifactStore
     let profile = FaberRuntimeProfile.current.kind.rawValue
 
+    #if FABER_RUST_CORE
+    // A call sees only the current owner and the requester. Preserve String equality
+    // without assigning persistent numeric IDs or passing pointers across the ABI.
+    private func lease(_ issue: ReviewIssue?, requester: String? = nil) throws -> FaberReviewLease {
+        guard let issue else { return FaberReviewLease() }
+        guard let generation = UInt64(exactly: issue.generation),
+              let expiry = UInt64(exactly: ((issue.expiresAt ?? 0) * 1_000).rounded()) else {
+            throw ReviewFailure.invalid
+        }
+        let owner: UInt64 = issue.agent.map { $0 == requester ? 1 : 2 } ?? 0
+        return FaberReviewLease(owner: owner, generation: generation, expires_ms: expiry)
+    }
+
+    private func clockMillis() throws -> UInt64 {
+        guard let value = UInt64(exactly: ledger.nowMs()) else { throw ReviewFailure.invalid }
+        return value
+    }
+
+    private func fingerprint(_ hex: String) throws -> FaberReviewFingerprint {
+        guard hex.utf8.count == 64 else { throw ReviewFailure.invalid }
+        var remaining = hex[...]
+        func word() throws -> UInt64 {
+            guard let value = UInt64(remaining.prefix(16), radix: 16) else { throw ReviewFailure.invalid }
+            remaining = remaining.dropFirst(16)
+            return value
+        }
+        return try FaberReviewFingerprint(a: word(), b: word(), c: word(), d: word())
+    }
+
+    private func apply(_ request: ReviewRequest, agent: String, mark: inout ReviewIssue) throws {
+        let opcode: Int
+        switch request.op {
+        case .claim: opcode = FABER_CLAIM
+        case .renew: opcode = FABER_RENEW
+        case .release: opcode = FABER_RELEASE
+        case .reply: opcode = FABER_REPLY
+        case .deliver: opcode = FABER_DELIVER
+        default: throw ReviewFailure.invalid
+        }
+        let decision = try faber_review_apply_v1(
+            lease(mark, requester: agent), clockMillis(), UInt32(opcode), 1, UInt64(request.generation ?? 0), 0)
+        switch Int(decision.status) {
+        case FABER_ACCEPTED: break
+        case FABER_BUSY: throw ReviewFailure.conflict("The review issue already has a lease.")
+        case FABER_STALE: throw ReviewFailure.conflict("The review lease expired or belongs to another claim.")
+        default: throw ReviewFailure.invalid
+        }
+        guard let generation = Int(exactly: decision.lease.generation), decision.lease.owner <= 1 else {
+            throw ReviewFailure.invalid
+        }
+        mark.agent = decision.lease.owner == 0 ? nil : agent
+        mark.generation = generation
+        mark.expiresAt = mark.agent == nil ? nil : Double(decision.lease.expires_ms) / 1_000
+    }
+    #else
     private var now: Double { Double(ledger.nowMs()) / 1_000 }
+    #endif
 
     private func transaction<T>(_ body: () throws -> T) throws -> T {
         try ledger.transaction {
@@ -119,6 +178,24 @@ struct ReviewEngine {
         guard let key = request.operationId,
               let (id, savedDigest, result) = try ledger.reviewReplay(profile: profile, operation: key) else { return nil }
         let source = try authorized(id)
+        #if FABER_RUST_CORE
+        let leased = result.issueId != nil && [.claim, .renew, .reply, .deliver].contains(request.op)
+        let issue = try result.issueId.flatMap { leased ? try ledger.reviewIssue($0, output: id) : nil }
+        guard let generation = UInt64(exactly: result.generation ?? 0),
+              let saved = UInt64(exactly: result.cursor),
+              let cursor = UInt64(exactly: try ledger.reviewCursor(source.output.id)) else {
+            throw ReviewFailure.invalid
+        }
+        let replay = try faber_review_replay_v1(
+            lease(issue, requester: request.agent), clockMillis(), leased ? 1 : 0, generation,
+            saved, cursor, fingerprint(savedDigest), fingerprint(digest))
+        guard replay == 1 || replay == 2 else {
+            throw ReviewFailure.conflict("The operationId already has another request.")
+        }
+        var receipt = result
+        receipt.replayed = true
+        receipt.current = replay == 2
+        #else
         guard digest == savedDigest else { throw ReviewFailure.conflict("The operationId already has another request.") }
         var receipt = result
         receipt.replayed = true
@@ -128,6 +205,7 @@ struct ReviewEngine {
             receipt.current = issue?.agent == request.agent && issue?.generation == result.generation
                 && (issue?.expiresAt ?? 0) > now
         }
+        #endif
         return receipt
     }
 
@@ -157,7 +235,12 @@ struct ReviewEngine {
             case .get, .context, .export:
                 result.outputs = [output]
                 try ledger.reviewHistory(output: output.id, receipt: &result, offset: request.offset ?? 0)
-                for index in result.issues.indices where (result.issues[index].expiresAt ?? 0) <= now {
+                for index in result.issues.indices {
+                    #if FABER_RUST_CORE
+                    if try faber_review_active_v1(lease(result.issues[index]), clockMillis()) == 1 { continue }
+                    #else
+                    if (result.issues[index].expiresAt ?? 0) > now { continue }
+                    #endif
                     result.issues[index].agent = nil
                     result.issues[index].expiresAt = nil
                 }
@@ -201,11 +284,15 @@ struct ReviewEngine {
         case .claim, .renew, .release, .reply, .deliver:
             guard let issueID = request.issueId, let agent = request.agent,
                   var mark = try ledger.reviewIssue(issueID, output: output.id) else { throw ReviewFailure.denied }
+            #if FABER_RUST_CORE
+            try apply(request, agent: agent, mark: &mark)
+            #else
             let clock = now
             let active = mark.agent != nil && (mark.expiresAt ?? 0) > clock
             if request.op == .claim {
                 guard !active else { throw ReviewFailure.conflict("The review issue already has a lease.") }
                 mark.agent = agent
+                guard mark.generation < Int.max else { throw ReviewFailure.invalid }
                 mark.generation += 1
                 mark.expiresAt = clock + 90
             } else {
@@ -215,6 +302,7 @@ struct ReviewEngine {
                 if request.op == .renew { mark.expiresAt = clock + 90 }
                 if request.op == .release { mark.agent = nil; mark.expiresAt = nil }
             }
+            #endif
             try ledger.updateReviewIssue(mark, output: output.id)
             issue = mark
         default: throw ReviewFailure.invalid
@@ -338,7 +426,14 @@ struct ReviewEngine {
     private func snapshot(_ source: ReviewSource, expected: String?) -> Result<ReviewPNG, ReviewFailure> {
         do {
             let png = try ReviewPNG.read(source.url, expectedParent: source.rootID)
-            if let expected, expected != png.digest {
+            let matches = expected.map { $0 == png.digest } ?? true
+            #if FABER_RUST_CORE
+            let observed = faber_review_apply_v1(FaberReviewLease(), 0, UInt32(FABER_OBSERVE), 0, 0, matches ? 1 : 0)
+            let accepted = observed.status == FABER_ACCEPTED && observed.observed == 1
+            #else
+            let accepted = matches
+            #endif
+            if !accepted {
                 return .failure(.init(receipt: .failure("gap", "The observed PNG differs from the declared digest.",
                                                         retry: true, recovery: "Check the exported file and observe again.")))
             }

@@ -207,6 +207,55 @@ struct ReviewLedgerTests {
         #expect(release.ok && release.issues.first?.agent == nil)
     }
 
+    @Test func replayUsesExactAgentAndGenerationWithoutReapplyingWrites() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let daemon = try router()
+        try save(0)
+        let open = try run(daemon, .init(op: .open, operationId: "open", path: image.path))
+        let id = try #require(open.outputId)
+        let mark = try run(daemon, .init(op: .mark, operationId: "mark", outputId: id,
+                                         revisionId: open.revisionId, note: "Keep"))
+        let issue = try #require(mark.issueId)
+        let claim = ReviewRequest(op: .claim, operationId: "claim", outputId: id, issueId: issue, agent: "测试")
+        let first = try run(daemon, claim)
+        let generation = try #require(first.generation)
+        var altered = claim
+        altered.agent = "测试2"
+        #expect(try run(daemon, altered).code == "conflict")
+        let reply = try run(daemon, .init(op: .reply, operationId: "reply", outputId: id, issueId: issue,
+                                           note: "Ready", agent: claim.agent, generation: generation))
+        #expect(reply.ok && reply.cursor == first.cursor + 1)
+        let replay = try run(daemon, claim)
+        #expect(replay.replayed && replay.current && replay.cursor == first.cursor)
+        let release = ReviewRequest(op: .release, operationId: "release", outputId: id, issueId: issue,
+                                    agent: claim.agent, generation: generation)
+        let released = try run(daemon, release)
+        #expect(released.ok && released.cursor == reply.cursor + 1)
+        #expect(try run(daemon, release).current)
+        #expect(try !run(daemon, claim).current)
+        altered.operationId = "other"
+        #expect(try run(daemon, altered).generation == generation + 1)
+        #expect(try !run(daemon, release).current)
+    }
+
+    @Test func generationExhaustionDoesNotWrapOrRecordAnEvent() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let daemon = try router()
+        try save(0)
+        let open = try run(daemon, .init(op: .open, operationId: "open", path: image.path))
+        let id = try #require(open.outputId)
+        let mark = try run(daemon, .init(op: .mark, operationId: "mark", outputId: id,
+                                         revisionId: open.revisionId, note: "Keep"))
+        var issue = try #require(mark.issues.first)
+        issue.generation = Int.max
+        try daemon.ledger.updateReviewIssue(issue, output: id)
+        let failed = try run(daemon, .init(op: .claim, operationId: "claim", outputId: id,
+                                           issueId: issue.id, agent: "agent"))
+        #expect(failed.code == "invalidRequest")
+        #expect(try daemon.ledger.reviewCursor(id) == mark.cursor)
+        #expect(try daemon.ledger.reviewIssue(issue.id, output: id) == issue)
+    }
+
     @Test func revokedAndUnrelatedOutputsCannotReadEvidenceOrReplay() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let daemon = try router()
