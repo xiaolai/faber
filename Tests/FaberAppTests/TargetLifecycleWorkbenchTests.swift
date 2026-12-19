@@ -12,6 +12,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private let lock = NSLock()
 
     var sessions: [DaemonSessionSummary] = []
+    var failCapabilities = false
     var capabilities: [FaberPlatform: DaemonRuntimeCapability] = [:]
     var rejectStop = false
     var changeStatus = "sampled"
@@ -106,7 +107,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability] {
-        lock.withLock {
+        if failCapabilities { throw URLError(.networkConnectionLost) }
+        return lock.withLock {
             capabilitiesCallCount += 1
             return capabilities
         }
@@ -577,7 +579,7 @@ struct TargetLifecycleWorkbenchTests {
         let bridge = MockTargetLifecycleBridge()
         let vm = try makeLinuxWorkbench(bridge)
         let path = try #require(vm.sessionManifestURL?.path)
-        bridge.capabilities[.linux] = DaemonRuntimeCapability(status: "VERIFIED")
+        bridge.capabilities[.linux] = DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z")
         bridge.sessions = [
             DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3, device: "faber-linux-gnome", manifestPath: path),
             DaemonSessionSummary(session: "other", targetId: "gtk", platform: "linux", epoch: 9, device: "faber-linux-gnome", manifestPath: path + ".other"),
@@ -758,7 +760,7 @@ struct TargetLifecycleWorkbenchTests {
     func startStopRestartLifecycle() async throws {
         let bridge = MockTargetLifecycleBridge()
         bridge.capabilities = [
-            .web: DaemonRuntimeCapability(status: "VERIFIED"),
+            .web: DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z"),
         ]
         let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
         await vm.connectAndSyncWithDaemon()
@@ -831,12 +833,36 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.runLedger.first?.verdict == "READY")
     }
 
+    @Test("Missing, undated, malformed, quarantined and failed probes revoke prior readiness")
+    func staleReadiness() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        let date = "2026-12-18T22:00:00Z"
+        let invalid: [DaemonRuntimeCapability?] = [nil, .init(status: "VERIFIED"),
+            .init(status: "VERIFIED", checkedAt: "invalid"),
+            .init(status: "VERIFIED", quarantined: ["broken"], checkedAt: date)]
+        for probe in invalid {
+            bridge.capabilities[.web] = .init(status: "VERIFIED", checkedAt: date)
+            await vm.refreshRuntimeCapabilities()
+            #expect(vm.targetState(id: "webDesktop")?.runtimeStatus == "VERIFIED")
+            bridge.capabilities[.web] = probe
+            await vm.startAllReadyTargets()
+            #expect(vm.targetState(id: "webDesktop")?.runtimeStatus == "UNKNOWN")
+        }
+        bridge.capabilities[.web] = .init(status: "VERIFIED", checkedAt: date)
+        await vm.refreshRuntimeCapabilities()
+        bridge.failCapabilities = true
+        await vm.startAllReadyTargets()
+        #expect(vm.targetState(id: "webDesktop")?.runtimeStatus == "UNKNOWN")
+        #expect(bridge.startedTargets.isEmpty)
+    }
+
     @Test("startAllReadyTargets starts only offline VERIFIED targets sequentially")
     func startAllReadyTargets() async throws {
         let bridge = MockTargetLifecycleBridge()
         bridge.capabilities = [
-            .web: DaemonRuntimeCapability(status: "VERIFIED"),
-            .macos: DaemonRuntimeCapability(status: "VERIFIED"),
+            .web: DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z"),
+            .macos: DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z"),
             .android: DaemonRuntimeCapability(status: "UNKNOWN", remediation: "Provision Android"),
         ]
         let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
@@ -887,7 +913,7 @@ struct TargetLifecycleWorkbenchTests {
             ),
         ]
         bridge.capabilities = [
-            .web: DaemonRuntimeCapability(status: "VERIFIED"),
+            .web: DaemonRuntimeCapability(status: "VERIFIED", checkedAt: "2026-12-18T22:00:00Z"),
         ]
 
         let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())

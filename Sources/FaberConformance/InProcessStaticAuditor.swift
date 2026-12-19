@@ -418,3 +418,47 @@ private struct DesktopSourceError: LocalizedError {
     let errorDescription: String?
     init(_ reason: String) { errorDescription = reason }
 }
+
+extension InProcessStaticAuditor {
+    package func auditTarget(at root: URL, platform: FaberPlatform, id: String,
+                             desktop: LinuxDesktop?, paths: [String]) throws -> InProcessAuditResult {
+        switch faber_desktop_audit_v1(desktop != nil, !paths.isEmpty, false, false) {
+        case 0: return try auditProject(at: root, platform: platform)
+        case 2:
+            guard let desktop else { throw DesktopSourceError("Missing desktop") }
+            return try auditClient(at: root, id: id, desktop: desktop, paths: paths)
+        default: throw DesktopSourceError("Declare sourcePaths for \(id) in the project manifest.")
+        }
+    }
+
+    /// Use the same scoped source checks as the CLI. Only scan assets under the
+    /// directories validated by auditLinuxDesktop, never the sibling client's tree.
+    private func auditClient(at root: URL, id: String, desktop: LinuxDesktop, paths: [String]) throws -> InProcessAuditResult {
+        let source = try auditLinuxDesktop(at: root, targetId: id, desktop: desktop, sourcePaths: paths, strict: false)
+        let checks = try source.findings.map {
+            guard let severity = AuditFinding.Severity(rawValue: $0.severity),
+                  let confidence = AuditFinding.Confidence(rawValue: $0.confidence) else {
+                throw DesktopSourceError("Invalid desktop finding classification")
+            }
+            return try AuditFinding(ruleId: $0.ruleId, tier: .static, severity: severity,
+                             confidence: confidence, message: $0.message,
+                             path: $0.path, line: $0.line, nativeFix: $0.nativeFix)
+        }
+        var assets: [AuditFinding] = []
+        var count = 0
+        for path in Set(paths).sorted() {
+            let result = try auditAssetBinaries(at: root.appendingPathComponent(path), platform: .linux)
+            count += result.filesScanned
+            assets += try result.findings.map { finding in
+                try AuditFinding(ruleId: finding.ruleId, tier: finding.tier, severity: finding.severity,
+                                 confidence: finding.confidence, message: finding.message,
+                                 path: finding.path.map { "\(path)/\($0)" }, nativeFix: finding.nativeFix)
+            }
+        }
+        let skip = faber_desktop_audit_v1(true, !paths.isEmpty, source.verdict == .reviewRequired,
+                                          assets.contains(where: \.isBlocking)) == 3 ? source.reason : nil
+        let receipt = try FaberProtocol.AuditReceipt(platform: .linux, findings: checks + assets, skipReason: skip)
+        return InProcessAuditResult(receipt: receipt, sourceFilesScanned: source.summary.filesScanned, assetFilesScanned: count,
+                                    staticFindingCount: checks.count, assetFindingCount: assets.count)
+    }
+}

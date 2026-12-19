@@ -461,8 +461,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
 
     func previewInput(_ request: PreviewInputRequest) async throws {
         let result = try await call(method: "preview.input", params: try JSONValue(encoding: request))
-        guard case .object(let receipt) = result, receipt["dispatched"] == .bool(true),
-              receipt["effect"] == .string("unverified") else {
+        guard let ack = try? result.decode(PreviewInputAck.self), ack.accepts(request) else {
             throw DaemonClientError.invalidResponse("Unexpected preview input receipt. The result is unknown.")
         }
     }

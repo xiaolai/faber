@@ -1,6 +1,13 @@
 import FaberRust
 
 extension WorkbenchWorkflow {
+    package enum ProbeReadiness: UInt8 { case clear, apply, preserve }
+    package static func probeReadiness(_ probe: DaemonRuntimeCapability?, desktop: Bool) -> ProbeReadiness {
+        ProbeReadiness(rawValue: faber_probe_readiness_v1(probe != nil, probe?.status == "VERIFIED",
+            probe.flatMap { FaberErrorLog.parseTimestamp($0.checkedAt) } != nil,
+            probe?.quarantined.isEmpty == true, desktop)) ?? .clear
+    }
+
     package enum Dismiss: UInt8 { case none, draft, pin, overlay, diff }
     package static func dismiss(draft: Bool, pin: Bool, overlay: Bool, diff: Bool) -> Dismiss {
         Dismiss(rawValue: faber_workbench_dismiss_v1(draft, pin, overlay, diff)) ?? .none

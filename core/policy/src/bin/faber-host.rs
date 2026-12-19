@@ -185,6 +185,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_guest_launch_v1(a, b, c, d, e, f),
             faber_inventory_status_v1(a, b, c, d, e),
             faber_open_project_v1(a, b),
+            faber_probe_readiness_v1(a, b, c, d, e),
+            faber_act_result_v1(a, b, c, d, e),
+            faber_preview_ack_v1(a, b, c, d) as u8,
+            faber_desktop_audit_v1(a, b, c, d),
         ];
         println!("{out:?}");
     }

@@ -196,3 +196,15 @@ extension ActRequest.Action.Operation {
         }
     }
 }
+
+extension ActReceipt {
+    package enum Outcome: UInt8 { case failed, unverified, verified }
+
+    package func outcome(for request: ActRequest) -> Outcome {
+        let linked = session == request.session && epoch == request.epoch &&
+            snapshot == request.snapshot && actionId == request.actionId &&
+            (observation.map { $0.session == session && $0.epoch == epoch } ?? true)
+        return Outcome(rawValue: faber_act_result_v1(linked, dispatch == .sent, settle == .stable,
+                                                      effect == .failed, effect == .verified)) ?? .failed
+    }
+}

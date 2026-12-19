@@ -140,3 +140,64 @@ pub extern "C" fn faber_open_project_v1(explicit: bool, saved: bool) -> u8 {
         0
     }
 }
+
+/// A generic positive probe cannot establish readiness for a named desktop.
+#[no_mangle]
+pub extern "C" fn faber_probe_readiness_v1(
+    present: bool,
+    verified: bool,
+    dated: bool,
+    clean: bool,
+    desktop: bool,
+) -> u8 {
+    match (present, verified, dated, clean, desktop) {
+        (false, ..) => 0,
+        (_, false, ..) => 1,
+        (_, _, true, true, true) => 2,
+        (_, _, true, true, false) => 1,
+        _ => 0,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_act_result_v1(
+    identity: bool,
+    sent: bool,
+    stable: bool,
+    failed: bool,
+    verified: bool,
+) -> u8 {
+    if !identity || !sent || !stable || failed {
+        0
+    } else if verified {
+        2
+    } else {
+        1
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_preview_ack_v1(
+    sent: bool,
+    unverified: bool,
+    session: bool,
+    epoch: bool,
+) -> bool {
+    sent && unverified && session && epoch
+}
+#[no_mangle]
+pub extern "C" fn faber_desktop_audit_v1(
+    named: bool,
+    paths: bool,
+    review: bool,
+    blocked: bool,
+) -> u8 {
+    if !named {
+        0
+    } else if !paths {
+        1
+    } else if review && !blocked {
+        3
+    } else {
+        2
+    }
+}

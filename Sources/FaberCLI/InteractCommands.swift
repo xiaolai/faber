@@ -182,7 +182,12 @@ extension OrthogonalCommands {
             guard let params = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {
                 throw CLIError.runtime("Unable to encode ActRequest.")
             }
-            if let forwarded = try forward(method: "act", params: params, timeoutMs: Int(min(600_000, command.timeoutMs)) + 30_000) { return forwarded }
+            if let forwarded = try forward(method: "act", params: params, timeoutMs: Int(min(600_000, command.timeoutMs)) + 30_000) {
+                guard forwarded.exitCode == 0 else { return forwarded }
+                let receipt = try JSONDecoder().decode(ActReceipt.self, from: Data(forwarded.stdout.utf8))
+                return CLIOutput(stdout: forwarded.stdout, stderr: forwarded.stderr,
+                                 exitCode: receipt.outcome(for: actRequest) == .failed ? 1 : 0)
+            }
         }
         let plane = try SharedWebControl.plane()
         let request = try SyncBridge.wait {
@@ -198,7 +203,7 @@ extension OrthogonalCommands {
             )
         }
         let receipt = try SyncBridge.wait { try await plane.act(request) }
-        let exit: Int32 = receipt.effect == .failed ? 1 : 0
+        let exit: Int32 = receipt.outcome(for: request) == .failed ? 1 : 0
         return emit(receipt, exit: exit, json: command.json, plain: "\(receipt.actionId) \(receipt.effect.rawValue) \(receipt.settle.rawValue)")
     }
 

@@ -17,7 +17,7 @@ extension WorkbenchViewModel {
             lastStaticAuditSummary = "Open a project folder (⌘O) to run Static & Asset Audits."
             return nil
         }
-        guard let target = targetId.flatMap({ targetState(id: $0) }) ?? focusedTarget else {
+        guard let target = targetId.map({ targetState(id: $0) }) ?? focusedTarget else {
             return nil
         }
 
@@ -29,17 +29,10 @@ extension WorkbenchViewModel {
         let paths = manifest.targets[target.id]?.sourcePaths ?? []
         let desktop = target.desktop
         let id = target.id
-        if desktop != nil && paths.isEmpty {
-            lastStaticAuditSummary = "Declare sourcePaths for \(target.displayTitle) in the project manifest."
-            return nil
-        }
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                let auditor = InProcessStaticAuditor()
-                if let desktop {
-                    return try auditor.auditClient(at: repoURL, id: id, desktop: desktop, paths: paths)
-                }
-                return try auditor.auditProject(at: repoURL, platform: platform)
+                try InProcessStaticAuditor().auditTarget(at: repoURL, platform: platform, id: id,
+                                                        desktop: desktop, paths: paths)
             }.value
             guard context == projectContext, projectURL == repoURL else { return nil }
             updateAuditReceipt(result.receipt, for: target.id)
@@ -128,6 +121,8 @@ extension WorkbenchViewModel {
 
     private func reportSessionListFailure(_ error: Error) {
         daemonConnected = false
+        capabilityTicket = UUID()
+        applyRuntimeCapabilities([:])
         reportSyncFailure("session.list", error)
     }
 
@@ -138,28 +133,39 @@ extension WorkbenchViewModel {
                           rpcMethod: method, message: error.localizedDescription)
     }
 
-    func refreshRuntimeCapabilities(sync: UUID? = nil) async {
+    @discardableResult
+    func refreshRuntimeCapabilities(sync: UUID? = nil) async -> Bool {
         let context = projectContext
+        let ticket = UUID()
+        let generation = sync ?? syncTicket
+        capabilityTicket = ticket
         do {
             let capabilities = try await daemonClient.runtimeCapabilities()
             guard WorkbenchWorkflow.syncReply(current: context == projectContext,
-                ticket: sync == nil || sync == syncTicket, failed: false) == .apply else { return }
+                ticket: generation == syncTicket && ticket == capabilityTicket, failed: false) == .apply else { return false }
             applyRuntimeCapabilities(capabilities)
+            return true
         } catch {
             guard WorkbenchWorkflow.syncReply(current: context == projectContext,
-                ticket: sync == nil || sync == syncTicket, failed: true) == .report else { return }
+                ticket: generation == syncTicket && ticket == capabilityTicket, failed: true) == .report else { return false }
+            applyRuntimeCapabilities([:])
             reportSyncFailure("runtime.capabilities", error)
+            return false
         }
     }
 
     private func applyRuntimeCapabilities(_ capabilities: [FaberPlatform: DaemonRuntimeCapability]) {
         for idx in targets.indices {
-            if let capability = capabilities[targets[idx].platform] {
-                // A platform probe cannot attest that either named guest is ready.
-                guard WorkbenchWorkflow.capability(desktop: targets[idx].desktop != nil,
-                    prior: targets[idx].runtimeStatus != nil, verified: capability.status == "VERIFIED") else { continue }
-                targets[idx].runtimeStatus = capability.status
-                targets[idx].runtimeRemediation = capability.remediation
+            let probe = capabilities[targets[idx].platform]
+            switch WorkbenchWorkflow.probeReadiness(probe, desktop: targets[idx].desktop != nil) {
+            case .clear:
+                targets[idx].runtimeStatus = "UNKNOWN"
+                targets[idx].runtimeRemediation = probe?.remediation
+            case .apply:
+                targets[idx].runtimeStatus = probe?.status
+                targets[idx].runtimeRemediation = probe?.remediation
+            case .preserve:
+                continue
             }
         }
     }
@@ -822,11 +828,15 @@ extension WorkbenchViewModel {
 
     func startAllReadyTargets() async {
         let context = projectContext
+        guard await refreshRuntimeCapabilities(), context == projectContext else { return }
         let readyIds = targets
             .filter { WorkbenchWorkflow.allows(.startAll, busy: $0.isBusy, session: $0.sessionId != nil, verified: $0.runtimeStatus == "VERIFIED") }
             .map(\.id)
         for id in readyIds {
             guard context == projectContext else { return }
+            guard let target = targetState(id: id),
+                  WorkbenchWorkflow.allows(.startAll, busy: target.isBusy, session: target.sessionId != nil,
+                                           verified: target.runtimeStatus == "VERIFIED") else { continue }
             await startTarget(id)
         }
     }
@@ -987,12 +997,18 @@ extension WorkbenchViewModel {
             )
             let receipt = try await daemonClient.act(request: req)
             guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == target.epoch }) else { return }
+            let outcome = receipt.outcome(for: req)
+            guard outcome != .failed else {
+                throw DaemonClientError.invalidResponse("Action failed or receipt did not match. Inspect again before further input.")
+            }
             targets[idx].lastError = nil
+            recordLedgerEntry(kind: "act", verdict: receipt.effect.rawValue, detail: target.displayTitle)
             if let obs = receipt.observation {
                 updateObservation(obs, for: targetId)
             }
         } catch {
-            guard context == projectContext, targetState(id: targetId)?.sessionId == sessionId else { return }
+            guard context == projectContext, let current = targetState(id: targetId),
+                  current.sessionId == sessionId, current.epoch == target.epoch else { return }
             await handlePostDispatchFailure(error, targetId: targetId, actionKind: "act")
         }
     }
@@ -1052,33 +1068,5 @@ extension WorkbenchViewModel {
     func updateContrastReport(_ report: GraderContrastReport, for targetId: String) {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].contrastReport = report
-    }
-}
-
-private extension InProcessStaticAuditor {
-    /// Use the same scoped source checks as the CLI. Only scan assets under the
-    /// directories validated by auditLinuxDesktop, never the sibling client's tree.
-    func auditClient(at root: URL, id: String, desktop: LinuxDesktop, paths: [String]) throws -> InProcessAuditResult {
-        let source = try auditLinuxDesktop(at: root, targetId: id, desktop: desktop, sourcePaths: paths, strict: false)
-        let checks = try source.findings.map {
-            try AuditFinding(ruleId: $0.ruleId, tier: .static, severity: .init(rawValue: $0.severity) ?? .info,
-                             confidence: .init(rawValue: $0.confidence) ?? .advisory, message: $0.message,
-                             path: $0.path, line: $0.line, nativeFix: $0.nativeFix)
-        }
-        var assets: [AuditFinding] = []
-        var count = 0
-        for path in Set(paths).sorted() {
-            let result = try auditAssetBinaries(at: root.appendingPathComponent(path), platform: .linux)
-            count += result.filesScanned
-            assets += try result.findings.map { finding in
-                try AuditFinding(ruleId: finding.ruleId, tier: finding.tier, severity: finding.severity,
-                                 confidence: finding.confidence, message: finding.message,
-                                 path: finding.path.map { "\(path)/\($0)" }, nativeFix: finding.nativeFix)
-            }
-        }
-        let skip = source.verdict == .reviewRequired && !assets.contains(where: \.isBlocking) ? source.reason : nil
-        let receipt = try FaberProtocol.AuditReceipt(platform: .linux, findings: checks + assets, skipReason: skip)
-        return InProcessAuditResult(receipt: receipt, sourceFilesScanned: source.summary.filesScanned, assetFilesScanned: count,
-                                    staticFindingCount: checks.count, assetFindingCount: assets.count)
     }
 }

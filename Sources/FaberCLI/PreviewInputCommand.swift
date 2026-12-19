@@ -54,16 +54,8 @@ enum PreviewInputCommand {
                          call: (String, JSONValue) throws -> JSONValue) throws -> CLIOutput {
         let params = try JSONValue(encoding: request)
         do {
-            struct Ack: Decodable {
-                let dispatched: Bool
-                let effect: String
-                let session: String?
-                let epoch, seq: UInt64?
-            }
-            let ack = try call("preview.input", params).decode(Ack.self)
-            guard ack.dispatched, ack.effect == "unverified",
-                  ack.session == nil || ack.session == request.session,
-                  ack.epoch == nil || ack.epoch == request.epoch else { return failure() }
+            let ack = try call("preview.input", params).decode(PreviewInputAck.self)
+            guard ack.accepts(request) else { return failure() }
             var receipt: [String: JSONValue] = [
                 "dispatched": .bool(true), "effect": .string("unverified"), "verified": .bool(false)
             ]

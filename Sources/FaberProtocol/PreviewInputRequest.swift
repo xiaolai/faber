@@ -37,3 +37,15 @@ public struct PreviewInputRequest: Codable, Hashable, Sendable {
                       action: c.decode(ActRequest.Action.self, forKey: .action))
     }
 }
+
+package struct PreviewInputAck: Decodable {
+    private let dispatched: Bool
+    private let effect: String
+    private let session: String?
+    package let epoch, seq: UInt64?
+
+    package func accepts(_ request: PreviewInputRequest) -> Bool {
+        faber_preview_ack_v1(dispatched, effect == "unverified", session == nil || session == request.session,
+                             epoch == nil || epoch == request.epoch)
+    }
+}

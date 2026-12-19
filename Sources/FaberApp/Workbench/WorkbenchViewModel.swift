@@ -14,6 +14,7 @@ final class WorkbenchViewModel {
     // MARK: - Project & Targets
     // A reopen at the same URL must invalidate outstanding daemon responses.
     @ObservationIgnored var projectGeneration = UUID()
+    @ObservationIgnored var capabilityTicket = UUID()
     @ObservationIgnored var syncTicket = UUID()
     struct ProjectContext: Equatable {
         let generation: UUID

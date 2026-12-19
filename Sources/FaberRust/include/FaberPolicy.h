@@ -198,4 +198,8 @@ bool faber_preview_rate_v1(int64_t);
 bool faber_open_viewport_v1(size_t,int64_t,int64_t);
 uint8_t faber_pin_option_v1(bool,const char*);
 uint8_t faber_inventory_status_v1(bool,bool,bool,bool,bool);
+uint8_t faber_act_result_v1(bool,bool,bool,bool,bool);
+bool faber_preview_ack_v1(bool,bool,bool,bool);
+uint8_t faber_desktop_audit_v1(bool,bool,bool,bool);
+uint8_t faber_probe_readiness_v1(bool,bool,bool,bool,bool);
 uint8_t faber_open_project_v1(bool,bool);

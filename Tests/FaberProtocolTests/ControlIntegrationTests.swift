@@ -37,3 +37,29 @@ struct ControlIntegrationTests {
         #expect(throws: AgentContractError.self) { try params.decode(ActRequest.self) }
     }
 }
+
+@Test func actionOutcomeIsBoundToRequestAndSettlement() throws {
+    let tap = try ActRequest.Action(op: .tap, norm: [0.4, 0.5])
+    let request = try ActRequest(session: "s", epoch: 2, snapshot: "p", actionId: "a", action: tap, timeoutMs: 500)
+    func outcome(_ effect: ActReceipt.Effect, _ settle: ActReceipt.Settle = .stable,
+                 _ dispatch: ActReceipt.Dispatch = .sent, epoch: UInt64 = 2) throws -> ActReceipt.Outcome {
+        try ActReceipt(session: "s", epoch: epoch, snapshot: "p", actionId: "a",
+                       dispatch: dispatch, effect: effect, settle: settle).outcome(for: request)
+    }
+    #expect(try outcome(.verified) == .verified)
+    #expect(try outcome(.unverified) == .unverified)
+    #expect(try outcome(.unverified, .stable, .rejected) == .failed)
+    #expect(try outcome(.failed) == .failed)
+    #expect(try outcome(.verified, .timeout) == .failed)
+    #expect(try outcome(.verified, epoch: 3) == .failed)
+
+    let preview = try PreviewInputRequest(session: "s", epoch: 2, width: 80, height: 40, action: tap)
+    func accepted(_ session: String, _ epoch: UInt64, effect: String = "unverified") throws -> Bool {
+        try JSONValue.object(["dispatched": .bool(true), "effect": .string(effect), "session": .string(session),
+                              "epoch": .unsigned(epoch)]).decode(PreviewInputAck.self).accepts(preview)
+    }
+    #expect(try accepted("s", 2))
+    #expect(try !accepted("x", 2))
+    #expect(try !accepted("s", 1))
+    #expect(try !accepted("s", 2, effect: "verified"))
+}
