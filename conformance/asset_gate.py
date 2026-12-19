@@ -21,21 +21,18 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from conformance.core_adapter import evaluate
     from conformance.analyzers.common import (  # type: ignore[import-not-found]
         is_full_path_excluded,
         load_faber_yaml_config,
         walk_files,
     )
 else:
+    from .core_adapter import evaluate
     from .analyzers.common import is_full_path_excluded, load_faber_yaml_config, walk_files
 
-TRIM_ALPHA = 12
-INK_MIN = 0.72
-INK_MAX = 0.86
-STROKE_SURVIVAL_MIN = 0.60
-ANDROID_OVERFLOW_MAX = 0.02
-WEB_COVERAGE_MIN = 0.35
-PLATFORMS = ("macos", "ios", "windows", "android", "harmonyos", "linux", "web")
+PLATFORMS = tuple(evaluate("asset-platforms"))
+
 
 try:
     from PIL import Image
@@ -108,107 +105,36 @@ def _ico_frame(path: Path) -> "Image.Image":
         return image.convert("RGBA")
 
 
+def _alpha(image: "Image.Image") -> str:
+    return "x" + image.convert("RGBA").getchannel("A").tobytes().hex()
+
+
 def optical_ink_ratio(image: "Image.Image") -> float:
-    """Major-axis trimmed ink size divided by the canvas major axis."""
-    width, height = image.size
-    pixels = image.convert("RGBA").load()
-    min_x, min_y, max_x, max_y = width, height, -1, -1
-    for y in range(height):
-        for x in range(width):
-            if pixels[x, y][3] > TRIM_ALPHA:
-                min_x = min(min_x, x)
-                min_y = min(min_y, y)
-                max_x = max(max_x, x)
-                max_y = max(max_y, y)
-    if max_x < 0 or max(width, height) == 0:
-        return 0.0
-    return max(max_x - min_x + 1, max_y - min_y + 1) / max(width, height)
-
-
-def _pixels(image: "Image.Image"):
-    image = image.convert("RGBA")
-    reader = getattr(image, "get_flattened_data", None)
-    return list(reader() if reader else image.getdata())
+    return evaluate("asset-pixels", "ink", *image.size, _alpha(image))
 
 
 def template_is_pure(image: "Image.Image") -> bool:
-    pixels = _pixels(image)
-    saw_ink = False
-    for red, green, blue, alpha in pixels:
-        if alpha > TRIM_ALPHA:
-            saw_ink = True
-            if red != green or red != blue:
-                return False
-    return saw_ink
+    return evaluate("asset-pixels", "template", *image.size, "x" + image.convert("RGBA").tobytes().hex())
 
 
 def stroke_survival_18(image: "Image.Image") -> float:
-    """Share of opaque ink that remains at alpha >= 64 after an 18px box downsample."""
     source = image.convert("RGBA")
-    width, height = source.size
-    if width == 0 or height == 0:
-        return 1.0
     reduced = source.resize((18, 18), _resample_box())
-    src = _pixels(source)
-    dst = _pixels(reduced)
-    total = 0
-    live = 0
-    for y in range(height):
-        low_y = min(17, (y * 18) // height)
-        row = y * width
-        for x in range(width):
-            if src[row + x][3] >= 128:
-                total += 1
-                low_x = min(17, (x * 18) // width)
-                if dst[low_y * 18 + low_x][3] >= 64:
-                    live += 1
-    if total == 0:
-        return 1.0
-    return live / total
+    return evaluate("asset-pixels", "survival", *source.size, _alpha(source), _alpha(reduced))
 
 
 def android_safe_overflow(image: "Image.Image") -> float:
-    """Fraction of ink outside the centered 66/108dp circle, sampled at 128px."""
     sampled = image.convert("RGBA").resize((128, 128), _resample_box())
-    pixels = sampled.load()
-    radius = (66.0 / 108.0) * 0.5 * 128.0
-    limit = radius * radius
-    total = 0
-    outside = 0
-    for y in range(128):
-        dy = (y + 0.5) - 64.0
-        for x in range(128):
-            if pixels[x, y][3] > TRIM_ALPHA:
-                total += 1
-                dx = (x + 0.5) - 64.0
-                if dx * dx + dy * dy > limit:
-                    outside += 1
-    if total == 0:
-        return 1.0
-    return outside / total
+    return evaluate("asset-pixels", "android", *sampled.size, _alpha(sampled))
 
 
 def web_ink_coverage(image: "Image.Image") -> float:
-    small = image.convert("RGBA").resize((16, 16), _resample_box())
-    pixels = small.load()
-    min_x, min_y, max_x, max_y = 16, 16, -1, -1
-    for y in range(16):
-        for x in range(16):
-            if pixels[x, y][3] > TRIM_ALPHA:
-                min_x = min(min_x, x)
-                min_y = min(min_y, y)
-                max_x = max(max_x, x)
-                max_y = max(max_y, y)
-    if max_x < 0:
-        return 0.0
-    return ((max_x - min_x + 1) * (max_y - min_y + 1)) / 256.0
+    sampled = image.convert("RGBA").resize((16, 16), _resample_box())
+    return evaluate("asset-pixels", "web", *sampled.size, _alpha(sampled))
 
 
 def corners_are_transparent(image: "Image.Image") -> bool:
-    pixels = image.convert("RGBA").load()
-    width, height = image.size
-    points = ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))
-    return all(pixels[x, y][3] <= TRIM_ALPHA for x, y in points)
+    return evaluate("asset-pixels", "corners", *image.size, _alpha(image))
 
 
 def svg_is_plated(text: str) -> bool:
@@ -224,13 +150,13 @@ def svg_is_plated(text: str) -> bool:
         def number(name: str) -> float:
             found = re.search(rf'\b{name}=["\']([\d.]+)', attrs)
             return float(found.group(1)) if found else 0.0
-        if number("width") >= canvas * 0.9 and number("height") >= canvas * 0.9 and number("rx") >= canvas * 0.08:
+        if evaluate("asset-plate", canvas, number("width"), number("height"), number("rx")):
             return True
     return False
 
 
 def svg_is_scalable(text: str) -> bool:
-    return "viewBox=" in text or ("width=" in text and "height=" in text)
+    return evaluate("asset-svg", "viewBox=" in text, "width=" in text, "height=" in text, False, False)
 
 
 def _check(
@@ -416,22 +342,22 @@ def discover(root: Path) -> Dict[str, List[Path]]:
 
 
 def _ink_ok(ratio: float) -> bool:
-    return INK_MIN <= ratio <= INK_MAX
+    return evaluate("asset-ink", ratio, "none")
 
 
 def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
     """Audit icon binaries under `root`. Missing families are skipped unless requested."""
     requested = None
     if platform:
-        alias = {"harmony": "harmonyos", "apple": "macos", "win": "windows"}
+        alias = evaluate("asset-aliases")
         requested = alias.get(platform, platform)
         if requested not in PLATFORMS:
             raise ValueError(f"Unknown platform '{platform}'")
     if not root.exists() or not root.is_dir():
-        return _report(root, "INFRA", [{"id": "ASSETS-UNREADABLE", "platform": requested or "all", "status": "FAIL", "path": str(root), "detail": "Asset root is not a directory."}])
+        return _report(root, True, [{"id": "ASSETS-UNREADABLE", "platform": requested or "all", "status": "FAIL", "path": str(root), "detail": "Asset root is not a directory."}])
 
     if Image is None:
-        return _report(root, "INFRA", [{"id": "ASSETS-PILLOW", "platform": "all", "status": "FAIL", "path": str(root), "detail": "Pillow is not installed."}])
+        return _report(root, True, [{"id": "ASSETS-PILLOW", "platform": "all", "status": "FAIL", "path": str(root), "detail": "Pillow is not installed."}])
 
     found = discover(root)
     checks: List[Dict[str, Any]] = []
@@ -458,7 +384,7 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
 
     for name in active:
         files = found["tray"] if name == "macos" else found[name]
-        if requested == name and not files and not (name == "macos" and found["macos"]):
+        if evaluate("asset-missing", requested == name, bool(files), name == "macos", bool(found["macos"])):
             checks.append({
                 "id": f"{name.upper()}-ASSETS-MISSING",
                 "platform": name,
@@ -467,11 +393,7 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
                 "detail": f"No {name} icon assets were found.",
             })
 
-    failures = [item for item in checks if item["status"] == "FAIL"]
-    if any(item["id"] == "ASSETS-PILLOW" for item in checks):
-        status = "INFRA"
-    elif not checks:
-        status = "FAIL"
+    if not checks:
         checks.append({
             "id": "ASSETS-NONE",
             "platform": "all",
@@ -479,20 +401,20 @@ def audit_assets(root: Path, platform: Optional[str] = None) -> Dict[str, Any]:
             "path": str(root),
             "detail": "No recognizable icon assets were found.",
         })
-        failures = checks
-    else:
-        status = "FAIL" if failures else "PASS"
-    return _report(root, status, checks)
+    return _report(root, False, checks)
 
 
-def _report(root: Path, status: str, checks: List[Dict[str, Any]]) -> Dict[str, Any]:
-    exit_code = {"PASS": 0, "FAIL": 1, "INFRA": 3}[status]
+def _report(root: Path, infra: bool, checks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    failures = sum(1 for item in checks if item["status"] == "FAIL")
+    exit_code = evaluate("asset-exit", infra or any(item["id"] == "ASSETS-PILLOW" for item in checks),
+                         bool(checks), bool(failures))
+    status = {0: "PASS", 1: "FAIL", 3: "INFRA"}[exit_code]
     return {
         "schemaVersion": "1.0",
         "status": status,
         "exitCode": exit_code,
         "root": str(root),
-        "failureCount": sum(1 for item in checks if item["status"] == "FAIL"),
+        "failureCount": failures,
         "checks": checks,
     }
 
@@ -534,19 +456,19 @@ def _resolve_icon_bundle_foreground(icon_json: Path, groups: List[Any]) -> Tuple
             image_name = layer.get("image-name")
             if not isinstance(image_name, str) or not image_name.strip():
                 continue
-            if group_is_bg or _is_background_name(layer_name) or _is_background_name(image_name):
+            kind = evaluate("asset-layer", bool(group_is_bg), bool(_is_background_name(layer_name)),
+                            bool(_is_background_name(image_name)), "bezel" in image_name.lower())
+            if kind == 1:
                 excluded_bg_names.add(Path(image_name).name.lower())
                 continue
-            if "bezel" in image_name.lower():
+            if kind == 2:
                 continue
             for candidate in (bundle_dir / "Assets" / image_name, bundle_dir / image_name):
                 if candidate.is_file():
                     scale = 1.0
                     pos = layer.get("position")
                     if isinstance(pos, dict) and isinstance(pos.get("scale"), (int, float)):
-                        raw_scale = float(pos["scale"])
-                        if 0.0 <= raw_scale <= 1.5:
-                            scale = raw_scale
+                        scale = float(pos["scale"])
                     return candidate, scale
     return _first_png(bundle_dir, excluded_names=excluded_bg_names), 1.0
 
@@ -580,7 +502,7 @@ def _audit_icon_bundle(icon_json: Path, checks: List[Dict[str, Any]], platform: 
     except OSError as error:
         _check(checks, check_id=check_id, platform=platform, path=foreground, ok=False, detail=f"foreground asset is unreadable: {error}")
         return
-    ratio = min(1.0, optical_ink_ratio(img) * scale)
+    ratio = evaluate("asset-scale", optical_ink_ratio(img), scale)
     _check(
         checks, check_id=check_id, platform=platform, path=foreground,
         ok=_ink_ok(ratio), metric=ratio,
@@ -617,7 +539,7 @@ def _audit_tray(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
         )
         _check(
             checks, check_id="APPLE-TRAY-18PT", platform="macos", path=path,
-            ok=_ink_ok(ratio) and survival >= STROKE_SURVIVAL_MIN, metric=survival,
+            ok=evaluate("asset-ink", ratio, survival), metric=survival,
             detail=f"ink {ratio:.3f}, 18pt survival {survival:.3f} (need ink 0.72...0.86 and survival >= 0.60)",
         )
 
@@ -639,7 +561,7 @@ def _audit_windows(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
 def _audit_android(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
     for path in paths:
         overflow = android_safe_overflow(_open_rgba(path))
-        ok = overflow <= ANDROID_OVERFLOW_MAX
+        ok = evaluate("asset-android", overflow)
         _check(
             checks, check_id="ANDROID-ADAPTIVE-66", platform="android", path=path,
             ok=ok, metric=overflow,
@@ -697,7 +619,7 @@ def _audit_linux(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
         text = path.read_text(encoding="utf-8", errors="replace")
         scalable = svg_is_scalable(text)
         plated = svg_is_plated(text)
-        ok = scalable and not plated
+        ok = evaluate("asset-svg", scalable, False, False, True, plated)
         if not scalable:
             detail = "SVG needs a viewBox or width and height"
         elif plated:
@@ -739,7 +661,7 @@ def _audit_web(paths: Sequence[Path], checks: List[Dict[str, Any]]) -> None:
         else:
             continue
         coverage = web_ink_coverage(image)
-        ok = coverage >= WEB_COVERAGE_MIN
+        ok = evaluate("asset-web", coverage)
         _check(
             checks, check_id="WEB-FAVICON-INK", platform="web", path=path,
             ok=ok, metric=coverage,

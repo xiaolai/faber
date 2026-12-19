@@ -7,6 +7,7 @@ pub mod desktop_analyzer;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;
+pub mod icon_audit;
 pub mod measure;
 pub mod provenance;
 pub mod receipts;
