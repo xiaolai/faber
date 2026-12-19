@@ -92,21 +92,28 @@ extension MobileObservationTests {
             prefix + ["emu", "avd", "name"],
             prefix + ["shell", "am", "start", "-W"] + intent
         ])
-        let absent = executor(["TestFold", "No activity found"])
+        let absent = executor(["TestFold", "No activity found", "TestFold"])
         try AndroidLiveAdapter(executor: absent).launchInstalledApp(android(), selection: serial, app: app)
-        #expect(absent.executedSpecs.count == 2)
+        #expect(absent.executedSpecs.count == 3)
         for response in ["", "org.other.app/.Main"] {
-            let mock = executor(["TestFold", response])
+            let mock = executor(["TestFold", response, "TestFold"])
             #expect(throws: LiveRuntimeError.self) {
                 try AndroidLiveAdapter(executor: mock).launchInstalledApp(android(), selection: serial, app: app)
             }
-            #expect(mock.executedSpecs.count == 2)
+            #expect(mock.executedSpecs.count == 3)
         }
-        let changed = executor(["TestFold", script[1], "Other"])
+        for response in [script[1], "No activity found"] {
+            let changed = executor(["TestFold", response, "Other"])
+            #expect(throws: LiveRuntimeError.self) {
+                try AndroidLiveAdapter(executor: changed).launchInstalledApp(android(), selection: name, app: app)
+            }
+            #expect(changed.executedSpecs.count == 3)
+        }
+        let timedOut = executor(["TestFold", script[1], "TestFold", "Status: timeout"])
         #expect(throws: LiveRuntimeError.self) {
-            try AndroidLiveAdapter(executor: changed).launchInstalledApp(android(), selection: name, app: app)
+            try AndroidLiveAdapter(executor: timedOut).launchInstalledApp(android(), selection: name, app: app)
         }
-        #expect(changed.executedSpecs.count == 3)
+        #expect(timedOut.executedSpecs.count == 4)
         let denied = executor([])
         let adapter = AndroidLiveAdapter(executor: denied)
         #expect(throws: LiveRuntimeError.self) { try adapter.launchInstalledApp(android("physical"), selection: name, app: app) }

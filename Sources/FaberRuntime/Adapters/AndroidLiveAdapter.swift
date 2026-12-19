@@ -386,13 +386,13 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let resolve = try buildADBCommand(device: serial,
             args: ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent, host: nil)
         let result = try executor.executeChecked(resolve)
+        guard queryRunningAVDName(serial: serial, host: nil) == name else {
+            throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
+        }
         let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         if resolution == "No activity found" { return }
         guard resolution.split(whereSeparator: \.isNewline).last?.hasPrefix(bundle + "/") == true else {
             throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
-        }
-        guard queryRunningAVDName(serial: serial, host: nil) == name else {
-            throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
         }
         let launch = try buildADBCommand(device: serial, args: ["shell", "am", "start", "-W"] + intent, host: nil)
         let receipt = try executor.executeChecked(launch)
