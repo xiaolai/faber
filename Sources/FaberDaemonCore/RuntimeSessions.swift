@@ -92,7 +92,7 @@ struct RuntimeSessions: SessionRuntime {
         self.windows = windows
         native = NativeObservations(store: ArtifactStore(root: paths.artifactsURL),
             mobile: nativeDriver ?? MobileObservationDriver(executor: windows.executor),
-            desktop: nativeDriver ?? DesktopObservationDriver(executor: windows.executor))
+            desktop: nativeDriver ?? DesktopObservationDriver(executor: windows.executor), windows: windows)
         self.webPool = WebDriverPool(
             artifactsURL: paths.directory.appendingPathComponent("web-driver"),
             factory: webTransportFactory,
