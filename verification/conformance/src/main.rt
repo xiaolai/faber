@@ -2829,6 +2829,42 @@ pub fn baseline_rank(error:u64,warning:u64) -> u64
 }
 
 #[total]
+pub fn target_edit(daemon:u64,theme:u64,restricted:u64,invalid:u64) -> u64
+    ensures { daemon ≡ 0 → theme ≡ 0 → restricted ≡ 0 → invalid ≡ 0 → result ≡ 1 }
+    ensures { daemon ≡ 0 → theme ≡ 0 → restricted ≡ 0 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 0 → theme ≡ 0 → restricted ≡ 1 → invalid ≡ 0 → result ≡ 2 }
+    ensures { daemon ≡ 0 → theme ≡ 0 → restricted ≡ 1 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 0 → theme ≡ 1 → restricted ≡ 0 → invalid ≡ 0 → result ≡ 0 }
+    ensures { daemon ≡ 0 → theme ≡ 1 → restricted ≡ 0 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 0 → theme ≡ 1 → restricted ≡ 1 → invalid ≡ 0 → result ≡ 2 }
+    ensures { daemon ≡ 0 → theme ≡ 1 → restricted ≡ 1 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 1 → theme ≡ 0 → restricted ≡ 0 → invalid ≡ 0 → result ≡ 1 }
+    ensures { daemon ≡ 1 → theme ≡ 0 → restricted ≡ 0 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 1 → theme ≡ 0 → restricted ≡ 1 → invalid ≡ 0 → result ≡ 0 }
+    ensures { daemon ≡ 1 → theme ≡ 0 → restricted ≡ 1 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 1 → theme ≡ 1 → restricted ≡ 0 → invalid ≡ 0 → result ≡ 0 }
+    ensures { daemon ≡ 1 → theme ≡ 1 → restricted ≡ 0 → invalid ≡ 1 → result ≡ 1 }
+    ensures { daemon ≡ 1 → theme ≡ 1 → restricted ≡ 1 → invalid ≡ 0 → result ≡ 0 }
+    ensures { daemon ≡ 1 → theme ≡ 1 → restricted ≡ 1 → invalid ≡ 1 → result ≡ 1 }
+{
+    if (invalid == 1) | ((theme == 0) & (restricted == 0)) { 1 } else if (restricted == 1) & (daemon == 0) { 2 } else { 0 }
+}
+
+#[total]
+pub fn target_inventory(accepted:u64,decoded:u64,identified:u64) -> u64
+    ensures { accepted ≡ 0 → decoded ≡ 0 → identified ≡ 0 → result ≡ 0 }
+    ensures { accepted ≡ 0 → decoded ≡ 0 → identified ≡ 1 → result ≡ 0 }
+    ensures { accepted ≡ 0 → decoded ≡ 1 → identified ≡ 0 → result ≡ 0 }
+    ensures { accepted ≡ 0 → decoded ≡ 1 → identified ≡ 1 → result ≡ 0 }
+    ensures { accepted ≡ 1 → decoded ≡ 0 → identified ≡ 0 → result ≡ 0 }
+    ensures { accepted ≡ 1 → decoded ≡ 0 → identified ≡ 1 → result ≡ 0 }
+    ensures { accepted ≡ 1 → decoded ≡ 1 → identified ≡ 0 → result ≡ 0 }
+    ensures { accepted ≡ 1 → decoded ≡ 1 → identified ≡ 1 → result ≡ 1 }
+{
+    if (accepted == 1) & (decoded == 1) & (identified == 1) { 1 } else { 0 }
+}
+
+#[total]
 pub fn mcp_result(failed:u64,rejected:u64,outcome:u64,embedded:u64) -> u64
     ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 0 → result ≡ 0 }
     ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 1 → result ≡ 1 }
@@ -3232,6 +3268,9 @@ fn main() {
             println!("{} {}",
                 mcp_session_state(v0,v1,v2,v3),
                 mcp_diagnostics(v0,v1,v2));
+            println!("{} {}",
+                target_edit(v0,v1,v2,v3),
+                target_inventory(v0,v1,v2));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

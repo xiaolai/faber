@@ -406,6 +406,11 @@ fn main() -> ExitCode {
                 u8::from(cli_operations::faber_cmd_diagnostics_v1(native, sdk, a)),
             ];
             println!("{inventory_results:?}");
+            let target_results = [
+                cli_operations::faber_cmd_target_edit_v1(native, sdk, a, b),
+                u8::from(cli_operations::faber_cmd_target_inventory_v1(native, sdk, a)),
+            ];
+            println!("{target_results:?}");
         }
         return ExitCode::SUCCESS;
     }

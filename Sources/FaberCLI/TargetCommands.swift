@@ -40,8 +40,7 @@ extension OrthogonalCommands {
                     let text = String(decoding: data, as: UTF8.self)
                     return CLIOutput(stdout: text.hasSuffix("\n") ? text : text + "\n", stderr: "", exitCode: exit)
                 }
-                let rawObj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
-                let sessions = rawObj["sessions"] as? [Any] ?? []
+                let sessions = try decodeSessionInventory(data).raw
                 let unified: [String: Any] = [
                     "ok": true,
                     "mode": "daemon",
@@ -113,16 +112,29 @@ extension OrthogonalCommands {
             let slot = try SyncBridge.wait { try await plane.down(targetId: id) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "down \(id)")
         case .set(let id, let theme, let route, let posture, let viewport, let json):
-            if FaberDaemonClient.controlMode() == "daemon" {
+            let daemon = FaberDaemonClient.controlMode() == "daemon"
+            let blank = [theme, route, posture].compactMap { $0 }.contains {
+                $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            switch faber_cmd_target_edit_v1(
+                daemon, theme != nil, route != nil || posture != nil || viewport != nil, blank
+            ) {
+            case 0: break
+            case 2: throw CLIError.usage("Changing route, posture or viewport requires daemon mode.")
+            default: throw CLIError.usage("Supply a nonempty theme, route, posture or viewport.")
+            }
+            if daemon {
                 let resolved = try resolveDaemonSession(targetOrSession: id)
                 var params: [String: Any] = ["session": resolved.session]
                 if let viewport { params["viewport"] = viewport }
                 if let theme, !theme.isEmpty { params["theme"] = theme }
                 if let route, !route.isEmpty { params["routeId"] = route }
                 if let posture, !posture.isEmpty { params["posture"] = posture }
-                if let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) { return forwarded }
+                guard let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) else {
+                    throw CLIError.infra("The daemon cannot apply this change.")
+                }
+                return forwarded
             }
-            guard viewport == nil else { throw CLIError.usage("A Linux viewport change requires daemon mode.") }
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.set(targetId: id, theme: theme) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "set \(id) theme=\(slot.theme)")
@@ -271,7 +283,7 @@ extension CLIParser {
                     priority = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
                 }
             case "--id", "--target": id = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-            case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--url" where verb != "set": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--width": width = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--height": height = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
@@ -280,7 +292,7 @@ extension CLIParser {
             case "--posture" where verb == "up" || verb == "set":
                 let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 posture = try parsePosture(raw).rawValue
-            case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--manifest" where verb != "set": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
             }
         }

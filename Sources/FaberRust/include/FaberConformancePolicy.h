@@ -105,6 +105,8 @@ bool faber_cmd_mcp_error_v1(bool failed, bool rejected, bool outcome, bool embed
 bool faber_cmd_rejected_v1(const char *label);
 uint8_t faber_cmd_inventory_v1(bool listed, bool active, bool clean, bool current, bool healthy, bool recent);
 uint8_t faber_cmd_inventory_exit_v1(bool listed, bool reachable);
+uint8_t faber_cmd_target_edit_v1(bool daemon, bool theme, bool restricted, bool invalid);
+bool faber_cmd_target_inventory_v1(bool accepted, bool decoded, bool identified);
 bool faber_cmd_health_v1(bool pid, bool accepted, bool version);
 uint8_t faber_cmd_session_state_v1(bool running, bool paused, bool refresh, bool identity);
 bool faber_cmd_diagnostics_v1(bool clean, bool valid, bool recent);

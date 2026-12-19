@@ -73,18 +73,14 @@ enum OrthogonalCommands {
             let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] ?? [:]
             let daemonVersion = healthObj["version"] as? String
             let drift = daemonVersionDrift(daemonVersion: daemonVersion)
-            struct Inventory: Decodable { let sessions: [DaemonSessionSummary] }
             var states: [UInt8] = []
             var sessionsArray: [Any] = []
             var listed = false
             if let listResult = try? daemonCallResult(method: "session.list", params: [:]),
                listResult.exitCode == 0,
-               let listObj = (try? JSONSerialization.jsonObject(with: listResult.data)) as? [String: Any],
-               listObj["ok"] as? Bool != false,
-               let inventory = try? JSONDecoder().decode(Inventory.self, from: listResult.data),
-               let rawSessions = listObj["sessions"] as? [[String: Any]] {
+               let inventory = try? decodeSessionInventory(listResult.data) {
                 states = inventory.sessions.map(sessionInventoryState)
-                sessionsArray = rawSessions
+                sessionsArray = inventory.raw
                 listed = true
             }
             let errors = try LiveWallStateStore().errorsReport(limit: 10)
@@ -386,10 +382,27 @@ func daemonCallResult(
     }
 }
 
+/// Validate typed fields but preserve added daemon fields for read-only consumers.
+func decodeSessionInventory(_ data: Data) throws -> (sessions: [DaemonSessionSummary], raw: [[String: Any]]) {
+    struct Envelope: Decodable { let ok: Bool?; let sessions: [DaemonSessionSummary] }
+    let envelope = try? JSONDecoder().decode(Envelope.self, from: data)
+    let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    let raw = object?["sessions"] as? [[String: Any]]
+    let identified = envelope?.sessions.allSatisfy { row in
+        [row.session, row.targetId, row.platform].allSatisfy {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+    guard faber_cmd_target_inventory_v1(envelope?.ok != false, envelope != nil && raw != nil, identified == true),
+          let envelope, let raw else {
+        throw CLIError.infra("Invalid daemon session inventory. Check daemon status and retry.")
+    }
+    return (envelope.sessions, raw)
+}
+
 func listDaemonSessions() throws -> [DaemonSessionSummary] {
-    struct ListEnvelope: Decodable { let sessions: [DaemonSessionSummary] }
     let res = try daemonCallResult(method: "session.list", params: [:])
-    let envelope = try? JSONDecoder().decode(ListEnvelope.self, from: res.data)
+    let envelope = try? decodeSessionInventory(res.data)
     guard faber_cmd_listing_v1(res.exitCode == 0, envelope != nil), let decoded = envelope else {
         throw CLIError.infra("Daemon session inventory unavailable. Check daemon status and retry.")
     }

@@ -1,5 +1,41 @@
 //! Decisions consumed by project setup, skill installation, cached diagnostics and VMs.
 use std::ffi::{c_char, CStr};
+/// 0 = valid edit, 1 = empty/invalid edit, 2 = requires a daemon.
+#[no_mangle]
+pub extern "C" fn faber_cmd_target_edit_v1(
+    daemon: bool,
+    theme: bool,
+    restricted: bool,
+    invalid: bool,
+) -> u8 {
+    if invalid || !(theme || restricted) {
+        1
+    } else if restricted && !daemon {
+        2
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_cmd_target_inventory_v1(
+    accepted: bool,
+    decoded: bool,
+    identified: bool,
+) -> bool {
+    accepted && decoded && identified
+}
+
+#[test]
+fn local_edits_reject_mixed_changes_before_applying_any_theme() {
+    assert_eq!(faber_cmd_target_edit_v1(false, true, true, false), 2);
+    assert_eq!(faber_cmd_target_edit_v1(false, true, false, false), 0);
+    assert_eq!(faber_cmd_target_edit_v1(true, false, false, false), 1);
+    assert!(!faber_cmd_target_inventory_v1(false, true, true));
+    assert!(!faber_cmd_target_inventory_v1(true, false, true));
+    assert!(!faber_cmd_target_inventory_v1(true, true, false));
+}
+
 #[no_mangle]
 pub extern "C" fn faber_cmd_init_v1(exists: bool, force: bool) -> bool {
     !exists || force
