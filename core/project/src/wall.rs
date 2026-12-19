@@ -362,6 +362,23 @@ pub unsafe extern "C" fn faber_wall_edits_v1(op: u8, flags: *mut u8, count: usiz
     true
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_selection_v1(explicit: bool, valid: bool, fallback: bool) -> u8 {
+    if explicit {
+        u8::from(valid)
+    } else {
+        2 * u8::from(fallback)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_draft_v1(explicit: bool, route: bool) -> u8 {
+    u8::from(!explicit) | (u8::from(!route) << 1)
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_flow_v1(ok: bool, shot: bool, error: bool) -> u8 {
+    u8::from(ok) | (u8::from(shot) << 1) | (u8::from(!ok && !error) << 2)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

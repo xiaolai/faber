@@ -175,3 +175,26 @@ extension WorkbenchWorkflow {
         }
     }
 }
+
+extension WorkbenchWorkflow {
+    package static func pinScreen(applied: String?, selected: String, first: String?) -> String {
+        switch faber_pin_screen_v1(applied != nil, !selected.isEmpty, first != nil) {
+        case 1: return applied ?? ""
+        case 2: return selected
+        case 3: return first ?? ""
+        default: return "default"
+        }
+    }
+    package enum Save: UInt8 { case local = 1, add, resolve }
+    package static func save(connected: Bool, session: Bool, resolved: Bool) -> Save {
+        Save(rawValue: faber_pin_save_v1(connected, session, resolved)) ?? .local
+    }
+
+    package enum PinReply: UInt8 { case ignore, replace, select }
+    package static func response(current: Bool, pending: Bool, original: PinRecord, reply: PinRecord,
+                                 session: String, present: Bool, selected: Bool) -> PinReply {
+        let identity = reply.projectId == original.projectId && reply.targetId == original.targetId
+            && reply.session == session && reply.screenId == original.screenId
+        return PinReply(rawValue: faber_pin_response_v1(current, pending, identity, present, selected)) ?? .ignore
+    }
+}

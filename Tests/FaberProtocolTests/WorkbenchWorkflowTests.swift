@@ -214,3 +214,13 @@ extension WorkbenchWorkflowTests {
         #expect(!WorkbenchWorkflow.recomputeSummary(0))
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func pinUploadAndScreenPriority() {
+        #expect(WorkbenchWorkflow.pinScreen(applied: "actual", selected: "requested", first: nil) == "actual")
+        #expect(WorkbenchWorkflow.pinScreen(applied: nil, selected: "", first: nil) == "default")
+        #expect(WorkbenchWorkflow.save(connected: true, session: false, resolved: true) == .resolve)
+        #expect(WorkbenchWorkflow.save(connected: true, session: false, resolved: false) == .local)
+        #expect(WorkbenchWorkflow.save(connected: true, session: true, resolved: false) == .add)
+    }
+}

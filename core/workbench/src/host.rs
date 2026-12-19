@@ -282,6 +282,34 @@ pub unsafe extern "C" fn faber_workbench_browser_v1(data: *const u8, count: usiz
     browser_product(key == b"safari", key == b"chrome", key == b"firefox")
 }
 
+#[no_mangle]
+pub extern "C" fn faber_pin_screen_v1(applied: bool, selected: bool, first: bool) -> u8 {
+    match (applied, selected, first) {
+        (true, _, _) => 1,
+        (_, true, _) => 2,
+        (_, _, true) => 3,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_pin_save_v1(connected: bool, session: bool, resolved: bool) -> u8 {
+    match (connected, session, resolved) {
+        (true, _, true) => 3,
+        (true, true, _) => 2,
+        _ => 1,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_pin_response_v1(
+    context: bool,
+    pending: bool,
+    identity: bool,
+    present: bool,
+    selected: bool,
+) -> u8 {
+    u8::from(faber_pin_reply_v1(context, identity, pending, present)) * (1 + u8::from(selected))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

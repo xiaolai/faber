@@ -108,6 +108,9 @@ fn main() -> ExitCode {
                     faber_workbench_reset_v1(a, b),
                     faber_workbench_summary_v1(nums[0]) as u8,
                     browser_product(a, b, c),
+                    faber_pin_screen_v1(a, b, c),
+                    faber_pin_save_v1(a, b, c),
+                    faber_pin_response_v1(a, b, c, s, x),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

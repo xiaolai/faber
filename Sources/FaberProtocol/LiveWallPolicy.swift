@@ -148,3 +148,30 @@ extension LiveWallPolicy {
         return flags.map { PinChange(rawValue: $0) ?? .keep }
     }
 }
+
+extension LiveWallPolicy {
+    package static func selection(_ explicit: String?, fallback: String?) -> String? {
+        switch faber_wall_selection_v1(explicit != nil, explicit?.isEmpty == false, fallback?.isEmpty == false) {
+        case 1: return explicit
+        case 2: return fallback
+        default: return nil
+        }
+    }
+
+    package static func draft(route: String?, note: String?, draft: String, title: String)
+        -> (route: String, note: String, consume: Bool) {
+        let flags = faber_wall_draft_v1(note != nil, route != nil)
+        return (flags & 2 != 0 ? "unknown" : (route ?? ""), pinNote(note, draft: draft, title: title), flags & 1 != 0)
+    }
+
+    package struct Flow: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let passed = Self(rawValue: 1)
+        package static let frame = Self(rawValue: 2)
+        package static let fallback = Self(rawValue: 4)
+    }
+    package static func flow(ok: Bool, shot: Bool, error: Bool) -> Flow {
+        Flow(rawValue: faber_wall_flow_v1(ok, shot, error))
+    }
+}

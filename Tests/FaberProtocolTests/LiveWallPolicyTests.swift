@@ -72,3 +72,16 @@ extension LiveWallPolicyTests {
         #expect(!LiveWallPolicy.exportJSON(request: false, preferred: true))
     }
 }
+
+extension LiveWallPolicyTests {
+    @Test func draftAndFlowProjection() {
+        let draft = LiveWallPolicy.draft(route: nil, note: nil, draft: " from draft ", title: "Mac")
+        #expect(draft.route == "unknown")
+        #expect(draft.consume)
+        #expect(draft.note == "from draft")
+        #expect(LiveWallPolicy.selection("", fallback: "home") == nil)
+        #expect(LiveWallPolicy.selection(nil, fallback: "home") == "home")
+        #expect(LiveWallPolicy.flow(ok: false, shot: true, error: false) == [.frame, .fallback])
+        #expect(LiveWallPolicy.flow(ok: false, shot: false, error: true).isEmpty)
+    }
+}

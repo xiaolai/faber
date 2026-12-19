@@ -18,16 +18,17 @@ extension LiveWallViewModel {
         normalizedY: Double,
         note: String? = nil
     ) -> PinnedIssue {
+        let draft = LiveWallPolicy.draft(route: selectedRoute?.id, note: note, draft: draftPinNote, title: platform.shortTitle)
         let issue = PinnedIssue(
-            routeId: selectedRoute?.id ?? "unknown",
+            routeId: draft.route,
             platform: platform,
             fixture: fixture.rawValue,
             theme: appearance,
             posture: posture.devicePosture,
             normalizedPoint: NormalizedSurfacePoint(x: normalizedX, y: normalizedY),
-            note: LiveWallPolicy.pinNote(note, draft: draftPinNote, title: platform.shortTitle)
+            note: draft.note
         )
-        if note == nil {
+        if draft.consume {
             draftPinNote = ""
         }
         commitPins { $0.addPinnedIssue(issue) }

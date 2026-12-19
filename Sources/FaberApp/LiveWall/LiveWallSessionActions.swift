@@ -188,7 +188,7 @@ extension LiveWallViewModel {
             platformErrors.removeValue(forKey: platform)
             return nil
         }
-        guard let targetRouteId = routeId ?? selectedRoute?.id, !targetRouteId.isEmpty else {
+        guard let targetRouteId = LiveWallPolicy.selection(routeId, fallback: selectedRoute?.id) else {
             let msg = "No route selected to navigate."
             lastSessionError = msg
             recordStudioError(platform: platform, action: "navigate", message: msg, updateFrameError: false)
@@ -463,7 +463,7 @@ extension LiveWallViewModel {
     /// Executes a declarative route flow on `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
     @discardableResult
     func runFlow(flowId: String? = nil, platform: LivePlatform) async -> LiveFlowReport? {
-        guard let targetFlowId = flowId ?? selectedFlowId, !targetFlowId.isEmpty else {
+        guard let targetFlowId = LiveWallPolicy.selection(flowId, fallback: selectedFlowId) else {
             let msg = "No flow selected to run."
             lastSessionError = msg
             recordStudioError(platform: platform, action: "flow", message: msg, updateFrameError: false)
@@ -509,16 +509,18 @@ extension LiveWallViewModel {
         switch result {
         case .success(let report):
             lastFlowReport = report
-            if let lastShot = report.steps.compactMap(\.screenshotPath).last {
+            let shot = report.steps.compactMap(\.screenshotPath).last
+            let resultPlan = LiveWallPolicy.flow(ok: report.ok, shot: shot != nil, error: !report.errors.isEmpty)
+            if resultPlan.contains(.frame), let lastShot = shot {
                 capturedFramePaths[platform] = lastShot
                 capturedFrameTimestamps[platform] = Date()
             }
-            if report.ok {
+            if resultPlan.contains(.passed) {
                 platformErrors.removeValue(forKey: platform)
                 lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
                 clearStudioPlatformError(platform, actionMessage: lastSessionFeedback)
             } else {
-                let err = report.errors.first ?? "Flow '\(report.flowId)' failed on \(platform.shortTitle)."
+                let err = resultPlan.contains(.fallback) ? "Flow '\(report.flowId)' failed on \(platform.shortTitle)." : (report.errors.first ?? "")
                 platformErrors[platform] = err
                 lastSessionError = err
                 recordStudioError(platform: platform, action: "flow", message: err)

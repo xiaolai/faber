@@ -40,3 +40,6 @@ bool faber_wall_edit_present_v1(bool exists, uint8_t op);
 bool faber_wall_export_v1(bool explicit_format, bool json, bool preferred);
 bool faber_wall_refresh_v1(uint8_t op, bool success);
 bool faber_wall_edits_v1(uint8_t op, uint8_t *flags, size_t count);
+uint8_t faber_wall_selection_v1(bool explicit_id, bool valid, bool fallback);
+uint8_t faber_wall_draft_v1(bool explicit_note, bool route);
+uint8_t faber_wall_flow_v1(bool ok, bool shot, bool error);
