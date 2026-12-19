@@ -1592,10 +1592,9 @@ def analyze_css(
 
                 # web.focus.outline-none: outline: none/0 without :focus-visible indicator
                 if prop in {"outline", "outline-width"} and _IMPORTANT_RE.sub("", val).strip().lower() in {"none", "0", "0px"}:
-                    if (
-                        not is_pointer_only_focus_sel
-                        and not block_has_visible_focus_box_shadow
-                        and not _is_composite_inner_field_with_parent_ring(
+                    if evaluate(
+                        "css-focus", bool(is_pointer_only_focus_sel), bool(block_has_visible_focus_box_shadow),
+                        bool(_is_composite_inner_field_with_parent_ring(
                             selector,
                             active_any_parents,
                             active_direct_parents,
@@ -1603,11 +1602,9 @@ def analyze_css(
                             active_direct_decls,
                             revoked_any,
                             revoked_direct,
-                        )
-                        and (is_focus_visible_sel or not has_focus_visible_fallback)
-                        and not has_allow_comment(
-                            raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)
-                        )
+                        )),
+                        bool(is_focus_visible_sel), bool(has_focus_visible_fallback),
+                        has_allow_comment(raw_lines, line_no, "web.focus.outline-none", aliases=("WEB-OUTLINE-NONE",)),
                     ):
                         findings.append(
                             make_finding(
@@ -1679,9 +1676,9 @@ def analyze_css(
                 # web.layout.grid-overflow-375: bare minmax(>200px, 1fr)
                 if prop == "grid-template-columns" and "min(" not in val:
                     gm = UNSAFE_MINMAX_RE.search(val)
-                    if gm and int(gm.group(1)) > 200 and not has_allow_comment(
+                    if gm and evaluate("desktop-metric", "grid", gm.group(1), has_allow_comment(
                         raw_lines, line_no, "web.layout.grid-overflow-375", aliases=("WEB-GRID-OVERFLOW-375",)
-                    ):
+                    )):
                         findings.append(
                             make_finding(
                                 "web.layout.grid-overflow-375",

@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":8}}"#);
+        println!(r#"{{"protocol":9}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -223,6 +223,15 @@ fn main() -> ExitCode {
                 u8::from(provenance::excluded_path(native, sdk, a, b)),
             ];
             println!("{provenance_results:?}");
+            let desktop_results = [
+                u8::from(desktop_analyzer::icon_name(native, sdk, a, b, c, d)),
+                u8::from(desktop_analyzer::sheet_size(native, sdk, a, b, c)),
+                u8::from(desktop_analyzer::focus_ring(native, sdk, a, b, c, d)),
+                desktop_analyzer::suggested_action(native, sdk, a, b),
+                u8::from(desktop_analyzer::progress_gate(native, sdk, a, b, c)),
+                desktop_analyzer::token_source(native, sdk, a, b, c, d),
+            ];
+            println!("{desktop_results:?}");
         }
         return ExitCode::SUCCESS;
     }

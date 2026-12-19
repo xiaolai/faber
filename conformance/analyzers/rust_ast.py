@@ -285,7 +285,7 @@ def _check_css(path: Path, css: str, raw: List[str], findings: List[Finding], fi
             decl_line = first_line + css.count("\n", 0, block.start("body") + declaration.start())
             if prop == "min-height" and any(re.search(r"(?:^|[\s>+~])button\b", item) for item in selectors):
                 size = re.fullmatch(r"(\d+(?:\.\d+)?)px|0", value.strip())
-                if size and float(size[1] or 0) < 24:
+                if size and evaluate("desktop-metric", "gtk-height", size[1] or 0, False):
                     _emit(
                         path,
                         raw,
@@ -499,11 +499,8 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
                 ):
                     report(stmt, "linux.nav.no-bottom-tabs-desktop", "Move desktop navigation out of GtkActionBar.")
             if gtk and gtk["widget"] in {"Button", "ToggleButton", "MenuButton"}:
-                if (
-                    _ICON.search(context)
-                    and not _VISIBLE_LABEL.search(context)
-                    and not (_TOOLTIP.search(context) and _LABEL.search(context))
-                ):
+                if evaluate("desktop-icon", bool(_ICON.search(context)), bool(_VISIBLE_LABEL.search(context)),
+                            bool(_LABEL.search(context)), False, True, bool(_TOOLTIP.search(context))):
                     report(
                         stmt,
                         "linux.a11y.icon-button-name",
@@ -535,13 +532,15 @@ def _check_gtk(path: Path, code: str, source: str, findings: List[Finding], root
                 while ancestor in parents and ancestor not in seen:
                     seen.add(ancestor)
                     ancestor = parents[ancestor]
-                if len(windows) > 1 and ancestor not in windows:
-                    continue  # ambiguous ownership cannot support a measured failure
                 window = ancestor if ancestor in windows else next(iter(windows), "")
                 if response:
                     window = owner
                 action = response[1] if response else owner or str(stmt.start())
-                if action not in suggested[window] and suggested[window]:
+                issue = evaluate("suggested-action", len(windows) > 1, ancestor in windows,
+                                 bool(suggested[window]), action in suggested[window])
+                if not issue:
+                    continue
+                if issue == 2:
                     report(stmt, "linux.actions.single-suggested", "Keep one suggested-action per window.")
                 suggested[window].add(action)
 
@@ -580,7 +579,12 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
     for call in calls:
         for arg in split_top_level_args(call.args_text):
             val_expr = arg.strip()
-            if has_token_arithmetic(val_expr, RUST_TOKEN_PREFIXES):
+            folded = try_fold_numeric_expr(val_expr, local_consts)
+            numeric = evaluate("numeric", "gtk", folded if folded is not None else "none")
+            issue = evaluate("token-source", has_token_arithmetic(val_expr, RUST_TOKEN_PREFIXES),
+                             bool(re.search(r"\b[a-z_]*metrics::", val_expr, re.IGNORECASE)),
+                             "ds_tokens::" in val_expr, numeric, folded == 0, False)
+            if issue == 1:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -591,7 +595,7 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
                     )
                 )
                 continue
-            if re.search(r"\b[a-z_]*metrics::", val_expr, re.IGNORECASE) and "ds_tokens::" not in val_expr:
+            if issue == 2:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -602,8 +606,7 @@ def analyze_rust_with_meta(path: Path, source: str) -> Tuple[List[Finding], Dict
                     )
                 )
                 continue
-            folded = try_fold_numeric_expr(val_expr, local_consts)
-            if evaluate("numeric", "gtk", folded if folded is not None else "none"):
+            if issue == 3:
                 findings.append(
                     make_finding(
                         "TOK-001",

@@ -1244,6 +1244,83 @@ pub fn excluded_path(builtin:u64,component:u64,prefix:u64,glob:u64) -> u64
     if (builtin == 1) | (component == 1) | (prefix == 1) | (glob == 1) { 1 } else { 0 }
 }
 
+#[total]
+pub fn desktop_icon_name(icon:u64,text:u64,label:u64,tail:u64,gtk:u64,tooltip:u64) -> u64
+    ensures { icon ≡ 0 → result ≡ 0 }
+    ensures { text ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 0 → gtk ≡ 1 → tooltip ≡ 0 → result ≡ 1 }
+    ensures { icon ≡ 1 → text ≡ 0 → gtk ≡ 1 → label ≡ 0 → result ≡ 1 }
+    ensures { gtk ≡ 1 → label ≡ 1 → tooltip ≡ 1 → result ≡ 0 }
+    ensures { gtk ≡ 0 → tail ≡ 1 → result ≡ 0 }
+    ensures { icon ≡ 1 → text ≡ 0 → gtk ≡ 0 → label ≡ 0 → tail ≡ 0 → result ≡ 1 }
+{
+    if (icon == 0) | (text == 1) { 0 }
+    else if gtk == 1 { if (label == 1) & (tooltip == 1) { 0 } else { 1 } }
+    else if (label == 1) | (tail == 1) { 0 } else { 1 }
+}
+
+#[total]
+pub fn sheet_size(body:u64,sheet:u64,scroll:u64,frame:u64,allowed:u64) -> u64
+    ensures { body ≡ 0 → result ≡ 0 }
+    ensures { frame ≡ 1 → result ≡ 0 }
+    ensures { allowed ≡ 1 → result ≡ 0 }
+    ensures { sheet ≡ 1 → scroll ≡ 0 → result ≡ 0 }
+    ensures { body ≡ 1 → sheet ≡ 0 → frame ≡ 0 → allowed ≡ 0 → result ≡ 1 }
+    ensures { body ≡ 1 → scroll ≡ 1 → frame ≡ 0 → allowed ≡ 0 → result ≡ 1 }
+{
+    if (body == 1) & ((sheet == 0) | (scroll == 1)) & (frame == 0) & (allowed == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn focus_ring(pointer:u64,shadow:u64,parent:u64,visible:u64,fallback:u64,allowed:u64) -> u64
+    ensures { pointer ≡ 1 → result ≡ 0 }
+    ensures { shadow ≡ 1 → result ≡ 0 }
+    ensures { parent ≡ 1 → result ≡ 0 }
+    ensures { allowed ≡ 1 → result ≡ 0 }
+    ensures { visible ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+    ensures { pointer ≡ 0 → shadow ≡ 0 → parent ≡ 0 → visible ≡ 1 → allowed ≡ 0 → result ≡ 1 }
+    ensures { pointer ≡ 0 → shadow ≡ 0 → parent ≡ 0 → fallback ≡ 0 → allowed ≡ 0 → result ≡ 1 }
+{
+    if (pointer == 0) & (shadow == 0) & (parent == 0) & ((visible == 1) | (fallback == 0)) & (allowed == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn suggested_action(multiple:u64,known:u64,used:u64,duplicate:u64) -> u64
+    ensures { multiple ≡ 1 → known ≡ 0 → result ≡ 0 }
+    ensures { multiple ≡ 0 → used ≡ 0 → result ≡ 1 }
+    ensures { known ≡ 1 → duplicate ≡ 1 → result ≡ 1 }
+    ensures { known ≡ 1 → used ≡ 1 → duplicate ≡ 0 → result ≡ 2 }
+    ensures { multiple ≡ 0 → used ≡ 1 → duplicate ≡ 0 → result ≡ 2 }
+{
+    if (multiple == 1) & (known == 0) { 0 }
+    else if (used == 1) & (duplicate == 0) { 2 } else { 1 }
+}
+
+#[total]
+pub fn progress_gate(progress:u64,opacity:u64,image:u64,gate:u64,stable:u64) -> u64
+    ensures { progress ≡ 0 → result ≡ 0 }
+    ensures { opacity ≡ 0 → image ≡ 0 → result ≡ 0 }
+    ensures { gate ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 1 → result ≡ 0 }
+    ensures { progress ≡ 1 → opacity ≡ 1 → gate ≡ 0 → stable ≡ 0 → result ≡ 1 }
+    ensures { progress ≡ 1 → image ≡ 1 → gate ≡ 0 → stable ≡ 0 → result ≡ 1 }
+{
+    if (progress == 1) & ((opacity == 1) | (image == 1)) & (gate == 0) & (stable == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn token_source(arithmetic:u64,container:u64,prefix:u64,folded:u64,zero:u64,axis:u64) -> u64
+    ensures { arithmetic ≡ 1 → result ≡ 1 }
+    ensures { arithmetic ≡ 0 → container ≡ 1 → prefix ≡ 0 → result ≡ 2 }
+    ensures { arithmetic ≡ 0 → container ≡ 0 → folded ≡ 0 → result ≡ 0 }
+    ensures { arithmetic ≡ 0 → prefix ≡ 1 → zero ≡ 1 → axis ≡ 1 → result ≡ 0 }
+    ensures { arithmetic ≡ 0 → container ≡ 0 → folded ≡ 1 → zero ≡ 0 → result ≡ 3 }
+    ensures { arithmetic ≡ 0 → prefix ≡ 1 → folded ≡ 1 → axis ≡ 0 → result ≡ 3 }
+{
+    if arithmetic == 1 { 1 } else if (container == 1) & (prefix == 0) { 2 }
+    else if (folded == 1) & ((zero == 0) | (axis == 0)) { 3 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1351,6 +1428,13 @@ fn main() {
                 raw_numeric(v0,v1,v2),
                 generated_token(v0,v1,v2,v3),
                 excluded_path(v0,v1,v2,v3));
+            println!("{} {} {} {} {} {}",
+                desktop_icon_name(v0,v1,v2,v3,v4,v5),
+                sheet_size(v0,v1,v2,v3,v4),
+                focus_ring(v0,v1,v2,v3,v4,v5),
+                suggested_action(v0,v1,v2,v3),
+                progress_gate(v0,v1,v2,v3,v4),
+                token_source(v0,v1,v2,v3,v4,v5));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

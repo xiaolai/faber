@@ -674,50 +674,48 @@ def _check_fake_traffic_lights(
     for m in re.finditer(r"\bHStack\b[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
         circles = re.findall(r"\bCircle\s*\(\s*\)", body)
-        if len(circles) >= 3:
-            has_ryg = (
-                bool(re.search(r"\.red\b|Color\.red|#FF5F56|#FF5F57|0xFF5F56", body, re.IGNORECASE))
-                and bool(re.search(r"\.yellow\b|Color\.yellow|#FFBD2E|0xFFBD2E", body, re.IGNORECASE))
-                and bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", body, re.IGNORECASE))
-            )
-            if has_ryg:
-                line_no = line_at_offset(code, m.start())
-                if has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES):
-                    continue
-                findings.append(
-                    make_finding(
-                        "SDK-001",
-                        "Hand-rolled fake macOS traffic lights (3 red/yellow/green Circles) detected; use native SwiftUI WindowGroup chrome.",
-                        path=file_str,
-                        line=line_no,
-                        snippet=m.group(0),
-                    )
+        line_no = line_at_offset(code, m.start())
+        if evaluate(
+            "chrome-dots", len(circles),
+            bool(re.search(r"\.red\b|Color\.red|#FF5F56|#FF5F57|0xFF5F56", body, re.IGNORECASE)),
+            bool(re.search(r"\.yellow\b|Color\.yellow|#FFBD2E|0xFFBD2E", body, re.IGNORECASE)),
+            bool(re.search(r"\.green\b|Color\.green|#27C93F|#28C840|0x27C93F", body, re.IGNORECASE)),
+            has_allow_comment(raw_lines, line_no, "chrome-native", aliases=CHROME_NATIVE_ALLOW_ALIASES),
+        ):
+            findings.append(
+                make_finding(
+                    "SDK-001",
+                    "Hand-rolled fake macOS traffic lights (3 red/yellow/green Circles) detected; use native SwiftUI WindowGroup chrome.",
+                    path=file_str,
+                    line=line_no,
+                    snippet=m.group(0),
                 )
+            )
 
 
 def _check_icon_buttons_and_parity(code: str, file_str: str, findings: List[Finding]) -> None:
     """Check TOK-004 (missing accessibilityLabel on icon-only Button) and OPT-002 (sibling icon weight mismatch)."""
     for m in re.finditer(r"\bButton\s*\([^)]*\)\s*\{", code):
         body, close_idx = extract_brace_block(code, m.end() - 1)
-        if "Image(systemName:" in body and "Text(" not in body:
-            tail = code[close_idx + 1 : close_idx + 240]
-            if ".accessibilityLabel(" not in body and ".accessibilityLabel(" not in tail:
-                findings.append(
-                    make_finding(
-                        "TOK-004",
-                        "Icon-only Button using Image(systemName:) is missing .accessibilityLabel(...).",
-                        path=file_str,
-                        line=line_at_offset(code, m.start()),
-                        snippet=m.group(0),
-                    )
+        tail = code[close_idx + 1 : close_idx + 240]
+        if evaluate("desktop-icon", "Image(systemName:" in body, "Text(" in body,
+                    ".accessibilityLabel(" in body, ".accessibilityLabel(" in tail, False, False):
+            findings.append(
+                make_finding(
+                    "TOK-004",
+                    "Icon-only Button using Image(systemName:) is missing .accessibilityLabel(...).",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=m.group(0),
                 )
+            )
 
     for m in re.finditer(r"\b(?:HStack|ToolbarItemGroup)\b[^{]*\{", code):
         body, _ = extract_brace_block(code, m.end() - 1)
-        if body.count("Image(systemName:") >= 2:
+        if "Image(systemName:" in body:
             weights = set(re.findall(r"\.fontWeight\s*\(\s*(\.[a-zA-Z]+)\s*\)", body))
             weights |= set(re.findall(r"weight\s*:\s*(\.[a-zA-Z]+)", body))
-            if len(weights) >= 2:
+            if evaluate("icon-weights", body.count("Image(systemName:"), len(weights)):
                 findings.append(
                     make_finding(
                         "OPT-002",
@@ -746,19 +744,18 @@ def _check_ime_and_tray_state(code: str, file_str: str, findings: List[Finding])
 
     for m in re.finditer(r"\bMenuBarExtra\b[^{]*\{", code):
         header = code[m.start() : m.end() + 400]
-        if re.search(r"(?:indexingProgress|syncProgress|isIndexing|progress)", header) and (
-            ".opacity(" in header or "systemImage:" in header
-        ):
-            if "IndexingProgressGate" not in header and "hysteresis" not in header.lower():
-                findings.append(
-                    make_finding(
-                        "STA-002",
-                        "MenuBarExtra icon/opacity is bound directly to high-frequency progress/sync state without hysteresis; tray icon must remain static.",
-                        path=file_str,
-                        line=line_at_offset(code, m.start()),
-                        snippet=header.splitlines()[0],
-                    )
+        if evaluate("progress-gate", bool(re.search(r"(?:indexingProgress|syncProgress|isIndexing|progress)", header)),
+                    ".opacity(" in header, "systemImage:" in header,
+                    "IndexingProgressGate" in header, "hysteresis" in header.lower()):
+            findings.append(
+                make_finding(
+                    "STA-002",
+                    "MenuBarExtra icon/opacity is bound directly to high-frequency progress/sync state without hysteresis; tray icon must remain static.",
+                    path=file_str,
+                    line=line_at_offset(code, m.start()),
+                    snippet=header.splitlines()[0],
                 )
+            )
 
 
 def _find_trailing_closure_body(code: str, open_paren_idx: int) -> Optional[str]:
@@ -856,10 +853,9 @@ def _check_apple_hig_rules(
     # 3. Unsized .sheet wrapping List/Form/ScrollView without minWidth+idealWidth frame
     for m in SHEET_CALL_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
-        if has_allow_comment(raw_lines, line_no, "unsized-sheet"):
-            continue
         body = _find_trailing_closure_body(code, m.end() - 1)
-        if body is not None and SCROLL_CONTAINER_RE.search(body) and not MIN_IDEAL_FRAME_RE.search(body):
+        if evaluate("sheet-size", body is not None, True, bool(SCROLL_CONTAINER_RE.search(body or "")),
+                    bool(MIN_IDEAL_FRAME_RE.search(body or "")), has_allow_comment(raw_lines, line_no, "unsized-sheet")):
             findings.append(
                 make_finding(
                     "SDK-003",
@@ -873,10 +869,9 @@ def _check_apple_hig_rules(
     # 4. Unsized .popover without explicit .frame(width:height:)
     for m in POPOVER_CALL_RE.finditer(code) if macos else ():
         line_no = line_at_offset(code, m.start())
-        if has_allow_comment(raw_lines, line_no, "unsized-popover"):
-            continue
         body = _find_trailing_closure_body(code, m.end() - 1)
-        if body is not None and not EXPLICIT_WH_FRAME_RE.search(body):
+        if evaluate("sheet-size", body is not None, False, bool(SCROLL_CONTAINER_RE.search(body or "")),
+                    bool(EXPLICIT_WH_FRAME_RE.search(body or "")), has_allow_comment(raw_lines, line_no, "unsized-popover")):
             findings.append(
                 make_finding(
                     "SDK-003",
@@ -1215,7 +1210,12 @@ def analyze_swift_with_meta(
             if val_expr in {".infinity", "CGFloat.infinity", "nil"}:
                 continue
 
-            if has_token_arithmetic(val_expr, SWIFT_TOKEN_PREFIXES):
+            folded = try_fold_numeric_expr(val_expr, local_consts)
+            issue = evaluate("token-source", has_token_arithmetic(val_expr, SWIFT_TOKEN_PREFIXES),
+                             bool(LAUNDERING_CONTAINER_RE.search(val_expr)),
+                             any(p in val_expr for p in SWIFT_TOKEN_PREFIXES), folded is not None,
+                             folded == 0, label in {"x", "y"})
+            if issue == 1:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -1227,7 +1227,7 @@ def analyze_swift_with_meta(
                 )
                 continue
 
-            if LAUNDERING_CONTAINER_RE.search(val_expr) and not any(p in val_expr for p in SWIFT_TOKEN_PREFIXES):
+            if issue == 2:
                 findings.append(
                     make_finding(
                         "TOK-001",
@@ -1239,10 +1239,7 @@ def analyze_swift_with_meta(
                 )
                 continue
 
-            folded = try_fold_numeric_expr(val_expr, local_consts)
-            if folded is not None:
-                if folded == 0.0 and label in {"x", "y"}:
-                    continue
+            if issue == 3:
                 findings.append(
                     make_finding(
                         "TOK-001",

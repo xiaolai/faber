@@ -2,6 +2,7 @@
 pub mod capture;
 pub mod catalog;
 pub mod controls;
+pub mod desktop_analyzer;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;
