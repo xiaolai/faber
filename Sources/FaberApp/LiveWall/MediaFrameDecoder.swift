@@ -124,7 +124,7 @@ actor MediaStreamHub {
         let continuation = self.continuation
         Task.detached(priority: .userInitiated) { [weak self] in
             var stream = pump.stream
-            var retries = 0
+            var retries: UInt64 = 0
             var generation = stream.generation
             defer { stream.close() }
             while let self, await self.shouldContinue(session: session, id: pump.id) {
@@ -139,9 +139,9 @@ actor MediaStreamHub {
                     var reason = error.localizedDescription
                     // Only a transport outage permits a new ticket. A retired reader
                     // must never reclaim a target that was stopped or reattached.
-                    while error is POSIXError && retries < 3 {
+                    while let delay = LiveWallPolicy.backoff(error, attempt: retries) {
                         retries += 1
-                        try? await Task.sleep(for: .milliseconds(250 * retries * retries))
+                        try? await Task.sleep(for: .milliseconds(delay))
                         guard await self.shouldContinue(session: session, id: pump.id) else { return }
                         do {
                             let next = try pump.reconnect()
@@ -159,7 +159,7 @@ actor MediaStreamHub {
                             break
                         } catch {
                             reason = error.localizedDescription
-                            if !(error is POSIXError) { break }
+                            if LiveWallPolicy.backoff(error, attempt: retries) == nil { break }
                         }
                     }
                     if stream === previous {

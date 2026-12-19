@@ -289,28 +289,11 @@ struct MediaSocketFrameView: View {
     }
 
     private func failingHitTargetNodes(in obs: InspectObservation) -> [InspectNode] {
-        let minFloor = Self.minimumHitTargetFloor(for: platform)
-        return obs.nodes.filter { node in
-            guard node.interactive, node.enabled else { return false }
-            let hitRect = node.hit ?? node.bounds
-            return hitRect.width < minFloor || hitRect.height < minFloor
-        }
+        obs.nodes.filter { LiveWallPolicy.failingHit($0, platform: platform) }
     }
 
     private func failingTypographyNodes(in obs: InspectObservation) -> [InspectNode] {
-        obs.nodes.filter { node in
-            let isNavTitle = node.role.lowercased().contains("heading") || node.role.lowercased().contains("navigation")
-            if node.truncated == true && (!isNavTitle || node.name.isEmpty) {
-                return true
-            }
-            if let font = node.fontSizePt, let line = node.lineHeightPt, font > 0 {
-                let textSample = node.text ?? node.name
-                if Self.containsCJK(textSample), (line / font) < WorkbenchMetrics.cjkMinLineHeightRatio {
-                    return true
-                }
-            }
-            return false
-        }
+        obs.nodes.filter { LiveWallPolicy.failingText($0) }
     }
 
     private func nodeHighlightRect(
@@ -534,15 +517,6 @@ struct MediaSocketFrameView: View {
 
     // MARK: - Coordinate & Rule Helpers
 
-    nonisolated static func minimumHitTargetFloor(for platform: FaberPlatform) -> Double {
-        switch platform {
-        case .web: WorkbenchMetrics.minHitTargetWeb
-        case .ios: WorkbenchMetrics.minHitTargetAppleMobile
-        case .android, .harmony: WorkbenchMetrics.minHitTargetAndroidHarmony
-        case .macos, .windows, .linux: WorkbenchMetrics.minHitTargetDesktop
-        }
-    }
-
     nonisolated static func mapNodeRect(
         _ rect: AgentRect,
         observation obs: InspectObservation,
@@ -567,15 +541,6 @@ struct MediaSocketFrameView: View {
             width: CGFloat(pxW) * scaleX,
             height: CGFloat(pxH) * scaleY
         )
-    }
-
-    nonisolated static func containsCJK(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value)
-                || (0x3400...0x4DBF).contains(scalar.value)
-                || (0x3040...0x30FF).contains(scalar.value)
-                || (0xAC00...0xD7AF).contains(scalar.value)
-        }
     }
 }
 

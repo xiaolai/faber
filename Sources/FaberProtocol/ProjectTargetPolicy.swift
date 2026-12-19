@@ -15,7 +15,7 @@ package struct ProjectTargetPolicy: Sendable {
     package let disclosedPostures: [FaberPosture]
     package let defaultViewport: [Int]
 
-    fileprivate static func platformID(_ value: FaberPlatform) -> UInt8 {
+    package static func platformID(_ value: FaberPlatform) -> UInt8 {
         switch value {
         case .macos: 1
         case .ios: 2

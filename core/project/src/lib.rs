@@ -81,4 +81,5 @@ pub mod discovery;
 pub mod era;
 pub mod live;
 pub mod manifest;
+pub mod wall;
 pub mod yaml;

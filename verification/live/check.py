@@ -10,12 +10,16 @@ import subprocess
 def cases():
     counts = (0, 1, 2, 2**64 - 1)
     bit = range(2)
-    return itertools.product(bit, counts, bit, bit, bit, counts, range(7))
+    return itertools.product(bit, counts, bit, bit, bit, counts, range(8))
 
 
 def reference(a, b, c, d, e, f, g):
     transition = (1 if e else 2) if not g else (g + 1 if a and g <= 4 else 0)
-    return [int(all((a, b, c, d, e))), int(b > 0 and b == f and not c and d), transition, int(all((a, c, d, e)))]
+    return [int(all((a, b, c, d, e))), int(b > 0 and b == f and not c and d), transition, int(all((a, c, d, e))),
+            [28,28,44,48,28,28,48,24][g], int(bool(a and not (c and d) or e and b == 1)),
+            int(bool(a and c and (d or e))), (250 * (b+1)**2 if a and b < 3 else 0),
+            0 if not a else (1 if c != d else 2*e), 1 if not a else 2*int(b>1),
+            int(bool(a and not c and not d and g in (1,4,6))), int(bool(a or c and d or e))]
 
 
 def compare(rows, model, rust):

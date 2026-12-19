@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cp -R "$here" "$scratch/live"
+cp "$here/../prove-model.sh" "$scratch/"
+sed -i 's/attempt == 2 {2250}/attempt == 3 {2250}/' "$scratch/live/src/main.rt"
+rc=0
+bash "$scratch/live/prove.sh" "$1" "$scratch/invalid" >"$scratch/check" 2>&1 || rc=$?
+if [[ $rc != 1 ]] || ! grep -Fq 'error: `backoff` has goals' "$scratch/check"; then
+    tail -20 "$scratch/check" >&2
+    echo 'Expected backoff guarantee failure missing' >&2
+    exit 1
+fi
+grep -m3 -E 'backoff|goal returns' "$scratch/check"

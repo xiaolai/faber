@@ -11,3 +11,12 @@ typedef struct { size_t start, length; uint8_t op, visual, accessibility; } Fabe
 FaberLiveExpression faber_live_expression_v1(const uint8_t *, size_t);
 uint8_t faber_live_compare_v1(uint8_t op, bool equal, bool contains, double actual, double expected);
 bool faber_live_confirmed_v1(bool identity, bool stable, bool observed, bool matches);
+uint8_t faber_wall_floor_v1(uint8_t platform);
+bool faber_wall_hit_v1(uint8_t platform, bool interactive, bool enabled, double width, double height);
+bool faber_wall_text_v1(bool truncated, bool title, bool named, bool cjk, double font, double line);
+bool faber_wall_cjk_v1(uint32_t scalar);
+uint16_t faber_wall_backoff_v1(bool outage, uint64_t attempt);
+uint64_t faber_wall_cursor_v1(uint64_t index, uint64_t count, bool after, bool forward);
+uint8_t faber_wall_toggle_v1(bool selected, uint64_t count);
+bool faber_wall_missing_v1(uint8_t platform, bool implemented, bool available, bool remote);
+bool faber_wall_error_v1(bool missing, bool available, bool mac, bool allow, bool remote, bool matches, bool ssh, bool invalid, bool denied, bool capture);

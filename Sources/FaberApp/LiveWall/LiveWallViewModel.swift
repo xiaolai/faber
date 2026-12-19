@@ -259,57 +259,32 @@ final class LiveWallViewModel {
         persistStudioWallState()
     }
 
-    /// Steps forward through `Before -> Action -> After` across all steps in the selected flow.
-    func stepFlowForward() {
-        guard let flow = selectedFlow, !flow.steps.isEmpty else { return }
-        if !isShowingFlowAfterState {
-            isShowingFlowAfterState = true
-            let step = flow.steps[min(activeFlowStepIndex, flow.steps.count - 1)]
-            selectedRouteId = step.toRoute
-        } else if activeFlowStepIndex + 1 < flow.steps.count {
-            activeFlowStepIndex += 1
-            isShowingFlowAfterState = false
-            let step = flow.steps[activeFlowStepIndex]
-            selectedRouteId = step.fromRoute
-        }
+    private func nextStep(forward: Bool) -> Int? {
+        LiveWallPolicy.cursor(index: activeFlowStepIndex, count: selectedFlow?.steps.count ?? 0,
+                              after: isShowingFlowAfterState, forward: forward)
+    }
+
+    private func move(forward: Bool) {
+        guard let flow = selectedFlow, let index = nextStep(forward: forward) else { return }
+        activeFlowStepIndex = index
+        isShowingFlowAfterState.toggle()
+        let step = flow.steps[index]
+        selectedRouteId = isShowingFlowAfterState ? step.toRoute : step.fromRoute
         persistStudioWallState()
     }
 
-    /// Steps backward through `After -> Before` and previous flow steps.
-    func stepFlowBackward() {
-        guard let flow = selectedFlow, !flow.steps.isEmpty else { return }
-        if isShowingFlowAfterState {
-            isShowingFlowAfterState = false
-            let step = flow.steps[min(activeFlowStepIndex, flow.steps.count - 1)]
-            selectedRouteId = step.fromRoute
-        } else if activeFlowStepIndex > 0 {
-            activeFlowStepIndex -= 1
-            isShowingFlowAfterState = true
-            let step = flow.steps[activeFlowStepIndex]
-            selectedRouteId = step.toRoute
-        }
-        persistStudioWallState()
-    }
-
-    var canStepFlowBackward: Bool {
-        guard let flow = selectedFlow, !flow.steps.isEmpty else { return false }
-        return isShowingFlowAfterState || activeFlowStepIndex > 0
-    }
-
-    var canStepFlowForward: Bool {
-        guard let flow = selectedFlow, !flow.steps.isEmpty else { return false }
-        return !isShowingFlowAfterState || activeFlowStepIndex + 1 < flow.steps.count
-    }
+    func stepFlowForward() { move(forward: true) }
+    func stepFlowBackward() { move(forward: false) }
+    var canStepFlowBackward: Bool { nextStep(forward: false) != nil }
+    var canStepFlowForward: Bool { nextStep(forward: true) != nil }
 
     // MARK: - Platform Selection, Deep Links & Capabilities
 
     func togglePlatform(_ platform: LivePlatform) {
-        if selectedPlatforms.contains(platform) {
-            if selectedPlatforms.count > 1 {
-                selectedPlatforms.remove(platform)
-            }
-        } else {
-            selectedPlatforms.insert(platform)
+        switch LiveWallPolicy.toggle(selected: selectedPlatforms.contains(platform), count: selectedPlatforms.count) {
+        case .none: return
+        case .add: selectedPlatforms.insert(platform)
+        case .remove: selectedPlatforms.remove(platform)
         }
         persistStudioWallState()
     }
@@ -362,12 +337,8 @@ final class LiveWallViewModel {
     }
 
     nonisolated static func isNotConfigured(capability cap: LiveCapabilityStatus) -> Bool {
-        guard cap.implemented, !cap.available else { return false }
-        let remoteTarget = (!cap.host.isEmpty && cap.host != "local") ? cap.host : nil
-        if remoteTarget != nil {
-            return false
-        }
-        return cap.platform == .harmony || cap.platform == .macos || cap.platform == .windows
+        LiveWallPolicy.missing(platform: cap.platform.faberPlatform, implemented: cap.implemented,
+                               available: cap.available, host: cap.host)
     }
 
     /// Resolves the effective SSH host for `platform`:

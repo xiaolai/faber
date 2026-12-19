@@ -112,14 +112,6 @@ enum WorkbenchMetrics {
     static let insetDashGap: CGFloat = 4
     static let overlayHitOpacity: Double = 0.22
     static let overlayTypeOpacity: Double = 0.20
-    static let cjkMinLineHeightRatio: Double = 1.35
-
-    // MARK: - Platform Hit-Target Minimum Floors (Logical Units)
-    static let minHitTargetWeb: Double = 24
-    static let minHitTargetAppleMobile: Double = 44
-    static let minHitTargetAndroidHarmony: Double = 48
-    static let minHitTargetDesktop: Double = 28
-
     // MARK: - Smart Pin & Popover Sizing
     static let pinPopoverWidth: CGFloat = 360
     static let pinPopoverHeight: CGFloat = 376

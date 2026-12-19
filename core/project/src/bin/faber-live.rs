@@ -1,4 +1,5 @@
 use faber_project::live::*;
+use faber_project::wall::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), &'static str> {
     if !std::env::args().skip(1).eq(["--json"]) {
@@ -20,10 +21,18 @@ fn main() -> Result<(), &'static str> {
             return Err("invalid row");
         }
         let result = [
-            faber_live_frame_v1(a == 1, b, c == 1, d == 1, e == 1) as u8,
-            faber_live_finish_v1(b, f, c, d == 1) as u8,
-            faber_live_step_v1(g as u8, a == 1, e == 1),
-            faber_live_confirmed_v1(a == 1, c == 1, d == 1, e == 1) as u8,
+            faber_live_frame_v1(a == 1, b, c == 1, d == 1, e == 1) as u16,
+            faber_live_finish_v1(b, f, c, d == 1) as u16,
+            faber_live_step_v1(g as u8, a == 1, e == 1) as u16,
+            faber_live_confirmed_v1(a == 1, c == 1, d == 1, e == 1) as u16,
+            faber_wall_floor_v1(g as u8) as u16,
+            typography(a == 1, c == 1, d == 1, e == 1, b == 1) as u16,
+            hit(a == 1, c == 1, d == 1, e == 1) as u16,
+            faber_wall_backoff_v1(a == 1, b),
+            cursor(a == 1, c == 1, d == 1, e == 1) as u16,
+            faber_wall_toggle_v1(a == 1, b) as u16,
+            faber_wall_missing_v1(g as u8, a == 1, c == 1, d == 1) as u16,
+            faber_wall_stale_v1(a == 1, c == 1, d == 1, e == 1) as u16,
         ];
         println!("{result:?}");
     }

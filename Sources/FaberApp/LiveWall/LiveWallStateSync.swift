@@ -1,5 +1,6 @@
 #if DirectStudio && !FABER_APP_STORE
 import FaberRuntime
+import FaberProtocol
 import Foundation
 
 // MARK: - Repository Loading, Shared State Sync & Stale Error Reconciliation
@@ -390,46 +391,9 @@ extension LiveWallViewModel {
         for capability: LiveCapabilityStatus,
         allowHostWindow: Bool
     ) -> Bool {
-        let lower = errorMessage.lowercased()
-        let activeHost = capability.host.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // 0. Unconfigured platforms (e.g. HarmonyOS without SDK/SSH runner) render a neutral
-        //    "Not Configured" state instead of a stale red capture failure card.
-        if Self.isNotConfigured(capability: capability) {
-            return true
-        }
-
-        // 1. Stale SSH resolution / connectivity error from a different host (e.g. test host `nonexistent.invalid`)
-        //    when the currently configured runner is live and ready.
-        if capability.available {
-            if lower.contains("nonexistent.invalid") {
-                return true
-            }
-            if lower.contains("/usr/bin/ssh"),
-               !activeHost.isEmpty,
-               activeHost != "local",
-               !lower.contains(activeHost.lowercased()) {
-                return true
-            }
-            if capability.platform == .macos,
-               lower.contains("not authorized to send apple events to system events") || lower.contains("(-1743)") {
-                return true
-            }
-        }
-
-        // 2. macOS-specific stale local `screencapture` errors when `Host Window` opt-in is OFF
-        //    (whether Not Configured locally or switched to a remote SSH Mac mini).
-        if capability.platform == .macos,
-           lower.contains("/usr/sbin/screencapture") {
-            if !allowHostWindow && (activeHost.isEmpty || activeHost == "local") {
-                return true
-            }
-            if capability.available && !activeHost.isEmpty && activeHost != "local" && !lower.contains(activeHost.lowercased()) {
-                return true
-            }
-        }
-
-        return false
+        LiveWallPolicy.stale(errorMessage, missing: isNotConfigured(capability: capability),
+                             available: capability.available, mac: capability.platform == .macos,
+                             allow: allowHostWindow, host: capability.host)
     }
 }
 #endif
