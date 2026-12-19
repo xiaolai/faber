@@ -50,14 +50,22 @@ extension WorkbenchViewModel {
         let screen = pinScreen(for: target)
         let scenario = pinScenario(for: target)
         let context = projectContext
+        var placed = false
+        defer {
+            if !placed, context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
+               pendingPinDraft == nil {
+                lastPinFeedback = targetState(id: targetId)?.lastError ?? "The preview changed. Place the pin again."
+            }
+        }
         await previewDispatch?.value
-        guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled else { return }
+        guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
+              targetState(id: targetId)?.mediaTicket == target.mediaTicket else { return }
         await refreshInspectionAndAudit(targetId: targetId, sessionId: session, epoch: target.epoch) { [weak self] in
             guard let self, self.isPinModeEnabled, !self.isLiveFrameHeld, self.pendingPinDraft == nil,
                   self.focusedTargetId == targetId, let current = self.targetState(id: targetId),
                   current.mediaTicket == target.mediaTicket, self.pinScreen(for: current) == screen,
                   self.pinScenario(for: current) == scenario else { return }
-            self.beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY)
+            placed = self.beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY) != nil
         }
     }
 
@@ -118,7 +126,7 @@ extension WorkbenchViewModel {
             selectedPinId = record.pinId
             pendingPinDraft = nil
             isPinModeEnabled = false
-            lastPinFeedback = request == .add ? "Saving pin…" : "Pin saved locally."
+            lastPinFeedback = request == .add ? nil : "Pin saved locally."
 
             if request == .add, let sid = target.sessionId {
                 let client = daemonClient

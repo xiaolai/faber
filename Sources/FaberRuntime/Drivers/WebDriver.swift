@@ -364,10 +364,14 @@ public actor WebDriver: SurfaceDriver {
             return parts.string
         }
         guard let url = normalized(expected) else { return false }
-        if let digest {
-            return faber_url_proof_v1(true, digest == urlDigest(url), false, false)
-        }
         let actual = observed.flatMap(normalized)
+        if let digest {
+            // Browser href can supply the implicit root slash. A redacted route
+            // is not a full URL, but a conflicting absolute destination is fatal.
+            let matches = (digest == urlDigest(expected) || digest == urlDigest(url))
+                && (actual == nil || actual == url)
+            return faber_url_proof_v1(true, matches, false, false)
+        }
         return faber_url_proof_v1(false, false, actual != nil, actual == url)
     }
 

@@ -480,6 +480,34 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.lastStaticAuditSummary?.contains("Static checks only") == true)
     }
 
+    @Test func failedAndSupersededPinInspectionsExplainRejectionAndAllowRetry() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
+        vm.targets[index].bindSession("pin-session")
+        vm.targets[index].epoch = 2
+        vm.targets[index].appliedRouteID = "settings"
+        vm.focusTarget("gtk")
+        vm.daemonConnected = true
+        vm.isPinModeEnabled = true
+        bridge.sessions = [
+            DaemonSessionSummary(session: "pin-session", targetId: "gtk", platform: "linux", epoch: 2,
+                                 device: LinuxDesktop.gnome.defaultDevice, manifestPath: vm.sessionManifestURL?.path)
+        ]
+        vm.targets[index].awaitingInputInspection = true
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(vm.pendingPinDraft == nil && !vm.targets[index].awaitingInputInspection)
+        #expect(vm.lastPinFeedback?.contains("mock inspect skipped") == true)
+        vm.targets[index].lastError = nil
+        bridge.suppliesLinuxInspection = true
+        bridge.beforeInspectionReply = { [weak vm] in vm?.targets[index].epoch = 3 }
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(vm.pendingPinDraft == nil && vm.lastPinFeedback?.contains("preview changed") == true)
+        bridge.beforeInspectionReply = nil
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(vm.pendingPinDraft?.snapshot == "snap-3")
+    }
+
     @Test func livePinInspectsAtPlacementAndRejectsReplacedSnapshot() async throws {
         let bridge = MockTargetLifecycleBridge()
         let vm = try makeLinuxWorkbench(bridge)

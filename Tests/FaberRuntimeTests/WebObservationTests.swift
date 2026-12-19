@@ -5,6 +5,19 @@ import Testing
 
 @Suite("Web reference, overlay and console parity")
 struct WebObservationTests {
+    @Test func completeURLProof() {
+        let origin = "http://fixture.test:3000"
+        let encoded = origin + "/a?q=%26#detail"
+        for href in [origin, origin + "/"] {
+            #expect(WebDriver.confirmsURL(origin, observed: "/", digest: WebDriver.urlDigest(href)))
+        }
+        let digest = WebDriver.urlDigest(encoded)
+        #expect(WebDriver.confirmsURL(encoded, observed: "/a", digest: digest))
+        #expect(!WebDriver.confirmsURL(encoded, observed: origin, digest: digest))
+        #expect(!WebDriver.confirmsURL(encoded, observed: encoded, digest: WebDriver.urlDigest(origin)))
+        #expect(!WebDriver.confirmsURL(encoded, observed: origin + "/a?q=&#detail"))
+    }
+
     private actor Page: WebContextTransport {
         private(set) var actions = [ActRequest.Action]()
         var value: WebPageSnapshot

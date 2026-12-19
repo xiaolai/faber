@@ -300,9 +300,9 @@
     "sha256": "e26404404b40bf7b84df08e853b3aab637ffb4825f17a407e9648b509617601f"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Retires obsolete inspection requests before navigation and reattaches failed media subscriptions to the existing daemon session.",
+    "reason": "Retires obsolete inspections on navigation or completion and reattaches the current media subscription.",
     "role": "adapter",
-    "sha256": "b904b67e13bcbff8a277fc0da374214709d83fff6dc394eb798e5edb7a5f24a8"
+    "sha256": "554592ecbe3ec6469590dcaac4cc90b471f546ffc87475e49929a6eab354da65"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation.",
@@ -320,9 +320,9 @@
     "sha256": "b7fd30613d52f0f71b39c5f7ffc5da24525b923d29bcd6237e97cebece3ea3f1"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
-    "reason": "Binds gestures and draft display to fresh daemon snapshots and surfaces Rust pin decisions and acknowledgement errors.",
+    "reason": "Binds drafts to the current observation and reports placement rejection or acknowledgement from the daemon.",
     "role": "adapter",
-    "sha256": "09747ffeaccf029a5678e2b609e0e2670d6d0d3dd32a7d091e67edc64f517a46"
+    "sha256": "b583432450452503039a485f5bff93b48d1f02948fd14f31bfc1add5620ebacb"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Serializes UI dispatch and requests observation after user gestures.",
@@ -1265,14 +1265,14 @@
     "sha256": "a4e7b5b62517ef33b89af0311b6d91ce5c741ae1df17a61586bdd142dc32784b"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Binds capture and input to the same Wayland seat and checks pointer availability before cursor commands.",
+    "reason": "Routes inputs and captures to the same seat and retries read-only AT-SPI enumeration scoped to the managed PID.",
     "role": "adapter",
-    "sha256": "df29e362b18cfdf407e1c8d0461668e35f9a183514a6a677a43314342ba1f18b"
+    "sha256": "ea92e52e3aad623efc50ba1bbdf47b2cf641b4b88d4ce0a16ae6afeb715590b7"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Provides guest shell, AT-SPI window and compositor-bound virtual pointer transport.",
+    "reason": "Checks compositor services, native Wayland sockets and IPC before reusing a Linux desktop.",
     "role": "adapter",
-    "sha256": "95d753d53ebfbb9003a121385d1ca2317278f9412c7b7bcf2346f3f843d61851"
+    "sha256": "f6535bfebfb1c80dcca1d4b4d7167bdfa2366a4020a3925184a368195d33e8ed"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1355,9 +1355,9 @@
     "sha256": "d9f8d717e1d4a562966d838c77fee164ab954e9c43107da0b08076cf3cededfd"
   },
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
-    "reason": "Invokes the shared Rust URL proof on real browser observations.",
+    "reason": "Passes raw and browser root URL digest evidence to Rust and rejects contradictory full destinations.",
     "role": "adapter",
-    "sha256": "e2d6afe9e1958dcc22b326f9c2132ca31db2ee88da6b6be150ba524c8bac9b52"
+    "sha256": "1a307f2f77ebe1a073bf0346b75de0cf458c9215326c5208a4ea941826473183"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
     "reason": "vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath locate host data and bundle resources.",
