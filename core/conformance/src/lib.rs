@@ -11,6 +11,7 @@ pub mod registry;
 pub mod rules;
 pub mod stack;
 pub mod static_audit;
+pub mod visual;
 pub use receipts::*;
 
 #[no_mangle]

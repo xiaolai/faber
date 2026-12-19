@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":6}}"#);
+        println!(r#"{{"protocol":7}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -202,6 +202,18 @@ fn main() -> ExitCode {
                 measure::target_failure(native, sdk, a, b, c, d),
             ];
             println!("{geometry:?}");
+            let visual_results = [
+                visual::platform_check(native, sdk, a, b),
+                visual::measured_source(native, sdk, a, b, c, d),
+                visual::state_check(native, sdk, a, b),
+                u8::from(visual::visual_rejection(native, sdk)),
+                u8::from(visual::summary_allowed(native, sdk, a, b)),
+                u8::from(visual::outside_band(native, sdk, a)),
+                visual::allow_priority(native, sdk, a, b),
+                visual::observed_frame(native, sdk, a, b, c, d),
+                visual::grade_status(native, sdk, a, b),
+            ];
+            println!("{visual_results:?}");
         }
         return ExitCode::SUCCESS;
     }

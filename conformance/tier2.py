@@ -8,23 +8,32 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .core_adapter import evaluate
 from .grader import EXIT_INFRA, grade_bundle, observation_infra_reason
 from .guidelines import platform_key
 from .rules import ALL_RULES, Finding, make_finding
 
 GALLERY_TITLE_RE = re.compile(r"\b(gallery|storybook|preview|playground|catalog)\b", re.IGNORECASE)
-MANDATORY_STATES = ("multi_view", "populated_scrolled", "interactive", "light_mode", "dark_mode")
+MANDATORY_STATES = tuple(evaluate("visual-states"))
 FABER_ALLOW_TEXT_RE = re.compile(r"^\s*(?:faber-allow:\s*)?([A-Za-z0-9_.-]+)(?:\s+(.*))?$")
 
 
-def _measured_report(folder: Path, data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Prefer recorded frames over aggregate claims. Keep summary-only receipts readable."""
-    if (folder / "capture-manifest.json").is_file():
-        return grade_bundle(folder, platform_override=data.get("platform") or data.get("os"))
+def _failed(metric: str, value: Any) -> bool:
+    return evaluate("visual-limit", metric, "none" if value is None else float(value))
+
+
+def _measured_report(folder: Path, data: Dict[str, Any], blocked: bool, invalid: bool) -> Optional[Dict[str, Any]]:
     states = data.get("states")
-    if data.get("cells") or (isinstance(states, dict) and any(isinstance(v, (str, dict)) and v for v in states.values())):
+    source = evaluate(
+        "visual-source", blocked, invalid, (folder / "capture-manifest.json").is_file(), bool(data.get("cells")),
+        isinstance(states, dict) and any(isinstance(v, (str, dict)) and v for v in states.values()),
+        any(key in data for key in ("nodes", "elements", "windowSizeDeltaPx", "settledWindowSize")),
+    )
+    if source == 1:
+        return grade_bundle(folder, platform_override=data.get("platform") or data.get("os"))
+    if source == 2:
         return grade_bundle(folder, manifest_data=data)
-    if any(key in data for key in ("nodes", "elements", "windowSizeDeltaPx", "settledWindowSize")):
+    if source == 3:
         return grade_bundle(folder, manifest_data={**data, "cells": [{"id": "state-matrix"}]})
     return None
 
@@ -116,29 +125,18 @@ def evaluate_tier2(
     raw_plat = str(data.get("platform") or data.get("os") or "").strip()
     norm_plat = platform_key(raw_plat.lower()) if raw_plat else ""
 
-    if platform is not None:
-        if norm_plat:
-            if norm_plat != platform:
-                mismatch = make_finding(
-                    "PROV-002",
-                    f"Tier 2 evidence platform '{raw_plat}' does not match requested --platform '{platform}'.",
-                    path=file_str,
-                    snippet=raw_plat,
-                )
-                return "FAIL", [mismatch], {"evidence_found": True, "platform_mismatch": True}
-        elif require_tier2:
-            missing_plat = make_finding(
-                "PROV-002",
-                f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.",
-                path=file_str,
-            )
-            return "FAIL", [missing_plat], {"evidence_found": True, "platform_mismatch": True}
+    mismatch = evaluate("visual-platform", platform is not None, bool(norm_plat), norm_plat == platform, require_tier2)
+    if mismatch:
+        message = (f"Tier 2 evidence platform '{raw_plat}' does not match requested --platform '{platform}'."
+                   if mismatch == 1 else f"Tier 2 evidence is missing platform identity required for --platform '{platform}'.")
+        finding = make_finding("PROV-002", message, path=file_str, snippet=raw_plat)
+        return "FAIL", [finding], {"evidence_found": True, "platform_mismatch": True}
 
     reason = observation_infra_reason(data, norm_plat)
     # VIS-003: Zero Gallery-Only Sign-Off
     bundle_id = str(data.get("bundleId") or data.get("applicationId") or "").strip()
     window_title = str(data.get("windowTitle") or "").strip()
-    if not bundle_id or GALLERY_TITLE_RE.search(window_title):
+    if evaluate("visual-identity", bool(bundle_id), bool(GALLERY_TITLE_RE.search(window_title))):
         findings.append(
             make_finding(
                 "VIS-003",
@@ -150,13 +148,16 @@ def evaluate_tier2(
 
     # VIS-001: Mandatory five-state matrix and toggle-on proof for changed preferences
     states = data.get("states")
-    if not isinstance(states, dict):
+    matrix = states if isinstance(states, dict) else {}
+    missing = [s for s in MANDATORY_STATES if not matrix.get(s)]
+    toggles = data.get("touchedToggles", [])
+    issues = evaluate("visual-matrix", isinstance(states, dict), bool(missing), bool(toggles), bool(matrix.get("toggle_on")))
+    if issues & 1:
         findings.append(
             make_finding("VIS-001", "Evidence receipt missing 'states' matrix dictionary.", path=file_str)
         )
     else:
-        missing = [s for s in MANDATORY_STATES if not states.get(s)]
-        if missing:
+        if issues & 2:
             findings.append(
                 make_finding(
                     "VIS-001",
@@ -165,8 +166,7 @@ def evaluate_tier2(
                     snippet=f"missing={missing}",
                 )
             )
-        toggles = data.get("touchedToggles", [])
-        if toggles and not states.get("toggle_on"):
+        if issues & 4:
             findings.append(
                 make_finding(
                     "VIS-001",
@@ -177,7 +177,7 @@ def evaluate_tier2(
 
     # Reject incomplete or gallery-only matrices on their own evidence.
     # Don't let a secondary missing file mask those independent failures.
-    measured = None if reason or findings else _measured_report(evidence_file.parent, data)
+    measured = _measured_report(evidence_file.parent, data, bool(reason), bool(findings))
     if measured and measured.get("exitCodeHint") == EXIT_INFRA:
         reason = measured["reason"]
     if reason:
@@ -195,14 +195,15 @@ def evaluate_tier2(
 
     # VIS-002: Automated WCAG 2.2 AA contrast (null-safe for BUG-03) & non-blank entropy
     contrast = data.get("contrast")
-    if ((not measured or not measured["contrast"]["checkedColorPairs"]) and isinstance(contrast, dict)
-            and contrast.get("checkedColorPairs") != 0
-            and contrast.get("contrastStatus") != "UNMEASURED"):
+    summary = contrast if isinstance(contrast, dict) else {}
+    if evaluate("visual-summary", bool(measured and measured["contrast"]["checkedColorPairs"]),
+                isinstance(contrast, dict), summary.get("checkedColorPairs") == 0,
+                summary.get("contrastStatus") == "UNMEASURED"):
         raw_text = contrast.get("minTextRatio")
         raw_ui = contrast.get("minUIRatio")
         if raw_text is not None:
             text_ratio = float(raw_text)
-            if text_ratio < 4.5:
+            if _failed("text", text_ratio):
                 findings.append(
                     make_finding(
                         "VIS-002",
@@ -212,7 +213,7 @@ def evaluate_tier2(
                 )
         if raw_ui is not None:
             ui_ratio = float(raw_ui)
-            if ui_ratio < 3.0:
+            if _failed("ui", ui_ratio):
                 findings.append(
                     make_finding(
                         "VIS-002",
@@ -221,7 +222,7 @@ def evaluate_tier2(
                     )
                 )
     entropy = data.get("minFrameEntropy")
-    if not measured and entropy is not None and float(entropy) < 0.5:
+    if evaluate("visual-summary", bool(measured), entropy is not None, False, False) and _failed("entropy", entropy):
         findings.append(
             make_finding(
                 "VIS-002",
@@ -235,7 +236,7 @@ def evaluate_tier2(
     if isinstance(titlebar, dict):
         delta = float(titlebar.get("trafficLightMidYDeltaPt", 0.0))
         overflow = int(titlebar.get("overflowButtonCount", 0))
-        if abs(delta) > 1.0:
+        if _failed("title", delta):
             findings.append(
                 make_finding(
                     "SDK-002",
@@ -243,7 +244,7 @@ def evaluate_tier2(
                     path=file_str,
                 )
             )
-        if overflow > 0:
+        if _failed("count", overflow):
             findings.append(
                 make_finding(
                     "SDK-002",
@@ -254,25 +255,26 @@ def evaluate_tier2(
 
     # GEO-001: Alignment, clipping, overlap
     geometry = data.get("geometry")
-    if (not measured or not measured["summary"]["elementsInspected"]) and isinstance(geometry, dict):
-        if float(geometry.get("maxSiblingMidYDeltaPt", 0.0)) > 1.0:
+    if evaluate("visual-summary", bool(measured and measured["summary"]["elementsInspected"]),
+                isinstance(geometry, dict), False, False):
+        if _failed("midy", geometry.get("maxSiblingMidYDeltaPt")):
             findings.append(make_finding("GEO-001", "Horizontal bar siblings exceed 1.0pt midY alignment.", path=file_str))
-        if int(geometry.get("clippedElementCount", 0)) > 0:
+        if _failed("count", geometry.get("clippedElementCount")):
             findings.append(make_finding("layout.clip", "Clipped UI elements detected in runtime AX/DOM tree.", path=file_str))
-        if int(geometry.get("overlappingSiblingCount", 0)) > 0:
+        if _failed("count", geometry.get("overlappingSiblingCount")):
             findings.append(make_finding("layout.sibling-overlap", "Overlapping non-layered sibling controls detected.", path=file_str))
 
     # GTK restoration uses a two-pixel allowance. Other window probes use one point.
     linux = norm_plat == "linux"
     limit = 2.0 if linux else 1.0
-    if data.get("relaunchFrameDeltaPt") is not None and abs(float(data["relaunchFrameDeltaPt"])) > limit:
+    if _failed("linux-relaunch" if linux else "relaunch", data.get("relaunchFrameDeltaPt")):
         findings.append(make_finding(
             "linux.window.settle" if linux else "GEO-002",
             f"Window relaunch drift {data['relaunchFrameDeltaPt']} exceeds {limit:g}.", path=file_str,
         ))
 
     # GEO-003: Aspect ratio optical square <= 0.03
-    if data.get("aspectSquareRatio") is not None and abs(float(data["aspectSquareRatio"]) - 1.0) > 0.03:
+    if _failed("square", data.get("aspectSquareRatio")):
         findings.append(
             make_finding("GEO-003", f"Optical square distortion {data['aspectSquareRatio']} exceeds +/-0.03.", path=file_str)
         )
@@ -281,68 +283,53 @@ def evaluate_tier2(
     icon_metrics = data.get("iconMetrics")
     if isinstance(icon_metrics, dict):
         keyline = icon_metrics.get("appIconSubjectRatio")
-        if keyline is not None and not (0.62 <= float(keyline) <= 0.76):
+        if _failed("keyline", keyline):
             findings.append(
                 make_finding("OPT-001", f"AppIcon optical subject ratio {keyline} outside 0.62..0.76 keyline.", path=file_str)
             )
         dock = icon_metrics.get("dockInkRatio")
-        if dock is not None and not (0.72 <= float(dock) <= 0.86):
+        if _failed("ink", dock):
             findings.append(make_finding("OPT-001", f"Dock ink ratio {dock} outside 0.72..0.86 range.", path=file_str))
         tray = icon_metrics.get("traySubjectHeightRatio")
-        if tray is not None and not (0.72 <= float(tray) <= 0.86):
+        if _failed("ink", tray):
             findings.append(
                 make_finding("OPT-001", f"Tray icon subject height ratio {tray} outside 0.72..0.86 range.", path=file_str)
             )
 
-    if (data.get("placeholderCount") or 0) > 0:
+    if _failed("count", data.get("placeholderCount")):
         findings.append(Finding("OPT-003", "tier2", "error", "Visible placeholder identity strings detected.", path=file_str))
 
-    # STA-003 / STA-004 / STA-005
-    if data.get("composerHitTestPassed") is False:
-        findings.append(make_finding("STA-003", "Composer center/bottom-right hit-test failed to focus editor.", path=file_str))
-    if data.get("togglePersistencePassed") is False:
-        findings.append(make_finding("STA-004", "Settings/appearance toggle snapped back within 3s.", path=file_str))
-    if data.get("cmdQHidePassed") is False or data.get("nonTextArrowCursorPassed") is False:
-        findings.append(make_finding("STA-005", "Menu-bar Cmd+Q hide or non-text arrow cursor contract failed.", path=file_str))
+    controls = ("composerHitTestPassed", "togglePersistencePassed", "cmdQHidePassed", "nonTextArrowCursorPassed",
+                "adaptiveFixturesPassed", "safeAreaRespected", "hingeAvoidancePassed", "parityLedgerAligned")
+    messages = {
+        "STA-003": "Composer center/bottom-right hit-test failed to focus editor.",
+        "STA-004": "Settings/appearance toggle snapped back within 3s.",
+        "STA-005": "Menu-bar Cmd+Q hide or non-text arrow cursor contract failed.",
+        "XPL-001": "Shared adaptive layout fixture matrix failed.",
+        "layout.safe-area": "Controls overlap system chrome or a hinge.",
+        "XPL-003": "Bidirectional feature-parity-ledger.json is out of sync.",
+    }
+    for code in evaluate("visual-controls", *(data.get(k) is False for k in controls)):
+        findings.append(make_finding(code, messages[code], path=file_str))
 
-    # XPL-001 / XPL-002 / XPL-003
-    if data.get("adaptiveFixturesPassed") is False:
-        findings.append(make_finding("XPL-001", "Shared adaptive layout fixture matrix failed.", path=file_str))
-    if data.get("safeAreaRespected") is False or data.get("hingeAvoidancePassed") is False:
-        findings.append(make_finding("layout.safe-area", "Controls overlap system chrome or a hinge.", path=file_str))
-    if data.get("parityLedgerAligned") is False:
-        findings.append(make_finding("XPL-003", "Bidirectional feature-parity-ledger.json is out of sync.", path=file_str))
-
-    # Apply inline `faber-allow:` suppressions (recording muted findings with reason)
     allow_map = _parse_allow_entries(data)
+    budget = _load_tier2_baseline(baseline_path) if baseline_path and baseline_path.is_file() else Counter()
     suppressed: List[Dict[str, Any]] = []
     after_allow: List[Finding] = []
+    baseline_suppressed = 0
     for f in findings:
         spec = ALL_RULES.get(f.rule_id)
-        candidates = [f.rule_id]
-        if spec and spec.legacy_alias:
-            candidates.append(spec.legacy_alias)
-        if spec and spec.canonical_id:
-            candidates.append(spec.canonical_id)
-        matched_reason = next((allow_map[c] for c in candidates if c in allow_map), None)
-        if matched_reason is not None:
-            suppressed.append({"rule_id": f.rule_id, "reason": matched_reason, "path": f.path, "message": f.message})
-            continue
-        after_allow.append(f)
-
-    # Apply optional baseline ratchet
-    baseline_suppressed = 0
-    if baseline_path is not None and baseline_path.is_file():
-        budget = _load_tier2_baseline(baseline_path)
-        ratcheted: List[Finding] = []
-        for f in after_allow:
-            key = (f.rule_id, f.message.strip(), f.snippet)
-            if budget[key] > 0:
-                budget[key] -= 1
-                baseline_suppressed += 1
-                continue
-            ratcheted.append(f)
-        after_allow = ratcheted
+        candidates = [f.rule_id, spec and spec.legacy_alias, spec and spec.canonical_id]
+        key = (f.rule_id, f.message.strip(), f.snippet)
+        decision = evaluate("visual-allow", *(bool(c and c in allow_map) for c in candidates), budget[key] > 0)
+        if decision == 4:
+            budget[key] -= 1
+            baseline_suppressed += 1
+        elif decision:
+            reason = allow_map[candidates[decision - 1]]
+            suppressed.append({"rule_id": f.rule_id, "reason": reason, "path": f.path, "message": f.message})
+        else:
+            after_allow.append(f)
 
     status = "FAIL" if after_allow else "PASS"
     return status, after_allow, {

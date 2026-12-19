@@ -166,7 +166,7 @@ def grade_inspect_payload(
     """Grade a single inspect frame. Never turn unavailable evidence into a design failure."""
     declared = _platform_key(payload.get("platform") or payload.get("os"))
     platform = _platform_key(platform_override) or declared or "web"
-    if declared and declared != platform:
+    if evaluate("visual-platform", True, bool(declared), declared == platform, False):
         return _infra_report("PLATFORM_MISMATCH", platform)
     blocker = observation_infra_reason(payload, platform)
     if blocker:
@@ -183,16 +183,19 @@ def grade_inspect_payload(
         work_area = Rect.from_dict(payload["workArea"]) if isinstance(payload.get("workArea"), dict) else None
         delta = _window_size_delta(payload) if platform == "linux" else None
         transform = meta["toPx"]
-        if (
+        invalid_transform = (
             not isinstance(transform, (tuple, list))
             or len(transform) != 6
             or not all(isinstance(v, (float, int)) and math.isfinite(v) for v in transform)
             or transform[0] * transform[3] == transform[1] * transform[2]
-        ):
+        )
+        decision = evaluate("visual-frame", not invalid_transform, bool(nodes), image_path is not None,
+                            platform == "linux", delta if delta is not None else "none")
+        if decision == 1:
             return _infra_report("INVALID_TRANSFORM", platform)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return _infra_report("INVALID_GEOMETRY", platform)
-    if not nodes and image_path is None and delta is None:
+    if decision == 2:
         return _infra_report("NO_LIVE_OBSERVATION", platform)
     cell_id = str(payload.get("snapshot") or payload.get("cellId") or "inspect-frame")
     l1_findings = grade_layer1_geometry(
@@ -206,7 +209,7 @@ def grade_inspect_payload(
         occlusions=occlusions,
         input_mode=payload.get("inputMode"),
     )
-    if delta is not None and delta > 2:
+    if decision == 3:
         l1_findings.append(GraderFinding(
             1, "linux.window.settle", "FAIL", f"Settled window size differs by {delta:g}px, above 2px.",
             cell_id, "window", {"windowSizeDeltaPx": delta},
@@ -362,7 +365,7 @@ def grade_bundle(
                     declared = platform_of(document)
                     if platform == "unknown" and declared:
                         platform = declared
-                    elif declared and declared != platform:
+                    elif evaluate("visual-platform", True, bool(declared), declared == platform, False):
                         return _infra_report("PLATFORM_MISMATCH", platform, bundleDir=str(bundle_dir))
                 image = cell.get("image") or cell.get("screenshot") or cell.get("png")
                 image_path = evidence_path(bundle_dir, image) if image else clean_frame_path(observation, bundle_dir)
@@ -477,9 +480,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     else:
         print(f"Faber Grader: {report['verdict']} ({report.get('summary', {}).get('findingCount', 0)} findings)")
 
-    if report.get("verdict") == Verdict.INFRA_ERROR.value or report.get("reason") == "UNSETTLED_FRAME":
-        return EXIT_INFRA
-    return EXIT_PASS if report["verdict"] in (Verdict.PASS.value, Verdict.SKIPPED.value) else EXIT_FAIL
+    return evaluate("grade-status", report.get("verdict") == Verdict.INFRA_ERROR.value,
+                    report.get("reason") == "UNSETTLED_FRAME", report["verdict"] == Verdict.PASS.value,
+                    report["verdict"] == Verdict.SKIPPED.value)
 
 
 if __name__ == "__main__":
