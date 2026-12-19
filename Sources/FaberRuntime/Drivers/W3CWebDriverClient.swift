@@ -1044,6 +1044,14 @@ public actor W3CWebDriverClient {
             throw AgentContractError.invalid("Browser viewport changed before input.")
         }
         let action = try WebDriver.consoleAction(request, scale: scale)
+        func coordinate(_ value: Double, limit: Int) -> Int32? {
+            guard value.isFinite, limit > 0 else { return nil }
+            return Int32(exactly: min(max(value.rounded(.down), 0), Double(limit - 1)))
+        }
+        func wheel(_ value: Double) -> Int32? {
+            guard value.isFinite else { return nil }
+            return Int32(exactly: value == 0 ? 0 : value.sign == .minus ? min(-1, value.rounded()) : max(1, value.rounded()))
+        }
         switch action.op {
         case .type, .key:
             guard let text = action.text ?? action.key else { throw AgentContractError.invalid("Missing key") }
@@ -1051,14 +1059,17 @@ public actor W3CWebDriverClient {
                 keys: action.op == .key ? [text] : text.unicodeScalars.map(String.init))
         case .tap, .scroll, .swipe:
             guard let point = action.xy, point.count == 2,
-                  let x = Int32(exactly: point[0].rounded(.down)), let y = Int32(exactly: point[1].rounded(.down)) else {
+                  let x = coordinate(point[0], limit: viewport.innerWidth),
+                  let y = coordinate(point[1], limit: viewport.innerHeight) else {
                 throw AgentContractError.invalid("Invalid browser input position.")
             }
             if action.op == .tap {
                 try await performPointerClick(sessionId: sessionId, x: Int(x), y: Int(y))
             } else {
-                guard let end = action.endXY ?? action.delta, end.count == 2,
-                      let ex = Int32(exactly: end[0].rounded()), let ey = Int32(exactly: end[1].rounded()) else {
+                let scroll = action.op == .scroll
+                guard let end = scroll ? action.delta : action.endXY, end.count == 2,
+                      let ex = scroll ? wheel(end[0]) : coordinate(end[0], limit: viewport.innerWidth),
+                      let ey = scroll ? wheel(end[1]) : coordinate(end[1], limit: viewport.innerHeight) else {
                     throw AgentContractError.invalid("Invalid browser motion.")
                 }
                 let duration = action.durationMs ?? 200

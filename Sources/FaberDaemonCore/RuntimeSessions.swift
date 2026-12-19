@@ -70,6 +70,7 @@ struct RuntimeSessions: SessionRuntime {
     let paths: DaemonPaths
     let windows: LocalVMManager
     private let webPool: WebDriverPool
+    var dedicatedBrowser: Bool { webPool.siteIdentity != LocalVMManager.defaultVMName(for: .macos) }
     let native: NativeObservations
     // Windows sessions on separate RPC lanes can share a single guest. A
     // lifecycle operation takes this lock before any short registry access.
@@ -188,6 +189,7 @@ struct RuntimeSessions: SessionRuntime {
         case .browser:
             guard let product else { throw JSONRPCError.invalid() }
             _ = try webPool.qualifiedBundle(product)
+            if dedicatedBrowser { return .init(platform: .web) }
             return .init(platform: .macos, guestRAMBytes: try windows.configuredRAM(platform: .macos, name: nil))
         case .remote:
             return .init(platform: request.platform, guestRAMBytes: 0, remoteDesktop: true)

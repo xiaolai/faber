@@ -8,6 +8,17 @@ import Testing
 
 @Suite("Unified guest lease serialization, contention, and cancellation")
 struct GuestLeaseTests {
+    @Test func dedicatedBrowserChargesOnlyItsOwnWorkload() {
+        let vm = GuestScheduler.canonicalGuestDescriptor(platform: .web, targetId: "web-chrome")
+        let isolated = GuestScheduler.canonicalGuestDescriptor(platform: .web, device: "chrome",
+            targetId: "web-chrome", dedicatedBrowser: true)
+        #expect(!vm.standaloneHostPlatform)
+        #expect(isolated.standaloneHostPlatform)
+        #expect(vm.guest != isolated.guest)
+        #expect(isolated.workloadKind == .browserChrome)
+        #expect(isolated.requiresExclusiveForeground)
+    }
+
     private let gib = ResourceGovernor.gib
     private let mib = ResourceGovernor.mib
 

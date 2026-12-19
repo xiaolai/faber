@@ -148,7 +148,8 @@ extension DaemonRouter {
             platform: request.platform,
             host: remoteHost ?? "local",
             device: resolvedDevice,
-            targetId: request.targetId
+            targetId: request.targetId,
+            dedicatedBrowser: (runtime as? RuntimeSessions)?.dedicatedBrowser == true
         )
         return GuestJobRequest(
             host: canonical.host,
@@ -307,7 +308,8 @@ extension DaemonRouter {
                 guard faber_resource_repair_match_v1(session.targetId == rec.jobId, session.platform == rec.platform,
                       !preRecoveryRecords.contains(where: { $0.processIdentity == session.session })) else { return false }
                 let descriptor = GuestScheduler.canonicalGuestDescriptor(
-                    platform: session.platform, host: rec.host, device: session.device, targetId: session.targetId
+                    platform: session.platform, host: rec.host, device: session.device, targetId: session.targetId,
+                    dedicatedBrowser: (runtime as? RuntimeSessions)?.dedicatedBrowser == true
                 )
                 return descriptor.guest == rec.guest
             }
@@ -752,7 +754,8 @@ public final class GuestScheduler: Sendable {
         platform: FaberPlatform,
         host: String? = nil,
         device: String? = nil,
-        targetId: String? = nil
+        targetId: String? = nil,
+        dedicatedBrowser: Bool = false
     ) -> CanonicalGuestDescriptor {
         let trimmedHost = host?.trimmingCharacters(in: .whitespacesAndNewlines)
         let canonicalHost = (trimmedHost?.isEmpty == false) ? trimmedHost! : "local"
@@ -771,7 +774,10 @@ public final class GuestScheduler: Sendable {
             }
             return nil
         }()
-        let plan = faber_placement_v1(ProjectTargetPolicy.platformID(platform), formalProduct != nil, normalizedDevice != nil)
+        // An explicit development runner owns a browser process, with no VM or guest device.
+        let standalone = dedicatedBrowser && formalProduct != nil
+        let plan = faber_placement_v1(ProjectTargetPolicy.platformID(platform),
+                                      formalProduct != nil && !standalone, normalizedDevice != nil && !standalone)
         switch plan {
         case 2, 3, 4:
             if let product = formalProduct {
@@ -783,12 +789,12 @@ public final class GuestScheduler: Sendable {
                 }
                 return CanonicalGuestDescriptor(
                     host: canonicalHost,
-                    guest: LocalVMManager.canonicalGuestKey(
+                    guest: plan == 4 ? "web:dedicated:" + product.targetId : LocalVMManager.canonicalGuestKey(
                         platform: .macos, vmName: LocalVMManager.defaultVMName(for: .macos)
                     ),
                     workloadKind: kind,
                     requiresExclusiveForeground: true,
-                    standaloneHostPlatform: false
+                    standaloneHostPlatform: plan == 4
                 )
             }
             let previewGuest = normalizedDevice ?? "web:preview:\(normalizedTarget ?? "default")"
