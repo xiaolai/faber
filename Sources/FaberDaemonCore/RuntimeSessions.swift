@@ -484,7 +484,7 @@ struct RuntimeSessions: SessionRuntime {
                     let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                                    adapterOwnsSession: false, source: "studio")
                     guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
-                    return .detached
+                    return .remoteDetached
                 case .reject: throw JSONRPCError.offline("No managed local guest identity.")
                 case .detach: break
                 case .stop:
@@ -505,7 +505,7 @@ struct RuntimeSessions: SessionRuntime {
                     let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                                    adapterOwnsSession: false, source: "studio")
                     guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
-                    return .detached
+                    return .remoteDetached
                 }
                 guard let name = live.metadata["vmName"],
                       let pid = live.metadata["vmPID"].flatMap(pid_t.init) else {

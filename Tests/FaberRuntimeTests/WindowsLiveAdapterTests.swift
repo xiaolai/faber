@@ -16,6 +16,21 @@ func windowsLifecycleAck(_ invocation: String) -> RuntimeCommandOutput? {
 
 @Suite("WindowsLiveAdapter & faber-win-agent.ps1 Tests")
 struct WindowsLiveAdapterTests {
+    @Test func rejectedWindowsStopKeepsRegisteredSession() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manager = LiveSessionManager(executor: MockCommandExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"ok":true,"action":"stop","session":"other"}"#)
+        }, sessionsFileURL: root.appending(path: "sessions.json"))
+        let live = LiveSession(sessionId: "s", platform: .windows, device: "desktop", posture: .desktop,
+                               host: "desktop.example.invalid", status: "running", startedAt: "")
+        try manager.sessionStore.mutateSessions { _ in [live] }
+        #expect(throws: LiveRuntimeError.self) {
+            try manager.stop(platform: .windows, sessionId: "s", source: "studio")
+        }
+        #expect(manager.activeSession(for: .windows, sessionId: "s")?.host == live.host)
+    }
+
     @Test func rejectsUnboundLifecycleReplies() throws {
         for body in ["", "not-json", #"{"ok":true}"#,
                      #"{"ok":false,"session":"s","action":"stop"}"#,

@@ -506,9 +506,11 @@ extension DaemonRouter {
         guard matches.count <= 1 else { throw JSONRPCError.offline("Ambiguous guest reservation") }
         try ledger.stopSession(current.session)
         if let record = matches.first {
-            let guestStopped = record.platform == .web ? record.workloadKind == .browserPreview : outcome == .stopped
+            let releaseIdleHost = record.platform == .web
+                ? record.workloadKind == .browserPreview
+                : outcome == .stopped || (outcome == .remoteDetached && record.host != "local")
             _ = try entry.scheduler.confirmExit(
-                leaseId: record.leaseId, verified: true, releaseHostIfIdle: guestStopped
+                leaseId: record.leaseId, verified: true, releaseHostIfIdle: releaseIdleHost
             )
         } else {
             // Old sessions predating the lease store were charged by adapter ID.
@@ -516,7 +518,7 @@ extension DaemonRouter {
         }
         entry.leaseBySession.withLock { $0[current.session] = nil }
         media.end(session: current.session)
-        if outcome == .detached {
+        if outcome != .stopped {
             return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
         }
         return .object(["ok": .bool(true), "verifiedDead": .bool(true)])

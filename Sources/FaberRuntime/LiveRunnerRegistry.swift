@@ -335,8 +335,7 @@ public struct LiveRunnerRegistry: Sendable {
             stopExecutor = harmony.executor
             spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)
         case let windows as WindowsLiveAdapter:
-            stopExecutor = windows.executor
-            spec = try windows.buildAgentStopCommand(
+            return try windows.stop(
                 sessionId: session.sessionId, host: host,
                 port: session.metadata["port"].flatMap(Int.init), proxyJump: session.metadata["proxyJump"]
             )

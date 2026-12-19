@@ -118,7 +118,11 @@ struct SessionStart: Decodable {
 }
 
 typealias Session = SQLiteLedger.Session
-enum StopOutcome { case stopped, detached }
+enum StopOutcome {
+    case stopped, detached
+    /// The SSH session ended. Its external host remains outside our VM ownership.
+    case remoteDetached
+}
 
 /// Resolve a request without mutating the surface. Only an update that is
 /// ready for dispatch should invalidate existing references.

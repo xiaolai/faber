@@ -24,6 +24,7 @@ struct ResourceControlTests {
             events.withLock { $0.append("stop") }
             if failed.withLock({ $0 == "stop" }) { throw JSONRPCError.offline("Still running") }
             if failed.withLock({ $0 == "detach" }) { return .detached }
+            if failed.withLock({ $0 == "remote" }) { return .remoteDetached }
             return .stopped
         }
         func discardStart(_ live: LiveSession) throws {
@@ -50,6 +51,34 @@ struct ResourceControlTests {
     }
 
     private let params = JSONValue.object(["session": .string("vm")])
+
+    @Test(arguments: [FaberPlatform.windows, .macos])
+    func remoteDesktopStopReleasesOnlyAcknowledgedSession(_ platform: FaberPlatform) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let guest = Guest()
+        let router = try router(guest)
+        let scheduler = try router.guestScheduler()
+        let job = GuestJobRequest(host: "desktop.example.invalid", guest: "external",
+                                  platform: platform, jobId: "vm")
+        guard case .admitted(let lease) = try scheduler.submit(job, enqueueOnTemporaryShortage: false) else {
+            Issue.record("Remote desktop should be admitted")
+            return
+        }
+        _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: "vm")
+        _ = try router.ledger.startSession(targetId: "vm", platform: platform, sessionId: "vm")
+        guest.failed.withLock { $0 = "stop" }
+        #expect(throws: JSONRPCError.self) { try router.handle("session.stop", params) }
+        #expect(try router.ledger.sessions().count == 1)
+        #expect(try scheduler.store.activeRecords().count == 1)
+        #expect(scheduler.dryRun(job).availability != .available)
+        guest.failed.withLock { $0 = "remote" }
+        let result = try router.handle("session.stop", params)
+        #expect(result == .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)]))
+        #expect(try router.ledger.sessions().isEmpty)
+        #expect(try scheduler.store.activeRecords().isEmpty)
+        #expect(scheduler.dryRun(job).availability == .available)
+        #expect(router.governor.usage.activeHeavyVMs == 0)
+    }
 
     @Test func admissionAndRestart() throws {
         defer { try? FileManager.default.removeItem(at: root) }
