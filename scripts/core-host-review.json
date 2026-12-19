@@ -970,9 +970,9 @@
     "sha256": "bfd100e412e9c5520f0f6332a7c515d52506d84fb4368dccc6430fb7600a6866"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Checks the selected simulator, declared bundle and installation before launching an existing app. Tracks remote session closure separately.",
+    "reason": "Selects the declared installed mobile app on the bound simulator or emulator before the first observation without overriding a fixture.",
     "role": "adapter",
-    "sha256": "86df61c0813d5991286beed5ef4fc3f53b8c1c8c31fd2058eab31159392296bc"
+    "sha256": "6c21430866c09ea64fc2371397237deaae2d88ee7c25ca19f4534966450b5322"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1245,9 +1245,9 @@
     "sha256": "86b96c094aba56c5b6b31a899f55ba39cd14e5f2bb0919d2a766a37dce38d3c9"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "ADB command transport and emulator inventory. Rust chooses ownership, startup and device admission.",
+    "reason": "Resolves a package-scoped launcher, validates the selected emulator again before launch, and checks the activity manager receipt.",
     "role": "adapter",
-    "sha256": "ac41ee3d25b6070fdcd47c877ecd980f63e90f829c0f3558cff5ef8312ce9d22"
+    "sha256": "0d6858ddee6f0374e65524516576a35149c217df6c8f3a0c62b0376f757f8d59"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "Translates HDC tool output and invokes platform commands. Rust selects the target and command capability.",
