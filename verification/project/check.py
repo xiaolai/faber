@@ -23,7 +23,14 @@ def reference(p, s, flow, profile, op, pt, payload):
     allowed = (flow or pt, pt and profile, payload, 1, 0)[op]
     priority = (0, 1 + min(s, 2), 4 + min(s, 2), 10, 0)[op]
     recipe = int(flow and profile and pt) * (1 + payload)
-    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe, int(not flow or profile or pt or payload)]
+    desktop = 1 if not flow and (profile or pt) else 2 if pt and not (profile and payload) else 0
+    command = int(flow and not profile and not pt and payload)
+    document = 0 if flow else 2 if profile and pt else 1
+    publish = int(flow and profile and pt)
+    pairs = int((flow or pt) and flow == profile and pt == payload)
+    window = 2 if not flow else int(profile and pt)
+    scope = next((i for i, v in enumerate((flow, profile, pt, payload), 1) if v), 0)
+    return [valid, folded, rank, kind, *sizes[kind], allowed, priority, recipe, int(not flow or profile or pt or payload), desktop, command, document, publish, pairs, window, scope]
 
 
 def compare(rows, model, rust):

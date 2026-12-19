@@ -238,8 +238,8 @@ extension FaberManifest.Command {
         argv = try c.decode([String].self, forKey: .argv)
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
         timeoutMs = try c.decode(Int.self, forKey: .timeoutMs)
-        guard argv.first?.isBlank == false, !argv.contains(where: { $0.contains("\0") }),
-              cwd?.isBlank != true, timeoutMs > 0 else {
+        guard faber_project_command_v1(argv.first?.isBlank == false, argv.contains { $0.contains("\0") },
+              cwd?.isBlank == true, timeoutMs > 0) else {
             throw ManifestError("Commands need a nonempty executable, valid arguments and positive timeoutMs")
         }
     }
@@ -251,10 +251,12 @@ extension FaberManifest.Target {
         platform = try c.decode(FaberPlatform.self, forKey: .platform)
         desktop = try c.decodeIfPresent(LinuxDesktop.self, forKey: .desktop)
         toolkit = try c.decodeIfPresent(String.self, forKey: .toolkit)
-        guard platform == .linux || (desktop == nil && toolkit == nil) else {
+        let compatibility = faber_project_desktop_v1(platform == .linux, desktop != nil, toolkit != nil,
+            desktop?.toolkit == toolkit)
+        if compatibility == 1 {
             throw ManifestError("Only Linux targets can declare desktop or toolkit")
         }
-        guard toolkit == nil || desktop?.toolkit == toolkit else {
+        if compatibility != 0 {
             throw ManifestError("Linux toolkit requires a matching desktop (gnome/gtk4 or kde/kirigami)")
         }
         app = try c.decodeIfPresent(String.self, forKey: .app)

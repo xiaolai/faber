@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 
@@ -48,8 +49,10 @@ package struct WorkbenchRequests {
         let current = posture ?? spec.posture
         let policy = ProjectTargetPolicy(platform: spec.platform, posture: current, profiled: spec.desktop != nil,
                                          foldableFlow: manifest.hasFoldableFlow)
-        let size = viewport ?? spec.viewport ?? policy.defaultViewport
-        if spec.desktop != nil && !WorkbenchWorkflow.validViewport(size) { throw Failure.viewport }
+        let source = faber_project_scope_v1(false, false, viewport != nil, spec.viewport != nil)
+        let size = (source == 3 ? viewport : spec.viewport) ?? policy.defaultViewport
+        let binding = faber_project_scope_v1(spec.platform == .web, spec.desktop != nil, false, false)
+        if binding == 2 && !WorkbenchWorkflow.validViewport(size) { throw Failure.viewport }
         postureScope = WorkbenchPolicy.scope(platform: spec.platform, declared: policy.disclosedPostures.count)
         declared = !manifest.routes.isEmpty
         let ids = WorkbenchWorkflow.routes(manifest, targets: [id], desktops: spec.desktop == nil ? [] : [id]).ids
@@ -57,13 +60,13 @@ package struct WorkbenchRequests {
             manifest.routes[route]?.targets[id].map { (route, $0) }
         })
         start = .init(targetId: id, platform: spec.platform, manifestPath: path, posture: current, viewport: size,
-                      baseURL: spec.platform == .web ? spec.app : nil,
-                      bundleId: spec.platform != .web && spec.desktop == nil ? spec.app : nil,
+                      baseURL: binding == 1 ? spec.app : nil,
+                      bundleId: binding == 0 ? spec.app : nil,
                       device: spec.desktop?.defaultDevice)
     }
 
     package func change(session: String, route: String, selection: Selection = .init()) throws -> WorkbenchWorkflow.ChangeRequest {
-        let desktop = target.desktop != nil
+        let desktop = faber_project_scope_v1(target.platform == .web, target.desktop != nil, false, false) == 2
         let size = desktop ? start.viewport : nil
         switch WorkbenchWorkflow.scenario(populated: true, declared: declared, bound: routes[route] != nil,
                                          viewport: size, contrast: selection.contrast == "increased") {

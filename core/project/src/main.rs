@@ -31,6 +31,8 @@ fn main() -> Result<(), &'static str> {
             return Err("invalid row");
         }
         let kind = faber_project_kind_v1(p, s, profile);
+        use project_document::*;
+        let (a, b, c, d) = (flow == 1, profile == 1, pt == 1, payload == 1);
         let result = [
             faber_project_posture_v1(p, s) as u16,
             faber_project_foldable_v1(p, s, flow) as u16,
@@ -43,13 +45,20 @@ fn main() -> Result<(), &'static str> {
             discovery::faber_project_recipe_v1(flow == 1, profile == 1, pt == 1, payload == 1)
                 as u16,
             era::faber_era_attention_v1(flow == 1, profile == 1, pt == 1, payload == 1) as u16,
+            faber_project_desktop_v1(a, b, c, d) as u16,
+            faber_project_command_v1(a, b, c, d) as u16,
+            faber_project_location_v1(a, b, c) as u16,
+            faber_project_publish_v1(a, b, c) as u16,
+            faber_project_pairs_v1(a, b, c, d) as u16,
+            window(a, b, c) as u16,
+            faber_project_scope_v1(a, b, c, d) as u16,
         ];
         println!(
             "{:?}",
             &result[..if legacy {
                 6
             } else if extended {
-                10
+                result.len()
             } else {
                 7
             }]

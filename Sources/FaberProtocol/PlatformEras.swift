@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Routing old manifests remains possible, but no evaluation may infer "latest".
@@ -20,36 +21,18 @@ extension FaberManifest {
     }
 }
 
-/// Numeric components keep 10.0.9 below 10.0.10. Compare Harmony's parenthesized
-/// API level only after comparing its OS version, including implied trailing zeros.
-private struct Version: Comparable {
-    let components: [UInt64]
-    let api: UInt64
-
-    init(_ text: String, harmony: Bool = false) throws {
-        let parts = text.split(separator: "(", omittingEmptySubsequences: false)
-        guard let main = parts.first, main.wholeMatch(of: /[0-9]+(?:\.[0-9]+)*/) != nil else {
-            throw ManifestError("Invalid era version '\(text)'")
-        }
-        var numbers = try main.split(separator: ".").map {
-            guard let n = UInt64($0) else { throw ManifestError("Invalid era version '\(text)'") }
-            return n
-        }
-        while numbers.last == 0 { numbers.removeLast() }
-        components = numbers
-        if parts.count == 1 {
-            api = 0
-        } else if harmony, parts.count == 2, parts[1].wholeMatch(of: /[0-9]+\)/) != nil,
-                  let level = UInt64(parts[1].dropLast()) {
-            api = level
-        } else {
-            throw ManifestError("Invalid era version '\(text)'")
-        }
+private func versionRange(_ target: String, _ since: String, _ until: String? = nil,
+                          harmony: Bool = false) throws -> Bool {
+    for case let value? in [target, since, until] where value.utf8.contains(0) {
+        throw ManifestError("Invalid era version '\(value)'")
     }
-
-    static func < (lhs: Self, rhs: Self) -> Bool {
-        if lhs.components == rhs.components { return lhs.api < rhs.api }
-        return lhs.components.lexicographicallyPrecedes(rhs.components)
+    switch faber_era_range_v1(target, since, until, harmony) {
+    case 0: return false
+    case 1: return true
+    case 2: throw ManifestError("Rule since exceeds until")
+    case 3: throw ManifestError("Invalid era version '\(target)'")
+    case 4: throw ManifestError("Invalid era version '\(since)'")
+    default: throw ManifestError("Invalid era version '\(until ?? "")'")
     }
 }
 
@@ -69,7 +52,7 @@ public struct PlatformEras: Codable, Equatable, Sendable {
         apple = try c.decodeIfPresent(Apple.self, forKey: .apple)
         macos = try c.decodeIfPresent(Apple.self, forKey: .macos)
         ios = try c.decodeIfPresent(Apple.self, forKey: .ios)
-        if apple != nil && (macos != nil || ios != nil) {
+        if !faber_era_apple_v1(apple != nil, macos != nil, ios != nil) {
             throw ManifestError("Use a shared apple era or individual macos and ios eras")
         }
         windows = try c.decodeIfPresent(Windows.self, forKey: .windows)
@@ -87,7 +70,7 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             let c = try decoder.strictFields(CodingKeys.self)
             minOS = try c.decode(String.self, forKey: .minOS)
             targetOS = try c.decode(String.self, forKey: .targetOS)
-            guard try Version(minOS) <= Version(targetOS) else { throw ManifestError("Apple minOS exceeds targetOS") }
+            guard try versionRange(targetOS, minOS) else { throw ManifestError("Apple minOS exceeds targetOS") }
         }
     }
 
@@ -101,8 +84,8 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             minOS = try c.decode(String.self, forKey: .minOS)
             targetOS = try c.decode(String.self, forKey: .targetOS)
             winAppSDK = try c.decode(String.self, forKey: .winAppSDK)
-            _ = try Version(winAppSDK)
-            guard try Version(minOS) <= Version(targetOS) else { throw ManifestError("Windows minOS exceeds targetOS") }
+            _ = try versionRange(winAppSDK, winAppSDK)
+            guard try versionRange(targetOS, minOS) else { throw ManifestError("Windows minOS exceeds targetOS") }
         }
     }
 
@@ -118,8 +101,8 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             targetSdk = try c.decode(Int.self, forKey: .targetSdk)
             compileSdk = try c.decode(Int.self, forKey: .compileSdk)
             material = try c.decode(String.self, forKey: .material)
-            _ = try Version(material)
-            guard minSdk > 0, minSdk <= targetSdk, targetSdk <= compileSdk else {
+            _ = try versionRange(material, material)
+            guard faber_era_sdk_v1(Int64(minSdk), Int64(targetSdk), Int64(compileSdk)) else {
                 throw ManifestError("Android requires 0 < minSdk <= targetSdk <= compileSdk")
             }
         }
@@ -135,8 +118,8 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             compatible = try c.decode(String.self, forKey: .compatible)
             target = try c.decode(String.self, forKey: .target)
             compile = try c.decode(String.self, forKey: .compile)
-            let version = try Version(target, harmony: true)
-            guard try Version(compatible, harmony: true) <= version, version <= (try Version(compile, harmony: true)) else {
+            guard try versionRange(target, compatible, harmony: true),
+                  try versionRange(compile, target, harmony: true) else {
                 throw ManifestError("Harmony requires compatible <= target <= compile")
             }
         }
@@ -154,10 +137,10 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             libadwaita = try c.decodeIfPresent(String.self, forKey: .libadwaita)
             qt = try c.decodeIfPresent(String.self, forKey: .qt)
             kirigami = try c.decodeIfPresent(String.self, forKey: .kirigami)
-            guard gtk != nil || qt != nil, (gtk == nil) == (libadwaita == nil), (qt == nil) == (kirigami == nil) else {
+            guard faber_project_pairs_v1(gtk != nil, libadwaita != nil, qt != nil, kirigami != nil) else {
                 throw ManifestError("Linux requires a gtk/libadwaita pair, a qt/kirigami pair, or both")
             }
-            for case let version? in [gtk, libadwaita, qt, kirigami] { _ = try Version(version) }
+            for case let version? in [gtk, libadwaita, qt, kirigami] { _ = try versionRange(version, version) }
         }
     }
 
@@ -170,24 +153,25 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             baseline = try c.decode(String.self, forKey: .baseline)
             wcag = try c.decode(String.self, forKey: .wcag)
             guard baseline.wholeMatch(of: /[0-9]{4}/) != nil else { throw ManifestError("Web baseline must be a four-digit year") }
-            _ = try Version(wcag)
+            _ = try versionRange(wcag, wcag)
         }
     }
 
     public func targetVersion(for platform: FaberPlatform, desktop: LinuxDesktop? = nil) throws -> String {
-        let version: String? = switch platform {
-        case .macos: (macos ?? apple)?.targetOS
-        case .ios: (ios ?? apple)?.targetOS
-        case .android: android.map { String($0.targetSdk) }
-        case .windows: windows?.targetOS
-        case .harmony: harmony?.target
-        case .linux:
-            switch desktop {
-            case .gnome: linux?.gtk
-            case .kde: linux?.qt
-            case nil: linux?.gtk ?? linux?.qt
-            }
-        case .web: web?.baseline
+        let desktopID: UInt8 = switch desktop { case nil: 0; case .gnome: 1; case .kde: 2 }
+        let source = faber_era_source_v1(ProjectTargetPolicy.platformID(platform), desktopID,
+                                         macos != nil, ios != nil, linux?.gtk != nil)
+        let version: String? = switch source {
+        case 0: apple?.targetOS
+        case 1: macos?.targetOS
+        case 2: ios?.targetOS
+        case 3: android.map { String($0.targetSdk) }
+        case 4: windows?.targetOS
+        case 5: linux?.gtk
+        case 6: harmony?.target
+        case 7: web?.baseline
+        case 8: linux?.qt
+        default: nil
         }
         guard let version else { throw MissingPlatformEra(platform: platform) }
         return version
@@ -195,11 +179,6 @@ public struct PlatformEras: Codable, Equatable, Sendable {
 
     /// Rule bounds are inclusive and use the target era, never the deployment floor.
     public func applies(to platform: FaberPlatform, desktop: LinuxDesktop? = nil, since: String, until: String? = nil) throws -> Bool {
-        let target = try Version(targetVersion(for: platform, desktop: desktop), harmony: platform == .harmony)
-        let first = try Version(since, harmony: platform == .harmony)
-        guard let until else { return first <= target }
-        let last = try Version(until, harmony: platform == .harmony)
-        guard first <= last else { throw ManifestError("Rule since exceeds until") }
-        return first <= target && target <= last
+        try versionRange(targetVersion(for: platform, desktop: desktop), since, until, harmony: platform == .harmony)
     }
 }

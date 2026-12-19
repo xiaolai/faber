@@ -8,13 +8,15 @@ package struct ProjectDocument {
     package init(_ location: URL) {
         let url = location.standardizedFileURL
         var isDirectory: ObjCBool = false
-        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+        let directory = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) && isDirectory.boolValue
+        let parent = url.deletingLastPathComponent()
+        let locationCode = faber_project_location_v1(directory, url.lastPathComponent == "faber.routes.json",
+                                                     parent.lastPathComponent == "contracts")
+        if locationCode == 0 {
             root = url
             source = nil
         } else {
-            let parent = url.deletingLastPathComponent()
-            root = url.lastPathComponent == "faber.routes.json" && parent.lastPathComponent == "contracts"
-                ? parent.deletingLastPathComponent() : parent
+            root = locationCode == 2 ? parent.deletingLastPathComponent() : parent
             source = url
         }
     }
@@ -85,9 +87,9 @@ package enum EraEditor {
         guard let yaml = String(data: original, encoding: .utf8),
               let change = apply(yaml: yaml, platformKey: adoption.platformKey,
                                  field: adoption.field, proposed: adoption.proposed),
-              change.adoption == adoption else { return nil }
+              faber_project_publish_v1(change.adoption == adoption, true, true) else { return nil }
         let parsed = try FaberManifest.parse(yaml: change.yaml)
-        guard try Data(contentsOf: url) == original else { return nil }
+        guard faber_project_publish_v1(change.adoption == adoption, true, try Data(contentsOf: url) == original) else { return nil }
         try Data(change.yaml.utf8).write(to: url, options: .atomic)
         return parsed
     }
