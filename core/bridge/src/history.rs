@@ -227,3 +227,71 @@ pub extern "C" fn faber_review_session_v1(
         opened: p.opened.into(),
     }
 }
+
+use faber_review_core::history::records;
+#[no_mangle]
+pub extern "C" fn faber_history_bind_v1(
+    output: bool,
+    owner: bool,
+    cursor: bool,
+    events: bool,
+) -> bool {
+    records::bind(output, owner, cursor, events)
+}
+#[no_mangle]
+pub extern "C" fn faber_history_object_v1(
+    existing: bool,
+    used: i64,
+    bytes: i64,
+    commit: bool,
+) -> u8 {
+    records::object(
+        existing,
+        used >= 0 && bytes > 0,
+        faber_review_core::storage::fits(used as u64, bytes as u64),
+        commit,
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_history_next_v1(
+    offset: i64,
+    revisions: usize,
+    issues: usize,
+    events: usize,
+) -> i64 {
+    records::next(offset, revisions.max(issues).max(events))
+}
+#[no_mangle]
+pub extern "C" fn faber_history_png_limit_v1() -> usize {
+    records::IMAGE_LIMIT
+}
+/// # Safety
+/// data must refer to a readable buffer of len bytes for this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_history_png_v1(
+    data: *const u8,
+    len: usize,
+    frames: usize,
+    w: i64,
+    h: i64,
+) -> u8 {
+    if data.is_null() || len > isize::MAX as usize {
+        return 0;
+    }
+    records::png(
+        unsafe { std::slice::from_raw_parts(data, len) },
+        frames,
+        w,
+        h,
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_history_fetch_v1(
+    board: bool,
+    version: bool,
+    digest: bool,
+    matching: bool,
+    cached: bool,
+) -> u8 {
+    records::fetch(board, version, digest, matching, cached)
+}

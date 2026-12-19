@@ -23,14 +23,19 @@ package enum ParityFrames {
         guard let id = receipt.id, let revision = receipt.revision else { return [:] }
         var frames: [ParityBrowser: CGImage] = [:]
         return await withTaskGroup(of: (ParityBrowser, CGImage?).self) { group in
-            for column in receipt.columns where column.digest != nil {
-                if faber_frame_reuse_v1(previous?.receipt.id == id,
-                   previous?.receipt.columns.contains(where: {
-                       $0.browser == column.browser && $0.digest == column.digest
-                   }) == true, previous?.frames[column.browser] != nil),
-                   let image = previous?.frames[column.browser] {
-                    frames[column.browser] = image
+            for column in receipt.columns {
+                let matches = previous?.receipt.columns.contains {
+                    $0.browser == column.browser && $0.digest == column.digest
+                } ?? false
+                let cached = previous?.frames[column.browser]
+                let reuse = faber_frame_reuse_v1(previous?.receipt.id == id, matches, cached != nil)
+                switch faber_history_fetch_v1(receipt.id != nil, receipt.revision != nil,
+                                              column.digest != nil, reuse, cached != nil) {
+                case 2:
+                    frames[column.browser] = cached
                     continue
+                case 1: break
+                default: continue
                 }
                 let browser = column.browser
                 group.addTask {

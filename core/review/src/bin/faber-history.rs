@@ -34,6 +34,11 @@ fn main() -> io::Result<()> {
         });
         let frame = u8::from(p.install);
         let reload = u8::from(p.reload);
+        use faber_review_core::history::records::*;
+        let bound = bind(same_head, automatic, following, success) as u8;
+        let charge = object(same_head, automatic, same_digest, problem_changed);
+        let png = image(success, same_digest, same_head, following) as u8;
+        let frame_plan = fetch(same_head, automatic, following, success, same_digest);
         match (Change {
             op: Mutation::Observe,
             current: Tracking {
@@ -54,11 +59,13 @@ fn main() -> io::Result<()> {
         .plan()
         {
             Ok(p) => println!(
-                "[0,{},{},{frame},{reload}]",
+                "[0,{},{},{frame},{reload},{bound},{charge},{png},{frame_plan}]",
                 u8::from(p.insert_revision),
                 u8::from(p.append_event)
             ),
-            Err(Failure::Conflict) => println!("[1,0,0,{frame},{reload}]"),
+            Err(Failure::Conflict) => {
+                println!("[1,0,0,{frame},{reload},{bound},{charge},{png},{frame_plan}]")
+            }
             _ => std::process::exit(1),
         }
     }

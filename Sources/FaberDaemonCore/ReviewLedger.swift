@@ -30,17 +30,17 @@ extension SQLiteLedger {
     /// new object and again in the transaction that makes it visible.
     func reviewBudget(profile: String, root: String, digest: String, bytes: Int, commit: Bool) throws -> Bool {
         let key = [profile, root, digest]
-        guard try query(ReviewStatement.object.sql(), key).isEmpty
-        else { return true }
-        let used = try query(ReviewStatement.usage.sql(),
-                             [profile, root])
-        guard let raw = used.first?[0], let count = Int(raw) else { throw Failure.corruptRecord }
-        guard bytes > 0, count >= 0 else { throw Failure.corruptRecord }
-        guard faber_review_fits_v1(UInt64(count), UInt64(bytes)) == 1 else { return false }
-        if commit {
+        let present = try !query(ReviewStatement.object.sql(), key).isEmpty
+        let used = try present ? 0 : query(ReviewStatement.usage.sql(), [profile, root])
+            .first.flatMap { $0[0] }.flatMap(Int64.init) ?? -1
+        switch faber_history_object_v1(present, used, Int64(bytes), commit) {
+        case 0: return false
+        case 1: return true
+        case 2:
             try query(ReviewStatement.charge.sql(), key + [String(bytes)])
+            return true
+        default: throw Failure.corruptRecord
         }
-        return true
     }
 
     // All helpers below run inside the caller's transaction, including replay checks.
@@ -109,8 +109,9 @@ extension SQLiteLedger {
                            digest: String? = nil, receipt: ReviewReceipt? = nil) throws {
         var args: [String?] = [event.outputId, String(event.sequence), try Self.json(event)]
         if let operation {
-            guard let profile, let digest, let receipt, receipt.outputId == event.outputId,
-                  receipt.cursor == event.sequence, receipt.events == [event] else { throw Failure.corruptRecord }
+            guard let profile, let digest, let receipt,
+                  faber_history_bind_v1(receipt.outputId == event.outputId, true,
+                      receipt.cursor == event.sequence, receipt.events == [event]) else { throw Failure.corruptRecord }
             args += [profile, operation, digest, try Self.json(receipt)]
         } else {
             args += [nil, nil, nil, nil]
@@ -123,7 +124,7 @@ extension SQLiteLedger {
         return try rows.enumerated().map { index, row in
             let event: ReviewEvent = try reviewDecode(row[1])
             let sequence = window.first + index
-            guard row[0] == String(sequence), event.sequence == sequence, event.outputId == output
+            guard faber_history_bind_v1(event.outputId == output, row[0] == String(sequence), event.sequence == sequence, true)
             else { throw Failure.corruptRecord }
             return event
         }
@@ -145,10 +146,9 @@ extension SQLiteLedger {
         receipt.revisions = try revisions.prefix(window.page).reversed().map { try reviewDecode($0[0]) }
         receipt.issues = try issues.prefix(window.page).reversed().map { try reviewDecode($0[0]) }
         receipt.events = try decodeEvents(Array(events.prefix(window.page).reversed()), output: output, window: window)
-        let largest = max(revisions.count, issues.count, events.count)
-        let stride = Int(faber_review_page_v1(UInt64(largest)))
-        guard offset >= 0, offset <= Int.max - stride else { throw Failure.corruptRecord }
-        receipt.nextOffset = stride == 0 ? nil : offset + stride
+        let next = faber_history_next_v1(Int64(offset), revisions.count, issues.count, events.count)
+        guard next >= 0 else { throw Failure.corruptRecord }
+        receipt.nextOffset = next == 0 ? nil : Int(next)
     }
 
     func reviewReplay(profile: String, operation: String) throws -> (String, String, ReviewReceipt)? {
@@ -156,8 +156,8 @@ extension SQLiteLedger {
         guard let id = row[0], let digest = row[1] else { throw Failure.corruptRecord }
         let receipt: ReviewReceipt = try reviewDecode(row[2])
         let event: ReviewEvent = try reviewDecode(row[3])
-        guard receipt.outputId == id, event.outputId == id, event.sequence == receipt.cursor,
-              receipt.events == [event] else { throw Failure.corruptRecord }
+        guard faber_history_bind_v1(receipt.outputId == id, event.outputId == id,
+              event.sequence == receipt.cursor, receipt.events == [event]) else { throw Failure.corruptRecord }
         return (id, digest, receipt)
     }
 

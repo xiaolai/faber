@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import Darwin
 import Foundation
@@ -25,7 +26,7 @@ public struct ReviewPNG: Sendable {
         }
     }
 
-    public static let byteLimit = 8 * 1024 * 1024
+    public static let byteLimit = faber_history_png_limit_v1()
 
     public static func read(_ url: URL, expectedParent: String? = nil) throws -> Self {
         guard url.isFileURL, url.pathExtension.lowercased() == "png", !url.path.contains("\0") else {
@@ -74,15 +75,20 @@ public struct ReviewPNG: Sendable {
     }
 
     static func decodeImage(_ data: Data) throws -> (png: Self, image: CGImage) {
-        guard data.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
-              data.suffix(12).elementsEqual([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               CGImageSourceGetType(source) as String? == UTType.png.identifier,
-              CGImageSourceGetCount(source) == 1,
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int else { throw Failure.invalid }
-        guard width > 0, height > 0, width <= 32_000_000 / height else { throw Failure.tooLarge }
+        let result = data.withUnsafeBytes { raw in
+            faber_history_png_v1(raw.bindMemory(to: UInt8.self).baseAddress, raw.count,
+                                 CGImageSourceGetCount(source), Int64(width), Int64(height))
+        }
+        switch result {
+        case 1: break
+        case 2: throw Failure.tooLarge
+        default: throw Failure.invalid
+        }
         let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         guard let image = CGImageSourceCreateImageAtIndex(source, 0, options),
               image.width == width, image.height == height,

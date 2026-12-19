@@ -17,9 +17,9 @@ def run(*cmd):
     return result
 
 for row, reference, result in zip(rows, run(args.model), run(args.rust, "--json")):
-    conflict, added, event, install, reload = map(int, reference.split())
+    conflict, added, event, install, reload, *records = map(int, reference.split())
     expected = [1, 0, 0] if conflict else [0, added, event]
-    expected.extend([install, reload])
+    expected.extend([install, reload, *records])
     if expected != json.loads(result):
         raise ValueError((row, expected, result))
 print(json.dumps({"ok": True, "historyCases": len(rows)}))

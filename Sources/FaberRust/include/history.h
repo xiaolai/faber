@@ -38,3 +38,11 @@ typedef struct {
     uint32_t preview, enable, leave, select, pin, save, reuse, change_access, keep_hold, use_held, earlier, install, reload, accept_page, remove, accept, opened;
 } FaberReviewSessionPlan;
 FaberReviewSessionPlan faber_review_session_v1(FaberReviewSessionState state, FaberReviewSessionInput input);
+#include <stddef.h>
+#include <stdbool.h>
+bool faber_history_bind_v1(bool output,bool owner,bool cursor,bool events);
+uint8_t faber_history_object_v1(bool existing,int64_t used,int64_t bytes,bool commit);
+int64_t faber_history_next_v1(int64_t offset,size_t revisions,size_t issues,size_t events);
+size_t faber_history_png_limit_v1(void);
+uint8_t faber_history_png_v1(const uint8_t *data,size_t len,size_t frames,int64_t w,int64_t h);
+uint8_t faber_history_fetch_v1(bool board,bool version,bool digest,bool matching,bool cached);
