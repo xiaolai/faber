@@ -23,7 +23,10 @@ def cases():
 def reference(delta, tolerance, masked, count, total, sparse):
     pixel = 2 if masked else int(delta > tolerance)
     status = 1 if not count else 2 if not sparse and 10 * count < total else 0
-    return [pixel, status]
+    columns = min(delta, tolerance or (3 if delta <= 6 else 4))
+    return [pixel, status, int(delta > tolerance), masked * sparse, columns,
+            2 * (delta > 0) + (tolerance > 0), int(delta > 0 and not masked),
+            int(count <= total < count + delta)]
 
 
 def compare(rows, model, rust):

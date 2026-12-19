@@ -21,6 +21,59 @@ pub fn coverage(evaluated: u64, total: u64, sparse: u64) -> u64
     else if evaluated * 10 < total { 2 } else { 0 }
 }
 
+#[total]
+pub fn descending(a: u64, b: u64) -> u64
+    ensures { a ≤ b → result ≡ 0 }
+    ensures { b < a → result ≡ 1 }
+{
+    if a > b { 1 } else { 0 }
+}
+
+#[total]
+pub fn accept(pixel: u64, similarity: u64) -> u64
+    ensures { pixel ≡ 1 → similarity ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 1 → (pixel ≡ 1) × (similarity ≡ 1) }
+{
+    if pixel == 1 && similarity == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn columns(n: u64, requested: u64) -> u64
+    ensures { result ≤ n }
+    ensures { 0 < n → 0 < result }
+    ensures { n ≤ requested → result ≡ n }
+    ensures { requested ≡ 0 → 6 < n → result ≡ 4 }
+{
+    if requested > n { n } else if requested > 0 { requested } else if n <= 3 { n } else if n <= 6 { 3 } else { 4 }
+}
+
+#[total]
+pub fn pairing(a: u64, b: u64) -> u64
+    ensures { a ≡ 0 → b ≡ 0 → result ≡ 0 }
+    ensures { a ≡ 0 → 0 < b → result ≡ 1 }
+    ensures { 0 < a → b ≡ 0 → result ≡ 2 }
+    ensures { 0 < a → 0 < b → result ≡ 3 }
+{
+    if a == 0 { if b == 0 { 0 } else { 1 } } else if b == 0 { 2 } else { 3 }
+}
+
+#[total]
+pub fn eligible(length: u64, forbidden: u64) -> u64
+    ensures { result ≡ 1 → (0 < length) × (forbidden ≡ 0) }
+    ensures { 0 < length → forbidden ≡ 0 → result ≡ 1 }
+{
+    if length == 0 || forbidden != 0 { 0 } else { 1 }
+}
+
+#[total]
+pub fn within(point: u64, origin: u64, length: u64) -> u64
+    ensures { point < origin → result ≡ 0 }
+    ensures { origin ≤ point → point < origin + length → result ≡ 1 }
+    ensures { origin + length ≤ point → result ≡ 0 }
+{
+    if point < origin { 0 } else if point - origin < length { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -34,6 +87,6 @@ fn main() {
         let total: u64 = fields.next().unwrap().parse().unwrap();
         let sparse: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {}", classify(delta, tolerance, masked), coverage(evaluated, total, sparse));
+        println!("{} {} {} {} {} {} {} {}", classify(delta, tolerance, masked), coverage(evaluated, total, sparse), descending(delta, tolerance), accept(masked, sparse), columns(delta, tolerance), pairing(delta, tolerance), eligible(delta, masked), within(total, evaluated, delta));
     }
 }

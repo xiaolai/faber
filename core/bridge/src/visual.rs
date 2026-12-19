@@ -62,3 +62,172 @@ pub unsafe extern "C" fn faber_visual_compare_v1(
         status,
     }
 }
+
+use faber_visual::visual_policy::*;
+use std::ffi::{c_char, CStr, CString};
+#[no_mangle]
+pub extern "C" fn faber_visual_valid_v1(region: Region) -> bool {
+    region.valid()
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_contains_v1(region: Region, x: i64, y: i64) -> bool {
+    region.contains(x, y)
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_threshold_v1(t: f64) -> bool {
+    (0.0..=1.).contains(&t)
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_directory_v1(a: bool, b: bool, da: bool, db: bool) -> bool {
+    pairing(a, b) == 3 && (da || db)
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_pair_v1(a: bool, b: bool) -> u8 {
+    pairing(a, b)
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_decide_v1(
+    m: VisualMetrics,
+    limit: f64,
+    has_min: bool,
+    min: f64,
+    a: u64,
+    b: u64,
+) -> Decision {
+    verdict(
+        m.changed as f64 / m.evaluated as f64,
+        m.ssim,
+        limit,
+        has_min.then_some(min),
+        a,
+        b,
+    )
+}
+#[no_mangle]
+pub extern "C" fn faber_visual_grid_v1(
+    n: usize,
+    cols: isize,
+    w: isize,
+    h: isize,
+    title: bool,
+) -> Grid {
+    grid(n, cols.max(0) as usize, w, h, title).unwrap_or_default()
+}
+
+unsafe fn borrowed<'a, T>(p: *const T, n: usize) -> &'a [T] {
+    if n == 0 || p.is_null() {
+        &[]
+    } else {
+        unsafe { std::slice::from_raw_parts(p, n) }
+    }
+}
+/// # Safety
+/// Mask must be exclusively writable for w*h bytes, regions readable for n entries.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_mask_v1(
+    mask: *mut u8,
+    w: usize,
+    h: usize,
+    regions: *const Region,
+    n: usize,
+) {
+    let Some(size) = w.checked_mul(h).filter(|&s| s <= isize::MAX as usize) else {
+        return;
+    };
+    if mask.is_null() {
+        return;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts_mut(mask, size) };
+    bytes.fill(0);
+    for r in unsafe { borrowed(regions, n) } {
+        r.paint(w, h, bytes)
+    }
+}
+/// # Safety
+/// Readable input regions and distinct output space for n+m regions.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_merge_v1(
+    base: *const Region,
+    n: usize,
+    extra: *const Region,
+    m: usize,
+    out: *mut Region,
+) -> usize {
+    if out.is_null() {
+        return 0;
+    }
+    let v = merge_regions(unsafe { borrowed(base, n) }, unsafe { borrowed(extra, m) });
+    unsafe { std::ptr::copy_nonoverlapping(v.as_ptr(), out, v.len()) }
+    v.len()
+}
+/// # Safety
+/// Gray must contain 72 readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_dhash_v1(gray: *const [u8; 72]) -> u64 {
+    unsafe { gray.as_ref() }.map_or(0, dhash)
+}
+/// # Safety
+/// Items must contain n readable decisions.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_summary_v1(
+    items: *const Decision,
+    n: usize,
+    total: usize,
+) -> Summary {
+    summarize(unsafe { borrowed(items, n) }, total)
+}
+/// # Safety
+/// Frames must contain n readable entries in before/after pairs.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_movement_v1(frames: *const Frame, n: usize) -> Movement {
+    movement(unsafe { borrowed(frames, n) })
+}
+unsafe fn string<'a>(p: *const c_char) -> &'a str {
+    if p.is_null() {
+        ""
+    } else {
+        unsafe { CStr::from_ptr(p) }.to_str().unwrap_or_default()
+    }
+}
+fn owned(s: Option<String>) -> *mut c_char {
+    s.and_then(|s| CString::new(s).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+/// # Safety
+/// Input must be a valid C string.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_png_v1(name: *const c_char, sheet: bool) -> bool {
+    png(unsafe { string(name) }, sheet)
+}
+/// # Safety
+/// Input must be a valid C string.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_platform_v1(name: *const c_char) -> *mut c_char {
+    owned(platform(unsafe { string(name) }).map(String::from))
+}
+/// # Safety
+/// Input must be a valid C string.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_component_v1(name: *const c_char) -> *mut c_char {
+    owned(component(unsafe { string(name) }))
+}
+/// # Safety
+/// Inputs must be valid C strings.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_baseline_v1(
+    p: *const c_char,
+    n: *const c_char,
+    t: *const c_char,
+    pos: *const c_char,
+    kind: u8,
+) -> *mut c_char {
+    owned(unsafe { baseline(string(p), string(n), string(t), string(pos), kind) })
+}
+/// # Safety
+/// Accepts a previously unreleased pointer returned by this module.
+#[no_mangle]
+pub unsafe extern "C" fn faber_visual_release_v1(p: *mut c_char) {
+    if !p.is_null() {
+        drop(unsafe { CString::from_raw(p) })
+    }
+}

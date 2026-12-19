@@ -60,8 +60,12 @@ public struct IgnoreRegion: Codable, Equatable, Hashable, Sendable {
         self.height = max(0, height)
     }
 
+    var native: FaberVisualRegion {
+        FaberVisualRegion(x: Int64(x), y: Int64(y), width: Int64(width), height: Int64(height))
+    }
+
     public func contains(px: Int, py: Int) -> Bool {
-        x >= 0 && y >= 0 && px >= x && px - x < width && py >= y && py - y < height
+        faber_visual_contains_v1(native, Int64(px), Int64(py))
     }
 
     public static func parse(_ raw: String) throws -> IgnoreRegion {
@@ -71,7 +75,7 @@ public struct IgnoreRegion: Codable, Equatable, Hashable, Sendable {
               let y = Int(parts[1]),
               let w = Int(parts[2]),
               let h = Int(parts[3]),
-              x >= 0, y >= 0, w > 0, h > 0
+              faber_visual_valid_v1(IgnoreRegion(x: x, y: y, width: w, height: h).native)
         else {
             throw VisualDiffError.invalidIgnoreRegion(raw)
         }
@@ -353,11 +357,11 @@ public enum VisualDiffEngine {
         ignoreRegions: [IgnoreRegion] = [],
         allowSparseCoverage: Bool = false
     ) throws -> VisualDiffReceipt {
-        guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
+        guard faber_visual_threshold_v1(threshold) else {
             throw VisualDiffError.invalidThreshold(threshold)
         }
         if let ssimThreshold {
-            guard ssimThreshold.isFinite, ssimThreshold >= 0.0, ssimThreshold <= 1.0 else {
+            guard faber_visual_threshold_v1(ssimThreshold) else {
                 throw VisualDiffError.invalidThreshold(ssimThreshold)
             }
         }
@@ -411,16 +415,9 @@ public enum VisualDiffEngine {
         case 2: throw VisualDiffError.insufficientCoverage
         default: throw VisualDiffError.contextCreationFailed
         }
-        let pixelDiffRatio = Double(metrics.changed) / Double(metrics.evaluated)
-        let rawSSIM = metrics.ssim
-        let roundedRatio = (pixelDiffRatio * 1_000_000.0).rounded() / 1_000_000.0
-        let roundedPercent = (pixelDiffRatio * 10_000.0).rounded() / 100.0
-
-        let roundedSSIM = (rawSSIM * 1_000_000.0).rounded() / 1_000_000.0
-
         let hashBefore = try computeDHash64(image: beforeImage)
         let hashAfter = try computeDHash64(image: afterImage)
-        let dhashDist = (hashBefore ^ hashAfter).nonzeroBitCount
+        let decision = faber_visual_decide_v1(metrics, threshold, ssimThreshold != nil, ssimThreshold ?? 0, hashBefore, hashAfter)
 
         var cachedHeatmapImage: CGImage?
         var writtenHeatmapPath: String?
@@ -455,18 +452,14 @@ public enum VisualDiffEngine {
         }
 
         let structuralDelta = computeOptionalStructuralDelta(beforeURL: resolvedBefore, afterURL: resolvedAfter)
-        let pixelPassed = pixelDiffRatio <= threshold
-        let ssimPassed = ssimThreshold.map { rawSSIM >= $0 } ?? true
-        let passed = pixelPassed && ssimPassed
-
         return VisualDiffReceipt(
-            passed: passed,
-            ssim: roundedSSIM,
+            passed: decision.passed,
+            ssim: decision.ssim,
             ssimThreshold: ssimThreshold,
-            pixelDiffRatio: roundedRatio,
-            pixelDiffPercent: roundedPercent,
+            pixelDiffRatio: decision.ratio,
+            pixelDiffPercent: decision.percent,
             threshold: threshold,
-            dhashDistance: dhashDist,
+            dhashDistance: Int(decision.distance),
             beforeHash: String(format: "%016llx", hashBefore),
             afterHash: String(format: "%016llx", hashAfter),
             beforeSize: ImageDimensions(width: beforeImage.width, height: beforeImage.height),
@@ -512,11 +505,7 @@ public enum VisualDiffEngine {
         var mask = [UInt8]()
         if !regions.isEmpty {
             mask = [UInt8](repeating: 0, count: width * height)
-            for y in 0..<height {
-                for x in 0..<width where regions.contains(where: { $0.contains(px: x, py: y) }) {
-                    mask[y * width + x] = 1
-                }
-            }
+            faber_visual_mask_v1(&mask, width, height, regions.map(\.native), regions.count)
         }
         return mask.withUnsafeBufferPointer { bytes in
             faber_visual_compare_v1(before, after, width, height, bytes.isEmpty ? nil : bytes.baseAddress,
@@ -535,11 +524,11 @@ public enum VisualDiffEngine {
         ignoreRegions: [IgnoreRegion] = [],
         allowSparseCoverage: Bool = false
     ) throws -> AuditDiffReceipt {
-        guard threshold.isFinite, threshold >= 0.0, threshold <= 1.0 else {
+        guard faber_visual_threshold_v1(threshold) else {
             throw VisualDiffError.invalidThreshold(threshold)
         }
         if let ssimThreshold {
-            guard ssimThreshold.isFinite, ssimThreshold >= 0.0, ssimThreshold <= 1.0 else {
+            guard faber_visual_threshold_v1(ssimThreshold) else {
                 throw VisualDiffError.invalidThreshold(ssimThreshold)
             }
         }
@@ -557,7 +546,7 @@ public enum VisualDiffEngine {
         }
 
         // Direct image-to-image comparison mode.
-        if !isDirA.boolValue && !isDirB.boolValue {
+        if !faber_visual_directory_v1(true, true, isDirA.boolValue, isDirB.boolValue) {
             let single = try diffImages(
                 beforeURL: resolvedA,
                 afterURL: resolvedB,
@@ -598,13 +587,6 @@ public enum VisualDiffEngine {
         let verdictB = readAuditVerdict(in: resolvedB)
 
         var items: [AuditRunDiffItem] = []
-        var ratioSum = 0.0
-        var ssimSum = 0.0
-        var minSSIM = 1.0
-        var matchedCount = 0
-        var maxRatio = 0.0
-        var maxDHash = 0
-        var allPassed = true
         var firstContactSheet: String?
 
         let outIsPNG = outputPathURL?.pathExtension.lowercased() == "png"
@@ -613,8 +595,11 @@ public enum VisualDiffEngine {
         }
 
         for name in allNames {
-            switch (pngsA[name], pngsB[name]) {
-            case let (urlA?, urlB?):
+            switch faber_visual_pair_v1(pngsA[name] != nil, pngsB[name] != nil) {
+            case 3:
+                guard let urlA = pngsA[name], let urlB = pngsB[name] else {
+                    throw VisualDiffError.noComparableImages(resolvedA.path, resolvedB.path)
+                }
                 let contactOut: URL?
                 if let outputPathURL {
                     if outIsPNG {
@@ -639,41 +624,35 @@ public enum VisualDiffEngine {
                 if firstContactSheet == nil {
                     firstContactSheet = diff.contactSheetPath
                 }
-                ratioSum += diff.pixelDiffRatio
-                ssimSum += diff.ssim
-                minSSIM = min(minSSIM, diff.ssim)
-                matchedCount += 1
-                maxRatio = max(maxRatio, diff.pixelDiffRatio)
-                maxDHash = max(maxDHash, diff.dhashDistance)
-                if !diff.passed { allPassed = false }
                 items.append(AuditRunDiffItem(name: name, status: "matched", diff: diff))
 
-            case (_?, nil):
-                allPassed = false
+            case 2:
                 items.append(AuditRunDiffItem(name: name, status: "removed", diff: nil))
 
-            case (nil, _?):
-                allPassed = false
+            case 1:
                 items.append(AuditRunDiffItem(name: name, status: "added", diff: nil))
 
-            case (nil, nil):
+            default:
                 break
             }
         }
 
-        let meanRatio = matchedCount > 0 ? ((ratioSum / Double(matchedCount)) * 1_000_000.0).rounded() / 1_000_000.0 : 1.0
-        let meanSSIM = matchedCount > 0 ? ((ssimSum / Double(matchedCount)) * 1_000_000.0).rounded() / 1_000_000.0 : 0.0
+        let matches = items.compactMap(\.diff).map {
+            FaberVisualDecision(ratio: $0.pixelDiffRatio, percent: $0.pixelDiffPercent, ssim: $0.ssim,
+                                distance: UInt32($0.dhashDistance), passed: $0.passed)
+        }
+        let summary = faber_visual_summary_v1(matches, matches.count, items.count)
         let structuralDelta = computeDirectoryStructuralDelta(runA: resolvedA, runB: resolvedB)
 
         return AuditDiffReceipt(
-            passed: allPassed && matchedCount > 0,
-            minSSIM: matchedCount > 0 ? minSSIM : 0.0,
-            meanSSIM: meanSSIM,
+            passed: summary.passed,
+            minSSIM: summary.minSSIM,
+            meanSSIM: summary.meanSSIM,
             ssimThreshold: ssimThreshold,
-            pixelDiffRatio: meanRatio,
-            maxPixelDiffRatio: maxRatio,
+            pixelDiffRatio: summary.meanRatio,
+            maxPixelDiffRatio: summary.maxRatio,
             threshold: threshold,
-            dhashDistance: maxDHash,
+            dhashDistance: Int(summary.maxDistance),
             before: resolvedA.path,
             after: resolvedB.path,
             contactSheetPath: firstContactSheet,
@@ -725,29 +704,20 @@ public enum VisualDiffEngine {
             loaded.append(LoadedCell(input: item, image: cgImage))
         }
 
-        let safeCellW = max(160, cellWidth)
-        let safeCellH = max(120, cellHeight)
-        let resolvedCols: Int
-        if let columns, columns > 0 {
-            resolvedCols = min(columns, loaded.count)
-        } else if loaded.count <= 3 {
-            resolvedCols = loaded.count
-        } else if loaded.count <= 6 {
-            resolvedCols = 3
-        } else {
-            resolvedCols = 4
-        }
-        let rows = (loaded.count + resolvedCols - 1) / resolvedCols
+        let hasTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        let plan = faber_visual_grid_v1(loaded.count, columns ?? 0, cellWidth, cellHeight, hasTitle)
+        guard plan.cols > 0 else { throw VisualDiffError.contextCreationFailed }
+        let (safeCellW, safeCellH) = (plan.width, plan.height)
+        let (resolvedCols, rows) = (plan.cols, plan.rows)
 
         let outerPadding = 24
         let gutter = 16
         let accentH = 5
         let headerH = 34
-        let titleBannerH = (title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false) ? 48 : 0
+        let titleBannerH = hasTitle ? 48 : 0
         let cellTotalH = accentH + headerH + safeCellH
 
-        let sheetW = outerPadding * 2 + resolvedCols * safeCellW + max(0, resolvedCols - 1) * gutter
-        let sheetH = outerPadding * 2 + titleBannerH + rows * cellTotalH + max(0, rows - 1) * gutter
+        let (sheetW, sheetH) = (plan.sheetWidth, plan.sheetHeight)
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let ctx = CGContext(
@@ -977,18 +947,7 @@ public enum VisualDiffEngine {
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         }
 
-        var hash: UInt64 = 0
-        var bitIndex: UInt64 = 0
-        for y in 0..<height {
-            let rowStart = y * width
-            for x in 0..<8 {
-                if gray[rowStart + x] > gray[rowStart + x + 1] {
-                    hash |= (1 << bitIndex)
-                }
-                bitIndex += 1
-            }
-        }
-        return hash
+        return faber_visual_dhash_v1(gray)
     }
 
     // MARK: - CoreGraphics Rendering Helpers
@@ -1134,8 +1093,7 @@ public enum VisualDiffEngine {
         let width: Double
         let height: Double
 
-        var centerX: Double { x + width / 2.0 }
-        var centerY: Double { y + height / 2.0 }
+        var frame: FaberVisualFrame { .init(x: x, y: y, width: width, height: height) }
     }
 
     private static func computeOptionalStructuralDelta(beforeURL: URL, afterURL: URL) -> StructuralBoundsDelta? {
@@ -1180,35 +1138,27 @@ public enum VisualDiffEngine {
             return nil
         }
 
-        let beforeMap = Dictionary(uniqueKeysWithValues: beforeNodes.map { ($0.id, $0) })
-        let afterMap = Dictionary(uniqueKeysWithValues: afterNodes.map { ($0.id, $0) })
+        let beforeMap = Dictionary(beforeNodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let afterMap = Dictionary(afterNodes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         let added = Set(afterMap.keys).subtracting(beforeMap.keys).sorted()
         let removed = Set(beforeMap.keys).subtracting(afterMap.keys).sorted()
 
-        var movedCount = 0
-        var maxCenterDelta = 0.0
-        var maxSizeDelta = 0.0
-
-        for (id, bNode) in beforeMap {
-            guard let aNode = afterMap[id] else { continue }
-            let centerDelta = hypot(aNode.centerX - bNode.centerX, aNode.centerY - bNode.centerY)
-            let sizeDelta = max(abs(aNode.width - bNode.width), abs(aNode.height - bNode.height))
-            maxCenterDelta = max(maxCenterDelta, centerDelta)
-            maxSizeDelta = max(maxSizeDelta, sizeDelta)
-            if centerDelta > 1.0 || sizeDelta > 1.0 {
-                movedCount += 1
-            }
+        var frames = [FaberVisualFrame]()
+        for (id, before) in beforeMap {
+            guard let after = afterMap[id] else { continue }
+            frames.append(before.frame)
+            frames.append(after.frame)
         }
-
+        let movement = faber_visual_movement_v1(frames, frames.count)
         return StructuralBoundsDelta(
             beforeCount: beforeNodes.count,
             afterCount: afterNodes.count,
             addedIds: added,
             removedIds: removed,
-            movedCount: movedCount,
-            maxCenterDeltaPx: (maxCenterDelta * 100.0).rounded() / 100.0,
-            maxSizeDeltaPx: (maxSizeDelta * 100.0).rounded() / 100.0,
+            movedCount: movement.count,
+            maxCenterDeltaPx: movement.center,
+            maxSizeDeltaPx: movement.size,
             metadataSource: source
         )
     }
@@ -1273,11 +1223,7 @@ public enum VisualDiffEngine {
         var results: [String: URL] = [:]
         let basePath = directory.standardizedFileURL.path
         for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension.lowercased() == "png" else { continue }
-            let lowerName = fileURL.lastPathComponent.lowercased()
-            if lowerName.contains("contact-sheet") || lowerName.hasPrefix("diff-") {
-                continue
-            }
+            guard faber_visual_png_v1(fileURL.lastPathComponent, false) else { continue }
             let full = fileURL.standardizedFileURL.path
             let rel: String
             if full.hasPrefix(basePath + "/") {

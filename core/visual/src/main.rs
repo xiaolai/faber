@@ -18,7 +18,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let class = faber_visual::classify(delta.try_into()?, tolerance.try_into()?, masked == 1);
         let gate = faber_visual::coverage(n, total, sparse == 1);
-        println!("[{},{}]", class as u8, gate as u8);
+        use faber_visual::visual_policy::*;
+        println!(
+            "[{},{},{},{},{},{},{},{}]",
+            class as u8,
+            gate as u8,
+            descending(delta, tolerance) as u8,
+            accept(masked == 1, sparse == 1) as u8,
+            columns(delta as usize, tolerance as usize),
+            pairing(delta > 0, tolerance > 0),
+            eligible(delta as usize, masked == 1) as u8,
+            within(total, n, delta) as u8
+        );
     }
     Ok(())
 }

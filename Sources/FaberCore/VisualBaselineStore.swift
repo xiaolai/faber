@@ -1,3 +1,4 @@
+import FaberRust
 import CryptoKit
 import Foundation
 
@@ -193,14 +194,10 @@ public struct VisualBaselineStore: Sendable {
         let digest = SHA256.hash(data: imageData)
         let shaHex = digest.map { String(format: "%02x", $0) }.joined()
 
-        let dirURL = rootURL
-            .appendingPathComponent(p, isDirectory: true)
-            .appendingPathComponent(n, isDirectory: true)
-        try fm.createDirectory(at: dirURL, withIntermediateDirectories: true)
-
-        let stem = "\(t)-\(pos)"
-        let destImageURL = dirURL.appendingPathComponent("\(stem).png", isDirectory: false)
-        let destMetaURL = dirURL.appendingPathComponent("\(stem).json", isDirectory: false)
+        let paths = try baselinePaths(p, n, t, pos)
+        let destImageURL = paths.image
+        let destMetaURL = paths.metadata
+        try fm.createDirectory(at: destImageURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
         let existed = fm.fileExists(atPath: destImageURL.path)
         try imageData.write(to: destImageURL, options: .atomic)
@@ -211,7 +208,7 @@ public struct VisualBaselineStore: Sendable {
 
         let resolvedOS = osVersion ?? ProcessInfo.processInfo.operatingSystemVersionString
         let record = BaselineRecord(
-            id: "\(p)/\(n)/\(t)/\(pos)",
+            id: paths.id,
             platform: p,
             name: n,
             theme: t,
@@ -252,14 +249,7 @@ public struct VisualBaselineStore: Sendable {
         let n = try sanitizeComponent(name, field: "name")
         let t = try sanitizeComponent(theme, field: "theme")
         let pos = try sanitizeComponent(posture, field: "posture")
-        let id = "\(p)/\(n)/\(t)/\(pos)"
-
-        let dirURL = rootURL
-            .appendingPathComponent(p, isDirectory: true)
-            .appendingPathComponent(n, isDirectory: true)
-        let stem = "\(t)-\(pos)"
-        let metaURL = dirURL.appendingPathComponent("\(stem).json", isDirectory: false)
-        let imageURL = dirURL.appendingPathComponent("\(stem).png", isDirectory: false)
+        let (id, imageURL, metaURL) = try baselinePaths(p, n, t, pos)
 
         let fm = FileManager.default
         guard fm.fileExists(atPath: metaURL.path), fm.fileExists(atPath: imageURL.path) else {
@@ -293,9 +283,12 @@ public struct VisualBaselineStore: Sendable {
         let record = try loadRecord(platform: platform, name: name, theme: theme, posture: posture)
         let baselineImageURL = URL(fileURLWithPath: record.imagePath)
 
-        var mergedIgnores = record.ignoreRegions
-        for region in extraIgnoreRegions where !mergedIgnores.contains(region) {
-            mergedIgnores.append(region)
+        let base = record.ignoreRegions.map(\.native)
+        let extra = extraIgnoreRegions.map(\.native)
+        var regions = [FaberVisualRegion](repeating: .init(), count: base.count + extra.count)
+        let count = faber_visual_merge_v1(base, base.count, extra, extra.count, &regions)
+        let mergedIgnores = regions.prefix(count).map {
+            IgnoreRegion(x: Int($0.x), y: Int($0.y), width: Int($0.width), height: Int($0.height))
         }
 
         let diff = try VisualDiffEngine.diffImages(
@@ -383,15 +376,22 @@ public struct VisualBaselineStore: Sendable {
     }
 
     private func sanitizeComponent(_ raw: String, field: String) throws -> String {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty,
-              trimmed != ".",
-              trimmed != "..",
-              !trimmed.contains(".."),
-              trimmed.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == "." })
-        else {
+        guard !raw.utf8.contains(0), let value = faber_visual_component_v1(raw) else {
             throw VisualBaselineError.invalidComponent(field: field, value: raw)
         }
-        return trimmed
+        defer { faber_visual_release_v1(value) }
+        return String(cString: value)
+    }
+
+    private func baselinePaths(_ platform: String, _ name: String, _ theme: String, _ posture: String)
+        throws -> (id: String, image: URL, metadata: URL) {
+        func field(_ kind: UInt8) throws -> String {
+            guard let value = faber_visual_baseline_v1(platform, name, theme, posture, kind) else {
+                throw VisualBaselineError.invalidComponent(field: "name", value: name)
+            }
+            defer { faber_visual_release_v1(value) }
+            return String(cString: value)
+        }
+        return try (field(0), rootURL.appendingPathComponent(field(1)), rootURL.appendingPathComponent(field(2)))
     }
 }

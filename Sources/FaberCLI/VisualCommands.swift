@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberRuntime
 import Foundation
@@ -68,7 +69,7 @@ enum VisualCommands {
         let existsA = fm.fileExists(atPath: beforeURL.path, isDirectory: &isDirA)
         let existsB = fm.fileExists(atPath: afterURL.path, isDirectory: &isDirB)
 
-        if existsA && existsB && (isDirA.boolValue || isDirB.boolValue) {
+        if faber_visual_directory_v1(existsA, existsB, isDirA.boolValue, isDirB.boolValue) {
             let receipt = try VisualDiffEngine.diffAuditRuns(
                 runAURL: beforeURL,
                 runBURL: afterURL,
@@ -296,11 +297,8 @@ enum VisualCommands {
         }
         var urls: [URL] = []
         for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension.lowercased() == "png" else { continue }
             let std = fileURL.standardizedFileURL
-            if std.path == excludingPath { continue }
-            let lower = std.lastPathComponent.lowercased()
-            if lower.contains("contact-sheet") || lower.hasPrefix("heatmap-") { continue }
+            guard std.path != excludingPath, faber_visual_png_v1(std.lastPathComponent, true) else { continue }
             urls.append(std)
         }
         urls.sort { $0.path < $1.path }
@@ -321,8 +319,8 @@ enum VisualCommands {
     }
 
     private static func detectPlatform(from text: String) -> String? {
-        let lower = text.lowercased()
-        let known = ["macos", "ios", "android", "web", "windows", "linux", "harmony"]
-        return known.first(where: { lower.contains($0) })
+        guard let result = faber_visual_platform_v1(text) else { return nil }
+        defer { faber_visual_release_v1(result) }
+        return String(cString: result)
     }
 }
