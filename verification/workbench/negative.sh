@@ -46,3 +46,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/status" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `change_status` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/else if token != 1 {0} else if op == 3/else if token == 1 {0} else if op == 3/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/console" >"$scratch/log" 2>&1; then
+    echo "An overlay accepted a stale token" >&2
+    exit 1
+fi
+grep -F 'error: `console_step` has goals' "$scratch/log"

@@ -174,6 +174,14 @@ fn main() -> ExitCode {
                     faber_web_epoch_v1(nums[0], a) as u64,
                     faber_web_epoch_binding_v1(a, b, c, s, x) as u64,
                     faber_web_grid_v1(a, b, c, s) as u64,
+                    faber_console_transition_v1(
+                        u8::try_from(nums[0]).unwrap_or(u8::MAX),
+                        a,
+                        b,
+                        c,
+                        s,
+                    ) as u64,
+                    console_region(a, b, c, nums[0]) as u64,
                 ]);
                 format!(r#","policy":{policy:?}"#)
             }

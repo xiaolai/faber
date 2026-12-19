@@ -101,6 +101,9 @@ def main(model, rust):
             1 if a else 2*int(n<maximum),
             a*b*c*s*x,
             int((not a or b) and (not c or s))])
+        console = {(0, 0): c, (1, 0): 2*c, (2, 1): 3*c*s, (3, 1): 4*s,
+                   (4, 0): 5, (4, 1): 6}
+        expected_policy.extend([a*console.get((n, b), 0), int(a and (b or c) and 1 <= n <= 4096)])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):
