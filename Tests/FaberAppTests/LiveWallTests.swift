@@ -899,6 +899,7 @@ struct LiveWallTests {
         vm.loadRepository(at: source)
         #expect(vm.repoURL?.path == root.standardizedFileURL.path)
         #expect(defaults.string(forKey: LiveWallViewModel.lastOpenedRepoDefaultsKey) == source.standardizedFileURL.path)
+        defaults.removeObject(forKey: LiveWallViewModel.lastOpenedRepoDefaultsKey)
         let reopened = LiveWallViewModel(sessionManager: manager, userDefaults: defaults)
         #expect(reopened.repoURL?.path == root.standardizedFileURL.path)
         #expect(reopened.repoLoadError == nil)

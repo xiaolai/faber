@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 import Synchronization
 
@@ -61,25 +62,7 @@ public struct LiveRunnerRegistry: Sendable {
         probeAvailability: Bool = true,
         fast: Bool = false
     ) throws -> LiveStatusReport {
-        let explicitHost: String?
-        let normalizedHost: String?
-        if let host {
-            let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                explicitHost = nil
-                normalizedHost = nil
-            } else if trimmed == "local" {
-                explicitHost = "local"
-                normalizedHost = nil
-            } else {
-                let canonical = try SSHConnectionSpec.parse(trimmed).canonicalHostString
-                explicitHost = canonical
-                normalizedHost = canonical
-            }
-        } else {
-            explicitHost = nil
-            normalizedHost = nil
-        }
+        let explicitHost = try LiveSessionStore.normalizedExplicitHost(host)
 
         let orderedPlatforms = platforms.isEmpty ? LivePlatform.allCases : platforms
         var hostMap: [LivePlatform: String?] = [:]
@@ -87,61 +70,37 @@ public struct LiveRunnerRegistry: Sendable {
             hostMap[platform] = try runnerRegistry.resolvedHost(for: platform, explicitHost: explicitHost)
         }
 
-        let capabilities: [LiveCapabilityStatus]
-        if !probeAvailability {
-            capabilities = orderedPlatforms.compactMap { platform in
-                guard let adapter = adapters[platform] else { return nil }
-                let platformHost = hostMap[platform] ?? nil
-                return LiveCapabilityStatus(
-                    platform: platform,
-                    tier: platform.tier,
-                    available: false,
-                    implemented: adapter.isImplemented,
-                    host: platformHost ?? "local",
-                    tools: [],
-                    devices: [],
-                    notes: "Probe skipped (--no-probe)."
-                )
-            }
-        } else {
-            let results = Mutex<[LivePlatform: LiveCapabilityStatus]>([:])
-            let group = DispatchGroup()
-            let queue = DispatchQueue(label: "review.faber.live.probe", attributes: .concurrent)
-
-            for platform in orderedPlatforms {
-                guard let adapter = adapters[platform] else { continue }
-                let platformHost = hostMap[platform] ?? nil
-                if fast && platformHost != nil {
-                    results.withLock {
-                        $0[platform] = LiveCapabilityStatus(
-                            platform: platform,
-                            tier: platform.tier,
-                            available: false,
-                            implemented: adapter.isImplemented,
-                            host: platformHost ?? "local",
-                            tools: [],
-                            devices: [],
-                            notes: "Remote SSH probe skipped (--fast)."
-                        )
-                    }
-                    continue
+        let results = Mutex<[LivePlatform: LiveCapabilityStatus]>([:])
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "review.faber.live.probe", attributes: .concurrent)
+        for platform in orderedPlatforms {
+            guard let adapter = adapters[platform] else { continue }
+            let platformHost = hostMap[platform] ?? nil
+            let plan = AdapterWorkflow.probeStatus(probe: probeAvailability, fast: fast, remote: platformHost != nil)
+            switch plan {
+            case .skip, .fast:
+                results.withLock {
+                    $0[platform] = LiveCapabilityStatus(
+                        platform: platform, tier: platform.tier, available: false, implemented: adapter.isImplemented,
+                        host: platformHost ?? "local", tools: [], devices: [],
+                        notes: plan == .fast ? "Remote SSH probe skipped (--fast)." : "Probe skipped (--no-probe).")
                 }
+            case .probe:
                 group.enter()
                 queue.async {
+                    defer { group.leave() }
                     let probed = adapter.probe(host: platformHost)
                     results.withLock { $0[platform] = probed }
-                    group.leave()
                 }
             }
-            group.wait()
-            capabilities = results.withLock { storage in orderedPlatforms.compactMap { storage[$0] } }
         }
+        group.wait()
+        let capabilities = results.withLock { storage in orderedPlatforms.compactMap { storage[$0] } }
 
         let sessions = try sessionStore.loadSessions()
-        let liveErrors = (try? liveWallStateStore.errorsReport())
-            ?? LiveWallErrorsReport.empty(stateFilePath: liveWallStateStore.fileURL.path)
+        let liveErrors = try liveWallStateStore.errorsReport()
         return LiveStatusReport(
-            host: normalizedHost ?? "local",
+            host: explicitHost ?? "local",
             activeSessions: sessions,
             capabilities: capabilities,
             liveErrors: liveErrors
@@ -160,12 +119,13 @@ public struct LiveRunnerRegistry: Sendable {
         for platform in ordered {
             let profile = runnerRegistry.profile(for: platform)
             let explicitlyConfigured = runnerRegistry.configuredPlatforms.contains(platform)
-            let configured = explicitlyConfigured || (profile.transport != .ssh && profile.enabled)
+            let configured = AdapterWorkflow.profileConfig(declared: explicitlyConfigured,
+                                                           ssh: profile.transport == .ssh, enabled: profile.enabled)
             let effectiveSSHHost: String? = (profile.enabled && profile.transport == .ssh) ? profile.host : nil
             let hostDisplay = effectiveSSHHost ?? "local"
 
-            if probeAvailability && profile.enabled && (profile.transport != .ssh || effectiveSSHHost != nil),
-               let adapter = adapters[platform] {
+            if AdapterWorkflow.profileStatus(enabled: profile.enabled, ssh: profile.transport == .ssh,
+                host: effectiveSSHHost != nil, probe: probeAvailability) == .probe, let adapter = adapters[platform] {
                 group.enter()
                 queue.async {
                     let cap = adapter.probe(host: effectiveSSHHost)
@@ -195,7 +155,7 @@ public struct LiveRunnerRegistry: Sendable {
                         enabled: profile.enabled,
                         configured: configured,
                         available: false,
-                        implemented: adapters[platform] != nil,
+                        implemented: adapters[platform]?.isImplemented == true,
                         notes: profile.notes
                     )
                 }
@@ -336,23 +296,23 @@ public struct LiveRunnerRegistry: Sendable {
         case is WebLiveAdapter where !peers.isEmpty:
             return detach()
         case let android as AndroidLiveAdapter where session.device != nil:
-            guard !shared, let device = session.device, AndroidLiveAdapter.isEmulatorSerial(device) else { return detach() }
+            guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: AndroidLiveAdapter.isEmulatorSerial(device)) else { return detach() }
             stopExecutor = android.executor
             spec = try android.buildADBCommand(device: device, args: ["emu", "kill"], host: host)
         case let ios as IOSLiveAdapter:
-            guard !shared, let device = session.device, device != "booted" || peers.isEmpty else { return detach() }
+            guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: device != "booted" || peers.isEmpty) else { return detach() }
             stopExecutor = ios.executor
             spec = try ios.buildShutdownCommand(device: device, host: host)
         case let linux as LinuxLiveAdapter:
-            guard !shared, let device = session.device else { return detach() }
+            guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: true) else { return detach() }
             stopExecutor = linux.executor
             spec = try linux.buildStopCommand(instance: device, host: host)
         case let mac as MacOSLiveAdapter:
-            guard !shared, session.metadata["mode"] == "vz-vm", let device = session.device else { return detach() }
+            guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: session.metadata["mode"] == "vz-vm") else { return detach() }
             stopExecutor = mac.executor
             spec = try mac.buildStopCommand(vmName: device, host: host)
         case let harmony as HarmonyOSLiveAdapter:
-            guard !shared, let emulator = session.metadata["emulatorName"] else { return detach() }
+            guard let emulator = session.metadata["emulatorName"], AdapterWorkflow.stopTarget(shared: shared, identified: !emulator.isEmpty, permitted: true) else { return detach() }
             stopExecutor = harmony.executor
             spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)
         case let windows as WindowsLiveAdapter:

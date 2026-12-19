@@ -383,6 +383,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public var schemaVersion: String
     public var updatedAt: String
     public var repoPath: String?
+    public var manifestPath: String?
     public var selectedRouteId: String?
     public var selectedFlowId: String?
     public var appearance: LiveTheme?
@@ -684,7 +685,10 @@ public final class LiveWallStateStore: @unchecked Sendable {
         defer { lock.unlock() }
         return try withFileLock(exclusive: true) {
             var state = try loadUnlockedIfExists() ?? LiveWallState()
+            let priorRoot = state.repoPath
+            let priorSource = state.manifestPath
             try mutate(&state)
+            if priorRoot != state.repoPath, priorSource == state.manifestPath { state.manifestPath = nil }
             state.updatedAt = ISO8601DateFormatter().string(from: Date())
             try saveUnlocked(state)
             return state

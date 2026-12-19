@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import Darwin
 import FaberConformance
@@ -261,7 +262,8 @@ public final class LiveSessionManager: Sendable {
         let session: LiveSession
         do {
             _ = try sessionStore.loadSessions()
-            let owner = platform == .windows && resolvedHost == nil ? windowsOwner : nil
+            let owner = AdapterWorkflow.manageWindows(windows: platform == .windows,
+                remote: resolvedHost != nil, owner: windowsOwner != nil) ? windowsOwner : nil
             if let owner {
                 let guest = owner.probeWindowsDefaultVM()
                 guard guest.provisioned, guest.backend == PlatformVMBackend.qemuHVF.rawValue,
@@ -275,7 +277,8 @@ public final class LiveSessionManager: Sendable {
             } else {
                 started = try adapter.start(options: effectiveOptions)
             }
-            guard started.platform == platform, LiveSessionStore.normalizedOptional(started.sessionId) != nil else {
+            guard AdapterWorkflow.registration(platform: started.platform == platform,
+                identity: LiveSessionStore.normalizedOptional(started.sessionId) != nil, duplicate: false) == .persist else {
                 throw LiveRuntimeError.invalidInput("Adapter returned an invalid session identity.")
             }
             var metadata = started.metadata
@@ -304,7 +307,8 @@ public final class LiveSessionManager: Sendable {
                 startedAt: started.startedAt, metadata: metadata
             )
             try sessionStore.mutateSessions { current in
-                guard !current.contains(where: { $0.sessionId == session.sessionId }) else {
+                guard AdapterWorkflow.registration(platform: session.platform == platform,
+                    identity: !session.sessionId.isEmpty, duplicate: current.contains { $0.sessionId == session.sessionId }) == .persist else {
                     throw LiveRuntimeError.invalidInput("Adapter returned an already active session id.")
                 }
                 return current + [session]
@@ -350,24 +354,35 @@ public final class LiveSessionManager: Sendable {
         let resolvedSessionId = existing.sessionId
         let resolvedHost = try runnerRegistry.resolvedHost(for: platform, explicitHost: existing.host)
         do {
-            guard !adapterOwnsSession || sessionId != nil else {
-                throw LiveRuntimeError.invalidInput("An isolated adapter requires an explicit session id.")
-            }
             let receipt: LiveActionReceipt
-            if !adapterOwnsSession {
+            switch AdapterWorkflow.stopLane(owned: adapterOwnsSession, explicit: sessionId != nil) {
+            case .reject:
+                throw LiveRuntimeError.invalidInput("An isolated adapter requires an explicit session id.")
+            case .registry:
                 let peers = sessions.filter {
                     $0.platform == platform && $0.host == existing.host && $0.sessionId != existing.sessionId
                 }
                 receipt = try liveRunnerRegistry.stopSession(existing, adapter: adapter, host: resolvedHost, peers: peers)
-            } else {
+            case .adapter:
                 receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
             }
-            guard receipt.ok else { return receipt }
-            guard faber_session_owner_v1(receipt.platform == platform, receipt.sessionId != nil, receipt.sessionId == resolvedSessionId) else {
+            let owner = faber_session_owner_v1(receipt.platform == platform, receipt.sessionId != nil,
+                                               receipt.sessionId == resolvedSessionId)
+            let result = AdapterWorkflow.stopResult(owner: owner, ok: receipt.ok, studio: source == "studio")
+            switch result {
+            case .foreign:
                 throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
+            case .preserve: return receipt
+            case .diagnose:
+                _ = try liveWallStateStore.update {
+                    $0.recordError(platform: platform, source: source, action: "stop",
+                                   message: receipt.detail.isEmpty ? "Stop was not acknowledged." : receipt.detail)
+                }
+                return receipt
+            case .remove, .publish:
+                try sessionStore.forgetStoppedSession(existing)
             }
-            try forgetStoppedSession(platform: platform, sessionId: resolvedSessionId)
-            if source != "studio" {
+            if result == .publish {
                 _ = try liveWallStateStore.update { state in
                     state.clearPlatformError(platform, actionMessage: receipt.detail)
                 }

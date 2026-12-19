@@ -3,6 +3,18 @@ import Testing
 @testable import FaberRuntime
 
 struct LiveWorkflowTests {
+    @Test func explicitManifestPreservesItsContainingFolder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("routes.json")
+        try RouteManifest.sampleStarter().save(to: source)
+        let manager = LiveSessionManager(sessionsFileURL: root.appendingPathComponent("sessions.json"),
+                                         liveWallStateURL: root.appendingPathComponent("wall.json"))
+        let receipt = try manager.openWorkspace(repoURL: source)
+        #expect(receipt.repoPath == root.standardizedFileURL.path)
+        #expect(manager.wallStateReport().state.manifestPath == source.standardizedFileURL.path)
+    }
+
     @Test func corruptWallAndRegistryCannotReportSuccess() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

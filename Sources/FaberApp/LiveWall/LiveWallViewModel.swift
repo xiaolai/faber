@@ -17,6 +17,7 @@ final class LiveWallViewModel {
     // MARK: - Repository & Route Graph State
 
     var repoURL: URL?
+    var openedRouteManifest: String?
     var manifest: RouteManifest
     var validationResult: RouteValidationResult
     var repoLoadError: String?

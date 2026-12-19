@@ -1,3 +1,4 @@
+use faber_project::adapters::*;
 use faber_project::live::*;
 use faber_project::wall::*;
 use std::io::{self, BufRead};
@@ -84,6 +85,16 @@ fn main() -> Result<(), &'static str> {
             faber_wall_refresh_reply_v1(a == 1, c == 1, d == 1, e == 1) as u64,
             faber_wall_capture_reply_v1(a == 1, c == 1, d == 1, e == 1) as u64,
             faber_wall_continue_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_probe_status_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_profile_status_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_profile_config_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_session_match_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_registration_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_stop_lane_v1(a == 1, c == 1) as u64,
+            faber_adapter_stop_result_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_stop_target_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_manage_windows_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_source_choice_v1(a == 1, c == 1, d == 1, e == 1) as u64,
         ];
         println!("{result:?}");
     }

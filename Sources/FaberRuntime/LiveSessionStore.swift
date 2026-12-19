@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import Darwin
 import Foundation
@@ -96,6 +97,18 @@ public final class LiveSessionStore: Sendable {
         }
     }
 
+    /// An acknowledgement for a previous registration cannot remove a replacement.
+    package func forgetStoppedSession(_ expected: LiveSession) throws {
+        try mutateSessions { current in
+            guard let i = current.firstIndex(of: expected) else {
+                throw LiveRuntimeError.sessionNotFound(platform: expected.platform)
+            }
+            var next = current
+            next.remove(at: i)
+            return next
+        }
+    }
+
     /// Older adapters can omit the id. Always pin subsequent flow actions to the
     /// selected session and reject a receipt that explicitly identifies a peer.
     package func checkedReceipt(
@@ -124,9 +137,10 @@ public final class LiveSessionStore: Sendable {
         let requestedHost = try Self.normalizedExplicitHost(host)
         let requestedDevice = try Self.normalizedOptional(device).map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let matches = sessions.filter { session in
-            session.platform == platform && (sessionId == nil || session.sessionId == sessionId)
-                && (requestedHost == nil || session.host == requestedHost)
-                && (requestedDevice == nil || session.device == requestedDevice)
+            AdapterWorkflow.sessionMatch(platform: session.platform == platform,
+                identity: sessionId == nil || session.sessionId == sessionId,
+                host: requestedHost == nil || session.host == requestedHost,
+                device: requestedDevice == nil || session.device == requestedDevice)
         }
         let selection = faber_session_select_v1(matches.count, sessionId != nil,
                                                 sessions.contains { $0.platform == platform })
@@ -215,15 +229,9 @@ public final class LiveSessionStore: Sendable {
         source: String = "cli",
         liveWallStateStore: LiveWallStateStore
     ) throws -> LiveOpenWorkspaceReceipt {
-        let manifestURL: URL
-        let resolvedRepoURL: URL
-        if repoURL.pathExtension.lowercased() == "json" {
-            manifestURL = repoURL.standardizedFileURL
-            resolvedRepoURL = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
-        } else {
-            resolvedRepoURL = repoURL.standardizedFileURL
-            manifestURL = RouteManifest.manifestURL(inRepo: resolvedRepoURL)
-        }
+        let location = LiveWallPolicy.location(repoURL)
+        let resolvedRepoURL = location.root
+        let manifestURL = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
 
         do {
             let manifest = try RouteManifest.load(from: manifestURL)
@@ -258,6 +266,7 @@ public final class LiveSessionStore: Sendable {
                     finalBaseURL = resolvedBaseURL ?? (same ? state.webBaseURL : nil)
                     finalBundleId = resolvedBundleId ?? (same ? state.targetBundleId : nil)
                     state.repoPath = resolvedRepoURL.path
+                    state.manifestPath = manifestURL.path
                     state.selectedRouteId = resolvedRoute?.id
                     state.selectedFlowId = manifest.flows.first?.id
                     if let theme { state.appearance = theme }
@@ -295,9 +304,7 @@ public final class LiveSessionStore: Sendable {
     // MARK: - Shared Normalization Helpers
 
     package static func normalizedOptional(_ raw: String?) -> String? {
-        guard let raw else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        LiveWallPolicy.setting(raw)
     }
 
     package static func normalizedExplicitHost(_ raw: String?) throws -> String? {

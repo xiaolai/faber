@@ -83,4 +83,5 @@ pub mod live;
 pub mod manifest;
 pub mod project_document;
 pub mod wall;
+pub mod adapters;
 pub mod yaml;

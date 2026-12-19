@@ -53,6 +53,7 @@ extension LiveWallViewModel {
         wallProjectGeneration = UUID()
         manifest = loaded
         repoURL = root
+        openedRouteManifest = path
         validationResult = RouteValidator.validate(loaded, manifestPath: path)
         repoLoadError = nil
         selectedRouteId = loaded.routes.first?.id ?? ""
@@ -159,13 +160,26 @@ extension LiveWallViewModel {
     func applySharedWallState(_ state: LiveWallState) -> Bool {
         if let repoPath = LiveWallPolicy.setting(state.repoPath) {
             let incomingURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-            let changed = repoURL?.standardizedFileURL.path != incomingURL.path
+            let declared = LiveWallPolicy.setting(state.manifestPath).map { URL(fileURLWithPath: $0).standardizedFileURL }
+            let saved = savedRepository.map(LiveWallPolicy.location)
+            let savedSource = saved?.root.path == incomingURL.path ? saved?.source : nil
+            let fallback = RouteManifest.manifestURL(inRepo: incomingURL)
+            let source: URL
+            switch AdapterWorkflow.sourceChoice(bound: declared != nil,
+                matches: declared.map { LiveWallPolicy.location($0).root.path == incomingURL.path } == true,
+                saved: savedSource != nil, exists: savedSource.map { FileManager.default.fileExists(atPath: $0.path) } == true) {
+            case .reject:
+                repoLoadError = "The selected manifest does not belong to the shared repository."
+                return false
+            case .bound: source = declared ?? fallback
+            case .saved: source = savedSource ?? fallback
+            case .root: source = fallback
+            }
+            let changed = repoURL?.standardizedFileURL.path != incomingURL.path || source.path != openedRouteManifest
             var action = LiveWallPolicy.snapshot(changed: changed)
             if action == .load {
-                // Shared state identifies the root. Preserve the exact manifest chosen within it.
-                let saved = savedRepository.map(LiveWallPolicy.location)
-                let source = saved?.root.path == incomingURL.path ? saved?.source : nil
-                let loaded = loadRepositoryInternal(at: source ?? incomingURL, persistToSharedState: false, applyManifestDefaults: true)
+                let loaded = loadRepositoryInternal(at: source.path == fallback.path ? incomingURL : source,
+                                                    persistToSharedState: false, applyManifestDefaults: true)
                 action = LiveWallPolicy.snapshot(changed: changed, loaded: loaded)
             }
             // Keep the previous project's pins and leave the file token pending on failure.
@@ -278,7 +292,9 @@ extension LiveWallViewModel {
     func writeWallState(_ edit: (inout LiveWallState) throws -> Void, deliberate: Bool = false, restoring: Bool = false) -> LiveWallState? {
         do {
             let receipt = try sessionManager.liveWallStateStore.update { state in
-                guard LiveWallPolicy.publish(deliberate: deliberate, repoPath: state.repoPath, current: restoring ? nil : repoURL) else {
+                let sameManifest = state.manifestPath == nil || state.manifestPath == openedRouteManifest
+                guard LiveWallPolicy.publish(deliberate: deliberate, repoPath: state.repoPath, current: restoring ? nil : repoURL),
+                      deliberate || sameManifest else {
                     throw NSError(domain: "Faber.LiveWall", code: 1, userInfo: [
                         NSLocalizedDescriptionKey: "The shared project changed. Reload it before saving."
                     ])
@@ -304,6 +320,7 @@ extension LiveWallViewModel {
         restoring: Bool = false
     ) {
         writeWallState({ state in
+            state.manifestPath = openedRouteManifest
             if clearRepository {
                 state.repoPath = nil
             } else if let repoPath = repoURL?.standardizedFileURL.path {
