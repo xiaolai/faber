@@ -160,14 +160,12 @@ def probe_environment(
             ),
             "host": {"os": host_os, "arch": host_arch},
             "requirements": requirements,
-            "missing": ["windows-11-runner", "windows-app-sdk-1.7", "flaui-uia3", "wgc"],
+            "missing": capture.evaluate("probe-requirements", "windows", False, False, False, False),
         }
 
-    missing: List[str] = []
-    if not shutil.which("dotnet"):
-        missing.append("dotnet-9")
-    if not shutil.which(agent_bin) and not shutil.which("msbuild"):
-        missing.append(agent_bin)
+    gaps = capture.evaluate("probe-requirements", "windows", True, bool(shutil.which("dotnet")),
+                            bool(shutil.which(agent_bin)), bool(shutil.which("msbuild")))
+    missing = [agent_bin if name == "agent" else name for name in gaps]
 
     if missing:
         return {

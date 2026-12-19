@@ -138,6 +138,7 @@ fn sample(f: &[&str]) -> Option<String> {
 }
 pub fn decide(op: &str, f: &[&str]) -> Option<String> {
     Some(match op {
+        "asset-family" if f.len() == 1 => format!("{:?}", family(f[0])),
         "asset-pixels" => return sample(f),
         "asset-svg" => {
             let [a, b, c, d, e] = bits(f)?;
@@ -208,4 +209,111 @@ fn alpha_thresholds() {
     assert_eq!(sample(&["ink", "2", "2", "x000c0d"]), None);
     assert_eq!(sample(&["ink", "2", "2", "x000c0dzz"]), None);
     assert_eq!(sample(&["ink", "0", "2", "x"]).as_deref(), Some("0.0"));
+}
+
+pub fn route(nested: bool, web: bool, ico: bool, linux: bool, android: bool, harmony: bool) -> u8 {
+    if nested {
+        0
+    } else if web {
+        1
+    } else if ico {
+        2
+    } else if linux {
+        3
+    } else if android {
+        4
+    } else if harmony {
+        5
+    } else {
+        0
+    }
+}
+pub fn apple(nested: bool, png: bool, ios: bool, tray: bool, dock: bool) -> u8 {
+    if !png {
+        0
+    } else if !nested && ios {
+        1
+    } else if tray {
+        2
+    } else if !nested && dock {
+        3
+    } else {
+        0
+    }
+}
+fn family(rel: &str) -> &'static str {
+    let full = format!("/{rel}");
+    let name = rel.rsplit('/').next().unwrap_or("");
+    if matches!(name, "manifest.webmanifest" | "manifest.json") {
+        return "manifest";
+    }
+    if full.ends_with(".icon/icon.json") {
+        return "bundle";
+    }
+    let png = name.ends_with(".png");
+    let ico = name.ends_with(".ico");
+    let nested = rel.contains(".icon/");
+    let web = (png || ico || name.ends_with(".svg"))
+        && (matches!(name, "favicon.png" | "favicon.ico" | "favicon.svg")
+            || name.starts_with("apple-touch-icon")
+            || [
+                "/public/icons/",
+                "/public/brand/",
+                "/static/icons/",
+                "/static/brand/",
+            ]
+            .iter()
+            .any(|p| full.contains(p))
+            || (!ico
+                && [
+                    "app/icon",
+                    "src/app/icon",
+                    "web/app/icon",
+                    "web/src/app/icon",
+                ]
+                .iter()
+                .any(|p| rel.starts_with(p)))
+            || (full.contains("/web/") && png)
+            || ((rel.starts_with("public/") || rel.starts_with("static/"))
+                && ["favicon", "icon", "maskable", "pwa", "logo"]
+                    .iter()
+                    .any(|p| name.contains(p))));
+    let android = png
+        && name.contains("foreground")
+        && ["android", "mipmap", "adaptive"]
+            .iter()
+            .any(|p| rel.contains(p));
+    let harmony = name == "layered_image.json"
+        || matches!(
+            name,
+            "foreground.png" | "background.png" | "app_icon.png" | "app_icon_512.png"
+        ) && (rel.contains("harmony") || full.contains("/resources/base/media/"));
+    let first = route(
+        nested,
+        web,
+        ico,
+        rel.contains("hicolor") && name.ends_with(".svg"),
+        android,
+        harmony,
+    );
+    if first != 0 {
+        return ["", "web", "windows", "linux", "android", "harmonyos"][first as usize];
+    }
+    let local = apple(
+        nested,
+        png,
+        full.contains("/ios/") || rel.contains("appiconset"),
+        name.contains("tray") || name.contains("menubar"),
+        name == "appicon.png" || name.starts_with("dock") || full.contains("/macos/"),
+    );
+    ["", "ios", "tray", "macos"][local as usize]
+}
+#[test]
+fn discovery() {
+    assert_eq!(family("some.icon/assets/ios/a.png"), "");
+    assert_eq!(family("some.icon/assets/tray.png"), "tray");
+    assert_eq!(family("public/icons/a.ico"), "web");
+    assert_eq!(family("test/a.ico"), "windows");
+    assert_eq!(family("android/foreground.png"), "android");
+    assert_eq!(family("resources/base/media/foreground.png"), "harmonyos");
 }

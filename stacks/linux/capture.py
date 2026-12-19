@@ -68,18 +68,11 @@ def probe_environment(lima_instance: Optional[str] = None) -> Dict[str, Any]:
     host_os = platform.system()
     host_arch = platform.machine()
     requirements = ["lima-arm64-or-linux", "cage-or-labwc", "grim", "Noto Sans CJK SC", "cargo"]
-    missing: List[str] = []
 
     if host_os == "Linux":
         compositor = shutil.which("cage") or shutil.which("labwc")
-        if not compositor:
-            missing.append("cage-or-labwc")
-        if not shutil.which("grim"):
-            missing.append("grim")
-        if not shutil.which("cargo"):
-            missing.append("cargo")
-        if not _has_noto_cjk_local():
-            missing.append("Noto Sans CJK SC")
+        missing = capture.evaluate("probe-requirements", "linux", bool(compositor), bool(shutil.which("grim")),
+                                   bool(shutil.which("cargo")), bool(_has_noto_cjk_local()))
         if missing:
             return {
                 "ready": False,
@@ -102,14 +95,11 @@ def probe_environment(lima_instance: Optional[str] = None) -> Dict[str, Any]:
         }
 
     # Non-Linux host requires running Lima ARM64 VM
-    if not shutil.which("limactl"):
-        missing.append("limactl")
     running_vms = _running_lima_instances()
-    if lima_instance:
-        if lima_instance not in running_vms:
-            missing.append(f"lima-vm-running:{lima_instance}")
-    elif not running_vms:
-        missing.append("lima-arm64-vm-running")
+    chosen, missing = capture.target_probe(
+        "lima", lima_instance, running_vms, (bool(shutil.which("limactl")),),
+        f"lima-vm-running:{lima_instance}" if lima_instance else "lima-arm64-vm-running",
+    )
 
     if missing:
         return {
@@ -123,7 +113,6 @@ def probe_environment(lima_instance: Optional[str] = None) -> Dict[str, Any]:
             "lima_instances": running_vms,
         }
 
-    chosen = lima_instance or running_vms[0]
     return {
         "ready": True,
         "status": "READY",

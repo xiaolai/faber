@@ -54,22 +54,13 @@ def probe_environment(target: Optional[str] = None) -> Dict[str, Any]:
     host_os = platform.system()
     host_arch = platform.machine()
     requirements = ["harmonyos-sdk-api12", "hdc", "hvigorw", "hdc-device-or-emulator"]
-    missing: List[str] = []
 
     sdk_set = bool(os.environ.get("DEVECO_SDK_HOME") or os.environ.get("OHOS_SDK_HOME"))
-    if not sdk_set:
-        missing.append("harmonyos-sdk-api12")
-    if not shutil.which("hdc"):
-        missing.append("hdc")
-    if not shutil.which("hvigorw"):
-        missing.append("hvigorw")
-
     targets = _list_hdc_targets()
-    if target:
-        if target not in targets:
-            missing.append(f"hdc-target:{target}")
-    elif not targets:
-        missing.append("hdc-device-or-emulator")
+    chosen, missing = capture.target_probe(
+        "harmonyos", target, targets, (sdk_set, bool(shutil.which("hdc")), bool(shutil.which("hvigorw"))),
+        f"hdc-target:{target}" if target else "hdc-device-or-emulator",
+    )
 
     if missing:
         return {
@@ -82,7 +73,6 @@ def probe_environment(target: Optional[str] = None) -> Dict[str, Any]:
             "targets": targets,
         }
 
-    chosen = target or targets[0]
     return {
         "ready": True,
         "status": "READY",

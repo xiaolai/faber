@@ -125,7 +125,10 @@ def capture_web(
     cells_dir.mkdir(parents=True, exist_ok=True)
 
     factory = playwright_factory if playwright_factory is not None else _load_playwright()
-    if factory is None:
+    serve_root = spike_dir / "App" if (spike_dir / "App" / "index.html").is_file() else spike_dir
+    probe = capture.evaluate("probe-web", factory is not None, (serve_root / "index.html").is_file(),
+                             playwright_factory is not None)
+    if probe == 1:
         manifest = {
             "schemaVersion": "1.0",
             "platform": "web",
@@ -138,8 +141,7 @@ def capture_web(
         (out_dir / "capture-manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return manifest
 
-    serve_root = spike_dir / "App" if (spike_dir / "App" / "index.html").is_file() else spike_dir
-    if not (serve_root / "index.html").is_file() and playwright_factory is None:
+    if probe == 2:
         manifest = {
             "schemaVersion": "1.0",
             "platform": "web",

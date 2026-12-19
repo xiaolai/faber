@@ -1485,6 +1485,96 @@ pub fn icon_layer(group:u64,layer:u64,image:u64,bezel:u64) -> u64
     else if bezel == 1 { 2 } else { 0 }
 }
 
+#[total]
+pub fn capture_target(requested:u64,matched:u64,available:u64) -> u64
+    ensures { requested ≡ 1 → matched ≡ 1 → result ≡ 1 }
+    ensures { requested ≡ 1 → matched ≡ 0 → result ≡ 0 }
+    ensures { requested ≡ 0 → available ≡ 1 → result ≡ 2 }
+    ensures { requested ≡ 0 → available ≡ 0 → result ≡ 0 }
+{
+    if requested == 1 { if matched == 1 { 1 } else { 0 } } else if available == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn capture_simulator(ios:u64,available:u64,identified:u64,booted:u64,fallback:u64) -> u64
+    ensures { ios ≡ 0 → result ≡ 0 }
+    ensures { available ≡ 0 → result ≡ 0 }
+    ensures { identified ≡ 0 → result ≡ 0 }
+    ensures { ios ≡ 1 → available ≡ 1 → identified ≡ 1 → booted ≡ 1 → result ≡ 2 }
+    ensures { ios ≡ 1 → available ≡ 1 → identified ≡ 1 → booted ≡ 0 → fallback ≡ 0 → result ≡ 1 }
+    ensures { booted ≡ 0 → fallback ≡ 1 → result ≡ 0 }
+{
+    if (ios == 0) | (available == 0) | (identified == 0) { 0 }
+    else if booted == 1 { 2 } else if fallback == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_preflight(first:u64,second:u64,third:u64,fourth:u64) -> u64
+    ensures { first ≡ 0 → result ≡ 0 }
+    ensures { second ≡ 0 → result ≡ 0 }
+    ensures { third ≡ 0 → result ≡ 0 }
+    ensures { fourth ≡ 0 → result ≡ 0 }
+    ensures { first ≡ 1 → second ≡ 1 → third ≡ 1 → fourth ≡ 1 → result ≡ 1 }
+{
+    if (first == 1) & (second == 1) & (third == 1) & (fourth == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_windows(native:u64,dotnet:u64,agent:u64,msbuild:u64) -> u64
+    ensures { native ≡ 0 → result ≡ 0 }
+    ensures { dotnet ≡ 0 → result ≡ 0 }
+    ensures { agent ≡ 0 → msbuild ≡ 0 → result ≡ 0 }
+    ensures { native ≡ 1 → dotnet ≡ 1 → agent ≡ 1 → result ≡ 1 }
+    ensures { native ≡ 1 → dotnet ≡ 1 → msbuild ≡ 1 → result ≡ 1 }
+{
+    if (native == 1) & (dotnet == 1) & ((agent == 1) | (msbuild == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn capture_web(factory:u64,index:u64,injected:u64) -> u64
+    ensures { factory ≡ 0 → result ≡ 1 }
+    ensures { factory ≡ 1 → index ≡ 0 → injected ≡ 0 → result ≡ 2 }
+    ensures { factory ≡ 1 → index ≡ 1 → result ≡ 0 }
+    ensures { factory ≡ 1 → injected ≡ 1 → result ≡ 0 }
+{
+    if factory == 0 { 1 } else if (index == 0) & (injected == 0) { 2 } else { 0 }
+}
+
+#[total]
+pub fn capture_posture(closed:u64,half:u64,flat:u64) -> u64
+    ensures { closed ≡ 1 → result ≡ 1 }
+    ensures { closed ≡ 0 → half ≡ 1 → result ≡ 2 }
+    ensures { closed ≡ 0 → half ≡ 0 → flat ≡ 1 → result ≡ 3 }
+    ensures { closed ≡ 0 → half ≡ 0 → flat ≡ 0 → result ≡ 0 }
+{
+    if closed == 1 { 1 } else if half == 1 { 2 } else if flat == 1 { 3 } else { 0 }
+}
+
+#[total]
+pub fn asset_route(nested:u64,web:u64,ico:u64,linux:u64,android:u64,harmony:u64) -> u64
+    ensures { nested ≡ 1 → result ≡ 0 }
+    ensures { nested ≡ 0 → web ≡ 1 → result ≡ 1 }
+    ensures { nested ≡ 0 → web ≡ 0 → ico ≡ 1 → result ≡ 2 }
+    ensures { nested ≡ 0 → web ≡ 0 → ico ≡ 0 → linux ≡ 1 → result ≡ 3 }
+    ensures { nested ≡ 0 → web ≡ 0 → ico ≡ 0 → linux ≡ 0 → android ≡ 1 → result ≡ 4 }
+    ensures { nested ≡ 0 → web ≡ 0 → ico ≡ 0 → linux ≡ 0 → android ≡ 0 → harmony ≡ 1 → result ≡ 5 }
+{
+    if nested == 1 { 0 } else if web == 1 { 1 } else if ico == 1 { 2 }
+    else if linux == 1 { 3 } else if android == 1 { 4 } else if harmony == 1 { 5 } else { 0 }
+}
+
+#[total]
+pub fn apple_asset(nested:u64,png:u64,ios:u64,tray:u64,dock:u64) -> u64
+    ensures { png ≡ 0 → result ≡ 0 }
+    ensures { nested ≡ 1 → tray ≡ 0 → result ≡ 0 }
+    ensures { nested ≡ 1 → png ≡ 1 → tray ≡ 1 → result ≡ 2 }
+    ensures { nested ≡ 0 → png ≡ 1 → ios ≡ 1 → result ≡ 1 }
+    ensures { nested ≡ 0 → png ≡ 1 → ios ≡ 0 → tray ≡ 0 → dock ≡ 1 → result ≡ 3 }
+{
+    if png == 0 { 0 } else if (nested == 0) & (ios == 1) { 1 }
+    else if tray == 1 { 2 } else if (nested == 0) & (dock == 1) { 3 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -1616,6 +1706,15 @@ fn main() {
                 icon_missing(v0,v1,v2,v3),
                 icon_exit(v0,v1,v2),
                 icon_layer(v0,v1,v2,v3));
+            println!("{} {} {} {} {} {} {} {}",
+                capture_target(v0,v1,v2),
+                capture_simulator(v0,v1,v2,v3,v4),
+                capture_preflight(v0,v1,v2,v3),
+                capture_windows(v0,v1,v2,v3),
+                capture_web(v0,v1,v2),
+                capture_posture(v0,v1,v2),
+                asset_route(v0,v1,v2,v3,v4,v5),
+                apple_asset(v0,v1,v2,v3,v4));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

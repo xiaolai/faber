@@ -97,17 +97,13 @@ def _pick_ios_device(remote_host: Optional[str] = None, udid: Optional[str] = No
         # Prefer an already-booted iOS simulator, otherwise first available iPhone/iPad
         fallback: Optional[str] = None
         for rt_id, devs in devices_by_rt.items():
-            if "iOS" not in str(rt_id):
-                continue
             for dev in devs:
-                if not dev.get("isAvailable", True):
-                    continue
                 dev_udid = str(dev.get("udid") or "")
-                if not dev_udid:
-                    continue
-                if dev.get("state") == "Booted":
+                choice = capture.evaluate("probe-simulator", "iOS" in str(rt_id), bool(dev.get("isAvailable", True)),
+                                          bool(dev_udid), dev.get("state") == "Booted", fallback is not None)
+                if choice == 2:
                     return dev_udid
-                if fallback is None:
+                if choice == 1:
                     fallback = dev_udid
         return fallback
     except Exception:
@@ -120,12 +116,9 @@ def probe_environment(remote_host: Optional[str] = None) -> Dict[str, Any]:
     requirements = ["macos-arm64", "xcodebuild", "simctl", "ios-simulator-runtime"]
 
     if remote_host:
-        missing: List[str] = []
-        if not shutil.which("ssh"):
-            missing.append("ssh")
-        runtimes = _list_available_ios_runtimes_remote(remote_host) if not missing else []
-        if not runtimes:
-            missing.append("ios-simulator-runtime")
+        ssh = bool(shutil.which("ssh"))
+        runtimes = _list_available_ios_runtimes_remote(remote_host) if ssh else []
+        missing = capture.evaluate("probe-requirements", "ios-remote", ssh, bool(runtimes))
         if missing:
             return {
                 "ready": False,
@@ -158,19 +151,13 @@ def probe_environment(remote_host: Optional[str] = None) -> Dict[str, Any]:
             "reason": f"iOS simctl/XCUITest requires Darwin host (current: {host_os}).",
             "host": {"os": host_os, "arch": host_arch},
             "requirements": requirements,
-            "missing": ["darwin-host", "xcodebuild", "simctl", "ios-simulator-runtime"],
+            "missing": capture.evaluate("probe-requirements", "ios", False, False, False, False),
             "runtimes": [],
         }
 
-    missing = []
-    if not shutil.which("xcodebuild"):
-        missing.append("xcodebuild")
-    if not shutil.which("xcrun"):
-        missing.append("simctl")
-
-    runtimes = _list_available_ios_runtimes() if not missing else []
-    if not runtimes:
-        missing.append("ios-simulator-runtime")
+    build, simctl = bool(shutil.which("xcodebuild")), bool(shutil.which("xcrun"))
+    runtimes = _list_available_ios_runtimes() if build and simctl else []
+    missing = capture.evaluate("probe-requirements", "ios", True, build, simctl, bool(runtimes))
 
     if missing:
         return {

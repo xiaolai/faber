@@ -82,12 +82,10 @@ def build_posture_commands(fixture: Dict[str, Any], serial: str, displays: Dict[
     cmds: List[List[str]] = []
     if hinge_angle is not None:
         cmds.append(["adb", "-s", serial, "emu", "sensor", "set", "hinge-angle", str(hinge_angle)])
-    if folding_state == "CLOSED":
-        cmds.append(["adb", "-s", serial, "shell", "cmd", "device_state", "state", "0"])
-    elif folding_state == "HALF_OPENED":
-        cmds.append(["adb", "-s", serial, "shell", "cmd", "device_state", "state", "1"])
-    elif folding_state == "FLAT":
-        cmds.append(["adb", "-s", serial, "shell", "cmd", "device_state", "state", "2"])
+    posture = capture.evaluate("probe-posture", folding_state == "CLOSED", folding_state == "HALF_OPENED",
+                               folding_state == "FLAT")
+    if posture >= 0:
+        cmds.append(["adb", "-s", serial, "shell", "cmd", "device_state", "state", str(posture)])
 
     cmds.append(["adb", "-s", serial, "shell", "wm", "size", f"{fixture['width']}x{fixture['height']}"])
     cmds.append(["adb", "-s", serial, "exec-out", "screencap", "-p", "-d", display_id, ">", str(out_file)])
@@ -98,21 +96,13 @@ def probe_environment(serial: Optional[str] = None) -> Dict[str, Any]:
     host_os = platform.system()
     host_arch = platform.machine()
     requirements = ["adb", "android-sdk-36", "arm64-avd-or-device"]
-    missing: List[str] = []
 
     has_adb = bool(shutil.which("adb"))
     sdk_set = bool(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT"))
     devices = _list_adb_devices()
 
-    if not has_adb:
-        missing.append("adb")
-    if not sdk_set:
-        missing.append("android-sdk-env")
-    if serial:
-        if serial not in devices:
-            missing.append(f"adb-device:{serial}")
-    elif not devices:
-        missing.append("arm64-avd-or-device")
+    chosen, missing = capture.target_probe("android", serial, devices, (has_adb, sdk_set),
+                                           f"adb-device:{serial}" if serial else "arm64-avd-or-device")
 
     if missing:
         return {
@@ -125,7 +115,6 @@ def probe_environment(serial: Optional[str] = None) -> Dict[str, Any]:
             "devices": devices,
         }
 
-    chosen = serial or devices[0]
     return {
         "ready": True,
         "status": "READY",

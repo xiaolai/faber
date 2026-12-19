@@ -55,3 +55,10 @@ def record(states, appearance, key, image: Path, geometry: Path):
                                 png, tree, *states.values())
     states.update(zip(states, values))
     return accepted
+
+
+def target_probe(platform, requested, available, tools, missing_name):
+    index = evaluate("probe-target", bool(requested), requested in available, bool(available))
+    chosen = {0: None, 1: requested, 2: next(iter(available), None)}[index]
+    missing = evaluate("probe-requirements", platform, *tools, chosen is not None)
+    return chosen, [missing_name if name == "target" else name for name in missing]

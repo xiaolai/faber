@@ -16,6 +16,7 @@ import io
 import json
 import struct
 import sys
+from urllib.parse import quote
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -185,14 +186,6 @@ def _rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix().lower()
 
 
-def _inside_icon_bundle(path: Path, root: Path) -> bool:
-    try:
-        parts = path.relative_to(root).parts[:-1]
-    except ValueError:
-        parts = path.parts[:-1]
-    return any(part.lower().endswith(".icon") for part in parts)
-
-
 def _is_background_name(name: str) -> bool:
     low = name.lower()
     stem = Path(low).stem
@@ -225,40 +218,6 @@ def _icon_bundle_platforms(icon_json: Path) -> Tuple[bool, bool]:
         low = squares.lower()
         return ("macos" in low or low == "shared", "ios" in low or low == "shared")
     return (True, True)
-
-
-def _is_web_icon_path(rel: str, name: str) -> bool:
-    ext = Path(name).suffix.lower()
-    if ext not in {".png", ".ico", ".svg"}:
-        return False
-    if name in {"favicon.png", "favicon.ico", "favicon.svg"} or name.startswith("apple-touch-icon"):
-        return True
-    rel_slash = f"/{rel}"
-    if any(seg in rel_slash for seg in ("/public/icons/", "/public/brand/", "/static/icons/", "/static/brand/")):
-        return True
-    if ext != ".ico" and (rel.startswith(("app/icon", "src/app/icon", "web/app/icon", "web/src/app/icon"))):
-        return True
-    if "/web/" in rel_slash and ext == ".png":
-        return True
-    if rel.startswith(("public/", "static/")) and any(
-        tok in name for tok in ("favicon", "icon", "apple-touch-icon", "maskable", "pwa", "logo")
-    ):
-        return True
-    return False
-
-
-def _is_harmony_icon_path(rel: str, name: str) -> bool:
-    if name == "layered_image.json":
-        return True
-    if name not in {"foreground.png", "background.png", "app_icon.png", "app_icon_512.png"}:
-        return False
-    rel_slash = f"/{rel}"
-    return (
-        "harmony" in rel
-        or "/appscope/resources/base/media/" in rel_slash
-        or "/entry/src/main/resources/base/media/" in rel_slash
-        or "/resources/base/media/" in rel_slash
-    )
 
 
 def _manifest_web_icons(manifest_path: Path, root: Path) -> List[Path]:
@@ -302,42 +261,23 @@ def discover(root: Path) -> Dict[str, List[Path]]:
 
     for path in walk_files(root_resolved, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
         rel = _rel(path, root_resolved)
-        name = path.name.lower()
-        if name in {"manifest.webmanifest", "manifest.json"}:
+        family = evaluate("asset-family", quote(rel))
+        if family == "manifest":
             for icon_path in _manifest_web_icons(path, root_resolved):
                 if not is_full_path_excluded(icon_path, root_resolved, cfg["exclude"], cfg["manifest_dir"]):
                     add_web(icon_path)
             continue
-        if path.parent.name.lower().endswith(".icon") and name == "icon.json":
+        if family == "bundle":
             has_macos, has_ios = _icon_bundle_platforms(path)
             if has_macos:
                 found["macos"].append(path)
             if has_ios:
                 found["ios"].append(path)
             continue
-        if _inside_icon_bundle(path, root_resolved):
-            if name.endswith(".png") and ("tray" in name or "menubar" in name):
-                found["tray"].append(path)
-            continue
-        if _is_web_icon_path(rel, name):
+        if family == "web":
             add_web(path)
-        elif name.endswith(".ico"):
-            found["windows"].append(path)
-        elif "hicolor" in rel and name.endswith(".svg"):
-            found["linux"].append(path)
-        elif name.endswith(".png") and "foreground" in name and any(token in rel for token in ("android", "mipmap", "adaptive")):
-            found["android"].append(path)
-        elif _is_harmony_icon_path(rel, name):
-            found["harmonyos"].append(path)
-        elif name.endswith(".png") and ("/ios/" in f"/{rel}" or "appiconset" in rel):
-            found["ios"].append(path)
-        elif name.endswith(".png") and (name in {"dock.png", "appicon.png"} or "/macos/" in f"/{rel}" or name.startswith("dock")):
-            if "tray" in name or "menubar" in name:
-                found["tray"].append(path)
-            else:
-                found["macos"].append(path)
-        elif name.endswith(".png") and ("tray" in name or "menubar" in name):
-            found["tray"].append(path)
+        elif family:
+            found[family].append(path)
     return found
 
 
