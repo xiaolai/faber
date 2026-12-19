@@ -86,13 +86,15 @@ struct WorkbenchSmoke {
 
     func output(id: String, path: String) throws -> CLIOutput {
         var steps: [Step] = []
-        try? run(id: id, url: URL(fileURLWithPath: path).standardizedFileURL, steps: &steps)
-        let ok = steps.last?.method == "session.stop" && steps.allSatisfy(\.ok)
+        let planned = try? run(id: id, url: URL(fileURLWithPath: path).standardizedFileURL, steps: &steps)
+        let ok = InteractionPolicy.completed(planned: planned ?? 0,
+            received: steps.filter { $0.method == "audit.run" }.count,
+            problems: steps.filter { !$0.ok }.count, stopped: steps.last?.method == "session.stop")
         let report = Report(targetId: id, ok: ok, steps: steps)
         return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: ok ? 0 : 3)
     }
 
-    private func run(id: String, url: URL, steps: inout [Step]) throws {
+    private func run(id: String, url: URL, steps: inout [Step]) throws -> Int {
         var route: String?
         var sequence = InteractionPolicy.Route()
         func record(_ method: String, _ ok: Bool, _ detail: String) {
@@ -239,7 +241,9 @@ struct WorkbenchSmoke {
                     throw SmokeFailure("Missing or stale target result")
                 }
                 let unverified = result.unverifiedSettings ?? []
-                record("target.set", result.status == "settled" && unverified.isEmpty && result.frameSha256.count == 64,
+                record("target.set", InteractionPolicy.confirmed(identity: result.epoch > epoch,
+                       stable: result.status == "settled", observed: result.frameSha256.utf8.count == 64,
+                       matches: unverified.isEmpty && result.frameSha256.allSatisfy { $0.isASCII && $0.isHexDigit }),
                        "\(result.status) epoch=\(result.epoch) frame=\(result.frameSha256) unverified=\(unverified)")
                 return result
             }
@@ -252,6 +256,7 @@ struct WorkbenchSmoke {
             epoch = result.epoch
             check()
         }
+        return routes.count + 1
     }
 
     // Keep URLs, query parameters and fragments out of logs.

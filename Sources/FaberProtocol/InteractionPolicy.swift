@@ -29,3 +29,13 @@ extension InteractionPolicy {
         }
     }
 }
+
+extension InteractionPolicy {
+    package static func completed(planned: Int, received: Int, problems: Int, stopped: Bool) -> Bool {
+        faber_live_finish_v1(UInt64(planned), UInt64(received), UInt64(problems), stopped)
+    }
+
+    package static func confirmed(identity: Bool, stable: Bool, observed: Bool, matches: Bool) -> Bool {
+        faber_live_confirmed_v1(identity, stable, observed, matches)
+    }
+}

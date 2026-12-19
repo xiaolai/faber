@@ -18,14 +18,14 @@ DOMAINS = {
     "visual": dict(cases=143258, pixelCases=131072),
     "policy": dict(opticalCases=15625),
     "resources": dict(cases=168602),
-    "workbench": dict(workbenchCases=34656),
-    "parity": dict(cases=2088, flagCombinations=64),
+    "workbench": dict(workbenchCases=35168),
+    "parity": dict(cases=2472, flagCombinations=64),
     "project": dict(cases=3920),
     "evidence": dict(cases=32768, flagCombinations=32768),
     "conformance": dict(conformanceCases=8192),
-    "icon": dict(iconCases=25227),
+    "icon": dict(iconCases=25483),
     "history": dict(historyCases=64),
-    "storage": dict(storageCases=5012),
+    "storage": dict(storageCases=5268),
     "live": dict(cases=1792),
 }
 ATLAS = ROOT / "verification/ux_atlas_out/ux_atlas_state.json"

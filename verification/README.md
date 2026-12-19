@@ -35,3 +35,11 @@ The second command checks input freshness and expected comparison coverage. It c
 ## Interpretation
 
 The model's contracts apply to its pure functions. The bounded search checks the Rust CLI against the executable model on sampled inputs. Neither result proves equivalence to Rust. The Rust receipt replay helper has separate unit tests. The host supplies time, stable agent IDs, file digest comparisons and serialized access. The model does not prove the correctness of those inputs, concurrent SQLite transactions, crash recovery, PNG decoding or transport. The research toolchain itself may contain errors.
+
+## Checking host ownership
+
+Run `python3 scripts/audit-core-migration.py --json` to list Swift and other shipped host sources, including the Python grader, platform adapters and C headers. CI archives this inventory. Function and FFI names are search hints. They cannot prove ownership or runtime reachability.
+
+Review callers through to the Rust implementation and failure cases before recording the source digest, role and reason in `scripts/core-host-review.json`. Mixed files retain the business role until their last decision leaves the host. Presentation renders state, adapters perform platform effects, transports carry requests and contracts encode values. A changed digest reopens review. Never refresh hashes without reviewing the changes.
+
+Run `python3 scripts/audit-core-migration.py --require-complete` before claiming the host review is complete. Ordinary CI can pass with an unfinished inventory. Completion also requires independent proof and differential runs, the offline build, both Swift distributions and real GUI, CLI and MCP workflows. A reviewed file count is not a migration percentage.

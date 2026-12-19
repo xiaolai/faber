@@ -36,6 +36,14 @@ jobs:
 
       - name: Check core boundaries
         run: python3 scripts/check-core-boundaries.py
+      - name: Inventory code outside the Rust core
+        run: |
+          python3 scripts/test-core-migration.py
+          python3 scripts/audit-core-migration.py --json > "$RUNNER_TEMP/core-host-review.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core-host-review
+          path: ${{ runner.temp }}/core-host-review.json
       - name: Check UX proof receipts and state graph
         run: |
           python3 verification/ux_atlas.py --check

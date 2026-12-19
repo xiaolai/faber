@@ -4,6 +4,13 @@ import Testing
 
 @Suite("Shared icon workflows")
 struct IconExportWorkflowTests {
+    @Test func exportIdentity() throws {
+        #expect(try IconExportWorkflow.appID(bundle: "  org.example.id ", name: "Ignore") == "org.example.id")
+        #expect(try IconExportWorkflow.appID(bundle: " ", name: "My App_2.X/") == "my-app_2.x")
+        #expect(try IconExportWorkflow.appID(bundle: nil, name: "图标") == "app")
+        #expect(throws: CocoaError.self) { try IconExportWorkflow.appID(bundle: "a\0b", name: "Other") }
+    }
+
     @Test func layerDeviceGeometry() throws {
         var layer = ForegroundLayer(name: "Front", assetPath: "a.png", scale: 0.75,
                                      offsetX: 128, offsetY: -32, rotationDegrees: 90, opacity: 0.5)

@@ -1,0 +1,52 @@
+{
+  "Sources/FaberApp/Workbench/BrowserParityViewModel.swift": {
+    "reason": "Only forwards names to the shared browser session.",
+    "role": "presentation",
+    "sha256": "88d792aef9a66e886595120328ca6fa364393df1985484b6a9bf0bf2b9e78d0e"
+  },
+  "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
+    "reason": "confirmPendingPin and formatAgentBrief still construct agent instructions in the GUI.",
+    "role": "business",
+    "sha256": "b70e07e1de0bbb247fa4f04dd7f6b28601ac5c6cfd7856658d5e92a7fcb64408"
+  },
+  "Sources/FaberCLI/WorkbenchSmoke.swift": {
+    "reason": "Route URL construction and matching remain here. The live completion predicate runs in Rust.",
+    "role": "business",
+    "sha256": "2c3bbaac236e73982bf3740cd3ac253f0b019e29d7cde8e8bf0e465e7a911c56"
+  },
+  "Sources/FaberCore/BrowserSession.swift": {
+    "reason": "Review asynchronous completion ordering and ownership of pending requests.",
+    "role": "business",
+    "sha256": "ce4d7f25948f87af83e7985e14fe4a464af16afa78a564f2ece3397bd408528f"
+  },
+  "Sources/FaberCore/IconExportWorkflow.swift": {
+    "reason": "Export receipt assembly and selection of files for publication remain here.",
+    "role": "business",
+    "sha256": "1ee96a1dec13626c14b66b37d9fb33066e2e7d4c32704d1420be32048521e131"
+  },
+  "Sources/FaberCore/ReviewSessionPolicy.swift": {
+    "reason": "Maps facts and projected permissions through faber_review_session_v1.",
+    "role": "adapter",
+    "sha256": "828f92c464e2b2115d39a8a88b22ce064e11198cf007026d1a905de61732f4fd"
+  },
+  "Sources/FaberDaemonCore/RuntimeSessions.swift": {
+    "reason": "Review guest selection, recovery, and settings reconciliation.",
+    "role": "business",
+    "sha256": "7810f6879c2b74f160086896c9e716e4053c03f68988efa4bda8aab7608ea5a2"
+  },
+  "Sources/FaberProtocol/InteractionPolicy.swift": {
+    "reason": "Encodes input facts and decodes route steps from Rust.",
+    "role": "adapter",
+    "sha256": "840c9d03708bd4cc842f9c85c442aad3cce83bbe6e82289b1b9465f9790ceee7"
+  },
+  "conformance/color_contrast.py": {
+    "reason": "Contrast and entropy grades are calculated in Python.",
+    "role": "business",
+    "sha256": "8127f5e14ec9f3c02dcb0cb5804367890da357b5201545dd1336da14a9f01531"
+  },
+  "conformance/grader.py": {
+    "reason": "grade_inspect_payload and observation_infra_reason decide scores and infrastructure failures.",
+    "role": "business",
+    "sha256": "fa1e6d7c82dc8a7c3f8b1d4ea6724d8e654852709d09b921749ac28eae5914de"
+  }
+}

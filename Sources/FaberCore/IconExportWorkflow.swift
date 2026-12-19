@@ -141,53 +141,93 @@ public enum IconExportWorkflow {
             }
         }
         return IconExportResult(outputs: outputs,
-            appID: source?.appId ?? project.bundleIdentifier ?? deriveAppId(from: project.name),
+            appID: try source?.appId ?? appID(bundle: project.bundleIdentifier, name: project.name),
             assetsCarCompiled: targets.contains(.apple) && carError == nil)
     }
 
     /// Replace only managed paths. Restore earlier replacements in reverse order on an I/O error.
     static func publish(paths: [String], staging: URL, root: URL, preserveBackup: inout Bool) throws {
-        let fm = FileManager.default
-        var journal: [(URL, URL?)] = []
-        do {
-            for (index, path) in paths.enumerated() {
-                try SafeFileIO.assertNoSymlinkPath(relativePath: path, under: root)
-                let src = staging.appendingPathComponent(path)
-                let dst = root.appendingPathComponent(path)
-                let hasSource = fm.fileExists(atPath: src.path)
-                guard hasSource || carOutputs.contains(where: { path == "apple/" + $0 }) else { throw CocoaError(.fileNoSuchFile) }
-                try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                var old: URL?
-                var directory: ObjCBool = false
-                if fm.fileExists(atPath: dst.path, isDirectory: &directory) {
-                    if directory.boolValue && !["apple/AppIcon.icon", "apple/AppIcon.appiconset", "apple/MenuBarIcon.imageset"].contains(path) {
-                        throw CocoaError(.fileWriteFileExists)
-                    }
-                    let backup = staging.appendingPathComponent("backup-\(index)")
-                    try fm.moveItem(at: dst, to: backup)
-                    old = backup
+        guard !paths.isEmpty else { return }
+        for path in paths { _ = try SafeFileIO.validatedRelativeComponents(path) }
+        let io = PublicationIO(paths: paths, staging: staging, root: root)
+        let names = Array(paths.joined(separator: "\0").utf8)
+        let result = withExtendedLifetime(io) {
+            names.withUnsafeBufferPointer { bytes in
+                faber_icon_commit_v1(bytes.baseAddress, bytes.count, Unmanaged.passUnretained(io).toOpaque()) {
+                    context, index, effect in
+                    guard let context else { return .max }
+                    return Unmanaged<PublicationIO>.fromOpaque(context).takeUnretainedValue().apply(index, effect)
                 }
-                journal.append((dst, old))
-                if hasSource { try fm.moveItem(at: src, to: dst) }
             }
-        } catch {
-            for (dst, old) in journal.reversed() {
-                do {
-                    if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
-                    if let old { try fm.moveItem(at: old, to: dst) }
-                } catch { preserveBackup = true }
-            }
-            if preserveBackup { throw SafeFileIOError.ioFailed("Export rollback incomplete. Recover backups in \(staging.path)") }
-            throw error
+        }
+        switch result {
+        case 0: return
+        case 1: throw CocoaError(.fileNoSuchFile)
+        case 2: throw CocoaError(.fileWriteFileExists)
+        case 4:
+            preserveBackup = true
+            throw SafeFileIOError.ioFailed("Export rollback incomplete. Recover backups in \(staging.path)")
+        default: throw io.failure ?? CocoaError(.fileWriteUnknown)
         }
     }
 
-    private static func deriveAppId(from name: String) -> String {
-        let slug = name
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "-")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_") }
-        return slug.isEmpty ? "app" : slug
+    private final class PublicationIO {
+        let paths: [String]
+        let staging: URL
+        let root: URL
+        var failure: Error?
+
+        init(paths: [String], staging: URL, root: URL) {
+            self.paths = paths
+            self.staging = staging
+            self.root = root
+        }
+
+        func apply(_ index: Int, _ effect: UInt8) -> UInt8 {
+            guard paths.indices.contains(index) else { return .max }
+            let fm = FileManager.default
+            let path = paths[index]
+            let src = staging.appendingPathComponent(path)
+            let dst = root.appendingPathComponent(path)
+            let backup = staging.appendingPathComponent("backup-\(index)")
+            do {
+                try SafeFileIO.assertNoSymlinkPath(relativePath: path, under: root)
+                try SafeFileIO.assertNoSymlinkPath(relativePath: path, under: staging)
+                switch effect {
+                case 0:
+                    var directory: ObjCBool = false
+                    let exists = fm.fileExists(atPath: dst.path, isDirectory: &directory)
+                    let kind: UInt8 = exists ? (directory.boolValue ? 4 : 2) : 0
+                    return kind | (fm.fileExists(atPath: src.path) ? 1 : 0)
+                case 1: try fm.moveItem(at: dst, to: backup)
+                case 2:
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try fm.moveItem(at: src, to: dst)
+                case 3: try fm.moveItem(at: dst, to: src)
+                case 4: try fm.moveItem(at: backup, to: dst)
+                default: return .max
+                }
+                return 0
+            } catch {
+                if failure == nil { failure = error }
+                return .max
+            }
+        }
+    }
+
+    static func appID(bundle: String?, name: String) throws -> String {
+        let explicit = bundle ?? ""
+        guard !explicit.utf8.contains(0) else { throw CocoaError(.coderInvalidValue) }
+        let normalized = name.lowercased().filter { $0.isASCII }
+        let input = Array((explicit + "\0" + normalized).utf8)
+        var bytes = [UInt8](repeating: 0, count: max(3, input.count))
+        let n = input.withUnsafeBufferPointer { source in
+            bytes.withUnsafeMutableBufferPointer { target in
+                faber_icon_app_id_v1(source.baseAddress, source.count, target.baseAddress, target.count)
+            }
+        }
+        guard n > 0 else { throw CocoaError(.coderInvalidValue) }
+        return String(decoding: bytes.prefix(n), as: UTF8.self)
     }
 
     private static func enumerateFiles(under rootURL: URL) throws -> (files: [String], totalBytes: Int) {

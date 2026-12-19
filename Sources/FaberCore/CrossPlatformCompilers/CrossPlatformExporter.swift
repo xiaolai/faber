@@ -207,17 +207,7 @@ public struct IconExportSource: @unchecked Sendable {
         )
 
         let bgHex = CrossPlatformImageCodec.hexString(for: project.background.fallbackFillColor)
-        let derivedAppId: String
-        if let bundleId = project.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !bundleId.isEmpty {
-            derivedAppId = bundleId
-        } else {
-            let slug = project.name
-                .lowercased()
-                .replacingOccurrences(of: " ", with: "-")
-                .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_") }
-            derivedAppId = slug.isEmpty ? "app" : slug
-        }
+        let derivedAppId = try IconExportWorkflow.appID(bundle: project.bundleIdentifier, name: project.name)
 
         let resolvedTraySource: CGImage?
         switch project.trayIcon.source {

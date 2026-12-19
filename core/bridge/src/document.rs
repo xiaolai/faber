@@ -188,3 +188,57 @@ pub extern "C" fn faber_icon_snapshot_v1(
 ) -> bool {
     run.is_some_and(|run| edit::snapshot(|step| run(ctx, step), live))
 }
+
+/// # Safety
+/// The UTF-8 path buffer and callback context must stay valid for this
+/// synchronous call. NUL separates entries, without a trailing delimiter.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_commit_v1(
+    data: *const u8,
+    len: usize,
+    ctx: *mut std::ffi::c_void,
+    run: Option<extern "C" fn(*mut std::ffi::c_void, usize, u8) -> u8>,
+) -> u8 {
+    use faber_icon::publication::{publish, Outcome};
+    let Some(run) = run else {
+        return Outcome::Failed as u8;
+    };
+    if data.is_null() || len > isize::MAX as usize {
+        return Outcome::Failed as u8;
+    }
+    let Ok(text) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(data, len) }) else {
+        return Outcome::Failed as u8;
+    };
+    let paths: Vec<_> = text.split('\0').collect();
+    publish(&paths, |i, op| {
+        let value = run(ctx, i, op as u8);
+        (value != u8::MAX).then_some(value)
+    }) as u8
+}
+
+/// # Safety
+/// Input is a UTF-8 pair separated by NUL. Output is a disjoint writable buffer
+/// of capacity bytes. No memory is retained.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_app_id_v1(
+    input: *const u8,
+    len: usize,
+    output: *mut u8,
+    capacity: usize,
+) -> usize {
+    if input.is_null() || output.is_null() || len > isize::MAX as usize {
+        return 0;
+    }
+    let Ok(text) = std::str::from_utf8(unsafe { std::slice::from_raw_parts(input, len) }) else {
+        return 0;
+    };
+    let Some((explicit, name)) = text.split_once('\0') else {
+        return 0;
+    };
+    let result = faber_icon::publication::application_id(explicit, name);
+    if result.len() > capacity {
+        return 0;
+    }
+    unsafe { std::ptr::copy_nonoverlapping(result.as_ptr(), output, result.len()) };
+    result.len()
+}

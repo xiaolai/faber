@@ -28,7 +28,7 @@ struct WorkbenchSmokeTests {
         }
     }
 
-    @Test(arguments: ["pass", "digest", "wrongDigest", "pathOnly", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "hitArea", "stop"])
+    @Test(arguments: ["pass", "malformedFrame", "digest", "wrongDigest", "pathOnly", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "hitArea", "stop"])
     func fullLoop(_ fault: String) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -68,7 +68,7 @@ struct WorkbenchSmokeTests {
                 if fault == "route" && epoch == 2 { throw JSONRPCError(code: -32602, message: "undeclared route") }
                 return .object(["resultsBySession": .object(["owned": .object([
                     "epoch": .unsigned(epoch), "status": .string(fault == "sampled" ? "sampled" : "settled"),
-                    "frameSha256": .string(String(repeating: fault == "duplicate" || epoch == 2 ? "a" : "b", count: 64))
+                    "frameSha256": .string(String(repeating: fault == "malformedFrame" ? "z" : (fault == "duplicate" || epoch == 2 ? "a" : "b"), count: 64))
                 ])])])
             case "inspect":
                 let request = try params.decode(InspectRequest.self)
