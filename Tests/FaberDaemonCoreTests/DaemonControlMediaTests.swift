@@ -18,9 +18,29 @@ struct DaemonControlMediaTests {
         #expect(DaemonRouter.needsPreviewProducer(.android, device: nil))
     }
 
+    @Test func mobilePreviewSeedIsBoundAndNeverClaimsSettledEvidence() throws {
+        for platform in [FaberPlatform.ios, .android, .harmony] {
+            #expect(DaemonRouter.isMobilePreview(platform))
+        }
+        for platform in [FaberPlatform.web, .linux, .windows, .macos] {
+            #expect(!DaemonRouter.isMobilePreview(platform))
+        }
+        let image = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let packet = try DaemonRouter.previewFrame(.init(png: image, scale: 3, captureKind: .continuousVideo),
+                                                    session: "mobile", epoch: 9)
+        #expect(packet.payload == image && packet.header.flags == [.keyframe])
+        #expect(packet.header.captureKind == .continuousVideo && packet.header.codec == .png)
+        #expect(packet.header.sessionHash == MediaFrameHeader.sessionHash("mobile") && packet.header.generation == 9)
+        #expect(packet.header.width == 1 && packet.header.height == 1)
+        #expect(throws: JSONRPCError.self) {
+            try DaemonRouter.previewFrame(.init(png: Data(), scale: 3, captureKind: .continuousVideo),
+                                          session: "mobile", epoch: 9)
+        }
+    }
+
     @Test func firstFrameBudgetCoversColdStartupWithoutChangingControlDeadlines() {
         let client = FaberDaemonClient()
-        #expect(client.mediaHandshakeTimeout >= 45 + 9 + 8 + 9)
+        #expect(client.mediaHandshakeTimeout >= 45 + 21 + 8 + 9)
         #expect(client.timeout == 30)
         #expect(FaberDaemonClient(timeout: 120).mediaHandshakeTimeout == 120)
     }

@@ -914,11 +914,15 @@ final class DaemonRouter: Sendable {
                 let preference = try value.decode(Preference.self)
                 guard faber_preview_rate_v1(Int64(preference.maxFps ?? 30)) else { throw JSONRPCError.invalid() }
                 if !media.hasFrame(session: id, generation: current.epoch) {
-                    // A viewer joining a quiet target needs an initial frame. This
-                    // preview must not supersede the agent’s current snapshot.
-                    let request = try InspectRequest(session: id, epoch: current.epoch, timeoutMs: 10_000)
-                    let preview = try runtime.inspect(request, session: current)
-                    try persist(preview, in: current, previewOnly: true)
+                    // A quiet mobile guest needs the first video frame, not
+                    // an accessibility snapshot of a still-booting launcher.
+                    if Self.isMobilePreview(current.platform), let sessions = runtime as? RuntimeSessions {
+                        _ = try publishNativePreview(current, sessions: sessions)
+                    } else {
+                        let request = try InspectRequest(session: id, epoch: current.epoch, timeoutMs: 10_000)
+                        let preview = try runtime.inspect(request, session: current)
+                        try persist(preview, in: current, previewOnly: true)
+                    }
                 }
                 let peer = DaemonServer.requestPeer
                 let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
@@ -943,7 +947,34 @@ final class DaemonRouter: Sendable {
     // notifications and shell animations). Keep the sampled stream running.
     static func needsPreviewProducer(_ platform: FaberPlatform, device: String?) -> Bool {
         if platform == .linux { return LocalVMManager.isManagedLinuxDesktop(.linux, name: device) }
-        return [.ios, .android, .harmony].contains(platform)
+        return isMobilePreview(platform)
+    }
+
+    static func isMobilePreview(_ platform: FaberPlatform) -> Bool {
+        [.ios, .android, .harmony].contains(platform)
+    }
+
+    static func previewFrame(_ frame: NativeFrame, session: String, epoch: UInt64) throws -> MediaFrame {
+        let jpeg = frame.png.starts(with: [0xff, 0xd8])
+        guard jpeg || frame.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+              frame.png.count <= MediaFrameHeader.maxPayloadSize,
+              let size = LayerNormalizer.rasterDimensions(from: frame.png),
+              let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height) else {
+            throw JSONRPCError.offline("Invalid guest preview")
+        }
+        let now = DispatchTime.now().uptimeNanoseconds
+        let header = try MediaFrameHeader(codec: jpeg ? .jpeg : .png, captureKind: frame.captureKind, flags: [.keyframe],
+            sessionHash: MediaFrameHeader.sessionHash(session), generation: epoch, seq: now, ptsNs: now,
+            width: width, height: height, payloadLen: UInt32(frame.png.count))
+        return MediaFrame(header: header, payload: frame.png)
+    }
+
+    private func publishNativePreview(_ current: Session, sessions: RuntimeSessions) throws -> Bool {
+        let frame = try sessions.native.preview(sessions.nativeGuest(current))
+        let packet = try Self.previewFrame(frame, session: current.session, epoch: current.epoch)
+        try ledger.recordCaptureKind(frame.captureKind, session: current)
+        try media.publish(packet)
+        return frame.captureKind == .sampledPreview
     }
 
     /// One producer per subscribed guest. No preview traffic is written into
@@ -962,19 +993,7 @@ final class DaemonRouter: Sendable {
                             return nil
                         }
                         try self.requireCapability(.capture, for: current)
-                        let frame = try sessions.native.preview(sessions.nativeGuest(current))
-                        guard let size = LayerNormalizer.rasterDimensions(from: frame.png),
-                              let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
-                              frame.png.count <= MediaFrameHeader.maxPayloadSize else {
-                            throw JSONRPCError.offline("Invalid guest preview")
-                        }
-                        try self.ledger.recordCaptureKind(frame.captureKind, session: current)
-                        let now = DispatchTime.now().uptimeNanoseconds
-                        let header = try MediaFrameHeader(codec: .png, captureKind: frame.captureKind, flags: [.keyframe],
-                            sessionHash: MediaFrameHeader.sessionHash(id), generation: current.epoch, seq: now, ptsNs: now,
-                            width: width, height: height, payloadLen: UInt32(frame.png.count))
-                        try self.media.publish(MediaFrame(header: header, payload: frame.png))
-                        return frame.captureKind == .sampledPreview
+                        return try self.publishNativePreview(current, sessions: sessions)
                     }
                     guard let sampled else { return }
                     failures = 0
