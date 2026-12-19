@@ -1,0 +1,12 @@
+#pragma once
+#include <stdint.h>
+
+// Pressure 0 normal, 1 warning, 2 critical. Disk 0 skip, 1 unknown, 2 measured.
+// Result 0 admit, 1 critical, 2 heavy limit, 3 RAM, 4 unknown disk, 5 insufficient disk.
+uint8_t faber_admission_v1(uint8_t pressure, uint8_t heavy, uint64_t active, uint64_t slots,
+                           uint64_t reserved, uint64_t request, uint64_t limit,
+                           uint8_t disk, uint64_t available, uint64_t required);
+uint8_t faber_evictable_v1(uint8_t pressure, uint8_t background, uint8_t suspended, uint8_t web);
+// Signed host priorities are encoded in ascending order with their sign bit flipped.
+uint8_t faber_evict_before_v1(uint8_t pressure, uint64_t priority, uint64_t last_use,
+                              uint64_t other_priority, uint64_t other_last_use);

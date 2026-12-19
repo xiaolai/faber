@@ -8,6 +8,22 @@ import Testing
 struct ResourceGovernorTests {
     private let gib = ResourceGovernor.gib
 
+    @Test func pressureUsesSignedPriorityAndOnlyEligibleGuests() throws {
+        let governor = ResourceGovernor(physicalRAM: 64 * gib, capacity: { _ in .max })
+        for (id, platform) in [("web", FaberPlatform.web), ("older", .linux), ("newer", .macos)] {
+            try governor.admit(.init(platform: platform), id: id)
+            governor.touch(id, background: true, priority: id == "older" ? Int.max : Int.min)
+        }
+        #expect(governor.pressureChanged(.normal) == nil)
+        #expect(governor.pressureChanged(.warning)?.id == "older")
+        let token = try #require(governor.pressureChanged(.critical))
+        #expect(token.id == "newer")
+        governor.touch("newer", background: false)
+        #expect(!governor.isCurrent(token))
+        governor.markSuspended("older")
+        #expect(governor.pressureChanged(.critical) == nil)
+    }
+
     @Test func ceilingAndPausedGuests() throws {
         for (memory, expected) in [(8, 0), (10, 0), (16, 6 * gib), (32, 96 * gib / 5), (64, 192 * gib / 5)] {
             #expect(ResourceGovernor(physicalRAM: UInt64(memory) * gib).ceilingBytes == expected)

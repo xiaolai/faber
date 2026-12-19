@@ -1,0 +1,70 @@
+#[total]
+pub fn admission(p:u64, h:u64, a:u64, s:u64, r:u64, q:u64, l:u64, d:u64, f:u64, n:u64) -> u64
+    ensures { p ≡ 2 → result ≡ 1 }
+    ensures { result ≡ 0 → p < 2 }
+    ensures { result ≡ 0 → h ≡ 1 → a < s }
+    ensures { result ≡ 0 → l < 18446744073709551615 → r + q ≤ l }
+    ensures { result ≡ 0 → d ≡ 2 → n ≤ f }
+    ensures { d ≡ 1 → 0 < result }
+    ensures { p < 2 → h ≡ 0 → r + q ≤ l → d ≡ 2 → n ≤ f → result ≡ 0 }
+{
+    if p >= 2 { 1 }
+    else if h != 0 && a >= s { 2 }
+    else if l != u64::MAX && (r > l || q > l - r) { 3 }
+    else if d == 0 { 0 }
+    else if d != 2 { 4 }
+    else if f < n { 5 }
+    else { 0 }
+}
+
+#[total]
+pub fn eligible(p:u64, b:u64, u:u64, w:u64) -> u64
+    ensures { result ≡ 1 → (0 < p) × (b ≡ 1) × (u ≡ 0) × (w ≡ 0) }
+    ensures { p ≡ 0 → result ≡ 0 }
+    ensures { b ≡ 0 → result ≡ 0 }
+    ensures { (p ≡ 1) ⊎ (p ≡ 2) → b ≡ 1 → u ≡ 0 → w ≡ 0 → result ≡ 1 }
+{
+    if (p == 1 || p == 2) && b == 1 && u == 0 && w == 0 { 1 } else { 0 }
+}
+
+#[total]
+pub fn before(p:u64, i:u64, t:u64, j:u64, v:u64) -> u64
+    ensures { p ≡ 2 → i < j → result ≡ 1 }
+    ensures { p ≡ 2 → j < i → result ≡ 0 }
+    ensures { p ≡ 1 → t < v → result ≡ 1 }
+    ensures { p ≡ 1 → v ≤ t → result ≡ 0 }
+    ensures { i ≡ j → t < v → result ≡ 1 }
+    ensures { i ≡ j → v ≤ t → result ≡ 0 }
+{
+    if p == 2 && i != j {
+        if i < j { 1 } else { 0 }
+    } else if t < v { 1 } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let p: u64 = fields.next().unwrap().parse().unwrap();
+        let h: u64 = fields.next().unwrap().parse().unwrap();
+        let a: u64 = fields.next().unwrap().parse().unwrap();
+        let s: u64 = fields.next().unwrap().parse().unwrap();
+        let r: u64 = fields.next().unwrap().parse().unwrap();
+        let q: u64 = fields.next().unwrap().parse().unwrap();
+        let l: u64 = fields.next().unwrap().parse().unwrap();
+        let d: u64 = fields.next().unwrap().parse().unwrap();
+        let f: u64 = fields.next().unwrap().parse().unwrap();
+        let n: u64 = fields.next().unwrap().parse().unwrap();
+        let b: u64 = fields.next().unwrap().parse().unwrap();
+        let u: u64 = fields.next().unwrap().parse().unwrap();
+        let w: u64 = fields.next().unwrap().parse().unwrap();
+        let i: u64 = fields.next().unwrap().parse().unwrap();
+        let t: u64 = fields.next().unwrap().parse().unwrap();
+        let j: u64 = fields.next().unwrap().parse().unwrap();
+        let v: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        println!("{} {} {}", admission(p,h,a,s,r,q,l,d,f,n), eligible(p,b,u,w), before(p,i,t,j,v));
+    }
+}

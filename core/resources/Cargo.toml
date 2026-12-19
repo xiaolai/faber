@@ -1,0 +1,6 @@
+[package]
+name = "faber-resources"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Faber host admission and eviction policy"

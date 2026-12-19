@@ -2,6 +2,9 @@ import Dispatch
 import FaberProtocol
 import Foundation
 import Synchronization
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 
 /// Admission is atomic, including starts that are still waiting for a driver.
 /// The owner releases a reservation only after observing the guest's exit.
@@ -510,7 +513,8 @@ public final class ResourceGovernor: Sendable {
         }
 
         // 4. Critical memory pressure blocks new starts.
-        if state.pressure == .critical {
+        let admission = hostDecision(current, heavy: addsHeavyVM, adding: incrementalHostRAM)
+        if admission == .pressure {
             return PreflightResult(
                 availability: .unavailable,
                 displayState: .unavailable,
@@ -544,7 +548,7 @@ public final class ResourceGovernor: Sendable {
                 usageSnapshot: current
             )
         }
-        if addsHeavyVM && current.activeHeavyVMs >= maxActiveHeavyVMs {
+        if admission == .slots {
             return PreflightResult(
                 availability: .queued,
                 displayState: .queued,
@@ -560,7 +564,7 @@ public final class ResourceGovernor: Sendable {
                 usageSnapshot: current
             )
         }
-        if current.reservedBytes.addingSaturated(incrementalHostRAM) > ceilingBytes {
+        if admission == .memory {
             return PreflightResult(
                 availability: .queued,
                 displayState: .queued,
@@ -827,18 +831,57 @@ public final class ResourceGovernor: Sendable {
 
     public var usage: Usage { inventory.withLock { usage($0) } }
 
+    private enum HostDecision: UInt8 {
+        case allow = 0, pressure, slots, memory, unknownDisk, disk
+    }
+
+    #if FABER_RUST_CORE
+    private static func pressureCode(_ pressure: Pressure) -> UInt8 {
+        switch pressure {
+        case .normal: 0
+        case .warning: 1
+        case .critical: 2
+        }
+    }
+    #endif
+
+    // Keep the lock, inventory and volume probes in Swift. The preflight flow
+    // checks disk first and queues shortages, whereas direct admission refuses.
+    private func hostDecision(_ current: Usage, heavy: Bool, adding ram: UInt64,
+                              checkDisk: Bool = false, available: UInt64? = nil,
+                              required: UInt64 = 0) -> HostDecision {
+        #if FABER_RUST_CORE
+        let code = faber_admission_v1(
+            Self.pressureCode(current.pressure), heavy ? 1 : 0,
+            UInt64(current.activeHeavyVMs), UInt64(current.maxActiveHeavyVMs),
+            current.reservedBytes, ram, current.memoryCeilingBytes,
+            checkDisk ? (available == nil ? 1 : 2) : 0, available ?? 0, required)
+        return HostDecision(rawValue: code) ?? .pressure
+        #else
+        if current.pressure == .critical { return .pressure }
+        if heavy && current.activeHeavyVMs >= current.maxActiveHeavyVMs { return .slots }
+        if current.reservedBytes.addingSaturated(ram) > current.memoryCeilingBytes { return .memory }
+        if checkDisk && available == nil { return .unknownDisk }
+        if let available, available < required { return .disk }
+        return .allow
+        #endif
+    }
+
     private func check(_ state: Inventory, adding ram: UInt64, heavy: Bool, growth: UInt64, at url: URL?,
                        checkDisk: Bool = true) throws {
         let current = usage(state)
         let required = Self.diskFloorBytes.addingSaturated(current.cloneGrowthBytes).addingSaturated(growth)
         let available = checkDisk ? capacity(url ?? volume) : nil
         let reason: String
-        if state.pressure == .critical { reason = "Critical memory pressure" }
-        else if heavy && current.activeHeavyVMs >= maxActiveHeavyVMs { reason = "Heavy VM limit reached" }
-        else if current.reservedBytes.addingSaturated(ram) > ceilingBytes { reason = "Managed RAM ceiling exceeded" }
-        else if checkDisk && available == nil { reason = "Cannot determine APFS capacity" }
-        else if let available, available < required { reason = "Insufficient APFS copy-on-write headroom" }
-        else { return }
+        switch hostDecision(current, heavy: heavy, adding: ram, checkDisk: checkDisk,
+                            available: available, required: required) {
+        case .allow: return
+        case .pressure: reason = "Critical memory pressure"
+        case .slots: reason = "Heavy VM limit reached"
+        case .memory: reason = "Managed RAM ceiling exceeded"
+        case .unknownDisk: reason = "Cannot determine APFS capacity"
+        case .disk: reason = "Insufficient APFS copy-on-write headroom"
+        }
         throw Refusal(reason: reason, usage: current, requestedBytes: ram, requiredDiskBytes: required,
                       availableDiskBytes: available)
     }
@@ -926,6 +969,21 @@ public final class ResourceGovernor: Sendable {
     public func pressureChanged(_ pressure: Pressure) -> Eviction? {
         inventory.withLock { state in
             state.pressure = pressure
+            #if FABER_RUST_CORE
+            let code = Self.pressureCode(pressure)
+            // Flip the sign bit to encode signed priorities in unsigned sort order.
+            func rank(_ priority: Int) -> UInt64 {
+                UInt64(bitPattern: Int64(priority)) ^ (UInt64(1) << 63)
+            }
+            let candidate = state.entries.filter {
+                faber_evictable_v1(code, $0.value.background ? 1 : 0,
+                                   $0.value.state == .suspended ? 1 : 0,
+                                   $0.value.reservation.platform == .web ? 1 : 0) == 1
+            }.min { lhs, rhs in
+                faber_evict_before_v1(code, rank(lhs.value.priority), lhs.value.lastUse,
+                                      rank(rhs.value.priority), rhs.value.lastUse) == 1
+            }
+            #else
             guard pressure != .normal else { return nil }
             let candidate = state.entries.filter {
                 $0.value.background && $0.value.state != .suspended && $0.value.reservation.platform != .web
@@ -935,6 +993,7 @@ public final class ResourceGovernor: Sendable {
                 }
                 return lhs.value.lastUse < rhs.value.lastUse
             }
+            #endif
             return candidate.map { Eviction(id: $0.key, pressure: pressure, lastUse: $0.value.lastUse) }
         }
     }
