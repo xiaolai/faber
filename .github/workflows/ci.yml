@@ -8,7 +8,7 @@ on:
 
 jobs:
   review-core:
-    name: Standalone Rust Review Core
+    name: Standalone Rust Core
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

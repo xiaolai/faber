@@ -4,6 +4,7 @@ mod review;
 mod visual;
 pub use faber_conformance::*;
 pub use faber_evidence::*;
+pub use faber_icon::*;
 pub use faber_parity::*;
 pub use faber_policy::*;
 pub use faber_project::*;

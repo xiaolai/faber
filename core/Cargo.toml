@@ -1,3 +1,3 @@
 [workspace]
-members = ["review", "policy", "visual", "resources", "workbench", "parity", "conformance", "project", "evidence", "bridge"]
+members = ["review", "policy", "visual", "resources", "workbench", "parity", "conformance", "project", "evidence", "icon", "bridge"]
 resolver = "2"

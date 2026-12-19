@@ -20,3 +20,4 @@ faber-parity = { path = "../parity" }
 faber-conformance = { path = "../conformance" }
 faber-project = { path = "../project" }
 faber-evidence = { path = "../evidence" }
+faber-icon = { path = "../icon" }

@@ -8,6 +8,7 @@ version = "0.1.0"
 dependencies = [
  "faber-conformance",
  "faber-evidence",
+ "faber-icon",
  "faber-parity",
  "faber-policy",
  "faber-project",
@@ -23,6 +24,10 @@ version = "0.1.0"
 
 [[package]]
 name = "faber-evidence"
+version = "0.1.0"
+
+[[package]]
+name = "faber-icon"
 version = "0.1.0"
 
 [[package]]

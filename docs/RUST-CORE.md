@@ -65,3 +65,30 @@ Build the archive for the target architecture and profile before linking the con
 6. Run the full Swift suite, independent Cargo checks, offline packaging and isolated platform tests. For visible changes inspect populated, scrolled, interactive and preference-enabled states. Save source-bound verification evidence separately. Roll back with a known working build and compatible persisted data.
 
 The offline check in [check-review-core.sh](../scripts/check-review-core.sh) started with a dependency-free pilot. When splitting crates, distinguish reviewed workspace edges from external dependencies, reject paths leaving the product tree and test each packaged archive from clean sources. An application service must never depend on the verification workspace. A report proves only what it lists. A bounded comparison is evidence of agreement on sampled inputs and cannot prove that the Rust program is equivalent for all inputs.
+
+## Current implementation
+
+The packaged app, CLI and daemon use the static library in [core/bridge](../core/bridge/). Build them with `scripts/build-app.sh` or `scripts/with-rust.sh build`. The wrapper compiles Cargo offline, keys the archive path by content to invalidate the Swift link step, and enables `FABER_RUST_CORE`. An error in a linked decision never selects Swift at runtime. Plain `swift test` remains a reference build during migration. Test the packaged path separately with `scripts/with-rust.sh test`. Neither build needs a proof tool.
+
+The following decisions have moved into Rust. The last column identifies work left in the host. An entire row is not yet a portable end-to-end service.
+
+| Crate under core | Rust decisions in linked builds | Remaining host work |
+|---|---|---|
+| review | Lease transitions, delivery and observation checks, replay currency | Authorization, capture, version creation, transactions, event persistence |
+| project | Posture validity, foldable eligibility, platform order, device and viewport defaults | YAML parsing, discovery, explicit overrides, starter projects |
+| evidence | Design lease and replay eligibility, pin verification and verdict | Identity lookup, evidence gathering, history and export |
+| visual | Masked pixel classification, coverage, RGBA heatmap, RGB windowed SSIM | Decode, mask rasterization, dHash, final thresholds, structural and run comparisons |
+| policy | Optical limits and warning flags shared by audit and inspector | Ink and contrast measurement, localization |
+| icon | Document constraints, background plate selection and layer move ranks | Layer identity, asset management, transformations, undo, rendering, export |
+| conformance | Blocking status, skipped and failed audits, desktop exit policy, SDK freshness | Analyzer execution, source parsing, registry storage, diagnostics |
+| resources | Admission, eviction eligibility and priority | Inventory, locks, actual reservations, checkpoints and recovery |
+| parity | Hint precedence and thresholds for geometry, style and scrolling | Browser sessions, DOM matching, evidence and navigation |
+| workbench | Compare eligibility, column limit, posture visibility and broadcast | Selection, drafts, window routing, session coordination |
+
+The domain CLIs expose numerical test inputs with `--json`. They are not wire replacements for existing `faber` commands. The latter retain their public receipt formats. The C header in [FaberExports.h](../Sources/FaberRust/include/FaberExports.h) is the native entry point. Keep the numeric ID maps in each header local to that ABI. The icon and project platform IDs have different meanings.
+
+### Next service boundary
+
+Move one whole transaction at a time. Begin with an authorized Review issue command. Supply a snapshot including the current revision, cursor, prior operation receipt, caller scope and clock. Let the portable application layer own ordering, validations, next state and event construction. Have the host atomically persist those results under an expected cursor. Return the stored receipt on retry. Exercise conflicts across processes and crash recovery before retiring the legacy path. Extend that interface to project edits and pin updates. VM commands also need durable intent and reconciliation before an adapter can safely repeat an external action.
+
+The current build still contains Swift reference implementations, direct GUI persistence and macOS-specific services. Delete each reference after its replacement runs through the default build graph and the compatibility fixtures can exercise it independently. Full platform ports require additional native bindings and host capability tests.

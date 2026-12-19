@@ -1,6 +1,6 @@
 # Faber Architecture
 
-**Faber Review** (`review.faber.app`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench on one shared Swift + Python core so the macOS SwiftUI Studio and the headless `faber` CLI / `faberd` daemon execute the exact same pipelines.
+**Faber Review** (`review.faber.app`) unifies Icon Studio, Conformance Gate / Design Atlas, and the CLI-first Multi-OS Operate Workbench through Swift host services, portable Rust decisions and Python analysis tools. The [Rust migration inventory](RUST-CORE.md) tracks the responsibilities that still live in clients. Product builds call the static archive through versioned C functions. The application owns platform effects and the daemon owns ledger commits.
 
 ```text
 +-----------------------------------------------------------------------------+

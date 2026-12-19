@@ -8,3 +8,4 @@
 #include "FaberConformancePolicy.h"
 #include "FaberProject.h"
 #include "FaberEvidence.h"
+#include "FaberIcon.h"

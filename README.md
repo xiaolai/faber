@@ -24,7 +24,7 @@ Starting with 0.4.0 build 11, use **Check for Updates** in Faber. Sparkle checks
 
 ### Compare GNOME and KDE
 
-The Direct build can run Mochie’s GTK and Kirigami clients side by side in separate local Linux guests. [Set up both previews](examples/linux-desktops.md), apply the same scene, and pin feedback to one client. The previews use headless Sway, so shell integration still needs testing in GNOME Shell and Plasma.
+The Direct build can run Mochie’s GTK and Kirigami clients side by side in separate local Linux guests. [Set up both previews](examples/linux-desktops.md), apply the same scene, and pin feedback to one client. New guests run GNOME Shell and Plasma on virtual displays. Check the observed desktop to distinguish them from legacy Sway sessions.
 
 ### Review a PNG
 
@@ -71,11 +71,13 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 
 ## Build from source
 
-The [Rust Review pilot](verification/README.md) has an independent Cargo build and an optional verification workflow. The Mac app and CLI still use the Swift engine.
+Packaged builds require a recent stable Rust toolchain with Cargo on the build machine. The [Rust workspace](docs/RUST-CORE.md) links statically into the Swift host. The [model verification workflow](verification/README.md) runs separately. Users need neither toolchain.
 
 ```bash
-# Run all Swift tests
+# Run both the Swift reference path and the production Rust path
 swift test
+bash scripts/with-rust.sh test
+bash scripts/check-review-core.sh
 
 # Run Python conformance & capture driver test suite
 pytest conformance/tests -q
