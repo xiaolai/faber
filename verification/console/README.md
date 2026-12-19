@@ -15,7 +15,7 @@ compare the candidate with the tracked file, and review its SHA-256 pin in
 `assurance.py` independently. The full gate never rewrites the vector file.
 
 ```sh
-python3 verification/console/vectors.py "$out/model" > "$out/candidate.json"
+python3 scripts/check-console-oracle.py "$out/model" > "$out/candidate.json"
 diff -u verification/console/vectors.json "$out/candidate.json"
 python3 verification/console/assurance.py "$out/model"
 ```
