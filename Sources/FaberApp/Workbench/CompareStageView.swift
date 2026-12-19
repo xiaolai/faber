@@ -220,16 +220,9 @@ struct CompareStageView: View {
                         _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
                     }
                 },
-                onInteractiveTap: { nx, ny in
-                    viewModel.focusTarget(target.id)
-                    Task {
-                        await viewModel.forwardInteractiveTap(
-                            targetId: target.id,
-                            normalizedX: nx,
-                            normalizedY: ny
-                        )
-                    }
-                },
+                inputSource: viewModel.previewInputSource(for: target.id),
+                onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },
+                onSelectPreview: { viewModel.focusTarget(target.id) },
                 onViewportReadoutChange: { readout in
                     if let readout {
                         if columnReadouts[target.id] != readout {

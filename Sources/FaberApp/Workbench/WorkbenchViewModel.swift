@@ -36,13 +36,19 @@ final class WorkbenchViewModel {
         manifest.targets.sorted { $0.key < $1.key }.first { $0.value.platform == .web }?.value.app
     }
     var selectedDeviceClass: WorkbenchDeviceClass = .desktop
-    var focusedTargetId: String = ""
+    var focusedTargetId: String = "" {
+        didSet { if focusedTargetId != oldValue { previewQueue.removeAll() } }
+    }
     var compareTargetIds: [String] = []
     var allowCrossClassCompare: Bool = false
     var compareOverflowRequests: [String] = []
     var scaleMode: StageScaleMode = .fit
     var inspectionOverlay: InspectionOverlayMode = .off
-    var isLiveFrameHeld: Bool = false
+    var isLiveFrameHeld: Bool = false {
+        didSet { if isLiveFrameHeld { previewQueue.removeAll() } }
+    }
+    @ObservationIgnored var previewQueue: [(PreviewInputSource, ActRequest.Action)] = []
+    @ObservationIgnored var previewDispatch: Task<Void, Never>?
 
     // MARK: - Inspector Broadcast & Scenario Controls
     private var preferredScreenID = ""
@@ -88,7 +94,9 @@ final class WorkbenchViewModel {
     var higAtlasNeedsAttention: Bool = false
 
     // MARK: - Confirm-First Smart Pins
-    var isPinModeEnabled: Bool = false
+    var isPinModeEnabled: Bool = false {
+        didSet { if isPinModeEnabled { previewQueue.removeAll() } }
+    }
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []
     var unsyncedPinIDs: Set<String> = []

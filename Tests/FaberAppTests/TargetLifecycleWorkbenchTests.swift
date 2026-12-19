@@ -156,6 +156,13 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
                                       consistency: .unstable, settle: .timeout)
     }
 
+    var inputRequests: [PreviewInputRequest] = []
+    var inputError: DaemonClientError?
+    func previewInput(_ request: PreviewInputRequest) async throws {
+        lock.withLock { inputRequests.append(request) }
+        if let inputError { throw inputError }
+    }
+
     func act(request: ActRequest) async throws -> ActReceipt {
         throw DaemonClientError.invalidResponse("mock act skipped")
     }
@@ -337,6 +344,81 @@ struct TargetLifecycleWorkbenchTests {
         #expect(kde.staticFindingCount == 1 && kde.assetFindingCount == 1)
         #expect(vm.targetState(id: "gtk")?.auditReceipt == gnome.receipt)
         #expect(vm.lastStaticAuditSummary?.contains("Static checks only") == true)
+    }
+
+    @Test func directInputRequiresTheDisplayedSessionButNoInspection() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        defer { vm.stopDaemonStreams() }
+        bridge.sessions = [
+            DaemonSessionSummary(session: "preview", targetId: "gtk", platform: "linux", epoch: 3,
+                                 device: "faber-linux-gnome", manifestPath: vm.sessionManifestURL?.path)
+        ]
+        vm.focusTarget("gtk")
+        await vm.connectAndSyncWithDaemon()
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        func frame(seq: UInt64, width: UInt16) throws -> MediaFrame {
+            let header = try MediaFrameHeader(codec: .png, captureKind: .sampledPreview,
+                sessionHash: MediaFrameHeader.sessionHash("preview"), generation: 3, seq: seq, ptsNs: seq,
+                width: width, height: 1, payloadLen: UInt32(png.count))
+            return MediaFrame(header: header, payload: png)
+        }
+        vm.ingestMediaFrame(try frame(seq: 1, width: 2))
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        vm.ingestMediaFrame(try frame(seq: 2, width: 1))
+        #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
+        let source = try #require(vm.previewInputSource(for: "gtk"))
+        let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.25])
+        let key = try #require(PreviewInputSource.keyboard(.return, characters: "", modifiers: []))
+        let letter = try #require(PreviewInputSource.keyboard("p", characters: "p", modifiers: []))
+        #expect(key.key == "Enter" && letter.text == "p")
+        #expect(PreviewInputSource.keyboard("p", characters: "p", modifiers: [.command]) == nil)
+        let scroll = try ActRequest.Action(op: .scroll, norm: [0.2, 0.3], delta: [0, 20])
+        let inputs = [tap, letter, key, scroll]
+        for action in inputs { vm.enqueuePreviewInput(action, from: source) }
+        await vm.previewDispatch?.value
+        #expect(bridge.inputRequests.map(\.action) == inputs)
+        #expect(bridge.inputRequests.allSatisfy { $0.session == "preview" && $0.epoch == 3 && $0.width == 1 && $0.height == 1 })
+
+        vm.isLiveFrameHeld = true
+        vm.enqueuePreviewInput(tap, from: source)
+        vm.isLiveFrameHeld = false
+        vm.isPinModeEnabled = true
+        vm.enqueuePreviewInput(tap, from: source)
+        vm.isPinModeEnabled = false
+        vm.focusTarget("qt")
+        vm.enqueuePreviewInput(tap, from: source)
+        vm.focusTarget("gtk")
+        #expect(vm.previewDispatch == nil)
+        vm.enqueuePreviewInput(letter, from: source)
+        vm.toggleHoldLiveFrame()
+        vm.toggleHoldLiveFrame()
+        await vm.previewDispatch?.value
+        #expect(bridge.inputRequests.map(\.action) == inputs)
+        bridge.inputError = .invalidResponse("Lost reply")
+        vm.enqueuePreviewInput(tap, from: source)
+        vm.enqueuePreviewInput(letter, from: source)
+        await vm.previewDispatch?.value
+        #expect(bridge.inputRequests.map(\.action) == inputs + [tap])
+        #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
+
+        let idx = try #require(vm.targets.firstIndex(where: { $0.id == "gtk" }))
+        vm.targets[idx].epoch = 4
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        vm.targets[idx].epoch = 3
+        vm.targets[idx].bindSession("another")
+        vm.enqueuePreviewInput(tap, from: source)
+        #expect(vm.previewDispatch == nil)
+    }
+
+    @Test func previewSwipeUsesFramePixels() throws {
+        let source = PreviewInputSource(targetID: "phone", session: "session", ticket: UUID(), epoch: 1,
+                                        width: 1080, height: 1920)
+        let swipe = try source.swipe(from: .init(x: 0.5, y: 0.75), to: .init(x: 0.25, y: 0.125), duration: 0.2)
+        #expect(swipe.xy == [540, 1440])
+        #expect(swipe.endXY == [270, 240])
+        #expect(swipe.durationMs == 200)
     }
 
     @Test func mediaFailureCannotLeaveATileLiveOrInvalidateANewerSubscription() async throws {

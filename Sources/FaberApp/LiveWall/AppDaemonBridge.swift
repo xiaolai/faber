@@ -216,6 +216,7 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
     ) async throws -> [String: TargetSetSessionResult]
     func inspect(request: InspectRequest) async throws -> InspectObservation
     func act(request: ActRequest) async throws -> ActReceipt
+    func previewInput(_ request: PreviewInputRequest) async throws
     func runMatrix(manifestPath: String, targets: [String]?, scenarios: [String]?, routes: [String]?) async throws -> MatrixRunResult
     func runDiff(beforePath: String, afterPath: String) async throws -> DiffRunResult
     func runAudit(targetPath: String?, session: String?, snapshot: String?, platform: FaberPlatform) async throws -> FaberProtocol.AuditReceipt
@@ -497,6 +498,14 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     func inspect(request: InspectRequest) async throws -> InspectObservation {
         let value = try await call(method: "inspect", params: try JSONValue(encoding: request))
         return try decodeValue(InspectObservation.self, from: value)
+    }
+
+    func previewInput(_ request: PreviewInputRequest) async throws {
+        let result = try await call(method: "preview.input", params: try JSONValue(encoding: request))
+        guard case .object(let receipt) = result, receipt["dispatched"] == .bool(true),
+              receipt["effect"] == .string("unverified") else {
+            throw DaemonClientError.invalidResponse("Unexpected preview input receipt. The result is unknown.")
+        }
     }
 
     func act(request: ActRequest) async throws -> ActReceipt {
@@ -790,6 +799,10 @@ struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     }
 
     func inspect(request: InspectRequest) async throws -> InspectObservation {
+        throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
+    }
+
+    func previewInput(_ request: PreviewInputRequest) async throws {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
     }
 

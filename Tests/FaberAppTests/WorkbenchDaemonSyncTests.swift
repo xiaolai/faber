@@ -278,6 +278,14 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                 "streamToken": .string(token),
                 "generation": .integer(1),
             ]))
+        case "preview.input":
+            guard let request = try? params?.decode(PreviewInputRequest.self),
+                  request.session == "s-web-1", request.epoch == 1, request.width == 800, request.height == 600,
+                  request.action.norm == [0.2, 0.4] else {
+                return .error(id: id, error: .init(code: -32602, message: "Wrong preview input"))
+            }
+            if case .dropSocketAfterDispatch = actBehavior { return nil }
+            return .result(id: id, value: .object(["dispatched": .bool(true), "effect": .string("unverified")]))
         case "target.set":
             let (behavior, nextEpoch) = lock.withLock { () -> (TargetSetBehavior, UInt64) in
                 receivedTargetSetCount += 1
@@ -651,6 +659,19 @@ struct WorkbenchDaemonSyncTests {
         #expect(server.inspectEpochsCalled == [1, 2])
     }
 
+    @Test func previewInputRPCUsesFrameWithoutInspectOrReplay() async throws {
+        let server = try TestDaemonUnixServer(samplePNG: Self.make1x1RedPNGData(),
+            inspectPayload: Self.makeInspectObservation(), auditPayload: FaberProtocol.AuditReceipt(platform: .web, findings: []))
+        defer { server.stop() }
+        let app = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let request = try PreviewInputRequest(session: "s-web-1", epoch: 1, width: 800, height: 600,
+                                              action: .init(op: .tap, norm: [0.2, 0.4]))
+        try await app.previewInput(request)
+        server.actBehavior = .dropSocketAfterDispatch
+        await #expect(throws: DaemonClientError.self) { try await app.previewInput(request) }
+        #expect(server.methodsCalled == ["preview.input", "preview.input"])
+    }
+
     @Test("Ambiguous post-dispatch failure refreshes session.list without replay and preserves STALE_REF and OUTCOME_UNKNOWN (#2075)")
     @MainActor
     func ambiguousPostDispatchFailureRefreshesSessionsWithoutReplay() async throws {
@@ -684,7 +705,7 @@ struct WorkbenchDaemonSyncTests {
 
         // 1. Ambiguous socket drop after act dispatch -> strict OUTCOME_UNKNOWN, session.list refreshed, ZERO act replay
         server.actBehavior = .dropSocketAfterDispatch
-        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
+        await vm.forwardInspectedTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
         #expect(server.actCount == 1)
         #expect(server.methodsCalled.filter { $0 == "session.list" }.count == baselineListCount + 1)
         #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("OUTCOME_UNKNOWN") == true)
@@ -692,7 +713,7 @@ struct WorkbenchDaemonSyncTests {
 
         // 2. Stale ref returned by daemon -> strict STALE_REF, session.list refreshed, ZERO act replay
         server.actBehavior = .staleRef
-        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
+        await vm.forwardInspectedTap(targetId: "webDesktop", normalizedX: 0.25, normalizedY: 0.25)
         #expect(server.actCount == 2)
         #expect(server.methodsCalled.filter { $0 == "session.list" }.count == baselineListCount + 2)
         #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("STALE_REF") == true)
@@ -800,7 +821,7 @@ struct WorkbenchDaemonSyncTests {
         #expect(afterSet.latestObservation?.epoch == 2)
         #expect(afterSet.auditReceipt?.findings.contains(where: { $0.ruleId == "web.target.hit-area" }) == true)
 
-        await vm.forwardInteractiveTap(targetId: "webDesktop", normalizedX: 0.1, normalizedY: 0.1)
+        await vm.forwardInspectedTap(targetId: "webDesktop", normalizedX: 0.1, normalizedY: 0.1)
         #expect(vm.targetState(id: "webDesktop")?.lastError?.contains("OUTCOME_UNKNOWN") == true)
     }
 

@@ -964,7 +964,7 @@ extension WorkbenchViewModel {
         }
     }
 
-    func forwardInteractiveTap(targetId: String, normalizedX: Double, normalizedY: Double) async {
+    func forwardInspectedTap(targetId: String, normalizedX: Double, normalizedY: Double) async {
         guard let target = targetState(id: targetId),
               let sessionId = target.sessionId,
               let snapshot = target.latestObservation?.snapshot else {
@@ -993,7 +993,7 @@ extension WorkbenchViewModel {
         }
     }
 
-    private func handlePostDispatchFailure(_ error: Error, targetId: String, actionKind: String) async {
+    func handlePostDispatchFailure(_ error: Error, targetId: String, actionKind: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
 
         let agentFailure = (error as? AgentFailure) ?? (error as? DaemonClientError)?.agentFailureValue

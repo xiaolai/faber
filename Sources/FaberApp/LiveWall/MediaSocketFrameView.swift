@@ -92,7 +92,9 @@ struct MediaSocketFrameView: View {
     var onProvision: (() -> Void)? = nil
     var onHoverNormalized: ((Double, Double)?) -> Void = { _ in }
     var onPinTap: ((Double, Double) -> Void)? = nil
-    var onInteractiveTap: ((Double, Double) -> Void)? = nil
+    var inputSource: PreviewInputSource? = nil
+    var onPreviewInput: ((ActRequest.Action, PreviewInputSource) -> Void)? = nil
+    var onSelectPreview: (() -> Void)? = nil
     var onViewportReadoutChange: ((String?) -> Void)? = nil
 
     @Environment(\.displayScale) private var displayScale
@@ -194,6 +196,10 @@ struct MediaSocketFrameView: View {
 
                         if isPinModeEnabled {
                             Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
+                        } else if let inputSource, let onPreviewInput {
+                            PreviewInputLayer(source: inputSource, forwardsWheel: fitToContainer, send: onPreviewInput)
+                                .frame(width: fittedRect.width, height: fittedRect.height)
+                                .offset(x: fittedRect.minX, y: fittedRect.minY)
                         }
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
@@ -224,10 +230,11 @@ struct MediaSocketFrameView: View {
                                 }
                                 if isPinModeEnabled {
                                     onPinTap?(norm.x, norm.y)
-                                } else if !isAsleep {
-                                    onInteractiveTap?(norm.x, norm.y)
+                                } else if !isAsleep, inputSource == nil {
+                                    onSelectPreview?()
                                 }
-                            }
+                            },
+                        including: inputSource == nil ? .all : .subviews
                     )
                 }
             }

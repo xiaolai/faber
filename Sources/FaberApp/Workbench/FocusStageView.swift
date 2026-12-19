@@ -144,15 +144,8 @@ struct FocusStageView: View {
                 onPinTap: { nx, ny in
                     _ = viewModel.beginSmartPin(targetId: target.id, normalizedX: nx, normalizedY: ny)
                 },
-                onInteractiveTap: { nx, ny in
-                    Task {
-                        await viewModel.forwardInteractiveTap(
-                            targetId: target.id,
-                            normalizedX: nx,
-                            normalizedY: ny
-                        )
-                    }
-                },
+                inputSource: viewModel.previewInputSource(for: target.id),
+                onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },
                 onViewportReadoutChange: { readout in
                     if let readout {
                         if viewportReadouts[target.id] != readout {

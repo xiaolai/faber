@@ -498,6 +498,17 @@ struct FaberWorkbenchStageView: View {
         }
     }
 
+    private var inputModePicker: some View {
+        Picker("Preview mode", selection: $viewModel.isPinModeEnabled) {
+            Text("Interact").tag(false)
+            Text("Pin").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.small)
+        .help("Interact with the focused preview by clicking, dragging or typing. Scroll in Fit view. Select Pin to annotate.")
+    }
+
     @ViewBuilder
     private var floatingStageHUD: some View {
         let hudContent = HStack(spacing: WorkbenchMetrics.spaceSM) {
@@ -524,13 +535,7 @@ struct FaberWorkbenchStageView: View {
             }
             .help("Hold / Freeze live frame (Space)")
 
-            Button {
-                viewModel.isPinModeEnabled.toggle()
-            } label: {
-                Label("Pin", systemImage: "mappin.and.ellipse")
-                    .font(.caption.weight(.medium))
-            }
-            .help("Smart Pin Mode (P)")
+            inputModePicker
         }
         .padding(.horizontal, WorkbenchMetrics.spaceMD)
         .padding(.vertical, WorkbenchMetrics.spaceSMTight)
@@ -573,23 +578,8 @@ struct FaberWorkbenchStageView: View {
                         .buttonStyle(.glass)
                     }
 
-                    if viewModel.isPinModeEnabled {
-                        Button {
-                            viewModel.isPinModeEnabled.toggle()
-                        } label: {
-                            Label("Pin", systemImage: "mappin.and.ellipse")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.glassProminent)
-                    } else {
-                        Button {
-                            viewModel.isPinModeEnabled.toggle()
-                        } label: {
-                            Label("Pin", systemImage: "mappin.and.ellipse")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.glass)
-                    }
+                    inputModePicker
+                        .glassEffect(.regular, in: Capsule())
                 }
             }
         } else {
