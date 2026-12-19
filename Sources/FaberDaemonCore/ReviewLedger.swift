@@ -1,7 +1,6 @@
 #if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
-import SQLite3
 import FaberRust
 
 /// An event page is valid only if every durable cursor and decoded event
@@ -23,13 +22,6 @@ private struct ReviewEventWindow {
 extension SQLiteLedger {
     // Independent from design sessions, pins, snapshots and their migration history.
     // Older daemons can continue to serve those tables if a newer review schema exists.
-    func migrateReviewSchemaLocked() throws {
-        try query(ReviewStatement.createSchema.sql())
-        guard try query(ReviewStatement.version.sql()).isEmpty else { return }
-        let schema = try ReviewStatement.schema.sql()
-        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else { throw sqliteError }
-    }
-
     func supportsReviewSchemaLocked() throws -> Bool {
         try query(ReviewStatement.version.sql()).first?[0] == "1"
     }

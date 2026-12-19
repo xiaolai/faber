@@ -1,8 +1,7 @@
 #if !FABER_APP_STORE
 import FaberRust
 
-/// Translation at the durable lease boundary. The standalone Swift build is
-/// the reference implementation. A malformed linked decision fails closed.
+/// Translation at the durable lease boundary. A malformed linked decision fails closed.
 enum GuestScheduling {
     typealias State = GuestReservationStore.ReservationState
     enum Cancel: UInt8 { case terminal, withdraw, request }
@@ -27,8 +26,8 @@ enum GuestScheduling {
     ]
 
     private static func code(_ state: State) throws -> UInt8 {
-        guard let index = states.firstIndex(of: state) else { throw invalid }
-        return UInt8(index)
+        guard states[Int(state.wireCode)] == state else { throw invalid }
+        return state.wireCode
     }
 
     static func recover(_ state: State, web: Bool, zero: Bool, cancelled: Bool,

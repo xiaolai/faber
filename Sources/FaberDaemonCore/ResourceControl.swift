@@ -1062,19 +1062,8 @@ public final class GuestScheduler: Sendable {
         processIdentity: String? = nil
     ) throws -> GuestLease {
         try stateLock.withLock {
-            let updated = try store.updateState(
-                leaseId: leaseId,
-                state: .running,
-                processId: processId,
-                processIdentity: processIdentity
-            )
-            _ = try store.updateGuestInstanceState(
-                host: updated.host,
-                guest: updated.guest,
-                state: .running,
-                bootGeneration: updated.bootGeneration,
-                processId: processId,
-                processIdentity: processIdentity
+            let updated = try store.acknowledge(
+                leaseId: leaseId, state: .running, processId: processId, processIdentity: processIdentity
             )
             let reused = state.withLock { $0.activeLeases[leaseId]?.reusedGuest } ?? (updated.ramReservedBytes == 0)
             let lease = GuestLease(
@@ -1194,8 +1183,7 @@ public final class GuestScheduler: Sendable {
                 throw GuestReservationStore.Failure.notFound(leaseId)
             }
             let key = Self.guestKey(host: record.host, guest: record.guest)
-            _ = try store.updateState(leaseId: leaseId, state: .paused)
-            _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: .paused)
+            try store.acknowledge(leaseId: leaseId, state: .paused)
             governor.updateWorkloadState(leaseId, on: key, state: .paused)
         }
     }
@@ -1227,13 +1215,7 @@ public final class GuestScheduler: Sendable {
                 throw GuestReservationStore.Failure.notFound(leaseId)
             }
             let key = Self.guestKey(host: record.host, guest: record.guest)
-            _ = try store.updateState(
-                leaseId: leaseId,
-                state: .suspended,
-                ramReservedBytes: 0,
-                guestInternalRAMBytes: 0
-            )
-            _ = try store.updateGuestInstanceState(host: record.host, guest: record.guest, state: .suspended)
+            try store.acknowledge(leaseId: leaseId, state: .suspended)
             governor.updateWorkloadState(leaseId, on: key, state: .suspended)
             state.withLock { s in
                 if s.foregroundHolderByGuest[key] == leaseId {

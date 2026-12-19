@@ -115,3 +115,4 @@ pub extern "C" fn faber_review_window_v1(
 pub extern "C" fn faber_review_watch_v1(following: u32, foreground: u32, recent: u32) -> u32 {
     faber_review_core::storage::watch(following == 1, foreground == 1, recent == 1).into()
 }
+mod sqlite;

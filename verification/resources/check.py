@@ -67,7 +67,7 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     cancellation = [1, 2, 2, 2, 2, 2, 2, 0, 0][state]
     refund = verified * (1 + cancel + 2 * int(release and not (queued or occupied)))
     schedule = [int(not cancel and not (fg and blocked)), 2 * fg, 3, 2, 4 + fg][stage]
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm)]
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm), [1,7,7,7,3,7,7,0,0][state]]
 
 
 def compare(rows, model, rust):

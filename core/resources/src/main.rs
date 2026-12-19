@@ -85,7 +85,7 @@ fn main() -> Result<(), &'static str> {
         }
         let [op, status, step, outcome] = vm;
         let effect = checkpoint(op, status, step, outcome).ok_or("invalid VM facts")? as u8;
-        println!("[{prefix},{effect}]");
+        println!("[{prefix},{effect},{}]", lease.occupancy());
     }
     Ok(())
 }

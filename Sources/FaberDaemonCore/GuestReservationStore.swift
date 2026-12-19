@@ -1,7 +1,7 @@
 import FaberProtocol
 import FaberRuntime
 import Foundation
-import SQLite3
+import FaberRust
 
 /// Dedicated crash-safe SQLite store for two-layer host/guest resource reservations.
 /// Kept separate from `SQLiteLedger` and `DesignLedger` so scheduling & recovery
@@ -18,32 +18,22 @@ public final class GuestReservationStore: @unchecked Sendable {
         case cancelled
         case released
 
-        public var isActive: Bool {
+        var wireCode: UInt8 {
             switch self {
-            case .queued, .reserving, .running, .paused, .suspended, .unverified, .reprobeRequired:
-                return true
-            case .cancelled, .released:
-                return false
+            case .queued: 0
+            case .reserving: 1
+            case .running: 2
+            case .paused: 3
+            case .suspended: 4
+            case .unverified: 5
+            case .reprobeRequired: 6
+            case .cancelled: 7
+            case .released: 8
             }
         }
-
-        public var holdsResources: Bool {
-            switch self {
-            case .reserving, .running, .paused, .suspended, .unverified, .reprobeRequired:
-                return true
-            case .queued, .cancelled, .released:
-                return false
-            }
-        }
-
-        public var holdsForeground: Bool {
-            switch self {
-            case .reserving, .running, .paused, .unverified, .reprobeRequired:
-                return true
-            case .queued, .suspended, .cancelled, .released:
-                return false
-            }
-        }
+        public var isActive: Bool { faber_occupancy_v1(wireCode) & 1 != 0 }
+        public var holdsResources: Bool { faber_occupancy_v1(wireCode) & 2 != 0 }
+        public var holdsForeground: Bool { faber_occupancy_v1(wireCode) & 4 != 0 }
     }
 
     public struct Record: Codable, Equatable, Sendable {
@@ -172,10 +162,9 @@ public final class GuestReservationStore: @unchecked Sendable {
         case capacityInsufficient(reason: String)
     }
 
-    private let db: OpaquePointer
+    private let db: SQLStore
     private let lock = NSLock()
     private let nowMs: @Sendable () -> Int64
-    private static let transientDestructor = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
     private static let recordColumns = """
         lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
@@ -201,37 +190,10 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
         defer { free(parent) }
         let file = String(cString: parent) + "/" + url.lastPathComponent
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
-        let result = sqlite3_open_v2(file, &handle, flags, nil)
-        guard result == SQLITE_OK, let handle else {
-            sqlite3_close(handle)
-            throw Failure.sqlite("Could not open guest reservation store")
-        }
-        self.db = handle
+        self.db = try SQLStore(file, guest: true, failure: Failure.sqlite)
         self.nowMs = nowMs
-        sqlite3_busy_timeout(db, 5_000)
-        guard try query("PRAGMA journal_mode=WAL").first?.first == "wal" else {
-            throw Failure.sqlite("Guest reservation store requires WAL mode")
-        }
-        try query("PRAGMA synchronous=NORMAL")
-        try query("PRAGMA foreign_keys=ON")
-        try transaction {
-            guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else {
-                throw sqliteError
-            }
-            try ensureColumnUnlocked(table: "guest_reservations", column: "configured_host_ram_bytes", definition: "INTEGER")
-            try ensureColumnUnlocked(table: "guest_reservations", column: "process_id", definition: "INTEGER")
-            try ensureColumnUnlocked(table: "guest_reservations", column: "process_identity", definition: "TEXT")
-            try ensureColumnUnlocked(table: "guest_reservations", column: "cancel_requested", definition: "INTEGER NOT NULL DEFAULT 0")
-            guard sqlite3_exec(db, Self.indexesSchema, nil, nil, nil) == SQLITE_OK else {
-                throw sqliteError
-            }
-            try query("INSERT OR IGNORE INTO reservation_meta(key, value) VALUES ('boot_generation', '1')")
-        }
     }
 
-    deinit { sqlite3_close(db) }
 
     public func currentBootGeneration() throws -> UInt64 {
         try lock.withLock { try bootGenerationUnlocked() }
@@ -461,9 +423,70 @@ public final class GuestReservationStore: @unchecked Sendable {
         cancelRequested: Bool? = nil,
         expectedLiveStop: Record? = nil
     ) throws -> Record {
+        try writeState(
+            leaseId: leaseId,
+            state: state,
+            bootGeneration: bootGeneration,
+            ramReservedBytes: ramReservedBytes,
+            diskReservedBytes: diskReservedBytes,
+            guestInternalRAMBytes: guestInternalRAMBytes,
+            guestInternalDiskBytes: guestInternalDiskBytes,
+            measured: measured,
+            guest: guest,
+            configuredHostRAMBytes: configuredHostRAMBytes,
+            processId: processId,
+            processIdentity: processIdentity,
+            cancelRequested: cancelRequested,
+            expectedLiveStop: expectedLiveStop
+        )
+    }
+
+    /// Keep a hypervisor acknowledgement and its lease in one commit. A late
+    /// callback must never resurrect a lease already released by another writer.
+    @discardableResult
+    func acknowledge(leaseId: String, state: ReservationState, processId: Int32? = nil,
+                     processIdentity: String? = nil) throws -> Record {
+        try writeState(leaseId: leaseId, state: state,
+                       ramReservedBytes: state == .suspended ? 0 : nil,
+                       guestInternalRAMBytes: state == .suspended ? 0 : nil,
+                       processId: processId, processIdentity: processIdentity, syncGuest: true)
+    }
+
+    @discardableResult
+    private func writeState(
+        leaseId: String,
+        state: ReservationState,
+        bootGeneration: UInt64? = nil,
+        ramReservedBytes: UInt64? = nil,
+        diskReservedBytes: UInt64? = nil,
+        guestInternalRAMBytes: UInt64? = nil,
+        guestInternalDiskBytes: UInt64? = nil,
+        measured: Bool? = nil,
+        guest: String? = nil,
+        configuredHostRAMBytes: UInt64? = nil,
+        processId: Int32? = nil,
+        processIdentity: String? = nil,
+        cancelRequested: Bool? = nil,
+        expectedLiveStop: Record? = nil,
+        syncGuest: Bool = false
+    ) throws -> Record {
         try transaction {
             guard let current = try fetchRecordUnlocked(leaseId: leaseId) else {
                 throw Failure.notFound(leaseId)
+            }
+            if syncGuest {
+                guard current.state.holdsResources, try bootGenerationUnlocked() == current.bootGeneration else {
+                    throw Failure.invalidRecord("Guest acknowledgement refers to a closed lease or prior boot")
+                }
+                try query("""
+                    UPDATE guest_instances SET state=?, process_id=COALESCE(?,process_id),
+                        process_identity=COALESCE(?,process_identity), updated_at=?
+                    WHERE host=? AND guest=? AND boot_generation=?
+                    """, [state.rawValue, processId.map(String.init), processIdentity, String(nowMs()),
+                           current.host, current.guest, String(current.bootGeneration)])
+                if db.changes == 0, try fetchGuestInstanceUnlocked(host: current.host, guest: current.guest) != nil {
+                    throw Failure.invalidRecord("Guest acknowledgement belongs to a different boot")
+                }
             }
             if let expectedLiveStop {
                 try validateLiveStopUnlocked(expectedLiveStop, current: current, next: state)
@@ -656,7 +679,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 WHERE lease_id=?
                   AND state='queued'
                 """, [String(now), leaseId])
-            guard sqlite3_changes(db) == 1 else {
+            guard db.changes == 1 else {
                 return nil
             }
             var updated = current
@@ -775,7 +798,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                     holderLeaseId: holder?.leaseId
                 )
             }
-            guard sqlite3_changes(db) == 1 else {
+            guard db.changes == 1 else {
                 return .notEligible
             }
 
@@ -1049,14 +1072,6 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     // MARK: - Private SQLite Helpers
 
-    private func ensureColumnUnlocked(table: String, column: String, definition: String) throws {
-        let cols = try query("PRAGMA table_info(\(table))")
-        let names = Set(cols.compactMap { $0.count > 1 ? $0[1] : nil })
-        if !names.contains(column) {
-            try query("ALTER TABLE \(table) ADD COLUMN \(column) \(definition)")
-        }
-    }
-
     private func activeForegroundRecordUnlocked(
         host: String,
         guest: String,
@@ -1187,120 +1202,11 @@ public final class GuestReservationStore: @unchecked Sendable {
     }
 
     private func transaction<T>(_ body: () throws -> T) throws -> T {
-        try lock.withLock {
-            guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else {
-                throw sqliteError
-            }
-            do {
-                let value = try body()
-                guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else {
-                    throw sqliteError
-                }
-                return value
-            } catch {
-                sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
-                throw error
-            }
-        }
+        try lock.withLock { try db.transaction(body) }
     }
 
     @discardableResult
     private func query(_ sql: String, _ params: [String?] = []) throws -> [[String?]] {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
-            throw sqliteError
-        }
-        defer { sqlite3_finalize(stmt) }
-        for (index, param) in params.enumerated() {
-            let bindIndex = Int32(index + 1)
-            let status: Int32
-            if let param {
-                status = sqlite3_bind_text(stmt, bindIndex, param, -1, Self.transientDestructor)
-            } else {
-                status = sqlite3_bind_null(stmt, bindIndex)
-            }
-            guard status == SQLITE_OK else { throw sqliteError }
-        }
-        var rows: [[String?]] = []
-        let columnCount = sqlite3_column_count(stmt)
-        while true {
-            let step = sqlite3_step(stmt)
-            if step == SQLITE_ROW {
-                var row: [String?] = []
-                row.reserveCapacity(Int(columnCount))
-                for col in 0..<columnCount {
-                    if let cString = sqlite3_column_text(stmt, col) {
-                        row.append(String(cString: cString))
-                    } else {
-                        row.append(nil)
-                    }
-                }
-                rows.append(row)
-            } else if step == SQLITE_DONE {
-                break
-            } else {
-                throw sqliteError
-            }
-        }
-        return rows
+        try db.query(sql, params)
     }
-
-    private var sqliteError: Failure {
-        let message = sqlite3_errmsg(db).map { String(cString: $0) } ?? "Unknown SQLite error"
-        return .sqlite(message)
-    }
-
-    private static let schema = """
-        CREATE TABLE IF NOT EXISTS reservation_meta (
-            key TEXT PRIMARY KEY,
-            value TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS guest_reservations (
-            lease_id TEXT PRIMARY KEY,
-            host TEXT NOT NULL,
-            guest TEXT NOT NULL,
-            platform TEXT NOT NULL,
-            workload_kind TEXT NOT NULL,
-            boot_generation INTEGER NOT NULL,
-            job_id TEXT NOT NULL,
-            ram_reserved_bytes INTEGER NOT NULL,
-            disk_reserved_bytes INTEGER NOT NULL,
-            guest_internal_ram_bytes INTEGER NOT NULL,
-            guest_internal_disk_bytes INTEGER NOT NULL,
-            requires_foreground INTEGER NOT NULL,
-            measured INTEGER NOT NULL,
-            state TEXT NOT NULL,
-            created_at INTEGER NOT NULL,
-            updated_at INTEGER NOT NULL,
-            configured_host_ram_bytes INTEGER,
-            process_id INTEGER,
-            process_identity TEXT,
-            cancel_requested INTEGER NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS guest_instances (
-            host TEXT NOT NULL,
-            guest TEXT NOT NULL,
-            platform TEXT NOT NULL,
-            boot_generation INTEGER NOT NULL,
-            configured_ram_bytes INTEGER NOT NULL,
-            host_ram_reserved_bytes INTEGER NOT NULL,
-            host_disk_reserved_bytes INTEGER NOT NULL,
-            process_id INTEGER,
-            process_identity TEXT,
-            state TEXT NOT NULL,
-            updated_at INTEGER NOT NULL,
-            PRIMARY KEY (host, guest)
-        );
-        """
-
-    private static let indexesSchema = """
-        CREATE INDEX IF NOT EXISTS idx_guest_reservations_host_guest_state
-            ON guest_reservations(host, guest, state);
-        CREATE INDEX IF NOT EXISTS idx_guest_reservations_job_id
-            ON guest_reservations(job_id);
-        CREATE UNIQUE INDEX IF NOT EXISTS idx_guest_reservations_unique_active_fg
-            ON guest_reservations(host, guest, boot_generation)
-            WHERE requires_foreground = 1
-              AND state IN ('reserving', 'running', 'paused', 'unverified', 'reprobeRequired');
-        """
 }

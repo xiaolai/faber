@@ -83,6 +83,9 @@ struct GuestSchedulingTests {
         try #require(sqlite3_exec(db, "DROP TRIGGER stop_fault", nil, nil, nil) == SQLITE_OK)
         _ = try scheduler.confirmExit(leaseId: id, verified: true, releaseHostIfIdle: true)
         _ = try scheduler.failLaunch(leaseId: id, confirmedNotRunning: false)
+        #expect(throws: GuestReservationStore.Failure.self) {
+            _ = try scheduler.confirmLaunched(leaseId: id)
+        }
         #expect(try reopened.record(leaseId: id)?.state == .released)
         #expect(try reopened.guestInstance(guest: "isolated")?.state == .released)
     }

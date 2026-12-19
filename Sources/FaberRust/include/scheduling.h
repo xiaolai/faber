@@ -18,3 +18,6 @@ uint8_t faber_queue_v1(uint8_t stage,uint8_t foreground,uint8_t blocked,uint8_t 
 // 10 undo ledger, 11 undo lease, 12 undo RAM, 13 done, 14 failed,
 // 15 unverified resume, 16 invalid state.
 uint8_t faber_checkpoint_step_v1(uint8_t op,uint8_t status,uint8_t completed,uint8_t outcome);
+
+// Active (1), charged (2), foreground (4). Unknown states retain charges.
+uint8_t faber_occupancy_v1(uint8_t state);

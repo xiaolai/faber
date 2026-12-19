@@ -63,3 +63,8 @@ pub extern "C" fn faber_queue_v1(stage: u8, foreground: u8, blocked: u8, cancell
 pub extern "C" fn faber_checkpoint_step_v1(op: u8, status: u8, completed: u8, outcome: u8) -> u8 {
     checkpoint(op, status, completed, outcome).map_or(255, |step| step as u8)
 }
+
+#[no_mangle]
+pub extern "C" fn faber_occupancy_v1(state: u8) -> u8 {
+    LeaseState::decode(state).map_or(7, LeaseState::occupancy)
+}

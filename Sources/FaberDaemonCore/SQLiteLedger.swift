@@ -1,7 +1,6 @@
 import FaberProtocol
 import FaberRuntime
 import Foundation
-import SQLite3
 
 /// Single connection per instance. All access is serialized by the lock. SQLite
 /// write transactions also serialize reservations across independent connections.
@@ -27,7 +26,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         case corruptRecord
     }
 
-    let db: OpaquePointer
+    let db: SQLStore
     let lock = NSLock()
     let nowMs: @Sendable () -> Int64
 
@@ -42,31 +41,10 @@ public final class SQLiteLedger: @unchecked Sendable {
         guard let parent = realpath(directory.path, nil) else { throw Failure.sqlite("Invalid ledger directory") }
         defer { free(parent) }
         let file = String(cString: parent) + "/" + url.lastPathComponent
-        var handle: OpaquePointer?
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOFOLLOW
-        let result = sqlite3_open_v2(file, &handle, flags, nil)
-        guard result == SQLITE_OK, let handle else {
-            sqlite3_close(handle)
-            throw Failure.sqlite("Could not open the daemon ledger")
-        }
-        self.db = handle
+        self.db = try SQLStore(file, guest: false, failure: Failure.sqlite)
         self.nowMs = nowMs
-        sqlite3_busy_timeout(db, 5_000)
-        guard try query("PRAGMA journal_mode=WAL").first?.first == "wal" else {
-            throw Failure.sqlite("The daemon ledger requires WAL")
-        }
-        try query("PRAGMA synchronous=NORMAL")
-        try query("PRAGMA foreign_keys=ON")
-        try transaction {
-            guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else { throw sqliteError }
-            try migrateDesignSchemaLocked()
-            #if !FABER_APP_STORE
-            try migrateReviewSchemaLocked()
-            #endif
-        }
     }
 
-    deinit { sqlite3_close(db) }
 
     @discardableResult
     public func startSession(targetId: String, platform: FaberPlatform, device: String? = nil,
@@ -129,11 +107,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     /// The daemon has just acquired both sockets. Keep durable identities and
     /// action outcomes, but never dispatch a new action using pre-boot refs.
     func beginBoot() throws {
-        try transaction {
-            _ = try query("UPDATE sessions SET epoch=epoch+1,updated_at=? WHERE status='running'",
-                          [String(nowMs())])
-            try reconcileDesignAfterBootLocked()
-        }
+        try transaction { try db.session(.boot, now: nowMs()) }
     }
 
     /// Persist the original charge separately. A suspended guest consumes no
@@ -147,52 +121,20 @@ public final class SQLiteLedger: @unchecked Sendable {
     }
 
     func confirmSuspension(_ id: String) throws {
-        try transaction {
-            try query("""
-                INSERT INTO suspended_guests(session_id,ram_bytes)
-                SELECT session_id,ram_reserved_bytes FROM sessions WHERE session_id=? AND status='running'
-                """, [id])
-            try query("""
-                UPDATE sessions SET status='suspended',ram_reserved_bytes=0,updated_at=?
-                WHERE session_id=? AND status='running'
-                """, [String(nowMs()), id])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
-        }
+        try transaction { try db.session(.suspend, now: nowMs(), id: id) }
     }
 
-    /// Journal a charged but non-interactive state *before* dispatch. If the
-    /// daemon crashes during launch, restart must not refund a live process.
+    /// Persist the charge before dispatch so a crash cannot refund a running guest.
     func beginResume(_ id: String) throws {
-        try lock.withLock {
-            try query("""
-                UPDATE sessions SET status='unverified',epoch=epoch+1,updated_at=?,
-                    ram_reserved_bytes=(SELECT ram_bytes FROM suspended_guests WHERE session_id=?)
-                WHERE session_id=? AND status='suspended'
-                """, [String(nowMs()), id, id])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
-        }
+        try transaction { try db.session(.prepareResume, now: nowMs(), id: id) }
     }
 
     func finishResume(_ id: String, running: Bool) throws {
-        try transaction {
-            try query("""
-                UPDATE sessions SET status=?,updated_at=?,ram_reserved_bytes=CASE WHEN ?='1' THEN ram_reserved_bytes ELSE 0 END
-                WHERE session_id=? AND status='unverified'
-                """, [running ? "running" : "suspended", String(nowMs()), running ? "1" : "0", id])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
-            if running { try query("DELETE FROM suspended_guests WHERE session_id=?", [id]) }
-        }
+        try transaction { try db.session(running ? .resume : .undoResume, now: nowMs(), id: id) }
     }
 
     public func stopSession(_ session: String) throws {
-        try transaction {
-            try query("""
-                UPDATE sessions SET status='stopped',updated_at=?,ram_reserved_bytes=0,disk_reserved_bytes=0,pid=NULL
-                WHERE session_id=? AND status IN ('running','suspended','paused','unverified')
-                """, [String(nowMs()), session])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
-            try query("DELETE FROM suspended_guests WHERE session_id=?", [session])
-        }
+        try transaction { try db.session(.stop, now: nowMs(), id: session) }
     }
 
     @discardableResult
@@ -211,7 +153,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         try lock.withLock {
             try query("UPDATE sessions SET posture=?,updated_at=? WHERE session_id=? AND status='running'",
                       [posture.rawValue, String(nowMs()), session])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+            guard db.changes == 1 else { throw Failure.invalidSession }
         }
     }
 
@@ -221,7 +163,7 @@ public final class SQLiteLedger: @unchecked Sendable {
             try query("""
                 UPDATE sessions SET capture_kind=? WHERE session_id=? AND epoch=? AND status='running'
                 """, [kind.rawValue, session.session, String(session.epoch)])
-            guard sqlite3_changes(db) == 1 else { throw Self.stale() }
+            guard db.changes == 1 else { throw Self.stale() }
         }
     }
 
@@ -240,7 +182,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                       somSHA256, treeSHA256, observation.consistency.rawValue, observation.skewBoundMs.map(String.init),
                       String(now), String(now + duration), observation.session, observation.platform.rawValue,
                       String(observation.epoch)])
-            guard sqlite3_changes(db) == 1 else { throw Self.stale() }
+            guard db.changes == 1 else { throw Self.stale() }
         }
     }
 
@@ -354,7 +296,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                     UPDATE actions SET dispatch_state=?,effect_state=?,settle_state=?,result_json=? WHERE action_id=?
                     """, [receipt.dispatch.rawValue, receipt.effect.rawValue, receipt.settle.rawValue,
                           try Self.json(compact), request.actionId])
-                guard sqlite3_changes(db) == 1 else { throw unknown }
+                guard db.changes == 1 else { throw unknown }
             }
         } catch {
             throw unknown
@@ -442,7 +384,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                   snapshot.ref == observation.snapshot else { throw Self.stale() }
             try query("UPDATE pins SET after_sha256=?,verify_state=? WHERE pin_id=? AND status='open'",
                       [crop, state.rawValue, pin.pinId])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+            guard db.changes == 1 else { throw Failure.invalidSession }
         }
     }
 
@@ -450,7 +392,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         try lock.withLock {
             _ = try query("UPDATE pins SET verify_state=? WHERE pin_id=? AND status='open'",
                           [state.rawValue, id])
-            guard sqlite3_changes(db) == 1 else { throw Failure.invalidSession }
+            guard db.changes == 1 else { throw Failure.invalidSession }
         }
     }
 
@@ -533,106 +475,17 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func transaction<T>(_ body: () throws -> T) throws -> T {
         try lock.withLock {
-            try query("BEGIN IMMEDIATE")
-            do {
-                let result = try body()
-                try query("COMMIT")
-                return result
-            } catch {
-                _ = try? query("ROLLBACK")
+            let before = reviewActivity
+            do { return try db.transaction(body) }
+            catch {
+                reviewActivity = before
                 throw error
             }
         }
     }
 
-    var sqliteError: Failure { .sqlite(String(cString: sqlite3_errmsg(db))) }
-
-    /// All user data goes through bound parameters, including strings containing
-    /// embedded NULs. SQLite's declared column affinities convert numeric values.
     @discardableResult
     func query(_ sql: String, _ values: [String?] = []) throws -> [[String?]] {
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { throw sqliteError }
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_bind_parameter_count(statement) == values.count else { throw Failure.corruptRecord }
-        for (index, value) in values.enumerated() {
-            let position = Int32(index + 1)
-            if let value {
-                guard let length = Int32(exactly: value.utf8.count),
-                      sqlite3_bind_text(statement, position, value, length,
-                                        unsafeBitCast(-1, to: sqlite3_destructor_type.self)) == SQLITE_OK else {
-                    throw sqliteError
-                }
-            } else {
-                guard sqlite3_bind_null(statement, position) == SQLITE_OK else { throw sqliteError }
-            }
-        }
-        var rows = [[String?]]()
-        while true {
-            switch sqlite3_step(statement) {
-            case SQLITE_DONE: return rows
-            case SQLITE_ROW:
-                rows.append((0..<sqlite3_column_count(statement)).map { i in
-                    guard let text = sqlite3_column_text(statement, i) else { return nil }
-                    let bytes = UnsafeBufferPointer(start: text, count: Int(sqlite3_column_bytes(statement, i)))
-                    return String(decoding: bytes, as: UTF8.self)
-                })
-            default: throw sqliteError
-            }
-        }
+        try db.query(sql, values)
     }
-
-    // The wire snapshot ref is session/epoch scoped (two drivers may both
-    // produce p1). A separate numeric key keeps action foreign keys unambiguous.
-    private static let schema = """
-        CREATE TABLE IF NOT EXISTS sessions (
-            session_id TEXT PRIMARY KEY NOT NULL, target_id TEXT NOT NULL, platform TEXT NOT NULL,
-            device TEXT, posture TEXT, host TEXT, manifest_path TEXT, status TEXT NOT NULL, capture_kind TEXT NOT NULL,
-            epoch INTEGER NOT NULL, ram_reserved_bytes INTEGER NOT NULL DEFAULT 0,
-            disk_reserved_bytes INTEGER NOT NULL DEFAULT 0, pid INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS suspended_guests (
-            session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id), ram_bytes INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS snapshots (
-            snapshot_id INTEGER PRIMARY KEY, snapshot_ref TEXT NOT NULL,
-            session_id TEXT NOT NULL REFERENCES sessions(session_id), epoch INTEGER NOT NULL, revision INTEGER NOT NULL,
-            route_observed TEXT, clean_sha256 TEXT, som_sha256 TEXT, tree_json_sha256 TEXT,
-            consistency TEXT NOT NULL, skew_bound_ms INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
-            UNIQUE (session_id, epoch, snapshot_ref)
-        );
-        CREATE INDEX IF NOT EXISTS snapshots_latest ON snapshots(session_id,epoch,snapshot_id);
-        CREATE TABLE IF NOT EXISTS actions (
-            action_id TEXT PRIMARY KEY NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(session_id),
-            epoch INTEGER NOT NULL, snapshot_id INTEGER NOT NULL REFERENCES snapshots(snapshot_id),
-            request_json TEXT NOT NULL, dispatch_state TEXT NOT NULL, effect_state TEXT NOT NULL,
-            settle_state TEXT, result_json TEXT, created_at INTEGER NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS pins (
-            pin_id TEXT PRIMARY KEY NOT NULL, project_id TEXT, session_id TEXT, target_id TEXT, platform TEXT,
-            device_class TEXT, screen_id TEXT, scenario_json TEXT, nx REAL, ny REAL, node_json TEXT,
-            measured_rule_ids_json TEXT, note TEXT, node_crop_sha256 TEXT, context_crop_sha256 TEXT,
-            before_sha256 TEXT, after_sha256 TEXT, verify_state TEXT, resolved_sha TEXT, status TEXT,
-            created_at INTEGER, resolved_at INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS parity_notes (
-            profile TEXT NOT NULL, board TEXT NOT NULL, operation TEXT NOT NULL, request_sha TEXT NOT NULL,
-            note_json TEXT NOT NULL, PRIMARY KEY(profile, board, operation)
-        );
-        CREATE TABLE IF NOT EXISTS pin_sources (
-            pin_id TEXT PRIMARY KEY REFERENCES pins(pin_id),
-            snapshot_id INTEGER NOT NULL REFERENCES snapshots(snapshot_id), reproduce TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS runtime_capabilities (
-            platform TEXT PRIMARY KEY NOT NULL, receipt_json TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS runs (
-            run_id TEXT PRIMARY KEY NOT NULL, project_id TEXT, kind TEXT, verdict TEXT, platforms_json TEXT,
-            receipt_sha256 TEXT, git_sha TEXT, created_at INTEGER
-        );
-        CREATE TABLE IF NOT EXISTS baselines (
-            baseline_id TEXT PRIMARY KEY NOT NULL, project_id TEXT, platform TEXT, target_id TEXT, route_id TEXT,
-            scenario_hash TEXT, png_sha256 TEXT, ax_sha256 TEXT, metadata_json TEXT, created_at INTEGER
-        );
-        """
 }

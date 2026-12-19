@@ -24,6 +24,17 @@ impl LeaseState {
         .get(value as usize)
         .copied()
     }
+    /// Flags for an outstanding record, a charged guest, and the foreground fence.
+    pub fn occupancy(self) -> u8 {
+        use LeaseState::*;
+        match self {
+            Cancelled | Released => 0,
+            Queued => 1,
+            Suspended => 3,
+            Reserving | Running | Paused | Unverified | Reprobe => 7,
+        }
+    }
+
     pub fn cancel(self) -> Cancellation {
         match self {
             Self::Queued => Cancellation::Withdraw,
