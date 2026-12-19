@@ -609,6 +609,16 @@ extension WorkbenchViewModel {
         await startTarget(targetId)
     }
 
+    private func attachPreview(_ id: String, session: String, epoch: UInt64) async {
+        let context = projectContext
+        await subscribePreview(targetId: id, session: session)
+        let current = targetState(id: id)
+        guard WorkbenchEffects.after(.subscribed, current: context == projectContext,
+            valid: current?.sessionId == session && current?.epoch == epoch,
+            ok: current?.mediaError == nil) == .inspect else { return }
+        await refreshInspectionAndAudit(targetId: id, sessionId: session, epoch: epoch)
+    }
+
     func startTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               WorkbenchWorkflow.allows(.start, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
@@ -619,6 +629,12 @@ extension WorkbenchViewModel {
             return
         }
         let target = targets[idx]
+        if target.isRunning, let session = target.sessionId {
+            // Retry a lost subscription without requesting a second foreground lease.
+            guard !target.isApplying, target.lastError != nil || target.mediaError != nil else { return }
+            await attachPreview(targetId, session: session, epoch: target.epoch)
+            return
+        }
         let context = projectContext
         let viewport = linuxPreviewScope.contains(where: { $0.id == target.id }) ? linuxViewport : target.viewport
         let start: WorkbenchWorkflow.Start
@@ -663,12 +679,7 @@ extension WorkbenchViewModel {
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].unverifiedSettings = []
             targets[updatedIdx].statusWord = captureKind == .sampledPreview ? .sampled : .live
-            await subscribePreview(targetId: summary.targetId, session: summary.session)
-            let current = targetState(id: target.id)
-            guard WorkbenchEffects.after(.subscribed, current: context == projectContext,
-                valid: current?.sessionId == summary.session && current?.epoch == summary.epoch,
-                ok: current?.mediaError == nil) == .inspect else { return }
-            await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
+            await attachPreview(target.id, session: summary.session, epoch: summary.epoch)
         } catch {
             guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].isApplying = false

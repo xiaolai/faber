@@ -116,7 +116,7 @@ struct FocusStageView: View {
                 overlayMode: viewModel.inspectionOverlay,
                 isApplying: target.isApplying,
                 isAsleep: target.isAsleep,
-                isBusy: target.isBusy,
+                isBusy: target.isBusy || target.waitingForFirstFrame,
                 busyLabel: target.busyLabel,
                 needsProvisioning: target.needsProvisioning,
                 remediationMessage: target.runtimeRemediation,

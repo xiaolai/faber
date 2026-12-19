@@ -250,9 +250,9 @@
     "sha256": "88d792aef9a66e886595120328ca6fa364393df1985484b6a9bf0bf2b9e78d0e"
   },
   "Sources/FaberApp/Workbench/CompareStageView.swift": {
-    "reason": "Routes compare canvas taps to the shared pin coordinator.",
+    "reason": "Renders first-frame progress and forwards compare gestures to the shared pin coordinator.",
     "role": "presentation",
-    "sha256": "20a66a3774789163af325ba22b1dc678102712947db99e873613653d29df69b1"
+    "sha256": "14cc6a2fb4a257868b97b8a06468e2086c7fe53832d1c1cb22d4ee3376064741"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -265,9 +265,9 @@
     "sha256": "81bc43721ecca419967c8631c531ba73a323270190313963c19886ef5bb3c391"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
-    "reason": "Routes focused preview gestures to the same pin coordinator.",
+    "reason": "Renders first-frame progress and forwards focused gestures to the shared pin coordinator.",
     "role": "presentation",
-    "sha256": "929a31b83d23c1bd01136bd26bb743701b9423f56b1d42f3353dac013bcd6da5"
+    "sha256": "cab030fea0d60c49d847c5f65744864799989ffedd7ac652409a2062ae4a3458"
   },
   "Sources/FaberApp/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -300,9 +300,9 @@
     "sha256": "e26404404b40bf7b84df08e853b3aab637ffb4825f17a407e9648b509617601f"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Retires pending inspection tickets before dispatching a scene change and displays current daemon replies.",
+    "reason": "Retires obsolete inspection requests before navigation and reattaches failed media subscriptions to the existing daemon session.",
     "role": "adapter",
-    "sha256": "ea0de19dadd99b40511deb2a9e0c1047b34e02d165e8458c1ba16ac79f62fece"
+    "sha256": "b904b67e13bcbff8a277fc0da374214709d83fff6dc394eb798e5edb7a5f24a8"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation.",
@@ -315,9 +315,9 @@
     "sha256": "969396935e22086349421f382ee3cf8b0212a695492343b1705eb2fabfa9249c"
   },
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
-    "reason": "Stores transient display and in-flight observation identifiers.",
+    "reason": "Tracks temporary inspection identity and displays first-frame progress for an attached session.",
     "role": "contract",
-    "sha256": "3ad7c83dfe83195b1211e49063d9c9f3af4f3c2ab5b72151225840c7933daa4e"
+    "sha256": "b7fd30613d52f0f71b39c5f7ffc5da24525b923d29bcd6237e97cebece3ea3f1"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Binds gestures and draft display to fresh daemon snapshots and surfaces Rust pin decisions and acknowledgement errors.",
@@ -825,9 +825,9 @@
     "sha256": "6f79264eb1756c26921b919b91ba93b3bf2b1ddd47aead1b0f04574951b5dd25"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Distinguishes acknowledged remote session closure from guest termination and shared local detachment.",
+    "reason": "Dispatches subscribed mobile and managed Linux preview producers and distinguishes external session acknowledgements.",
     "role": "adapter",
-    "sha256": "83dc2757a736b5dfefc38440076c8e7c3fd62ff2c5033572577bea4b20ebca98"
+    "sha256": "ca8fb6dd83a672bc4e09fd0be443948204a7f227f33299bbe77ec63d628addab"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -1265,14 +1265,14 @@
     "sha256": "a4e7b5b62517ef33b89af0311b6d91ce5c741ae1df17a61586bdd142dc32784b"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Maps device actions and capture to a single managed Wayland seat.",
+    "reason": "Binds capture and input to the same Wayland seat and checks pointer availability before cursor commands.",
     "role": "adapter",
-    "sha256": "e0307aba1e50d54837a9049ee45dcbb9d95098d606cf814ef77668df354b331b"
+    "sha256": "df29e362b18cfdf407e1c8d0461668e35f9a183514a6a677a43314342ba1f18b"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Provides guest commands for D-Bus shell checks and visible AT-SPI windows.",
+    "reason": "Provides guest shell, AT-SPI window and compositor-bound virtual pointer transport.",
     "role": "adapter",
-    "sha256": "63d2560f9f47ab261053d7bca4264f20eec49267562db7af5481732d795a75a9"
+    "sha256": "95d753d53ebfbb9003a121385d1ca2317278f9412c7b7bcf2346f3f843d61851"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",

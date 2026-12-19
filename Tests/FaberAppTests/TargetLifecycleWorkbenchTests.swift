@@ -601,6 +601,12 @@ struct TargetLifecycleWorkbenchTests {
         bridge.mediaError = nil
         bridge.suppliesLinuxInspection = true
         await vm.connectAndSyncWithDaemon()
+        bridge.disconnect?("retry socket")
+        await vm.startTarget("gtk")
+        #expect(bridge.startedTargets.isEmpty)
+        #expect(bridge.subscriptions.last == "ours")
+        #expect(vm.targetState(id: "gtk")?.waitingForFirstFrame == true)
+        #expect(vm.targetState(id: "gtk")?.needsProvisioning == false)
         retired("late failure")
         #expect(vm.targetState(id: "gtk")?.mediaError == nil)
         bridge.disconnect?("lost socket")

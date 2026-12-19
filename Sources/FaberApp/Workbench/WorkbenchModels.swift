@@ -330,11 +330,15 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     var needsProvisioning: Bool {
-        WorkbenchWorkflow.provision(runtimeStatus)
+        !isRunning && WorkbenchWorkflow.provision(runtimeStatus)
+    }
+
+    var waitingForFirstFrame: Bool {
+        isRunning && lastGoodFrame == nil && lastError == nil && mediaError == nil
     }
 
     var busyLabel: String? {
-        lifecycleOperation?.busyLabel(for: displayTitle)
+        lifecycleOperation?.busyLabel(for: displayTitle) ?? (waitingForFirstFrame ? "Waiting for first frame…" : nil)
     }
 }
 
