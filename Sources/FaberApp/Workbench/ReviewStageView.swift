@@ -154,7 +154,7 @@ struct ReviewStageView: View {
             }
             return product
         }
-        return cell.platform.displayTitle
+        return viewModel.targetState(id: cell.targetId)?.displayTitle ?? cell.platform.displayTitle
     }
 
     private func cellSubtitle(_ cell: ReviewScenarioCell, state: ReviewEvidenceAvailability.CellEvidenceState) -> String {
@@ -518,7 +518,7 @@ struct ReviewDiffOverlay: View {
             }
             return title
         }
-        return cell.platform.displayTitle
+        return viewModel.targetState(id: cell.targetId)?.displayTitle ?? cell.platform.displayTitle
     }
 
     static func incomparableDescription(

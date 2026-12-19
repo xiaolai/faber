@@ -34,6 +34,63 @@ struct Wave4AuditParityTests {
         }
     }
 
+    @Test func linuxDesktopAuditKeepsSourceEvidenceSeparate() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: root) }
+        func write(_ text: String, to path: String) throws {
+            let file = root.appending(path: path)
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: file)
+        }
+        try write("""
+        version: 1
+        project: {id: client, name: Client}
+        targets:
+          linux-gnome: {platform: linux, desktop: gnome, sourcePaths: [linux/gnome, core]}
+          linux-kde: {platform: linux, desktop: kde, sourcePaths: [linux/kde, core]}
+        """, to: "faber.yaml")
+        try write("package client", to: "core/client.go")
+        try write("window := adw.NewApplicationWindow(app)", to: "linux/gnome/ui.go")
+        try write("gtk.NewApplicationWindow(app)", to: "linux/gnome/build/fake.go")
+        try write("gtk.NewApplicationWindow(app)", to: "linux/kde/other.go")
+        try fm.createSymbolicLink(at: root.appending(path: "linux/gnome/link.go"),
+                                  withDestinationURL: root.appending(path: "linux/kde/other.go"))
+        try write("Kirigami.ApplicationWindow {\n  color: \"#ffeedd\"\n}", to: "linux/kde/Main.qml")
+        try write("QQmlApplicationEngine engine;", to: "linux/kde/bridge.cpp")
+        try write("color: \"#abcdef\"", to: "linux/kde/bridge/build/fake.qml")
+        let manifest = root.appending(path: "faber.yaml").path
+        func check(_ target: String, expected: Int32) throws -> [String: Any] {
+            try audit(["--static", "--target", target, "--manifest", manifest],
+                      mcp: ["static": true, "target": target, "manifest": manifest], expected: expected)
+        }
+        let gnome = try check("linux-gnome", expected: 0)
+        #expect(gnome["targetId"] as? String == "linux-gnome")
+        #expect(gnome["desktop"] as? String == "gnome")
+        #expect(gnome["toolkit"] as? String == "gtk4")
+        #expect(gnome["visualVerified"] as? Bool == false)
+        let evidence = try #require(gnome["sourceEvidence"] as? [[String: Any]])
+        #expect(evidence.compactMap { $0["path"] as? String } == ["linux/gnome/ui.go"])
+        #expect((gnome["summary"] as? [String: Any])?["filesScanned"] as? Int == 2)
+
+        let kde = try check("linux-kde", expected: 1)
+        #expect(kde["desktop"] as? String == "kde")
+        #expect(kde["toolkit"] as? String == "kirigami")
+        #expect(kde["visualVerified"] as? Bool == false)
+        let qt = try #require(kde["sourceEvidence"] as? [[String: Any]])
+        #expect(qt.compactMap { $0["path"] as? String } == ["linux/kde/Main.qml", "linux/kde/bridge.cpp"])
+        let findings = try #require(kde["findings"] as? [[String: Any]])
+        #expect(findings.compactMap { $0["ruleId"] as? String } == ["linux.kde.semantic-color"])
+        #expect(findings.first?["line"] as? Int == 2)
+
+        try write("window := gtk.NewApplicationWindow(app)", to: "linux/gnome/ui.go")
+        let raw = try check("linux-gnome", expected: 1)
+        #expect((raw["findings"] as? [[String: Any]])?.first?["ruleId"] as? String == "linux.gnome.adw-window")
+        try write("// adw.NewApplicationWindow(app)", to: "linux/gnome/ui.go")
+        let unverified = try check("linux-gnome", expected: 0)
+        #expect(unverified["verdict"] as? String == "REVIEW_REQUIRED")
+    }
+
     @Test func pinnedPairs() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()

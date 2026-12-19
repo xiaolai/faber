@@ -240,8 +240,8 @@ struct FaberWorkbenchSidebarView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
-                            .help("Stop \(target.platform.displayTitle)")
-                            .accessibilityLabel("Stop \(target.platform.displayTitle)")
+                            .help("Stop \(target.displayTitle)")
+                            .accessibilityLabel("Stop \(target.displayTitle)")
                         } else {
                             Button {
                                 Task { await viewModel.startTarget(target.id) }
@@ -252,8 +252,8 @@ struct FaberWorkbenchSidebarView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.borderless)
-                            .help("Start \(target.platform.displayTitle)")
-                            .accessibilityLabel("Start \(target.platform.displayTitle)")
+                            .help("Start \(target.displayTitle)")
+                            .accessibilityLabel("Start \(target.displayTitle)")
                         }
                     }
 
@@ -276,24 +276,24 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
-                    Button("Start \(target.platform.displayTitle)") {
+                    Button("Start \(target.displayTitle)") {
                         Task { await viewModel.startTarget(target.id) }
                     }
                     .disabled(target.isRunning || target.isBusy)
 
-                    Button("Stop \(target.platform.displayTitle)") {
+                    Button("Stop \(target.displayTitle)") {
                         Task { await viewModel.stopTarget(target.id) }
                     }
                     .disabled(target.sessionId == nil || target.isBusy)
 
-                    Button("Restart \(target.platform.displayTitle)") {
+                    Button("Restart \(target.displayTitle)") {
                         Task { await viewModel.restartTarget(target.id) }
                     }
                     .disabled(target.sessionId == nil || target.isBusy)
 
                     Divider()
 
-                    Button("Provision \(target.platform.displayTitle) Runtime…") {
+                    Button("Provision \(target.displayTitle) Runtime…") {
                         Task { await viewModel.provisionTarget(target.id) }
                     }
                     .disabled(target.isBusy)
@@ -393,7 +393,7 @@ struct FaberWorkbenchSidebarView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                             HStack {
-                                Text("\(pin.platform.displayTitle) · \(pin.node?.ref ?? "Area")")
+                                Text("\(viewModel.targetState(id: pin.targetId)?.displayTitle ?? pin.platform.displayTitle) · \(pin.node?.ref ?? "Area")")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.primary)
                                 Spacer(minLength: 0)

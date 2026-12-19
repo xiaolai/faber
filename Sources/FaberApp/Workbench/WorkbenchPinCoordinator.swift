@@ -23,9 +23,24 @@ extension WorkbenchViewModel {
         hoveredSiblingGapPt = Self.computeNearestSiblingGap(for: primary, in: obs.nodes)
     }
 
+    private func pinScreen(for target: WorkbenchTargetState) -> String {
+        target.appliedRouteID ?? (selectedScreenId.isEmpty ? orderedRouteIDs.first ?? "default" : selectedScreenId)
+    }
+
+    func visiblePins(for target: WorkbenchTargetState) -> [PinRecord] {
+        guard !target.needsPreviewScene else { return [] }
+        let screen = pinScreen(for: target)
+        return projectPins.filter { pin in
+            guard pin.targetId == target.id, pin.platform == target.platform, pin.screenId == screen else { return false }
+            guard target.desktop != nil else { return true }
+            return pin.scenario.viewport == target.viewport
+                && (target.appliedAppearance == nil || pin.scenario.appearance == target.appliedAppearance)
+        }
+    }
+
     @discardableResult
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
-        guard let target = targetState(id: targetId) else { return nil }
+        guard let target = targetState(id: targetId), !target.isApplying, !target.needsPreviewScene else { return nil }
         let candidates: [InspectNode]
         if let obs = target.latestObservation {
             candidates = Array(hitTestNodes(in: obs, normalizedX: normalizedX, normalizedY: normalizedY).prefix(WorkbenchMetrics.pinMaxCandidates))
@@ -34,6 +49,9 @@ extension WorkbenchViewModel {
         }
         let draft = PendingPinDraft(
             targetId: targetId,
+            sessionId: target.sessionId,
+            epoch: target.epoch,
+            screenID: pinScreen(for: target),
             nx: min(max(normalizedX, 0), 1),
             ny: min(max(normalizedY, 0), 1),
             candidateNodes: candidates,
@@ -48,6 +66,12 @@ extension WorkbenchViewModel {
     func confirmPendingPin() -> PinRecord? {
         guard let draft = pendingPinDraft,
               let target = targetState(id: draft.targetId) else {
+            return nil
+        }
+        guard draft.sessionId == target.sessionId, draft.epoch == target.epoch,
+              !target.isApplying, !target.needsPreviewScene, draft.screenID == pinScreen(for: target) else {
+            pendingPinDraft = nil
+            lastPinFeedback = "The preview changed. Place the pin again."
             return nil
         }
         let chosenNode = draft.selectedNode
@@ -67,17 +91,28 @@ extension WorkbenchViewModel {
         }
 
         let scenario = PinRecord.Scenario(
-            name: selectedScenarioName,
-            appearance: selectedAppearance.displayName,
-            type: selectedTypeScale.displayName,
-            locale: selectedLocale,
+            name: target.desktop == nil ? selectedScenarioName : screenDisplayTitle(for: draft.screenID),
+            appearance: target.appliedAppearance ?? selectedAppearance.displayName,
+            type: target.desktop == nil ? selectedTypeScale.displayName : "Unverified",
+            locale: target.desktop == nil ? selectedLocale : "Unverified",
             viewport: target.viewport,
-            posture: shouldDisclosePostureControl ? selectedPosture : target.posture
+            posture: disclosesPosture(for: target) ? selectedPosture : target.posture
         )
 
         let pinID = "pin-\(UUID().uuidString.prefix(8).lowercased())"
-        let screen = selectedScreenId.isEmpty ? (orderedRouteIDs.first ?? "default") : selectedScreenId
-        let reproduce = "faber act --target \(target.id) --route \(screen) && faber audit --live --platform \(target.platform.rawValue)"
+        let screen = draft.screenID
+        func quoted(_ argument: String) -> String {
+            "'" + argument.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        let client = quoted(target.id)
+        let cli = FaberRuntimeProfile.current.cliName
+        var reproduce = "\(cli) target set --id \(client) --route \(quoted(screen))"
+        if target.desktop != nil, scenario.viewport.count == 2 {
+            let theme = scenario.appearance.lowercased()
+            if ["system", "dark", "light"].contains(theme) { reproduce += " --theme \(theme)" }
+            reproduce += " --width \(scenario.viewport[0]) --height \(scenario.viewport[1])"
+        }
+        reproduce += " --json && \(cli) inspect --target \(client) --json && \(cli) audit --live --target \(client) --json"
 
         do {
             let record = try PinRecord(

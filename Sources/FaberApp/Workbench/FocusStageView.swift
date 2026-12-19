@@ -67,7 +67,7 @@ struct FocusStageView: View {
     // MARK: - Focused Interactive Tile
 
     private func focusedTileCard(target: WorkbenchTargetState) -> some View {
-        let targetPins = viewModel.pins.filter { $0.targetId == target.id && $0.screenId == viewModel.selectedScreenId }
+        let targetPins = viewModel.visiblePins(for: target)
         let pinPopoverBinding = Binding(
             get: { viewModel.pendingPinDraft?.targetId == target.id },
             set: { presented in
@@ -108,6 +108,7 @@ struct FocusStageView: View {
 
             MediaSocketFrameView(
                 platform: target.platform,
+                targetTitle: target.displayTitle,
                 frame: target.lastGoodFrame,
                 fallbackImage: loadFallbackImage(path: target.fallbackImagePath),
                 statusWord: target.statusWord,
@@ -126,8 +127,8 @@ struct FocusStageView: View {
                 hoveredNode: viewModel.hoveredNode,
                 pins: targetPins,
                 emptyMessage: WorkbenchMode.isAppStoreBuild
-                    ? "Sandbox Mode: Run Static & Asset Audit, review artifacts, or use companion Faber CLI for live \(target.platform.displayTitle) streams"
-                    : "Start a live \(target.platform.displayTitle) session via faberd.",
+                    ? "Sandbox Mode: Run Static & Asset Audit, review artifacts, or use companion Faber CLI for live \(target.displayTitle) streams"
+                    : "Start a live \(target.displayTitle) session via faberd.",
                 onWake: {
                     Task { await viewModel.startTarget(target.id) }
                 },
@@ -271,7 +272,7 @@ struct FocusStageView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Promote \(peer.platform.displayTitle) to Focus")
+                    .help("Promote \(peer.displayTitle) to Focus")
                 }
             }
         }
@@ -296,8 +297,8 @@ struct TargetHeaderLifecycleControls: View {
             if target.isBusy {
                 ProgressView()
                     .controlSize(.mini)
-                    .help(target.busyLabel ?? "Working on \(target.platform.displayTitle)…")
-                    .accessibilityLabel(target.busyLabel ?? "Working on \(target.platform.displayTitle)")
+                    .help(target.busyLabel ?? "Working on \(target.displayTitle)…")
+                    .accessibilityLabel(target.busyLabel ?? "Working on \(target.displayTitle)")
             } else if target.sessionId == nil {
                 if target.needsProvisioning {
                     Button {
@@ -307,8 +308,8 @@ struct TargetHeaderLifecycleControls: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help("Provision \(target.platform.displayTitle) Runtime")
-                    .accessibilityLabel("Provision \(target.platform.displayTitle)")
+                    .help("Provision \(target.displayTitle) Runtime")
+                    .accessibilityLabel("Provision \(target.displayTitle)")
                 } else {
                     Button {
                         Task { await viewModel.startTarget(target.id) }
@@ -317,8 +318,8 @@ struct TargetHeaderLifecycleControls: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
-                    .help("Start \(target.platform.displayTitle)")
-                    .accessibilityLabel("Start \(target.platform.displayTitle)")
+                    .help("Start \(target.displayTitle)")
+                    .accessibilityLabel("Start \(target.displayTitle)")
                 }
             } else {
                 Button {
@@ -330,8 +331,8 @@ struct TargetHeaderLifecycleControls: View {
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.mini)
-                .help("Restart \(target.platform.displayTitle)")
-                .accessibilityLabel("Restart \(target.platform.displayTitle)")
+                .help("Restart \(target.displayTitle)")
+                .accessibilityLabel("Restart \(target.displayTitle)")
 
                 Button {
                     Task { await viewModel.stopTarget(target.id) }
@@ -342,8 +343,8 @@ struct TargetHeaderLifecycleControls: View {
                 }
                 .buttonStyle(.borderless)
                 .controlSize(.mini)
-                .help("Stop \(target.platform.displayTitle)")
-                .accessibilityLabel("Stop \(target.platform.displayTitle)")
+                .help("Stop \(target.displayTitle)")
+                .accessibilityLabel("Stop \(target.displayTitle)")
             }
         }
     }

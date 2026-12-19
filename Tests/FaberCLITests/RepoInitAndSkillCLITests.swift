@@ -27,6 +27,93 @@ struct RepoInitAndSkillCLITests {
 
     // MARK: - faber init
 
+    @Test("faber init discovers sibling Linux clients and preserves existing route bindings", arguments: [false, true])
+    func initDiscoversLinuxDesktopVariants(withLegacy: Bool) throws {
+        let tmp = try makeTempDir(prefix: "faber-linux-clients")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try writeText("module example/core", to: tmp.appendingPathComponent("core/go.mod"))
+        for desktop in LinuxDesktop.allCases {
+            let path = tmp.appendingPathComponent("linux/\(desktop.rawValue)")
+            let binary = "mochie-\(desktop.rawValue)"
+            try writeText("module example/\(binary)\nreplace example/core => ../../core", to: path.appendingPathComponent("go.mod"))
+            try writeText("build: bridge\n\tCGO_ENABLED=0 GOWORK=off go build -o build/\(binary) ./cmd/\(binary)\n",
+                          to: path.appendingPathComponent("Makefile"))
+            let main = desktop == .gnome ? "main_linux.go" : "main.go"
+            try writeText("""
+                flag.StringVar(&opts.DemoState, "demo-state", "", "Visual state: populated|empty|error|offline|prefs|narrow")
+                flag.StringVar(&opts.ColorScheme, "color-scheme", "", "Theme: system|light|dark")
+                """, to: path.appendingPathComponent("cmd/\(binary)/\(main)"))
+        }
+        if withLegacy {
+            try writeText("""
+                {
+                  "version":"1.0", "app":"Example", "deepLinkScheme":"example", "webBaseURL":"localhost:3000",
+                  "routes":[
+                    {"id":"chat","title":"Chat","deepLink":"/chat","fixtures":["active"],"platforms":["web"]},
+                    {"id":"settings","title":"Settings","deepLink":"/settings","fixtures":[],"platforms":["web"]},
+                    {"id":"empty","title":"No items","deepLink":"/empty","fixtures":[],"platforms":["web"]}
+                  ],
+                  "flows":[{"id":"prefs","steps":[{"fromRoute":"chat","toRoute":"settings","action":{"kind":"tap","target":"settings"}}]}]
+                }
+                """, to: tmp.appendingPathComponent("contracts/faber.routes.json"))
+        }
+
+        let output = CLIRunner.run(arguments: ["init", "--dir", tmp.path, "--json"])
+        #expect(output.exitCode == 0, "stderr: \(output.stderr)")
+        let report = try JSONDecoder().decode(RepoInitReport.self, from: Data(output.stdout.utf8))
+        #expect(!report.wroteFile)
+        #expect(report.detectedPlatforms == (withLegacy ? ["linux", "web"] : ["linux"]))
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        _ = try manifest.requirePlatformEras()
+        #expect(manifest.targets["linux"] == nil)
+        #expect(manifest.matrix.count == (withLegacy ? 13 : 12))
+        for desktop in LinuxDesktop.allCases {
+            let targetID = "linux-\(desktop.rawValue)"
+            let path = "linux/\(desktop.rawValue)"
+            let target = try #require(manifest.targets[targetID])
+            #expect(target.platform == .linux)
+            #expect(target.desktop == desktop)
+            #expect(target.toolkit == desktop.toolkit)
+            #expect(target.sourcePaths == [path, "core"])
+            #expect(target.build?.on == .target)
+            #expect(target.build?.argv == ["make", "-C", path, "build"])
+            #expect(target.app == "\(path)/build/mochie-\(desktop.rawValue)")
+            for state in ["populated", "empty", "error", "offline", "prefs", "narrow"] {
+                #expect(manifest.routes[state]?.targets[targetID]?.open == "demo:\(state)")
+                #expect(manifest.matrix["\(targetID)-\(state)"]?.target == targetID)
+                #expect(manifest.matrix["\(targetID)-\(state)"]?.route == state)
+            }
+            if withLegacy {
+                #expect(manifest.routes["chat"]?.targets[targetID]?.open == "demo:populated")
+                #expect(manifest.routes["settings"]?.targets[targetID]?.open == "demo:prefs")
+            }
+        }
+        if withLegacy {
+            #expect(manifest.routes["empty"]?.title == "No items")
+            #expect(manifest.routes["chat"]?.targets["web"]?.open == "/chat")
+            #expect(manifest.fixtures["active"]?["web"] != nil)
+            #expect(manifest.flows["prefs"]?.first?.to == "settings")
+            #expect(manifest.matrix["default"]?.target == "web")
+        } else {
+            #expect(manifest.matrix["default"] == nil)
+        }
+    }
+
+    @Test("Desktop markers alone never invent demo routes, build commands, or executable arguments")
+    func linuxDesktopDetectionAvoidsGuessingDemoSupport() throws {
+        let tmp = try makeTempDir(prefix: "faber-linux-desktop")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try writeText("[Desktop Entry]\nExec=example %u", to: tmp.appendingPathComponent("linux/kde/packaging/example.desktop"))
+        let report = try RepoInitAnalyzer.analyze(directory: tmp.path, write: false, force: false)
+        let manifest = try FaberManifest.parse(yaml: report.generatedYaml)
+        #expect(manifest.targets.keys.sorted() == ["linux-kde"])
+        #expect(manifest.targets["linux-kde"]?.build == nil)
+        #expect(manifest.targets["linux-kde"]?.app == nil)
+        #expect(manifest.routes.isEmpty)
+        #expect(manifest.matrix.isEmpty)
+        #expect(try manifest.requirePlatformEras().targetVersion(for: .linux) == "6.6")
+    }
+
     @Test("faber init detects all 7 platforms, token prefixes, deep links, routes file, and round-trips through FaberManifest")
     func initDetectsAllSevenPlatformsAndRoundTrips() throws {
         let tmp = try makeTempDir(prefix: "faber-repo-init-7os")

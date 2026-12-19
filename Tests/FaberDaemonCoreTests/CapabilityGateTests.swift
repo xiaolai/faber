@@ -54,6 +54,83 @@ struct CapabilityGateTests {
         }
     }
 
+    /// Named guests have their own inventory and observation drivers. No VM is launched.
+    private struct PreviewCommands: RuntimeCommandExecutor {
+        let device: String
+        var status = "Stopped"
+        var reportedDevice: String?
+        var missing: String?
+
+        func execute(_ command: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            #expect(command.executable == "limactl")
+            if command.arguments == ["list", "--json", device] {
+                return .init(exitCode: 0, stdoutString: #"{"name":"\#(reportedDevice ?? device)","status":"\#(status)"}"#)
+            }
+            #expect(command.arguments.prefix(3) == ["shell", device, "--"])
+            if command.displayString.contains("grim -s 1 -") {
+                return .init(exitCode: missing == "grim" ? 1 : 0, stdout: Data([137, 80, 78, 71, 13, 10, 26, 10]))
+            }
+            #expect(command.displayString.contains("Atspi"))
+            let node = LiveAXNode(automationId: "window", name: "Client", controlType: "Window",
+                                  bounds: .init(x: 0, y: 0, width: 800, height: 600),
+                                  isEnabled: true, hasKeyboardFocus: false)
+            return .init(exitCode: missing == "atspi" ? 1 : 0, stdout: try JSONEncoder().encode(node))
+        }
+    }
+
+    @Test(arguments: LinuxDesktop.allCases)
+    func namedLinuxGuestUsesOnlyItsOwnProof(_ desktop: LinuxDesktop) throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        let device = desktop.defaultDevice
+        let executor = PreviewCommands(device: device)
+        let runtime = RuntimeSessions(paths: paths, windows: LocalVMManager(executor: executor, vmRootDirectory: root))
+        let router = try DaemonRouter(paths: paths, runtime: runtime,
+                                      governor: .init(physicalRAM: 8 << 30, capacity: { _ in .max }))
+        let failed = record(.linux, failing: ["verifiedStop", "grimPNG", "atSPI2"])
+        try router.ledger.saveRuntimeCapability(failed)
+        let manifest = root.appending(path: "faber.yaml")
+        let dir = "linux/\(desktop.rawValue)"
+        let id = "linux-\(desktop.rawValue)"
+        try """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets:
+          \(id):
+            platform: linux
+            desktop: \(desktop.rawValue)
+            app: \(dir)/build/mochie-\(desktop.rawValue)
+            sourcePaths: [\(dir), core]
+            build: {on: target, argv: [make, -C, \(dir), build], timeoutMs: 300000}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        let request = SessionStart(targetId: id, platform: .linux, device: device, posture: nil,
+                                   viewport: nil, baseURL: nil, bundleId: nil, manifestPath: manifest.path)
+        try router.requireStartCapability(request)
+        let preview = try #require(try LinuxPreview(path: manifest.path, targetId: id, device: device))
+        #expect(try preview.inventoryState(executor: executor) == "stopped")
+        #expect(try preview.inventoryState(executor: PreviewCommands(device: device, status: "Running")) == "running")
+        #expect(throws: JSONRPCError.self) {
+            try preview.inventoryState(executor: PreviewCommands(device: device, reportedDevice: "other-guest"))
+        }
+        #expect(throws: JSONRPCError.self) {
+            try preview.inventoryState(executor: PreviewCommands(device: device, status: "Broken"))
+        }
+        let live = LiveSession(sessionId: "fixture", platform: .linux, device: device, posture: .desktop,
+                               host: "local", status: "running", startedAt: "")
+        try preview.probe(.inspect, live: live, executor: executor)
+        let noCapture = PreviewCommands(device: device, missing: "grim")
+        let noTree = PreviewCommands(device: device, missing: "atspi")
+        try preview.probe(.act, live: live, executor: noCapture)
+        try preview.probe(.capture, live: live, executor: noTree)
+        #expect(throws: JSONRPCError.self) { try preview.probe(.inspect, live: live, executor: noCapture) }
+        #expect(throws: JSONRPCError.self) { try preview.probe(.inspect, live: live, executor: noTree) }
+        let stale = try router.ledger.startSession(targetId: id, platform: .linux, device: device, manifestPath: manifest.path)
+        #expect(throws: JSONRPCError.self) { try router.requireCapability(.inspect, for: stale) }
+        try denied(router, .start, .linux, code: 5, checks: ["verifiedStop"])
+        try denied(router, .inspect, .linux, code: 5, checks: ["atSPI2", "grimPNG"])
+        #expect(router.governor.usage.activeHeavyVMs == 0)
+    }
+
     @Test func legacyPreviewRemainsAvailableUntilDoctorHasARecord() throws {
         defer { cleanup() }
         let router = try router()

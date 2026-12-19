@@ -62,7 +62,65 @@ enum CapabilityOperation: String, Sendable {
     }
 }
 
+extension LinuxPreview {
+    /// Never infer ownership from the generic Linux guest or from a failed lookup.
+    func inventoryState(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) throws -> String {
+        struct Guest: Decodable { let name, status: String }
+        let name = desktop.defaultDevice
+        let command = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json", name])
+        guard let output = try? executor.execute(command), output.exitCode == 0,
+              let guest = try? JSONDecoder().decode(Guest.self, from: output.stdout),
+              guest.name == name, ["running", "stopped"].contains(guest.status.lowercased()) else {
+            let cli = FaberRuntimeProfile.current.cliName
+            throw JSONRPCError.offline("Cannot verify \(name). Check \(cli) vm list or run \(cli) vm setup linux --name \(name).")
+        }
+        return guest.status.lowercased()
+    }
+
+    /// Only invoke the same guest drivers used by the requested operation.
+    func probe(_ operation: CapabilityOperation, live: LiveSession, executor: any RuntimeCommandExecutor) throws {
+        guard live.platform == .linux, live.device == desktop.defaultDevice, live.host == "local" else {
+            throw JSONRPCError.offline("The Linux preview guest changed.")
+        }
+        let driver = DesktopObservationDriver(executor: executor)
+        let checks = operation.requirements(for: .linux)
+        if checks.contains("grimPNG"), (try? driver.frame(live)) == nil {
+            throw JSONRPCError.offline("Cannot capture \(desktop.defaultDevice). Check grim and the guest compositor.")
+        }
+        if checks.contains("atSPI2"), (try? driver.tree(live).isEmpty) != false {
+            throw JSONRPCError.offline("No AT-SPI2 tree is available in \(desktop.defaultDevice).")
+        }
+    }
+}
+
 extension DaemonRouter {
+    func requireStartCapability(_ request: SessionStart) throws {
+        // A dedicated desktop boots only after normal scheduler admission. Its launcher
+        // checks the guest marker, mount isolation and client identity before registration.
+        if request.platform == .linux, let sessions = runtime as? RuntimeSessions,
+           LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device),
+           let preview = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
+                                          device: request.device, bundle: request.bundleId) {
+            _ = try preview.inventoryState(executor: sessions.windows.executor)
+            return
+        }
+        try requireCapability(.start, for: request.platform)
+    }
+
+    func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
+        if session.platform == .linux, [.capture, .act, .inspect].contains(operation),
+           let sessions = runtime as? RuntimeSessions,
+           LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device),
+           let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: session.device) {
+            let live = try sessions.nativeGuest(session)
+            _ = try preview.evidence(live)
+            try preview.probe(thenInspect ? .inspect : operation, live: live, executor: sessions.windows.executor)
+            return
+        }
+        try requireCapability(operation, for: session.platform)
+        if thenInspect { try requireCapability(.inspect, for: session.platform) }
+    }
+
     func requireCapability(_ operation: CapabilityOperation, for platform: FaberPlatform) throws {
         let required = operation.requirements(for: platform)
         guard !required.isEmpty else { return }

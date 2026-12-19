@@ -48,82 +48,10 @@ struct HIGInspectorCard: View {
                     .controlSize(.small)
                 }
 
-                labeledRow("Scenario") {
-                    Picker("Scenario", selection: $viewModel.selectedScenarioName) {
-                        ForEach(viewModel.orderedScenarioOptions, id: \.self) { scenario in
-                            Text(scenario).tag(scenario)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                    Text("Appearance")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Picker("Appearance", selection: $viewModel.selectedAppearance) {
-                        ForEach(ScenarioAppearance.allCases) { appearance in
-                            Text(appearance == .increaseContrast ? "Contrast" : appearance.displayName)
-                                .accessibilityLabel(appearance.displayName)
-                                .tag(appearance)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                    Text("Type Scale")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Picker("Type Scale", selection: $viewModel.selectedTypeScale) {
-                        ForEach(ScenarioTypeScale.allCases) { scale in
-                            Text(scale.displayName).tag(scale)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                    HStack {
-                        Text("Locale")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        ForEach(viewModel.availableLocales.filter(\.isPinned)) { pinned in
-                            Button(pinned.displayName) {
-                                viewModel.selectedLocale = pinned.code
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                            .tint(viewModel.selectedLocale == pinned.code ? Color.accentColor : .secondary)
-                        }
-                    }
-                    Picker("Locale", selection: $viewModel.selectedLocale) {
-                        ForEach(viewModel.availableLocales) { locale in
-                            Text(locale.displayName).tag(locale.code)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
-                if viewModel.shouldDisclosePostureControl,
-                   let postures = viewModel.focusedTarget?.declaredFoldablePostures,
-                   postures.count >= 2 {
-                    labeledRow("Posture") {
-                        Picker("Posture", selection: $viewModel.selectedPosture) {
-                            ForEach(postures, id: \.self) { posture in
-                                Text(postureDisplayName(posture)).tag(posture)
-                            }
-                        }
-                        .labelsHidden()
-                        .controlSize(.small)
-                    }
+                if !viewModel.linuxPreviewScope.isEmpty {
+                    linuxPreviewControls
+                } else {
+                    standardScenarioControls
                 }
 
                 Divider()
@@ -149,7 +77,8 @@ struct HIGInspectorCard: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(viewModel.isApplyingScenario)
+                        .disabled(viewModel.isApplyingScenario || (!viewModel.linuxPreviewScope.isEmpty
+                            && !viewModel.orderedRouteIDs.contains(viewModel.selectedScreenId)))
 
                         Menu {
                             Button("Apply to All Targets (\(viewModel.allTargetsApplyEstimateCount))") {
@@ -180,6 +109,123 @@ struct HIGInspectorCard: View {
             .overlay {
                 RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
                     .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var linuxPreviewControls: some View {
+        Text("These clients run under Sway. Verify GNOME and KDE Plasma separately.")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+        if viewModel.orderedRouteIDs.isEmpty {
+            Text("No shared screen in this selection.")
+                .font(.caption)
+        } else if viewModel.linuxPreviewScope.contains(where: \.needsPreviewScene) {
+            Text("Apply a screen before placing pins on a reconnected client.")
+                .font(.caption)
+        }
+        labeledRow("Viewport") {
+            Picker("Viewport", selection: Binding(
+                get: { viewModel.linuxViewport },
+                set: { viewModel.selectedLinuxViewport = $0 }
+            )) {
+                ForEach(viewModel.linuxViewportOptions, id: \.self) { size in
+                    Text(size.map(String.init).joined(separator: " × ")).tag(size)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+        }
+        if viewModel.selectedAppearance == .increaseContrast {
+            Text("Choose Light or Dark for this preview.")
+                .font(.caption)
+        }
+        Picker("Appearance", selection: $viewModel.selectedAppearance) {
+            Text("Light").tag(ScenarioAppearance.light)
+            Text("Dark").tag(ScenarioAppearance.dark)
+        }
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+    }
+
+    @ViewBuilder
+    private var standardScenarioControls: some View {
+        labeledRow("Scenario") {
+            Picker("Scenario", selection: $viewModel.selectedScenarioName) {
+                ForEach(viewModel.orderedScenarioOptions, id: \.self) { scenario in
+                    Text(scenario).tag(scenario)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+        }
+
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            Text("Appearance")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Picker("Appearance", selection: $viewModel.selectedAppearance) {
+                ForEach(ScenarioAppearance.allCases) { appearance in
+                    Text(appearance == .increaseContrast ? "Contrast" : appearance.displayName)
+                        .accessibilityLabel(appearance.displayName)
+                        .tag(appearance)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+        }
+
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            Text("Type Scale")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Picker("Type Scale", selection: $viewModel.selectedTypeScale) {
+                ForEach(ScenarioTypeScale.allCases) { scale in
+                    Text(scale.displayName).tag(scale)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+        }
+
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            HStack {
+                Text("Locale")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                ForEach(viewModel.availableLocales.filter(\.isPinned)) { pinned in
+                    Button(pinned.displayName) {
+                        viewModel.selectedLocale = pinned.code
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .tint(viewModel.selectedLocale == pinned.code ? Color.accentColor : .secondary)
+                }
+            }
+            Picker("Locale", selection: $viewModel.selectedLocale) {
+                ForEach(viewModel.availableLocales) { locale in
+                    Text(locale.displayName).tag(locale.code)
+                }
+            }
+            .labelsHidden()
+            .controlSize(.small)
+        }
+
+        if viewModel.shouldDisclosePostureControl,
+           let postures = viewModel.focusedTarget?.declaredFoldablePostures,
+           postures.count >= 2 {
+            labeledRow("Posture") {
+                Picker("Posture", selection: $viewModel.selectedPosture) {
+                    ForEach(postures, id: \.self) { posture in
+                        Text(postureDisplayName(posture)).tag(posture)
+                    }
+                }
+                .labelsHidden()
+                .controlSize(.small)
             }
         }
     }
@@ -401,10 +447,12 @@ struct HIGInspectorCard: View {
     // MARK: - Active Smart Pin & Before/After Loop
 
     private var selectedOrLatestPin: PinRecord? {
-        if let id = viewModel.selectedPinId, let matched = viewModel.pins.first(where: { $0.pinId == id }) {
+        guard let target = viewModel.focusedTarget else { return nil }
+        let pins = viewModel.visiblePins(for: target)
+        if let id = viewModel.selectedPinId, let matched = pins.first(where: { $0.pinId == id }) {
             return matched
         }
-        return viewModel.pins.first
+        return pins.first
     }
 
     private func activePinSection(pin: PinRecord) -> some View {

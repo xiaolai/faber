@@ -1,5 +1,24 @@
 import Foundation
 
+/// An optional desktop profile within the Linux platform.
+public enum LinuxDesktop: String, Codable, CaseIterable, Sendable {
+    case gnome, kde
+
+    public var defaultDevice: String { "\(FaberRuntimeProfile.current.vmNamePrefix)faber-linux-\(rawValue)" }
+    public var title: String {
+        switch self {
+        case .gnome: "GNOME"
+        case .kde: "KDE Plasma"
+        }
+    }
+    public var toolkit: String {
+        switch self {
+        case .gnome: "gtk4"
+        case .kde: "kirigami"
+        }
+    }
+}
+
 /// The v1 project harness. Commands describe argument vectors only. Parsing a
 /// project never runs a build, resolves a host, or launches an app.
 public struct FaberManifest: Codable, Equatable, Sendable {
@@ -43,6 +62,8 @@ public struct FaberManifest: Codable, Equatable, Sendable {
 
     public struct Target: Codable, Equatable, Sendable {
         public let platform: FaberPlatform
+        public let desktop: LinuxDesktop?
+        public let toolkit: String?
         /// Legacy route manifests may provide no default URL or bundle ID.
         public let app: String?
         public let sourcePaths: [String]?
@@ -290,6 +311,14 @@ extension FaberManifest.Target {
     public init(from decoder: Decoder) throws {
         let c = try decoder.strictFields(CodingKeys.self)
         platform = try c.decode(FaberPlatform.self, forKey: .platform)
+        desktop = try c.decodeIfPresent(LinuxDesktop.self, forKey: .desktop)
+        toolkit = try c.decodeIfPresent(String.self, forKey: .toolkit)
+        guard platform == .linux || (desktop == nil && toolkit == nil) else {
+            throw ManifestError("Only Linux targets can declare desktop or toolkit")
+        }
+        guard toolkit == nil || desktop?.toolkit == toolkit else {
+            throw ManifestError("Linux toolkit requires a matching desktop (gnome/gtk4 or kde/kirigami)")
+        }
         app = try c.decodeIfPresent(String.self, forKey: .app)
         sourcePaths = try c.decodeIfPresent([String].self, forKey: .sourcePaths)
         posture = try c.decodeIfPresent(FaberPosture.self, forKey: .posture)

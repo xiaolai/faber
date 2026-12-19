@@ -16,9 +16,11 @@ enum OrthogonalHelp {
             Usage:
               faber target list [--json]
               faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]
+              faber target up --id linux-gnome|linux-kde --manifest <faber.yaml> [--json]
               faber target up --id <target> --platform macos|linux|windows [--device <vm>] [--json]
               faber target up --id <target> --platform ios|android|harmony [--device <id>] [--bundle-id <app>] [--posture phone|tablet|folded|half-open|unfolded] [--manifest <faber.yaml>] [--json]
               faber target down --id <target> [--json]
+              faber target set --id linux-gnome|linux-kde [--route <scene>] [--theme light|dark|system] [--width <px> --height <px>] [--json]
               faber target set --id <target> [--theme light|dark] [--route <id>] [--posture <state>] [--json]
               faber target snapshot --id <target> [--json]
               faber target restore|suspend|resume --id <target> [--json]

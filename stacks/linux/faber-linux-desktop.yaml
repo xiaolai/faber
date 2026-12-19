@@ -1,0 +1,118 @@
+# Rendered by TargetProvisioner for a dedicated GNOME or KDE client preview.
+# Sway is the compositor. These guests do not constitute native shell evidence.
+vmType: vz
+os: Linux
+arch: default
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-arm64.img"
+    arch: "aarch64"
+  - location: "https://cloud-images.ubuntu.com/releases/26.04/release/ubuntu-26.04-server-cloudimg-amd64.img"
+    arch: "x86_64"
+cpus: 4
+memory: "1GiB"
+disk: "30GiB"
+mounts: []
+containerd:
+  system: false
+  user: false
+ssh:
+  forwardAgent: false
+portForwards:
+  - guestPortRange: [1, 65535]
+    ignore: true
+
+provision:
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      desktop='@FABER_DESKTOP@'
+      # Keep swap entirely inside the guest. The root filesystem is ext4.
+      if [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 3145728 ]; then
+        swap=/var/lib/faber-preview.swap
+        if ! grep -q "^$swap " /proc/swaps; then
+          ( umask 077; fallocate -l 3GiB "$swap" )
+          chmod 0600 "$swap"
+          mkswap "$swap"
+          swapon "$swap"
+        fi
+      fi
+      if [ -f /etc/faber-desktop ]; then
+        test "$(cat /etc/faber-desktop)" = "$desktop"
+        exit 0
+      fi
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update
+      packages=(sway grim slurp ydotool wtype xdg-utils dbus-user-session dbus-bin
+                libglib2.0-bin python3-gi gir1.2-atspi-2.0 at-spi2-core fonts-noto-cjk
+                ca-certificates git make rsync)
+      go_version=""
+      for version in 1.26 1.25; do
+        if LC_ALL=C apt-cache policy "golang-$version-go" | grep -E 'Candidate: [0-9]'; then
+          go_version="$version"
+          break
+        fi
+      done
+      test -n "$go_version" || { echo "Go 1.25+ is required" >&2; exit 1; }
+      packages+=("golang-$go_version-go")
+      case "$desktop" in
+        gnome)
+          packages+=(libgtk-4-1 libadwaita-1-0 adwaita-icon-theme gsettings-desktop-schemas)
+          ;;
+        kde)
+          packages+=(build-essential cmake extra-cmake-modules qt6-base-dev qt6-declarative-dev
+                     qt6-wayland libkirigami-dev libkf6iconthemes-dev breeze-icon-theme
+                     kde-style-breeze kde-style-breeze-data
+                     qml6-module-org-kde-kirigami qml6-module-org-kde-desktop
+                     qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts
+                     qml6-module-qtqml-workerscript qml6-module-qtquick-window
+                     qml6-module-qtquick-templates qml6-module-qtquick-dialogs)
+          ;;
+        *) echo "Unrecognized Faber desktop profile" >&2; exit 1 ;;
+      esac
+      apt-get install -y --no-install-recommends "${packages[@]}"
+      ln -sfn "/usr/lib/go-$go_version/bin/go" /usr/local/bin/go
+      /usr/local/bin/go version
+      printf '%s\n' "$desktop" > /etc/faber-desktop
+  - mode: user
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      sudo -n loginctl enable-linger "$(id -un)"
+      export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+      mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/sway"
+      cat > "$HOME/.config/sway/config" <<'SWAYCFG'
+      output HEADLESS-1 resolution 1440x900 scale 1
+      default_border none
+      default_floating_border none
+      exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_RUNTIME_DIR
+      SWAYCFG
+      cat > "$HOME/.config/systemd/user/faber-sway.service" <<'UNIT'
+      [Unit]
+      Description=Faber headless Wayland preview
+      After=dbus.service
+
+      [Service]
+      Environment=WLR_BACKENDS=headless
+      Environment=WLR_LIBINPUT_NO_DEVICES=1
+      Environment=WLR_RENDERER=pixman
+      ExecStart=/usr/bin/sway --unsupported-gpu
+      Restart=on-failure
+      RestartSec=2
+
+      [Install]
+      WantedBy=default.target
+      UNIT
+      systemctl --user daemon-reload
+      systemctl --user enable --now faber-sway.service
+
+probes:
+  - script: |
+      #!/bin/bash
+      set -eu
+      test "$(cat /etc/faber-desktop)" = '@FABER_DESKTOP@'
+      command -v grim
+      /usr/local/bin/go version
+      systemctl --user is-active faber-sway.service
+      python3 -c "import gi; gi.require_version('Atspi', '2.0'); from gi.repository import Atspi"
+    hint: "The selected Linux client requires its own provisioned Faber preview guest."

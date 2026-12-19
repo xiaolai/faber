@@ -61,6 +61,13 @@ struct CompareStageView: View {
 
             Spacer(minLength: 0)
 
+            if !viewModel.linuxCompareIDs.isEmpty && viewModel.selectedDeviceClass == .desktop {
+                Button("GNOME + KDE") { viewModel.compareLinuxDesktops() }
+                    .controlSize(.small)
+                    .help("Compare Linux previews side by side and apply changes to both")
+                    .accessibilityLabel("Compare GNOME and KDE Plasma previews")
+            }
+
             Menu {
                 let eligible = viewModel.allowCrossClassCompare ? viewModel.targets : viewModel.filteredTargetsForActiveClass
                 let addable = eligible.filter { !viewModel.compareTargetIds.contains($0.id) }
@@ -74,7 +81,7 @@ struct CompareStageView: View {
                             }
                         } label: {
                             let isFull = viewModel.compareTargetIds.count >= WorkbenchMetrics.compareMaxInlineColumns
-                            Text(isFull ? "Open \(candidate.platform.displayTitle) in New Window" : "Add \(candidate.platform.displayTitle)")
+                            Text(isFull ? "Open \(candidate.displayTitle) in New Window" : "Add \(candidate.displayTitle)")
                         }
                     }
                 }
@@ -113,7 +120,7 @@ struct CompareStageView: View {
 
     private func compareColumnCard(target: WorkbenchTargetState) -> some View {
         let isFocused = viewModel.focusedTargetId == target.id
-        let targetPins = viewModel.pins.filter { $0.targetId == target.id && $0.screenId == viewModel.selectedScreenId }
+        let targetPins = viewModel.visiblePins(for: target)
         let pinPopoverBinding = Binding(
             get: { viewModel.pendingPinDraft?.targetId == target.id },
             set: { presented in
@@ -154,7 +161,7 @@ struct CompareStageView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Remove \(target.platform.displayTitle) Column")
+                    .accessibilityLabel("Remove \(target.displayTitle) Column")
                 }
             }
             .padding(.horizontal, WorkbenchMetrics.spaceSM)
@@ -173,6 +180,7 @@ struct CompareStageView: View {
 
             MediaSocketFrameView(
                 platform: target.platform,
+                targetTitle: target.displayTitle,
                 frame: target.lastGoodFrame,
                 fallbackImage: loadFallbackImage(path: target.fallbackImagePath),
                 statusWord: target.statusWord,
@@ -190,7 +198,7 @@ struct CompareStageView: View {
                 observation: target.latestObservation,
                 hoveredNode: isFocused ? viewModel.hoveredNode : nil,
                 pins: targetPins,
-                emptyMessage: "Start a live \(target.platform.displayTitle) session via faberd.",
+                emptyMessage: "Start a live \(target.displayTitle) session via faberd.",
                 onWake: {
                     Task { await viewModel.startTarget(target.id) }
                 },
@@ -321,6 +329,7 @@ struct CompareOverflowWindowView: View {
 
                 MediaSocketFrameView(
                     platform: target.platform,
+                    targetTitle: target.displayTitle,
                     frame: target.lastGoodFrame,
                     statusWord: target.statusWord,
                     scaleMode: viewModel.scaleMode,

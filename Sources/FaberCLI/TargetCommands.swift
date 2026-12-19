@@ -12,7 +12,7 @@ enum TargetVerb: Equatable, Sendable {
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
             device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
     case down(id: String, json: Bool)
-    case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, json: Bool)
+    case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, viewport: [Int]? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
     case lifecycle(op: String, id: String, json: Bool)
     case activity(id: String, background: Bool, priority: Int, json: Bool)
@@ -66,10 +66,10 @@ extension OrthogonalCommands {
             // Provisioning records and the LaunchAgent share the standard
             // store. A custom socket must never start an unrelated daemon.
             let env = ProcessInfo.processInfo.environment
-            if TargetProvisioner.mobilePlatforms.contains(platform),
+            if (TargetProvisioner.mobilePlatforms.contains(platform) || (platform == "linux" && LinuxDesktop.allCases.contains { $0.defaultDevice == device })),
                env["FABER_CONTROL_MODE"] != "local", env["FABER_VM_ROOT"] == nil,
                DaemonPaths.controlSocketPath() == DaemonPaths.standard.controlURL.path,
-               FileManager.default.fileExists(atPath: MobileTargetInstallation.defaultRoot
+               platform == "linux" || FileManager.default.fileExists(atPath: MobileTargetInstallation.defaultRoot
                 .appending(path: "\(platform)/installation.json").path) {
                 do { try FaberDaemonClient().ensureDaemonRunning() }
                 catch { throw CLIError.infra("Cannot reach faberd. Install the matching direct build and retry.") }
@@ -88,7 +88,7 @@ extension OrthogonalCommands {
                 if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
                     params["manifestPath"] = resolvedManifest
                 }
-                if let forwarded = try forward(method: "session.start", params: params, timeoutMs: 180_000) { return forwarded }
+                if let forwarded = try forward(method: "session.start", params: params, timeoutMs: platform == "linux" ? 1_860_000 : 180_000) { return forwarded }
             }
             let parsed = try faberPlatform(platform)
             guard parsed == .web else { throw CLIError.infra("Native targets require FABER_CONTROL_MODE=daemon.") }
@@ -103,15 +103,17 @@ extension OrthogonalCommands {
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.down(targetId: id) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "down \(id)")
-        case .set(let id, let theme, let route, let posture, let json):
+        case .set(let id, let theme, let route, let posture, let viewport, let json):
             if FaberDaemonClient.controlMode() == "daemon" {
                 let resolved = try resolveDaemonSession(targetOrSession: id)
                 var params: [String: Any] = ["session": resolved.session]
+                if let viewport { params["viewport"] = viewport }
                 if let theme, !theme.isEmpty { params["theme"] = theme }
                 if let route, !route.isEmpty { params["routeId"] = route }
                 if let posture, !posture.isEmpty { params["posture"] = posture }
                 if let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) { return forwarded }
             }
+            guard viewport == nil else { throw CLIError.usage("A Linux viewport change requires daemon mode.") }
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.set(targetId: id, theme: theme) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "set \(id) theme=\(slot.theme)")
@@ -273,7 +275,7 @@ extension CLIParser {
             }
         }
         if background != nil || priority != nil {
-            guard verb == "set", let id, let background, theme == nil, route == nil, posture == nil else {
+            guard verb == "set", let id, let background, theme == nil, route == nil, posture == nil, width == nil, height == nil else {
                 throw CLIError.usage("Use target set --id <target> --background|--foreground [--priority <n>].")
             }
             return .target(.activity(id: id, background: background, priority: priority ?? 0, json: json))
@@ -286,9 +288,18 @@ extension CLIParser {
             var resolvedWidth = width
             var resolvedHeight = height
             var resolvedPlatform = platform
-            if resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil,
-               let loaded = try? manifest(at: manifestPath),
-               let target = loaded.targets[id] {
+            let loaded = manifestPath != nil ? try manifest(at: manifestPath) : try? manifest(at: nil)
+            if let target = loaded?.targets[id], target.desktop != nil || resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil {
+                if let desktop = target.desktop {
+                    guard device == nil || device == desktop.defaultDevice || device == "faber-linux-" + desktop.rawValue,
+                          bundleId == nil, url == nil,
+                          posture == nil || posture == "desktop" else {
+                        throw CLIError.usage("Use the manifest's desktop recipe and VM \(desktop.defaultDevice).")
+                    }
+                    device = desktop.defaultDevice
+                    resolvedWidth = resolvedWidth ?? target.viewport?.first ?? 1120
+                    resolvedHeight = resolvedHeight ?? target.viewport?.last ?? 740
+                }
                 if resolvedURL == nil { resolvedURL = target.app }
                 if resolvedWidth == nil, target.viewport?.count == 2 { resolvedWidth = target.viewport?[0] }
                 if resolvedHeight == nil, target.viewport?.count == 2 { resolvedHeight = target.viewport?[1] }
@@ -316,7 +327,10 @@ extension CLIParser {
             return .target(.down(id: id, json: json))
         case "set":
             guard let id else { throw CLIError.usage("target set requires --id") }
-            return .target(.set(id: id, theme: theme, route: route, posture: posture, json: json))
+            guard (width == nil) == (height == nil) else { throw CLIError.usage("Supply both --width and --height.") }
+            let viewport = [width, height].compactMap { $0 }
+            return .target(.set(id: id, theme: theme, route: route, posture: posture,
+                                viewport: viewport.isEmpty ? nil : viewport, json: json))
         case "snapshot":
             guard let id else { throw CLIError.usage("target snapshot requires --id") }
             return .target(.snapshot(id: id, json: json))

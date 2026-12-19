@@ -24,12 +24,25 @@ extension WorkbenchViewModel {
         defer { isRunningStaticAudit = false }
 
         let platform = target.platform
+        let paths = manifest.targets[target.id]?.sourcePaths ?? []
+        let desktop = target.desktop
+        let id = target.id
+        if desktop != nil && paths.isEmpty {
+            lastStaticAuditSummary = "Declare sourcePaths for \(target.displayTitle) in the project manifest."
+            return nil
+        }
         do {
             let result = try await Task.detached(priority: .userInitiated) {
-                try InProcessStaticAuditor().auditProject(at: repoURL, platform: platform)
+                let auditor = InProcessStaticAuditor()
+                if let desktop {
+                    return try auditor.auditClient(at: repoURL, id: id, desktop: desktop, paths: paths)
+                }
+                return try auditor.auditProject(at: repoURL, platform: platform)
             }.value
+            guard projectURL == repoURL else { return nil }
             updateAuditReceipt(result.receipt, for: target.id)
-            lastStaticAuditSummary = "\(platform.displayTitle): \(result.sourceFilesScanned) source · \(result.assetFilesScanned) assets · \(result.receipt.findings.count) finding(s)"
+            let scope = desktop == nil ? "" : " · Static checks only"
+            lastStaticAuditSummary = "\(target.displayTitle) · \(result.sourceFilesScanned) source · \(result.assetFilesScanned) assets · \(result.receipt.findings.count) finding(s)\(scope)"
             return result
         } catch {
             let msg = "Static audit error: \(error.localizedDescription)"
@@ -52,20 +65,26 @@ extension WorkbenchViewModel {
             return
         }
         startMediaConsumerIfNeeded()
+        let manifestURL = sessionManifestURL
         do {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
+            guard sessionManifestURL == manifestURL else { return }
             applyDaemonSessions(sessions, preservingErrors: false)
             await refreshRuntimeCapabilities()
 
-            for session in sessions where targets.contains(where: { $0.id == session.targetId }) {
+            for session in sessions where targetState(id: session.targetId)?.sessionId == session.session {
                 _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
             }
 
-            if let focused = focusedTarget, let sid = focused.sessionId {
+            if let focused = focusedTarget, let sid = focused.sessionId, focused.linuxRefreshError == nil,
+               sessions.contains(where: { $0.session == sid && $0.epoch == focused.epoch }) {
                 await refreshInspectionAndAudit(targetId: focused.id, sessionId: sid, epoch: focused.epoch)
             }
-            if let remotePins = try? await daemonClient.listPins(projectId: manifest.project.id), !remotePins.isEmpty {
-                pins = remotePins
+            let project = manifest.project.id
+            if let remotePins = try? await daemonClient.listPins(projectId: project),
+               project == manifest.project.id, sessionManifestURL == manifestURL {
+                pins.removeAll { $0.projectId == project && !unsyncedPinIDs.contains($0.pinId) }
+                pins += remotePins.filter { $0.projectId == project && !unsyncedPinIDs.contains($0.pinId) }
             }
         } catch {
             daemonConnected = false
@@ -90,6 +109,9 @@ extension WorkbenchViewModel {
     private func applyRuntimeCapabilities(_ capabilities: [FaberPlatform: DaemonRuntimeCapability]) {
         for idx in targets.indices {
             if let capability = capabilities[targets[idx].platform] {
+                // A platform probe cannot attest that either named guest is ready.
+                if targets[idx].desktop != nil,
+                   targets[idx].runtimeStatus != nil || capability.status == "VERIFIED" { continue }
                 targets[idx].runtimeStatus = capability.status
                 targets[idx].runtimeRemediation = capability.remediation
             }
@@ -118,21 +140,44 @@ extension WorkbenchViewModel {
         }
     }
 
+    private func matchesProject(_ session: DaemonSessionSummary, target: WorkbenchTargetState) -> Bool {
+        guard session.resolvedPlatform == target.platform else { return false }
+        if let desktop = target.desktop, session.device != desktop.defaultDevice { return false }
+        if target.desktop == nil, LinuxDesktop.allCases.contains(where: { session.device == $0.defaultDevice }) { return false }
+        // Older daemons lack the manifest path. Never guess a Linux profile by ID alone.
+        guard let path = session.manifestPath, !path.isEmpty else {
+            return target.desktop == nil || target.sessionId == session.session
+        }
+        guard let expected = sessionManifestURL else { return false }
+        return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
+            == expected.standardizedFileURL.resolvingSymlinksInPath()
+    }
+
     private func applyDaemonSessions(_ sessions: [DaemonSessionSummary], preservingErrors: Bool) {
         daemonConnected = true
         daemonError = nil
 
         var matchedTargetIds = Set<String>()
         for session in sessions {
-            if let idx = targets.firstIndex(where: { $0.id == session.targetId }) {
+            if let idx = targets.firstIndex(where: { $0.id == session.targetId }),
+               matchesProject(session, target: targets[idx]) {
                 let captureKind = session.resolvedCaptureKind
                 let status = session.resolvedStatus.lowercased()
                 matchedTargetIds.insert(targets[idx].id)
-                targets[idx].sessionId = session.session
+                // session.list can lag a completed target.set. Preserve the newer route,
+                // viewport and epoch rather than using old coordinates on a current frame.
+                if targets[idx].sessionId == session.session && targets[idx].epoch > session.epoch { continue }
+                targets[idx].bindSession(session.session)
+                if targets[idx].desktop != nil {
+                    targets[idx].runtimeStatus = "VERIFIED"
+                    targets[idx].runtimeRemediation = nil
+                    if targets[idx].epoch < session.epoch { invalidateLinuxScene(at: idx, epoch: session.epoch) }
+                    applyLinuxMetadata(session, at: idx)
+                }
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
                 targets[idx].isAsleep = (status == "asleep" || status == "paused")
-                if preservingErrors && targets[idx].lastError != nil {
+                if targets[idx].linuxRefreshError != nil || (preservingErrors && targets[idx].lastError != nil) {
                     continue
                 }
                 if targets[idx].isAsleep {
@@ -146,15 +191,53 @@ extension WorkbenchViewModel {
         }
 
         for idx in targets.indices where !matchedTargetIds.contains(targets[idx].id) {
-            targets[idx].sessionId = nil
+            if targets[idx].isBusy { continue }
+            targets[idx].bindSession(nil)
             targets[idx].isAsleep = false
-            if targets[idx].isBusy {
-                continue
-            }
             if preservingErrors && targets[idx].lastError != nil {
                 continue
             }
             targets[idx].statusWord = .offline
+        }
+    }
+
+    private func invalidateLinuxScene(at idx: Int, epoch: UInt64) {
+        targets[idx].epoch = epoch
+        targets[idx].latestObservation = nil
+        targets[idx].contrastReport = nil
+        targets[idx].auditReceipt = nil
+        targets[idx].appliedRouteID = nil
+        targets[idx].appliedAppearance = nil
+        if targets[idx].id == focusedTargetId {
+            hoveredNode = nil
+            hoveredSiblingGapPt = nil
+        }
+        if pendingPinDraft?.targetId == targets[idx].id {
+            pendingPinDraft = nil
+            lastPinFeedback = "The preview changed. Place the pin again."
+        }
+    }
+
+    private func applyLinuxMetadata(_ session: DaemonSessionSummary, at idx: Int) {
+        if let route = session.routeId {
+            // Before the first navigation the guest reports its demo scene, which can
+            // have a different name from the manifest's route ID.
+            targets[idx].appliedRouteID = manifest.routes[route]?.targets[session.targetId] != nil
+                ? route : manifest.routes.keys.sorted().first {
+                    manifest.routes[$0]?.targets[session.targetId]?.open == "demo:\(route)"
+                }
+        }
+        if let theme = session.theme, ["system", "light", "dark"].contains(theme) {
+            targets[idx].appliedAppearance = theme.capitalized
+        }
+        if let size = session.viewport, WorkbenchMetrics.supportsLinuxViewport(size) {
+            targets[idx].viewport = size
+        }
+        if targets[idx].lastError == targets[idx].linuxRefreshError { targets[idx].lastError = nil }
+        targets[idx].linuxRefreshError = session.linuxRefreshError
+        if let error = session.linuxRefreshError {
+            targets[idx].lastError = error
+            targets[idx].statusWord = .issues
         }
     }
 
@@ -188,8 +271,10 @@ extension WorkbenchViewModel {
         if isLiveFrameHeld && targetId == focusedTargetId {
             return
         }
-        // Drop stale out-of-order frames within the same generation.
-        if frame.header.generation == targets[idx].frameGeneration && frame.header.seq <= targets[idx].frameSeq {
+        // A delayed packet from a retired generation must not replace a refreshed preview.
+        if (targets[idx].desktop != nil && frame.header.generation < targets[idx].epoch)
+            || frame.header.generation < targets[idx].frameGeneration
+            || (frame.header.generation == targets[idx].frameGeneration && frame.header.seq <= targets[idx].frameSeq) {
             return
         }
         guard let decoded = DecodedMediaFrame.decode(from: frame, sessionId: targets[idx].sessionId) else {
@@ -200,18 +285,50 @@ extension WorkbenchViewModel {
         targets[idx].frameSeq = frame.header.seq
         targets[idx].captureKind = frame.header.captureKind
         targets[idx].isAsleep = false
+        syncExternalLinuxFrameIfNeeded(at: idx)
         if !targets[idx].isApplying && targets[idx].lastError == nil {
             let isSampled = frame.header.captureKind == .sampledPreview || !targets[idx].unverifiedSettings.isEmpty
             targets[idx].statusWord = isSampled ? .sampled : .live
         }
     }
 
+    /// A CLI command or the source watcher can advance the session without a local Apply.
+    /// Claim this epoch synchronously so subsequent frames never repeat the RPCs.
+    private func syncExternalLinuxFrameIfNeeded(at idx: Int) {
+        guard targets[idx].desktop != nil, let sid = targets[idx].sessionId, !targets[idx].isApplying,
+              targets[idx].frameGeneration > targets[idx].epoch else { return }
+        let id = targets[idx].id
+        let epoch = targets[idx].frameGeneration
+        invalidateLinuxScene(at: idx, epoch: epoch)
+        targets[idx].lastError = nil
+        Task { @MainActor [weak self, daemonClient] in
+            let sessions = try? await daemonClient.listSessions(targetId: id, platform: .linux)
+            guard let self, let index = self.targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }),
+                  self.targets[index].epoch == epoch, !self.targets[index].isApplying else { return }
+            guard let row = sessions?.first(where: { $0.session == sid && $0.targetId == id && $0.epoch == epoch }),
+                  self.matchesProject(row, target: self.targets[index]) else {
+                self.targets[index].lastError = "Could not match the refreshed Linux preview. Reconnect the target."
+                self.targets[index].statusWord = .issues
+                return
+            }
+            self.applyLinuxMetadata(row, at: index)
+            guard row.linuxRefreshError == nil else { return }
+            await self.refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: epoch)
+        }
+    }
+
     func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64) async {
+        func stillCurrent() -> Bool {
+            guard let target = targetState(id: targetId) else { return false }
+            return target.sessionId == sessionId && target.epoch == epoch
+        }
         do {
             let req = try InspectRequest(session: sessionId, epoch: epoch, interactive: false, som: false, timeoutMs: 5000)
             let obs = try await daemonClient.inspect(request: req)
+            guard stillCurrent(), obs.session == sessionId, obs.epoch == epoch else { return }
             updateObservation(obs, for: targetId)
             let contrast = await Self.computeContrastReport(for: obs)
+            guard stillCurrent() else { return }
             updateContrastReport(contrast, for: targetId)
             let receipt = try await daemonClient.runAudit(
                 targetPath: nil,
@@ -219,8 +336,10 @@ extension WorkbenchViewModel {
                 snapshot: obs.snapshot,
                 platform: obs.platform
             )
+            guard stillCurrent() else { return }
             updateAuditReceipt(receipt, for: targetId)
         } catch {
+            guard stillCurrent() else { return }
             await handlePostDispatchFailure(error, targetId: targetId, actionKind: "inspect")
         }
     }
@@ -269,7 +388,6 @@ extension WorkbenchViewModel {
 
     /// Transitions target tiles into `.applying` while strictly preserving `lastGoodFrame`.
     func beginApplyingState(targetIds: [String]) {
-        isApplyingScenario = true
         for id in targetIds {
             if let idx = targets.firstIndex(where: { $0.id == id }) {
                 targets[idx].isApplying = true
@@ -280,12 +398,25 @@ extension WorkbenchViewModel {
     }
 
     func applyScenarioToScope() async {
+        guard !isApplyingScenario else { return }
         let scopeIds = targetIDsForScope()
+        let manifestURL = sessionManifestURL
+        // Capture one request before the first await. Switching focus or receiving an
+        // inspection from column A must not change what is sent to column B.
+        let route = selectedScreenId
+        let appearance = selectedAppearance
+        let fixture = selectedScenarioName.lowercased()
+        let typeScale = selectedTypeScale.scaleMultiplier
+        let locale = selectedLocale
+        let sharedViewport = linuxPreviewScope.isEmpty ? nil : linuxViewport
+        let scope = applyScope.wireValue
+        isApplyingScenario = true
         beginApplyingState(targetIds: scopeIds)
 
         defer { isApplyingScenario = false }
 
         for id in scopeIds {
+            guard sessionManifestURL == manifestURL else { return }
             guard let idx = targets.firstIndex(where: { $0.id == id }) else { continue }
             guard let sid = targets[idx].sessionId else {
                 targets[idx].isApplying = false
@@ -293,18 +424,45 @@ extension WorkbenchViewModel {
                 continue
             }
 
+            let preview = targets[idx].desktop != nil
+            defer {
+                if preview, let current = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) {
+                    syncExternalLinuxFrameIfNeeded(at: current)
+                }
+            }
+            let viewport = preview ? sharedViewport ?? targets[idx].viewport : nil
+            if let viewport {
+                let problem: String?
+                if manifest.routes[route]?.targets[id] == nil {
+                    problem = "Choose a screen declared for this Linux client."
+                } else if appearance == .increaseContrast {
+                    problem = "Choose Light or Dark for this Linux preview."
+                } else if !WorkbenchMetrics.supportsLinuxViewport(viewport) {
+                    problem = "Choose a preview size from 320 × 240 to 1440 × 900."
+                } else {
+                    problem = nil
+                }
+                if let problem {
+                    targets[idx].isApplying = false
+                    targets[idx].statusWord = .issues
+                    targets[idx].lastError = problem
+                    continue
+                }
+            }
             do {
                 let results = try await daemonClient.setTargetState(
                     session: sid,
-                    routeId: selectedScreenId.isEmpty ? nil : selectedScreenId,
-                    fixture: selectedScenarioName.lowercased(),
-                    theme: selectedAppearance.themeParam,
-                    contrast: selectedAppearance.contrastParam,
-                    textScale: selectedTypeScale.scaleMultiplier,
-                    locale: selectedLocale,
+                    routeId: route.isEmpty ? nil : route,
+                    fixture: preview ? nil : fixture,
+                    theme: appearance.themeParam,
+                    contrast: preview ? nil : appearance.contrastParam,
+                    textScale: preview ? nil : typeScale,
+                    locale: preview ? nil : locale,
                     posture: postureForBroadcast(to: targets[idx]),
-                    scope: applyScope.wireValue
+                    viewport: viewport,
+                    scope: scope
                 )
+                guard targetState(id: id)?.sessionId == sid else { continue }
                 targets[idx].isApplying = false
                 guard let res = results[sid] else {
                     let msg = "Missing target.set result for session \(sid)"
@@ -342,6 +500,13 @@ extension WorkbenchViewModel {
                     )
                 } else {
                     targets[idx].lastError = nil
+                    if let viewport {
+                        targets[idx].linuxRefreshError = nil
+                        targets[idx].appliedRouteID = route
+                        targets[idx].appliedAppearance = appearance.displayName
+                        targets[idx].viewport = viewport
+                        targets[idx].latestObservation = nil
+                    }
                     let isSampled = targets[idx].captureKind == .sampledPreview
                         || res.status.lowercased() == "sampled"
                         || !unverified.isEmpty
@@ -350,12 +515,13 @@ extension WorkbenchViewModel {
                         recordLedgerEntry(
                             kind: "target.set",
                             verdict: "SAMPLED",
-                            detail: "\(targets[idx].platform.displayTitle): unverified \(unverified.joined(separator: ", "))"
+                            detail: "\(targets[idx].displayTitle): unverified \(unverified.joined(separator: ", "))"
                         )
                     }
                     await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: targets[idx].epoch)
                 }
             } catch {
+                guard targetState(id: id)?.sessionId == sid else { continue }
                 targets[idx].isApplying = false
                 await handlePostDispatchFailure(error, targetId: id, actionKind: "target.set")
             }
@@ -376,6 +542,12 @@ extension WorkbenchViewModel {
             return
         }
         let target = targets[idx]
+        let manifestURL = sessionManifestURL
+        let viewport = linuxPreviewScope.contains(where: { $0.id == target.id }) ? linuxViewport : target.viewport
+        if target.desktop != nil && !WorkbenchMetrics.supportsLinuxViewport(viewport) {
+            targets[idx].lastError = "Choose a preview size from 320 × 240 to 1440 × 900."
+            return
+        }
         targets[idx].lifecycleOperation = .starting
         targets[idx].statusWord = .starting
         targets[idx].lastError = nil
@@ -384,15 +556,25 @@ extension WorkbenchViewModel {
             let summary = try await daemonClient.startSession(
                 targetId: target.id,
                 platform: target.platform,
-                manifestPath: projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath).path,
+                manifestPath: manifestURL?.path,
                 posture: target.posture,
-                viewport: target.viewport,
+                viewport: viewport,
                 baseURL: target.platform == .web ? manifest.targets[target.id]?.app : nil,
-                bundleId: target.platform != .web ? manifest.targets[target.id]?.app : nil
+                bundleId: target.platform != .web && target.desktop == nil ? manifest.targets[target.id]?.app : nil,
+                device: target.desktop?.defaultDevice
             )
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             let captureKind = summary.resolvedCaptureKind
-            targets[updatedIdx].sessionId = summary.session
+            targets[updatedIdx].bindSession(summary.session)
+            if target.desktop != nil {
+                targets[updatedIdx].runtimeStatus = "VERIFIED"
+                targets[updatedIdx].runtimeRemediation = nil
+                targets[updatedIdx].viewport = summary.viewport ?? viewport
+                targets[updatedIdx].appliedRouteID = manifest.routes.keys.sorted().first {
+                    manifest.routes[$0]?.targets[target.id]?.open == "demo:populated"
+                }
+                targets[updatedIdx].appliedAppearance = "System"
+            }
             targets[updatedIdx].epoch = summary.epoch
             targets[updatedIdx].captureKind = captureKind
             targets[updatedIdx].isAsleep = false
@@ -403,7 +585,7 @@ extension WorkbenchViewModel {
             _ = try? await daemonClient.subscribeMedia(session: summary.session, codecPref: "jpeg", maxFps: 30)
             await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
         } catch {
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].isApplying = false
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].statusWord = .offline
@@ -417,7 +599,7 @@ extension WorkbenchViewModel {
                 if case .rpcError(let code, _, _) = clientError {
                     if code == -32005 {
                         targets[updatedIdx].runtimeStatus = "INCOMPATIBLE"
-                    } else if code == -32003 && targets[updatedIdx].runtimeStatus == nil {
+                    } else if code == -32003 && (target.desktop != nil || targets[updatedIdx].runtimeStatus == nil) {
                         targets[updatedIdx].runtimeStatus = "UNKNOWN"
                     }
                 }
@@ -448,15 +630,14 @@ extension WorkbenchViewModel {
 
         do {
             _ = try await daemonClient.stopSession(session: sid)
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
-            targets[updatedIdx].sessionId = nil
-            targets[updatedIdx].lastGoodFrame = nil
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
+            targets[updatedIdx].bindSession(nil)
             targets[updatedIdx].isAsleep = false
             targets[updatedIdx].isApplying = false
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].statusWord = .offline
         } catch {
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             FaberErrorLog.log(
@@ -483,15 +664,25 @@ extension WorkbenchViewModel {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               !targets[idx].isBusy else { return }
         let target = targets[idx]
+        let manifestURL = sessionManifestURL
         targets[idx].lifecycleOperation = .provisioning
         targets[idx].statusWord = .provisioning
         targets[idx].lastError = nil
 
         do {
-            let receipt = try await daemonClient.provisionTarget(platform: target.platform, dryRun: false)
+            let receipt = try await daemonClient.provisionTarget(
+                platform: target.platform, name: target.desktop?.defaultDevice, dryRun: false
+            )
+            if let desktop = target.desktop, receipt.name != desktop.defaultDevice {
+                throw DaemonClientError.invalidResponse("Provisioning receipt belongs to a different Linux guest.")
+            }
             await refreshRuntimeCapabilities()
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
+            if target.desktop != nil {
+                targets[updatedIdx].runtimeStatus = receipt.ok ? "VERIFIED" : "UNKNOWN"
+                targets[updatedIdx].runtimeRemediation = receipt.remediation
+            }
             if let remediation = receipt.remediation, !remediation.isEmpty {
                 targets[updatedIdx].runtimeRemediation = remediation
             }
@@ -499,13 +690,13 @@ extension WorkbenchViewModel {
             recordLedgerEntry(
                 kind: "target.provision",
                 verdict: receipt.ok ? "READY" : receipt.status.uppercased(),
-                detail: "\(target.platform.displayTitle): \(detailText)"
+                detail: "\(target.displayTitle): \(detailText)"
             )
             if receipt.ok {
                 targets[updatedIdx].lastError = nil
                 targets[updatedIdx].statusWord = targets[updatedIdx].sessionId != nil ? .live : .offline
             } else {
-                let msg = receipt.remediation ?? "Provisioning \(target.platform.displayTitle) failed (\(receipt.status))."
+                let msg = receipt.remediation ?? "Provisioning \(target.displayTitle) failed (\(receipt.status))."
                 targets[updatedIdx].lastError = msg
                 targets[updatedIdx].statusWord = .offline
                 FaberErrorLog.log(
@@ -520,7 +711,7 @@ extension WorkbenchViewModel {
                 )
             }
         } catch {
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             targets[updatedIdx].statusWord = .offline
@@ -535,7 +726,7 @@ extension WorkbenchViewModel {
             recordLedgerEntry(
                 kind: "target.provision",
                 verdict: "ERROR",
-                detail: "\(target.platform.displayTitle): \(error.localizedDescription)"
+                detail: "\(target.displayTitle): \(error.localizedDescription)"
             )
         }
     }
@@ -554,11 +745,12 @@ extension WorkbenchViewModel {
             liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
             return
         }
-        guard let manifestPath = projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath).path else {
+        guard let manifestPath = sessionManifestURL?.path else {
             return
         }
         do {
             let result = try await daemonClient.runMatrix(manifestPath: manifestPath, targets: nil, scenarios: nil, routes: nil)
+            guard sessionManifestURL?.path == manifestPath else { return }
             // matrix.run is capture-only unless explicitly backed by formal A/B verification.
             let isCaptureOnly = result.captureOnly ?? (result.verificationVerdict?.uppercased() != "PASS" && result.verificationVerdict?.uppercased() != "FAIL")
             reviewCells = result.cells.enumerated().map { idx, cell in
@@ -749,13 +941,13 @@ extension WorkbenchViewModel {
                 thenInspect: true
             )
             let receipt = try await daemonClient.act(request: req)
-            if let idx = targets.firstIndex(where: { $0.id == targetId }) {
-                targets[idx].lastError = nil
-            }
+            guard let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == target.epoch }) else { return }
+            targets[idx].lastError = nil
             if let obs = receipt.observation {
                 updateObservation(obs, for: targetId)
             }
         } catch {
+            guard targetState(id: targetId)?.sessionId == sessionId else { return }
             await handlePostDispatchFailure(error, targetId: targetId, actionKind: "act")
         }
     }
@@ -782,7 +974,7 @@ extension WorkbenchViewModel {
             recordLedgerEntry(
                 kind: actionKind,
                 verdict: failure.code.rawValue,
-                detail: "\(targets[idx].platform.displayTitle): \(failure.message)"
+                detail: "\(targets[idx].displayTitle): \(failure.message)"
             )
             await refreshSessionsFromDaemon(preservingErrors: true)
             return
@@ -805,7 +997,7 @@ extension WorkbenchViewModel {
         recordLedgerEntry(
             kind: actionKind,
             verdict: isAmbiguous ? "OUTCOME_UNKNOWN" : "ERROR",
-            detail: "\(targets[idx].platform.displayTitle): \(error.localizedDescription)"
+            detail: "\(targets[idx].displayTitle): \(error.localizedDescription)"
         )
         if isAmbiguous {
             await refreshSessionsFromDaemon(preservingErrors: true)
@@ -818,7 +1010,11 @@ extension WorkbenchViewModel {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].latestObservation = observation
         if let route = observation.routeObserved, manifest.routes[route] != nil {
-            selectedScreenId = route
+            if targets[idx].desktop != nil {
+                targets[idx].appliedRouteID = route
+            } else if targetId == focusedTargetId {
+                selectedScreenId = route
+            }
         }
     }
 
@@ -831,12 +1027,40 @@ extension WorkbenchViewModel {
         recordLedgerEntry(
             kind: "audit.run",
             verdict: receipt.status.rawValue,
-            detail: "\(targets[idx].platform.displayTitle): \(receipt.findings.count) finding(s)"
+            detail: "\(targets[idx].displayTitle): \(receipt.findings.count) finding(s)"
         )
     }
 
     func updateContrastReport(_ report: GraderContrastReport, for targetId: String) {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].contrastReport = report
+    }
+}
+
+private extension InProcessStaticAuditor {
+    /// Use the same scoped source checks as the CLI. Only scan assets under the
+    /// directories validated by auditLinuxDesktop, never the sibling client's tree.
+    func auditClient(at root: URL, id: String, desktop: LinuxDesktop, paths: [String]) throws -> InProcessAuditResult {
+        let source = try auditLinuxDesktop(at: root, targetId: id, desktop: desktop, sourcePaths: paths, strict: false)
+        let checks = try source.findings.map {
+            try AuditFinding(ruleId: $0.ruleId, tier: .static, severity: .init(rawValue: $0.severity) ?? .info,
+                             confidence: .init(rawValue: $0.confidence) ?? .advisory, message: $0.message,
+                             path: $0.path, line: $0.line, nativeFix: $0.nativeFix)
+        }
+        var assets: [AuditFinding] = []
+        var count = 0
+        for path in Set(paths).sorted() {
+            let result = try auditAssetBinaries(at: root.appendingPathComponent(path), platform: .linux)
+            count += result.filesScanned
+            assets += try result.findings.map { finding in
+                try AuditFinding(ruleId: finding.ruleId, tier: finding.tier, severity: finding.severity,
+                                 confidence: finding.confidence, message: finding.message,
+                                 path: finding.path.map { "\(path)/\($0)" }, nativeFix: finding.nativeFix)
+            }
+        }
+        let skip = source.verdict == .reviewRequired && !assets.contains(where: \.isBlocking) ? source.reason : nil
+        let receipt = try FaberProtocol.AuditReceipt(platform: .linux, findings: checks + assets, skipReason: skip)
+        return InProcessAuditResult(receipt: receipt, sourceFilesScanned: source.summary.filesScanned, assetFilesScanned: count,
+                                    staticFindingCount: checks.count, assetFindingCount: assets.count)
     }
 }

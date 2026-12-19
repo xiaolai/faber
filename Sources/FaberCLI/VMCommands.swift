@@ -90,12 +90,14 @@ enum VMCommands {
         case .setup(let platform, let name, let image, let cpus, let memoryGiB, let diskGiB, let resolveOnly, let noFetch, let checkpointable, let json):
             let guestName = name ?? (checkpointable ? LocalVMManager.checkpointableLinuxName : nil)
             if !resolveOnly { try vmManager.accountForRunningGuests(excluding: platform, name: guestName) }
+            let managed = LocalVMManager.isManagedLinuxDesktop(platform, name: guestName)
+            let fallbackRAM: Int? = managed ? nil : (platform == .linux ? 4 : 8)
             let receipt = try vmManager.setup(
                 platform: platform,
                 name: guestName,
                 image: image,
                 cpus: cpus ?? 4,
-                memoryGiB: memoryGiB ?? (platform == .linux ? 4 : 8),
+                memoryGiB: memoryGiB ?? fallbackRAM,
                 diskGiB: diskGiB ?? 64,
                 resolveOnly: resolveOnly,
                 fetchISO: platform == .windows && image == nil && !noFetch && !resolveOnly,
@@ -218,8 +220,8 @@ extension CLIParser {
                         cpus = parsed
                     case "--memory-gib":
                         let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
-                        guard let parsed = Int(raw), (2...64).contains(parsed) else {
-                            throw CLIError.usage("Invalid --memory-gib value '\(raw)': expected an integer in 2...64.")
+                        guard let parsed = Int(raw), (1...64).contains(parsed) else {
+                            throw CLIError.usage("Invalid --memory-gib value '\(raw)': expected 2...64 or 1 for managed Linux desktops.")
                         }
                         memoryGiB = parsed
                     case "--disk-gib":
@@ -250,6 +252,9 @@ extension CLIParser {
                 }
                 return .target(.provision(platform: resolvedPlatform.rawValue, name: name, channel: "stable", fromLan: nil,
                                           dryRun: resolveOnly, json: json))
+            }
+            if memoryGiB == 1, !LocalVMManager.isManagedLinuxDesktop(resolvedPlatform, name: name) {
+                throw CLIError.usage("Invalid --memory-gib value '1': expected an integer in 2...64.")
             }
             _ = try LocalVMManager.validateVMPlatform(resolvedPlatform)
             guard !checkpointable || resolvedPlatform == .linux else {

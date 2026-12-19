@@ -39,6 +39,9 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
     public let captureKind: CaptureKind?
     public let epoch: UInt64
     public let snapshot: String?
+    public let device: String?
+    public let routeId, theme, linuxRefreshError: String?
+    public let manifestPath: String?
     public let viewport: [Int]?
 
     public init(
@@ -50,6 +53,9 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         captureKind: CaptureKind? = nil,
         epoch: UInt64,
         snapshot: String? = nil,
+        device: String? = nil,
+        routeId: String? = nil, theme: String? = nil, linuxRefreshError: String? = nil,
+        manifestPath: String? = nil,
         viewport: [Int]? = nil
     ) {
         self.session = session
@@ -60,6 +66,11 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         self.captureKind = captureKind
         self.epoch = epoch
         self.snapshot = snapshot
+        self.device = device
+        self.routeId = routeId
+        self.theme = theme
+        self.linuxRefreshError = linuxRefreshError
+        self.manifestPath = manifestPath
         self.viewport = viewport
     }
 }

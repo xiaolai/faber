@@ -354,12 +354,13 @@ public struct InProcessStaticAuditor: Sendable {
     private func enumerateFiles(
         under root: URL,
         matchingExtensions extensions: Set<String>,
-        limit: Int
+        limit: Int,
+        excluding extraDirectories: Set<String> = []
     ) -> [URL] {
         let fm = FileManager.default
         guard let enumerator = fm.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         ) else {
             return []
@@ -368,14 +369,18 @@ public struct InProcessStaticAuditor: Sendable {
         var results: [URL] = []
         results.reserveCapacity(min(limit, 128))
         for case let fileURL as URL in enumerator {
-            if let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey]),
-               values.isDirectory == true {
-                if Self.ignoredDirectories.contains(fileURL.lastPathComponent) {
+            guard let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink != true else {
+                enumerator.skipDescendants()
+                continue
+            }
+            if values.isDirectory == true {
+                if Self.ignoredDirectories.contains(fileURL.lastPathComponent) || extraDirectories.contains(fileURL.lastPathComponent) {
                     enumerator.skipDescendants()
                 }
                 continue
             }
-            if extensions.contains(fileURL.pathExtension.lowercased()) {
+            if values.isRegularFile == true, extensions.contains(fileURL.pathExtension.lowercased()) {
                 results.append(fileURL)
                 if results.count >= limit {
                     break
@@ -393,4 +398,83 @@ public struct InProcessStaticAuditor: Sendable {
         }
         return fileURL.lastPathComponent
     }
+}
+
+extension InProcessStaticAuditor {
+    /// Source-level diagnostics only. Keep these distinct from the pinned project rule pack and live HIG audit.
+    public func auditLinuxDesktop(
+        at root: URL, targetId: String, desktop: LinuxDesktop, sourcePaths: [String], strict: Bool
+    ) throws -> UnifiedAuditReceipt {
+        let base = root.standardizedFileURL.resolvingSymlinksInPath()
+        let extensions: Set<String> = desktop == .gnome ? ["go"] : ["qml", "cpp", "cc"]
+        let excluded: Set<String> = ["CMakeFiles", "vendor", "testdata"]
+        var files = Set<URL>()
+        for path in sourcePaths {
+            let parts = path.split(separator: "/").map(String.init)
+            let dir = base.appendingPathComponent(path).standardizedFileURL
+            guard !path.hasPrefix("/"), !parts.contains(".."), Self.ignoredDirectories.union(excluded).isDisjoint(with: parts),
+                  dir.resolvingSymlinksInPath().path == dir.path,
+                  try dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw DesktopSourceError("Expected a repo-local source directory for \(targetId): \(path)")
+            }
+            files.formUnion(enumerateFiles(under: dir, matchingExtensions: extensions,
+                                           limit: Self.maxSourceFiles + 1, excluding: excluded))
+            guard files.count <= Self.maxSourceFiles else {
+                throw DesktopSourceError("Narrow sourcePaths for \(targetId) to at most \(Self.maxSourceFiles) source files.")
+            }
+        }
+        let symbols = desktop == .gnome
+            ? ["adw.NewApplicationWindow(", "adw.NewHeaderBar(", "adw.StyleManagerGetDefault("]
+            : ["Kirigami.ApplicationWindow", "Kirigami.Units.", "Kirigami.Theme.", "QQmlApplicationEngine"]
+        var evidence = [String: DesktopSourceEvidence]()
+        var findings = [UnifiedAuditFinding]()
+        var scanned = 0
+        for url in files.sorted(by: { $0.path < $1.path }) where !url.lastPathComponent.hasSuffix("_test.go") {
+            let path = relativePathString(of: url, from: base)
+            guard let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 2 * 1024 * 1024 else {
+                throw DesktopSourceError("Source file exceeds the 2 MiB desktop scan limit: \(path)")
+            }
+            let source = try String(contentsOf: url, encoding: .utf8)
+            scanned += 1
+            for (index, raw) in source.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                let line = raw.prefix(upTo: raw.range(of: "//")?.lowerBound ?? raw.endIndex).trimmingCharacters(in: .whitespaces)
+                guard !line.isEmpty, !line.hasPrefix("/*"), !line.hasPrefix("*") else { continue }
+                for symbol in symbols where evidence[symbol] == nil && line.contains(symbol) {
+                    evidence[symbol] = DesktopSourceEvidence(symbol: symbol, path: path, line: index + 1)
+                }
+                let rule: String, message: String, fix: String
+                if desktop == .gnome, line.contains("gtk.NewApplicationWindow("), !raw.contains("faber-allow: raw-gtk-window") {
+                    rule = "linux.gnome.adw-window"
+                    message = "A raw GTK application window is constructed in the GNOME client."
+                    fix = "Use adw.NewApplicationWindow for the Adwaita shell."
+                } else if desktop == .kde, url.pathExtension == "qml", !isDesignTokenDefinitionFile(relativePath: path),
+                          line.contains(/\bcolor\s*:\s*["']#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?["']/) {
+                    rule = "linux.kde.semantic-color"
+                    message = "A QML color property uses a fixed hex literal."
+                    fix = "Use a semantic Kirigami.Theme color."
+                } else { continue }
+                guard findings.count < Self.maxFindingsPerCategory else {
+                    throw DesktopSourceError("More than \(Self.maxFindingsPerCategory) desktop findings. Narrow sourcePaths.")
+                }
+                findings.append(.init(ruleId: rule, source: "static", tier: "static", severity: "error",
+                                      confidence: "measured", message: message, path: path, line: index + 1, nativeFix: fix))
+            }
+        }
+        let hasToolkitEvidence = evidence.keys.contains { desktop == .gnome || $0.hasPrefix("Kirigami.") }
+        let verdict: AuditVerdict = !findings.isEmpty ? .fail : (hasToolkitEvidence ? .pass : .reviewRequired)
+        let scope = "Built-in \(desktop.title) source checks only. No visual verification or project guideline evaluation."
+        return UnifiedAuditReceipt(
+            verdict: verdict, exitCode: strict && verdict == .fail ? 1 : 0, platform: "linux", strict: strict,
+            modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
+            summary: .init(totalFindings: findings.count, measuredCount: findings.count, inferredCount: 0,
+                           advisoryCount: 0, suppressedCount: 0, filesScanned: scanned, elementsInspected: 0),
+            findings: findings, reason: hasToolkitEvidence ? scope : "\(scope) No matching toolkit symbols found.",
+            targetId: targetId, desktop: desktop, sourceEvidence: symbols.compactMap { evidence[$0] }
+        )
+    }
+}
+
+private struct DesktopSourceError: LocalizedError {
+    let errorDescription: String?
+    init(_ reason: String) { errorDescription = reason }
 }

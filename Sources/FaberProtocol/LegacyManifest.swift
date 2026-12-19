@@ -20,7 +20,8 @@ extension FaberManifest {
             var bindings = [String: Binding]()
             for platform in route.platforms {
                 let id = platform.rawValue
-                targets[id] = Target(platform: platform, app: old.appIdentifier(platform), sourcePaths: nil,
+                targets[id] = Target(platform: platform, desktop: nil, toolkit: nil,
+                                     app: old.appIdentifier(platform), sourcePaths: nil,
                                      posture: nil, viewport: nil, build: nil, install: nil, launchArgs: nil)
 
                 var options = [String: RouteFixtureOptions]()

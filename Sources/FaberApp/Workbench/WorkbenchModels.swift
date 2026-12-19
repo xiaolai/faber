@@ -254,12 +254,12 @@ enum TargetLifecycleOperation: String, Equatable, Hashable, Sendable {
     case restarting
     case provisioning
 
-    func busyLabel(for platform: FaberPlatform) -> String {
+    func busyLabel(for title: String) -> String {
         switch self {
-        case .starting: "Starting \(platform.displayTitle)…"
-        case .stopping: "Stopping \(platform.displayTitle)…"
-        case .restarting: "Restarting \(platform.displayTitle)…"
-        case .provisioning: "Provisioning \(platform.displayTitle)…"
+        case .starting: "Starting \(title)…"
+        case .stopping: "Stopping \(title)…"
+        case .restarting: "Restarting \(title)…"
+        case .provisioning: "Provisioning \(title)…"
         }
     }
 }
@@ -289,6 +289,36 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var lifecycleOperation: TargetLifecycleOperation? = nil
     var runtimeStatus: String? = nil
     var runtimeRemediation: String? = nil
+    var desktop: LinuxDesktop?
+    var appliedRouteID: String?
+    var appliedAppearance: String?
+    var linuxRefreshError: String?
+
+    var displayTitle: String {
+        desktop.map { "\($0.title) client" } ?? platform.displayTitle
+    }
+
+    mutating func bindSession(_ id: String?) {
+        guard sessionId != id else { return }
+        sessionId = id
+        epoch = 0
+        frameGeneration = 0
+        frameSeq = 0
+        lastGoodFrame = nil
+        latestObservation = nil
+        contrastReport = nil
+        auditReceipt = nil
+        appliedRouteID = nil
+        appliedAppearance = nil
+        linuxRefreshError = nil
+        unverifiedSettings = []
+        isApplying = false
+    }
+
+    var needsPreviewScene: Bool {
+        desktop != nil && sessionId != nil && (appliedRouteID == nil || linuxRefreshError != nil
+            || (frameGeneration != 0 && frameGeneration != epoch))
+    }
 
     var isRunning: Bool {
         sessionId != nil && !isAsleep
@@ -303,12 +333,15 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     var busyLabel: String? {
-        lifecycleOperation?.busyLabel(for: platform)
+        lifecycleOperation?.busyLabel(for: displayTitle)
     }
 }
 
 struct PendingPinDraft: Equatable, Sendable {
     let targetId: String
+    let sessionId: String?
+    let epoch: UInt64
+    let screenID: String
     let nx: Double
     let ny: Double
     let candidateNodes: [InspectNode]

@@ -42,6 +42,60 @@ struct PlatformEraTests {
         try validateSchema(Data(contentsOf: root.appending(path: "guidelines/pins.lock.json")), named: "guidelines-lock.v2")
     }
 
+    @Test func linuxDesktopProfilesShareThePlatformAndSelectTheirOwnEras() throws {
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: {id: demo, name: Demo}
+        platforms:
+          linux: {gtk: "4.16", libadwaita: "1.7", qt: "6.6", kirigami: "6.0"}
+        targets:
+          linux: {platform: linux}
+          linux-gnome: {platform: linux, desktop: gnome, toolkit: gtk4}
+          linux-kde: {platform: linux, desktop: kde, toolkit: kirigami}
+        """)
+        let eras = try manifest.requirePlatformEras()
+        #expect(manifest.targets["linux"]?.desktop == nil)
+        #expect(manifest.targets["linux"]?.toolkit == nil)
+        #expect(manifest.targets["linux-gnome"]?.desktop?.defaultDevice == "faber-linux-gnome")
+        #expect(manifest.targets["linux-kde"]?.desktop?.defaultDevice == "faber-linux-kde")
+        #expect(LinuxDesktop.allCases.map(\.title) == ["GNOME", "KDE Plasma"])
+        #expect(try eras.targetVersion(for: .linux, desktop: .gnome) == "4.16")
+        #expect(try eras.targetVersion(for: .linux, desktop: .kde) == "6.6")
+        #expect(try eras.applies(to: .linux, desktop: .kde, since: "6.0"))
+        #expect(try !eras.applies(to: .linux, desktop: .gnome, since: "6.0"))
+        let data = try JSONEncoder().encode(manifest)
+        #expect(try JSONDecoder().decode(FaberManifest.self, from: data) == manifest)
+        try validateSchema(data, named: "faber-manifest.v1")
+    }
+
+    @Test func kdeOnlySupportsQtEraAndRequiresItForEvaluation() throws {
+        let project = """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets: {plasma: {platform: linux, desktop: kde}}
+        """
+        let kde = try FaberManifest.parse(yaml: project + "\nplatforms: {linux: {qt: '6.6', kirigami: '6.0'}}")
+        #expect(try kde.requirePlatformEras().targetVersion(for: .linux) == "6.6")
+        let mismatch = try FaberManifest.parse(yaml: project + "\nplatforms: {linux: {gtk: '4.16', libadwaita: '1.7'}}")
+        #expect(throws: MissingPlatformEra.self) { try mismatch.requirePlatformEras() }
+    }
+
+    @Test(arguments: [
+        #"{"platform":"macos","desktop":"gnome"}"#,
+        #"{"platform":"web","toolkit":"gtk4"}"#,
+        #"{"platform":"linux","toolkit":"gtk4"}"#,
+        #"{"platform":"linux","desktop":"gnome","toolkit":"kirigami"}"#,
+        #"{"platform":"linux","desktop":"kde","toolkit":"gtk4"}"#,
+        #"{"platform":"linux","desktop":"other"}"#,
+    ])
+    func invalidDesktopProfilesFailInBothParserAndSchema(_ target: String) throws {
+        let data = Data("""
+        {"version":1,"project":{"id":"demo","name":"Demo"},"targets":{"demo":\(target)}}
+        """.utf8)
+        #expect(throws: (any Error).self) { try JSONDecoder().decode(FaberManifest.self, from: data) }
+        try validateSchema(data, named: "faber-manifest.v1", valid: false)
+    }
+
     @Test func missingErasFailEvaluationOnly() throws {
         let old = try FaberManifest.parse(yaml: project)
         #expect(throws: MissingPlatformEra.self) { try old.requirePlatformEras() }
@@ -59,6 +113,10 @@ struct PlatformEraTests {
         "harmony: {compatible: '6.0.0(21)', target: '6.0.0(20)', compile: '26'}",
         "harmony: {compatible: '6.0.0(20)', target: '26.0.1', compile: '26.0.0'}",
         "linux: {gtk: '4.16', libadwaita: 'latest'}",
+        "linux: {}",
+        "linux: {qt: '6.6'}",
+        "linux: {gtk: '4.16', libadwaita: '1.7', kirigami: '6.0'}",
+        "linux: {qt: 'latest', kirigami: '6.0'}",
         "web: {baseline: '20', wcag: '2.2'}",
         "unknown: {}",
     ])

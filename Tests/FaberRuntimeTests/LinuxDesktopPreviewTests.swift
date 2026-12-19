@@ -1,0 +1,269 @@
+import Foundation
+import Testing
+import FaberProtocol
+@testable import FaberRuntime
+
+@Suite("Managed GNOME and KDE client previews")
+struct LinuxDesktopPreviewTests {
+    private func temporaryProject() throws -> URL {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        for path in ["core/go.mod", "core/client/demo.go", "linux/gnome/go.mod", "linux/gnome/Makefile",
+                     "linux/kde/go.mod", "linux/kde/Makefile", "linux/kde/bridge/CMakeLists.txt",
+                     "linux/kde/bridge/qml/Main.qml", "linux/kde/build/generated.go", "linux/kde/private.json",
+                     "linux/kde/.hidden/data.go", "linux/kde/bridge/build/generated.cpp", "core/mock_test.go"] {
+            let file = directory.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        return directory.resolvingSymlinksInPath()
+    }
+
+    private func proof(_ desktop: LinuxDesktop, project: URL) -> RuntimeCommandOutput {
+        RuntimeCommandOutput(exitCode: 0, stdoutString: """
+        {"desktop":"\(desktop.rawValue)","toolkit":"\(desktop.toolkit)","projectKey":"\(LinuxDesktopEvidence.key(for: project))",
+         "appID":"im.mochie.app.\(desktop.rawValue)","observedDesktop":"sway","nativeDesktop":false,
+         "pid":42,"scene":"populated","theme":"system","width":1120,"height":740}
+        """)
+    }
+
+    @Test("Provisioning renders a mount-free guest per profile and dry runs have no side effects",
+          arguments: LinuxDesktop.allCases)
+    func provision(_ desktop: LinuxDesktop) throws {
+        let vmRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vmRoot) }
+        let executor = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let provisioner = TargetProvisioner(executor: executor, vmRoot: vmRoot, sourceRoot: root, availableBytes: { .max })
+        let plan = provisioner.provision(platform: "linux", name: desktop.defaultDevice)
+        #expect(plan.status == "planned")
+        #expect(plan.steps.contains { $0.detail.contains(desktop.toolkit) })
+        #expect(executor.executedSpecs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: vmRoot.path))
+        let receipt = provisioner.provision(platform: "linux", name: desktop.defaultDevice, execute: true)
+        #expect(receipt.status == "provisioned")
+        let path = vmRoot.appendingPathComponent("linux/\(desktop.defaultDevice).yaml")
+        let yaml = try String(contentsOf: path, encoding: .utf8)
+        #expect(yaml.contains("desktop='\(desktop.rawValue)'"))
+        #expect(!yaml.contains("@FABER_DESKTOP@"))
+        #expect(yaml.contains("mounts: []"))
+        #expect(yaml.contains("forwardAgent: false"))
+        #expect(yaml.contains("libkirigami-dev"))
+        #expect(yaml.contains("libadwaita-1-0"))
+        #expect(!yaml.contains("ydotoold"))
+        #expect(yaml.contains("/etc/faber-desktop"))
+        #expect(executor.executedSpecs.count == 1)
+        let command = try #require(executor.executedSpecs.first)
+        #expect(command.arguments.contains("--name=\(desktop.defaultDevice)"))
+        #expect(command.arguments.last == path.path)
+        let memory = LinuxDesktopTemplate.memoryGiB()
+        #expect(command.arguments.contains("--memory=\(memory)"))
+        #expect(yaml.contains("memory: \"\(memory)GiB\""))
+        #expect(yaml.contains("fallocate -l 3GiB"))
+        let marker = try #require(yaml.range(of: "if [ -f /etc/faber-desktop ]"))
+        let update = try #require(yaml.range(of: "apt-get update"))
+        #expect(marker.lowerBound < update.lowerBound)
+    }
+
+    @Test("Development aliases stay isolated and stable refuses development guests", arguments: LinuxDesktop.allCases)
+    func runtimeNames(_ desktop: LinuxDesktop) throws {
+        let base = "faber-linux-" + desktop.rawValue
+        let devName = "dev-" + base
+        let executor = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let provisioner = TargetProvisioner(executor: executor, sourceRoot: root, availableBytes: { .max })
+        let adapter = LinuxLiveAdapter(executor: executor)
+        try FaberRuntimeProfile.$currentOverride.withValue(.dev) {
+            for name in [base, devName] {
+                let plan = provisioner.provision(platform: "linux", name: name)
+                #expect(plan.status == "planned")
+                #expect(plan.name == devName)
+                let stop = try adapter.buildStopCommand(instance: name, host: nil)
+                #expect(stop.arguments.last == devName)
+            }
+            let custom = provisioner.provision(platform: "linux", name: "linux-lab")
+            #expect(custom.name == "linux-lab")
+        }
+        try FaberRuntimeProfile.$currentOverride.withValue(.stable) {
+            let invalid = provisioner.provision(platform: "linux", name: devName, execute: true)
+            #expect(invalid.exitCode == 2)
+            #expect(throws: LiveRuntimeError.self) {
+                try LocalVMManager(executor: executor).setup(platform: .linux, name: devName)
+            }
+            #expect(throws: LiveRuntimeError.self) { try adapter.buildStopCommand(instance: devName, host: nil) }
+            let unrelated = try adapter.buildStartCommand(instance: "dev-linux-lab", host: nil)
+            #expect(unrelated.arguments.last == "dev-linux-lab")
+        }
+        #expect(executor.executedSpecs.isEmpty)
+    }
+
+    @Test("Setup suggests manifest target IDs in the active profile", arguments: LinuxDesktop.allCases)
+    func setupHints(_ desktop: LinuxDesktop) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let executor = MockCommandExecutor { spec in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: spec.arguments.contains("--version") ? "limactl version 2.3" : desktop.rawValue)
+        }
+        let backend = LimaBackend(executor: executor, vmRootDirectory: root)
+        for profile in [FaberRuntimeProfile.stable, .dev] {
+            try FaberRuntimeProfile.$currentOverride.withValue(profile) {
+                let result = try backend.setup(
+                    vmName: desktop.defaultDevice, image: nil, cpus: 4, memoryGiB: 1, diskGiB: 30,
+                    checkpointable: false, existing: .init(state: "running", memoryBytes: ResourceGovernor.gib, vmType: "vz"),
+                    reservedRAM: ResourceGovernor.gib, writeMetadata: { _, _, _, _, _, _ in }
+                )
+                #expect(result.nextSteps == [
+                    "\(profile.cliName) target up --id linux-\(desktop.rawValue) --manifest faber.yaml --json",
+                    "\(profile.cliName) inspect --target linux-\(desktop.rawValue) --json"
+                ])
+            }
+        }
+    }
+
+    @Test("A pair of Linux clients shares the governor budget, capped at 4 GiB each")
+    func desktopMemory() {
+        let gib = ResourceGovernor.gib
+        let examples: [(UInt64, Int)] = [(8, 1), (16, 1), (18, 2), (20, 3), (22, 4), (32, 4), (128, 4)]
+        for (host, expected) in examples {
+            let limit = ResourceGovernor.memoryCeilingBytes(for: host * gib)
+            let size = LinuxDesktopTemplate.memoryGiB(ceilingBytes: limit)
+            #expect(size == expected)
+            if host >= 16 {
+                let guest = ResourceGovernor.Reservation(platform: .linux, guestRAMBytes: UInt64(size) * gib)
+                #expect(ResourceGovernor.baselineBytes + 2 * guest.ramBytes <= limit)
+            }
+        }
+    }
+
+    @Test("Build workers stay bounded even with an explicit unbounded CMake invocation")
+    func boundedBuild() throws {
+        #expect(LinuxPreviewGuest.launch.contains("\"GOMAXPROCS\": \"2\""))
+        #expect(LinuxPreviewGuest.launch.contains("\"GOFLAGS\": \"-p=1\""))
+        #expect(LinuxPreviewGuest.launch.contains("cmake --build bridge/build --parallel"))
+        let adapter = LinuxLiveAdapter()
+        let legacy = try adapter.buildStartCommand(instance: "faber-linux", host: nil)
+        #expect(legacy.arguments == ["start", "--tty=false", "faber-linux"])
+        for desktop in LinuxDesktop.allCases {
+            let start = try adapter.buildStartCommand(instance: desktop.defaultDevice, host: nil)
+            #expect(start.arguments.contains("--timeout=20m"))
+        }
+    }
+
+    @Test("Only this client's sources and shared core can be staged, without following symlinks")
+    func sourceFilter() throws {
+        let project = try temporaryProject()
+        defer { try? FileManager.default.removeItem(at: project) }
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("linux/kde/shortcut.go"),
+                                                   withDestinationURL: project.appendingPathComponent("linux/gnome/go.mod"))
+        let files = try LinuxDesktopEvidence.sources(for: project, desktop: .kde)
+        #expect(files.map(\.lastPathComponent) == ["demo.go", "go.mod", "Makefile", "CMakeLists.txt", "Main.qml", "go.mod"])
+        let nested = project.appendingPathComponent("linux/..")
+        #expect(LinuxDesktopEvidence.key(for: nested) == LinuxDesktopEvidence.key(for: project))
+        #expect(LinuxDesktopEvidence.key(for: project).count == 64)
+        let wrong = project.appendingPathComponent("linux")
+        #expect(throws: LiveRuntimeError.self) { try LinuxDesktopEvidence.sources(for: wrong, desktop: .kde) }
+    }
+
+    @Test("A managed client cannot stand in for the absent default Linux guest")
+    func isolateDefault() {
+        let executor = MockCommandExecutor { spec in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: spec.arguments.first == "list"
+                ? "faber-linux-gnome\tRunning\nfaber-linux-kde\tRunning\n" : "limactl version 2.3")
+        }
+        let backend = LimaBackend(executor: executor, vmRootDirectory: FileManager.default.temporaryDirectory)
+        let result = backend.probeDefaultVM()
+        #expect(result.vmName == "faber-linux")
+        #expect(!result.provisioned)
+    }
+
+    @Test("Wrong instance, guest profile, theme and dimensions all fail before copying any file")
+    func identity() throws {
+        let project = URL(fileURLWithPath: "/unused")
+        let executor = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0, stdoutString: "gnome\n") }
+        let adapter = LinuxLiveAdapter(executor: executor)
+        let kde = LinuxDesktop.kde.defaultDevice
+        #expect(throws: LiveRuntimeError.self) { try adapter.inspectDesktop(desktop: .gnome, instance: kde) }
+        #expect(throws: LiveRuntimeError.self) {
+            try adapter.launchDesktop(desktop: .kde, instance: kde, projectRoot: project, theme: "invalid")
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            try adapter.launchDesktop(desktop: .kde, instance: kde, projectRoot: project, width: -1)
+        }
+        #expect(executor.executedSpecs.isEmpty)
+        #expect(throws: LiveRuntimeError.self) {
+            try adapter.launchDesktop(desktop: .kde, instance: kde, projectRoot: project)
+        }
+        #expect(executor.executedSpecs.count == 1)
+        #expect(executor.executedSpecs.first?.arguments.last == LinuxPreviewGuest.identity)
+    }
+
+    @Test("Explicit build uses isolated staging, then a relaunch and a read-only probe skip the copy",
+          arguments: LinuxDesktop.allCases)
+    func launch(_ desktop: LinuxDesktop) throws {
+        let project = try temporaryProject()
+        defer { try? FileManager.default.removeItem(at: project) }
+        let response = proof(desktop, project: project)
+        let executor = MockCommandExecutor { spec in
+            #expect(spec.executable == "limactl")
+            if spec.arguments.first == "copy" {
+                #expect(spec.arguments.last == "\(desktop.defaultDevice):/tmp/")
+                let staged = URL(fileURLWithPath: spec.arguments[2])
+                #expect(FileManager.default.fileExists(atPath: staged.appendingPathComponent("core/client/demo.go").path))
+                #expect(FileManager.default.fileExists(atPath: staged.appendingPathComponent("linux/\(desktop.rawValue)/Makefile").path))
+                let other = desktop == .kde ? "gnome" : "kde"
+                #expect(!FileManager.default.fileExists(atPath: staged.appendingPathComponent("linux/\(other)").path))
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            #expect(spec.arguments.contains(desktop.defaultDevice))
+            if spec.arguments.last == LinuxPreviewGuest.identity {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: desktop.rawValue)
+            }
+            return response
+        }
+        let adapter = LinuxLiveAdapter(executor: executor)
+        let live = try adapter.launchDesktop(desktop: desktop, instance: desktop.defaultDevice, projectRoot: project)
+        #expect(live.pid == 42 && live.observedDesktop == "sway" && !live.nativeDesktop)
+        #expect(executor.executedSpecs.count == 3)
+        let stage = try #require(executor.executedSpecs.first { $0.arguments.first == "copy" })
+        #expect(!FileManager.default.fileExists(atPath: stage.arguments[2]))
+        let relaunched = try adapter.launchDesktop(desktop: desktop, instance: desktop.defaultDevice, projectRoot: project, rebuild: false)
+        #expect(relaunched == live)
+        #expect(executor.executedSpecs.last?.arguments.last == "-")
+        let measured = try adapter.inspectDesktop(desktop: desktop, instance: desktop.defaultDevice)
+        #expect(measured == live)
+        #expect(executor.executedSpecs.count == 7)
+        #expect(executor.executedSpecs.last?.arguments.contains(LinuxPreviewGuest.probe) == true)
+        #expect(!LinuxPreviewGuest.probe.contains("systemd-run"))
+        #expect(!LinuxPreviewGuest.probe.contains("make"))
+    }
+
+    @Test("Reject evidence from a different project, a mismatched toolkit, or a false native claim")
+    func mismatchedProof() throws {
+        let project = URL(fileURLWithPath: "/unused")
+        let payload = proof(.kde, project: project).stdoutString
+        for output in [payload, payload.replacingOccurrences(of: "kirigami", with: "gtk4"),
+                       payload.replacingOccurrences(of: "false", with: "true")] {
+            let executor = MockCommandExecutor { spec in
+                RuntimeCommandOutput(exitCode: 0, stdoutString: spec.arguments.last == LinuxPreviewGuest.identity ? "kde" : output)
+            }
+            let adapter = LinuxLiveAdapter(executor: executor)
+            #expect(throws: LiveRuntimeError.self) {
+                try adapter.launchDesktop(desktop: .kde, instance: LinuxDesktop.kde.defaultDevice,
+                                          projectRoot: output == payload ? project.appendingPathComponent("other") : project,
+                                          rebuild: false)
+            }
+        }
+    }
+
+    @Test("KDE never uses GNOME appearance settings and each session stops only its own guest",
+          arguments: LinuxDesktop.allCases)
+    func lifecycle(_ desktop: LinuxDesktop) throws {
+        let executor = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) }
+        let adapter = LinuxLiveAdapter(executor: executor)
+        let theme = try adapter.buildThemeCommand(instance: desktop.defaultDevice, theme: .dark, host: nil)
+        #expect(theme.displayString.contains("gsettings") == (desktop == .gnome))
+        #expect(theme.displayString.contains("BreezeDark") == (desktop == .kde))
+        let session = try adapter.start(options: LiveStartOptions(device: desktop.defaultDevice))
+        _ = try adapter.stop(sessionId: session.sessionId, host: nil)
+        #expect(executor.executedSpecs.last?.arguments.contains(desktop.defaultDevice) == true)
+    }
+}

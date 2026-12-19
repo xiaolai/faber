@@ -51,7 +51,8 @@ enum WorkbenchManifestStore {
                 deviceClass: devClass,
                 posture: spec.posture,
                 declaredFoldablePostures: foldablePostures,
-                viewport: spec.viewport ?? defaultViewport(for: spec.platform, deviceClass: devClass),
+                viewport: spec.viewport ?? (spec.desktop != nil
+                    ? WorkbenchMetrics.linuxDefaultViewport : defaultViewport(for: spec.platform, deviceClass: devClass)),
                 sessionId: nil,
                 epoch: 0,
                 captureKind: spec.platform == .harmony ? .sampledPreview : .continuousVideo,
@@ -66,7 +67,8 @@ enum WorkbenchManifestStore {
                 contrastReport: nil,
                 auditReceipt: nil,
                 unverifiedSettings: [],
-                lastError: nil
+                lastError: nil,
+                desktop: spec.desktop
             )
         }
         return built.sorted { lhs, rhs in
@@ -276,6 +278,7 @@ extension WorkbenchViewModel {
             }
             manifest = loaded
             projectURL = repoURL
+            openedManifestURL = isDir.boolValue ? nil : loadTarget
             projectLoadError = nil
             userDefaults.set(repoURL.path, forKey: Self.lastOpenedManifestKey)
             rebuildFromManifest(loaded)
@@ -306,6 +309,12 @@ extension WorkbenchViewModel {
 
     func rebuildFromManifest(_ manifest: FaberManifest) {
         targets = WorkbenchManifestStore.buildTargets(from: manifest)
+        pendingPinDraft = nil
+        selectedPinId = nil
+        selectedLinuxViewport = nil
+        reviewCells = []
+        activeDiffState = nil
+        applyScope = .thisPlatform
 
         if let primaryDesktop = targets
             .filter({ $0.deviceClass == .desktop })
@@ -321,7 +330,7 @@ extension WorkbenchViewModel {
                 .prefix(WorkbenchMetrics.compareMaxInlineColumns)
                 .map(\.id)
         )
-        selectedScreenId = manifest.routes.keys.sorted().first ?? ""
+        selectedScreenId = defaultScreenID
         if let posture = focusedTarget?.posture {
             selectedPosture = posture
         }

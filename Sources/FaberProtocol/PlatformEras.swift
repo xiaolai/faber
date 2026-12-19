@@ -12,7 +12,9 @@ extension FaberManifest {
     public func requirePlatformEras() throws -> PlatformEras {
         guard let platforms else { throw MissingPlatformEra(platform: nil) }
         for target in targets.keys.sorted() {
-            if let platform = targets[target]?.platform { _ = try platforms.targetVersion(for: platform) }
+            if let entry = targets[target] {
+                _ = try platforms.targetVersion(for: entry.platform, desktop: entry.desktop)
+            }
         }
         return platforms
     }
@@ -141,15 +143,21 @@ public struct PlatformEras: Codable, Equatable, Sendable {
     }
 
     public struct Linux: Codable, Equatable, Sendable {
-        public let gtk: String
-        public let libadwaita: String
+        public let gtk: String?
+        public let libadwaita: String?
+        public let qt: String?
+        public let kirigami: String?
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.strictFields(CodingKeys.self)
-            gtk = try c.decode(String.self, forKey: .gtk)
-            libadwaita = try c.decode(String.self, forKey: .libadwaita)
-            _ = try Version(gtk)
-            _ = try Version(libadwaita)
+            gtk = try c.decodeIfPresent(String.self, forKey: .gtk)
+            libadwaita = try c.decodeIfPresent(String.self, forKey: .libadwaita)
+            qt = try c.decodeIfPresent(String.self, forKey: .qt)
+            kirigami = try c.decodeIfPresent(String.self, forKey: .kirigami)
+            guard gtk != nil || qt != nil, (gtk == nil) == (libadwaita == nil), (qt == nil) == (kirigami == nil) else {
+                throw ManifestError("Linux requires a gtk/libadwaita pair, a qt/kirigami pair, or both")
+            }
+            for case let version? in [gtk, libadwaita, qt, kirigami] { _ = try Version(version) }
         }
     }
 
@@ -166,14 +174,19 @@ public struct PlatformEras: Codable, Equatable, Sendable {
         }
     }
 
-    public func targetVersion(for platform: FaberPlatform) throws -> String {
+    public func targetVersion(for platform: FaberPlatform, desktop: LinuxDesktop? = nil) throws -> String {
         let version: String? = switch platform {
         case .macos: (macos ?? apple)?.targetOS
         case .ios: (ios ?? apple)?.targetOS
         case .android: android.map { String($0.targetSdk) }
         case .windows: windows?.targetOS
         case .harmony: harmony?.target
-        case .linux: linux?.gtk
+        case .linux:
+            switch desktop {
+            case .gnome: linux?.gtk
+            case .kde: linux?.qt
+            case nil: linux?.gtk ?? linux?.qt
+            }
         case .web: web?.baseline
         }
         guard let version else { throw MissingPlatformEra(platform: platform) }
@@ -181,8 +194,8 @@ public struct PlatformEras: Codable, Equatable, Sendable {
     }
 
     /// Rule bounds are inclusive and use the target era, never the deployment floor.
-    public func applies(to platform: FaberPlatform, since: String, until: String? = nil) throws -> Bool {
-        let target = try Version(targetVersion(for: platform), harmony: platform == .harmony)
+    public func applies(to platform: FaberPlatform, desktop: LinuxDesktop? = nil, since: String, until: String? = nil) throws -> Bool {
+        let target = try Version(targetVersion(for: platform, desktop: desktop), harmony: platform == .harmony)
         let first = try Version(since, harmony: platform == .harmony)
         guard let until else { return first <= target }
         let last = try Version(until, harmony: platform == .harmony)

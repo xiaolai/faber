@@ -144,6 +144,13 @@ enum WorkbenchMetrics {
     static let badgeFontSize: CGFloat = 11
     static let atlasCardMinWidth: CGFloat = 340
 
+    // Linux client dimensions in the Sway preview guest.
+    static let linuxDefaultViewport = [1120, 740]
+    static let linuxViewports = [linuxDefaultViewport, [1440, 900], [1280, 800], [800, 600]]
+    static func supportsLinuxViewport(_ size: [Int]) -> Bool {
+        size.count == 2 && (320...1440).contains(size[0]) && (240...900).contains(size[1])
+    }
+
     // MARK: - Type Scale Multipliers
     static let typeScaleDefault: Double = 1.0
     static let typeScaleLarge: Double = 1.2

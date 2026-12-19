@@ -132,6 +132,12 @@ public struct UnifiedAuditBaselineInfo: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct DesktopSourceEvidence: Codable, Equatable, Hashable, Sendable {
+    public let symbol: String
+    public let path: String
+    public let line: Int
+}
+
 public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let schemaVersion: String
     public let verdict: AuditVerdict
@@ -146,6 +152,11 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
     public let baseline: UnifiedAuditBaselineInfo?
     public let reason: String?
     public let rubric: JSONValue?
+    public let targetId: String?
+    public let desktop: LinuxDesktop?
+    public let toolkit: String?
+    public let sourceEvidence: [DesktopSourceEvidence]?
+    public let visualVerified: Bool?
 
     public var passed: Bool {
         verdict == .pass
@@ -164,7 +175,10 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         suppressed: [UnifiedAuditSuppressedItem] = [],
         baseline: UnifiedAuditBaselineInfo? = nil,
         reason: String? = nil,
-        rubric: JSONValue? = nil
+        rubric: JSONValue? = nil,
+        targetId: String? = nil,
+        desktop: LinuxDesktop? = nil,
+        sourceEvidence: [DesktopSourceEvidence]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.verdict = verdict
@@ -179,6 +193,11 @@ public struct UnifiedAuditReceipt: Codable, Equatable, Hashable, Sendable {
         self.baseline = baseline
         self.reason = reason
         self.rubric = rubric
+        self.targetId = targetId
+        self.desktop = desktop
+        self.toolkit = desktop?.toolkit
+        self.sourceEvidence = sourceEvidence
+        self.visualVerified = sourceEvidence == nil ? nil : false
     }
 }
 

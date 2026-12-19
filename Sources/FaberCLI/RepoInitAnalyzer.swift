@@ -392,6 +392,8 @@ enum RepoInitAnalyzer {
             }
         }
 
+        let linuxClients = detectLinuxClients(in: files)
+        if !linuxClients.isEmpty { platforms.insert(.linux) }
         let orderedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
         let detectedPlatformNames = orderedPlatforms.map(\.rawValue)
 
@@ -437,6 +439,7 @@ enum RepoInitAnalyzer {
             appName: appName,
             platforms: orderedPlatforms,
             sourcePaths: platformSourcePaths,
+            linuxClients: linuxClients,
             tokenPrefixes: tokenPrefixes,
             primaryScheme: authoritativeScheme,
             schemesByPlatform: schemesByPlatform,
@@ -600,6 +603,50 @@ enum RepoInitAnalyzer {
             "sdl2", "wayland", "x11", "gdk", "pkg_check_modules(gtk",
         ]
         return markers.contains { lower.contains($0) }
+    }
+
+    private struct LinuxClient {
+        let desktop: LinuxDesktop
+        let sourcePaths: [String]
+        let executable: String?
+        let supportsDemo: Bool
+        var targetID: String { "linux-\(desktop.rawValue)" }
+        var directory: String { "linux/\(desktop.rawValue)" }
+    }
+
+    private static let demoStates = ["populated", "empty", "error", "offline", "prefs", "narrow"]
+
+    /// Detect explicit desktop layouts. Never execute a Makefile or copy a desktop entry's Exec line.
+    private static func detectLinuxClients(in files: [WalkEntry]) -> [LinuxClient] {
+        LinuxDesktop.allCases.compactMap { desktop in
+            let path = "linux/\(desktop.rawValue)"
+            let entries = files.filter { $0.relativePath.hasPrefix(path + "/") }
+            func text(_ file: String) -> String? {
+                guard let entry = entries.first(where: { $0.relativePath == "\(path)/\(file)" }) else { return nil }
+                return readSmallText(at: entry.url)
+            }
+            let module = text("go.mod")
+            guard module != nil || entries.contains(where: {
+                $0.relativePath.hasSuffix(".desktop") || $0.url.lastPathComponent == "meson.build"
+                    || $0.url.lastPathComponent == "CMakeLists.txt" || $0.url.lastPathComponent == "Cargo.toml"
+            }) else { return nil }
+
+            var paths = [path]
+            if module?.contains("=> ../../core") == true, files.contains(where: { $0.relativePath == "core/go.mod" }) {
+                paths.append("core")
+            }
+            // Only offer an on-target build for a known output and a matching main package.
+            if let makefile = text("Makefile"), makefile.split(separator: "\n").contains(where: { $0.hasPrefix("build:") }),
+               let match = makefile.firstMatch(of: /go build -o build\/([A-Za-z0-9][A-Za-z0-9._-]*) \.\/cmd\/\1(?:\s|$)/),
+               paths.contains("core"), match.1 == "mochie-\(desktop.rawValue)",
+               let main = text("cmd/\(match.1)/main_linux.go") ?? text("cmd/\(match.1)/main.go") {
+                let demo = main.contains(#""demo-state""#) && main.contains(#""color-scheme""#)
+                    && main.contains(demoStates.joined(separator: "|"))
+                return LinuxClient(desktop: desktop, sourcePaths: paths,
+                                   executable: "\(path)/build/\(match.1)", supportsDemo: demo)
+            }
+            return LinuxClient(desktop: desktop, sourcePaths: paths, executable: nil, supportsDemo: false)
+        }
     }
 
     private struct RoutesJSONInfo {
@@ -836,6 +883,7 @@ enum RepoInitAnalyzer {
         appName: String,
         platforms: [FaberPlatform],
         sourcePaths: [FaberPlatform: [String]],
+        linuxClients: [LinuxClient],
         tokenPrefixes: [String],
         primaryScheme: String?,
         schemesByPlatform: [FaberPlatform: [String]],
@@ -852,10 +900,16 @@ enum RepoInitAnalyzer {
 
         let effectivePlatforms = platforms.isEmpty ? [.web] : platforms
 
+        // Keep a generic Linux target only when a legacy route explicitly refers to it.
+        let genericPlatforms = effectivePlatforms.filter {
+            $0 != .linux || linuxClients.isEmpty || legacyManifest?.targets["linux"] != nil
+        }
+        let demoClients = linuxClients.filter(\.supportsDemo)
+
         // Platform eras (required for faber audit & faber spec lock)
         lines.append("platforms:")
         for platform in effectivePlatforms {
-            lines.append("  \(platform.rawValue): \(defaultPlatformEraYAML(for: platform))")
+            lines.append("  \(platform.rawValue): \(defaultPlatformEraYAML(for: platform, linuxClients: linuxClients))")
         }
 
         if !tokenPrefixes.isEmpty {
@@ -867,7 +921,7 @@ enum RepoInitAnalyzer {
 
         lines.append("targets:")
         var webHasAppURL = false
-        for platform in effectivePlatforms {
+        for platform in genericPlatforms {
             let key = platform.rawValue
             lines.append("  \(key):")
             lines.append("    platform: \(key)")
@@ -890,6 +944,35 @@ enum RepoInitAnalyzer {
             lines.append("    posture: \(defaultPosture(for: platform).rawValue)")
             if platform == .web {
                 lines.append("    viewport: [1440, 900]")
+            }
+        }
+
+        for client in linuxClients {
+            lines.append("  \(client.targetID):")
+            lines.append("    platform: linux")
+            lines.append("    desktop: \(client.desktop.rawValue)")
+            lines.append("    toolkit: \(client.desktop.toolkit)")
+            lines.append("    posture: desktop")
+            lines.append("    sourcePaths: [\(client.sourcePaths.map(yamlQuoted).joined(separator: ", "))]")
+            if let executable = client.executable {
+                lines.append("    app: \(yamlQuoted(executable))")
+                lines.append("    build:")
+                lines.append("      on: target")
+                lines.append("      argv: [make, -C, \(client.directory), build]")
+                lines.append("      timeoutMs: 300000")
+            }
+        }
+
+        // Coalesce matching routes without replacing existing titles, fixtures or bindings.
+        var boundStates = Set<String>()
+        func appendRoute(_ id: String, title: String) {
+            lines.append("  \(yamlKey(id)):")
+            lines.append("    title: \(yamlQuoted(title))")
+            let state = ["chat": "populated", "settings": "prefs"][id] ?? id
+            guard demoStates.contains(state) else { return }
+            if id == state { boundStates.insert(state) }
+            for client in demoClients {
+                lines.append("    \(client.targetID): {open: \(yamlQuoted("demo:" + state))}")
             }
         }
 
@@ -919,8 +1002,7 @@ enum RepoInitAnalyzer {
             var firstFallbackRoute: (routeID: String, targetID: String)?
             for routeID in sortedRouteIDs {
                 guard let route = legacyManifest.routes[routeID] else { continue }
-                lines.append("  \(yamlKey(routeID)):")
-                lines.append("    title: \(yamlQuoted(route.title))")
+                appendRoute(routeID, title: route.title)
                 let sortedTargetIDs = route.targets.keys.sorted()
                 if firstWebRoute == nil, webHasAppURL, sortedTargetIDs.contains("web") {
                     firstWebRoute = routeID
@@ -957,32 +1039,7 @@ enum RepoInitAnalyzer {
             } else {
                 matrixDefaultRoute = firstFallbackRoute
             }
-
-            if !legacyManifest.flows.isEmpty {
-                lines.append("flows:")
-                for flowID in legacyManifest.flows.keys.sorted() {
-                    guard let steps = legacyManifest.flows[flowID], !steps.isEmpty else { continue }
-                    lines.append("  \(yamlKey(flowID)):")
-                    for step in steps {
-                        lines.append("    - from: \(yamlQuoted(step.from))")
-                        lines.append("      action:")
-                        for actionLine in renderFlowAction(step.action) {
-                            lines.append("        \(actionLine)")
-                        }
-                        lines.append("      to: \(yamlQuoted(step.to))")
-                        if let expect = step.expect {
-                            let expectLines = renderFlowExpectation(expect)
-                            if !expectLines.isEmpty {
-                                lines.append("      expect:")
-                                for expectLine in expectLines {
-                                    lines.append("        \(expectLine)")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        } else if !discoveredWebRoutes.isEmpty {
+        } else if !genericPlatforms.isEmpty, !discoveredWebRoutes.isEmpty {
             lines.append("routes:")
             var usedIDs = Set<String>()
             var firstRouteID: String?
@@ -996,9 +1053,8 @@ enum RepoInitAnalyzer {
                 }
                 if firstRouteID == nil { firstRouteID = routeID }
                 let title = routeID == "home" ? "Home" : routeID.split(separator: "-").map { $0.capitalized }.joined(separator: " ")
-                lines.append("  \(yamlKey(routeID)):")
-                lines.append("    title: \(yamlQuoted(title))")
-                for platform in effectivePlatforms {
+                appendRoute(routeID, title: title)
+                for platform in genericPlatforms {
                     let openURL: String
                     if platform == .web {
                         openURL = path
@@ -1018,14 +1074,14 @@ enum RepoInitAnalyzer {
                 }
             }
             if let firstRouteID {
-                let chosenTarget = effectivePlatforms.contains(.web) ? "web" : effectivePlatforms[0].rawValue
+                let chosenTarget = genericPlatforms.contains(.web) ? "web" : genericPlatforms[0].rawValue
                 matrixDefaultRoute = (firstRouteID, chosenTarget)
             }
-        } else if primaryScheme != nil || !schemesByPlatform.isEmpty || effectivePlatforms.contains(.web) {
+        } else if !genericPlatforms.isEmpty, primaryScheme != nil || !schemesByPlatform.isEmpty || genericPlatforms.contains(.web) {
             lines.append("routes:")
             lines.append("  home:")
             lines.append("    title: \"Home\"")
-            for platform in effectivePlatforms {
+            for platform in genericPlatforms {
                 let openURL: String
                 if platform == .web {
                     openURL = "/"
@@ -1042,23 +1098,68 @@ enum RepoInitAnalyzer {
                 lines.append("    \(platform.rawValue):")
                 lines.append("      open: \(yamlQuoted(openURL))")
             }
-            let chosenTarget = effectivePlatforms.contains(.web) ? "web" : effectivePlatforms[0].rawValue
+            let chosenTarget = genericPlatforms.contains(.web) ? "web" : genericPlatforms[0].rawValue
             matrixDefaultRoute = ("home", chosenTarget)
+        }
+
+        if let first = demoClients.first {
+            if matrixDefaultRoute == nil {
+                lines.append("routes:")
+                matrixDefaultRoute = ("populated", first.targetID)
+            }
+            for state in demoStates where !boundStates.contains(state) {
+                appendRoute(state, title: state == "prefs" ? "Preferences" : state.capitalized)
+            }
+        }
+
+        if let legacyManifest, !legacyManifest.flows.isEmpty {
+            lines.append("flows:")
+            for flowID in legacyManifest.flows.keys.sorted() {
+                guard let steps = legacyManifest.flows[flowID], !steps.isEmpty else { continue }
+                lines.append("  \(yamlKey(flowID)):")
+                for step in steps {
+                    lines.append("    - from: \(yamlQuoted(step.from))")
+                    lines.append("      action:")
+                    for actionLine in renderFlowAction(step.action) {
+                        lines.append("        \(actionLine)")
+                    }
+                    lines.append("      to: \(yamlQuoted(step.to))")
+                    if let expect = step.expect {
+                        let expectLines = renderFlowExpectation(expect)
+                        if !expectLines.isEmpty {
+                            lines.append("      expect:")
+                            for expectLine in expectLines {
+                                lines.append("        \(expectLine)")
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         // Default matrix scenario so `faber matrix --manifest` works out of the box
         if let defaultCell = matrixDefaultRoute {
             lines.append("matrix:")
-            lines.append("  default:")
-            lines.append("    target: \(yamlQuoted(defaultCell.targetID))")
-            lines.append("    route: \(yamlQuoted(defaultCell.routeID))")
-            lines.append("    theme: light")
+            if !demoClients.contains(where: { $0.targetID == defaultCell.targetID }) {
+                lines.append("  default:")
+                lines.append("    target: \(yamlQuoted(defaultCell.targetID))")
+                lines.append("    route: \(yamlQuoted(defaultCell.routeID))")
+                lines.append("    theme: light")
+            }
+            for client in demoClients {
+                for state in demoStates {
+                    lines.append("  \(client.targetID)-\(state):")
+                    lines.append("    target: \(client.targetID)")
+                    lines.append("    route: \(state)")
+                    lines.append("    theme: light")
+                }
+            }
         }
 
         return lines.joined(separator: "\n") + "\n"
     }
 
-    private static func defaultPlatformEraYAML(for platform: FaberPlatform) -> String {
+    private static func defaultPlatformEraYAML(for platform: FaberPlatform, linuxClients: [LinuxClient]) -> String {
         switch platform {
         case .macos:
             return "{minOS: \"26.0\", targetOS: \"26.0\"}"
@@ -1071,7 +1172,10 @@ enum RepoInitAnalyzer {
         case .harmony:
             return "{compatible: \"6.0.0(20)\", target: \"6.0.0(20)\", compile: \"6.0.0(20)\"}"
         case .linux:
-            return "{gtk: \"4.16\", libadwaita: \"1.7\"}"
+            let gtk = #"gtk: "4.16", libadwaita: "1.7""#
+            let qt = #"qt: "6.6", kirigami: "6.0""#
+            let pairs = linuxClients.isEmpty ? [gtk] : linuxClients.map { $0.desktop == .gnome ? gtk : qt }
+            return "{\(pairs.joined(separator: ", "))}"
         case .web:
             return "{baseline: \"2026\", wcag: \"2.2\"}"
         }

@@ -49,8 +49,15 @@
           }
         },
         "linux": {
-          "type": "object", "additionalProperties": false, "required": ["gtk", "libadwaita"],
-          "properties": { "gtk": { "$ref": "#/$defs/version" }, "libadwaita": { "$ref": "#/$defs/version" } }
+          "type": "object", "additionalProperties": false,
+          "anyOf": [{ "required": ["gtk", "libadwaita"] }, { "required": ["qt", "kirigami"] }],
+          "dependentRequired": {
+            "gtk": ["libadwaita"], "libadwaita": ["gtk"], "qt": ["kirigami"], "kirigami": ["qt"]
+          },
+          "properties": {
+            "gtk": { "$ref": "#/$defs/version" }, "libadwaita": { "$ref": "#/$defs/version" },
+            "qt": { "$ref": "#/$defs/version" }, "kirigami": { "$ref": "#/$defs/version" }
+          }
         },
         "web": {
           "type": "object", "additionalProperties": false, "required": ["baseline", "wcag"],
@@ -159,6 +166,8 @@
       "required": ["platform"],
       "properties": {
         "platform": { "enum": ["macos", "ios", "android", "windows", "linux", "harmony", "web"] },
+        "desktop": { "enum": ["gnome", "kde"] },
+        "toolkit": { "enum": ["gtk4", "kirigami"] },
         "app": { "$ref": "#/$defs/nonBlank" },
         "sourcePaths": { "type": "array", "items": { "$ref": "#/$defs/nonBlank" } },
         "posture": { "$ref": "#/$defs/posture" },
@@ -170,7 +179,16 @@
         "install": { "$ref": "#/$defs/command" },
         "launchArgs": { "$ref": "#/$defs/strings" }
       },
+      "dependentRequired": { "toolkit": ["desktop"] },
       "allOf": [
+        {
+          "if": { "required": ["desktop"], "properties": { "desktop": { "const": "gnome" } } },
+          "then": { "properties": { "platform": { "const": "linux" }, "toolkit": { "const": "gtk4" } } }
+        },
+        {
+          "if": { "required": ["desktop"], "properties": { "desktop": { "const": "kde" } } },
+          "then": { "properties": { "platform": { "const": "linux" }, "toolkit": { "const": "kirigami" } } }
+        },
         {
           "if": { "properties": { "platform": { "enum": ["macos", "windows", "linux"] } } },
           "then": { "properties": { "posture": { "const": "desktop" } } }

@@ -138,11 +138,16 @@ public struct TargetProvisioner: Sendable {
         activeHeavyClones: Int = 0
     ) -> TargetProvisionReceipt {
         let platform = rawPlatform.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let resolvedName = (try? name.map(RuntimeInputSanitizer.validateDeviceIdentifier)) ?? defaultName(platform)
-        if let name, (try? RuntimeInputSanitizer.validateDeviceIdentifier(name)) == nil {
+        let rawName = name ?? defaultName(platform)
+        let resolvedName: String
+        do {
+            resolvedName = try platform == "linux"
+                ? LinuxDesktopTemplate.validatedName(rawName)
+                : RuntimeInputSanitizer.validateDeviceIdentifier(rawName)
+        } catch {
             return make(
-                status: "usage", platform: platform, name: name, channel: channel, source: "none",
-                steps: [], remediation: "Invalid --name '\(name)'.", exitCode: 2
+                status: "usage", platform: platform, name: rawName, channel: channel, source: "none",
+                steps: [], remediation: "Invalid --name '\(rawName)' for this profile.", exitCode: 2
             )
         }
         guard Self.wave2Platforms.contains(platform) || Self.mobilePlatforms.contains(platform) else {
@@ -244,10 +249,20 @@ public struct TargetProvisioner: Sendable {
             return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
                         remediation: "Cannot find the Faber source root.", exitCode: 3)
         }
-        let template = root.appendingPathComponent("stacks/linux/faber-linux.yaml")
-        guard let yaml = try? String(contentsOf: template, encoding: .utf8) else {
+        let desktop = LinuxDesktopTemplate.profile(name)
+        let memoryGiB = desktop == nil ? 4 : LinuxDesktopTemplate.memoryGiB()
+        let asset = desktop == nil ? "stacks/linux/faber-linux.yaml" : LinuxDesktopTemplate.asset
+        let template = root.appendingPathComponent(asset)
+        let yaml: String
+        do {
+            if let desktop {
+                yaml = try LinuxDesktopTemplate.render(desktop, from: template, memoryGiB: memoryGiB)
+            } else {
+                yaml = try String(contentsOf: template, encoding: .utf8)
+            }
+        } catch {
             return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
-                        remediation: "Missing stacks/linux/faber-linux.yaml.", exitCode: 3)
+                        remediation: "Missing or invalid \(asset).", exitCode: 3)
         }
         let required = ["sway", "grim", "ydotool", "python3-gi", "fonts-noto-cjk"]
         let missing = required.filter { !yaml.contains($0) }
@@ -258,7 +273,8 @@ public struct TargetProvisioner: Sendable {
         let dest = vmRoot.appendingPathComponent("linux/\(name).yaml")
         var steps = [TargetProvisionStep(
             id: "cloud-init",
-            detail: "Lima cloud-init installs sway, grim, ydotool, python3-gi, and fonts-noto-cjk.",
+            detail: desktop.map { "Isolated \($0.title) client preview (\($0.toolkit)) on sway with Go, grim and AT-SPI. \(memoryGiB) GiB RAM, no host mounts." }
+                ?? "Lima cloud-init installs sway, grim, ydotool, python3-gi, and fonts-noto-cjk.",
             command: dest.path,
             state: execute ? "done" : "planned"
         )]
@@ -273,9 +289,9 @@ public struct TargetProvisioner: Sendable {
         }
         let spec = RuntimeCommandSpec(
             executable: "limactl",
-            arguments: ["create", "--name=\(name)", "--vm-type=vz", "--cpus=4", "--memory=4", "--disk=30", "--tty=false", execute ? dest.path : template.path]
+            arguments: ["create", "--name=\(name)", "--vm-type=vz", "--cpus=4", "--memory=\(memoryGiB)", "--disk=30", "--tty=false", (execute || desktop != nil) ? dest.path : template.path]
         )
-        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima Sway guest from the signed Ubuntu template.", steps: &steps, execute: execute)
+        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima Sway guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
         return make(
             status: ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,

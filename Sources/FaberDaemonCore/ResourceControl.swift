@@ -178,8 +178,11 @@ extension DaemonRouter {
         } else {
             request = initial
         }
-        try requireCapability(.start, for: request.platform)
-        if request.posture != nil { try requireCapability(.posture, for: request.platform) }
+        try requireStartCapability(request)
+        if request.posture != nil && !(request.platform == .linux && request.posture == .desktop &&
+            LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device)) {
+            try requireCapability(.posture, for: request.platform)
+        }
         let entry = try routerSchedulerEntry()
         let scheduler = entry.scheduler
         let charge = try runtime.reservation(for: request)
@@ -279,6 +282,13 @@ extension DaemonRouter {
         }
 
         entry.leaseBySession.withLock { $0[live.sessionId] = lease.leaseId }
+        if record.platform == .linux, let message = live.metadata["linuxLaunchError"] {
+            if live.metadata["linuxBootedHere"] == "1", (try? stopUnderOwnershipLock(record)) != nil {
+                throw JSONRPCError.offline(message + " The VM was stopped. Retry target up after correcting the build.")
+            }
+            linuxRefreshErrors.withLock { $0[record.session] = message }
+            throw JSONRPCError.offline(message + " Release the running VM with faber target down --id \(record.session) before retrying.")
+        }
         return try JSONValue(encoding: record)
     }
 

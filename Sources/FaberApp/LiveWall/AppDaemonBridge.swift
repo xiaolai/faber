@@ -195,12 +195,13 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
         posture: FaberPosture?,
         viewport: [Int]?,
         baseURL: String?,
-        bundleId: String?
+        bundleId: String?,
+        device: String?
     ) async throws -> DaemonSessionSummary
     func stopSession(session: String) async throws -> Bool
     func resumeSession(session: String) async throws -> Bool
     func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability]
-    func provisionTarget(platform: FaberPlatform, dryRun: Bool) async throws -> TargetProvisionReceipt
+    func provisionTarget(platform: FaberPlatform, name: String?, dryRun: Bool) async throws -> TargetProvisionReceipt
     func setTargetState(
         session: String,
         routeId: String?,
@@ -210,6 +211,7 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
         textScale: Double?,
         locale: String?,
         posture: FaberPosture?,
+        viewport: [Int]?,
         scope: String?
     ) async throws -> [String: TargetSetSessionResult]
     func inspect(request: InspectRequest) async throws -> InspectObservation
@@ -385,7 +387,8 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         posture: FaberPosture? = nil,
         viewport: [Int]? = nil,
         baseURL: String? = nil,
-        bundleId: String? = nil
+        bundleId: String? = nil,
+        device: String? = nil
     ) async throws -> DaemonSessionSummary {
         var params: [String: JSONValue] = [
             "targetId": .string(targetId),
@@ -396,8 +399,10 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         if let viewport { params["viewport"] = .array(viewport.map { .integer(Int64($0)) }) }
         if let baseURL { params["baseURL"] = .string(baseURL) }
         if let bundleId { params["bundleId"] = .string(bundleId) }
+        if let device { params["device"] = .string(device) }
 
-        let value = try await call(method: "session.start", params: .object(params), timeout: 180)
+        let firstLinuxBuild = platform == .linux && device != nil
+        let value = try await call(method: "session.start", params: .object(params), timeout: firstLinuxBuild ? 1_860 : 180)
         struct StartResult: Codable {
             let session: String
             let epoch: UInt64
@@ -415,6 +420,8 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
             captureKind: decoded.captureKind,
             epoch: decoded.epoch,
             snapshot: nil,
+            device: device,
+            manifestPath: manifestPath,
             viewport: viewport
         )
     }
@@ -446,12 +453,13 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         return mapped
     }
 
-    func provisionTarget(platform: FaberPlatform, dryRun: Bool = false) async throws -> TargetProvisionReceipt {
-        let params: JSONValue = .object([
+    func provisionTarget(platform: FaberPlatform, name: String?, dryRun: Bool = false) async throws -> TargetProvisionReceipt {
+        var params: [String: JSONValue] = [
             "platform": .string(platform.rawValue),
             "dryRun": .bool(dryRun),
-        ])
-        let value = try await call(method: "target.provision", params: params, timeout: 600)
+        ]
+        if let name { params["name"] = .string(name) }
+        let value = try await call(method: "target.provision", params: .object(params), timeout: 600)
         return try decodeValue(TargetProvisionReceipt.self, from: value)
     }
 
@@ -464,6 +472,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         textScale: Double? = nil,
         locale: String? = nil,
         posture: FaberPosture? = nil,
+        viewport: [Int]? = nil,
         scope: String? = nil
     ) async throws -> [String: TargetSetSessionResult] {
         var params: [String: JSONValue] = ["session": .string(session)]
@@ -474,9 +483,10 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         if let textScale { params["textScale"] = .number(textScale) }
         if let locale { params["locale"] = .string(locale) }
         if let posture { params["posture"] = .string(posture.rawValue) }
+        if let viewport { params["viewport"] = .array(viewport.map { .integer(Int64($0)) }) }
         if let scope { params["scope"] = .string(scope) }
 
-        let value = try await call(method: "target.set", params: .object(params))
+        let value = try await call(method: "target.set", params: .object(params), timeout: viewport == nil ? nil : 90)
         struct Envelope: Codable { let resultsBySession: [String: TargetSetSessionResult] }
         return try decodeValue(Envelope.self, from: value).resultsBySession
     }
@@ -501,7 +511,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         if let targets { params["targets"] = .array(targets.map(JSONValue.string)) }
         if let scenarios { params["scenarios"] = .array(scenarios.map(JSONValue.string)) }
         if let routes { params["routes"] = .array(routes.map(JSONValue.string)) }
-        return try decodeValue(MatrixRunResult.self, from: try await call(method: "matrix.run", params: .object(params)))
+        return try decodeValue(MatrixRunResult.self, from: try await call(method: "matrix.run", params: .object(params), timeout: 180))
     }
 
     func runDiff(beforePath: String, afterPath: String) async throws -> DiffRunResult {
@@ -730,7 +740,8 @@ struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         posture: FaberPosture?,
         viewport: [Int]?,
         baseURL: String?,
-        bundleId: String?
+        bundleId: String?,
+        device: String?
     ) async throws -> DaemonSessionSummary {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
     }
@@ -747,7 +758,7 @@ struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         [:]
     }
 
-    func provisionTarget(platform: FaberPlatform, dryRun: Bool) async throws -> TargetProvisionReceipt {
+    func provisionTarget(platform: FaberPlatform, name: String?, dryRun: Bool) async throws -> TargetProvisionReceipt {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
     }
 
@@ -760,6 +771,7 @@ struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         textScale: Double?,
         locale: String?,
         posture: FaberPosture?,
+        viewport: [Int]?,
         scope: String?
     ) async throws -> [String: TargetSetSessionResult] {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)

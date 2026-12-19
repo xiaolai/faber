@@ -11,6 +11,7 @@ public final class FaberDaemonService: Sendable {
     private let server: DaemonServer
     private let router: DaemonRouter
     private let monitor = Mutex<MemoryPressureMonitor?>(nil)
+    private let linuxWatcher = Mutex<LinuxSourceWatcher?>(nil)
     private let reviewWatcher = Mutex<ReviewWatcher?>(nil)
 
     public convenience init(paths: DaemonPaths = .standard) throws {
@@ -57,6 +58,7 @@ public final class FaberDaemonService: Sendable {
                 try router.ledger.beginBoot()
                 try router.recoverReservations()
                 monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
+                linuxWatcher.withLock { $0 = LinuxSourceWatcher(router: router) }
                 reviewWatcher.withLock { $0 = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts)) }
             }
             FaberErrorLog.log(
@@ -78,6 +80,7 @@ public final class FaberDaemonService: Sendable {
         }
     }
     public func stop() {
+        linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
         server.stop()
@@ -168,6 +171,7 @@ final class DaemonRouter: Sendable {
     let designCoordinator: DesignJobCoordinator
     let designProfile: DesignBuildProfile
     private let designJobExecutor: DesignJobCoordinator.JobExecutor?
+    let linuxRefreshErrors = Mutex<[String: String]>([:])
     let evictionError = Mutex<String?>(nil)
     let mobileIdentity = MobileRuntimeIdentity()
     private let previewing = Mutex<Set<String>>([])
@@ -261,6 +265,18 @@ final class DaemonRouter: Sendable {
                     if let snapshot = try ledger.latestSnapshot(session: session.session) {
                         row["snapshot"] = .string(snapshot)
                     }
+                    if session.platform == .linux, let sessions = runtime as? RuntimeSessions,
+                       let live = try? sessions.nativeGuest(session) {
+                        row["desktop"] = live.metadata["linuxDesktop"].map(JSONValue.string)
+                        row["routeId"] = (live.metadata["routeId"] ?? live.metadata["linuxScene"]).map(JSONValue.string)
+                        row["theme"] = live.metadata["theme"].map(JSONValue.string)
+                        if let w = Int(live.metadata["viewportWidth"] ?? ""), let h = Int(live.metadata["viewportHeight"] ?? "") {
+                            row["viewport"] = try JSONValue(encoding: [w, h])
+                        }
+                        row["linuxRefreshError"] = (live.metadata["linuxLaunchError"] ?? linuxRefreshErrors.withLock {
+                            $0[session.session]
+                        }).map(JSONValue.string)
+                    }
                     return .object(row)
                 }
                 return .object(["sessions": .array(rows)])
@@ -288,11 +304,15 @@ final class DaemonRouter: Sendable {
                 }
             case "target.set":
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
-                let (observation, sha, unverified) = try applyTarget(fields, session: id)
+                let (observation, sha, unverified, preview) = try applyTarget(fields, session: id)
                 var result: [String: JSONValue] = [
                     "status": .string(observation.frame.captureKind != .sampledPreview && observation.isGradable && unverified.isEmpty ? "settled" : "sampled"),
                     "frameSha256": .string(sha), "epoch": .unsigned(observation.epoch)
                 ]
+                if let preview {
+                    result["linux"] = try JSONValue(encoding: preview)
+                    result["status"] = .string("sampled")
+                }
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
                 return .object(["resultsBySession": .object([id: .object(result)])])
             case "act", "inspect", "session.stop", "media.subscribe", "target.activity",
@@ -514,7 +534,7 @@ final class DaemonRouter: Sendable {
                 ref = latest
             } else {
                 do {
-                    try requireCapability(.inspect, for: live.platform)
+                    try requireCapability(.inspect, for: live)
                     defer { governor.touch(governorGuestKey(forSession: id)) }
                     let inspect = try InspectRequest(session: id, epoch: live.epoch, timeoutMs: 10_000)
                     let observation = try runtime.inspect(inspect, session: live)
@@ -733,9 +753,9 @@ final class DaemonRouter: Sendable {
 
     /// Matrix and interactive navigation must capture exactly the state
     /// applied by this request. Other targets have independent locks.
-    func applyTarget(_ fields: [String: JSONValue], session id: String) throws
-        -> (observation: InspectObservation, sha256: String, unverifiedSettings: [String]) {
-        let supported = ["session", "routeId", "theme", "fixture", "posture", "scope", "contrast", "textScale", "locale"]
+    func applyTarget(_ fields: [String: JSONValue], session id: String, rebuildLinux: Bool = false) throws
+        -> (observation: InspectObservation, sha256: String, unverifiedSettings: [String], linux: LinuxDesktopEvidence?) {
+        let supported = ["session", "viewport", "routeId", "theme", "fixture", "posture", "scope", "contrast", "textScale", "locale"]
         guard fields["session"] == .string(id), fields.keys.allSatisfy(supported.contains),
               ["this", "single", "visible", "all"].contains(try fields["scope"]?.decode(String.self) ?? "single")
         else { throw JSONRPCError.invalid("Unsupported target setting or scope") }
@@ -745,10 +765,14 @@ final class DaemonRouter: Sendable {
             guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.invalid("Unknown session")
             }
-            try requireCapability(.act, for: current.platform)
-            try requireCapability(.inspect, for: current.platform)
-            if posture != nil { try requireCapability(.posture, for: current.platform) }
-            let update = try runtime.prepareTarget(fields, session: current)
+            try requireCapability(.act, for: current, thenInspect: true)
+            if posture != nil && !(current.platform == .linux && posture == .desktop &&
+                LocalVMManager.isManagedLinuxDesktop(.linux, name: current.device)) {
+                try requireCapability(.posture, for: current.platform)
+            }
+            var settings = fields
+            if rebuildLinux { settings["_rebuildLinux"] = .bool(true) }
+            let update = try runtime.prepareTarget(settings, session: current)
             // Invalidate references before applying a potentially destructive
             // navigation, including when its acknowledgement goes missing.
             let epoch = try ledger.advanceEpoch(id)
@@ -759,7 +783,13 @@ final class DaemonRouter: Sendable {
             }
             let request = try InspectRequest(session: id, epoch: epoch, timeoutMs: 10_000)
             let observation = try runtime.inspect(request, session: updated)
-            return (observation, try persist(observation, in: updated), update.unverifiedSettings)
+            var linux: LinuxDesktopEvidence?
+            if updated.platform == .linux, let sessions = runtime as? RuntimeSessions,
+               let profile = try LinuxPreview(path: updated.manifestPath, targetId: updated.targetId, device: updated.device) {
+                linux = try profile.evidence(sessions.nativeGuest(updated))
+                if rebuildLinux { linuxRefreshErrors.withLock { $0[id] = nil } }
+            }
+            return (observation, try persist(observation, in: updated), update.unverifiedSettings, linux)
         }
     }
 
@@ -774,8 +804,7 @@ final class DaemonRouter: Sendable {
                 // A new action must pass before we journal a possible dispatch.
                 if try !ledger.hasRecordedAction(request.actionId),
                    let current = try ledger.sessions().first(where: { $0.session == id }) {
-                    try requireCapability(.act, for: current.platform)
-                    if request.thenInspect == true { try requireCapability(.inspect, for: current.platform) }
+                    try requireCapability(.act, for: current, thenInspect: request.thenInspect == true)
                 }
                 let receipt = try ledger.performAction(request) {
                     guard let current = try ledger.sessions().first(where: { $0.session == id }),
@@ -819,7 +848,7 @@ final class DaemonRouter: Sendable {
                 }
                 return try checkpoint(op, current)
             case "media.subscribe":
-                try requireCapability(.capture, for: current.platform)
+                try requireCapability(.capture, for: current)
                 struct Preference: Decodable {
                     enum Codec: String, Decodable { case png, jpeg, h264 }
                     enum Binding: String, Decodable { case token }
@@ -846,7 +875,7 @@ final class DaemonRouter: Sendable {
             case "inspect":
                 let request = try value.decode(InspectRequest.self)
                 guard request.epoch == current.epoch else { throw AgentFailure(code: .staleRef, message: "Epoch changed.") }
-                try requireCapability(.inspect, for: current.platform)
+                try requireCapability(.inspect, for: current)
                 let observation = try runtime.inspect(request, session: current)
                 try persist(observation, in: current)
                 return try JSONValue(encoding: observation)
@@ -869,7 +898,7 @@ final class DaemonRouter: Sendable {
                             self.previewing.withLock { _ = $0.remove(id) }
                             return nil
                         }
-                        try self.requireCapability(.capture, for: current.platform)
+                        try self.requireCapability(.capture, for: current)
                         let frame = try sessions.native.preview(sessions.nativeGuest(current))
                         guard let size = LayerNormalizer.rasterDimensions(from: frame.png) else {
                             throw JSONRPCError.offline("Invalid mobile preview")

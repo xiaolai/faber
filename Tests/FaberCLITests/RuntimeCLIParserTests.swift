@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import FaberProtocol
 @testable import FaberCLI
 @testable import FaberRuntime
 
@@ -70,6 +71,55 @@ struct RuntimeCLIParserTests {
             #expect(create.arguments.contains("--vm-type=" + backend))
             #expect(create.arguments.contains("--name=" + expectedName))
             #expect(create.arguments.contains("--mount-type=reverse-sshfs") == checkpointable)
+        }
+    }
+
+    @Test("Default GNOME and KDE setup fits both clients on a 16 GiB host under normal admission")
+    func linuxClientPair() throws {
+        for profile in [FaberRuntimeProfile.stable, .dev] {
+            try FaberRuntimeProfile.$currentOverride.withValue(profile) {
+                try exerciseLinuxClientPair(prefix: profile.vmNamePrefix)
+            }
+        }
+    }
+
+    private func exerciseLinuxClientPair(prefix: String) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let governor = ResourceGovernor(physicalRAM: 16 * gib, capacity: { _ in .max })
+        var created = Set<String>()
+        let mock = MockCommandExecutor { spec in
+            if spec.executable == "limactl" {
+                for profile in ["gnome", "kde"] {
+                    let name = prefix + "faber-linux-" + profile
+                    if spec.arguments.contains("--name=" + name) { created.insert(name) }
+                    if spec.arguments == ["list", "--json", name], created.contains(name) {
+                        let output = #"{"name":"\#(name)","status":"Stopped","memory":1073741824,"vmType":"vz"}"#
+                        return .init(exitCode: 0, stdoutString: output)
+                    }
+                    if spec.arguments.first == "shell", spec.arguments.contains(name) {
+                        return .init(exitCode: 0, stdoutString: profile)
+                    }
+                }
+            }
+            return Self.tool(spec)
+        }
+        let owner = manager(mock, governor: governor)
+        for profile in ["gnome", "kde"] {
+            let arguments = ["vm", "setup", "linux", "--name", "faber-linux-" + profile, "--json"]
+            guard case .vm(let command) = try CLIParser.parse(arguments) else {
+                Issue.record("Expected VM command")
+                return
+            }
+            _ = try VMCommands.run(command, vmManager: owner)
+            _ = try CLIParser.parse(arguments + ["--memory-gib", "1"])
+        }
+        let creates = mock.executedSpecs.filter { $0.arguments.first == "create" }
+        #expect(creates.count == 2)
+        #expect(creates.allSatisfy { $0.arguments.contains("--memory=1") })
+        #expect(created == [prefix + "faber-linux-gnome", prefix + "faber-linux-kde"])
+        #expect(governor.usage.reservedBytes == 6 * gib)
+        #expect(throws: CLIError.self) {
+            try CLIParser.parse(["vm", "setup", "linux", "--name", "faber-linux", "--memory-gib", "1"])
         }
     }
 

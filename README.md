@@ -11,6 +11,10 @@
 
 ## Unified Engine
 
+### Compare GNOME and KDE
+
+The Direct build can run Mochie’s GTK and Kirigami clients side by side in separate local Linux guests. [Set up both previews](examples/linux-desktops.md), apply the same scene, and pin feedback to one client. The previews use headless Sway, so shell integration still needs testing in GNOME Shell and Plasma.
+
 ### Review a PNG
 
 Use **File → Open Project or PNG…** (⌘O) to watch a single PNG in Focus. The sandboxed app previews the selected file locally. The Direct build with a matching daemon also stores versions and shares that file’s review with local clients of the same profile. Click the image to pin a note. Press ⌘Return to save it against the version you were viewing. **Show Latest** catches up after an edit. Use **Remove Access** to end the grant.

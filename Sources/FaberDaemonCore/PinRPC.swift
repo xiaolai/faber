@@ -77,12 +77,26 @@ extension DaemonRouter {
             let crop = try evidence.crop(node: node, x: selection.nx, y: selection.ny, store: artifacts)
             let context = try evidence.crop(node: nil, x: selection.nx, y: selection.ny, size: 256, store: artifacts)
             let target = Self.quoted(evidence.session.targetId)
-            let command = "faber target set --target \(target) --route \(Self.quoted(metadata.screenId)) --json"
-                + " && faber inspect --target \(target) --json && faber audit --live --target \(target) --json"
+            let cli = FaberRuntimeProfile.current.cliName
+            var command = "\(cli) target set --target \(target) --route \(Self.quoted(metadata.screenId))"
+            var scenario = metadata.scenario
+            if evidence.session.platform == .linux, let sessions = runtime as? RuntimeSessions,
+               let preview = try LinuxPreview(path: evidence.session.manifestPath, targetId: evidence.session.targetId,
+                                              device: evidence.session.device) {
+                let proof = try preview.evidence(sessions.nativeGuest(evidence.session))
+                guard metadata.deviceClass == .desktop, try preview.scene(metadata.screenId) == proof.scene,
+                      observation.frame.clean.px == [proof.width, proof.height] else {
+                    throw JSONRPCError.invalid("The pin scene or viewport differs from the Linux preview.")
+                }
+                scenario = .init(name: scenario.name, appearance: proof.theme, type: "Unverified", locale: "Unverified",
+                                 viewport: [proof.width, proof.height], posture: .desktop)
+                command += " --theme \(proof.theme) --width \(proof.width) --height \(proof.height)"
+            }
+            command += " --json && \(cli) inspect --target \(target) --json && \(cli) audit --live --target \(target) --json"
             id = "pin-" + UUID().uuidString.lowercased()
             let pin = try PinRecord(pinId: id, projectId: metadata.projectId, session: selection.session,
                 targetId: evidence.session.targetId, platform: observation.platform, deviceClass: metadata.deviceClass,
-                screenId: metadata.screenId, scenario: metadata.scenario, nx: selection.nx, ny: selection.ny,
+                screenId: metadata.screenId, scenario: scenario, nx: selection.nx, ny: selection.ny,
                 node: node, measuredRuleIds: rules.sorted(), note: selection.note, nodeCrop: artifacts.url(for: crop).path,
                 contextCrop: artifacts.url(for: context).path, reproduce: command, beforeSha256: crop)
             try ledger.insertPin(pin, source: observation, contextDigest: context)

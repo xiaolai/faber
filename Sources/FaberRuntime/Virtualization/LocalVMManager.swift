@@ -129,12 +129,21 @@ public struct LocalVMManager: Sendable {
 
     // MARK: - Setup / Start / Stop
 
+    package static func isManagedLinuxDesktop(_ platform: LivePlatform, name: String?) -> Bool {
+        platform == .linux && name.flatMap(LinuxDesktopTemplate.profile) != nil
+    }
+
+    private static func resolvedName(_ name: String?, for platform: LivePlatform) throws -> String? {
+        if platform == .linux { return try name.map(LinuxDesktopTemplate.validatedName) }
+        return try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+    }
+
     public func setup(
         platform rawPlatform: LivePlatform,
         name: String? = nil,
         image: String? = nil,
         cpus: Int = 4,
-        memoryGiB: Int = 8,
+        memoryGiB: Int? = nil,
         diskGiB: Int = 64,
         resolveOnly: Bool = false,
         fetchISO: Bool = false,
@@ -145,7 +154,7 @@ public struct LocalVMManager: Sendable {
         guard !checkpointable || meta.supportsCheckpointableLinux else {
             throw LiveRuntimeError.invalidInput("Checkpointable setup requires Linux.")
         }
-        let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let vmName = try Self.resolvedName(name, for: platform)
             ?? (checkpointable ? Self.checkpointableLinuxName : meta.defaultVMName)
         if checkpointable {
             guard try RuntimeInputSanitizer.validateBundleIdentifier(vmName) == vmName,
@@ -154,7 +163,9 @@ public struct LocalVMManager: Sendable {
             }
         }
         let cleanCPUs = max(1, min(16, cpus))
-        let cleanMemGiB = max(2, min(64, memoryGiB))
+        let managed = Self.isManagedLinuxDesktop(platform, name: vmName)
+        let defaultRAM = managed ? LinuxDesktopTemplate.memoryGiB(ceilingBytes: governor.ceilingBytes) : 8
+        let cleanMemGiB = max(managed ? 1 : 2, min(64, memoryGiB ?? defaultRAM))
         let cleanDiskGiB = max(16, min(512, diskGiB))
 
         if resolveOnly && meta.vmBackend == .qemuHVF && !fetchISO {
@@ -219,7 +230,7 @@ public struct LocalVMManager: Sendable {
     public func start(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let meta = PlatformCapabilityMetadata.descriptor(for: platform)
-        let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier) ?? meta.defaultVMName
+        let vmName = try Self.resolvedName(name, for: platform) ?? meta.defaultVMName
         let target = meta.faberPlatform
 
         try governor.checkDiskHeadroom(at: vmRootDirectory,
@@ -238,7 +249,7 @@ public struct LocalVMManager: Sendable {
     public func stop(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let meta = PlatformCapabilityMetadata.descriptor(for: platform)
-        let vmName = try name.map(RuntimeInputSanitizer.validateDeviceIdentifier) ?? meta.defaultVMName
+        let vmName = try Self.resolvedName(name, for: platform) ?? meta.defaultVMName
 
         let result: LocalVMActionReceipt
         switch meta.vmBackend {
@@ -260,7 +271,7 @@ public struct LocalVMManager: Sendable {
     // MARK: - Package / Delegate Helpers
 
     package func accountForRunningGuests(excluding platform: LivePlatform, name: String?) throws {
-        let targetName = name ?? Self.defaultVMName(for: platform)
+        let targetName = try Self.resolvedName(name, for: platform) ?? Self.defaultVMName(for: platform)
         for vm in list().vms where ["running", "paused"].contains(vm.state) {
             if vm.platform == platform && vm.vmName == targetName { continue }
             let target = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform

@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 #if !FABER_APP_STORE && canImport(Virtualization)
 import Virtualization
@@ -181,7 +182,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
-        let instance = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let instance = try options.device.map(LinuxDesktopTemplate.validatedName)
             ?? Self.defaultInstanceName
 
         if let knownState = lookupLimaInstanceStatus(instance: instance, host: host) {
@@ -211,8 +212,10 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let vp = (options.posture ?? .desktop).defaultViewport
+        let profile = LinuxDesktopTemplate.profile(instance)
+        let prefix = profile.map { "linux-\($0.rawValue)" } ?? "linux"
         return LiveSession(
-            sessionId: "linux-\(UUID().uuidString.prefix(8).lowercased())",
+            sessionId: "\(prefix)-\(UUID().uuidString.prefix(8).lowercased())",
             platform: .linux,
             device: instance,
             posture: options.posture ?? .desktop,
@@ -230,7 +233,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
-        let instance = Self.defaultInstanceName
+        let instance = LinuxDesktop.allCases.first { sessionId.hasPrefix("linux-\($0.rawValue)-") }?.defaultDevice
+            ?? Self.defaultInstanceName
         let stopSpec = try buildStopCommand(instance: instance, host: cleanHost)
         let out = try executor.execute(stopSpec)
         if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("stopped") {
@@ -480,16 +484,17 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Deterministic Command Builders (Testable without invoking live VMs)
 
     public func buildStartCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
+        let timeout = LinuxDesktopTemplate.profile(cleanInstance) == nil ? [] : ["--timeout=20m"]
         let local = RuntimeCommandSpec(
             executable: "limactl",
-            arguments: ["start", "--tty=false", cleanInstance]
+            arguments: ["start", "--tty=false"] + timeout + [cleanInstance]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
     public func buildStopCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let local = RuntimeCommandSpec(
             executable: "limactl",
             arguments: ["stop", cleanInstance]
@@ -502,7 +507,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         body: String,
         host: String?
     ) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let prefix = """
         export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
         if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; fi; \
@@ -517,6 +522,11 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func buildThemeCommand(instance: String, theme: LiveTheme, host: String?) throws -> RuntimeCommandSpec {
+        if try LinuxDesktopTemplate.validatedName(instance) == LinuxDesktop.kde.defaultDevice {
+            let scheme = theme == .dark ? "BreezeDark" : "BreezeLight"
+            let body = "plasma-apply-colorscheme \(scheme)"
+            return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
+        }
         let schemeValue = (theme == .dark) ? "prefer-dark" : "default"
         let body = "gsettings set org.gnome.desktop.interface color-scheme \(SSHCommandBuilder.shellQuote(schemeValue))"
         return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
@@ -577,7 +587,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func buildCaptureCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let local = RuntimeCommandSpec(
             executable: "limactl",
             arguments: ["shell", cleanInstance, "--", "grim", "-"]
@@ -593,7 +603,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         host: String? = nil,
         logicalSize: Bool = false
     ) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let grim = logicalSize ? "grim -s 1 -" : "grim -"
         let script: String
         if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -623,7 +633,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         maxDepth: Int = 8,
         host: String? = nil
     ) throws -> RuntimeCommandSpec {
-        let cleanInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let clampedDepth = max(1, min(16, maxDepth))
         let cleanProcess = try process.flatMap { raw -> String? in
             let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -845,10 +855,10 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     private func resolveInstance(_ session: LiveSession?) throws -> String {
         if let device = session?.device, !device.isEmpty {
-            return try RuntimeInputSanitizer.validateDeviceIdentifier(device)
+            return try LinuxDesktopTemplate.validatedName(device)
         }
         if let meta = session?.metadata["instance"], !meta.isEmpty {
-            return try RuntimeInputSanitizer.validateDeviceIdentifier(meta)
+            return try LinuxDesktopTemplate.validatedName(meta)
         }
         return Self.defaultInstanceName
     }

@@ -52,6 +52,11 @@ extension DaemonRouter {
                 "id": .string(id), "scenario": .string(id), "target": .string(scenario.target),
                 "route": .string(scenario.route), "platform": .string(target.platform.rawValue)
             ]
+            if let desktop = target.desktop {
+                cell["desktop"] = .string(desktop.rawValue)
+                cell["toolkit"] = .string(desktop.toolkit)
+                cell["guest"] = .string(desktop.defaultDevice)
+            }
             if let theme = scenario.theme { cell["theme"] = .string(theme.rawValue) }
             if let fixture = scenario.fixture { cell["fixture"] = .string(fixture) }
 
@@ -64,6 +69,8 @@ extension DaemonRouter {
                 reason = "AMBIGUOUS_TARGET"
             } else if sessions[0].platform != target.platform {
                 reason = "PLATFORM_MISMATCH"
+            } else if let desktop = target.desktop, sessions[0].device != desktop.defaultDevice {
+                reason = "DESKTOP_MISMATCH"
             } else if scenario.contrast != nil || scenario.locale != nil || scenario.textScale != nil {
                 reason = "UNSUPPORTED_SETTINGS"
             } else if let name = scenario.fixture,
@@ -210,7 +217,7 @@ extension DaemonRouter {
     private func observeSlot(runtime: RuntimeSessions, session: Session, product: WebBrowserProduct,
                              spec: WebMatrixRequiredSpec, scene: WebScene, side: String, url: String,
                              seen: inout Set<String>) throws -> Witness {
-        let (sample, digest, unverified) = try applyTarget(
+        let (sample, digest, unverified, _) = try applyTarget(
             ["session": .string(session.session), "routeId": .string(url)], session: session.session)
         guard unverified.isEmpty, sample.isGradable,
               let capture = runtime.webCapture(session: session.session),
@@ -501,9 +508,15 @@ extension DaemonRouter {
         if let theme = scenario.theme { fields["theme"] = .string(theme.rawValue) }
         if let fixture = scenario.fixture { fields["fixture"] = .string(fixture) }
         if let posture = target.posture { fields["posture"] = .string(posture.rawValue) }
+        if target.desktop != nil {
+            // Matrix cells must not inherit different sizes from prior interactive sessions.
+            let size = target.viewport ?? (binding.open == "demo:narrow" ? [620, 740] : [1120, 740])
+            fields["viewport"] = .array(size.map { .integer(Int64($0)) })
+            if scenario.theme == nil { fields["theme"] = .string("system") }
+        }
         cell["session"] = .string(session.session)
         do {
-            let (observed, digest, unverified) = try applyTarget(fields, session: session.session)
+            let (observed, digest, unverified, linux) = try applyTarget(fields, session: session.session)
             let sessions = runtime as? RuntimeSessions
             let capture = sessions?.webCapture(session: session.session)
             let requested = sessions?.requestedWebURL(session: session.session)
@@ -514,6 +527,19 @@ extension DaemonRouter {
             }
             cell["snapshot"] = .string(observed.snapshot)
             cell["epoch"] = .unsigned(observed.epoch)
+            if let desktop = target.desktop {
+                // The guest independently reports a visible process and launch arguments.
+                // This is client preview evidence only. Never infer an AX route or a
+                // native shell pass from process arguments or the compositor framebuffer.
+                guard let linux, linux.desktop == desktop, "demo:" + linux.scene == binding.open,
+                      binding.ready == nil, fixtureReady == nil else { return "UNVERIFIED_LINUX_PREVIEW" }
+                guard observed.frame.clean.px == [linux.width, linux.height] else { return "UNVERIFIED_VIEWPORT" }
+                cell["linux"] = try JSONValue(encoding: linux)
+                cell["evidenceKind"] = .string("clientPreview")
+                cell["afterPath"] = .string(try artifacts.url(for: digest).path)
+                cell["frameSha256"] = .string(digest)
+                return nil
+            }
             guard observed.isGradable else { return "UNSETTLED_FRAME" }
             guard let route = observed.routeObserved, !route.isEmpty,
                   route == scenario.route || route == binding.open ||

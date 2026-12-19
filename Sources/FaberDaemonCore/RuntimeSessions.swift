@@ -135,7 +135,19 @@ struct RuntimeSessions: SessionRuntime {
     func resolvedGuestDevice(for request: SessionStart) throws -> String? {
         guard let platform = LivePlatform(rawValue: request.platform.rawValue),
               LocalVMManager.supportedPlatforms.contains(platform) else { return request.device }
-        return try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: request.device)
+        let selected = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: request.device)
+        if platform == .linux {
+            if let profile = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
+                                              device: request.device, bundle: request.bundleId) {
+                _ = try LinuxPreview.size(request.viewport ?? profile.manifest.targets[request.targetId]?.viewport)
+                _ = try LinuxDesktopEvidence.sources(for: profile.root, desktop: profile.desktop)
+                return profile.desktop.defaultDevice
+            }
+            if LinuxDesktop.allCases.contains(where: { $0.defaultDevice == selected }) {
+                throw JSONRPCError.invalid("A Linux preview VM requires a matching manifest.")
+            }
+        }
+        return selected
     }
 
     func reservation(for request: SessionStart) throws -> ResourceGovernor.Reservation {
@@ -235,9 +247,11 @@ struct RuntimeSessions: SessionRuntime {
         guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { throw JSONRPCError.invalid() }
         let pilot = try ExportSheetPilot(platform: platform, bundle: request.bundleId ?? target?.app,
                                           arguments: target?.launchArgs)
+        let preview = platform == .linux ? try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
+            device: request.device, bundle: request.bundleId) : nil
         let viewport = request.viewport ?? target?.viewport
         let posture = (request.posture ?? target?.posture).flatMap { DevicePosture(rawValue: $0.rawValue) }
-        var device = request.device
+        var device = preview?.desktop.defaultDevice ?? request.device
         if [.ios, .android, .harmony].contains(platform), device == nil,
            let installation = try? MobileTargetInstallation.load(root: paths.mobileVMRoot, platform: platform) {
             if let posture, [.folded, .halfOpen, .unfolded].contains(posture) {
@@ -330,7 +344,7 @@ struct RuntimeSessions: SessionRuntime {
             device: device, posture: posture, host: "local",
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
-            bundleId: platform == .web ? nil : request.bundleId ?? target?.app,
+            bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
             allowHostWindow: false)
         return try lifecycle(platform) {
             let manager = manager()
@@ -342,11 +356,27 @@ struct RuntimeSessions: SessionRuntime {
                     ($0.metadata["vmName"] ?? $0.metadata["instance"] ?? $0.device) == device
                 }) { throw JSONRPCError.offline("This guest is suspended. Use target resume.") }
             }
+            var prepare: ((LiveSession) throws -> [String: String])? = pilot.map { fixture in
+                { live in try fixture.launch(live, native: self.native) }
+            }
+            if let preview {
+                guard !((try manager.loadSessions()).contains {
+                    $0.platform == .linux && $0.device == preview.desktop.defaultDevice
+                }) else { throw JSONRPCError.offline("Close the active Linux preview before reusing its VM.") }
+                let size = try LinuxPreview.size(viewport)
+                let wasStopped = try preview.inventoryState(executor: windows.executor) == "stopped"
+                prepare = { live in
+                    do { return try preview.launch(live: live, size: size) }
+                    catch {
+                        // A VM can be running even when its build failed. Register it
+                        // before returning an error so the lease remains recoverable.
+                        return ["linuxLaunchError": "Linux preview launch failed. Check the guest build log and dependencies.",
+                                "linuxBootedHere": wasStopped ? "1" : "0"]
+                    }
+                }
+            }
             return try manager.start(platform: platform, options: options, targetId: request.targetId,
-                                     source: "studio", windowsOwner: windows,
-                                     prepareRegistration: pilot.map { fixture in
-                                         { live in try fixture.launch(live, native: self.native) }
-                                     })
+                                     source: "studio", windowsOwner: windows, prepareRegistration: prepare)
         }
     }
 
@@ -451,7 +481,8 @@ struct RuntimeSessions: SessionRuntime {
         struct Change: Decodable {
             let routeId, fixture, contrast, locale: String?
             let textScale: Double?
-            let theme: LiveTheme?
+            let theme: String?
+            let viewport: [Int]?
             let posture: DevicePosture?
         }
         let change = try JSONValue.object(values).decode(Change.self)
@@ -469,6 +500,19 @@ struct RuntimeSessions: SessionRuntime {
         // A fixture query parameter alone proves neither seeding nor readiness.
         let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
 
+        if platform == .linux, let preview = try LinuxPreview(path: session.manifestPath,
+                targetId: session.targetId, device: session.device) {
+            guard change.posture == nil || change.posture == .desktop, change.fixture == nil,
+                  ["system", "light", "dark"].contains(change.theme ?? "system") else {
+                throw JSONRPCError.invalid("Choose a Linux demo route, desktop posture and supported color scheme.")
+            }
+            return try preview.update(live: live, manager: manager, route: change.routeId, theme: change.theme,
+                size: change.viewport, rebuild: values["_rebuildLinux"] == .bool(true), unverified: unverified)
+        }
+        guard change.viewport == nil, values["_rebuildLinux"] == nil,
+              change.theme == nil || change.theme.flatMap(LiveTheme.init(rawValue:)) != nil else {
+            throw JSONRPCError.invalid("Unsupported viewport or appearance for this target.")
+        }
         if platform == .web {
             let saved = webPool.savedState(for: session.session)
             var resolvedURL = saved?.url ?? live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000"
@@ -508,7 +552,7 @@ struct RuntimeSessions: SessionRuntime {
             let targetURL = resolvedURL
             let targetWidth = resolvedWidth
             let targetHeight = resolvedHeight
-            let targetTheme = change.theme?.rawValue ?? saved?.theme ?? live.metadata["theme"]
+            let targetTheme = change.theme ?? saved?.theme ?? live.metadata["theme"]
             let targetEpoch = session.epoch + 1
             let unsupportedAppearance = live.metadata["w3cSessionId"] != nil && change.theme != nil
             let sessionId = session.session
@@ -568,7 +612,7 @@ struct RuntimeSessions: SessionRuntime {
         return TargetUpdate(unverifiedSettings: unverified) {
             try resize()
             let result = try manager.navigate(manifest: manifest, routeId: routeId, platform: platform,
-                                              theme: change.theme, fixture: change.fixture, sessionId: session.session,
+                                              theme: change.theme.flatMap(LiveTheme.init(rawValue:)), fixture: change.fixture, sessionId: session.session,
                                               source: "studio")
             guard result.ok else { throw JSONRPCError.offline("Navigation failed") }
         }

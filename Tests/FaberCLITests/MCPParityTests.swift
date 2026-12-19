@@ -36,12 +36,61 @@ struct MCPParityTests {
 
     @Test("MCP plans mobile provisioning and local HarmonyOS discovery with no side effects")
     func mobilePlans() throws {
+        // Run the planner in a separate process. A live developer daemon and
+        // concurrent tests may both change the caller's default control mode.
+        func plan(_ arguments: [String: Any]) throws -> String {
+            let task = Process(), input = Pipe(), output = Pipe()
+            task.executableURL = try Self.locateFaberBinary()
+            task.arguments = ["mcp"]
+            task.environment = ["FABER_CONTROL_MODE": "local", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+            task.standardInput = input
+            task.standardOutput = output
+            try task.run()
+            let request: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": ["name": "faber_target", "arguments": arguments]]
+            input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: request) + Data([10]))
+            try input.fileHandleForWriting.close()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            task.waitUntilExit()
+            #expect(task.terminationStatus == 0)
+            let response = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let result = try #require(response["result"] as? [String: Any])
+            return try #require((result["content"] as? [[String: Any]])?.first?["text"] as? String)
+        }
         for platform in ["ios", "android", "harmony"] {
-            let result = try call("faber_target", ["op": "provision", "platform": platform, "name": "Proof", "dryRun": true])
+            let result = try plan(["op": "provision", "platform": platform, "name": "Proof", "dryRun": true])
             #expect(result.contains("planned") && result.contains("Proof"))
         }
-        let result = try call("faber_target", ["op": "import", "platform": "harmony", "dryRun": true])
+        let result = try plan(["op": "import", "platform": "harmony", "dryRun": true])
         #expect(result.contains("planned") && result.contains("scan"))
+    }
+
+    @Test("Desktop target provisioning and set agree across CLI and MCP", arguments: LinuxDesktop.allCases)
+    func desktopParity(_ desktop: LinuxDesktop) throws {
+        let manifest = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
+        defer { try? FileManager.default.removeItem(at: manifest) }
+        let id = "linux-\(desktop.rawValue)"
+        try """
+        version: 1
+        project: {id: demo, name: Demo}
+        targets:
+          \(id): {platform: linux, desktop: \(desktop.rawValue), posture: desktop}
+        """.write(to: manifest, atomically: true, encoding: .utf8)
+        let up = try CLIParser.parseTarget(["up", "--id", id, "--manifest", manifest.path, "--json"])
+        let mcp = try MCPServer.buildTargetCommand(["op": "up", "id": id, "manifest": manifest.path])
+        #expect(up == mcp)
+        #expect(up == .target(.up(id: id, url: "", width: 1120, height: 740, platform: "linux",
+                                  manifest: manifest.path, device: desktop.defaultDevice, posture: "desktop", json: true)))
+        #expect(throws: (any Error).self) {
+            try CLIParser.parseTarget(["up", "--id", id, "--manifest", manifest.path, "--device", "other"])
+        }
+        let change = try CLIParser.parseTarget(["set", "--id", id, "--route", "prefs", "--theme", "dark",
+                                                 "--width", "950", "--height", "700", "--json"])
+        let action = try MCPServer.buildTargetCommand(["op": "set", "id": id, "route": "prefs", "theme": "dark",
+                                                       "width": 950, "height": 700])
+        #expect(change == action)
+        #expect(throws: (any Error).self) { try CLIParser.parseTarget(["set", "--id", id, "--width", "900"]) }
+        #expect(throws: (any Error).self) { try MCPServer.buildTargetCommand(["op": "set", "id": id, "height": 660]) }
     }
 
     @Test("Mobile target arguments reject invalid posture and bundle values before contacting the daemon")

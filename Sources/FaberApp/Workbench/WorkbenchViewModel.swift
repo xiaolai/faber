@@ -12,6 +12,10 @@ final class WorkbenchViewModel {
 
     // MARK: - Project & Targets
     var projectURL: URL?
+    var openedManifestURL: URL?
+    var sessionManifestURL: URL? {
+        openedManifestURL ?? projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath)
+    }
     var manifest: FaberManifest
     var projectLoadError: String?
     var isShowingProjectImporter: Bool = false
@@ -41,6 +45,7 @@ final class WorkbenchViewModel {
 
     // MARK: - Inspector Broadcast & Scenario Controls
     var selectedScreenId: String = ""
+    var selectedLinuxViewport: [Int]?
     var selectedScenarioName: String = "Typical"
     var selectedAppearance: ScenarioAppearance = .light
     var selectedTypeScale: ScenarioTypeScale = .default
@@ -223,7 +228,7 @@ final class WorkbenchViewModel {
         if target.platform == .web && target.deviceClass == .phone {
             return "Web Phone"
         }
-        return target.platform.displayTitle
+        return target.displayTitle
     }
 
     var focusedTarget: WorkbenchTargetState? {
@@ -243,8 +248,57 @@ final class WorkbenchViewModel {
         compareTargetIds.compactMap { targetState(id: $0) }
     }
 
+    var linuxCompareIDs: [String] {
+        guard let gnome = desktopTargets.first(where: { $0.desktop == .gnome }),
+              let kde = desktopTargets.first(where: { $0.desktop == .kde }) else { return [] }
+        return [gnome.id, kde.id]
+    }
+
+    func compareLinuxDesktops() {
+        let pair = linuxCompareIDs
+        guard let first = pair.first else { return }
+        compareKind = .devices
+        selectLens(.compare)
+        focusTarget(first)
+        compareTargetIds = pair
+        applyScope = .visiblePeers
+        if !orderedRouteIDs.contains(selectedScreenId) {
+            selectedScreenId = defaultScreenID
+        }
+    }
+
+    var linuxPreviewScope: [WorkbenchTargetState] {
+        let scoped = targetIDsForScope().compactMap { targetState(id: $0) }
+        return scoped.allSatisfy { $0.desktop != nil } ? scoped : []
+    }
+
+    var linuxViewportOptions: [[Int]] {
+        let declared = linuxPreviewScope.compactMap { manifest.targets[$0.id]?.viewport }
+        let current = linuxPreviewScope.map(\.viewport) + [selectedLinuxViewport].compactMap { $0 }
+        return (declared + current + WorkbenchMetrics.linuxViewports).reduce(into: []) { options, size in
+            if WorkbenchMetrics.supportsLinuxViewport(size), !options.contains(size) { options.append(size) }
+        }
+    }
+
+    var linuxViewport: [Int] {
+        if let selectedLinuxViewport { return selectedLinuxViewport }
+        if let current = linuxPreviewScope.first?.viewport, WorkbenchMetrics.supportsLinuxViewport(current) { return current }
+        return WorkbenchMetrics.linuxDefaultViewport
+    }
+
+    var defaultScreenID: String {
+        let ids = orderedRouteIDs
+        let previews = linuxPreviewScope
+        return ids.first { id in
+            previews.allSatisfy { manifest.routes[id]?.targets[$0.id]?.open == "demo:populated" }
+        } ?? ids.first ?? ""
+    }
+
     var orderedRouteIDs: [String] {
-        manifest.routes.keys.sorted()
+        let previews = linuxPreviewScope
+        return manifest.routes.keys.filter { route in
+            previews.allSatisfy { manifest.routes[route]?.targets[$0.id] != nil }
+        }.sorted()
     }
 
     var orderedScenarioOptions: [String] {
@@ -284,12 +338,16 @@ final class WorkbenchViewModel {
         return !target.declaredFoldablePostures.isEmpty
     }
 
+    var projectPins: [PinRecord] {
+        pins.filter { $0.projectId == manifest.project.id }
+    }
+
     var openPins: [PinRecord] {
-        pins.filter { $0.status == .open }
+        projectPins.filter { $0.status == .open }
     }
 
     var resolvedPins: [PinRecord] {
-        pins.filter { $0.status == .resolved }
+        projectPins.filter { $0.status == .resolved }
     }
 
     var allTargetsApplyEstimateCount: Int {
@@ -310,7 +368,10 @@ final class WorkbenchViewModel {
         guard let target = targetState(id: targetId) else {
             return "Target · \(selectedScenarioName) · Offline"
         }
-        return "\(target.platform.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
+        if target.desktop != nil {
+            return "\(target.displayTitle) · Sway preview · \(target.statusWord.rawValue)"
+        }
+        return "\(target.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
     }
 
     /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).

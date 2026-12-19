@@ -68,6 +68,7 @@ enum TargetTileStatusWord: String, Hashable, Sendable {
 /// Single-path rendering ensures human designer and AI agent inspect identical pixels.
 struct MediaSocketFrameView: View {
     let platform: FaberPlatform
+    var targetTitle: String? = nil
     let frame: DecodedMediaFrame?
     var fallbackImage: NSImage? = nil
     var statusWord: TargetTileStatusWord = .settled
@@ -372,7 +373,7 @@ struct MediaSocketFrameView: View {
             if isBusy {
                 ProgressView()
                     .controlSize(.small)
-                Text(busyLabel ?? "Starting \(platform.displayTitle)…")
+                Text(busyLabel ?? "Starting \(targetTitle ?? platform.displayTitle)…")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -380,11 +381,11 @@ struct MediaSocketFrameView: View {
                 Image(systemName: platform.symbolName)
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                Text("\(platform.displayTitle) Runtime Not Provisioned")
+                Text("\(targetTitle ?? platform.displayTitle) Runtime Not Provisioned")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
-                Text(remediationMessage ?? "Provision the \(platform.displayTitle) runtime to start live sessions.")
+                Text(remediationMessage ?? "Provision the \(targetTitle ?? platform.displayTitle) runtime to start live sessions.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -402,7 +403,7 @@ struct MediaSocketFrameView: View {
                             Button {
                                 onProvision()
                             } label: {
-                                Label("Provision \(platform.displayTitle)", systemImage: "arrow.down.circle.fill")
+                                Label("Provision \(targetTitle ?? platform.displayTitle)", systemImage: "arrow.down.circle.fill")
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.regular)
@@ -421,7 +422,7 @@ struct MediaSocketFrameView: View {
                 Image(systemName: platform.symbolName)
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                Text("\(platform.displayTitle) is Offline")
+                Text("\(targetTitle ?? platform.displayTitle) is Offline")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
                     .multilineTextAlignment(.center)
@@ -434,7 +435,7 @@ struct MediaSocketFrameView: View {
                     Button {
                         onStart()
                     } label: {
-                        Label("Start \(platform.displayTitle)", systemImage: "play.fill")
+                        Label("Start \(targetTitle ?? platform.displayTitle)", systemImage: "play.fill")
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)

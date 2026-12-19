@@ -48,6 +48,30 @@ extension OrthogonalCommands {
             nil
         }
 
+        // A desktop target must be resolved before platform discovery merges Linux source paths.
+        if command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence,
+           let targetId = command.targetId, let baseDir = resolvedBaseDir {
+            let project = try manifest(at: command.manifestPath)
+            guard let target = project.targets[targetId] else {
+                throw CLIError.usage("Unknown manifest target '\(targetId)'.")
+            }
+            if let desktop = target.desktop {
+                guard command.targetPath == nil, !command.platformExplicit || command.platform == "linux",
+                      !command.changedOnly, command.baseline == nil else {
+                    throw CLIError.usage("Use --target \(targetId) --manifest <file> --static without path, other platforms or baseline filters.")
+                }
+                guard let paths = target.sourcePaths, !paths.isEmpty else {
+                    throw CLIError.usage("Declare sourcePaths for Linux desktop target '\(targetId)'.")
+                }
+                let receipt = try InProcessStaticAuditor().auditLinuxDesktop(
+                    at: baseDir, targetId: targetId, desktop: desktop, sourcePaths: paths, strict: command.strict
+                )
+                let messages = receipt.findings.map { "\($0.path):\($0.line) \($0.message)" }
+                let lines = ["\(targetId) \(receipt.verdict.rawValue) (\(receipt.summary.filesScanned) files)", receipt.reason ?? ""]
+                return emit(receipt, exit: Int32(receipt.exitCode), json: command.json, plain: (lines + messages).joined(separator: "\n"))
+            }
+        }
+
         // Repo-wide multi-platform static audit when --platform is omitted.
         if command.staticAudit && !command.liveAudit && !command.rubric && !command.platformExplicit && !suppliedEvidence,
            let baseDir = resolvedBaseDir {
@@ -92,6 +116,7 @@ extension OrthogonalCommands {
                 let targetHint = command.targetId ?? command.platform
                 if let resolved = try? resolveDaemonSession(targetOrSession: targetHint) {
                     params["session"] = resolved.session
+                    if !command.platformExplicit { params["platform"] = resolved.platform }
                 } else {
                     let all = try listDaemonSessions()
                     if command.targetId == nil, let matching = all.last(where: { $0.platform == command.platform }) {
@@ -714,7 +739,8 @@ extension CLIParser {
                 case "--geometry-json", "--inspect-json": geometryJSON = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--target":
                     let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                    if targetPath == nil && FileManager.default.fileExists(atPath: val) {
+                    let explicitManifest = args.contains { $0 == "--manifest" || $0.hasPrefix("--manifest=") }
+                    if !explicitManifest && targetPath == nil && FileManager.default.fileExists(atPath: val) {
                         targetPath = val
                     } else {
                         targetId = val

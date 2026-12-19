@@ -1,4 +1,49 @@
+import FaberProtocol
 import Foundation
+
+/// Both setup paths must select the same image and profile. A named guest may
+/// never fall through to the legacy Sway template with its host mounts.
+enum LinuxDesktopTemplate {
+    static let asset = "stacks/linux/faber-linux-desktop.yaml"
+
+    static func profile(_ instance: String) -> LinuxDesktop? {
+        LinuxDesktop.allCases.first {
+            let base = "faber-linux-\($0.rawValue)"
+            return instance == base || instance == FaberRuntimeProfile.dev.vmNamePrefix + base
+        }
+    }
+
+    static func validatedName(_ instance: String) throws -> String {
+        let name = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        guard let desktop = profile(name) else { return name }
+        if name.hasPrefix(FaberRuntimeProfile.dev.vmNamePrefix), !FaberRuntimeProfile.current.isDev {
+            throw LiveRuntimeError.invalidInput("The Linux preview guest '\(name)' belongs to Faber Dev.")
+        }
+        return desktop.defaultDevice
+    }
+
+    /// Reserve room for both clients, including the governor's baseline and
+    /// per-VM overhead. Admission still uses the actual inventory and governor.
+    static func memoryGiB(ceilingBytes: UInt64 = ResourceGovernor.shared.ceilingBytes) -> Int {
+        let baseline = ResourceGovernor.baselineBytes
+        let overhead = ResourceGovernor.Reservation(platform: .linux, guestRAMBytes: 0).ramBytes
+        guard ceilingBytes > baseline else { return 1 }
+        let share = (ceilingBytes - baseline) / 2
+        guard share > overhead else { return 1 }
+        return min(4, max(1, Int((share - overhead) / ResourceGovernor.gib)))
+    }
+
+    static func render(_ desktop: LinuxDesktop, from url: URL, memoryGiB: Int) throws -> String {
+        let template = try String(contentsOf: url, encoding: .utf8)
+        guard template.contains("@FABER_DESKTOP@"), template.contains("/etc/faber-desktop"),
+              template.contains("mounts: []"), template.contains("forwardAgent: false") else {
+            throw LiveRuntimeError.ioFailed("Invalid isolated Linux desktop template.")
+        }
+        return template
+            .replacingOccurrences(of: "@FABER_DESKTOP@", with: desktop.rawValue)
+            .replacingOccurrences(of: "memory: \"1GiB\"", with: "memory: \"\(memoryGiB)GiB\"")
+    }
+}
 
 /// Linux isolated VM backend powered by Lima (`limactl` / VZ or QEMU).
 public struct LimaBackend: Sendable {
@@ -15,7 +60,8 @@ public struct LimaBackend: Sendable {
         let lima = prober.probeTool("limactl", versionArgs: ["--version"], host: nil)
         let all = lima.available ? discoverAll() : []
         let defaultName = PlatformCapabilityMetadata.descriptor(for: LivePlatform.linux).defaultVMName
-        if let match = all.first(where: { $0.vmName == defaultName }) ?? all.first {
+        if let match = all.first(where: { $0.vmName == defaultName })
+            ?? all.first(where: { LinuxDesktopTemplate.profile($0.vmName) == nil }) {
             return match
         }
         return LocalVMInfo(
@@ -109,7 +155,7 @@ public struct LimaBackend: Sendable {
             throw LiveRuntimeError.missingTool(
                 platform: .linux,
                 tool: "limactl",
-                detail: "Install Lima (`brew install lima`) then run `faber vm setup linux`."
+                detail: "Install Lima (`brew install lima`) then run `\(FaberRuntimeProfile.current.cliName) vm setup linux --name \(vmName)`."
             )
         }
 
@@ -118,9 +164,22 @@ public struct LimaBackend: Sendable {
         let metaURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
 
+        let desktop = LinuxDesktopTemplate.profile(vmName)
         if existing == nil {
             let templateRef = image?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedTemplate: String = {
+            let resolvedTemplate: String = try {
+                if let desktop {
+                    guard templateRef?.isEmpty != false else {
+                        throw LiveRuntimeError.invalidInput("Managed Linux desktop names require the Faber template. Use a different name with --image.")
+                    }
+                    guard let source = FaberPaths.resolveBundledAssetPath(relative: LinuxDesktopTemplate.asset) else {
+                        throw LiveRuntimeError.ioFailed("Cannot find \(LinuxDesktopTemplate.asset).")
+                    }
+                    let yaml = try LinuxDesktopTemplate.render(desktop, from: URL(fileURLWithPath: source), memoryGiB: memoryGiB)
+                    let path = dir.appendingPathComponent("\(vmName).yaml")
+                    try yaml.write(to: path, atomically: true, encoding: .utf8)
+                    return path.path
+                }
                 if let templateRef, !templateRef.isEmpty {
                     return templateRef
                 }
@@ -169,6 +228,11 @@ public struct LimaBackend: Sendable {
             try executor.executeChecked(startSpec)
         }
 
+        if let desktop {
+            try LinuxLiveAdapter(executor: executor).verifyDesktopGuest(desktop: desktop, instance: vmName)
+        }
+
+        let cli = FaberRuntimeProfile.current.cliName
         return LocalVMSetupReceipt(
             ok: true,
             platform: .linux,
@@ -178,9 +242,15 @@ public struct LimaBackend: Sendable {
             artifactPath: metaURL.path,
             state: "running",
             commands: commands,
-            nextSteps: [
-                "faber target up --id \(vmName) --platform linux --device \(vmName) --json",
-                "faber live snapshot --platform linux --device \(vmName) --out /tmp/linux.png",
+            nextSteps: desktop.map { profile in
+                let target = "linux-\(profile.rawValue)"
+                return [
+                    "\(cli) target up --id \(target) --manifest faber.yaml --json",
+                    "\(cli) inspect --target \(target) --json",
+                ]
+            } ?? [
+                "\(cli) target up --id \(vmName) --platform linux --device \(vmName) --json",
+                "\(cli) live snapshot --platform linux --device \(vmName) --out /tmp/linux.png",
             ],
             detail: checkpointable
                 ? "Verified QEMU-backed Lima guest '\(vmName)' for checkpoints."
@@ -188,7 +258,8 @@ public struct LimaBackend: Sendable {
         )
     }
 
-    public func start(vmName: String) throws -> LocalVMActionReceipt {
+    public func start(vmName rawName: String) throws -> LocalVMActionReceipt {
+        let vmName = try LinuxDesktopTemplate.validatedName(rawName)
         let linuxAdapter = LinuxLiveAdapter(executor: executor)
         let startSpec = try linuxAdapter.buildStartCommand(instance: vmName, host: nil)
         _ = try linuxAdapter.start(options: LiveStartOptions(device: vmName))
@@ -204,7 +275,8 @@ public struct LimaBackend: Sendable {
         )
     }
 
-    public func stop(vmName: String) throws -> LocalVMActionReceipt {
+    public func stop(vmName rawName: String) throws -> LocalVMActionReceipt {
+        let vmName = try LinuxDesktopTemplate.validatedName(rawName)
         let stopSpec = try LinuxLiveAdapter(executor: executor).buildStopCommand(instance: vmName, host: nil)
         let out = try executor.execute(stopSpec)
         if out.exitCode != 0 && !out.stderrString.localizedCaseInsensitiveContains("stopped") {

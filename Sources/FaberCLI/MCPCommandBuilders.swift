@@ -40,6 +40,19 @@ extension MCPServer {
                 json: true
             ))
         case "up":
+            let path = MCPTransport.nonEmptyString(arguments["manifest"])
+            let loaded = path != nil ? try manifest(at: path) : try? manifest(at: nil)
+            if loaded?.targets[id]?.desktop != nil {
+                var options = ["up", "--id", id, "--json"]
+                for (key, flag) in [("manifest", "--manifest"), ("device", "--device"), ("posture", "--posture"),
+                                    ("url", "--url"), ("bundleId", "--bundle-id")] {
+                    if let value = MCPTransport.nonEmptyString(arguments[key]) { options += [flag, value] }
+                }
+                for key in ["width", "height"] {
+                    if let value = MCPTransport.intArg(arguments[key]) { options += ["--" + key, String(value)] }
+                }
+                return try CLIParser.parseTarget(options)
+            }
             return .target(.up(
                 id: id,
                 url: MCPTransport.nonEmptyString(arguments["url"]) ?? "about:blank",
@@ -55,6 +68,9 @@ extension MCPServer {
         case "down":
             return .target(.down(id: id, json: true))
         case "set":
+            let viewport = ["width", "height"].compactMap { MCPTransport.intArg(arguments[$0]) }
+            guard viewport.isEmpty || (viewport.count == 2 && arguments["background"] == nil && arguments["priority"] == nil)
+            else { throw MCPDispatchError("Supply width and height together for a Linux desktop preview.") }
             if let background = arguments["background"] as? Bool {
                 return .target(.activity(id: id, background: background, priority: MCPTransport.intArg(arguments["priority"]) ?? 0, json: true))
             }
@@ -66,7 +82,7 @@ extension MCPServer {
                 theme: MCPTransport.nonEmptyString(arguments["theme"]),
                 route: MCPTransport.nonEmptyString(arguments["route"] ?? arguments["routeId"]),
                 posture: MCPTransport.nonEmptyString(arguments["posture"]),
-                json: true
+                viewport: viewport.isEmpty ? nil : viewport, json: true
             ))
         case "snapshot":
             return .target(.snapshot(id: id, json: true))
@@ -159,6 +175,8 @@ extension MCPServer {
             return .assetAudit(AssetAuditCommand(path: assetPath, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
         }
         let explicitPlatform = MCPTransport.nonEmptyString(arguments["platform"])
+        let manifestTarget = target != nil && manifest != nil && !isRubric
+            && (arguments["live"] as? Bool) != true && bundle == nil && geometry == nil && image == nil
         return .higAudit(HIGAuditCommand(
             targetPath: path,
             targetId: target,
@@ -169,7 +187,7 @@ extension MCPServer {
             includeInferred: (arguments["includeInferred"] as? Bool) == true,
             platform: explicitPlatform ?? "web",
             platformExplicit: explicitPlatform != nil,
-            staticAudit: (arguments["static"] as? Bool) == true,
+            staticAudit: (arguments["static"] as? Bool) == true || manifestTarget,
             liveAudit: (arguments["live"] as? Bool) == true,
             rubric: isRubric,
             strict: (arguments["strict"] as? Bool) == true,

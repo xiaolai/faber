@@ -18,6 +18,13 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     var capabilitiesAfterProvision: [FaberPlatform: DaemonRuntimeCapability] = [:]
 
     private(set) var startedTargets: [String] = []
+    private(set) var requestedDevices: [String] = []
+    private(set) var requestedBundleIDs: [String] = []
+    private(set) var requestedGuests: [String] = []
+    private(set) var subscriptions: [String] = []
+    private(set) var inspectedEpochs: [UInt64] = []
+    var suppliesLinuxInspection = false
+    private(set) var changes: [(session: String, route: String?, theme: String?, viewport: [Int]?)] = []
     private(set) var stoppedSessions: [String] = []
     private(set) var provisionedPlatforms: [FaberPlatform] = []
     private(set) var listSessionsCallCount = 0
@@ -45,10 +52,13 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         posture: FaberPosture?,
         viewport: [Int]?,
         baseURL: String?,
-        bundleId: String?
+        bundleId: String?,
+        device: String?
     ) async throws -> DaemonSessionSummary {
         try lock.withLock {
             startedTargets.append(targetId)
+            if let device { requestedDevices.append(device) }
+            if let bundleId { requestedBundleIDs.append(bundleId) }
             if let error = startErrorsByTarget[targetId] {
                 throw error
             }
@@ -61,6 +71,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
                 captureKind: .continuousVideo,
                 epoch: 1,
                 snapshot: nil,
+                device: device,
+                manifestPath: manifestPath,
                 viewport: viewport
             )
             sessions.removeAll { $0.targetId == targetId }
@@ -88,9 +100,10 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         }
     }
 
-    func provisionTarget(platform: FaberPlatform, dryRun: Bool) async throws -> TargetProvisionReceipt {
+    func provisionTarget(platform: FaberPlatform, name: String?, dryRun: Bool) async throws -> TargetProvisionReceipt {
         lock.withLock {
             provisionedPlatforms.append(platform)
+            if let name { requestedGuests.append(name) }
             if let updated = capabilitiesAfterProvision[platform] {
                 capabilities[platform] = updated
             }
@@ -100,7 +113,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
             return TargetProvisionReceipt(
                 status: "ready",
                 platform: platform.rawValue,
-                name: platform.rawValue,
+                name: name ?? platform.rawValue,
                 channel: "stable",
                 source: "pins",
                 steps: [],
@@ -120,13 +133,25 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         textScale: Double?,
         locale: String?,
         posture: FaberPosture?,
+        viewport: [Int]?,
         scope: String?
     ) async throws -> [String: TargetSetSessionResult] {
-        [:]
+        lock.withLock {
+            changes.append((session, routeId, theme, viewport))
+            return [session: TargetSetSessionResult(
+                status: "sampled", frameSha256: nil, epoch: UInt64(changes.count + 1), unverifiedSettings: nil, error: nil
+            )]
+        }
     }
 
     func inspect(request: InspectRequest) async throws -> InspectObservation {
-        throw DaemonClientError.invalidResponse("mock inspect skipped")
+        guard suppliesLinuxInspection else { throw DaemonClientError.invalidResponse("mock inspect skipped") }
+        lock.withLock { inspectedEpochs.append(request.epoch) }
+        let image = try InspectImage(image: "preview.png", px: [800, 600])
+        let frame = try InspectFrame(clean: image, unit: .pt, toPx: [1, 0, 0, 1, 0, 0], captureKind: .sampledPreview)
+        return try InspectObservation(session: request.session, epoch: request.epoch, snapshot: "snap-\(request.epoch)",
+                                      revision: request.epoch, platform: .linux, frame: frame, nodes: [],
+                                      consistency: .unstable, settle: .timeout)
     }
 
     func act(request: ActRequest) async throws -> ActReceipt {
@@ -142,11 +167,13 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     }
 
     func runAudit(targetPath: String?, session: String?, snapshot: String?, platform: FaberPlatform) async throws -> FaberProtocol.AuditReceipt {
-        throw DaemonClientError.invalidResponse("mock audit skipped")
+        guard suppliesLinuxInspection else { throw DaemonClientError.invalidResponse("mock audit skipped") }
+        return try FaberProtocol.AuditReceipt(platform: platform, findings: [])
     }
 
     func subscribeMedia(session: String, codecPref: String, maxFps: Int) async throws -> MediaSubscribeReceipt {
-        MediaSubscribeReceipt(streamToken: "tok-\(session)", generation: 1)
+        lock.withLock { subscriptions.append(session) }
+        return MediaSubscribeReceipt(streamToken: "tok-\(session)", generation: 1)
     }
 
     func addPin(
@@ -224,6 +251,179 @@ struct TargetLifecycleWorkbenchTests {
             androidPhone: { open: "app://home" }
         """
         return try FaberManifest.parse(yaml: yaml)
+    }
+
+    private func makeLinuxWorkbench(_ bridge: MockTargetLifecycleBridge) throws -> WorkbenchViewModel {
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: { id: linux-clients, name: Clients }
+        targets:
+          gtk: { platform: linux, desktop: gnome, toolkit: gtk4, app: "linux/gnome/build/mochie-gnome", sourcePaths: [linux/gnome], viewport: [1280, 800] }
+          qt: { platform: linux, desktop: kde, toolkit: kirigami, app: "linux/kde/build/mochie-kde", sourcePaths: [linux/kde], viewport: [1440, 900] }
+          legacy: { platform: linux }
+        routes:
+          oneOnly:
+            title: GNOME Only
+            gtk: { open: "demo:empty" }
+          shared:
+            title: Inbox
+            gtk: { open: "demo:populated" }
+            qt: { open: "demo:populated" }
+          settings:
+            title: Settings
+            gtk: { open: "demo:prefs" }
+            qt: { open: "demo:prefs" }
+        """)
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        vm.projectURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        return vm
+    }
+
+    @Test("Static checks scan only the selected Linux client and its declared assets")
+    func linuxClientAudit() async throws {
+        let vm = try makeLinuxWorkbench(MockTargetLifecycleBridge())
+        let root = try #require(vm.projectURL)
+        let gtk = root.appendingPathComponent("linux/gnome")
+        let qt = root.appendingPathComponent("linux/kde")
+        try FileManager.default.createDirectory(at: gtk, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: qt, withIntermediateDirectories: true)
+        try "adw.NewApplicationWindow(app)".write(to: gtk.appendingPathComponent("main.go"), atomically: true, encoding: .utf8)
+        try "Kirigami.ApplicationWindow { color: \"#abcdef\" }".write(to: qt.appendingPathComponent("Main.qml"), atomically: true, encoding: .utf8)
+        try Data().write(to: qt.appendingPathComponent("empty.png"))
+        let gnome = try #require(await vm.runInProcessStaticAndAssetAudit(for: "gtk"))
+        let kde = try #require(await vm.runInProcessStaticAndAssetAudit(for: "qt"))
+        #expect(gnome.receipt.status == .pass && gnome.assetFilesScanned == 0)
+        #expect(kde.staticFindingCount == 1 && kde.assetFindingCount == 1)
+        #expect(vm.targetState(id: "gtk")?.auditReceipt == gnome.receipt)
+        #expect(vm.lastStaticAuditSummary?.contains("Static checks only") == true)
+    }
+
+    @Test("GNOME and KDE bind only the matching project, guest and media stream")
+    func linuxGuestIsolation() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        let path = try #require(vm.sessionManifestURL?.path)
+        bridge.capabilities[.linux] = DaemonRuntimeCapability(status: "VERIFIED")
+        bridge.sessions = [
+            DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3, device: "faber-linux-gnome", manifestPath: path),
+            DaemonSessionSummary(session: "other", targetId: "gtk", platform: "linux", epoch: 9, device: "faber-linux-gnome", manifestPath: path + ".other"),
+            DaemonSessionSummary(session: "wrong-guest", targetId: "qt", platform: "linux", epoch: 1, device: "faber-linux-gnome", manifestPath: path),
+            DaemonSessionSummary(session: "unknown", targetId: "qt", platform: "linux", epoch: 1, device: "faber-linux-kde"),
+        ]
+        await vm.connectAndSyncWithDaemon()
+        #expect(bridge.subscriptions == ["ours"])
+        #expect(vm.targetState(id: "gtk")?.sessionId == "ours")
+        #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.1, normalizedY: 0.2) == nil)
+        #expect(vm.targetState(id: "qt")?.sessionId == nil)
+        #expect(vm.targetState(id: "qt")?.runtimeStatus != "VERIFIED")
+        #expect(vm.targetState(id: "legacy")?.runtimeStatus == "VERIFIED")
+        await vm.provisionTarget("qt")
+        #expect(bridge.requestedGuests == ["faber-linux-kde"])
+        #expect(vm.targetState(id: "qt")?.runtimeStatus == "VERIFIED")
+        #expect(vm.targetState(id: "gtk")?.sessionId == "ours")
+        vm.stopDaemonStreams()
+    }
+
+    @Test("External Linux frames refresh scene and inspection once per epoch and invalidate stale pins")
+    func linuxExternalRefresh() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        let path = try #require(vm.sessionManifestURL?.path)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        func frame(_ generation: UInt64, seq: UInt64 = 1) throws -> MediaFrame {
+            let header = try MediaFrameHeader(codec: .png, captureKind: .sampledPreview,
+                sessionHash: MediaFrameHeader.sessionHash("gnome-session"), generation: generation,
+                seq: seq, ptsNs: seq, width: 1, height: 1, payloadLen: UInt32(png.count))
+            return MediaFrame(header: header, payload: png)
+        }
+        func session(_ epoch: UInt64, error: String? = nil) -> DaemonSessionSummary {
+            DaemonSessionSummary(session: "gnome-session", targetId: "gtk", platform: "linux", epoch: epoch,
+                device: "faber-linux-gnome", routeId: epoch == 1 ? "populated" : "settings",
+                theme: epoch == 1 ? "light" : "dark", linuxRefreshError: error,
+                manifestPath: path, viewport: epoch == 1 ? [1280, 800] : [800, 600])
+        }
+        bridge.suppliesLinuxInspection = true
+        bridge.sessions = [session(1)]
+        vm.focusTarget("gtk")
+        await vm.connectAndSyncWithDaemon()
+        defer { vm.stopDaemonStreams() }
+        vm.ingestMediaFrame(try frame(1))
+        #expect(vm.targetState(id: "gtk")?.latestObservation?.epoch == 1)
+        #expect(vm.targetState(id: "gtk")?.appliedRouteID == "shared")
+        #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.4, normalizedY: 0.6) != nil)
+
+        bridge.sessions = [session(2)]
+        vm.ingestMediaFrame(try frame(2))
+        vm.ingestMediaFrame(try frame(2, seq: 2))
+        vm.ingestMediaFrame(try frame(1, seq: 3))
+        #expect(vm.targetState(id: "gtk")?.epoch == 2)
+        #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
+        #expect(vm.confirmPendingPin() == nil)
+        #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.4, normalizedY: 0.6) == nil)
+        for _ in 0..<100 where vm.targetState(id: "gtk")?.auditReceipt == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        let refreshed = try #require(vm.targetState(id: "gtk"))
+        #expect(refreshed.frameSeq == 2 && refreshed.latestObservation?.epoch == 2)
+        #expect(refreshed.appliedRouteID == "settings" && refreshed.appliedAppearance == "Dark")
+        #expect(refreshed.viewport == [800, 600])
+        #expect(bridge.inspectedEpochs == [1, 2])
+        #expect(bridge.listSessionsCallCount == 2)
+        #expect(vm.targetState(id: "qt")?.epoch == 0)
+
+        bridge.sessions = [session(3, error: "Build failed")]
+        vm.ingestMediaFrame(try frame(3))
+        for _ in 0..<100 where vm.targetState(id: "gtk")?.lastError == nil {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(vm.targetState(id: "gtk")?.lastError == "Build failed")
+        #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
+        #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.4, normalizedY: 0.6) == nil)
+    }
+
+    @Test("Compare applies a shared Linux scene, theme and viewport while keeping pins on their own client")
+    func linuxComparison() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        vm.compareLinuxDesktops()
+        #expect(vm.targetIDsForScope() == ["gtk", "qt"])
+        #expect(vm.orderedRouteIDs == ["settings", "shared"])
+        #expect(vm.quietTileHeader(for: "gtk").contains("GNOME"))
+        #expect(vm.quietTileHeader(for: "qt").contains("KDE Plasma"))
+        await vm.startTarget("gtk")
+        await vm.startTarget("qt")
+        #expect(bridge.requestedDevices == ["faber-linux-gnome", "faber-linux-kde"])
+        #expect(bridge.requestedBundleIDs.isEmpty)
+        #expect(bridge.sessions.allSatisfy { $0.viewport == [1280, 800] })
+        vm.selectedScreenId = "settings"
+        vm.selectedAppearance = .dark
+        vm.selectedLinuxViewport = [800, 600]
+        await vm.applyScenarioToScope()
+        #expect(bridge.changes.map(\.session) == ["sess-gtk-1", "sess-qt-2"])
+        #expect(bridge.changes.allSatisfy { $0.route == "settings" && $0.theme == "dark" && $0.viewport == [800, 600] })
+
+        vm.focusTarget("qt")
+        vm.applyScope = .thisPlatform
+        vm.selectedScreenId = "shared"
+        await vm.applyScenarioToScope()
+        #expect(bridge.changes.count == 3)
+        #expect(bridge.changes.last?.session == "sess-qt-2")
+        vm.beginSmartPin(targetId: "gtk", normalizedX: 0.1, normalizedY: 0.2)
+        let pin = try #require(vm.confirmPendingPin())
+        #expect(pin.targetId == "gtk" && pin.screenId == "settings")
+        #expect(pin.scenario.viewport == [800, 600])
+        #expect(pin.scenario.appearance == "Dark")
+        #expect(pin.reproduce.contains("--id 'gtk' --route 'settings' --theme dark --width 800 --height 600"))
+        #expect(vm.targetState(id: "gtk")?.epoch == 2)
+        let gtk = try #require(vm.targetState(id: "gtk"))
+        let qt = try #require(vm.targetState(id: "qt"))
+        #expect(vm.visiblePins(for: gtk).map(\.pinId) == [pin.pinId])
+        #expect(vm.visiblePins(for: qt).isEmpty)
+        vm.beginSmartPin(targetId: "qt", normalizedX: 0.3, normalizedY: 0.4)
+        await vm.stopTarget("qt")
+        #expect(vm.confirmPendingPin() == nil)
+        #expect(vm.targetState(id: "gtk")?.sessionId == "sess-gtk-1")
     }
 
     @Test("connectAndSyncWithDaemon populates runtime capabilities and needsProvisioning")
