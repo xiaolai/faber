@@ -358,7 +358,7 @@ final class WorkbenchViewModel {
             return "Target · \(selectedScenarioName) · Offline"
         }
         if target.desktop != nil {
-            return "\(target.displayTitle) · Sway preview · \(target.statusWord.rawValue)"
+            return "\(target.displayTitle) · Desktop preview · \(target.statusWord.rawValue)"
         }
         return "\(target.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
     }

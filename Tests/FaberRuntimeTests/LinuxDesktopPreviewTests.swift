@@ -159,6 +159,30 @@ struct LinuxDesktopPreviewTests {
         }
     }
 
+    @Test("Desktop capture and direct input share the guarded virtual monitor", arguments: LinuxDesktop.allCases)
+    func virtualSeat(_ desktop: LinuxDesktop) throws {
+        let adapter = LinuxLiveAdapter()
+        func input(_ action: LiveInputAction) throws -> String {
+            try adapter.buildInputCommand(instance: desktop.defaultDevice, action: action, host: nil).arguments.last ?? ""
+        }
+        let tap = try input(.tap(x: 34, y: 52, target: nil))
+        let drag = try input(.swipe(x1: 5, y1: 8, x2: 16, y2: 42, durationMs: nil))
+        let capture = try adapter.buildCaptureCommand(instance: desktop.defaultDevice, host: nil).arguments.last ?? ""
+        for script in [tap, drag, capture, try input(.key(name: "Return"))] {
+            #expect(script.contains("test -f /etc/faber-native-shell"))
+            #expect(script.contains("test -S \"$XDG_RUNTIME_DIR/wayland-faber\""))
+            #expect(script.contains("export WAYLAND_DISPLAY=wayland-1"))
+            #expect(script.contains("faber-shell.service"))
+            #expect(!script.contains("ydotool"))
+            #expect(!script.contains("/dev/uinput"))
+        }
+        #expect(tap.contains("cursor set 34 52"))
+        #expect(tap.contains("swaymsg -q seat seat0 cursor"))
+        #expect(drag.contains("trap 'cursor release button1' EXIT"))
+        #expect(drag.contains("cursor set 16 42"))
+        #expect(throws: LiveRuntimeError.self) { try input(.tap(x: .infinity, y: 25, target: nil)) }
+    }
+
     @Test("Only this client's sources and shared core can be staged, without following symlinks")
     func sourceFilter() throws {
         let project = try temporaryProject()
@@ -276,6 +300,8 @@ struct LinuxDesktopPreviewTests {
         #expect(LinuxPreviewGuest.probe.contains("org.kde.KWin"))
         #expect(LinuxPreviewGuest.probe.contains("org.gnome.Shell"))
         #expect(LinuxPreviewGuest.probe.contains("get_process_id()"))
+        #expect(LinuxPreviewGuest.probe.contains("XDG_CURRENT_DESKTOP="))
+        #expect(LinuxPreviewGuest.probe.contains("Atspi.StateType.SHOWING"))
     }
 
     @Test("Native evidence must identify the matching desktop shell", arguments: LinuxDesktop.allCases)

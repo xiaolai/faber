@@ -218,7 +218,9 @@ enum LinuxPreviewGuest {
                                       "/org/gnome/Shell", "org.gnome.Shell", "OverviewActive") != "b false":
             return False
         env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
-        if b"WAYLAND_DISPLAY=wayland-faber" not in env:
+        session = b"GNOME" if desktop == "gnome" else b"KDE"
+        if not {b"WAYLAND_DISPLAY=wayland-faber", b"XDG_SESSION_TYPE=wayland",
+                b"XDG_CURRENT_DESKTOP=" + session}.issubset(env):
             return False
         import gi
         gi.require_version("Atspi", "2.0")
@@ -230,7 +232,10 @@ enum LinuxPreviewGuest {
                 continue
             for i in range(app.get_child_count()):
                 window = app.get_child_at_index(i)
-                if window and window.get_state_set().contains(Atspi.StateType.VISIBLE):
+                if not window:
+                    continue
+                states = window.get_state_set()
+                if states.contains(Atspi.StateType.VISIBLE) and states.contains(Atspi.StateType.SHOWING):
                     return True
         return False
 

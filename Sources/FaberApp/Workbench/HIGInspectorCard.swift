@@ -121,7 +121,7 @@ struct HIGInspectorCard: View {
 
     @ViewBuilder
     private var linuxPreviewControls: some View {
-        Text("These clients run under Sway. Verify GNOME and KDE Plasma separately.")
+        Text("Each client requires its own GNOME Shell or KDE Plasma guest.")
             .font(.caption)
             .foregroundStyle(.secondary)
         if viewModel.orderedRouteIDs.isEmpty {

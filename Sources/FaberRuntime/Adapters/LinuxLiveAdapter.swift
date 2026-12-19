@@ -551,11 +551,66 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         """
     }
 
+    // On managed guests Sway supplies the virtual monitor. The shell owns the
+    // inner socket, while capture and pointer input share the outer seat.
+    private func desktopDisplay(_ desktop: LinuxDesktop) -> String {
+        """
+        set -eu
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+        test "$(cat /etc/faber-desktop)" = "\(desktop.rawValue)"
+        test -f /etc/faber-native-shell
+        systemctl --user is-active --quiet faber-sway.service
+        systemctl --user is-active --quiet faber-shell.service
+        test -S "$XDG_RUNTIME_DIR/wayland-faber"
+        test -S "$XDG_RUNTIME_DIR/wayland-1"
+        export WAYLAND_DISPLAY=wayland-1
+        """
+    }
+
+    private func desktopInput(_ desktop: LinuxDesktop, action: LiveInputAction, host: String?) throws -> RuntimeCommandSpec {
+        let script = try desktopDisplay(desktop) + "\n" + desktopGesture(action)
+        return try SSHCommandBuilder.wrap(RuntimeCommandSpec(
+            executable: "limactl", arguments: ["shell", desktop.defaultDevice, "--", "sh", "-lc", script]
+        ), host: host)
+    }
+
+    private func desktopGesture(_ action: LiveInputAction) throws -> String {
+        func move(_ x: Double?, _ y: Double?) throws -> String {
+            guard let x, let y, let ix = UInt32(exactly: x.rounded()), let iy = UInt32(exactly: y.rounded()) else {
+                throw LiveRuntimeError.invalidInput("Desktop input requires finite, nonnegative coordinates.")
+            }
+            return "cursor set \(ix) \(iy)"
+        }
+        let pointer = """
+        pid=$(systemctl --user show faber-sway.service -p MainPID --value)
+        export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
+        test -S "$SWAYSOCK"
+        cursor() { swaymsg -q seat seat0 cursor "$@"; }
+        """
+        switch action {
+        case .tap(let x, let y, _):
+            return try pointer + "\n" + move(x, y) + "\ncursor press button1\ncursor release button1"
+        case .swipe(let x, let y, let endX, let endY, _):
+            return try pointer + "\n" + move(x, y) +
+                "\ncursor press button1\ntrap 'cursor release button1' EXIT\n" + move(endX, endY)
+        case .type(let text, _):
+            return "exec wtype -- \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateTextInput(text)))"
+        case .key(let key):
+            return "exec wtype -k \(SSHCommandBuilder.shellQuote(try RuntimeInputSanitizer.validateDeviceIdentifier(key)))"
+        case .posture, .wait:
+            throw LiveRuntimeError.invalidInput("Action is handled by LinuxLiveAdapter.")
+        }
+    }
+
     public func buildInputCommand(
         instance: String,
         action: LiveInputAction,
         host: String?
     ) throws -> RuntimeCommandSpec {
+        if let desktop = LinuxDesktopTemplate.profile(try LinuxDesktopTemplate.validatedName(instance)) {
+            return try desktopInput(desktop, action: action, host: host)
+        }
         let body: String
         switch action {
         case .tap(let x, let y, _):
@@ -607,20 +662,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
         let grim = logicalSize ? "grim -s 1 -" : "grim -"
         let script: String
-        if LinuxDesktopTemplate.profile(cleanInstance) != nil {
-            // grim captures the outer virtual monitor, including the nested
-            // shell. Never guess between the display and the app socket.
-            script = """
-            set -eu
-            export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-            systemctl --user is-active --quiet faber-sway.service
-            if [ -f /etc/faber-native-shell ]; then
-              systemctl --user is-active --quiet faber-shell.service
-              test -S "$XDG_RUNTIME_DIR/wayland-faber"
-            fi
-            export WAYLAND_DISPLAY=wayland-1
-            exec \(grim)
-            """
+        if let desktop = LinuxDesktopTemplate.profile(cleanInstance) {
+            script = desktopDisplay(desktop) + "\nexec \(grim)"
         } else if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let cleanDisplay = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
             script = "export XDG_RUNTIME_DIR=\"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\"; export WAYLAND_DISPLAY=\"\(cleanDisplay)\"; exec \(grim)"
