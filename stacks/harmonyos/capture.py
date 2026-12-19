@@ -18,6 +18,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = REPO_ROOT / "conformance" / "fixtures" / "adaptive-layout-fixtures.json"
 
@@ -27,14 +30,7 @@ def _utc_now() -> str:
 
 
 def _load_fixtures(fixtures_path: Path, cell_filter: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    if not fixtures_path.is_file():
-        return []
-    data = json.loads(fixtures_path.read_text(encoding="utf-8"))
-    fixtures = [f for f in data.get("fixtures", []) if "harmonyos" in f.get("platforms", [])]
-    if cell_filter:
-        wanted = set(cell_filter)
-        fixtures = [f for f in fixtures if f.get("id") in wanted]
-    return fixtures
+    return capture.select_fixtures("harmonyos", fixtures_path, cell_filter)
 
 
 def _list_hdc_targets() -> List[str]:
@@ -132,6 +128,7 @@ def run_capture(
     env = probe_environment(target=target)
     fixtures = _load_fixtures(fixtures_path, cells)
     fixture_ids = [f["id"] for f in fixtures]
+    plan = capture.plan("harmonyos", dry_run, env["ready"], check_env, fixture_ids, cells)
 
     receipt: Dict[str, Any] = {
         "schemaVersion": "1.0",
@@ -149,31 +146,32 @@ def run_capture(
         "timestamp": _utc_now(),
     }
 
-    if dry_run:
+    if plan == 1:
         chosen = env.get("selected_target", "hdc-target-0")
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "DRY_RUN"
+        receipt.update(capture.result("DRY_RUN"))
         receipt["reason"] = "Dry-run HarmonyOS hdc snapshot plan generated; device execution skipped."
         receipt["lifecycle"].extend(["PLAN_HVIGORW", "PLAN_HDC_SNAPSHOT"])
         receipt["captures"] = _build_hdc_plan(fixtures, out_dir, chosen)
         return receipt
 
-    if not env["ready"]:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+    if plan == 4:
+        receipt.update(capture.result("NO_MATCHING_FIXTURES"))
+        receipt["reason"] = "Capture requires a complete, nonempty selection of unique fixture IDs."
+        return receipt
+
+    if plan == 2:
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = env["reason"]
         return receipt
 
-    if check_env:
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "READY"
+    if plan == 3:
+        receipt.update(capture.result("READY"))
         receipt["reason"] = env["reason"]
         return receipt
 
     chosen = env["selected_target"]
     receipt["lifecycle"].extend(["HVIGORW_BUILD", "HDC_INSTALL", "AA_START", "SNAPSHOT_DISPLAY"])
-    receipt["verdict"] = "SKIPPED"
-    receipt["status"] = "UNSUPPORTED_ENV"
+    receipt.update(capture.result("UNSUPPORTED_ENV"))
     receipt["reason"] = "Live HarmonyOS NEXT capture requires a compiled HAP bundle on a connected device/emulator."
     receipt["captures"] = _build_hdc_plan(fixtures, out_dir, chosen)
     return receipt
@@ -203,11 +201,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(receipt, indent=2))
-    if receipt["verdict"] in ("FAIL", "INFRA_ERROR"):
-        return 1
-    if receipt["verdict"] == "SKIPPED" and args.strict_env:
-        return 2
-    return 0
+    return capture.exit_code(receipt["verdict"], args.strict_env)
 
 
 if __name__ == "__main__":

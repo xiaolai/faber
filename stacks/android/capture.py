@@ -20,6 +20,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = REPO_ROOT / "conformance" / "fixtures" / "adaptive-layout-fixtures.json"
 
@@ -29,14 +32,7 @@ def _utc_now() -> str:
 
 
 def _load_fixtures(fixtures_path: Path, cell_filter: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    if not fixtures_path.is_file():
-        return []
-    data = json.loads(fixtures_path.read_text(encoding="utf-8"))
-    fixtures = [f for f in data.get("fixtures", []) if "android" in f.get("platforms", [])]
-    if cell_filter:
-        wanted = set(cell_filter)
-        fixtures = [f for f in fixtures if f.get("id") in wanted]
-    return fixtures
+    return capture.select_fixtures("android", fixtures_path, cell_filter)
 
 
 def _list_adb_devices() -> List[str]:
@@ -157,6 +153,7 @@ def run_capture(
     env = probe_environment(serial=serial)
     fixtures = _load_fixtures(fixtures_path, cells)
     fixture_ids = [f["id"] for f in fixtures]
+    plan = capture.plan("android", dry_run, env["ready"], check_env, fixture_ids, cells)
 
     receipt: Dict[str, Any] = {
         "schemaVersion": "1.0",
@@ -174,11 +171,10 @@ def run_capture(
         "timestamp": _utc_now(),
     }
 
-    if dry_run:
+    if plan == 1:
         target_serial = env.get("selected_serial", "emulator-5554")
         displays = {"inner": "0", "cover": "1"}
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "DRY_RUN"
+        receipt.update(capture.result("DRY_RUN"))
         receipt["reason"] = "Dry-run FoldingFeature posture plan generated; adb execution skipped."
         receipt["lifecycle"].extend(["PLAN_DISPLAY_IDS", "PLAN_POSTURES"])
         receipt["captures"] = [
@@ -192,15 +188,18 @@ def run_capture(
         ]
         return receipt
 
-    if not env["ready"]:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+    if plan == 4:
+        receipt.update(capture.result("NO_MATCHING_FIXTURES"))
+        receipt["reason"] = "Capture requires a complete, nonempty selection of unique fixture IDs."
+        return receipt
+
+    if plan == 2:
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = env["reason"]
         return receipt
 
-    if check_env:
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "READY"
+    if plan == 3:
+        receipt.update(capture.result("READY"))
         receipt["reason"] = env["reason"]
         return receipt
 
@@ -222,8 +221,7 @@ def run_capture(
             check=False,
         )
         if inst_proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "APK_INSTALL_FAILED"
+            receipt.update(capture.result("APK_INSTALL_FAILED"))
             receipt["reason"] = (inst_proc.stderr or inst_proc.stdout or "adb install failed").strip()[:300]
             return receipt
 
@@ -237,8 +235,7 @@ def run_capture(
             am_cmd.extend(["-n", component])
         am_proc = subprocess.run(am_cmd, capture_output=True, text=True, timeout=20, check=False)
         if am_proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "AM_START_FAILED"
+            receipt.update(capture.result("AM_START_FAILED"))
             receipt["reason"] = (am_proc.stderr or am_proc.stdout or "am start failed").strip()[:300]
             return receipt
 
@@ -259,8 +256,7 @@ def run_capture(
                 proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
                 # `adb emu sensor` is emulator-only; tolerate non-zero on physical devices
                 if proc.returncode != 0 and "emu" not in cmd:
-                    receipt["verdict"] = "INFRA_ERROR"
-                    receipt["status"] = "POSTURE_FAILED"
+                    receipt.update(capture.result("POSTURE_FAILED"))
                     receipt["reason"] = (
                         f"Posture command failed for {cid}: "
                         f"{(proc.stderr or proc.stdout or f'exit {proc.returncode}').strip()[:300]}"
@@ -273,8 +269,7 @@ def run_capture(
             cap_proc = subprocess.run(cap_cmd, capture_output=True, timeout=20, check=False)
             if cap_proc.returncode != 0 or not cap_proc.stdout:
                 err_txt = (cap_proc.stderr or b"").decode("utf-8", errors="replace").strip()
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "SCREENCAP_FAILED"
+                receipt.update(capture.result("SCREENCAP_FAILED"))
                 receipt["reason"] = (
                     f"adb screencap failed for {cid} on display {display_id}: "
                     f"{err_txt or f'exit {cap_proc.returncode}, 0 bytes'}"
@@ -284,8 +279,7 @@ def run_capture(
 
             out_png.write_bytes(cap_proc.stdout)
             if not out_png.is_file() or out_png.stat().st_size == 0:
-                receipt["verdict"] = "FAIL"
-                receipt["status"] = "MISSING_PNG"
+                receipt.update(capture.result("MISSING_PNG"))
                 receipt["reason"] = f"Empty PNG written at {out_png} for {cid}."
                 receipt["captures"] = captured
                 return receipt
@@ -310,8 +304,7 @@ def run_capture(
             check=False,
         )
 
-    receipt["verdict"] = "PASS"
-    receipt["status"] = "OK"
+    receipt.update(capture.result("OK", fixture_ids, captured))
     receipt["reason"] = f"Captured {len(captured)} Android screenshot(s) via adb screencap on {chosen}."
     receipt["captures"] = captured
     return receipt
@@ -347,11 +340,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(receipt, indent=2))
-    if receipt["verdict"] in ("FAIL", "INFRA_ERROR"):
-        return 1
-    if receipt["verdict"] == "SKIPPED" and args.strict_env:
-        return 2
-    return 0
+    return capture.exit_code(receipt["verdict"], args.strict_env)
 
 
 if __name__ == "__main__":

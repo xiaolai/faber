@@ -211,6 +211,7 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::guidelines::decide(op, &f))
                 .or_else(|| crate::evidence::decide(op, &f))
                 .or_else(|| crate::controls::decide(op, &f))
+                .or_else(|| crate::capture::decide(op, &f))
         }
     })
 }

@@ -19,6 +19,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = REPO_ROOT / "conformance" / "fixtures" / "adaptive-layout-fixtures.json"
 
@@ -28,14 +31,7 @@ def _utc_now() -> str:
 
 
 def _load_fixtures(fixtures_path: Path, cell_filter: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    if not fixtures_path.is_file():
-        return []
-    data = json.loads(fixtures_path.read_text(encoding="utf-8"))
-    fixtures = [f for f in data.get("fixtures", []) if "linux" in f.get("platforms", [])]
-    if cell_filter:
-        wanted = set(cell_filter)
-        fixtures = [f for f in fixtures if f.get("id") in wanted]
-    return fixtures
+    return capture.select_fixtures("linux", fixtures_path, cell_filter)
 
 
 def _has_noto_cjk_local() -> bool:
@@ -202,6 +198,7 @@ def run_capture(
     env = probe_environment(lima_instance=lima_instance)
     fixtures = _load_fixtures(fixtures_path, cells)
     fixture_ids = [f["id"] for f in fixtures]
+    plan = capture.plan("linux", dry_run, env["ready"], check_env, fixture_ids, cells)
     compositor = str(env.get("compositor") or "cage")
     vm_name = str(env.get("lima_instance") or lima_instance or "faber-linux")
 
@@ -221,9 +218,8 @@ def run_capture(
         "timestamp": _utc_now(),
     }
 
-    if dry_run:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "DRY_RUN"
+    if plan == 1:
+        receipt.update(capture.result("DRY_RUN"))
         receipt["reason"] = "Dry-run headless Wayland capture plan generated; cage/grim execution skipped."
         receipt["lifecycle"].extend(["PLAN_FONT_CJK", "PLAN_WAYLAND_GRIM"])
         receipt["captures"] = _build_wayland_plan(
@@ -231,22 +227,24 @@ def run_capture(
         )
         return receipt
 
-    if not env["ready"]:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+    if plan == 4:
+        receipt.update(capture.result("NO_MATCHING_FIXTURES"))
+        receipt["reason"] = "Capture requires a complete, nonempty selection of unique fixture IDs."
+        return receipt
+
+    if plan == 2:
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = env["reason"]
         return receipt
 
-    if check_env:
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "READY"
+    if plan == 3:
+        receipt.update(capture.result("READY"))
         receipt["reason"] = env["reason"]
         return receipt
 
     has_cargo_project = (spike_dir / "Cargo.toml").is_file()
     if not has_cargo_project and not app_cmd:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = (
             "Live GTK4/Libadwaita build & grim capture requires Cargo.toml in spike_dir or an explicit --app-cmd."
         )
@@ -277,8 +275,7 @@ def run_capture(
         )
         build_proc = subprocess.run(build_cmd, capture_output=True, text=True, timeout=300, check=False)
         if build_proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "BUILD_FAILED"
+            receipt.update(capture.result("BUILD_FAILED"))
             receipt["reason"] = (build_proc.stderr or build_proc.stdout or "cargo build failed").strip()[:400]
             return receipt
 
@@ -294,8 +291,7 @@ def run_capture(
         cmd = step["command"]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
         if proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "CAPTURE_FAILED"
+            receipt.update(capture.result("CAPTURE_FAILED"))
             receipt["reason"] = (
                 f"Headless Wayland capture failed for {step['cell']}: "
                 f"{(proc.stderr or proc.stdout or f'exit {proc.returncode}').strip()[:300]}"
@@ -307,8 +303,7 @@ def run_capture(
             copy_cmd = ["limactl", "copy", f"{vm_name}:{target_png}", str(out_png)]
             copy_proc = subprocess.run(copy_cmd, capture_output=True, text=True, timeout=30, check=False)
             if copy_proc.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "COLLECT_FAILED"
+                receipt.update(capture.result("COLLECT_FAILED"))
                 receipt["reason"] = (
                     f"Failed to pull {target_png} from Lima VM '{vm_name}': "
                     f"{(copy_proc.stderr or copy_proc.stdout or f'exit {copy_proc.returncode}').strip()[:300]}"
@@ -317,8 +312,7 @@ def run_capture(
                 return receipt
 
         if not out_png.is_file() or out_png.stat().st_size == 0:
-            receipt["verdict"] = "FAIL"
-            receipt["status"] = "MISSING_PNG"
+            receipt.update(capture.result("MISSING_PNG"))
             receipt["reason"] = f"Expected non-empty PNG at {out_png} after grim capture for {step['cell']}."
             receipt["captures"] = captured
             return receipt
@@ -333,8 +327,7 @@ def run_capture(
             "command": cmd,
         })
 
-    receipt["verdict"] = "PASS"
-    receipt["status"] = "OK"
+    receipt.update(capture.result("OK", fixture_ids, captured))
     receipt["reason"] = f"Captured {len(captured)} headless Wayland screenshot(s) via {compositor} + grim ({mode})."
     receipt["captures"] = captured
     return receipt
@@ -366,11 +359,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(receipt, indent=2))
-    if receipt["verdict"] in ("FAIL", "INFRA_ERROR"):
-        return 1
-    if receipt["verdict"] == "SKIPPED" and args.strict_env:
-        return 2
-    return 0
+    return capture.exit_code(receipt["verdict"], args.strict_env)
 
 
 if __name__ == "__main__":

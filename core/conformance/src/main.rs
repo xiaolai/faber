@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":4}}"#);
+        println!(r#"{{"protocol":5}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -160,6 +160,15 @@ fn main() -> ExitCode {
                 u8::from(controls::insets(native, sdk, a)),
             ];
             println!("{controls:?}");
+            let capture = [
+                u8::from(capture::fixture(native, sdk, a)),
+                capture::capture_plan(native, sdk, a, b, c),
+                capture::capture_exit(native, sdk, a),
+                capture::capture_result(native, sdk, a, b, c),
+                u8::from(capture::tree_valid(native, sdk, a, b)),
+                u8::from(capture::capture_state(native, sdk, a, b)),
+            ];
+            println!("{capture:?}");
         }
         return ExitCode::SUCCESS;
     }

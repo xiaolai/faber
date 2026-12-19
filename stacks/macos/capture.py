@@ -23,6 +23,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 SPARSE_8_CELLS: List[Dict[str, Any]] = [
     {"id": "cell_01_light_default", "appearance": "light", "state": "multi_view", "fixture": "default"},
     {"id": "cell_02_dark_default", "appearance": "dark", "state": "multi_view", "fixture": "default"},
@@ -40,7 +43,7 @@ function run(argv) {
   var appName = argv[0];
   var se = Application('System Events');
   var proc = se.processes.byName(appName);
-  var out = {viewport: {x: 0, y: 0, width: 1280, height: 800}, elements: []};
+  var out = {viewport: null, elements: []};
   if (proc.exists() && proc.windows.length > 0) {
     var win = proc.windows[0];
     var pos = win.position();
@@ -150,11 +153,10 @@ def capture_macos(
 ) -> Dict[str, Any]:
     """Build Harness `.app` and capture 8 sparse cells (PNG + AX tree JSON)."""
     effective_remote = remote_host or os.environ.get("FABER_REMOTE_HOST")
-    if not effective_remote and not on_remote_host:
+    if not capture.evaluate("capture-host", bool(effective_remote), on_remote_host):
         return {
             "platform": "macos",
-            "status": "SKIPPED",
-            "verdict": "SKIPPED",
+            **capture.result("SKIPPED"),
             "reason": "REMOTE_HOST_REQUIRED",
             "message": (
                 "macOS GUI capture is forbidden on active workstation; "
@@ -184,22 +186,14 @@ def capture_macos(
     if build_res.returncode != 0:
         return {
             "platform": "macos",
-            "status": "INFRA_ERROR",
-            "verdict": "INFRA_ERROR",
+            **capture.result("INFRA_ERROR"),
             "reason": "HARNESS_BUILD_FAILED",
             "stderr": build_res.stderr,
             "cells": [],
         }
 
     captured_cells: List[Dict[str, Any]] = []
-    states_captured: Dict[str, bool] = {
-        "multi_view": False,
-        "populated_scrolled": False,
-        "interactive": False,
-        "light_mode": False,
-        "dark_mode": False,
-        "toggle_on": False,
-    }
+    states_captured = capture.states()
 
     try:
         for cell in target_cells:
@@ -223,8 +217,7 @@ def capture_macos(
             if cap_res.returncode != 0:
                 return {
                     "platform": "macos",
-                    "status": "INFRA_ERROR",
-                    "verdict": "INFRA_ERROR",
+                    **capture.result("INFRA_ERROR"),
                     "reason": f"CAPTURE_FAILED:{cell_id}",
                     "stderr": cap_res.stderr,
                     "cells": captured_cells,
@@ -238,8 +231,7 @@ def capture_macos(
                 if scp_png.returncode != 0 or scp_ax.returncode != 0:
                     return {
                         "platform": "macos",
-                        "status": "INFRA_ERROR",
-                        "verdict": "INFRA_ERROR",
+                        **capture.result("INFRA_ERROR"),
                         "reason": f"COLLECT_SCP_FAILED:{cell_id}",
                         "cells": captured_cells,
                     }
@@ -249,12 +241,9 @@ def capture_macos(
                 if Path(ax_remote).is_file():
                     local_ax.write_bytes(Path(ax_remote).read_bytes())
 
-            if appearance == "light":
-                states_captured["light_mode"] = True
-            elif appearance == "dark":
-                states_captured["dark_mode"] = True
-            if state_key in states_captured:
-                states_captured[state_key] = True
+            if not capture.record(states_captured, appearance, state_key, local_png, local_ax):
+                return {"platform": "macos", **capture.result("INFRA_ERROR"),
+                        "reason": f"INVALID_EVIDENCE:{cell_id}", "cells": captured_cells}
 
             captured_cells.append(
                 {
@@ -275,7 +264,7 @@ def capture_macos(
         "schemaVersion": "1.0",
         "platform": "macos",
         "os": "macos",
-        "status": "OK",
+        **capture.result("OK", target_cells, captured_cells),
         "bundleId": bundle_id,
         "windowTitle": window_title,
         "consoleUid": console_uid,
@@ -308,7 +297,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(result, indent=2))
     else:
         print(f"macOS capture: {result.get('status')} ({len(result.get('cells', []))} cells)")
-    return 0 if result.get("status") in ("OK", "SKIPPED") else 1
+    return capture.exit_code(result.get("status", "UNKNOWN"))
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -72,9 +73,23 @@ def _write_sentinel_tool(bin_dir: Path, name: str, script_body: str) -> Path:
     return tool_path
 
 
+@pytest.fixture(scope="module")
+def packaged_stacks(tmp_path_factory):
+    """Exercise the portable distribution with no Cargo or device tools on PATH."""
+    from conformance.core_adapter import command
+
+    portable = tmp_path_factory.mktemp("portable-cartridges")
+    shutil.copy2(command(REPO_ROOT)[0], portable / "faber-conformance")
+    ignore = shutil.ignore_patterns("__pycache__", "tests", "testdata")
+    for folder in ("conformance", "stacks"):
+        shutil.copytree(REPO_ROOT / folder, portable / folder, ignore=ignore)
+    return portable / "stacks"
+
+
 @pytest.fixture(autouse=True)
-def _isolate_host_tool_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def _isolate_host_tool_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, packaged_stacks: Path) -> Path:
     """Guarantee no test in this module can resolve host adb/simctl/hdc/limactl/ssh."""
+    monkeypatch.setattr(sys.modules[__name__], "STACKS_DIR", packaged_stacks)
     empty_bin = tmp_path / "isolated-empty-bin"
     empty_bin.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("PATH", str(empty_bin))

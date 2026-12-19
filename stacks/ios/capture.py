@@ -20,6 +20,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = REPO_ROOT / "conformance" / "fixtures" / "adaptive-layout-fixtures.json"
 
@@ -29,14 +32,7 @@ def _utc_now() -> str:
 
 
 def _load_fixtures(fixtures_path: Path, cell_filter: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    if not fixtures_path.is_file():
-        return []
-    data = json.loads(fixtures_path.read_text(encoding="utf-8"))
-    fixtures = [f for f in data.get("fixtures", []) if "ios" in f.get("platforms", [])]
-    if cell_filter:
-        wanted = set(cell_filter)
-        fixtures = [f for f in fixtures if f.get("id") in wanted]
-    return fixtures
+    return capture.select_fixtures("ios", fixtures_path, cell_filter)
 
 
 def _list_available_ios_runtimes() -> List[Dict[str, Any]]:
@@ -217,6 +213,7 @@ def run_capture(
     env = probe_environment(remote_host=effective_host)
     fixtures = _load_fixtures(fixtures_path, cells)
     fixture_ids = [f["id"] for f in fixtures]
+    plan = capture.plan("ios", dry_run, env["ready"], check_env, fixture_ids, cells)
 
     receipt: Dict[str, Any] = {
         "schemaVersion": "1.0",
@@ -236,15 +233,18 @@ def run_capture(
         "timestamp": _utc_now(),
     }
 
-    if not env["ready"]:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+    if plan == 4:
+        receipt.update(capture.result("NO_MATCHING_FIXTURES"))
+        receipt["reason"] = "Capture requires a complete, nonempty selection of unique fixture IDs."
+        return receipt
+
+    if plan == 2:
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = env["reason"]
         return receipt
 
-    if check_env:
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "READY"
+    if plan == 3:
+        receipt.update(capture.result("READY"))
         receipt["reason"] = env["reason"]
         return receipt
 
@@ -260,31 +260,27 @@ def run_capture(
         for f in fixtures
     ]
 
-    if dry_run:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "DRY_RUN"
+    if plan == 1:
+        receipt.update(capture.result("DRY_RUN"))
         receipt["reason"] = "Dry-run capture plan generated; simulator execution skipped."
         receipt["lifecycle"].extend(["PLAN_SIMCTL", "PLAN_XCUITEST"])
         receipt["captures"] = plan_steps
         return receipt
 
     if not spike_dir.exists():
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = f"Spike directory does not exist: {spike_dir}"
         return receipt
 
     xcodeproj = list(spike_dir.glob("*.xcodeproj"))
     pkg_swift = spike_dir / "Package.swift"
     if not xcodeproj and not pkg_swift.is_file() and not bundle_id and not url:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = "No Xcode project, Package.swift, --bundle-id, or --url found for simctl capture."
         return receipt
 
     if not effective_host and not allow_local_headless:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = (
             "Live iOS Simulator capture requires --host <remote_mac_mini> (or FABER_REMOTE_HOST) "
             "or explicit --allow-local-headless for CLI-only simctl (Simulator.app GUI is never launched)."
@@ -298,8 +294,7 @@ def run_capture(
     # 1. Select simulator device UDID
     chosen_udid = _pick_ios_device(remote_host=effective_host, udid=udid)
     if not chosen_udid:
-        receipt["verdict"] = "INFRA_ERROR"
-        receipt["status"] = "NO_SIMULATOR_DEVICE"
+        receipt.update(capture.result("NO_SIMULATOR_DEVICE"))
         receipt["reason"] = "No available iOS Simulator device UDID found via xcrun simctl list devices."
         return receipt
     receipt["udid"] = chosen_udid
@@ -307,15 +302,13 @@ def run_capture(
     # 2. Headlessly boot simulator (ignore already-booted code 149)
     boot_proc = _run_simctl(["boot", chosen_udid], remote_host=effective_host, timeout=60)
     if boot_proc.returncode not in (0, 149) and "current state: Booted" not in (boot_proc.stderr or ""):
-        receipt["verdict"] = "INFRA_ERROR"
-        receipt["status"] = "SIMCTL_BOOT_FAILED"
+        receipt.update(capture.result("SIMCTL_BOOT_FAILED"))
         receipt["reason"] = (boot_proc.stderr or boot_proc.stdout or f"simctl boot exit {boot_proc.returncode}").strip()[:300]
         return receipt
 
     status_proc = _run_simctl(["bootstatus", chosen_udid, "-b"], remote_host=effective_host, timeout=90)
     if status_proc.returncode != 0:
-        receipt["verdict"] = "INFRA_ERROR"
-        receipt["status"] = "SIMCTL_BOOTSTATUS_FAILED"
+        receipt.update(capture.result("SIMCTL_BOOTSTATUS_FAILED"))
         receipt["reason"] = (status_proc.stderr or status_proc.stdout or "simctl bootstatus failed").strip()[:300]
         return receipt
 
@@ -323,8 +316,7 @@ def run_capture(
     if bundle_id:
         launch_proc = _run_simctl(["launch", chosen_udid, bundle_id], remote_host=effective_host, timeout=30)
         if launch_proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "SIMCTL_LAUNCH_FAILED"
+            receipt.update(capture.result("SIMCTL_LAUNCH_FAILED"))
             receipt["reason"] = (launch_proc.stderr or launch_proc.stdout or "simctl launch failed").strip()[:300]
             return receipt
 
@@ -341,8 +333,7 @@ def run_capture(
             cell_cmds.append(["xcrun", "simctl", *open_args])
             open_proc = _run_simctl(open_args, remote_host=effective_host, timeout=20)
             if open_proc.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "SIMCTL_OPENURL_FAILED"
+                receipt.update(capture.result("SIMCTL_OPENURL_FAILED"))
                 receipt["reason"] = (open_proc.stderr or open_proc.stdout or f"openurl failed for {cid}").strip()[:300]
                 receipt["captures"] = captured
                 return receipt
@@ -352,8 +343,7 @@ def run_capture(
         cell_cmds.append(["xcrun", "simctl", *shot_args])
         shot_proc = _run_simctl(shot_args, remote_host=effective_host, timeout=30)
         if shot_proc.returncode != 0:
-            receipt["verdict"] = "INFRA_ERROR"
-            receipt["status"] = "SIMCTL_SCREENSHOT_FAILED"
+            receipt.update(capture.result("SIMCTL_SCREENSHOT_FAILED"))
             receipt["reason"] = (shot_proc.stderr or shot_proc.stdout or f"screenshot failed for {cid}").strip()[:300]
             receipt["captures"] = captured
             return receipt
@@ -363,15 +353,13 @@ def run_capture(
             cell_cmds.append(scp_cmd)
             scp_proc = subprocess.run(scp_cmd, capture_output=True, text=True, timeout=30, check=False)
             if scp_proc.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "SCP_COLLECT_FAILED"
+                receipt.update(capture.result("SCP_COLLECT_FAILED"))
                 receipt["reason"] = (scp_proc.stderr or scp_proc.stdout or f"scp failed for {cid}").strip()[:300]
                 receipt["captures"] = captured
                 return receipt
 
         if not out_png.is_file() or out_png.stat().st_size == 0:
-            receipt["verdict"] = "FAIL"
-            receipt["status"] = "MISSING_PNG"
+            receipt.update(capture.result("MISSING_PNG"))
             receipt["reason"] = f"Expected non-empty PNG at {out_png} after simctl screenshot for {cid}."
             receipt["captures"] = captured
             return receipt
@@ -387,8 +375,7 @@ def run_capture(
             "commands": cell_cmds,
         })
 
-    receipt["verdict"] = "PASS"
-    receipt["status"] = "OK"
+    receipt.update(capture.result("OK", fixture_ids, captured))
     receipt["reason"] = f"Captured {len(captured)} iOS Simulator screenshot(s) via xcrun simctl on {chosen_udid}."
     receipt["captures"] = captured
     return receipt
@@ -426,11 +413,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=args.dry_run,
     )
     print(json.dumps(receipt, indent=2))
-    if receipt["verdict"] in ("FAIL", "INFRA_ERROR"):
-        return 1
-    if receipt["verdict"] == "SKIPPED" and args.strict_env:
-        return 2
-    return 0
+    return capture.exit_code(receipt["verdict"], args.strict_env)
 
 
 if __name__ == "__main__":

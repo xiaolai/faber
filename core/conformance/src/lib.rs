@@ -1,4 +1,5 @@
 //! Shared conformance decisions. Callers decode findings and probe local capabilities.
+pub mod capture;
 pub mod catalog;
 pub mod controls;
 pub mod evidence;

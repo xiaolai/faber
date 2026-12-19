@@ -481,3 +481,41 @@ def test_runner_dispatches_windows_target_end_to_end(tmp_path: Path, monkeypatch
     assert (bundle_dir / "capture-manifest.json").is_file()
     assert (bundle_dir / "state-matrix.json").is_file()
     assert (bundle_dir / "receipt.json").is_file()
+
+
+@pytest.mark.parametrize("response,code", [
+    ("", 1), ("not-json", 0), ('{"ok":false,"viewport":{},"elements":[]}', 0),
+    ('{"ok":true}', 0),
+])
+def test_windows_capture_never_fabricates_accessibility_evidence(tmp_path, monkeypatch, response, code):
+    monkeypatch.setattr(windows_capture, "probe_environment", lambda **kwargs: {
+        "ready": True, "mode": "remote-ssh", "host": "test",
+        "requirements": [], "missing": [], "reason": "test",
+    })
+
+    def execute(command, **kwargs):
+        if "capture" in command[-1]:
+            return subprocess.CompletedProcess(command, 0, stdout=_rich_png_bytes(seed=4), stderr=b"")
+        if "inspect-tree" in command[-1]:
+            return subprocess.CompletedProcess(command, code, stdout=response, stderr="")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(windows_capture.subprocess, "run", execute)
+    receipt = windows_capture.run_capture(spike_dir=tmp_path, out_dir=tmp_path / "out",
+                                          cells=["desktop"], remote_host="mock.test")
+    assert (receipt["status"], receipt["verdict"]) == ("INSPECT_TREE_FAILED", "INFRA_ERROR")
+    assert receipt["captures"] == []
+    assert not list((tmp_path / "out").glob("*.uia3.json"))
+
+
+@pytest.mark.parametrize("cells", [["unknown"], ["desktop", "unknown"]])
+def test_windows_unmatched_capture_requests_fail_before_remote_execution(tmp_path, monkeypatch, cells):
+    monkeypatch.setattr(windows_capture, "probe_environment", lambda **kwargs: {
+        "ready": True, "mode": "remote-ssh", "host": "test",
+        "requirements": [], "missing": [], "reason": "test",
+    })
+    monkeypatch.setattr(windows_capture.subprocess, "run", lambda *_a, **_k: pytest.fail("unexpected remote call"))
+    receipt = windows_capture.run_capture(spike_dir=tmp_path, out_dir=tmp_path / "out",
+                                          cells=cells, remote_host="mock.test")
+    assert (receipt["status"], receipt["verdict"]) == ("NO_MATCHING_FIXTURES", "FAIL")
+    assert not receipt["captures"]

@@ -21,6 +21,9 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURES = REPO_ROOT / "conformance" / "fixtures" / "adaptive-layout-fixtures.json"
 DEFAULT_AGENT_BIN = "faber-win-agent"
@@ -32,14 +35,7 @@ def _utc_now() -> str:
 
 
 def _load_fixtures(fixtures_path: Path, cell_filter: Optional[List[str]] = None) -> List[Dict[str, Any]]:
-    if not fixtures_path.is_file():
-        return []
-    data = json.loads(fixtures_path.read_text(encoding="utf-8"))
-    fixtures = [f for f in data.get("fixtures", []) if "windows" in f.get("platforms", [])]
-    if cell_filter:
-        wanted = set(cell_filter)
-        fixtures = [f for f in fixtures if f.get("id") in wanted]
-    return fixtures
+    return capture.select_fixtures("windows", fixtures_path, cell_filter)
 
 
 def build_agent_remote_command(
@@ -226,9 +222,8 @@ def run_capture(
     target_host = remote_host or os.environ.get("FABER_WINDOWS_HOST")
     env = probe_environment(remote_host=target_host, transport=transport, agent_bin=agent_bin)
     fixtures = _load_fixtures(fixtures_path, cells)
-    if not fixtures:
-        fixtures = [{"id": "desktop", "width": 1440, "height": 900}]
     fixture_ids = [f["id"] for f in fixtures]
+    plan = capture.plan("windows", dry_run, env["ready"], check_env, fixture_ids, cells)
 
     receipt: Dict[str, Any] = {
         "schemaVersion": "1.0",
@@ -246,23 +241,25 @@ def run_capture(
         "timestamp": _utc_now(),
     }
 
-    if dry_run:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "DRY_RUN"
+    if plan == 1:
+        receipt.update(capture.result("DRY_RUN"))
         receipt["reason"] = "Dry-run WinUI 3 (faber-win-agent DXGI/UIA3) plan generated; execution skipped."
         receipt["lifecycle"].extend(["PLAN_WIN_AGENT", "PLAN_DXGI_CAPTURE"])
         receipt["captures"] = _build_winui_plan(fixtures, out_dir)
         return receipt
 
-    if not env["ready"]:
-        receipt["verdict"] = "SKIPPED"
-        receipt["status"] = "UNSUPPORTED_ENV"
+    if plan == 4:
+        receipt.update(capture.result("NO_MATCHING_FIXTURES"))
+        receipt["reason"] = "Capture requires a complete, nonempty selection of unique fixture IDs."
+        return receipt
+
+    if plan == 2:
+        receipt.update(capture.result("UNSUPPORTED_ENV"))
         receipt["reason"] = env["reason"]
         return receipt
 
-    if check_env:
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "READY"
+    if plan == 3:
+        receipt.update(capture.result("READY"))
         receipt["reason"] = env["reason"]
         return receipt
 
@@ -284,8 +281,7 @@ def run_capture(
             receipt["lifecycle"].append("LAUNCH")
             launch_res = _exec_agent(["launch", "--exe", app_exe])
             if launch_res.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "LAUNCH_FAILED"
+                receipt.update(capture.result("LAUNCH_FAILED"))
                 receipt["reason"] = (launch_res.stderr or launch_res.stdout or "launch failed").strip()
                 return receipt
 
@@ -293,8 +289,7 @@ def run_capture(
             receipt["lifecycle"].append("NAVIGATE")
             nav_res = _exec_agent(["navigate", "--url", url])
             if nav_res.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "NAVIGATE_FAILED"
+                receipt.update(capture.result("NAVIGATE_FAILED"))
                 receipt["reason"] = (nav_res.stderr or nav_res.stdout or "navigate failed").strip()
                 return receipt
 
@@ -302,8 +297,7 @@ def run_capture(
             receipt["lifecycle"].append("THEME")
             theme_res = _exec_agent(["theme", "--mode", theme])
             if theme_res.returncode != 0:
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "THEME_FAILED"
+                receipt.update(capture.result("THEME_FAILED"))
                 receipt["reason"] = (theme_res.stderr or theme_res.stdout or "theme switch failed").strip()
                 return receipt
 
@@ -328,8 +322,7 @@ def run_capture(
                     if isinstance(cap_res.stderr, (bytes, bytearray))
                     else str(cap_res.stderr or "")
                 )
-                receipt["verdict"] = "INFRA_ERROR"
-                receipt["status"] = "CAPTURE_FAILED"
+                receipt.update(capture.result("CAPTURE_FAILED"))
                 receipt["reason"] = f"faber-win-agent capture failed for cell '{cid}': {err_txt or 'invalid PNG payload'}"
                 return receipt
 
@@ -338,13 +331,12 @@ def run_capture(
 
             ax_path = out_dir / f"{cid}.uia3.json"
             tree_res = _exec_agent(["inspect-tree", "--depth", "4"])
-            if tree_res.returncode == 0 and (tree_res.stdout or "").strip():
-                ax_path.write_text(tree_res.stdout.strip() + "\n", encoding="utf-8")
-            else:
-                ax_path.write_text(
-                    json.dumps({"viewport": {"x": 0, "y": 0, "width": w, "height": h}, "elements": []}),
-                    encoding="utf-8",
-                )
+            if not capture.valid_tree(tree_res.returncode == 0, tree_res.stdout):
+                receipt.update(capture.result("INSPECT_TREE_FAILED"))
+                receipt["reason"] = f"Windows UI Automation did not return a valid tree for {cid}."
+                receipt["captures"] = captures
+                return receipt
+            ax_path.write_text(tree_res.stdout.strip() + "\n", encoding="utf-8")
 
             captures.append(
                 {
@@ -357,15 +349,13 @@ def run_capture(
                 }
             )
 
-        receipt["verdict"] = "PASS"
-        receipt["status"] = "OK"
+        receipt.update(capture.result("OK", fixture_ids, captures))
         receipt["reason"] = f"Captured {len(captures)} Windows 11 cell(s) via faber-win-agent ({norm_transport})."
         receipt["captures"] = captures
         return receipt
 
     receipt["lifecycle"].extend(["DOTNET_BUILD", "FLAUI_DRIVE", "WGC_CAPTURE"])
-    receipt["verdict"] = "SKIPPED"
-    receipt["status"] = "UNSUPPORTED_ENV"
+    receipt.update(capture.result("UNSUPPORTED_ENV"))
     receipt["reason"] = "Live WinUI 3 capture requires a configured remote Windows 11 runner with faber-win-agent."
     receipt["captures"] = _build_winui_plan(fixtures, out_dir)
     return receipt
@@ -405,11 +395,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         theme=args.theme,
     )
     print(json.dumps(receipt, indent=2))
-    if receipt["verdict"] in ("FAIL", "INFRA_ERROR"):
-        return 1
-    if receipt["verdict"] == "SKIPPED" and args.strict_env:
-        return 2
-    return 0
+    return capture.exit_code(receipt["verdict"], args.strict_env)
 
 
 if __name__ == "__main__":

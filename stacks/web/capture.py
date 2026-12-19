@@ -20,6 +20,9 @@ import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from stacks import capture_adapter as capture
+
 WEB_CAPTURE_CELLS: List[Dict[str, Any]] = [
     {"id": "cell_01_light_desktop", "colorScheme": "light", "viewport": {"width": 1280, "height": 800}, "state": "multi_view"},
     {"id": "cell_02_dark_desktop", "colorScheme": "dark", "viewport": {"width": 1280, "height": 800}, "state": "multi_view"},
@@ -127,8 +130,7 @@ def capture_web(
             "schemaVersion": "1.0",
             "platform": "web",
             "os": "web",
-            "status": "SKIPPED",
-            "verdict": "SKIPPED",
+            **capture.result("SKIPPED"),
             "reason": "UNSUPPORTED_ENV",
             "message": "Playwright Python runtime not installed; returning honest SKIPPED (UNSUPPORTED_ENV).",
             "cells": [],
@@ -142,8 +144,7 @@ def capture_web(
             "schemaVersion": "1.0",
             "platform": "web",
             "os": "web",
-            "status": "INFRA_ERROR",
-            "verdict": "INFRA_ERROR",
+            **capture.result("INFRA_ERROR"),
             "reason": "INDEX_HTML_MISSING",
             "message": f"No index.html found under {serve_root}",
             "cells": [],
@@ -160,14 +161,7 @@ def capture_web(
     target_cells = cells or list(WEB_CAPTURE_CELLS)
     captured_cells: List[Dict[str, Any]] = []
     total_axe_violations = 0
-    states_captured: Dict[str, bool] = {
-        "multi_view": False,
-        "populated_scrolled": False,
-        "interactive": False,
-        "light_mode": False,
-        "dark_mode": False,
-        "toggle_on": False,
-    }
+    states_captured = capture.states()
 
     try:
         with factory() as pw:
@@ -177,8 +171,7 @@ def capture_web(
                     "schemaVersion": "1.0",
                     "platform": "web",
                     "os": "web",
-                    "status": "SKIPPED",
-                    "verdict": "SKIPPED",
+                    **capture.result("SKIPPED"),
                     "reason": "UNSUPPORTED_ENV",
                     "message": f"Playwright browser engine {browser_name!r} unavailable.",
                     "cells": [],
@@ -193,8 +186,7 @@ def capture_web(
                     "schemaVersion": "1.0",
                     "platform": "web",
                     "os": "web",
-                    "status": "SKIPPED",
-                    "verdict": "SKIPPED",
+                    **capture.result("SKIPPED"),
                     "reason": "UNSUPPORTED_ENV",
                     "message": f"Playwright browser launch unavailable: {exc}",
                     "cells": [],
@@ -235,12 +227,10 @@ def capture_web(
                     violations = axe_result.get("violations", []) if isinstance(axe_result, dict) else []
                     total_axe_violations += len(violations)
 
-                    if scheme == "light":
-                        states_captured["light_mode"] = True
-                    elif scheme == "dark":
-                        states_captured["dark_mode"] = True
-                    if state_key in states_captured:
-                        states_captured[state_key] = True
+                    if not capture.record(states_captured, scheme, state_key, png_path, dom_path):
+                        context.close()
+                        return {"platform": "web", **capture.result("INFRA_ERROR"),
+                                "reason": f"INVALID_EVIDENCE:{cell_id}", "cells": captured_cells}
 
                     captured_cells.append(
                         {
@@ -267,7 +257,7 @@ def capture_web(
         "platform": "web",
         "os": "web",
         "browser": browser_name,
-        "status": "OK",
+        **capture.result("OK", target_cells, captured_cells),
         "bundleId": "review.faber.web.spike",
         "windowTitle": "Faber Web App",
         "states": states_captured,
@@ -297,7 +287,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(result, indent=2))
     else:
         print(f"Web capture: {result.get('status')} ({len(result.get('cells', []))} cells)")
-    return 0 if result.get("status") in ("OK", "SKIPPED") else 1
+    return capture.exit_code(result.get("status", "UNKNOWN"))
 
 
 if __name__ == "__main__":
