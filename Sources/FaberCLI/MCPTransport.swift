@@ -1,3 +1,4 @@
+import Darwin
 import FaberCore
 import FaberProtocol
 import FaberRuntime
@@ -51,18 +52,16 @@ enum MCPTransport {
             }
         }
 
+        // FileHandle.read(upToCount:) can wait for the entire buffer or EOF
+        // on a pipe. A persistent client waits for initialize before sending more.
+        var bytes = [UInt8](repeating: 0, count: 65_536)
         while true {
-            let chunk: Data
-            do {
-                if let next = try input.read(upToCount: 65_536), !next.isEmpty {
-                    chunk = next
-                } else {
-                    break
-                }
-            } catch {
-                break
+            let count = bytes.withUnsafeMutableBytes { raw in
+                Darwin.read(input.fileDescriptor, raw.baseAddress, raw.count)
             }
-            buffer.append(chunk)
+            if count < 0 && errno == EINTR { continue }
+            guard count > 0 else { break }
+            buffer.append(contentsOf: bytes.prefix(count))
 
             while let frame = extractNextFrame(from: &buffer) {
                 dispatchFrame(frame)

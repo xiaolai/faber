@@ -7,6 +7,29 @@ import Testing
 
 @Suite("Orthogonal CLI and 12-tool MCP parity")
 struct MCPParityTests {
+    @Test("Persistent MCP clients receive each reply before writing the next request or closing stdin")
+    func persistentPipe() throws {
+        let process = Process(), input = Pipe(), output = Pipe()
+        process.executableURL = try Self.locateFaberBinary()
+        process.arguments = ["mcp"]
+        process.standardInput = input
+        process.standardOutput = output
+        try process.run()
+        defer {
+            try? input.fileHandleForWriting.close()
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+        for id in 1...2 {
+            let request = #"{"jsonrpc":"2.0","id":\#(id),"method":"ping"}"# + "\n"
+            try input.fileHandleForWriting.write(contentsOf: Data(request.utf8))
+            var descriptor = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            try #require(poll(&descriptor, 1, 5000) == 1)
+            let response = try JSONSerialization.jsonObject(with: output.fileHandleForReading.availableData)
+            #expect((response as? [String: Any])?["id"] as? Int == id)
+        }
+    }
+
     @Test("tools/list exposes the twelve orthogonal tools")
     func listsTwelveTools() throws {
         let data = try #require(MCPServer.handleMessageData(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)))
