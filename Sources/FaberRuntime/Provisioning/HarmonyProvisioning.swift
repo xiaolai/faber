@@ -261,15 +261,25 @@ extension MobileProvisioning {
         let emulator = tools?.emulator.path ?? "Emulator"
         let list = try command("hvd-list", "List managed HarmonyOS emulators.", emulator, ["-list"])
         let names = Set(HarmonyOSLiveAdapter.emulatorNames(list))
-        let fold = name + "-fold"
-        for (device, type) in [(name, "phone"), (fold, "foldable")] where !names.contains(device) {
+        let phone = Self.sanitizeHVDName(name)
+        let fold = Self.sanitizeHVDName(name + "_fold")
+        for (device, type) in [(phone, "phone"), (fold, "foldable")] where !names.contains(device) {
             // Let this installed release select its own supported screen model.
             try command("hvd-create", "Create the \(type) emulator.", emulator,
                 ["-create", device, "-deviceType", type, "-osVersion", label, "-imageRoot", sdk.path])
         }
         guard let tools, let selected, execute else { return nil }
-        return .init(platform: .harmony, name: name, sdkVersion: "api-\(selected.apiLevel)", runtimeID: label, phone: name,
+        return .init(platform: .harmony, name: name, sdkVersion: "api-\(selected.apiLevel)", runtimeID: label, phone: phone,
             foldable: fold, sdkRoot: sdk.path, emulator: tools.emulator.path, hdc: tools.hdc.path,
             imageEvidence: selected.system.path, toolchain: tools.emulator.path, agent: tools.hdc.path)
+    }
+
+    /// DevEco Studio `Emulator -create` rejects hyphens (`-`) and other non-identifier characters
+    /// with `Device create fail`. Restrict generated HVD names strictly to `[A-Za-z0-9_]`.
+    static func sanitizeHVDName(_ raw: String) -> String {
+        let sanitized = String(raw.map { ch -> Character in
+            (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_")) ? ch : "_"
+        })
+        return sanitized.isEmpty ? "faber_harmony" : sanitized
     }
 }

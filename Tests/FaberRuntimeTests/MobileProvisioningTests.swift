@@ -322,6 +322,17 @@ struct MobileProvisioningTests {
         let selected = try MobileTargetInstallation.load(root: f.vms, platform: .harmony)
         #expect(selected.runtimeID == "HarmonyOS 5.0.5(17)")
         #expect(selected.sdkVersion == "api-17")
+        let validHVDPattern = /^[A-Za-z0-9_]+$/
+        #expect(selected.phone.wholeMatch(of: validHVDPattern) != nil)
+        #expect(selected.foldable?.wholeMatch(of: validHVDPattern) != nil)
+        #expect(selected.phone == "faber_harmony")
+        #expect(selected.foldable == "faber_harmony_fold")
+        let createdNames = f.commands.calls.compactMap { call -> String? in
+            guard let idx = call.arguments.firstIndex(of: "-create"), call.arguments.indices.contains(idx + 1) else { return nil }
+            return call.arguments[idx + 1]
+        }
+        #expect(createdNames == ["faber_harmony", "faber_harmony_fold"])
+        #expect(createdNames.allSatisfy { $0.wholeMatch(of: validHVDPattern) != nil })
         f.commands.run = { _ in .init(exitCode: 0, stdoutString: "Unknown option") }
         #expect(f.config.provision(platform: "harmony", execute: true).exitCode == 5)
     }

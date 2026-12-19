@@ -98,7 +98,7 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
-    /// Android `cmd device_state state <id>` numeric state identifier.
+    /// Default Android `cmd device_state state <id>` numeric state identifier (legacy `0/1/2` table).
     public var androidDeviceStateID: Int? {
         switch self {
         case .phone, .folded: 0
@@ -106,6 +106,40 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
         case .unfolded: 2
         case .tablet, .desktop: nil
         }
+    }
+
+    /// Parses `adb shell cmd device_state print-states` output into a posture-to-state-ID lookup table.
+    /// Android API 36+ foldables (e.g. `7.6in Foldable`) may shift state IDs to `1/2/3` instead of `0/1/2`.
+    public static func parseAndroidDeviceStates(_ output: String) -> [DevicePosture: Int] {
+        var states: [DevicePosture: Int] = [:]
+        let pattern = /DeviceState\{[^}]*identifier\s*=\s*([0-9]+)[^}]*name\s*=\s*['"]?([A-Za-z0-9_-]+)['"]?/
+        for match in output.matches(of: pattern) {
+            guard let id = Int(match.1) else { continue }
+            let name = String(match.2)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+                .replacingOccurrences(of: "-", with: "_")
+            switch name {
+            case "CLOSED", "FOLDED":
+                if states[.folded] == nil { states[.folded] = id }
+                if states[.phone] == nil { states[.phone] = id }
+            case "HALF_OPENED", "HALF_OPEN", "TENT", "TABLETOP":
+                if states[.halfOpen] == nil { states[.halfOpen] = id }
+            case "OPENED", "OPEN", "FLAT", "UNFOLDED":
+                if states[.unfolded] == nil { states[.unfolded] = id }
+            default:
+                continue
+            }
+        }
+        return states
+    }
+
+    /// Resolves the Android `cmd device_state state <id>` numeric identifier for this posture
+    /// from `adb shell cmd device_state print-states` output, falling back to the legacy `0/1/2` table.
+    public func androidDeviceStateID(fromPrintStates output: String?) -> Int? {
+        guard let fallback = androidDeviceStateID else { return nil }
+        guard let output, !output.isEmpty else { return fallback }
+        return Self.parseAndroidDeviceStates(output)[self] ?? fallback
     }
 
     public static func parse(_ raw: String) -> DevicePosture? {

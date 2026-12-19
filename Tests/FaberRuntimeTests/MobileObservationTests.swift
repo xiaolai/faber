@@ -153,12 +153,13 @@ extension MobileObservationTests {
             }
             let avd = AndroidLiveAdapter(executor: mock)
             _ = try avd.input(action: .posture(posture), session: android())
-            #expect(mock.executedSpecs[1].arguments.suffix(3) == ["device_state", "state", state])
+            #expect(mock.executedSpecs[1].arguments.suffix(2) == ["device_state", "print-states"])
+            #expect(mock.executedSpecs[2].arguments.suffix(3) == ["device_state", "state", state])
             let h = HarmonyOSLiveAdapter(executor: mock)
             _ = try h.input(action: .posture(posture), session: harmony())
-            #expect(mock.executedSpecs[4].arguments == ["-t", "127.0.0.1:14800", "shell", "hidumper", "-s", "DisplayManagerService", "-a", mode])
-            #expect(mock.executedSpecs[5].arguments.suffix(2) == ["-a", "-a"])
-            #expect(mock.executedSpecs.count == 6)
+            #expect(mock.executedSpecs[5].arguments == ["-t", "127.0.0.1:14800", "shell", "hidumper", "-s", "DisplayManagerService", "-a", mode])
+            #expect(mock.executedSpecs[6].arguments.suffix(2) == ["-a", "-a"])
+            #expect(mock.executedSpecs.count == 7)
         }
         let wrong = MockCommandExecutor { spec in
             .init(exitCode: 0, stdoutString: spec.arguments.last == "name" ? "TestFold\nOK" : "Base state: 2")
@@ -167,6 +168,56 @@ extension MobileObservationTests {
             try AndroidLiveAdapter(executor: wrong).input(action: .posture(.unfolded), session: android())
         }
         #expect(wrong.executedSpecs.filter { $0.arguments.contains("state") }.count == 1)
+    }
+
+    @Test("Android foldable device_state resolves dynamically for both 0/1/2 and API 36 1/2/3 tables")
+    func androidDynamicDeviceStateTables() throws {
+        let legacyTable = """
+        Supported states: [
+          DeviceState{identifier=0, name='CLOSED', app_accessible=true},
+          DeviceState{identifier=1, name='HALF_OPENED', app_accessible=true},
+          DeviceState{identifier=2, name='OPENED', app_accessible=true},
+        ]
+        """
+        let api36Table = """
+        Supported states: [
+          DeviceState{identifier=1, name='CLOSED', properties=[PROPERTY_FOLDABLE_DISPLAY_CONFIGURATION_OUTER_PRIMARY]},
+          DeviceState{identifier=2, name='HALF_OPENED', properties=[PROPERTY_FOLDABLE_DISPLAY_CONFIGURATION_INNER_PRIMARY]},
+          DeviceState{identifier=3, name='FLAT', properties=[PROPERTY_FOLDABLE_DISPLAY_CONFIGURATION_INNER_PRIMARY]},
+        ]
+        """
+
+        #expect(DevicePosture.folded.androidDeviceStateID(fromPrintStates: legacyTable) == 0)
+        #expect(DevicePosture.halfOpen.androidDeviceStateID(fromPrintStates: legacyTable) == 1)
+        #expect(DevicePosture.unfolded.androidDeviceStateID(fromPrintStates: legacyTable) == 2)
+
+        #expect(DevicePosture.folded.androidDeviceStateID(fromPrintStates: api36Table) == 1)
+        #expect(DevicePosture.halfOpen.androidDeviceStateID(fromPrintStates: api36Table) == 2)
+        #expect(DevicePosture.unfolded.androidDeviceStateID(fromPrintStates: api36Table) == 3)
+
+        // Fallback to legacy 0/1/2 when print-states is empty or unavailable.
+        #expect(DevicePosture.folded.androidDeviceStateID(fromPrintStates: nil) == 0)
+        #expect(DevicePosture.halfOpen.androidDeviceStateID(fromPrintStates: "") == 1)
+        #expect(DevicePosture.unfolded.androidDeviceStateID(fromPrintStates: "unknown") == 2)
+
+        for (table, expected) in [
+            (legacyTable, [(DevicePosture.folded, "0"), (.halfOpen, "1"), (.unfolded, "2")]),
+            (api36Table, [(DevicePosture.folded, "1"), (.halfOpen, "2"), (.unfolded, "3")]),
+        ] {
+            for (posture, stateID) in expected {
+                let mock = MockCommandExecutor { spec in
+                    if spec.arguments.last == "name" { return .init(exitCode: 0, stdoutString: "TestFold\nOK") }
+                    if spec.arguments.last == "print-states" { return .init(exitCode: 0, stdoutString: table) }
+                    if spec.arguments.last == "print-state" {
+                        return .init(exitCode: 0, stdoutString: "Current state: DeviceState{identifier=\(stateID), name='OPENED'}")
+                    }
+                    return .init(exitCode: 0)
+                }
+                let avd = AndroidLiveAdapter(executor: mock)
+                _ = try avd.input(action: .posture(posture), session: android())
+                #expect(mock.executedSpecs.contains { $0.arguments.suffix(3) == ["device_state", "state", stateID] })
+            }
+        }
     }
 
     @Test("Unadvertised and ambiguous fold controls never pass as a confirmed transition")

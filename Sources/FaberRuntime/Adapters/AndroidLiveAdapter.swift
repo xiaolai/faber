@@ -178,16 +178,18 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         if let firstCmd = executedCommands.last {
             metadata["bootCommand"] = firstCmd
         }
-        if let stateId = posture.androidDeviceStateID {
-            metadata["deviceStateId"] = "\(stateId)"
-        }
-
         if let postureOverride = options.posture,
            postureOverride != .phone,
            postureOverride.androidDeviceStateID != nil {
-            let postureSpec = try buildPostureCommand(device: resolvedDevice, posture: postureOverride, host: host)
+            let resolvedStateID = resolveDeviceStateID(for: postureOverride, device: resolvedDevice, host: host)
+            if let resolvedStateID {
+                metadata["deviceStateId"] = "\(resolvedStateID)"
+            }
+            let postureSpec = try buildPostureCommand(device: resolvedDevice, posture: postureOverride, host: host, stateID: resolvedStateID)
             try executor.executeChecked(postureSpec)
-            try verifyPosture(postureOverride, device: resolvedDevice, host: host)
+            try verifyPosture(postureOverride, device: resolvedDevice, host: host, expectedStateID: resolvedStateID)
+        } else if let stateId = posture.androidDeviceStateID {
+            metadata["deviceStateId"] = "\(stateId)"
         }
 
         return LiveSession(
@@ -276,9 +278,22 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         let host = sessionHost(session)
         let device = try resolveActiveTargetDevice(session: session, host: host)
+        if case .posture(let posture) = action {
+            let resolvedStateID = resolveDeviceStateID(for: posture, device: device, host: host)
+            let spec = try buildPostureCommand(device: device, posture: posture, host: host, stateID: resolvedStateID)
+            try executor.executeChecked(spec)
+            try verifyPosture(posture, device: device, host: host, expectedStateID: resolvedStateID)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .android,
+                sessionId: session?.sessionId,
+                action: action.actionName,
+                detail: "Executed Android '\(action.actionName)' command.",
+                commands: [spec.displayString]
+            )
+        }
         let spec = try buildInputCommand(device: device, action: action, host: host)
         try executor.executeChecked(spec)
-        if case .posture(let posture) = action { try verifyPosture(posture, device: device, host: host) }
         return LiveActionReceipt(
             ok: true,
             platform: .android,
@@ -375,23 +390,45 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         )
     }
 
-    public func buildPostureCommand(device: String?, posture: DevicePosture, host: String?) throws -> RuntimeCommandSpec {
-        guard let stateID = posture.androidDeviceStateID else {
+    public func resolveDeviceStateID(for posture: DevicePosture, device: String?, host: String?) -> Int? {
+        guard let fallback = posture.androidDeviceStateID else { return nil }
+        guard let device, Self.isEmulatorSerial(device) else { return fallback }
+        guard let spec = try? buildADBCommand(device: device, args: ["shell", "cmd", "device_state", "print-states"], host: host),
+              let output = try? executor.execute(spec),
+              output.exitCode == 0 else {
+            return fallback
+        }
+        return posture.androidDeviceStateID(fromPrintStates: output.stdoutString) ?? fallback
+    }
+
+    public func buildPostureCommand(
+        device: String?,
+        posture: DevicePosture,
+        host: String?,
+        stateID: Int? = nil
+    ) throws -> RuntimeCommandSpec {
+        guard let resolvedID = stateID ?? posture.androidDeviceStateID else {
             throw LiveRuntimeError.invalidInput(
                 "Android foldable posture '\(posture.rawValue)' is unsupported. Valid Android postures: phone, folded, half-open, unfolded."
             )
         }
         return try buildADBCommand(
             device: device,
-            args: ["shell", "cmd", "device_state", "state", "\(stateID)"],
+            args: ["shell", "cmd", "device_state", "state", "\(resolvedID)"],
             host: host
         )
     }
 
     /// A successful override request merely queues a display transition.
     /// Only the committed state, never the pending/base value, confirms it.
-    public func verifyPosture(_ posture: DevicePosture, device: String?, host: String?) throws {
-        guard let device, Self.isEmulatorSerial(device), posture != .phone, let expected = posture.androidDeviceStateID else { return }
+    public func verifyPosture(
+        _ posture: DevicePosture,
+        device: String?,
+        host: String?,
+        expectedStateID: Int? = nil
+    ) throws {
+        guard let device, Self.isEmulatorSerial(device), posture != .phone,
+              let expected = expectedStateID ?? resolveDeviceStateID(for: posture, device: device, host: host) else { return }
         let spec = try buildADBCommand(device: device, args: ["shell", "cmd", "device_state", "print-state"], host: host)
         let deadline = Date().addingTimeInterval(min(4, bootTimeoutSeconds))
         repeat {

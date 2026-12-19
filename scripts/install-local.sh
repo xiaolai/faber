@@ -127,6 +127,14 @@ verify_share_stacks() {
         echo "ERROR: Missing ${share_dir}/stacks/windows/Autounattend.xml after install." >&2
         exit 1
     fi
+    if [[ ! -f "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
+        mkdir -p "${share_dir}/tools/faber-macos-guest"
+        cp "${repo_root}/tools/faber-macos-guest/faber-macos-guest.swift" "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift"
+    fi
+    if [[ ! -f "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
+        echo "ERROR: Missing ${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift after install." >&2
+        exit 1
+    fi
 }
 
 if [[ "${MODE}" == "dev" ]]; then
