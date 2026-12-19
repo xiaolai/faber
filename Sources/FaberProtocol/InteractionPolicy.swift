@@ -9,3 +9,21 @@ public enum InteractionPolicy {
         faber_host_allowed_v1(optedIn ? 1 : 0) == 1
     }
 }
+
+extension InteractionPolicy {
+    /// Each newly installed target starts an independent observation sequence.
+    package struct Route {
+        package enum Action: UInt8 {
+            case launch = 1, capture, inspect, pin, fix, reverify, clear, fail, evict, reset
+        }
+
+        private var stage: UInt8 = 0
+
+        package mutating func advance(_ action: Action) -> Action? {
+            let step = faber_route_step_v1(0, stage, action.rawValue)
+            guard step.accepted == 1, let next = Action(rawValue: step.next_action) else { return nil }
+            stage = step.stage
+            return next
+        }
+    }
+}

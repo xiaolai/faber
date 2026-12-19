@@ -153,6 +153,26 @@ pub extern "C" fn faber_transport_dispatch_v1(pending: u8) -> u8 {
     lease([AGENT, 0, pending.into(), 0, DISPATCH])[0] as u8
 }
 
+/// Project the next action at a completed RPC boundary. No agent is executing
+/// at this point. A recommendation grants no control over the session.
+#[repr(C)]
+pub struct RouteStep {
+    pub accepted: u8,
+    pub stage: u8,
+    pub next_action: u8,
+}
+
+#[no_mangle]
+pub extern "C" fn faber_route_step_v1(surface: u8, stage: u8, action: u8) -> RouteStep {
+    let [allowed, next, _, _, live] = route([surface.into(), stage.into(), action.into()]);
+    let [_, primary, _, _, _, sound] = projection([next, 0, 0, 0, 0, 0]);
+    RouteStep {
+        accepted: (allowed & live & sound) as u8,
+        stage: next as u8,
+        next_action: primary as u8,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

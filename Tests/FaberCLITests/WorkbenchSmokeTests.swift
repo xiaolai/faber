@@ -109,6 +109,12 @@ struct WorkbenchSmokeTests {
         let report = try JSONDecoder().decode(WorkbenchSmoke.Report.self, from: Data(output.stdout.utf8))
         #expect(report.ok == (fault == "pass" || fault == "digest"), "\(output.stdout)")
         #expect((output.exitCode == 0) == report.ok)
+        if report.ok {
+            #expect(report.steps.compactMap(\.nextAction) == Array(repeating: ["capture", "inspect", "pin"], count: 3).flatMap { $0 })
+        }
+        if fault == "subscribe" {
+            #expect(report.steps.contains { $0.method == "inspect" && !$0.ok && $0.detail.hasPrefix("Out-of-order") })
+        }
         #expect(MCPTransport.toolResult(output)["isError"] as? Bool == !report.ok)
         if fault == "busy" || fault == "reuse" {
             #expect(stopped.isEmpty)

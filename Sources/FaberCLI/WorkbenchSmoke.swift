@@ -66,6 +66,7 @@ struct WorkbenchSmoke {
         let routeId: String?
         let ok: Bool
         let detail: String
+        let nextAction: String?
     }
 
     struct Report: Codable {
@@ -93,8 +94,24 @@ struct WorkbenchSmoke {
 
     private func run(id: String, url: URL, steps: inout [Step]) throws {
         var route: String?
+        var sequence = InteractionPolicy.Route()
         func record(_ method: String, _ ok: Bool, _ detail: String) {
-            steps.append(Step(method: method, routeId: route, ok: ok, detail: detail))
+            let action: InteractionPolicy.Route.Action?
+            switch method {
+            case "session.start", "target.set":
+                sequence = InteractionPolicy.Route()
+                action = .launch
+            case "media.preview": action = .capture
+            case "inspect": action = .inspect
+            default: action = nil
+            }
+            // Keep collecting diagnostics after a failure. A later successful
+            // inspection cannot substitute for a missing capture.
+            let next = action.flatMap { sequence.advance(ok ? $0 : .fail) }
+            let invalid = ok && action != nil && next == nil
+            steps.append(Step(method: method, routeId: route, ok: ok && !invalid,
+                              detail: invalid ? "Out-of-order observation. " + detail : detail,
+                              nextAction: next.map { String(describing: $0) }))
         }
         func perform<T>(_ method: String, _ body: () throws -> T) throws -> T {
             do { return try body() }
