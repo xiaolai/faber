@@ -339,12 +339,13 @@ public struct FaberDaemonClient: Sendable {
         return DaemonCallResult(data: encoded, exitCode: exitCode)
     }
 
-    public func subscribe(session: String, codecPref: String? = nil, maxFps: Int? = nil) throws -> MediaStream {
+    public func subscribe(session: String, codecPref: String? = nil, maxFps: Int? = nil,
+                          autoLaunch: Bool = true) throws -> MediaStream {
         var params: [String: JSONValue] = ["session": .string(session), "binding": .string("token")]
         params["codecPref"] = codecPref.map(JSONValue.string)
         params["maxFps"] = maxFps.map { .integer(Int64($0)) }
         struct Subscription: Decodable { let streamToken: String; let generation: UInt64 }
-        let ticket = try call("media.subscribe", params: .object(params)).decode(Subscription.self)
+        let ticket = try call("media.subscribe", params: .object(params), autoLaunch: autoLaunch).decode(Subscription.self)
         let socket = try UnixSocket.connect(to: paths.mediaURL, timeout: timeout)
         try socket.sendToken(ticket.streamToken)
         // A settled surface can legitimately be idle until its next interaction.

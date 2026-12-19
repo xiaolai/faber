@@ -58,6 +58,29 @@ struct RuntimeDoctorTests {
         }
     }
 
+    @Test(arguments: [FaberPlatform.ios, .android, .harmony])
+    func deepRecheckDoesNotDisableLivePreview(_ platform: FaberPlatform) throws {
+        defer { cleanup() }
+        let fixture = try Fixture(root: root)
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        let doctor = try RuntimeDoctor(paths: paths, ledger: ledger, governor: governor, probe: fixture)
+        #expect(try doctor.run(platform: platform, deep: true).ok)
+        let first = try #require(try ledger.runtimeCapability(platform))
+        _ = try ledger.startSession(targetId: "mobile", platform: platform)
+        let deferred = try doctor.run(platform: platform, deep: true)
+        #expect(!deferred.ok && deferred.exitCode == 3 && !deferred.platforms[0].cacheHit)
+        #expect(deferred.platforms[0].steps.last == "active-session")
+        #expect(try ledger.runtimeCapability(platform) == first)
+        #expect(wall.load().runtimeCapabilities?[platform.rawValue] == first)
+        #expect(try doctor.run(platform: platform).platforms[0].cacheHit)
+        #expect(fixture.state.withLock { $0.canaries } == 1)
+
+        // Drift still invalidates the old proof, even while a guest is running.
+        fixture.state.withLock { $0.sdk = "sdk-b"; $0.failed = "verifiedStop" }
+        #expect(try !doctor.run(platform: platform, deep: true).ok)
+        #expect(try ledger.runtimeCapability(platform)?.fingerprint != first.fingerprint)
+    }
+
     @Test func allSevenRequireRealEvidenceAndCacheOnlyAfterVerification() throws {
         defer { cleanup() }
         let fixture = try Fixture(root: root)

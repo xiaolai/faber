@@ -219,7 +219,8 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
     func runMatrix(manifestPath: String, targets: [String]?, scenarios: [String]?, routes: [String]?) async throws -> MatrixRunResult
     func runDiff(beforePath: String, afterPath: String) async throws -> DiffRunResult
     func runAudit(targetPath: String?, session: String?, snapshot: String?, platform: FaberPlatform) async throws -> FaberProtocol.AuditReceipt
-    func subscribeMedia(session: String, codecPref: String, maxFps: Int) async throws -> MediaSubscribeReceipt
+    func subscribeMedia(session: String, codecPref: String, maxFps: Int,
+                        disconnected: @escaping @MainActor @Sendable (String) -> Void) async throws -> MediaSubscribeReceipt
     func addPin(
         projectId: String,
         session: String,
@@ -429,7 +430,9 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     func stopSession(session: String) async throws -> Bool {
         let value = try await call(method: "session.stop", params: .object(["session": .string(session)]), timeout: 180)
         struct StopResult: Codable { let ok: Bool }
-        return try decodeValue(StopResult.self, from: value).ok
+        let stopped = try decodeValue(StopResult.self, from: value).ok
+        if stopped { await mediaHub.detach(session: session) }
+        return stopped
     }
 
     func resumeSession(session: String) async throws -> Bool {
@@ -539,7 +542,8 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         return try decodeValue(FaberProtocol.AuditReceipt.self, from: try await call(method: "audit.run", params: .object(params)))
     }
 
-    func subscribeMedia(session: String, codecPref: String = "jpeg", maxFps: Int = 30) async throws -> MediaSubscribeReceipt {
+    func subscribeMedia(session: String, codecPref: String = "jpeg", maxFps: Int = 30,
+                        disconnected: @escaping @MainActor @Sendable (String) -> Void) async throws -> MediaSubscribeReceipt {
         let client = coreClient
         let socketPath = controlSocketURL.path
         let logsURL = daemonPaths.logsURL
@@ -552,7 +556,15 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
                 throw mapped
             }
         }.value
-        await mediaHub.attach(session: session, stream: stream)
+        await mediaHub.attach(session: session, stream: stream, reconnect: {
+            do {
+                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps, autoLaunch: false)
+            } catch let transport as POSIXError {
+                throw transport
+            } catch {
+                throw Self.mapClientError(error, socketPath: socketPath)
+            }
+        }, disconnected: disconnected)
         return MediaSubscribeReceipt(streamToken: "token-bound", generation: stream.generation)
     }
 
@@ -797,7 +809,8 @@ struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
     }
 
-    func subscribeMedia(session: String, codecPref: String, maxFps: Int) async throws -> MediaSubscribeReceipt {
+    func subscribeMedia(session: String, codecPref: String, maxFps: Int,
+                        disconnected: @escaping @MainActor @Sendable (String) -> Void) async throws -> MediaSubscribeReceipt {
         throw DaemonClientError.daemonUnavailable(socketPath: "sandbox", reason: Self.liveRuntimeUnavailableReason)
     }
 

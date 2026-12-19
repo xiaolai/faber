@@ -24,6 +24,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private(set) var subscriptions: [String] = []
     private(set) var inspectedEpochs: [UInt64] = []
     var suppliesLinuxInspection = false
+    var mediaError: DaemonClientError?
+    var disconnect: (@MainActor @Sendable (String) -> Void)?
     private(set) var changes: [(session: String, route: String?, theme: String?, viewport: [Int]?)] = []
     private(set) var stoppedSessions: [String] = []
     private(set) var provisionedPlatforms: [FaberPlatform] = []
@@ -171,8 +173,13 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         return try FaberProtocol.AuditReceipt(platform: platform, findings: [])
     }
 
-    func subscribeMedia(session: String, codecPref: String, maxFps: Int) async throws -> MediaSubscribeReceipt {
-        lock.withLock { subscriptions.append(session) }
+    func subscribeMedia(session: String, codecPref: String, maxFps: Int,
+                        disconnected: @escaping @MainActor @Sendable (String) -> Void) async throws -> MediaSubscribeReceipt {
+        lock.withLock {
+            subscriptions.append(session)
+            disconnect = disconnected
+        }
+        if let mediaError { throw mediaError }
         return MediaSubscribeReceipt(streamToken: "tok-\(session)", generation: 1)
     }
 
@@ -253,6 +260,39 @@ struct TargetLifecycleWorkbenchTests {
         return try FaberManifest.parse(yaml: yaml)
     }
 
+    @Test("Route picker intersects target declarations and rejects unrelated scenarios before RPC")
+    func routeScope() async throws {
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: { id: clients, name: Clients }
+        targets:
+          browser: { platform: web, app: "https://example.org" }
+          phone: { platform: ios, app: "org.example.phone" }
+          other: { platform: android, app: "org.example.other" }
+        routes:
+          phoneOnly:
+            title: Phone
+            phone: { open: "app://phone" }
+          shared:
+            title: Shared
+            browser: { open: "/" }
+            phone: { open: "app://shared" }
+        """)
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: MockTargetLifecycleBridge(), userDefaults: makeIsolatedDefaults())
+        vm.focusTarget("phone")
+        vm.selectedScreenId = "phoneOnly"
+        #expect(!vm.canBroadcastSelectedScreen)
+        vm.focusTarget("browser")
+        #expect(vm.orderedRouteIDs == ["shared"])
+        #expect(vm.selectedScreenId == "shared")
+        vm.selectedScreenId = "phoneOnly"
+        #expect(vm.selectedScreenId.isEmpty)
+        await vm.applyScenarioToScope()
+        #expect(vm.liveRuntimeGuidanceBanner != nil)
+        vm.applyScope = .allTargets
+        #expect(vm.orderedRouteIDs.isEmpty && vm.selectedScreenId.isEmpty)
+    }
+
     private func makeLinuxWorkbench(_ bridge: MockTargetLifecycleBridge) throws -> WorkbenchViewModel {
         let manifest = try FaberManifest.parse(yaml: """
         version: 1
@@ -297,6 +337,29 @@ struct TargetLifecycleWorkbenchTests {
         #expect(kde.staticFindingCount == 1 && kde.assetFindingCount == 1)
         #expect(vm.targetState(id: "gtk")?.auditReceipt == gnome.receipt)
         #expect(vm.lastStaticAuditSummary?.contains("Static checks only") == true)
+    }
+
+    @Test func mediaFailureCannotLeaveATileLiveOrInvalidateANewerSubscription() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        defer { vm.stopDaemonStreams() }
+        bridge.sessions = [
+            DaemonSessionSummary(session: "ours", targetId: "gtk", platform: "linux", epoch: 3,
+                                 device: "faber-linux-gnome", manifestPath: vm.sessionManifestURL?.path)
+        ]
+        bridge.mediaError = .rpcError(code: -32003, message: "Capture unavailable")
+        await vm.connectAndSyncWithDaemon()
+        #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
+        #expect(vm.targetState(id: "gtk")?.lastError?.contains("Capture unavailable") == true)
+        let retired = try #require(bridge.disconnect)
+        bridge.mediaError = nil
+        bridge.suppliesLinuxInspection = true
+        await vm.connectAndSyncWithDaemon()
+        retired("late failure")
+        #expect(vm.targetState(id: "gtk")?.mediaError == nil)
+        bridge.disconnect?("lost socket")
+        #expect(vm.targetState(id: "gtk")?.lastError == "lost socket")
+        #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
     }
 
     @Test("GNOME and KDE bind only the matching project, guest and media stream")

@@ -159,6 +159,24 @@ extension JSONRPCError {
     }
 }
 
+struct PreviewFailure {
+    let retry: Bool
+    let code: String?
+    let message: String
+
+    init(_ error: Error, consecutive: Int) {
+        let rpc = error as? JSONRPCError
+        code = rpc.map { String($0.code) }
+        if case LiveRuntimeError.ioFailed = error {
+            retry = consecutive < 3
+        } else {
+            retry = false
+        }
+        let detail = rpc?.message ?? error.localizedDescription
+        message = "Media frame capture failed: " + detail + (retry ? " Retrying capture." : "")
+    }
+}
+
 final class DaemonRouter: Sendable {
     let ledger: SQLiteLedger
     let artifacts: ArtifactStore
@@ -890,6 +908,7 @@ final class DaemonRouter: Sendable {
     private func startPreview(_ id: String) {
         guard previewing.withLock({ $0.insert(id).inserted }) else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
+            var failures = 0
             while let self {
                 do {
                     let sampled = try self.serialized(id) { () throws -> Bool? in
@@ -912,16 +931,26 @@ final class DaemonRouter: Sendable {
                         return frame.captureKind == .sampledPreview
                     }
                     guard let sampled else { return }
+                    failures = 0
                     Thread.sleep(forTimeInterval: sampled ? 1 : 1.0 / 30)
                 } catch {
+                    failures += 1
+                    let failure = PreviewFailure(error, consecutive: failures)
                     FaberErrorLog.log(
-                        level: .error,
+                        level: failure.retry ? .warn : .error,
                         source: .daemon,
                         component: "media.preview",
                         sessionId: id,
-                        message: "Media frame capture failed: \(error.localizedDescription)",
+                        errorCode: failure.code,
+                        message: failure.message,
                         directory: self.paths.logsURL
                     )
+                    if failure.retry {
+                        // The driver discarded the failed feed. Recheck the session,
+                        // subscribers and capture proof before opening another one.
+                        Thread.sleep(forTimeInterval: 0.25 * Double(failures))
+                        continue
+                    }
                     self.serialized(id) {
                         self.previewing.withLock { _ = $0.remove(id) }
                         self.media.end(session: id)

@@ -281,6 +281,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var appliedRouteID: String?
     var appliedAppearance: String?
     var linuxRefreshError: String?
+    var mediaTicket: UUID?
+    var mediaError: String?
 
     var displayTitle: String {
         desktop.map { "\($0.title) client" } ?? platform.displayTitle
@@ -289,6 +291,9 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     mutating func bindSession(_ id: String?) {
         guard sessionId != id else { return }
         sessionId = id
+        mediaTicket = nil
+        if lastError == mediaError { lastError = nil }
+        mediaError = nil
         epoch = 0
         frameGeneration = 0
         frameSeq = 0

@@ -1,12 +1,25 @@
 #if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import Testing
 @testable import FaberDaemonCore
 
 @Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
+    @Test func previewRetriesOnlyTransientCaptureAndKeepsRPCDetails() {
+        let timeout = LiveRuntimeError.ioFailed("No fresh mobile video frame.")
+        #expect(PreviewFailure(timeout, consecutive: 1).retry)
+        #expect(PreviewFailure(timeout, consecutive: 2).retry)
+        #expect(!PreviewFailure(timeout, consecutive: 3).retry)
+        let rpc = JSONRPCError(code: -32003, message: "ios capture requires wdaMJPEG")
+        let denied = PreviewFailure(rpc, consecutive: 1)
+        #expect(!denied.retry)
+        #expect(denied.code == "-32003")
+        #expect(denied.message.contains(rpc.message))
+    }
+
     @Test("Private sockets, checked credentials, fragmented requests and notification-safe batches")
     func control() throws {
         let fixture = try Fixture()

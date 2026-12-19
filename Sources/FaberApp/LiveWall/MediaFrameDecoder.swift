@@ -53,6 +53,8 @@ actor MediaStreamHub {
     private struct ActivePump {
         let id: UUID
         let stream: MediaStream
+        let reconnect: @Sendable () throws -> MediaStream
+        let disconnected: @MainActor @Sendable (String) -> Void
         var isReading: Bool = false
     }
 
@@ -64,14 +66,16 @@ actor MediaStreamHub {
         self.continuation = continuation
     }
 
-    func attach(session: String, stream: MediaStream) {
+    func attach(session: String, stream: MediaStream, reconnect: @escaping @Sendable () throws -> MediaStream,
+                disconnected: @escaping @MainActor @Sendable (String) -> Void) {
         let old = activeStreams[session]
-        let pump = ActivePump(id: UUID(), stream: stream, isReading: isListening)
+        let pump = ActivePump(id: UUID(), stream: stream, reconnect: reconnect,
+                              disconnected: disconnected, isReading: isListening)
         activeStreams[session] = pump
         old?.stream.close()
 
         if isListening {
-            spawnReader(session: session, id: pump.id, stream: stream)
+            spawnReader(session: session, pump: pump)
         }
     }
 
@@ -80,8 +84,12 @@ actor MediaStreamHub {
         for (session, var pump) in activeStreams where !pump.isReading {
             pump.isReading = true
             activeStreams[session] = pump
-            spawnReader(session: session, id: pump.id, stream: pump.stream)
+            spawnReader(session: session, pump: pump)
         }
+    }
+
+    func detach(session: String) {
+        activeStreams.removeValue(forKey: session)?.stream.close()
     }
 
     func stop() {
@@ -97,37 +105,67 @@ actor MediaStreamHub {
         isListening && activeStreams[session]?.id == id
     }
 
-    private func removeIfCurrent(session: String, id: UUID) {
-        if activeStreams[session]?.id == id {
-            activeStreams.removeValue(forKey: session)
-        }
+    private func replace(session: String, pump: ActivePump, with stream: MediaStream) -> Bool {
+        guard shouldContinue(session: session, id: pump.id) else { return false }
+        activeStreams[session] = ActivePump(id: pump.id, stream: stream, reconnect: pump.reconnect,
+                                            disconnected: pump.disconnected, isReading: true)
+        return true
     }
 
-    private func spawnReader(session: String, id: UUID, stream: MediaStream) {
+    private func finish(session: String, id: UUID, reason: String) async {
+        guard shouldContinue(session: session, id: id),
+              let pump = activeStreams.removeValue(forKey: session) else { return }
+        FaberErrorLog.log(level: .error, source: .app, component: "media.socket",
+                          sessionId: session, message: reason)
+        await pump.disconnected(reason)
+    }
+
+    private func spawnReader(session: String, pump: ActivePump) {
         let continuation = self.continuation
         Task.detached(priority: .userInitiated) { [weak self] in
-            defer {
-                stream.close()
-                Task { [weak self] in
-                    await self?.removeIfCurrent(session: session, id: id)
-                }
-            }
-            while true {
-                guard let self, await self.shouldContinue(session: session, id: id) else { break }
+            var stream = pump.stream
+            var retries = 0
+            var generation = stream.generation
+            defer { stream.close() }
+            while let self, await self.shouldContinue(session: session, id: pump.id) {
                 do {
                     let frame = try stream.readFrame()
+                    guard await self.shouldContinue(session: session, id: pump.id) else { return }
+                    generation = max(generation, frame.header.generation)
                     continuation.yield(frame)
                 } catch {
-                    if await self.shouldContinue(session: session, id: id) {
-                        FaberErrorLog.log(
-                            level: .warn,
-                            source: .app,
-                            component: "media.socket",
-                            sessionId: session,
-                            message: "Media socket disconnected: \(error.localizedDescription)"
-                        )
+                    let previous = stream
+                    stream.close()
+                    var reason = error.localizedDescription
+                    // Only a transport outage permits a new ticket. A retired reader
+                    // must never reclaim a target that was stopped or reattached.
+                    while error is POSIXError && retries < 3 {
+                        retries += 1
+                        try? await Task.sleep(for: .milliseconds(250 * retries * retries))
+                        guard await self.shouldContinue(session: session, id: pump.id) else { return }
+                        do {
+                            let next = try pump.reconnect()
+                            guard next.generation >= generation else {
+                                next.close()
+                                reason = "The replacement media stream has an older generation."
+                                break
+                            }
+                            guard await self.replace(session: session, pump: pump, with: next) else {
+                                next.close()
+                                return
+                            }
+                            stream = next
+                            generation = next.generation
+                            break
+                        } catch {
+                            reason = error.localizedDescription
+                            if !(error is POSIXError) { break }
+                        }
                     }
-                    break
+                    if stream === previous {
+                        await self.finish(session: session, id: pump.id, reason: "Media socket disconnected: " + reason)
+                        return
+                    }
                 }
             }
         }

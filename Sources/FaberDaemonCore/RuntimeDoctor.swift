@@ -167,12 +167,25 @@ public struct RuntimeDoctor: Sendable {
             guard inputs.platform == platform else { throw DoctorFailure.incompatible("Wrong runtime. \(retry)") }
             let identity = try inputs.identity()
             fingerprint = try identity.fingerprint
-            if !deep, let old = try ledger.runtimeCapability(platform),
+            if let old = try ledger.runtimeCapability(platform),
                old.platform == platform, old.fingerprint == fingerprint, old.status == "VERIFIED",
                old.quarantined.isEmpty, Set(old.passed) == required.all,
                wall.load().runtimeCapabilities?[platform.rawValue] == old,
                try pair.matches(identity) {
-                return DoctorPlatformReport(old, steps: steps + ["cache"], cacheHit: true)
+                if !deep {
+                    return DoctorPlatformReport(old, steps: steps + ["cache"], cacheHit: true)
+                }
+                // A mobile preview validates the receipt and retained pair on each frame.
+                // Don't revoke a matching proof under an active guest to run a disposable
+                // canary. Return a non-success to the caller requesting fresh evidence.
+                if [.ios, .android, .harmony].contains(platform),
+                   try !ledger.sessions(platform: platform).isEmpty {
+                    let deferred = RuntimeCapability(platform: platform, fingerprint: fingerprint,
+                        checkedAt: Self.timestamp(), status: "UNKNOWN", passed: [],
+                        quarantined: required.all.sorted(),
+                        remediation: "Stop the active \(platform.rawValue) session before running doctor --deep.")
+                    return DoctorPlatformReport(deferred, steps: steps + ["active-session"])
+                }
             }
             // Invalidate both views before discovery, including forced rechecks.
             try invalidate(platform)

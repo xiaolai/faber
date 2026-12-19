@@ -110,6 +110,12 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
         lock.withLock { webEpoch }
     }
 
+    func dropMedia(session: String) {
+        if let fd = lock.withLock({ sessionMediaFDs.removeValue(forKey: session) }) {
+            Darwin.close(fd)
+        }
+    }
+
     func pushMediaFrame(
         sessionId: String,
         captureKind: CaptureKind = .continuousVideo,
@@ -567,6 +573,26 @@ struct WorkbenchDaemonSyncTests {
         try await Task.sleep(nanoseconds: 80_000_000)
         #expect(vm.targetState(id: "webDesktop")?.frameSeq == 1)
         vm.toggleHoldLiveFrame()
+
+        // A daemon restart breaks all media sockets. Reconnect each independently
+        // using a fresh ticket without replaying session.start or target.set.
+        server.dropMedia(session: "s-web-1")
+        server.dropMedia(session: "s-harm-1")
+        for (sid, id) in [("s-web-1", "webDesktop"), ("s-harm-1", "harmonyPhone")] {
+            for _ in 0..<80 {
+                if (try? server.pushMediaFrame(sessionId: sid, captureKind: .continuousVideo,
+                                               generation: 1, seq: 3, width: 1440, height: 900)) != nil { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            for _ in 0..<40 {
+                if vm.targetState(id: id)?.frameSeq == 3 { break }
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            #expect(vm.targetState(id: id)?.frameSeq == 3)
+        }
+        #expect(server.methodsCalled.filter { $0 == "media.subscribe" }.count == 4)
+        #expect(!server.methodsCalled.contains("session.start"))
+        #expect(!server.methodsCalled.contains("target.set"))
 
         // While Applying, lastGoodFrame remains intact (never nil/blank spinner)
         vm.beginApplyingState(targetIds: ["webDesktop"])

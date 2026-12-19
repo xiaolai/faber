@@ -73,10 +73,12 @@ extension WorkbenchViewModel {
             await refreshRuntimeCapabilities()
 
             for session in sessions where targetState(id: session.targetId)?.sessionId == session.session {
-                _ = try? await daemonClient.subscribeMedia(session: session.session, codecPref: "jpeg", maxFps: 30)
+                if targetState(id: session.targetId)?.isAsleep == false {
+                    await subscribePreview(targetId: session.targetId, session: session.session)
+                }
             }
 
-            if let focused = focusedTarget, let sid = focused.sessionId, focused.linuxRefreshError == nil,
+            if let focused = focusedTarget, let sid = focused.sessionId, focused.linuxRefreshError == nil, focused.mediaError == nil,
                sessions.contains(where: { $0.session == sid && $0.epoch == focused.epoch }) {
                 await refreshInspectionAndAudit(targetId: focused.id, sessionId: sid, epoch: focused.epoch)
             }
@@ -177,6 +179,11 @@ extension WorkbenchViewModel {
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
                 targets[idx].isAsleep = (status == "asleep" || status == "paused")
+                if let error = targets[idx].mediaError {
+                    targets[idx].lastError = error
+                    targets[idx].statusWord = .issues
+                    continue
+                }
                 if targets[idx].linuxRefreshError != nil || (preservingErrors && targets[idx].lastError != nil) {
                     continue
                 }
@@ -241,7 +248,32 @@ extension WorkbenchViewModel {
         }
     }
 
+    private func subscribePreview(targetId: String, session: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == session }) else { return }
+        let ticket = UUID()
+        targets[idx].mediaTicket = ticket
+        if targets[idx].lastError == targets[idx].mediaError { targets[idx].lastError = nil }
+        if targets[idx].mediaError != nil && targets[idx].lastError == nil {
+            targets[idx].statusWord = targets[idx].captureKind == .sampledPreview ? .sampled : .live
+        }
+        targets[idx].mediaError = nil
+        let failed: @MainActor @Sendable (String) -> Void = { [weak self] message in
+            guard let self, let i = self.targets.firstIndex(where: { $0.mediaTicket == ticket }),
+                  self.targets[i].lifecycleOperation != .stopping, !self.targets[i].isAsleep else { return }
+            self.targets[i].mediaError = message
+            self.targets[i].lastError = message
+            self.targets[i].statusWord = .issues
+        }
+        do {
+            _ = try await daemonClient.subscribeMedia(session: session, codecPref: "jpeg", maxFps: 30,
+                                                      disconnected: failed)
+        } catch {
+            failed("Media subscription failed: " + error.localizedDescription)
+        }
+    }
+
     func stopDaemonStreams() {
+        for idx in targets.indices { targets[idx].mediaTicket = nil }
         mediaConsumerTask?.cancel()
         mediaConsumerTask = nil
         daemonClient.stopMediaStreamListener()
@@ -522,6 +554,10 @@ extension WorkbenchViewModel {
                             detail: "\(targets[idx].displayTitle): unverified \(unverified.joined(separator: ", "))"
                         )
                     }
+                    if targets[idx].mediaError != nil {
+                        await subscribePreview(targetId: id, session: sid)
+                        guard let current = targetState(id: id), current.sessionId == sid, current.mediaError == nil else { continue }
+                    }
                     await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: targets[idx].epoch)
                 }
             } catch {
@@ -586,7 +622,8 @@ extension WorkbenchViewModel {
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].unverifiedSettings = []
             targets[updatedIdx].statusWord = captureKind == .sampledPreview ? .sampled : .live
-            _ = try? await daemonClient.subscribeMedia(session: summary.session, codecPref: "jpeg", maxFps: 30)
+            await subscribePreview(targetId: summary.targetId, session: summary.session)
+            guard targetState(id: target.id)?.mediaError == nil else { return }
             await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
         } catch {
             guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
