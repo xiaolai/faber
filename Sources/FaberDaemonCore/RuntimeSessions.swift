@@ -293,6 +293,23 @@ struct RuntimeSessions: SessionRuntime {
         }
     }
 
+    /// Start on the declared app instead of inspecting the simulator launcher.
+    /// An absent app leaves the guest available for installation or a route.
+    static func launchInstalledSimulatorApp(_ live: LiveSession, device: String, app: String,
+                                            executor: any RuntimeCommandExecutor) throws {
+        let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
+        guard live.platform == .ios, live.host == "local", UUID(uuidString: device) != nil,
+              live.device == device, live.metadata["simulator"] == device, live.metadata["bundleId"] == bundle else {
+            throw JSONRPCError.invalid("Simulator or application binding changed before launch.")
+        }
+        let container = try executor.execute(.init(executable: "xcrun",
+            arguments: ["simctl", "get_app_container", device, bundle, "app"]))
+        guard container.exitCode == 0,
+              container.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(".app") else { return }
+        let launch = try executor.execute(.init(executable: "xcrun", arguments: ["simctl", "launch", device, bundle]))
+        guard launch.exitCode == 0 else { throw JSONRPCError.offline("Could not launch the declared Simulator app.") }
+    }
+
     func start(_ request: SessionStart) throws -> LiveSession {
         let target = try request.manifestPath.map { path -> FaberManifest.Target in
             let manifest = try FaberManifest.load(from: URL(fileURLWithPath: path))
@@ -411,6 +428,13 @@ struct RuntimeSessions: SessionRuntime {
             }
             var prepare: ((LiveSession) throws -> [String: String])? = pilot.map { fixture in
                 { live in try fixture.launch(live, native: self.native) }
+            }
+            if platform == .ios, prepare == nil, let device = options.device, let app = target?.app,
+               app == options.bundleId {
+                prepare = { live in
+                    try Self.launchInstalledSimulatorApp(live, device: device, app: app, executor: self.windows.executor)
+                    return [:]
+                }
             }
             if let preview {
                 guard !((try manager.loadSessions()).contains {

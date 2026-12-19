@@ -39,6 +39,28 @@ struct MobileGuestStopTests {
         }
     }
 
+    @Test func launchRequiresAnInstalledAppOnTheSelectedLocalSimulator() throws {
+        let bundle = "org.example.fixture"
+        let live = LiveSession(sessionId: "mobile", platform: .ios, device: udid, posture: .phone,
+            host: "local", status: "running", startedAt: "", metadata: ["simulator": udid, "bundleId": bundle])
+        let installed = Commands(["/Test/Fixture.app\n", "org.example.fixture: 111"])
+        try RuntimeSessions.launchInstalledSimulatorApp(live, device: udid, app: bundle, executor: installed)
+        #expect(installed.issued.withLock { $0 } == [
+            ["xcrun", "simctl", "get_app_container", udid, bundle, "app"],
+            ["xcrun", "simctl", "launch", udid, bundle]
+        ])
+        let missing = Commands([""])
+        try RuntimeSessions.launchInstalledSimulatorApp(live, device: udid, app: bundle, executor: missing)
+        #expect(missing.issued.withLock { $0.count } == 1)
+        let refused = Commands([])
+        for (device, app) in [(UUID().uuidString, bundle), (udid, "org.other.app"), ("booted", bundle)] {
+            #expect(throws: JSONRPCError.self) {
+                try RuntimeSessions.launchInstalledSimulatorApp(live, device: device, app: app, executor: refused)
+            }
+        }
+        #expect(refused.issued.withLock { $0.isEmpty })
+    }
+
     private func fixture(_ platform: LivePlatform, _ device: String, _ commands: Commands,
                          shared: Bool = false, host: String = "local",
                          metadata: [String: String] = [:]) throws -> (RuntimeSessions, Session, LiveSessionManager) {
