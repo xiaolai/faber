@@ -29,9 +29,11 @@ def lease_cases():
 
 def cases():
     for row in lease_cases():
-        yield row + (0,) * 4
+        yield row + (0,) * 8
     for vm in itertools.product(range(4), range(3), range(13), range(3)):
-        yield (0,) * 29 + vm
+        yield (0,) * 29 + vm + (0,) * 4
+    for facts in itertools.product(range(4), range(2), range(2), range(14)):
+        yield (0,) * 33 + facts
 
 
 def checkpoint(op, status, step, outcome):
@@ -67,7 +69,10 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     cancellation = [1, 2, 2, 2, 2, 2, 2, 0, 0][state]
     refund = verified * (1 + cancel + 2 * int(release and not (queued or occupied)))
     schedule = [int(not cancel and not (fg and blocked)), 2 * fg, 3, 2, 4 + fg][stage]
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm), [1,7,7,7,3,7,7,0,0][state]]
+    phase, durable, flag, kind = vm[4:]
+    plan = [2 if flag else durable, 2 if kind < 9 else 3 * durable,
+            3, 2 if flag and kind == 1 else 0][phase]
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan]
 
 
 def compare(rows, model, rust):

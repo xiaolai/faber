@@ -80,12 +80,27 @@ fn main() -> Result<(), &'static str> {
                 .parse()
                 .map_err(|_| "invalid VM fact")?;
         }
-        if fields.next().is_some() {
-            return Err("trailing facts");
-        }
         let [op, status, step, outcome] = vm;
         let effect = checkpoint(op, status, step, outcome).ok_or("invalid VM facts")? as u8;
-        println!("[{prefix},{effect},{}]", lease.occupancy());
+        let occupancy = lease.occupancy();
+        if fields.clone().next().is_none() {
+            println!("[{prefix},{effect},{occupancy}]");
+            continue;
+        }
+        let mut launch = [0u8; 4];
+        for v in &mut launch {
+            *v = fields
+                .next()
+                .ok_or("short launch facts")?
+                .parse()
+                .map_err(|_| "invalid launch fact")?;
+        }
+        let [phase, durable, flag, kind] = launch;
+        if fields.next().is_some() || phase > 3 || durable > 1 || flag > 1 || kind > 13 {
+            return Err("invalid reservation facts");
+        }
+        let plan = faber_vm_reservation_v1(phase, durable, flag, kind);
+        println!("[{prefix},{effect},{occupancy},{plan}]");
     }
     Ok(())
 }

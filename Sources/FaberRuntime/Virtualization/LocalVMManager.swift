@@ -1,4 +1,5 @@
 import FaberProtocol
+import FaberRust
 import Darwin
 import Foundation
 import Synchronization
@@ -258,7 +259,7 @@ public struct LocalVMManager: Sendable {
         case .qemuHVF: result = try qemuBackend.stop(vmName: vmName)
         case nil: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
         }
-        if result.ok, result.state == "stopped" {
+        if Self.releasesStoppedGuest(result) {
             let id = reservationID(platform.rawValue, vmName)
             let guestKey = Self.canonicalGuestKey(platform: meta.faberPlatform, vmName: vmName)
             try? reservationCoordinator?.confirmVMStopped(platform: meta.faberPlatform, guestId: guestKey, verified: true)
@@ -311,7 +312,7 @@ public struct LocalVMManager: Sendable {
             vmName: RuntimeInputSanitizer.validateDeviceIdentifier(vmName),
             expectedPID: expectedPID
         )
-        if result.ok, result.state == "stopped" {
+        if Self.releasesStoppedGuest(result) {
             let id = reservationID("windows", vmName)
             let guestKey = Self.canonicalGuestKey(platform: .windows, vmName: vmName)
             try? reservationCoordinator?.confirmVMStopped(platform: .windows, guestId: guestKey, verified: true)
@@ -343,78 +344,85 @@ public struct LocalVMManager: Sendable {
         vmRootDirectory.appendingPathComponent(platform).appendingPathComponent(name).path
     }
 
-    private static func isPreLaunchRefusal(_ error: Error) -> Bool {
-        if error is ResourceGovernor.Refusal {
-            return true
-        }
-        if let runtimeError = error as? LiveRuntimeError {
-            switch runtimeError {
-            case .invalidInput, .invalidRemoteHost, .missingTool, .sandboxRestricted,
-                 .adapterNotImplemented, .routeNotFound, .flowNotFound, .platformNotSupportedForRoute:
-                return true
-            case .sessionNotFound, .commandFailed, .ioFailed:
-                return false
-            }
-        }
-        return false
+    private enum ReservationEffect: UInt8 {
+        case retain, confirm, release, reprobe
     }
 
-    private func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
-                                temporary: Bool = false,
-                                _ operation: () throws -> T) throws -> T {
+    private static func releasesStoppedGuest(_ result: LocalVMActionReceipt) -> Bool {
+        faber_vm_reservation_v1(3, 0, result.state == "stopped" ? 1 : 0, result.ok ? 1 : 0)
+            == ReservationEffect.release.rawValue
+    }
+
+    // Preserve the backend error identity. Rust decides refund eligibility.
+    private static func launchErrorTag(_ error: Error) -> UInt8 {
+        if error is ResourceGovernor.Refusal { return 0 }
+        guard let runtime = error as? LiveRuntimeError else { return 12 }
+        switch runtime {
+        case .invalidInput: return 1
+        case .invalidRemoteHost: return 2
+        case .missingTool: return 3
+        case .sandboxRestricted: return 4
+        case .adapterNotImplemented: return 5
+        case .routeNotFound: return 6
+        case .flowNotFound: return 7
+        case .platformNotSupportedForRoute: return 8
+        case .sessionNotFound: return 9
+        case .commandFailed: return 10
+        case .ioFailed: return 11
+        }
+    }
+
+    func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
+                        temporary: Bool = false, _ operation: () throws -> T) throws -> T {
         let id = reservationID(platform.rawValue, name)
         let guestKey = Self.canonicalGuestKey(platform: platform, vmName: name)
-        let configuredRAM = ram ?? (8 * ResourceGovernor.gib)
-        if let coordinator = reservationCoordinator {
-            let leaseId = try coordinator.reserveVMStart(
-                platform: platform,
-                guestId: guestKey,
-                hostGuestRAMBytes: ram,
-                at: vmRootDirectory
+        let lease = try reservationCoordinator?.reserveVMStart(
+            platform: platform, guestId: guestKey, hostGuestRAMBytes: ram, at: vmRootDirectory
+        )
+        if lease == nil {
+            let budget = ResourceGovernor.WorkloadBudget(
+                workloadId: id, guestId: id, kind: .vmGuest,
+                hostGuestReservation: .init(platform: platform, guestRAMBytes: ram)
             )
-            do {
-                let result = try operation()
-                if temporary {
-                    try coordinator.failVMStart(leaseId: leaseId, confirmedNotRunning: true)
-                } else {
+            _ = try governor.admitWorkload(budget, at: vmRootDirectory)
+        }
+
+        func settle(_ phase: UInt8, error: Error? = nil) throws {
+            let code = faber_vm_reservation_v1(phase, lease == nil ? 0 : 1, temporary ? 1 : 0,
+                                               error.map(Self.launchErrorTag) ?? 13)
+            let effect = ReservationEffect(rawValue: code) ?? .retain
+            if let coordinator = reservationCoordinator, let lease {
+                switch effect {
+                case .retain: break
+                case .confirm:
                     try coordinator.confirmVMStarted(
-                        leaseId: leaseId,
-                        guestId: guestKey,
-                        configuredRAMBytes: configuredRAM,
-                        processId: nil,
-                        processIdentity: id
+                        leaseId: lease, guestId: guestKey, configuredRAMBytes: ram ?? (8 * ResourceGovernor.gib),
+                        processId: nil, processIdentity: id
                     )
+                case .release, .reprobe:
+                    try coordinator.failVMStart(leaseId: lease, confirmedNotRunning: effect == .release)
                 }
-                return result
-            } catch {
-                try? coordinator.failVMStart(
-                    leaseId: leaseId,
-                    confirmedNotRunning: Self.isPreLaunchRefusal(error)
-                )
-                throw error
+            } else if effect == .release {
+                governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+                governor.release(id)
             }
         }
-        let budget = ResourceGovernor.WorkloadBudget(
-            workloadId: id,
-            guestId: id,
-            kind: .vmGuest,
-            hostGuestReservation: .init(platform: platform, guestRAMBytes: ram)
-        )
-        _ = try governor.admitWorkload(budget, at: vmRootDirectory)
+
+        let result: T
         do {
-            let result = try operation()
-            if temporary {
-                governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
-                governor.release(id)
-            }
-            return result
+            result = try operation()
         } catch {
-            if Self.isPreLaunchRefusal(error) {
-                governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
-                governor.release(id)
-            }
+            try? settle(1, error: error)
             throw error
         }
+        do {
+            try settle(0)
+        } catch {
+            // The backend already returned. A failed ledger write cannot prove exit.
+            try? settle(2, error: error)
+            throw error
+        }
+        return result
     }
 
     private func inventoryGuest(_ platform: LivePlatform, _ name: String,

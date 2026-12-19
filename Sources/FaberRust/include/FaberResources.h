@@ -14,3 +14,9 @@ uint8_t faber_evict_before_v1(uint8_t pressure, uint64_t priority, uint64_t last
 uint8_t faber_observation_input_allowed_v1(uint8_t session, uint8_t frame, uint8_t input);
 uint8_t faber_host_allowed_v1(uint8_t opt_in);
 uint8_t faber_transport_dispatch_v1(uint8_t pending);
+
+// Phase 0 operation succeeded, 1 backend failed, 2 confirmation failed,
+// 3 stop receipt. Flag is temporary for launches, stopped for stop receipts.
+// Kind is error tag (0..8 preflight, 9+ uncertain), or receipt.ok for stop.
+// Returns 0 retain, 1 record running, 2 release, 3 require recovery probe.
+uint8_t faber_vm_reservation_v1(uint8_t phase, uint8_t durable, uint8_t flag, uint8_t kind);

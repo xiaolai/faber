@@ -283,6 +283,7 @@ struct ResourceGovernorTests {
                 processIdentity: String?
             ) throws {
                 events.withLock { $0.append("confirm:\(leaseId)") }
+                throw LiveRuntimeError.invalidInput("Acknowledgement rejected after launch")
             }
             func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {
                 events.withLock { $0.append("fail:\(leaseId):\(confirmedNotRunning)") }
@@ -317,5 +318,23 @@ struct ResourceGovernorTests {
         let recorded = spy.events.withLock { $0 }
         #expect(recorded.first == "reserve:windows")
         #expect(recorded.contains("fail:lease-spy-1:true"))
+
+        spy.events.withLock { $0.removeAll() }
+        #expect(throws: LiveRuntimeError.self) {
+            try manager.admittingVM(.windows, name: "started", ram: nil) {}
+        }
+        #expect(spy.events.withLock { $0 } == ["reserve:windows", "confirm:lease-spy-1", "fail:lease-spy-1:false"])
+
+        spy.events.withLock { $0.removeAll() }
+        #expect(throws: LiveRuntimeError.self) {
+            try manager.admittingVM(.windows, name: "unknown", ram: nil) {
+                throw LiveRuntimeError.ioFailed("Lost launch reply")
+            }
+        }
+        #expect(spy.events.withLock { $0 } == ["reserve:windows", "fail:lease-spy-1:false"])
+
+        spy.events.withLock { $0.removeAll() }
+        try manager.admittingVM(.windows, name: "temporary", ram: nil, temporary: true) {}
+        #expect(spy.events.withLock { $0 } == ["reserve:windows", "fail:lease-spy-1:true"])
     }
 }

@@ -274,3 +274,30 @@ fn checkpoint_rejects_invalid_inputs() {
         assert_eq!(checkpoint(facts.0, facts.1, facts.2, facts.3), None);
     }
 }
+
+/// A failed acknowledgement after launch is never proof of guest exit.
+/// 0 retain, 1 record running, 2 release, 3 require recovery probe.
+#[no_mangle]
+pub extern "C" fn faber_vm_reservation_v1(phase: u8, durable: u8, flag: u8, kind: u8) -> u8 {
+    match phase {
+        0 if flag == 1 => 2,
+        0 if durable == 1 && flag == 0 => 1,
+        1 if kind <= 8 => 2,
+        1 if durable == 1 => 3,
+        2 => 3,
+        3 if flag == 1 && kind == 1 => 2,
+        _ => 0,
+    }
+}
+
+#[test]
+fn launch_ack_failure_cannot_refund() {
+    for kind in 0..=u8::MAX {
+        assert_eq!(faber_vm_reservation_v1(2, 1, 0, kind), 3);
+        assert_eq!(
+            faber_vm_reservation_v1(1, 1, 0, kind),
+            if kind <= 8 { 2 } else { 3 }
+        );
+        assert_eq!(faber_vm_reservation_v1(3, 1, 0, kind), 0);
+    }
+}

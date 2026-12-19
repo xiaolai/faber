@@ -20,3 +20,14 @@ The additional lease contracts cover restart probes, durable cancellation, verif
 The checkpoint contract covers snapshot, restore, suspend and resume, including every effect outcome. In particular, a failed resume invokes ledger, lease and RAM compensation in order. Unverified resume skips all refunds. The differential checks every operation, initial status, effect and outcome against independent sequences.
 
 The final occupancy result encodes active (1), charged (2), and foreground (4). Queued leases hold only a place in the queue and suspended leases retain their storage reservation. Unknown state codes conservatively retain all three flags.
+
+The 37-field reservation rows append phase, durable coordinator presence,
+temporary status, and error tag. For a stop receipt the last two values encode
+stopped and successful. The tenth output selects retention, confirmation,
+release or recovery. The extra 224 cases cover each phase, both flags and all
+14 tags. The host maps backend errors into tags and executes the selected effect.
+A failed confirmation after a successful launch always requires a probe.
+Run `bash verification/resources/negative.sh "$RATTLE_SOURCE"` to check that
+the proof rejects a refund at that point. The proof covers the effect selection.
+It relies on the adapter correctly distinguishing refusals from uncertain
+launch outcomes and on a later recovery probe when persistence fails.
