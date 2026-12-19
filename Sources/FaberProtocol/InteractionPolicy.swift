@@ -19,6 +19,8 @@ extension InteractionPolicy {
 
         private var stage: UInt8 = 0
 
+        package init() {}
+
         package mutating func advance(_ action: Action) -> Action? {
             let step = faber_route_step_v1(0, stage, action.rawValue)
             guard step.accepted == 1, let next = Action(rawValue: step.next_action) else { return nil }

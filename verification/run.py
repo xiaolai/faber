@@ -17,7 +17,7 @@ DEPTH = 8
 DOMAINS = {
     "visual": dict(cases=143258, pixelCases=131072),
     "policy": dict(opticalCases=15625),
-    "resources": dict(cases=168378),
+    "resources": dict(cases=168602),
     "workbench": dict(workbenchCases=34656),
     "parity": dict(cases=2088, flagCombinations=64),
     "project": dict(cases=3920),
@@ -25,7 +25,7 @@ DOMAINS = {
     "conformance": dict(conformanceCases=8192),
     "icon": dict(iconCases=25227),
     "history": dict(historyCases=64),
-    "storage": dict(storageCases=4756),
+    "storage": dict(storageCases=5012),
     "live": dict(cases=1792),
 }
 ATLAS = ROOT / "verification/ux_atlas_out/ux_atlas_state.json"
