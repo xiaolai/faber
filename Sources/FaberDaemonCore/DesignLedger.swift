@@ -15,16 +15,58 @@ public struct DesignInvariantReport: Equatable, Sendable {
     public let invalidJobLinkOpIds: [String]
 
     public var isClean: Bool {
-        invalidVerifiedEvidenceIds.isEmpty
-            && duplicateOperationKeys.isEmpty
-            && orphanOrMismatchedOpIds.isEmpty
-            && invalidJobLinkOpIds.isEmpty
+        faber_design_invariant_v1(!invalidVerifiedEvidenceIds.isEmpty, !duplicateOperationKeys.isEmpty,
+                                  !orphanOrMismatchedOpIds.isEmpty, !invalidJobLinkOpIds.isEmpty)
     }
 }
 
 // MARK: - SQLiteLedger Design Extension (WI-002)
 
 extension SQLiteLedger {
+    private static func advance(_ base: Int64, by delta: Int64, counter: Bool = false) throws -> Int64 {
+        let value = faber_design_advance_v1(base, delta)
+        guard value > 0, !counter || value <= DesignContract.maxSafeCounter else {
+            throw DesignContractError.domain(code: .invalidInput, message: "Invalid design interval or counter overflow.")
+        }
+        return value
+    }
+
+    private static func sessionStatus(_ decision: UInt32) -> String {
+        switch decision {
+        case 0, 4: "active"
+        case 1: "closed"
+        case 2: "frozen"
+        default: "expired"
+        }
+    }
+
+    private static func checkSessionStatus(_ status: UInt32) throws {
+        switch status {
+        case 1: return
+        case 6:
+            throw DesignContractError.domain(code: .invalidInput, message: "Invalid design interval or counter overflow.")
+        case 7:
+            throw DesignContractError.domain(code: .invalidInput, message: "Multiple running sessions match this project and target.",
+                                             hint: "Stop duplicate targets before opening a design session.")
+        default: throw Failure.corruptRecord
+        }
+    }
+
+    private func createSessionLocked(_ request: DesignRequest, project: String, operation: String, owner: String,
+                                     writer: String, now: Int64, ttl: Int64, job: Bool) throws -> (String, Int64, String?) {
+        let (status, row) = try db.service(job ? .jobSession : .openSession, [
+            job ? nil : request.session, "\(FaberRuntimeProfile.current.sessionPrefix)ds-", project, request.targetId,
+            owner, writer, String(ttl), request.sceneDigest, request.sourceDigest, request.buildId, String(now),
+        ])
+        if status == 4, let id = request.session {
+            throw DesignContractError.domain(code: .busy, message: "Design session '\(id)' already exists.",
+                                             operationId: operation, session: id)
+        }
+        try Self.checkSessionStatus(status)
+        guard row.count == 3, let id = row[0], let expiry = row[1].flatMap(Int64.init) else { throw Failure.corruptRecord }
+        return (id, expiry, row[2])
+    }
+
 
 
     public static let defaultFrameFreshnessMs: Int64 = 300_000
@@ -98,7 +140,7 @@ extension SQLiteLedger {
                 )
             }
             let capAt = capturedAt ?? now
-            let expAt = expiresAt ?? (capAt + Self.defaultFrameFreshnessMs)
+            let expAt = try expiresAt ?? Self.advance(capAt, by: Self.defaultFrameFreshnessMs)
             try query(.saveFrameProvenance,
                 [
                     digest, projectId, sessionId,
@@ -124,7 +166,7 @@ extension SQLiteLedger {
     /// Executes the exact 4 integrity invariant queries from the Faber Local Design Plan.
     /// All 4 queries MUST return empty sets on a healthy ledger.
     public func verifyDesignInvariants() throws -> DesignInvariantReport {
-        try lock.withLock {
+        try transaction {
             let q1 = try query(.invalidVerifiedEvidence).compactMap { $0[0] }
 
             let q2 = try query(.duplicateOperations).compactMap { row -> String? in
@@ -315,34 +357,10 @@ extension SQLiteLedger {
             if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
                 return try annotateReplayValidityLocked(existing, projectId: projectId, now: now)
             }
-            let sessionId: String
-            if let requestedSession = request.session {
-                let exists = try !query(.designSessionExists, [requestedSession]).isEmpty
-                if exists {
-                    throw DesignContractError.domain(
-                        code: .busy,
-                        message: "Design session '\(requestedSession)' already exists.",
-                        operationId: operationId,
-                        session: requestedSession
-                    )
-                }
-                sessionId = requestedSession
-            } else {
-                sessionId = try db.nextID(table: "design_sessions", prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds-")
-            }
-
-            let expiresAt = now + ttlMs
-            try query(.openDesignSession,
-                [
-                    sessionId, projectId, request.targetId, ownerId, writerId,
-                    String(expiresAt), request.sceneDigest, request.sourceDigest, request.buildId, String(now),
-                ]
+            let (sessionId, expiresAt, boundSession) = try createSessionLocked(
+                request, project: projectId, operation: operationId, owner: ownerId, writer: writerId,
+                now: now, ttl: ttlMs, job: false
             )
-
-            let boundSession = try request.targetId.flatMap { try uniqueLiveTargetLocked(project: projectId, target: $0) }
-            if let id = boundSession {
-                try query(.bindDesignSession, [sessionId, id])
-            }
             let receipt = DesignReceipt(
                 op: .open,
                 status: "opened",
@@ -414,15 +432,10 @@ extension SQLiteLedger {
                 now: now,
                 allowFrozen: true
             )
-            let nextGeneration = lease.leaseGeneration + 1
-            let nextExpiresAt = now + ttlMs
-            try query(.renewDesignLease,
-                [
-                    String(nextGeneration), String(nextExpiresAt), String(now),
-                    sessionId, projectId, String(epoch), String(leaseGeneration),
-                ]
-            )
-            guard db.changes == 1 else {
+            let (status, row) = try db.service(.renewLease, [
+                sessionId, projectId, String(epoch), String(leaseGeneration), String(now), String(ttlMs),
+            ])
+            if status == 4 {
                 throw DesignContractError.domain(
                     code: .staleBase,
                     message: "Lease generation changed concurrently; refresh status.",
@@ -431,6 +444,9 @@ extension SQLiteLedger {
                     epoch: epoch
                 )
             }
+            try Self.checkSessionStatus(status)
+            guard row.count == 2, let nextGeneration = row[0].flatMap(Int64.init),
+                  let nextExpiresAt = row[1].flatMap(Int64.init) else { throw Failure.corruptRecord }
             let receipt = DesignReceipt(
                 op: .renew,
                 status: "renewed",
@@ -499,9 +515,7 @@ extension SQLiteLedger {
                 now: now,
                 allowFrozen: true
             )
-            try query(.closeDesignSession,
-                [String(now), sessionId, projectId]
-            )
+            try Self.checkSessionStatus(db.service(.closeSession, [String(now), sessionId, projectId]).status)
             // Note: Dedup records in design_ops are intentionally preserved after close so late replays
             // return the stored receipt rather than executing a new mutation.
             let receipt = DesignReceipt(
@@ -555,12 +569,9 @@ extension SQLiteLedger {
     }
 
     private func uniqueLiveTargetLocked(project: String, target: String) throws -> String? {
-        let matches = try query(.findLiveTarget, [project, target])
-        guard matches.count <= 1 else {
-            throw DesignContractError.domain(code: .invalidInput, message: "Multiple running sessions match this project and target.",
-                                             hint: "Stop duplicate targets before opening a design session.")
-        }
-        return matches.first?[0]
+        let (status, row) = try db.service(.liveTarget, [project, target])
+        try Self.checkSessionStatus(status)
+        return row.first ?? nil
     }
 
     private func boundTargetLocked(project: String, session: String) throws -> String? {
@@ -713,7 +724,7 @@ extension SQLiteLedger {
                 )
             }
 
-            let nextRevision = baseRevision + 1
+            let nextRevision = try Self.advance(baseRevision, by: 1, counter: true)
             let evidenceId = try db.nextID(table: "design_evidence", prefix: "ev-")
             let sceneDigest = request.sceneDigest ?? lease.sceneDigest
             let sourceDigest = request.sourceDigest ?? lease.sourceDigest
@@ -783,7 +794,7 @@ extension SQLiteLedger {
                         epoch: lease.epoch
                     )
                 }
-                let expAt = frameExpiresAt ?? (now + Self.defaultFrameFreshnessMs)
+                let expAt = try frameExpiresAt ?? Self.advance(now, by: Self.defaultFrameFreshnessMs)
                 try query(.saveFrameProvenance,
                     [
                         storedDigest, projectId, sessionId,
@@ -864,7 +875,9 @@ extension SQLiteLedger {
                     else {
                         throw Failure.corruptRecord
                     }
-                    guard provProject == projectId else {
+                    let provenance = faber_design_provenance_v1(provProject == projectId, matching[1] == sessionId,
+                                                                now, provExpiresAt, capturedAt)
+                    guard provenance != 1 else {
                         throw DesignContractError.domain(
                             code: .unauthorized,
                             message: "Frame artifact '\(requestedDigest)' belongs to project '\(provProject)', not '\(projectId)'.",
@@ -873,7 +886,7 @@ extension SQLiteLedger {
                             epoch: lease.epoch
                         )
                     }
-                    guard provExpiresAt > now, capturedAt <= now + 5_000 else {
+                    guard provenance == 0 else {
                         throw DesignContractError.domain(
                             code: .missingEvidence,
                             message: "Frame artifact '\(requestedDigest)' is stale or expired (expiresAt=\(provExpiresAt), now=\(now)).",
@@ -918,13 +931,13 @@ extension SQLiteLedger {
                 verified: verified
             )
 
-            try query(.advanceDesignRevision,
-                [
-                    String(nextRevision), sceneDigest, sourceDigest, buildId, String(now),
-                    sessionId, projectId, String(epoch), String(leaseGeneration), String(baseRevision),
-                ]
-            )
-            guard db.changes == 1 else {
+            let stored = try db.service(.commitEvidence, [
+                evidence.id, evidence.sessionId, String(evidence.revision), evidence.kind.rawValue,
+                evidence.sceneDigest, evidence.sourceDigest, evidence.buildId, evidence.frameDigest,
+                evidence.receiptDigest, evidence.verified ? "1" : "0", String(now),
+                projectId, String(epoch), String(leaseGeneration), String(baseRevision), live?.id,
+            ])
+            if stored.status == 4 {
                 throw DesignContractError.domain(
                     code: .staleBase,
                     message: "Concurrent revision update detected on session '\(sessionId)'.",
@@ -934,18 +947,7 @@ extension SQLiteLedger {
                 )
             }
 
-            try query(.insertEvidence,
-                [
-                    evidence.id, evidence.sessionId, String(evidence.revision), evidence.kind.rawValue,
-                    evidence.sceneDigest, evidence.sourceDigest, evidence.buildId,
-                    evidence.frameDigest, evidence.receiptDigest, evidence.verified ? "1" : "0", String(now),
-                ]
-            )
-
-            if let live {
-                try query(.linkObservation,
-                          [evidenceId, live.id])
-            }
+            try Self.checkSessionStatus(stored.status)
             let receipt = DesignReceipt(
                 op: .capture,
                 status: "captured",
@@ -1003,9 +1005,10 @@ extension SQLiteLedger {
 
         return try transaction {
             if let existing = try lookupOperationLocked(projectId: projectId, operationId: operationId, requestDigest: digest) {
-                return existing
+                return try annotateReplayValidityLocked(existing, projectId: projectId, now: nowMs())
             }
             let now = nowMs()
+            let deadline = try Self.advance(now, by: deadlineMs)
             let sessionId: String
             let lease: DesignLease
             if let explicitSession = request.session {
@@ -1044,16 +1047,13 @@ extension SQLiteLedger {
                 lease = loaded
             } else {
                 // Create an internal logical run session for suite-level async jobs (e.g. web verify).
-                sessionId = try db.nextID(table: "design_sessions", prefix: "\(FaberRuntimeProfile.current.sessionPrefix)ds-")
                 let ownerId = request.ownerId ?? "agent"
                 let writerId = request.writerId ?? "job-runner"
-                let expiresAt = now + deadlineMs
-                try query(.createJobSession,
-                    [
-                        sessionId, projectId, request.targetId, ownerId, writerId,
-                        String(expiresAt), request.sceneDigest, request.sourceDigest, request.buildId, String(now),
-                    ]
+                let (id, expiresAt, _) = try createSessionLocked(
+                    request, project: projectId, operation: operationId, owner: ownerId, writer: writerId,
+                    now: now, ttl: deadlineMs, job: true
                 )
+                sessionId = id
                 lease = DesignLease(
                     session: sessionId,
                     projectId: projectId,
@@ -1071,7 +1071,6 @@ extension SQLiteLedger {
             }
 
             let jobId = try db.nextID(table: "design_jobs", prefix: "job-")
-            let deadline = now + deadlineMs
             let jobSnapshot = DesignJobSnapshot(
                 jobId: jobId,
                 projectId: projectId,
@@ -1103,18 +1102,11 @@ extension SQLiteLedger {
                 next: ["result", "status", "cancel"]
             )
 
-            // Insert design_ops first so design_jobs FK (project_id, operation_id) is satisfied.
-            try recordOperationLocked(
-                projectId: projectId,
-                operationId: operationId,
-                requestDigest: digest,
-                sessionId: sessionId,
-                phase: "queued",
-                jobId: nil,
-                receipt: acceptedReceipt,
-                now: now
-            )
-            try db.service(.enqueue, [jobId, projectId, operationId, digest, String(deadline), String(now)])
+            let receiptJSON = try Self.json(acceptedReceipt)
+            let receiptDigest = PureSwiftSHA256.hexDigest(of: Data(receiptJSON.utf8))
+            try db.service(.acceptJob, [
+                jobId, projectId, operationId, digest, String(deadline), String(now), sessionId, receiptDigest, receiptJSON,
+            ])
             return acceptedReceipt
         }
     }
@@ -1307,16 +1299,7 @@ extension SQLiteLedger {
             }
 
             let isExpired = lease.closed || lease.expiresAt <= now
-            let statusText: String
-            if lease.closed {
-                statusText = "closed"
-            } else if lease.frozen {
-                statusText = "frozen"
-            } else if isExpired {
-                statusText = "expired"
-            } else {
-                statusText = "active"
-            }
+            let statusText = Self.sessionStatus(faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, true))
 
             return DesignReceipt(
                 op: .status,
@@ -1363,11 +1346,7 @@ extension SQLiteLedger {
                     [job.projectId, job.operationId]
                 )
                 let sessionId = opRows.first?[0]
-                let exitCode: Int32 = switch job.state {
-                case .outcomeUnknown: 5
-                case .failed: 1
-                default: 0
-                }
+                let exitCode = faber_design_exit_v1(job.state.rawValue)
                 return DesignReceipt(
                     op: .result,
                     status: job.state.rawValue,
@@ -1402,11 +1381,7 @@ extension SQLiteLedger {
             }
             if let jobId = row[2] {
                 let job = try loadJobLocked(jobId: jobId)
-                let exitCode: Int32 = switch job.state {
-                case .outcomeUnknown: 5
-                case .failed: 1
-                default: 0
-                }
+                let exitCode = faber_design_exit_v1(job.state.rawValue)
                 return DesignReceipt(
                     op: .result,
                     status: job.state.rawValue,
@@ -1804,13 +1779,7 @@ extension SQLiteLedger {
         let generationMatches = historical.epoch == lease.epoch && historical.leaseGeneration == lease.leaseGeneration
         let decision: UInt32
         decision = faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, generationMatches)
-        let currentStatus: String
-        switch decision {
-        case 0, 4: currentStatus = "active"
-        case 1: currentStatus = "closed"
-        case 2: currentStatus = "frozen"
-        default: currentStatus = "expired"
-        }
+        let currentStatus = Self.sessionStatus(decision)
         let valid = decision == 0
         let validity = decision == 4 ? "active with a newer lease" : currentStatus
         let invalidMessage = markReplayed
@@ -1879,7 +1848,8 @@ public final class DesignJobCoordinator: @unchecked Sendable {
         executor: @escaping JobExecutor
     ) throws -> DesignReceipt {
         let receipt = try ledger.enqueueDesignJob(request, deadlineMs: deadlineMs)
-        guard receipt.status == "accepted", let jobId = receipt.jobId else {
+        guard faber_design_schedule_v1(receipt.status == "accepted", receipt.replayed == true, receipt.jobId != nil),
+              let jobId = receipt.jobId else {
             return receipt
         }
         let ledgerRef = self.ledger

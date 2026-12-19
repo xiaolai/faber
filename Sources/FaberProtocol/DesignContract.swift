@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import Foundation
 
@@ -484,12 +485,7 @@ public enum DesignJobState: String, Codable, CaseIterable, Hashable, Sendable {
     case outcomeUnknown = "outcome_unknown"
 
     public var isTerminal: Bool {
-        switch self {
-        case .succeeded, .failed, .cancelledBeforeDispatch, .cancelled, .outcomeUnknown:
-            return true
-        case .queued, .running, .cancelling, .reconciling:
-            return false
-        }
+        faber_design_terminal_v1(rawValue)
     }
 }
 

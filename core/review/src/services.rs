@@ -101,3 +101,72 @@ mod tests {
         assert_eq!(route("observe", true), 2);
     }
 }
+
+/// Zero denotes an invalid interval or overflow of a SQLite INTEGER.
+pub fn advance(base: u64, delta: u64) -> u64 {
+    base.checked_add(delta)
+        .filter(|&n| delta != 0 && n <= i64::MAX as u64)
+        .unwrap_or(0)
+}
+
+pub fn schedule(accepted: bool, replayed: bool, job: bool) -> bool {
+    accepted && !replayed && job
+}
+
+pub fn outcome(state: u64) -> u32 {
+    match state {
+        5 => 1,
+        8.. => 5,
+        _ => 0,
+    }
+}
+pub fn job_exit(state: &str) -> u32 {
+    let states = [
+        "queued",
+        "running",
+        "cancelling",
+        "reconciling",
+        "succeeded",
+        "failed",
+        "cancelled_before_dispatch",
+        "cancelled",
+        "outcome_unknown",
+    ];
+    outcome(
+        states
+            .iter()
+            .position(|&s| s == state)
+            .unwrap_or(states.len()) as u64,
+    )
+}
+
+pub fn provenance(project: bool, session: bool, now: u64, expiry: u64, captured: u64) -> u32 {
+    if !project || !session {
+        1
+    } else if expiry <= now || captured.saturating_sub(now) > 5000 {
+        2
+    } else {
+        0
+    }
+}
+
+pub fn invariant(invalid: bool, duplicate: bool, orphan: bool, link: bool) -> bool {
+    !(invalid || duplicate || orphan || link)
+}
+
+#[test]
+fn design_boundaries() {
+    assert_eq!(advance(i64::MAX as u64, 1), 0);
+    assert_eq!(advance(0, 0), 0);
+    assert_eq!(advance(2, 3), 5);
+    assert!(!schedule(true, true, true));
+    assert!(schedule(true, false, true));
+    assert_eq!(job_exit("outcome_unknown"), 5);
+    assert_eq!(job_exit("unknown"), 5);
+    assert_eq!(job_exit("failed"), 1);
+    assert_eq!(job_exit("cancelled"), 0);
+    assert_eq!(provenance(true, true, 1, 2, 5001), 0);
+    assert_eq!(provenance(true, true, 1, 2, 5002), 2);
+    assert_eq!(provenance(true, false, 1, 2, 5001), 1);
+    assert!(!invariant(false, false, false, true));
+}

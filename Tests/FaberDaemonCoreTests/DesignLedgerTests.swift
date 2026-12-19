@@ -184,7 +184,17 @@ struct DesignLedgerTests {
             session: sessionId, writerId: "writer-1", epoch: opened.epoch, leaseGeneration: opened.leaseGeneration,
             suite: "web-desktop", baseline: "A", candidate: "B"
         )
+        for interval: Int64 in [0, -1, Int64.max] {
+            do {
+                _ = try ledger.enqueueDesignJob(jobReq, deadlineMs: interval)
+                Issue.record("Invalid deadline accepted")
+            } catch let error as DesignContractError {
+                #expect(error.code == .invalidInput)
+            }
+        }
         let accepted = try ledger.enqueueDesignJob(jobReq)
+        let repeated = try ledger.enqueueDesignJob(jobReq)
+        #expect(repeated.jobId == accepted.jobId && repeated.replayed == true)
         #expect(accepted.status == "accepted" && accepted.verified == false && accepted.exitCode == 0)
         let jobId = try #require(accepted.jobId)
 

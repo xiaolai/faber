@@ -1,3 +1,4 @@
+use faber_review_core::services::{advance, invariant, outcome, provenance, schedule};
 use faber_review_core::storage::{available, fits, more, watch, Step::*};
 use std::io::{self, BufRead};
 fn main() -> io::Result<()> {
@@ -24,6 +25,7 @@ fn main() -> io::Result<()> {
         }
         .dispatch();
         let active = watch(step == 1, ok != 0, used == 1);
+        let exit = outcome(step);
         let step = match step {
             0 => Begin,
             1 => Apply,
@@ -31,7 +33,7 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{},{},{},{},{}]",
+            "[{},{},{},{},{},{},{},{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
             more(count) as u8,
@@ -44,7 +46,12 @@ fn main() -> io::Result<()> {
                 deadline == 1,
                 lease == 1,
                 u32::from(frozen == 1) + u32::from(valid == 1)
-            )
+            ),
+            advance(used, bytes),
+            schedule(queued == 1, cancel == 1, deadline == 1) as u8,
+            exit,
+            provenance(writer == 1, current == 1, used, bytes, count),
+            invariant(lease != 0, frozen != 0, valid != 0, writer != 0) as u8
         );
     }
     Ok(())

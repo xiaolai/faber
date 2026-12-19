@@ -14,6 +14,9 @@ amounts = [0, 1, limit-1, limit, limit+1, maximum]
 rows = list(itertools.product([0,1,2,3,4,5,maximum], [0,1,2], amounts, amounts, [0,99,100,101,maximum]))
 rows = [row + (0,) * 8 for row in rows]
 rows.extend((0,) * 5 + flags for flags in itertools.product(range(2), repeat=8))
+bounds = [0,1,2**63-2,2**63-1,2**63,maximum]
+rows.extend((step,1,now,expiry,captured,1,0,1,0,0,0,1,1)
+            for step,now,expiry,captured in itertools.product(range(6,10),bounds,bounds,[0,5000,5001,5002,maximum]))
 data = "".join(" ".join(map(str,row))+"\n" for row in rows)
 def run(command):
     return subprocess.check_output([command], text=True, input=data, timeout=30).splitlines()

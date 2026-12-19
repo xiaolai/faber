@@ -77,6 +77,59 @@ pub fn update_gate(known:u64,jobs:u64,sessions:u64,guests:u64,probe:u64) -> u64
     else if guests != 0 { 3 } else if probe != 0 { 5 } else { 0 }
 }
 
+#[total]
+pub fn advance(base:u64, delta:u64) -> u64
+    ensures { delta ≡ 0 → result ≡ 0 }
+    ensures { 9223372036854775807 < base + delta → result ≡ 0 }
+    ensures { 0 < delta → base + delta ≤ 9223372036854775807 → result ≡ base + delta }
+    ensures { result ≤ 9223372036854775807 }
+{
+    if base > 9223372036854775807 { return 0; }
+    if delta == 0 || delta > 9223372036854775807 - base { return 0; }
+    base + delta
+}
+
+#[total]
+pub fn schedule(accepted:u64,replayed:u64,job:u64) -> u64
+    ensures { result ≡ 1 → (accepted ≡ 1) × (replayed ≡ 0) × (job ≡ 1) }
+    ensures { replayed ≡ 1 → result ≡ 0 }
+    ensures { accepted ≡ 1 → replayed ≡ 0 → job ≡ 1 → result ≡ 1 }
+{
+    if accepted == 1 && replayed == 0 && job == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn outcome(state:u64) -> u64
+    ensures { state ≡ 5 → result ≡ 1 }
+    ensures { state ≡ 8 → result ≡ 5 }
+    ensures { 8 < state → result ≡ 5 }
+    ensures { state < 5 → result ≡ 0 }
+{
+    if state >= 8 { 5 } else if state == 5 { 1 } else { 0 }
+}
+
+#[total]
+pub fn provenance(project:u64,session:u64,now:u64,expiry:u64,captured:u64) -> u64
+    ensures { project ≡ 0 → result ≡ 1 }
+    ensures { session ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 0 → (project ≡ 1) × (session ≡ 1) × (now < expiry) }
+    ensures { result ≡ 0 → captured ≤ now + 5000 }
+    ensures { project ≡ 1 → session ≡ 1 → now < expiry → captured ≤ now + 5000 → result ≡ 0 }
+{
+    if project != 1 || session != 1 { return 1; }
+    if expiry <= now { return 2; }
+    if captured > now { if captured - now > 5000 { return 2; } }
+    0
+}
+
+#[total]
+pub fn invariant(invalid:u64,duplicate:u64,orphan:u64,link:u64) -> u64
+    ensures { result ≡ 1 → (invalid ≡ 0) × (duplicate ≡ 0) × (orphan ≡ 0) × (link ≡ 0) }
+    ensures { invalid ≡ 0 → duplicate ≡ 0 → orphan ≡ 0 → link ≡ 0 → result ≡ 1 }
+{
+    if invalid == 0 && duplicate == 0 && orphan == 0 && link == 0 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -98,6 +151,6 @@ fn main() {
         let current: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let probe: u64 = if (frozen == 1) & (valid == 1) { 2 } else if (frozen == 1) | (valid == 1) { 1 } else { 0 };
-        println!("{} {} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current), update_gate(queued,cancel,deadline,lease,probe));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64, dispatch(queued,cancel,deadline,lease,frozen,valid,writer,current), update_gate(queued,cancel,deadline,lease,probe), advance(used,bytes), schedule(queued,cancel,deadline), outcome(step), provenance(writer,current,used,bytes,count), invariant(lease,frozen,valid,writer));
     }
 }

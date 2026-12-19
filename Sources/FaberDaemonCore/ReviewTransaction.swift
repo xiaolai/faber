@@ -66,7 +66,8 @@ final class SQLStore {
     }
 
     enum OperationKind: UInt32 {
-        case sequence = 1, dispatch, finish, cancel, unknown, replay, reviewEvent, recordOperation, enqueue
+        case sequence = 1, dispatch, finish, cancel, unknown, replay, reviewEvent, recordOperation, acceptJob
+        case openSession, jobSession, renewLease, closeSession, liveTarget, commitEvidence
     }
 
     func nextID(table: String, prefix: String) throws -> String {

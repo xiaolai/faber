@@ -490,6 +490,107 @@ mod tests {
         );
     }
     #[test]
+    fn design_lifecycle_and_rollback() {
+        let file = Fixture::new();
+        let db = file.open(1);
+        let session = [
+            Some("s"),
+            Some("ds-"),
+            Some("p"),
+            None,
+            Some("owner"),
+            Some("w"),
+            Some("10"),
+            None,
+            None,
+            None,
+            Some("1"),
+        ];
+        assert!(db.exec(c"BEGIN IMMEDIATE"));
+        assert_eq!(
+            db.service(10, &session).unwrap().1,
+            [Some("s".into()), Some("11".into()), None]
+        );
+        assert_eq!(db.service(10, &session), Err(4));
+        let renew = [
+            Some("s"),
+            Some("p"),
+            Some("1"),
+            Some("1"),
+            Some("2"),
+            Some("10"),
+        ];
+        assert_eq!(
+            db.service(12, &renew).unwrap().1,
+            [Some("2".into()), Some("12".into())]
+        );
+        assert_eq!(db.service(12, &renew), Err(4));
+        assert!(db.exec(c"COMMIT"));
+        let mut evidence = [
+            Some("e"),
+            Some("s"),
+            Some("1"),
+            Some("warm"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("0"),
+            Some("3"),
+            Some("p"),
+            Some("1"),
+            Some("2"),
+            Some("0"),
+            Some("404"),
+        ];
+        assert!(db.exec(c"BEGIN IMMEDIATE"));
+        assert_eq!(db.service(15, &evidence), Err(0));
+        assert!(db.exec(c"ROLLBACK"));
+        assert_eq!(
+            db.first(c"SELECT revision FROM design_sessions"),
+            Some(Some(b"0".to_vec()))
+        );
+        assert!(db.exec(c"BEGIN IMMEDIATE"));
+        evidence[15] = None;
+        db.service(15, &evidence).unwrap();
+        assert_eq!(db.service(15, &evidence), Err(4));
+        let receipt = r#"{"writerId":"w","epoch":1,"leaseGeneration":2,"revision":1,"status":"accepted","jobId":"j"}"#;
+        let job = [
+            Some("j"),
+            Some("p"),
+            Some("op"),
+            Some("digest"),
+            Some("11"),
+            Some("4"),
+            Some("s"),
+            Some("hash"),
+            Some(receipt),
+        ];
+        db.service(9, &job).unwrap();
+        assert!(db.exec(c"COMMIT"));
+        drop(db);
+        let db = file.open(1);
+        assert!(db.exec(c"BEGIN IMMEDIATE"));
+        assert_eq!(
+            db.service(6, &[Some("p"), Some("op"), Some("digest")])
+                .unwrap()
+                .1[1]
+                .as_deref(),
+            Some(receipt)
+        );
+        let run = [Some("j"), Some("5"), Some("hash")];
+        assert_eq!(db.service(2, &run).unwrap().0, 1);
+        assert_eq!(db.service(2, &run).unwrap().0, 2);
+        db.service(13, &[Some("6"), Some("s"), Some("p")]).unwrap();
+        assert_eq!(
+            db.first(c"SELECT closed FROM design_sessions"),
+            Some(Some(b"1".to_vec()))
+        );
+        assert!(db.exec(c"COMMIT"));
+    }
+
+    #[test]
     fn migrates_guest_columns_before_indexes() {
         let file = Fixture::new();
         let db = file.open(1);

@@ -16,7 +16,7 @@ macro_rules! reservation {
 
 macro_rules! catalog {
     ($(($name:literal, $arity:literal) => $sql:expr,)+) => {
-        fn lookup(name: &str, count: usize) -> Option<&'static CStr> {
+        pub(super) fn lookup(name: &str, count: usize) -> Option<&'static CStr> {
             match (name, count) {
                 $(($name, $arity) => Some($sql),)+
                 _ => None,

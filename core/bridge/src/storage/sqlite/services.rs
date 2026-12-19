@@ -11,6 +11,19 @@ const SKIPPED: u32 = 2;
 const MISSING: u32 = 3;
 const CONFLICT: u32 = 4;
 const UNKNOWN: u32 = 5;
+const INVALID_RANGE: u32 = 6;
+const AMBIGUOUS: u32 = 7;
+
+fn increment(base: &str, delta: &str) -> Result<String> {
+    let next = advance(
+        base.parse().map_err(|_| INVALID_RANGE)?,
+        delta.parse().map_err(|_| INVALID_RANGE)?,
+    );
+    if next == 0 {
+        return Err(INVALID_RANGE);
+    }
+    Ok(next.to_string())
+}
 
 fn unpack<'a>(mut data: &'a [u8], sizes: &[i32]) -> Result<Vec<Option<&'a str>>> {
     let mut args = Vec::new();
@@ -161,7 +174,17 @@ impl Connection {
         Ok(if plan == Dispatch::Run { OK } else { SKIPPED })
     }
 
-    fn service(&self, op: u32, args: Args) -> Result<(u32, Row)> {
+    fn unique_live_target(&self, project: &str, target: &str) -> Result<Option<String>> {
+        let row=self.row(c"SELECT COUNT(*), MIN(session_id) FROM (SELECT session_id FROM design_live_targets JOIN sessions USING(session_id)
+            WHERE project_id=? AND target_id=? AND status='running' LIMIT 2)", &[Some(project),Some(target)])?;
+        match row.first().and_then(Option::as_deref) {
+            Some("0") => Ok(None),
+            Some("1") => Ok(row[1].clone()),
+            Some("2") => Err(AMBIGUOUS),
+            _ => Err(ERROR),
+        }
+    }
+    pub(super) fn service(&self, op: u32, args: Args) -> Result<(u32, Row)> {
         let mut out = vec![];
         let mut status = OK;
         match (op, args) {
@@ -230,12 +253,152 @@ impl Connection {
             (8, [Some(_), Some(_), Some(_), Some(_), Some(_), _, Some(_), Some(_), Some(_)]) => {
                 self.write(c"INSERT INTO design_ops(project_id,operation_id,request_digest,session_id,phase,job_id,receipt_digest,receipt_json,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",args)?;
             }
-            (9, [Some(id), Some(project), Some(op), Some(digest), Some(deadline), Some(now)]) => {
+            (
+                9,
+                [Some(id), Some(project), Some(op), Some(digest), Some(_), Some(now), Some(session), Some(hash), Some(receipt)],
+            ) => {
+                // The intent must exist before inserting the referencing job.
+                self.service(
+                    8,
+                    &[
+                        Some(project),
+                        Some(op),
+                        Some(digest),
+                        Some(session),
+                        Some("queued"),
+                        None,
+                        Some(hash),
+                        Some(receipt),
+                        Some(now),
+                    ],
+                )?;
                 self.write(c"INSERT INTO design_jobs(job_id,project_id,operation_id,input_digest,state,deadline,cancel_requested,effect,result_digest,updated_at)
-                  VALUES(?,?,?,?,'queued',?,0,NULL,NULL,?)",args)?;
+                  VALUES(?,?,?,?,'queued',?,0,NULL,NULL,?)",&args[..6])?;
                 self.write(c"UPDATE design_ops SET job_id=? WHERE project_id=? AND operation_id=? AND request_digest=? AND job_id IS NULL AND phase='queued'",
                     &[Some(id),Some(project),Some(op),Some(digest)])?;
-                let _ = (deadline, now);
+            }
+
+            (
+                10 | 11,
+                [requested, Some(prefix), Some(project), target, Some(owner), Some(writer), Some(ttl), scene, source, build, Some(now)],
+            ) => {
+                let expiry = increment(now, ttl)?;
+                let id = if let Some(id) = requested {
+                    if !self
+                        .row(
+                            catalog::lookup("designSessionExists", 1).ok_or(ERROR)?,
+                            &[Some(id)],
+                        )?
+                        .is_empty()
+                    {
+                        return Err(CONFLICT);
+                    }
+                    id.to_string()
+                } else {
+                    self.sequence("design_sessions", prefix)?
+                };
+                let (key, bound) = if op == 10 {
+                    (
+                        "openDesignSession",
+                        target
+                            .map(|t| self.unique_live_target(project, t))
+                            .transpose()?
+                            .flatten(),
+                    )
+                } else {
+                    ("createJobSession", None)
+                };
+                self.write(
+                    catalog::lookup(key, 10).ok_or(ERROR)?,
+                    &[
+                        Some(&id),
+                        Some(project),
+                        *target,
+                        Some(owner),
+                        Some(writer),
+                        Some(&expiry),
+                        *scene,
+                        *source,
+                        *build,
+                        Some(now),
+                    ],
+                )?;
+                if let Some(live) = &bound {
+                    self.write(
+                        catalog::lookup("bindDesignSession", 2).ok_or(ERROR)?,
+                        &[Some(&id), Some(live)],
+                    )?;
+                }
+                out = vec![Some(id), Some(expiry), bound];
+            }
+            (
+                12,
+                [Some(id), Some(project), Some(epoch), Some(generation), Some(now), Some(ttl)],
+            ) => {
+                let next = increment(generation, "1")?;
+                if next.parse::<u64>().map_err(|_| ERROR)? > 9_007_199_254_740_991 {
+                    return Err(INVALID_RANGE);
+                }
+                let expiry = increment(now, ttl)?;
+                self.row(
+                    catalog::lookup("renewDesignLease", 7).ok_or(ERROR)?,
+                    &[
+                        Some(&next),
+                        Some(&expiry),
+                        Some(now),
+                        Some(id),
+                        Some(project),
+                        Some(epoch),
+                        Some(generation),
+                    ],
+                )?;
+                if unsafe { sqlite3_changes(self.0) } != 1 {
+                    return Err(CONFLICT);
+                }
+                out = vec![Some(next), Some(expiry)];
+            }
+            (13, [Some(_), Some(_), Some(_)]) => {
+                self.write(catalog::lookup("closeDesignSession", 3).ok_or(ERROR)?, args)?
+            }
+            (14, [Some(project), Some(target)]) => {
+                out.push(self.unique_live_target(project, target)?)
+            }
+            // Evidence insertion, revision fencing and optional live link share one transaction.
+            (
+                15,
+                [Some(id), Some(session), Some(revision), Some(_), scene, source, build, _, _, Some(_), Some(now), Some(project), Some(epoch), Some(generation), Some(base), live],
+            ) => {
+                if increment(base, "1")? != *revision {
+                    return Err(CONFLICT);
+                }
+                self.row(
+                    catalog::lookup("advanceDesignRevision", 10).ok_or(ERROR)?,
+                    &[
+                        Some(revision),
+                        *scene,
+                        *source,
+                        *build,
+                        Some(now),
+                        Some(session),
+                        Some(project),
+                        Some(epoch),
+                        Some(generation),
+                        Some(base),
+                    ],
+                )?;
+                if unsafe { sqlite3_changes(self.0) } != 1 {
+                    return Err(CONFLICT);
+                }
+                self.write(
+                    catalog::lookup("insertEvidence", 11).ok_or(ERROR)?,
+                    &args[..11],
+                )?;
+                if let Some(snapshot) = live {
+                    self.write(
+                        catalog::lookup("linkObservation", 2).ok_or(ERROR)?,
+                        &[Some(id), Some(snapshot)],
+                    )?;
+                }
             }
             _ => return Err(ERROR),
         }
@@ -260,7 +423,7 @@ pub unsafe extern "C" fn faber_sql_service_v1(
         return ERROR;
     };
     if count == 0
-        || count > 9
+        || count > 16
         || len > isize::MAX as usize
         || lengths.is_null()
         || (len != 0 && bytes.is_null())
@@ -297,4 +460,57 @@ pub unsafe extern "C" fn faber_review_route_v1(op: *const c_char, automatic: u32
     unsafe { CStr::from_ptr(op) }
         .to_str()
         .map_or(0, |name| route(name, automatic == 1))
+}
+
+use faber_review_core::services::{advance, invariant, job_exit, provenance, schedule};
+
+#[no_mangle]
+pub extern "C" fn faber_design_advance_v1(base: i64, delta: i64) -> i64 {
+    advance(base as u64, delta as u64) as i64
+}
+#[no_mangle]
+pub extern "C" fn faber_design_schedule_v1(accepted: bool, replayed: bool, job: bool) -> bool {
+    schedule(accepted, replayed, job)
+}
+#[no_mangle]
+pub extern "C" fn faber_design_invariant_v1(
+    invalid: bool,
+    duplicate: bool,
+    orphan: bool,
+    link: bool,
+) -> bool {
+    invariant(invalid, duplicate, orphan, link)
+}
+#[no_mangle]
+pub extern "C" fn faber_design_provenance_v1(
+    project: bool,
+    session: bool,
+    now: i64,
+    expiry: i64,
+    captured: i64,
+) -> u32 {
+    if now < 0 || expiry < 0 || captured < 0 {
+        return 2;
+    }
+    provenance(project, session, now as u64, expiry as u64, captured as u64)
+}
+/// # Safety
+/// State must be NUL terminated.
+#[no_mangle]
+pub unsafe extern "C" fn faber_design_terminal_v1(state: *const c_char) -> bool {
+    !state.is_null()
+        && unsafe { CStr::from_ptr(state) }
+            .to_str()
+            .is_ok_and(terminal)
+}
+/// # Safety
+/// State must be NUL terminated.
+#[no_mangle]
+pub unsafe extern "C" fn faber_design_exit_v1(state: *const c_char) -> i32 {
+    if state.is_null() {
+        return 5;
+    }
+    unsafe { CStr::from_ptr(state) }
+        .to_str()
+        .map_or(5, job_exit) as i32
 }
