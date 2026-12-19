@@ -12,6 +12,17 @@ final class WorkbenchViewModel {
     static let standardScenarios: [String] = ["Empty", "Typical", "Stress", "Error"]
 
     // MARK: - Project & Targets
+    // A reopen at the same URL must invalidate outstanding daemon responses.
+    @ObservationIgnored var projectGeneration = UUID()
+    @ObservationIgnored var syncTicket = UUID()
+    struct ProjectContext: Equatable {
+        let generation: UUID
+        let url: URL?
+        let project: String
+    }
+    var projectContext: ProjectContext {
+        ProjectContext(generation: projectGeneration, url: sessionManifestURL, project: manifest.project.id)
+    }
     var projectURL: URL?
     var openedManifestURL: URL?
     var sessionManifestURL: URL? {

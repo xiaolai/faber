@@ -13,6 +13,9 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
 
     var sessions: [DaemonSessionSummary] = []
     var capabilities: [FaberPlatform: DaemonRuntimeCapability] = [:]
+    var rejectStop = false
+    var startTargetOverride: String?
+    var beforeStartReply: (@MainActor @Sendable () -> Void)?
     var startErrorsByTarget: [String: Error] = [:]
     var provisionReceiptByPlatform: [FaberPlatform: TargetProvisionReceipt] = [:]
     var capabilitiesAfterProvision: [FaberPlatform: DaemonRuntimeCapability] = [:]
@@ -57,7 +60,8 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         bundleId: String?,
         device: String?
     ) async throws -> DaemonSessionSummary {
-        try lock.withLock {
+        await beforeStartReply?()
+        return try lock.withLock {
             startedTargets.append(targetId)
             if let device { requestedDevices.append(device) }
             if let bundleId { requestedBundleIDs.append(bundleId) }
@@ -66,7 +70,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
             }
             let summary = DaemonSessionSummary(
                 session: "sess-\(targetId)-\(startedTargets.count)",
-                targetId: targetId,
+                targetId: startTargetOverride ?? targetId,
                 platform: platform.rawValue,
                 posture: posture,
                 status: "live",
@@ -86,6 +90,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     func stopSession(session: String) async throws -> Bool {
         lock.withLock {
             stoppedSessions.append(session)
+            guard !rejectStop else { return false }
             sessions.removeAll { $0.session == session }
             return true
         }
@@ -590,6 +595,39 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.targetState(id: "macosMain")?.runtimeRemediation == "Run faber target provision macos.")
         #expect(vm.targetState(id: "androidPhone")?.runtimeStatus == "INCOMPATIBLE")
         #expect(vm.targetState(id: "androidPhone")?.needsProvisioning == true)
+    }
+
+    @Test("Restart cannot launch a second session after the daemon rejects stop")
+    func rejectedStop() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        await vm.startTarget("webDesktop")
+        let original = try #require(vm.targetState(id: "webDesktop")?.sessionId)
+        bridge.rejectStop = true
+        await vm.restartTarget("webDesktop")
+        #expect(bridge.stoppedSessions == [original])
+        #expect(bridge.startedTargets == ["webDesktop"])
+        #expect(vm.targetState(id: "webDesktop")?.sessionId == original)
+        #expect(vm.targetState(id: "webDesktop")?.lastError != nil)
+        #expect(vm.targetState(id: "webDesktop")?.isBusy == false)
+    }
+
+    @Test("Reopening the same manifest discards late starts without subscribing")
+    func staleStart() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let manifest = try makeTestManifest()
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        bridge.beforeStartReply = { [weak vm] in vm?.rebuildFromManifest(manifest) }
+        await vm.startTarget("webDesktop")
+        #expect(vm.targetState(id: "webDesktop")?.sessionId == nil)
+        #expect(vm.targetState(id: "webDesktop")?.lastError == nil)
+        #expect(bridge.subscriptions.isEmpty)
+        bridge.beforeStartReply = nil
+        bridge.startTargetOverride = "macosMain"
+        await vm.startTarget("webDesktop")
+        #expect(vm.targetState(id: "webDesktop")?.sessionId == nil)
+        #expect(vm.targetState(id: "webDesktop")?.lastError != nil)
+        #expect(bridge.subscriptions.isEmpty)
     }
 
     @Test("startTarget, stopTarget, and restartTarget update session state cleanly")

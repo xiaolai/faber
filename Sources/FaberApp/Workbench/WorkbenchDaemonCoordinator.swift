@@ -21,6 +21,7 @@ extension WorkbenchViewModel {
             return nil
         }
 
+        let context = projectContext
         isRunningStaticAudit = true
         defer { isRunningStaticAudit = false }
 
@@ -40,12 +41,13 @@ extension WorkbenchViewModel {
                 }
                 return try auditor.auditProject(at: repoURL, platform: platform)
             }.value
-            guard projectURL == repoURL else { return nil }
+            guard context == projectContext, projectURL == repoURL else { return nil }
             updateAuditReceipt(result.receipt, for: target.id)
             let scope = desktop == nil ? "" : " · Static checks only"
             lastStaticAuditSummary = "\(target.displayTitle) · \(result.sourceFilesScanned) source · \(result.assetFilesScanned) assets · \(result.receipt.findings.count) finding(s)\(scope)"
             return result
         } catch {
+            guard context == projectContext else { return nil }
             let msg = "Static audit error: \(error.localizedDescription)"
             lastStaticAuditSummary = msg
             FaberErrorLog.log(
@@ -66,46 +68,68 @@ extension WorkbenchViewModel {
             return
         }
         startMediaConsumerIfNeeded()
-        let manifestURL = sessionManifestURL
-        do {
-            let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
-            guard sessionManifestURL == manifestURL else { return }
-            applyDaemonSessions(sessions, preservingErrors: false)
-            await refreshRuntimeCapabilities()
-
-            for session in sessions {
-                guard sessionManifestURL == manifestURL else { return }
+        let context = projectContext
+        let ticket = UUID()
+        syncTicket = ticket
+        var stage = WorkbenchEffects.SyncStage.enter
+        var sessions: [DaemonSessionSummary] = []
+        var index = 0
+        while true {
+            let focus = index == sessions.count ? focusedTarget : nil
+            let ready = focus.flatMap { target in
+                sessions.first { $0.targetId == target.id && $0.session == target.sessionId && $0.epoch == target.epoch &&
+                    target.linuxRefreshError == nil && target.mediaError == nil }
+            }
+            let current = context == projectContext && ticket == syncTicket
+            switch WorkbenchEffects.next(stage, current: current, more: index < sessions.count, ready: ready != nil) {
+            case .finish: return
+            case .list:
+                do {
+                    sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
+                    stage = .listed
+                } catch {
+                    guard context == projectContext, ticket == syncTicket else { return }
+                    reportSessionListFailure(error)
+                    return
+                }
+            case .capabilities:
+                applyDaemonSessions(sessions, preservingErrors: false)
+                await refreshRuntimeCapabilities(sync: ticket)
+                stage = .visiting
+            case .visit:
+                let session = sessions[index]
+                index += 1
                 guard let target = targetState(id: session.targetId),
                       WorkbenchWorkflow.subscribe(bound: target.sessionId == session.session, sleeping: target.isAsleep,
                                                   stopping: target.lifecycleOperation == .stopping) else { continue }
                 await subscribePreview(targetId: session.targetId, session: session.session)
+            case .inspect:
+                guard let focus, let ready else { return }
+                await refreshInspectionAndAudit(targetId: focus.id, sessionId: ready.session, epoch: ready.epoch)
+                stage = .inspected
+            case .pins:
+                let project = manifest.project.id
+                if let remote = try? await daemonClient.listPins(projectId: project),
+                   context == projectContext, ticket == syncTicket {
+                    pins = WorkbenchWorkflow.reconcilePins(local: pins, remote: remote, project: project,
+                                                            pending: unsyncedPinIDs)
+                }
+                stage = .finished
             }
-
-            if let focused = focusedTarget, let sid = focused.sessionId, focused.linuxRefreshError == nil, focused.mediaError == nil,
-               sessions.contains(where: { $0.session == sid && $0.epoch == focused.epoch }) {
-                await refreshInspectionAndAudit(targetId: focused.id, sessionId: sid, epoch: focused.epoch)
-            }
-            let project = manifest.project.id
-            if let remotePins = try? await daemonClient.listPins(projectId: project),
-               project == manifest.project.id, sessionManifestURL == manifestURL {
-                pins = WorkbenchWorkflow.reconcilePins(local: pins, remote: remotePins, project: project,
-                                                        pending: unsyncedPinIDs)
-            }
-        } catch {
-            daemonConnected = false
-            daemonError = error.localizedDescription
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
-                component: "workbench.daemon",
-                rpcMethod: "session.list",
-                message: error.localizedDescription
-            )
         }
     }
 
-    func refreshRuntimeCapabilities() async {
-        guard let capabilities = try? await daemonClient.runtimeCapabilities() else {
+    private func reportSessionListFailure(_ error: Error) {
+        daemonConnected = false
+        daemonError = error.localizedDescription
+        FaberErrorLog.log(level: .error, source: .app, component: "workbench.daemon",
+                          rpcMethod: "session.list", message: error.localizedDescription)
+    }
+
+    func refreshRuntimeCapabilities(sync: UUID? = nil) async {
+        let context = projectContext
+        guard let capabilities = try? await daemonClient.runtimeCapabilities(),
+              context == projectContext, sync == nil || sync == syncTicket else {
             return
         }
         applyRuntimeCapabilities(capabilities)
@@ -125,24 +149,14 @@ extension WorkbenchViewModel {
 
     @discardableResult
     func refreshSessionsFromDaemon(preservingErrors: Bool = true) async -> Bool {
-        let manifestURL = sessionManifestURL
+        let context = projectContext
         do {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
-            guard sessionManifestURL == manifestURL else { return false }
+            guard context == projectContext else { return false }
             applyDaemonSessions(sessions, preservingErrors: preservingErrors)
             return true
         } catch {
-            if !preservingErrors {
-                daemonConnected = false
-                daemonError = error.localizedDescription
-                FaberErrorLog.log(
-                    level: .error,
-                    source: .app,
-                    component: "workbench.daemon",
-                    rpcMethod: "session.list",
-                    message: error.localizedDescription
-                )
-            }
+            if context == projectContext && !preservingErrors { reportSessionListFailure(error) }
             return false
         }
     }
@@ -267,6 +281,7 @@ extension WorkbenchViewModel {
     }
 
     func stopDaemonStreams() {
+        syncTicket = UUID()
         for idx in targets.indices { targets[idx].mediaTicket = nil }
         mediaConsumerTask?.cancel()
         mediaConsumerTask = nil
@@ -336,10 +351,10 @@ extension WorkbenchViewModel {
     }
 
     func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64) async {
-        let manifestURL = sessionManifestURL
+        let context = projectContext
         await WorkbenchWorkflow.refresh(session: sessionId, epoch: epoch, current: {
             let target = targetState(id: targetId)
-            return sessionManifestURL == manifestURL && target?.sessionId == sessionId && target?.epoch == epoch
+            return context == projectContext && target?.sessionId == sessionId && target?.epoch == epoch
         }, displayed: { targetState(id: targetId)?.latestObservation?.snapshot == $0.snapshot },
            inspect: { try await daemonClient.inspect(request: $0) },
            grade: { await GraderBridge.computeContrastReport(for: $0) },
@@ -380,7 +395,7 @@ extension WorkbenchViewModel {
     func applyScenarioToScope() async {
         guard !isApplyingScenario else { return }
         let scopeIds = targetIDsForScope()
-        let manifestURL = sessionManifestURL
+        let context = projectContext
         // Capture one request before the first await. Switching focus or receiving an
         // inspection from column A must not change what is sent to column B.
         let route = selectedScreenId
@@ -397,10 +412,10 @@ extension WorkbenchViewModel {
         isApplyingScenario = true
         beginApplyingState(targetIds: scopeIds)
 
-        defer { isApplyingScenario = false }
+        defer { if context == projectContext { isApplyingScenario = false } }
 
         for id in scopeIds {
-            guard sessionManifestURL == manifestURL else { return }
+            guard context == projectContext else { return }
             guard let idx = targets.firstIndex(where: { $0.id == id }) else { continue }
             guard let sid = targets[idx].sessionId else {
                 targets[idx].isApplying = false
@@ -410,13 +425,13 @@ extension WorkbenchViewModel {
 
             let preview = targets[idx].desktop != nil
             defer {
-                if preview, let current = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) {
+                if context == projectContext, preview, let current = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) {
                     syncExternalLinuxFrameIfNeeded(at: current)
                 }
             }
             let change: WorkbenchWorkflow.ChangeRequest
             do {
-                let requests = try WorkbenchRequests(manifest: manifest, id: id, path: manifestURL?.path,
+                let requests = try WorkbenchRequests(manifest: manifest, id: id, path: context.url?.path,
                     viewport: sharedViewport ?? targets[idx].viewport, posture: targets[idx].posture)
                 change = try requests.change(session: sid, route: route, selection: selection)
             } catch {
@@ -432,9 +447,9 @@ extension WorkbenchViewModel {
                     contrast: change.contrast, textScale: change.textScale, locale: change.locale,
                     posture: change.posture, viewport: change.viewport, scope: change.scope
                 )
-                guard let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
+                guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
                 targets[idx].isApplying = false
-                let decision = WorkbenchWorkflow.receipt(current: sessionManifestURL == manifestURL,
+                let decision = WorkbenchWorkflow.receipt(current: context == projectContext,
                     received: results[sid] != nil, failed: results[sid]?.error?.isEmpty == false,
                     media: targets[idx].mediaError != nil, epoch: targets[idx].epoch, incoming: results[sid]?.epoch)
                 guard decision != .discard else { continue }
@@ -493,13 +508,13 @@ extension WorkbenchViewModel {
                     }
                     if decision == .resubscribe {
                         await subscribePreview(targetId: id, session: sid)
-                        guard let current = targetState(id: id), current.sessionId == sid, current.mediaError == nil else { continue }
+                        guard context == projectContext, let current = targetState(id: id), current.sessionId == sid, current.mediaError == nil else { continue }
                     }
-                    guard let current = targetState(id: id), current.sessionId == sid else { continue }
+                    guard context == projectContext, let current = targetState(id: id), current.sessionId == sid else { continue }
                     await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: current.epoch)
                 }
             } catch {
-                guard let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
+                guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
                 targets[idx].isApplying = false
                 await handlePostDispatchFailure(error, targetId: id, actionKind: "target.set")
             }
@@ -520,11 +535,11 @@ extension WorkbenchViewModel {
             return
         }
         let target = targets[idx]
-        let manifestURL = sessionManifestURL
+        let context = projectContext
         let viewport = linuxPreviewScope.contains(where: { $0.id == target.id }) ? linuxViewport : target.viewport
         let start: WorkbenchWorkflow.Start
         do {
-            start = try WorkbenchRequests(manifest: manifest, id: target.id, path: manifestURL?.path,
+            start = try WorkbenchRequests(manifest: manifest, id: target.id, path: context.url?.path,
                                           viewport: viewport, posture: target.posture).start
         } catch {
             targets[idx].lastError = error.localizedDescription
@@ -540,16 +555,23 @@ extension WorkbenchViewModel {
                 posture: start.posture, viewport: start.viewport, baseURL: start.baseURL,
                 bundleId: start.bundleId, device: start.device
             )
-            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            let effect = WorkbenchEffects.after(.started,
+                current: targets[updatedIdx].lifecycleOperation == .starting,
+                valid: summary.targetId == targetId && matchesProject(summary, target: target),
+                ok: !summary.session.isEmpty && (summary.status == "running" || summary.status == "live"))
+            guard effect != .discard else { return }
+            guard effect == .attach else {
+                throw DaemonClientError.invalidResponse("Session start did not identify the requested target.")
+            }
             let captureKind = summary.resolvedCaptureKind
             targets[updatedIdx].bindSession(summary.session)
             if target.desktop != nil {
                 targets[updatedIdx].runtimeStatus = "VERIFIED"
                 targets[updatedIdx].runtimeRemediation = nil
                 targets[updatedIdx].viewport = summary.viewport ?? viewport
-                targets[updatedIdx].appliedRouteID = manifest.routes.keys.sorted().first {
-                    manifest.routes[$0]?.targets[target.id]?.open == "demo:populated"
-                }
+                targets[updatedIdx].appliedRouteID = WorkbenchWorkflow.scene(
+                    summary.routeId ?? "populated", target: target.id, manifest: manifest)
                 targets[updatedIdx].appliedAppearance = "System"
             }
             targets[updatedIdx].epoch = summary.epoch
@@ -560,10 +582,13 @@ extension WorkbenchViewModel {
             targets[updatedIdx].unverifiedSettings = []
             targets[updatedIdx].statusWord = captureKind == .sampledPreview ? .sampled : .live
             await subscribePreview(targetId: summary.targetId, session: summary.session)
-            guard targetState(id: target.id)?.mediaError == nil else { return }
+            let current = targetState(id: target.id)
+            guard WorkbenchEffects.after(.subscribed, current: context == projectContext,
+                valid: current?.sessionId == summary.session && current?.epoch == summary.epoch,
+                ok: current?.mediaError == nil) == .inspect else { return }
             await refreshInspectionAndAudit(targetId: target.id, sessionId: summary.session, epoch: summary.epoch)
         } catch {
-            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].isApplying = false
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].statusWord = .offline
@@ -575,10 +600,9 @@ extension WorkbenchViewModel {
                     surfacedRemediation = remediation
                 }
                 if case .rpcError(let code, _, _) = clientError {
-                    if code == -32005 {
-                        targets[updatedIdx].runtimeStatus = "INCOMPATIBLE"
-                    } else if code == -32003 && (target.desktop != nil || targets[updatedIdx].runtimeStatus == nil) {
-                        targets[updatedIdx].runtimeStatus = "UNKNOWN"
+                    if let status = WorkbenchEffects.failure(code: code, desktop: target.desktop != nil,
+                                                            known: targets[updatedIdx].runtimeStatus != nil) {
+                        targets[updatedIdx].runtimeStatus = status
                     }
                 }
                 surfacedError = clientError.localizedDescription
@@ -599,6 +623,11 @@ extension WorkbenchViewModel {
     }
 
     func stopTarget(_ targetId: String) async {
+        await stopTarget(targetId, restart: false)
+    }
+
+    private func stopTarget(_ targetId: String, restart: Bool) async {
+        let context = projectContext
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               let sid = targets[idx].sessionId,
               WorkbenchWorkflow.allows(.stop, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
@@ -607,17 +636,25 @@ extension WorkbenchViewModel {
         targets[idx].lastError = nil
 
         do {
-            _ = try await daemonClient.stopSession(session: sid)
+            let stopped = try await daemonClient.stopSession(session: sid)
+            let effect = WorkbenchEffects.after(.stopped, current: projectContext == context,
+                                                ok: stopped, restart: restart)
+            guard effect != .discard else { return }
+            if effect == .reconcile {
+                throw DaemonClientError.invalidResponse("The daemon did not confirm the session stopped.")
+            }
             guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
             targets[updatedIdx].bindSession(nil)
             targets[updatedIdx].isAsleep = false
             targets[updatedIdx].isApplying = false
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].statusWord = .offline
+            if effect == .restart { await startTarget(targetId) }
         } catch {
-            guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
+            guard projectContext == context, let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
+            targets[updatedIdx].statusWord = .issues
             FaberErrorLog.log(
                 level: .error,
                 source: .app,
@@ -633,7 +670,8 @@ extension WorkbenchViewModel {
 
     func restartTarget(_ targetId: String) async {
         if targetState(id: targetId)?.sessionId != nil {
-            await stopTarget(targetId)
+            await stopTarget(targetId, restart: true)
+            return
         }
         guard let target = targetState(id: targetId),
               WorkbenchWorkflow.allows(.restart, busy: target.isBusy, session: target.sessionId != nil) else { return }
@@ -644,7 +682,7 @@ extension WorkbenchViewModel {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               WorkbenchWorkflow.allows(.provision, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
         let target = targets[idx]
-        let manifestURL = sessionManifestURL
+        let context = projectContext
         targets[idx].lifecycleOperation = .provisioning
         targets[idx].statusWord = .provisioning
         targets[idx].lastError = nil
@@ -653,11 +691,18 @@ extension WorkbenchViewModel {
             let receipt = try await daemonClient.provisionTarget(
                 platform: target.platform, name: target.desktop?.defaultDevice, dryRun: false
             )
-            if let desktop = target.desktop, receipt.name != desktop.defaultDevice {
-                throw DaemonClientError.invalidResponse("Provisioning receipt belongs to a different Linux guest.")
+            let next = WorkbenchEffects.after(.provisioned, current: context == projectContext,
+                valid: receipt.platform == target.platform.rawValue &&
+                    (target.desktop == nil || receipt.name == target.desktop?.defaultDevice), ok: receipt.ok)
+            guard next != .discard else { return }
+            guard next == .probe else {
+                throw DaemonClientError.invalidResponse("Provisioning receipt belongs to a different target.")
             }
             await refreshRuntimeCapabilities()
-            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            let effect = WorkbenchEffects.after(.probed, current: targets[updatedIdx].lifecycleOperation == .provisioning,
+                                                 ok: receipt.ok, bound: targets[updatedIdx].sessionId != nil)
+            guard effect != .discard else { return }
             targets[updatedIdx].lifecycleOperation = nil
             if target.desktop != nil {
                 targets[updatedIdx].runtimeStatus = receipt.ok ? "VERIFIED" : "UNKNOWN"
@@ -672,9 +717,9 @@ extension WorkbenchViewModel {
                 verdict: receipt.ok ? "READY" : receipt.status.uppercased(),
                 detail: "\(target.displayTitle): \(detailText)"
             )
-            if receipt.ok {
+            if effect == .online || effect == .offline {
                 targets[updatedIdx].lastError = nil
-                targets[updatedIdx].statusWord = targets[updatedIdx].sessionId != nil ? .live : .offline
+                targets[updatedIdx].statusWord = effect == .online ? .live : .offline
             } else {
                 let msg = receipt.remediation ?? "Provisioning \(target.displayTitle) failed (\(receipt.status))."
                 targets[updatedIdx].lastError = msg
@@ -691,7 +736,7 @@ extension WorkbenchViewModel {
                 )
             }
         } catch {
-            guard sessionManifestURL == manifestURL, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
+            guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             targets[updatedIdx].statusWord = .offline
@@ -712,16 +757,19 @@ extension WorkbenchViewModel {
     }
 
     func startAllReadyTargets() async {
+        let context = projectContext
         let readyIds = targets
             .filter { WorkbenchWorkflow.allows(.startAll, busy: $0.isBusy, session: $0.sessionId != nil, verified: $0.runtimeStatus == "VERIFIED") }
             .map(\.id)
         for id in readyIds {
+            guard context == projectContext else { return }
             await startTarget(id)
         }
     }
 
     func runMatrixFromDaemon() async {
-        let path = sessionManifestURL?.path
+        let context = projectContext
+        let path = context.url?.path
         let start = WorkbenchWorkflow.matrix(sandbox: WorkbenchMode.isAppStoreBuild, path: path)
         if start == .sandbox {
             liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
@@ -730,7 +778,7 @@ extension WorkbenchViewModel {
         guard start != .unavailable, let manifestPath = path else { return }
         do {
             let result = try await daemonClient.runMatrix(manifestPath: manifestPath, targets: nil, scenarios: nil, routes: nil)
-            let decision = WorkbenchWorkflow.matrix(sandbox: false, path: manifestPath, current: sessionManifestURL?.path == manifestPath,
+            let decision = WorkbenchWorkflow.matrix(sandbox: false, path: manifestPath, current: context == projectContext,
                                                     capture: result.captureOnly, verdict: result.verificationVerdict)
             guard decision != .unavailable else { return }
             let isCaptureOnly = decision == .capture
@@ -757,6 +805,7 @@ extension WorkbenchViewModel {
                 captureOnly: isCaptureOnly
             )
         } catch {
+            guard context == projectContext else { return }
             daemonError = error.localizedDescription
             FaberErrorLog.log(
                 level: .error,
@@ -860,6 +909,7 @@ extension WorkbenchViewModel {
     }
 
     func forwardInspectedTap(targetId: String, normalizedX: Double, normalizedY: Double) async {
+        let context = projectContext
         guard let target = targetState(id: targetId),
               let sessionId = target.sessionId,
               let snapshot = target.latestObservation?.snapshot else {
@@ -877,13 +927,13 @@ extension WorkbenchViewModel {
                 thenInspect: true
             )
             let receipt = try await daemonClient.act(request: req)
-            guard let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == target.epoch }) else { return }
+            guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == target.epoch }) else { return }
             targets[idx].lastError = nil
             if let obs = receipt.observation {
                 updateObservation(obs, for: targetId)
             }
         } catch {
-            guard targetState(id: targetId)?.sessionId == sessionId else { return }
+            guard context == projectContext, targetState(id: targetId)?.sessionId == sessionId else { return }
             await handlePostDispatchFailure(error, targetId: targetId, actionKind: "act")
         }
     }

@@ -391,27 +391,8 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         let request = WorkbenchWorkflow.Start(targetId: targetId, platform: platform, manifestPath: manifestPath,
             posture: posture, viewport: viewport, baseURL: baseURL, bundleId: bundleId, device: device)
         let value = try await call(method: "session.start", params: request.params, timeout: request.timeout)
-        struct StartResult: Codable {
-            let session: String
-            let epoch: UInt64
-            let captureKind: CaptureKind
-            let status: String?
-            let posture: FaberPosture?
-        }
-        let decoded = try decodeValue(StartResult.self, from: value)
-        return DaemonSessionSummary(
-            session: decoded.session,
-            targetId: targetId,
-            platform: platform.rawValue,
-            posture: decoded.posture ?? posture,
-            status: decoded.status ?? "live",
-            captureKind: decoded.captureKind,
-            epoch: decoded.epoch,
-            snapshot: nil,
-            device: device,
-            manifestPath: manifestPath,
-            viewport: viewport
-        )
+        // Keep the daemon's identity fields so a mismatched reply can be rejected.
+        return try decodeValue(DaemonSessionSummary.self, from: value)
     }
 
     func stopSession(session: String) async throws -> Bool {

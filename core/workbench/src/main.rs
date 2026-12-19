@@ -75,6 +75,9 @@ fn main() -> ExitCode {
                     faber_session_result_v1(a, b, c, d, nums[5], nums[0]),
                     faber_session_matrix_v1(a, b, c, nums[4] as u8, x),
                     faber_session_step_v1(d, s, x, nums[5], nums[0], a),
+                    faber_sync_next_v1(nums[7] as u8, d, s, x),
+                    faber_lifecycle_v1(nums[7] as u8, d, s, x, a, b),
+                    faber_runtime_failure_v1(a, b, c, d),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

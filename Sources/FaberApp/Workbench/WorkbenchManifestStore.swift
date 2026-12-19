@@ -143,6 +143,8 @@ extension WorkbenchViewModel {
     }
 
     func rebuildFromManifest(_ manifest: FaberManifest) {
+        projectGeneration = UUID()
+        isApplyingScenario = false
         targets = WorkbenchManifestStore.buildTargets(from: manifest)
         pendingPinDraft = nil
         selectedPinId = nil

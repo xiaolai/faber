@@ -45,6 +45,7 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
 
     var actBehavior: ActBehavior = .success
     var targetSetBehavior: TargetSetBehavior = .normal(unverifiedSettings: [])
+    var dropStopReply = false
     var enforceInspectEpochMatch: Bool = false
 
     init(samplePNG: Data, inspectPayload: InspectObservation, auditPayload: FaberProtocol.AuditReceipt) throws {
@@ -241,6 +242,9 @@ private final class TestDaemonUnixServer: @unchecked Sendable {
                 "activeHeavyVMs": .integer(0),
                 "sessionsCount": .integer(2),
             ]))
+        case "session.stop":
+            if dropStopReply { return nil }
+            return .result(id: id, value: .object(["ok": .bool(false)]))
         case "session.list":
             let epoch = lock.withLock { webEpoch }
             return .result(id: id, value: .object([
@@ -670,6 +674,25 @@ struct WorkbenchDaemonSyncTests {
         server.actBehavior = .dropSocketAfterDispatch
         await #expect(throws: DaemonClientError.self) { try await app.previewInput(request) }
         #expect(server.methodsCalled == ["preview.input", "preview.input"])
+    }
+
+    @Test("A negative or lost session.stop response reconciles once and never starts again", arguments: [false, true])
+    @MainActor
+    func restartWithoutStopConfirmation(drop: Bool) async throws {
+        let server = try TestDaemonUnixServer(samplePNG: Self.make1x1RedPNGData(),
+            inspectPayload: Self.makeInspectObservation(), auditPayload: FaberProtocol.AuditReceipt(platform: .web, findings: []))
+        defer { server.stop() }
+        server.dropStopReply = drop
+        let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
+        let vm = WorkbenchViewModel(manifest: .starter, daemonClient: client)
+        let loaded = await vm.refreshSessionsFromDaemon()
+        #expect(loaded)
+        let original = try #require(vm.targetState(id: "webDesktop")?.sessionId)
+        await vm.restartTarget("webDesktop")
+        #expect(server.methodsCalled.filter { $0.hasPrefix("session.") } == ["session.list", "session.stop", "session.list"])
+        #expect(vm.targetState(id: "webDesktop")?.sessionId == original)
+        #expect(vm.targetState(id: "webDesktop")?.lastError != nil)
+        #expect(vm.targetState(id: "webDesktop")?.isBusy == false)
     }
 
     @Test("Ambiguous post-dispatch failure refreshes session.list without replay and preserves STALE_REF and OUTCOME_UNKNOWN (#2075)")

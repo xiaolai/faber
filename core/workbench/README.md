@@ -21,7 +21,7 @@ the policy and applies the returned decision.
 
 For example, `3 0 1 0 1 6 1 4` gives `{"admission":2,"scope":2,"broadcast":4}`.
 
-The verification runner appends three binary flags A, B, C to request nine
+The verification runner appends three binary flags A, B, C to request twelve
 additional decisions in the policy array. Frame ordering uses duplicate as held,
 platform as minimum generation, declared and selected as the prior generation
 and sequence, and current and count as the incoming generation and sequence.
@@ -30,7 +30,14 @@ cross, A and B. Board replacement uses A, B, C and cross. Scenario eligibility
 uses duplicate, same, cross, A, B and C. The original eight-column input remains
 available with its original output.
 
-The last four policy fields are inspection, target response, matrix mode and
+The next four policy fields are inspection, target response, matrix mode and
 session binding. They use respectively (current, duplicate, same, cross),
 (A, B, C, duplicate, declared, count), (A, B, C, platform, cross), and
 (duplicate, same, cross, declared, count, A).
+
+The final three fields are synchronization (current, duplicate, same, cross),
+lifecycle (current, duplicate, same, cross, A, B) and runtime failure
+(A, B, C, duplicate). Each asynchronous transition consumes fresh observations
+from the caller and returns one effect. The caller performs the RPC, checks
+the current project generation and session identity, then submits the reply.
+A stop rejection permits reconciliation only, even during restart.

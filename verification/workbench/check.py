@@ -14,7 +14,7 @@ def main(model, rust):
     rows += [(n, d, s, x, 1, 1, 1, 1, a, b, c)
              for n, d, s, x, a, b, c in itertools.product((0, 1, 2, 127, 128, maximum), *([flag] * 6))]
     rows += [(n, d, s, x, platform, 1, 1, stage, a, b, c)
-             for n, d, s, x, a, b, c, platform, stage in itertools.product((0, 1, 2), *([flag] * 6), range(3), range(5))]
+             for n, d, s, x, a, b, c, platform, stage in itertools.product((0, 1, 2), *([flag] * 6), range(3), range(7))]
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     def run(*args):
         return subprocess.check_output(args, text=True, input=data, timeout=60).splitlines()
@@ -34,6 +34,12 @@ def main(model, rust):
         matrix = 1 if a else 0 if not b or not c else 3 if formal else 2
         binding = 0 if x and old > n else 2 if not a else 4 if n > (old if x else 0) else 3
         expected_policy.extend([inspect, result, matrix, binding if d else 1 - s])
+        sync = (1, 2, 3 if s else 4 if x else 5, 5, 0, 0, 0)
+        lifecycle = (1 if s and x else 9, 2 if s and x else 0,
+                     3 + a if s and x else 5, 6 if s else 9,
+                     8 - b if s and x else 9, 0, 0)
+        expected_policy.extend([sync[generation] if d else 0, lifecycle[generation] if d else 0,
+                                1 if a else 2 if b and (c or not d) else 0])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

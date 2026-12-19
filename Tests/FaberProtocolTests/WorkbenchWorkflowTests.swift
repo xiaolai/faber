@@ -2,6 +2,21 @@ import FaberProtocol
 import Testing
 
 struct WorkbenchWorkflowTests {
+    @Test func synchronizationAndLifecycleEffects() {
+        #expect(WorkbenchEffects.next(.enter, current: true, more: false, ready: false) == .list)
+        #expect(WorkbenchEffects.next(.listed, current: true, more: false, ready: false) == .capabilities)
+        #expect(WorkbenchEffects.next(.visiting, current: true, more: true, ready: true) == .visit)
+        #expect(WorkbenchEffects.next(.visiting, current: true, more: false, ready: true) == .inspect)
+        #expect(WorkbenchEffects.next(.visiting, current: true, more: false, ready: false) == .pins)
+        #expect(WorkbenchEffects.next(.inspected, current: false, more: false, ready: true) == .finish)
+        #expect(WorkbenchEffects.after(.stopped, current: true, ok: false, restart: true) == .reconcile)
+        #expect(WorkbenchEffects.after(.stopped, current: true, ok: true, restart: true) == .restart)
+        #expect(WorkbenchEffects.after(.subscribed, current: false, ok: true) == .discard)
+        #expect(WorkbenchEffects.after(.provisioned, current: true, valid: false, ok: true) == .failed)
+        #expect(WorkbenchEffects.after(.probed, current: true, ok: true, bound: true) == .online)
+        #expect(WorkbenchEffects.failure(code: -32003, desktop: false, known: true) == nil)
+    }
+
     @Test func scopedRouteSelection() {
         let manifest = FaberManifest.starter
         let single = WorkbenchWorkflow.routes(manifest, targets: ["webDesktop"], desktops: [])
