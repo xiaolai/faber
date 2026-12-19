@@ -1,5 +1,6 @@
 //! Decisions for an icon document. The caller supplies normalized metadata and layer ranks.
 pub mod artwork;
+pub mod compositor;
 pub mod document;
 pub mod document_host;
 pub mod edit;

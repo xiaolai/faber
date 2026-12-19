@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 
@@ -82,75 +83,26 @@ public enum FullBleedMaskPlatform: String, CaseIterable, Identifiable, Sendable,
         }
     }
 
-    /// Corner radius ratio relative to canvas side (`r / side`).
-    public var cornerRadiusRatio: CGFloat {
+    private var maskID: UInt8 {
         switch self {
-        case .appleSquircle, .androidSquircle, .harmonyOS:
-            return 0.2237
-        case .androidCircle, .androidTeardrop, .webMaskable:
-            return 0.50
-        case .androidRoundedSquare:
-            return 0.20
-        case .windowsUnplated:
-            return 0.0
+        case .appleSquircle: 1
+        case .androidCircle: 2
+        case .androidSquircle: 3
+        case .androidRoundedSquare: 4
+        case .androidTeardrop: 5
+        case .harmonyOS: 6
+        case .windowsUnplated: 7
+        case .webMaskable: 8
         }
     }
 
-    /// Foreground safe-zone diameter/width ratio relative to full-bleed canvas (`0.0...1.0`).
-    public var safeZoneRatio: CGFloat {
-        switch self {
-        case .appleSquircle:
-            return 0.80
-        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
-            return 66.0 / 108.0
-        case .harmonyOS:
-            return 0.72
-        case .windowsUnplated:
-            return 0.84
-        case .webMaskable:
-            return 0.80
-        }
-    }
-
-    /// Secondary optical keyline circle ratio when defined by HIG (Apple `68%`).
-    public var opticalCircleRatio: CGFloat? {
-        switch self {
-        case .appleSquircle: return 0.68
-        default: return nil
-        }
-    }
-
-    public var safeZoneIsCircular: Bool {
-        switch self {
-        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop, .webMaskable:
-            return true
-        case .appleSquircle, .harmonyOS, .windowsUnplated:
-            return false
-        }
-    }
-
-    /// Single-side bleed margin percentage outside the safe zone (`(1 - safeZoneRatio) * 50`).
-    public var bleedMarginPercent: Double {
-        (1.0 - Double(safeZoneRatio)) * 50.0
-    }
-
-    /// Geometric fraction of the full-bleed square area trimmed away by the OS mask (`0.0...1.0`).
-    public var trimmedBleedAreaRatio: Double {
-        switch self {
-        case .appleSquircle, .androidSquircle, .harmonyOS:
-            return 0.038
-        case .androidCircle:
-            return 1.0 - (.pi / 4.0)
-        case .androidRoundedSquare:
-            return 0.034
-        case .androidTeardrop:
-            return 0.172
-        case .windowsUnplated:
-            return 0.0
-        case .webMaskable:
-            return 1.0 - (.pi * 0.4 * 0.4)
-        }
-    }
+    fileprivate var plan: FaberMaskPlan { faber_icon_platform_v1(maskID, 1, 1) }
+    public var cornerRadiusRatio: CGFloat { plan.corner }
+    public var safeZoneRatio: CGFloat { plan.safe }
+    public var opticalCircleRatio: CGFloat? { plan.optical > 0 ? plan.optical : nil }
+    public var safeZoneIsCircular: Bool { plan.circular }
+    public var bleedMarginPercent: Double { plan.margin }
+    public var trimmedBleedAreaRatio: Double { plan.trimmed }
 
     public var bleedRuleSummary: String {
         switch self {
@@ -175,7 +127,7 @@ public enum FullBleedMaskPlatform: String, CaseIterable, Identifiable, Sendable,
 
     /// Centered safe-zone rect inside `bounds`.
     public func safeZoneRect(in bounds: CGRect) -> CGRect {
-        let side = min(bounds.width, bounds.height) * safeZoneRatio
+        let side = faber_icon_platform_v1(maskID, bounds.width, bounds.height).side
         return CGRect(
             x: bounds.midX - side * 0.5,
             y: bounds.midY - side * 0.5,
@@ -220,9 +172,9 @@ public enum IconCompositor {
     /// Canonical macOS canvas dimension (`1024×1024`).
     public static let canonicalCanvasSize: Int = IconProject.defaultCanvasSize
     /// Canonical macOS HIG Dock squircle inset (`100` pt on a `1024` canvas).
-    public static let macOSSquircleInset: CGFloat = 100.0
+    public static let macOSSquircleInset: CGFloat = faber_icon_dock_v1(canonicalCanvasSize, false).inset
     /// Canonical macOS HIG Dock squircle bounding box size (`824` pt on a `1024` canvas).
-    public static let macOSSquircleSize: CGFloat = 824.0
+    public static let macOSSquircleSize: CGFloat = faber_icon_dock_v1(canonicalCanvasSize, false).size
     /// Default tint accent color for `.tinted` appearance previews.
     public static let defaultTintColor = SRGBColor(red: 0.24, green: 0.48, blue: 0.92, alpha: 1.0)
 
@@ -270,9 +222,16 @@ public enum IconCompositor {
             context.draw(bgImage, in: bounds)
 
             // 2. Apply appearance-specific treatment if no explicit override was provided.
-            if explicitAppearanceBG == nil {
+            let id: UInt8 = switch appearance {
+            case .defaultLight: 0
+            case .dark: 1
+            case .clear: 2
+            case .tinted: 3
+            }
+            let treatment = faber_icon_treatment_v1(id, explicitAppearanceBG != nil)
+            if treatment != 0 {
                 applyBackgroundAppearanceTreatment(
-                    appearance: appearance,
+                    treatment: treatment,
                     tintColor: tintColor,
                     in: context,
                     bounds: bounds,
@@ -283,7 +242,7 @@ public enum IconCompositor {
 
         // 3. Composite foreground layers back-to-front (index 0 is frontmost).
         for layer in project.foregroundLayers.reversed() {
-            if let allowed = layer.appearances, !allowed.contains(appearance) {
+            if !faber_icon_visible_v1(layer.appearances != nil, layer.appearances?.contains(appearance) == true) {
                 continue
             }
             guard let rawData = assets[layer.assetPath] else {
@@ -343,8 +302,8 @@ public enum IconCompositor {
             let radius = side * platform.cornerRadiusRatio
             return CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         case .androidTeardrop:
-            let largeRadius = side * 0.50
-            let tightRadius = side * 0.12
+            let largeRadius = side * platform.plan.corner
+            let tightRadius = side * platform.plan.tight
             let minX = rect.minX
             let maxX = rect.maxX
             let minY = rect.minY
@@ -366,13 +325,7 @@ public enum IconCompositor {
         case .windowsUnplated:
             return CGPath(rect: rect, transform: nil)
         case .webMaskable:
-            let inset = side * (1.0 - platform.safeZoneRatio) * 0.5
-            let circleRect = CGRect(
-                x: rect.midX - (side * 0.5 - inset),
-                y: rect.midY - (side * 0.5 - inset),
-                width: side - inset * 2.0,
-                height: side - inset * 2.0
-            )
+            let circleRect = platform.safeZoneRect(in: rect)
             return CGPath(ellipseIn: circleRect, transform: nil)
         }
     }
@@ -513,9 +466,9 @@ public enum IconCompositor {
         context.clear(bounds)
         context.interpolationQuality = .high
 
-        let scaleFactor = size / CGFloat(canonicalCanvasSize)
-        let inset = macOSSquircleInset * scaleFactor
-        let boxSize = macOSSquircleSize * scaleFactor
+        let dock = faber_icon_dock_v1(canvasSize, false)
+        let inset = dock.inset
+        let boxSize = dock.size
         let squircleRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
         let squirclePath = makeAppleSquirclePath(in: squircleRect)
 
@@ -524,8 +477,8 @@ public enum IconCompositor {
         let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.22])
             ?? CGColor(gray: 0.0, alpha: 0.22)
         context.setShadow(
-            offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
-            blur: 18.0 * scaleFactor,
+            offset: CGSize(width: 0.0, height: dock.offset),
+            blur: dock.blur,
             color: shadowColor
         )
         context.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -571,32 +524,11 @@ public enum IconCompositor {
             ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
 
-            var minX = width
-            var minY = height
-            var maxX = -1
-            var maxY = -1
-
+            if alphaThreshold == 0 { return CGRect(x: 0, y: 0, width: width, height: height) }
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
-            for y in 0..<height {
-                let rowOffset = y * width * 4
-                for x in 0..<width {
-                    let alpha = bytes[rowOffset + x * 4 + 3]
-                    if alpha >= alphaThreshold {
-                        if x < minX { minX = x }
-                        if x > maxX { maxX = x }
-                        if y < minY { minY = y }
-                        if y > maxY { maxY = y }
-                    }
-                }
-            }
-
-            guard maxX >= minX, maxY >= minY else { return nil }
-            return CGRect(
-                x: minX,
-                y: minY,
-                width: maxX - minX + 1,
-                height: maxY - minY + 1
-            )
+            let ink = faber_icon_ink_v1(bytes.baseAddress, bytes.count, width, height, alphaThreshold - 1)
+            guard ink.w > 0 else { return nil }
+            return CGRect(x: ink.x, y: ink.y, width: ink.w, height: ink.h)
         }
     }
 
@@ -614,20 +546,15 @@ public enum IconCompositor {
         }
 
         let size = CGFloat(canvasSize)
-        let scaleFactor = size / CGFloat(canonicalCanvasSize)
-        let inset = (macOSSquircleInset * scaleFactor).rounded()
-        let boxSize = (macOSSquircleSize * scaleFactor).rounded()
+        let dock = faber_icon_dock_v1(canvasSize, true)
+        let inset = dock.inset
+        let boxSize = dock.size
         let targetRect = CGRect(x: inset, y: inset, width: boxSize, height: boxSize)
 
         let bounds = opaqueBounds(of: image, alphaThreshold: 128)
-        if image.width == canvasSize,
-           image.height == canvasSize,
-           let bounds,
-           abs(bounds.minX - inset) <= 2,
-           abs(bounds.minY - inset) <= 2,
-           abs(bounds.width - boxSize) <= 4,
-           abs(bounds.height - boxSize) <= 4,
-           hasTransparentSquircleCorners(image, insetRect: targetRect) {
+        if let bounds,
+           faber_icon_dock_fit_v1(canvasSize, image.width, image.height, FaberInkBounds(bounds),
+                                  hasTransparentSquircleCorners(image, insetRect: targetRect)) {
             return image
         }
 
@@ -667,8 +594,8 @@ public enum IconCompositor {
             let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.20])
                 ?? CGColor(gray: 0.0, alpha: 0.20)
             context.setShadow(
-                offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
-                blur: 18.0 * scaleFactor,
+                offset: CGSize(width: 0.0, height: dock.offset),
+                blur: dock.blur,
                 color: shadowColor
             )
             context.draw(cropped, in: targetRect)
@@ -681,8 +608,8 @@ public enum IconCompositor {
             let shadowColor = CGColor(colorSpace: colorSpace, components: [0.0, 0.0, 0.0, 0.22])
                 ?? CGColor(gray: 0.0, alpha: 0.22)
             context.setShadow(
-                offset: CGSize(width: 0.0, height: -10.0 * scaleFactor),
-                blur: 18.0 * scaleFactor,
+                offset: CGSize(width: 0.0, height: dock.offset),
+                blur: dock.blur,
                 color: shadowColor
             )
             context.beginTransparencyLayer(auxiliaryInfo: nil)
@@ -722,20 +649,7 @@ public enum IconCompositor {
             ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
             ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
-            let pad = max(2, Int((insetRect.width * 0.015).rounded()))
-            let samplePoints: [(Int, Int)] = [
-                (Int(insetRect.minX) + pad, Int(insetRect.minY) + pad),
-                (Int(insetRect.maxX) - 1 - pad, Int(insetRect.minY) + pad),
-                (Int(insetRect.minX) + pad, Int(insetRect.maxY) - 1 - pad),
-                (Int(insetRect.maxX) - 1 - pad, Int(insetRect.maxY) - 1 - pad),
-            ]
-            for (x, y) in samplePoints where x >= 0 && x < width && y >= 0 && y < height {
-                let alpha = bytes[(y * width + x) * 4 + 3]
-                if alpha >= 128 {
-                    return false
-                }
-            }
-            return true
+            return faber_icon_corners_v1(bytes.baseAddress, bytes.count, width, height, FaberInkBounds(insetRect))
         }
     }
 
@@ -747,17 +661,9 @@ public enum IconCompositor {
         let path = CGMutablePath()
         guard rect.width > 0, rect.height > 0 else { return path }
 
-        let minSide = min(rect.width, rect.height)
-        let pFactor: CGFloat = 1.52866483
-        let r = min(minSide * 0.2237, (minSide * 0.5) / pFactor)
-
-        let p = pFactor * r
-        let c1 = 1.08849323 * r
-        let c2 = 0.86840689 * r
-        let p1x = 0.66993427 * r
-        let p1y = 0.06549600 * r
-        let c3x = 0.37282392 * r
-        let c3y = 0.16354185 * r
+        let curve = faber_icon_squircle_v1(min(rect.width, rect.height))
+        let (p, c1, c2) = (curve.p, curve.c1, curve.c2)
+        let (p1x, p1y, c3x, c3y) = (curve.p1x, curve.p1y, curve.c3x, curve.c3y)
 
         let minX = rect.minX
         let maxX = rect.maxX
@@ -902,67 +808,32 @@ public enum IconCompositor {
     }
 
     private static func applyBackgroundAppearanceTreatment(
-        appearance: IconAppearance,
+        treatment: UInt8,
         tintColor: SRGBColor,
         in context: CGContext,
         bounds: CGRect,
         colorSpace: CGColorSpace
     ) {
-        switch appearance {
-        case .defaultLight:
-            return
-        case .dark:
-            // Deep obsidian satin wash for dark-mode icons lacking an explicit dark override.
-            context.saveGState()
-            let colors = [
-                CGColor(colorSpace: colorSpace, components: [0.09, 0.10, 0.13, 0.72])!,
-                CGColor(colorSpace: colorSpace, components: [0.04, 0.045, 0.06, 0.82])!,
-            ] as CFArray
-            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
-                context.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: bounds.midX, y: bounds.maxY),
-                    end: CGPoint(x: bounds.midX, y: bounds.minY),
-                    options: []
-                )
-            }
-            context.restoreGState()
-        case .clear:
-            // Cool frosted glass lift for Liquid Glass Clear appearance.
-            context.saveGState()
-            let colors = [
-                CGColor(colorSpace: colorSpace, components: [0.92, 0.95, 0.99, 0.56])!,
-                CGColor(colorSpace: colorSpace, components: [0.76, 0.82, 0.90, 0.42])!,
-            ] as CFArray
-            if let gradient = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 1.0]) {
-                context.drawLinearGradient(
-                    gradient,
-                    start: CGPoint(x: bounds.minX, y: bounds.maxY),
-                    end: CGPoint(x: bounds.maxX, y: bounds.minY),
-                    options: []
-                )
-            }
-            context.restoreGState()
-        case .tinted:
-            // Subtle desaturated dark slate base blended with accent tint.
-            context.saveGState()
+        let wash = faber_icon_wash_v1(treatment, tintColor.red, tintColor.green, tintColor.blue)
+        guard let first = CGColor(colorSpace: colorSpace, components: [wash.a.0, wash.a.1, wash.a.2, wash.a.3]),
+              let last = CGColor(colorSpace: colorSpace, components: [wash.b.0, wash.b.1, wash.b.2, wash.b.3])
+        else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        if treatment == 3 {
             context.setBlendMode(.saturation)
-            context.setFillColor(CGColor(colorSpace: colorSpace, components: [0.5, 0.5, 0.5, 1.0])!)
+            context.setFillColor(first)
             context.fill(bounds)
             context.setBlendMode(.normal)
-            context.setFillColor(
-                CGColor(
-                    colorSpace: colorSpace,
-                    components: [
-                        CGFloat(tintColor.red) * 0.35,
-                        CGFloat(tintColor.green) * 0.35,
-                        CGFloat(tintColor.blue) * 0.35,
-                        0.68,
-                    ]
-                )!
-            )
+            context.setFillColor(last)
             context.fill(bounds)
-            context.restoreGState()
+        } else if let gradient = CGGradient(colorsSpace: colorSpace, colors: [first, last] as CFArray, locations: [0, 1]) {
+            context.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: bounds.minX + bounds.width * wash.x, y: bounds.maxY),
+                end: CGPoint(x: bounds.minX + bounds.width * wash.u, y: bounds.minY),
+                options: []
+            )
         }
     }
 
@@ -1031,5 +902,11 @@ public enum IconCompositor {
         }
 
         context.restoreGState()
+    }
+}
+
+private extension FaberInkBounds {
+    init(_ rect: CGRect) {
+        self.init(x: Int(rect.minX), y: Int(rect.minY), w: Int(rect.width), h: Int(rect.height))
     }
 }
