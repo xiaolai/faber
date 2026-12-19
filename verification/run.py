@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import preflight
+from console import assurance
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
@@ -38,6 +39,11 @@ def check_coverage(report):
         if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value):
             raise ValueError(f"Missing or invalid {key}")
 
+    console = report.get("console", {})
+    assurance.validate(console)
+    require_hash(console, "binarySha256")
+    for mutant in console["rejected"].values():
+        require_hash(mutant, "binarySha256")
     cached = json.loads(ATLAS.read_text())
     ux = report.get("uxAtlas", {})
     preflight.validate(ux)
@@ -125,11 +131,12 @@ def verify(upstream, artifacts):
             if report.get("ok") is not True:
                 sys.exit(f"Failed comparison for {domain}")
             domains[domain] = dict(report, modelSha256=digest(binary), rustSha256=digest(cli))
+        console = assurance.compare(target / "workbench-model")
         if not result.get("ok") or not result.get("transitions") or inputs != sources():
             sys.exit("Incomplete comparison or changed inputs")
         return dict(schema="faber-verification.v3", utc=datetime.now(timezone.utc).isoformat(),
                     rattleCommit=pin, rustc=run("rustc", "--version"), depth=DEPTH,
-                    comparison=result, uxAtlas=ux, domains=domains, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
+                    comparison=result, uxAtlas=ux, console=console, domains=domains, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
 
 
 def main():

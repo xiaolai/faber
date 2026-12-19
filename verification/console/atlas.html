@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console interaction atlas</title>
+<style>
+body{margin:auto;max-width:60rem;padding:2rem;color:#1b3348;background:#f9faf8;font:17px/1.5 system-ui}
+header{color:#075b50;letter-spacing:.1em;font-size:.8rem;font-weight:700}
+h1,h2{line-height:1.1;margin-top:1.5em}
+table{width:100%;border-collapse:collapse}th,td{padding:.65em;text-align:left;border-bottom:1px solid #bed1cf}
+svg{width:100%;height:auto;display:block;background:white;border:1px solid #d3dfde}
+text{font:16px system-ui;fill:#1b3348;text-anchor:middle}text.label{font-size:21px;font-weight:700}
+b,th{color:#075b50}li{margin:.7em 0}
+</style>
+<header>FABER REVIEW · CONSOLE POLICY V1</header>
+<h1>One frame, two input modes</h1>
+<p>Human shortcuts and agent commands use the same transition table. A session starts live. The guest keeps running while the reviewer works on a retained frame.</p>
+<h2>Loop map</h2>
+<svg viewBox="0 0 840 270" role="img" aria-label="Live input stays live. Freeze moves to annotation. Save retains the frozen frame. Dismiss resumes live input.">
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#207262"/></marker></defs>
+<rect x="36" y="98" width="230" height="90" rx="14" fill="#d4f3e4"/>
+<rect x="574" y="98" width="230" height="90" rx="14" fill="#e1ebfa"/>
+<g fill="none" stroke="#207262" stroke-width="2" marker-end="url(#arrow)">
+<path d="M266 117H574"/><path d="M574 169H266"/>
+<path d="M99 98C99 42 203 42 203 98"/><path d="M637 98C637 42 741 42 741 98"/>
+</g>
+<text x="151" y="37">Send to guest · 1</text><text x="689" y="37">Save visual note · 3</text>
+<text x="151" y="135" class="label">Live</text><text x="151" y="163">Status 5</text>
+<text x="689" y="135" class="label">Frozen</text><text x="689" y="163">Status 6</text>
+<text x="420" y="102">Freeze current frame · 2</text>
+<text x="420" y="195">Dismiss with token · 4</text>
+<text x="420" y="242">Rejected request · 0 · Preserve mode and send no input</text>
+</svg>
+<h2>Escalation matrix</h2>
+<table><tr><th>Condition</th><th>Decision</th><th>Recovery</th></tr>
+<tr><td>Guest or epoch changed</td><td>Reject every control operation</td><td>Bind a new session.</td></tr>
+<tr><td>Live frame mismatch</td><td>Reject input and freeze</td><td>Refresh before acting.</td></tr>
+<tr><td>Overlay active</td><td>Block guest input and a second freeze</td><td>Check status before dismissing.</td></tr>
+<tr><td>Wrong activation token</td><td>Reject save and dismiss</td><td>Read current overlay state.</td></tr>
+<tr><td>Frame evidence lost</td><td>Reject save, allow matching dismissal</td><td>Resume and capture again.</td></tr>
+<tr><td>Invalid box or note</td><td>Reject the annotation</td><td>Select a point or bounded area and supply 1–4096 trimmed UTF-8 bytes.</td></tr>
+</table>
+<h2>Counterexample storyboards</h2>
+<ol>
+<li><b>Race with agent activation</b> · Human sees live video → agent freezes → delayed guest click arrives → reject the click. No input leaks through the overlay.</li>
+<li><b>Delayed save</b> · Freeze A → dismiss A → freeze B → save with A’s token → reject. Frame B stays visible.</li>
+<li><b>Moving guest</b> · Freeze → guest updates → save against retained pixels → save again → dismiss → show live display. No accessibility tree is required for a visual note.</li>
+<li><b>Lost frame</b> · Freeze → evidence disappears → save rejected → matching dismissal succeeds. The user can return to the live guest.</li>
+</ol>
+<p><a href="vectors.json">Canonical vectors</a> cover every operation byte and four Boolean inputs. The model assumes a serialized host that checks session, frame and token identity.</p>
+</html>

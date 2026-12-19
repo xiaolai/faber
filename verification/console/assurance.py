@@ -1,0 +1,88 @@
+"""Replay immutable Rattle vectors against the production source and live mutants."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+if __package__:
+    from .vectors import HERE, FROZEN, digest, reproduce
+else:
+    from vectors import HERE, FROZEN, digest, reproduce
+
+SOURCE = HERE.parents[1] / "core/workbench/src/console.rs"
+VECTOR_SHA = "33563d3d2282b2cea2977d4dd43851825852801880b0488418b11eeb19ea329d"
+MUTATIONS = {
+    "detached": ("if !bound {", "if false {"),
+    "inputThroughOverlay": ("(0, false)", "(0, _)"),
+    "staleFreeze": ("(1, false) if frame_matches", "(1, false)"),
+    "staleSave": ("frame_matches && token_matches", "frame_matches"),
+    "lostEvidence": ("frame_matches && token_matches", "token_matches"),
+    "foreignDismiss": ("(3, true) if token_matches", "(3, true)"),
+    "wrongStatus": ("(4, true) => 6", "(4, true) => 5"),
+    "unknownOperation": ("_ => 0,", "_ => 1,"),
+    "emptyNote": ("1..=4096", "0..=4096"),
+    "oversizedNote": ("1..=4096", "1..=4097"),
+    "outside": ("inside && (point || area)", "(point || area)"),
+    "oneDimensional": ("w > 0.0 && h > 0.0", "w > 0.0 || h > 0.0"),
+    "uncheckedY": ("axis(x, w) && axis(y, h)", "axis(x, w)"),
+}
+
+
+def compile_and_run(folder, source):
+    (folder / "console.rs").write_bytes(source)
+    subprocess.run(["rustc", "--edition=2021", "-Awarnings", "replay.rs", "-o", "replay"],
+                   cwd=folder, check=True, timeout=60)
+    output = subprocess.check_output([folder / "replay"], timeout=10)
+    return output.decode("ascii").splitlines(), digest((folder / "replay").read_bytes())
+
+
+def compare(model):
+    if digest(FROZEN.read_bytes()) != VECTOR_SHA:
+        raise ValueError("Unreviewed console vectors")
+    vectors = json.loads(FROZEN.read_bytes())
+    if reproduce(model) != vectors:
+        raise ValueError("Console model diverges from frozen vectors")
+    shapes = vectors["shapes"]
+    expected = [vectors["steps"], shapes, "".join(shapes[8+i] for i in (6,6,5,4,4,1,1,2,2))]
+    source = SOURCE.read_bytes()
+    mutants = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        (folder / "replay.rs").write_bytes((HERE / "replay.rs").read_bytes())
+        actual, binary = compile_and_run(folder, source)
+        if actual != expected:
+            raise ValueError("Unmodified Rust console diverges from frozen vectors")
+        for name, (before, after) in MUTATIONS.items():
+            if source.count(before.encode()) != 1:
+                raise ValueError("Mutation must match exactly once: " + name)
+            changed = source.replace(before.encode(), after.encode())
+            observed, built = compile_and_run(folder, changed)
+            if list(map(len, observed)) != [4096, 40, 9]:
+                raise ValueError("Malformed mutant output: " + name)
+            differences = [i for i, (a,b) in enumerate(zip("".join(expected), "".join(observed))) if a != b]
+            if not differences:
+                raise ValueError("Surviving console mutation: " + name)
+            mutants[name] = dict(sourceSha256=digest(changed), binarySha256=built,
+                                 firstDifference=differences[0], differences=len(differences))
+    return dict(sourceSha256=digest(source), vectorsSha256=VECTOR_SHA, binarySha256=binary,
+                transitionCases=4096, regionCases=40, geometryCases=9, divergences=0, rejected=mutants)
+
+
+def validate(receipt):
+    if (receipt.get("sourceSha256") != digest(SOURCE.read_bytes())
+            or receipt.get("vectorsSha256") != VECTOR_SHA or digest(FROZEN.read_bytes()) != VECTOR_SHA
+            or [receipt.get(k) for k in ("transitionCases","regionCases","geometryCases","divergences")] != [4096,40,9,0]
+            or receipt.get("rejected", {}).keys() != MUTATIONS.keys()):
+        raise ValueError("Incomplete console assurance receipt")
+    for name, (before, after) in MUTATIONS.items():
+        result = receipt["rejected"][name]
+        changed = SOURCE.read_bytes().replace(before.encode(), after.encode())
+        if (result.get("sourceSha256") != digest(changed) or changed == SOURCE.read_bytes()
+                or not 0 < result.get("differences", 0) <= 4145
+                or not 0 <= result.get("firstDifference", -1) < 4145
+                or result.get("binarySha256") == receipt.get("binarySha256")):
+            raise ValueError("Missing console counterexample for " + name)
+
+
+if __name__ == "__main__":
+    print(json.dumps(compare(sys.argv[1]), sort_keys=True))
