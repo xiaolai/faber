@@ -1,0 +1,212 @@
+import FaberProtocol
+import SwiftUI
+
+private struct ConsoleTile: Equatable {
+    let id: String
+    let session: String?
+    let epoch: UInt64
+}
+
+extension View {
+    @MainActor
+    func consoleSurface(target: WorkbenchTargetState, viewModel: WorkbenchViewModel) -> some View {
+        let console = viewModel.console(for: target)
+        let tile = ConsoleTile(id: target.id, session: target.sessionId, epoch: target.epoch)
+        return self
+            .allowsHitTesting(console?.blocksInput != true)
+            .overlay {
+                if let console, let token = console.token, let image = console.image {
+                    FrozenConsole(console: console, token: token, image: image)
+                        .id(token)
+                        .onAppear {
+                            viewModel.focusTarget(target.id)
+                            viewModel.isPinModeEnabled = false
+                            viewModel.pendingPinDraft = nil
+                        }
+                } else if console?.busy == true {
+                    ProgressView()
+                }
+            }
+            .overlay(alignment: .top) {
+                if let console, let warning = console.warning {
+                    Button { console.warning = nil } label: {
+                        Label(warning, systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.bordered)
+                    .background(.regularMaterial)
+                }
+            }
+            .task(id: tile) {
+                await viewModel.observeConsole(targetID: tile.id, session: tile.session, epoch: tile.epoch)
+            }
+    }
+}
+
+struct ConsoleOverlayButton: View {
+    let viewModel: WorkbenchViewModel
+
+    var body: some View {
+        let console = viewModel.focusedConsole
+        let frozen = console?.token != nil
+        Button {
+            guard let console else { return }
+            Task {
+                if frozen { await console.dismiss() } else { await console.activate() }
+            }
+        } label: {
+            Label(frozen ? "Resume" : "Annotate", systemImage: frozen ? "play.fill" : "pencil.tip.crop.circle")
+        }
+        .keyboardShortcut("a", modifiers: [.command, .shift])
+        .disabled(console == nil || console?.busy == true || (!frozen && viewModel.isLiveFrameHeld))
+        .help(frozen ? "Return to live input (Esc)" : "Freeze the console to mark a point or area (⇧⌘A)")
+    }
+}
+
+struct FrozenConsole: View {
+    let console: ConsolePresentation
+    let token: String
+    let image: NSImage
+    @State private var draft: CGRect?
+    @State private var editing = false
+    @State private var text = ""
+
+    static func region(from start: CGPoint, to end: CGPoint, size: CGSize) -> CGRect? {
+        guard size.width > 0, size.height > 0, CGRect(origin: .zero, size: size).contains(start) else { return nil }
+        let a = CGPoint(x: start.x / size.width, y: start.y / size.height)
+        let b = CGPoint(x: min(1, max(0, end.x / size.width)), y: min(1, max(0, end.y / size.height)))
+        if abs(end.x - start.x) < WorkbenchMetrics.spaceXS || abs(end.y - start.y) < WorkbenchMetrics.spaceXS {
+            return CGRect(origin: a, size: .zero)
+        }
+        return CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y))
+    }
+
+    var body: some View {
+        VStack {
+            HStack {
+                Label("Frozen", systemImage: "pause.fill")
+                Spacer()
+                Text("Click or drag to annotate").foregroundStyle(.secondary)
+                Button("Resume") { Task { await console.dismiss() } }
+            }
+            .font(.caption)
+            .padding(.horizontal, WorkbenchMetrics.spaceSM)
+            Image(nsImage: image).resizable().scaledToFit()
+                .overlay {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .topLeading) {
+                            Color.clear
+                            ForEach(console.notes.filter { $0.token == token }, id: \.id) { note in
+                                ConsoleMark(rect: note.rect, size: proxy.size).help(note.note)
+                            }
+                            if let draft { ConsoleMark(rect: draft, size: proxy.size) }
+                        }
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0)
+                            .onChanged { draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size) }
+                            .onEnded {
+                                draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size)
+                                editing = draft != nil
+                            })
+                    }
+                }
+                .popover(isPresented: $editing) {
+                    VStack(alignment: .leading) {
+                        TextField("Visual note", text: $text, axis: .vertical)
+                            .lineLimit(WorkbenchMetrics.compactLineLimit...WorkbenchMetrics.consoleNoteLines)
+                            .accessibilityLabel("Visual note")
+                        HStack {
+                            Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+                            Spacer()
+                            Button("Save Note") {
+                                guard let draft else { return }
+                                Task {
+                                    await console.save(region: draft, text: text, on: token)
+                                    if console.warning == nil { editing = false }
+                                }
+                            }
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(console.busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if let warning = console.warning { Text(warning).foregroundStyle(.red) }
+                    }
+                    .padding(WorkbenchMetrics.spaceLG)
+                    .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.consoleEditorHeight)
+                }
+                .onChange(of: editing) { _, value in
+                    if !value { draft = nil; text = "" }
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .onExitCommand { Task { await console.dismiss() } }
+    }
+}
+
+private extension ConsoleAnnotation {
+    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
+}
+
+private struct ConsoleMark: View {
+    let rect: CGRect
+    let size: CGSize
+
+    var body: some View {
+        Group {
+            if rect.isEmpty {
+                Image(systemName: "pin.circle.fill")
+                    .font(.title2)
+                    .foregroundStyle(.white, Color.accentColor)
+            } else {
+                Rectangle().strokeBorder(Color.accentColor, lineWidth: WorkbenchMetrics.borderWidth)
+                    .background(Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity))
+                    .frame(width: size.width * rect.width, height: size.height * rect.height)
+            }
+        }
+        .position(x: size.width * rect.midX, y: size.height * rect.midY)
+    }
+}
+
+struct ConsoleNotesSidebar: View {
+    let viewModel: WorkbenchViewModel
+    @State private var selection: Evidence?
+
+    private struct Evidence: Identifiable {
+        let note: ConsoleAnnotation
+        let image: NSImage
+        var id: String { note.id }
+    }
+
+    var body: some View {
+        if let console = viewModel.focusedConsole, !console.notes.isEmpty {
+            VStack(alignment: .leading) {
+                Text("Visual Notes").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                ForEach(console.notes, id: \.id) { note in
+                    Button {
+                        Task {
+                            if let image = await console.replay(note), viewModel.focusedConsole === console {
+                                selection = Evidence(note: note, image: image)
+                            }
+                        }
+                    } label: {
+                        Label(note.note, systemImage: "photo")
+                            .lineLimit(WorkbenchMetrics.compactLineLimit)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .sheet(item: $selection) { evidence in
+                VStack {
+                    Image(nsImage: evidence.image).resizable().scaledToFit().overlay {
+                        GeometryReader { proxy in
+                            ConsoleMark(rect: evidence.note.rect, size: proxy.size)
+                        }
+                    }
+                    Text(evidence.note.note).textSelection(.enabled)
+                    Button("Done") { selection = nil }.keyboardShortcut(.cancelAction)
+                }
+                .padding(WorkbenchMetrics.spaceLG)
+                .frame(width: WorkbenchMetrics.compareOverflowWidth, height: WorkbenchMetrics.compareOverflowHeight)
+            }
+        }
+    }
+}

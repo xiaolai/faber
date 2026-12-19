@@ -180,6 +180,7 @@ enum DaemonClientError: Error, LocalizedError, Equatable, Sendable {
 // MARK: - App Daemon Bridge Protocol
 
 protocol AppDaemonBridgeProtocol: PNGReviewClient {
+    func consoleOverlay(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async throws -> ConsoleOverlayState
     func parity(_ request: ParityRequest) async throws -> ParityReceipt
     var mediaFrames: AsyncStream<MediaFrame> { get }
     func health() async throws -> DaemonHealthStatus
@@ -242,6 +243,10 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
 }
 
 extension AppDaemonBridgeProtocol {
+    func consoleOverlay(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async throws -> ConsoleOverlayState {
+        throw DaemonClientError.invalidResponse("Live console unavailable in this build.")
+    }
+
     func parity(_ request: ParityRequest) async throws -> ParityReceipt {
         ParityReceipt(
             ok: false,
@@ -457,6 +462,11 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     func inspect(request: InspectRequest) async throws -> InspectObservation {
         let value = try await call(method: "inspect", params: try JSONValue(encoding: request))
         return try decodeValue(InspectObservation.self, from: value)
+    }
+
+    func consoleOverlay(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async throws -> ConsoleOverlayState {
+        let reply = try await call(method: method.rawValue, params: try JSONValue(encoding: request))
+        return try decodeValue(ConsoleOverlayState.self, from: reply)
     }
 
     func previewInput(_ request: PreviewInputRequest) async throws {

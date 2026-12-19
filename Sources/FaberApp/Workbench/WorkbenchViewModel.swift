@@ -107,6 +107,7 @@ final class WorkbenchViewModel {
     var isPinModeEnabled: Bool = false {
         didSet { previewQueue.invalidate(pin: isPinModeEnabled) }
     }
+    var consoles: [String: ConsolePresentation] = [:]
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []
     var unsyncedPinIDs: Set<String> = []

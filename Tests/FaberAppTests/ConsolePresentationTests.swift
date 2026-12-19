@@ -1,0 +1,75 @@
+import FaberProtocol
+import Foundation
+import Testing
+@testable import FaberApp
+
+@Suite("Workbench console presentation")
+@MainActor
+struct ConsolePresentationTests {
+    private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")!
+
+    @Test("Agent freeze suppresses guest input, reuses unchanged pixels and rejects stale saves")
+    func agentActivation() async {
+        var operations: [ConsoleOperation] = []
+        var requests: [ConsoleOverlayRequest] = []
+        let console = ConsolePresentation(session: "preview", epoch: 2) { method, request in
+            operations.append(method)
+            requests.append(request)
+            if method == .dismiss { return .init(session: "preview", epoch: 2) }
+            return .init(session: "preview", epoch: 2, token: "a", seq: 12, image: request.token == nil ? png : nil,
+                         width: 1, height: 1)
+        }
+        #expect(!console.blocksInput)
+        await console.refresh()
+        #expect(console.blocksInput)
+        let image = console.image
+        #expect(image != nil)
+        await console.refresh()
+        #expect(console.image === image)
+        await console.save(region: .zero, text: "stale", on: "old")
+        let rect = CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.5)
+        await console.save(region: rect, text: "review", on: "a")
+        #expect(requests.last == ConsoleOverlayRequest(session: "preview", epoch: 2, token: "a",
+            x: 0.1, y: 0.2, width: 0.4, height: 0.5, note: "review"))
+        await console.dismiss()
+        #expect(operations == [.status, .status, .create, .dismiss])
+        #expect(!console.blocksInput && console.image == nil)
+    }
+
+    @Test("Disconnected or stale replies do not release a frozen surface")
+    func failedDismiss() async {
+        let console = ConsolePresentation(session: "preview", epoch: 2) { method, _ in
+            if method == .dismiss { throw DaemonClientError.invalidResponse("disconnected") }
+            if method == .status { return .init(session: "preview", epoch: 1) }
+            return .init(session: "preview", epoch: 2, token: "a", seq: 12, image: png, width: 1, height: 1)
+        }
+        await console.activate()
+        await console.refresh()
+        #expect(console.token == "a")
+        await console.dismiss()
+        #expect(console.warning != nil && console.blocksInput)
+    }
+
+    @Test("Replay uses saved pixels while the live console keeps running")
+    func replay() async {
+        let console = ConsolePresentation(session: "preview", epoch: 2) { method, request in
+            #expect(method == .replay && request.token == "older")
+            return .init(session: "preview", epoch: 2, token: "older", seq: 4, image: png, width: 1, height: 1)
+        }
+        let note = ConsoleAnnotation(id: "record", seq: 4, x: 0, y: 0, width: 0, height: 0,
+                                     note: "saved", digest: "test", token: "older")
+        let image = await console.replay(note)
+        #expect(image != nil && console.image == nil && !console.blocksInput)
+    }
+
+    @Test("Reverse drag, clamped edge and point use the image rectangle")
+    func region() {
+        let size = CGSize(width: 200, height: 100)
+        let a = CGPoint(x: 100, y: 50)
+        #expect(FrozenConsole.region(from: a, to: CGPoint(x: -12, y: 10), size: size)
+                == CGRect(x: 0, y: 0.1, width: 0.5, height: 0.4))
+        #expect(FrozenConsole.region(from: a, to: a, size: size)
+                == CGRect(x: 0.5, y: 0.5, width: 0, height: 0))
+        #expect(FrozenConsole.region(from: a, to: a, size: .zero) == nil)
+    }
+}

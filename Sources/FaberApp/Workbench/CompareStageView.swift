@@ -233,6 +233,7 @@ struct CompareStageView: View {
                     }
                 }
             )
+            .consoleSurface(target: target, viewModel: viewModel)
 
             if target.lastError != nil {
                 TargetErrorBannerView(target: target, viewModel: viewModel)

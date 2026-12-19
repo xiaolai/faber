@@ -113,6 +113,8 @@ enum WorkbenchMetrics {
     static let overlayHitOpacity: Double = 0.22
     static let overlayTypeOpacity: Double = 0.20
     // MARK: - Smart Pin & Popover Sizing
+    static let consoleEditorHeight: CGFloat = 184
+    static let consoleNoteLines = 4
     static let pinPopoverWidth: CGFloat = 360
     static let pinPopoverHeight: CGFloat = 376
     static let pinPopoverAnchorMinX: Double = 0.2

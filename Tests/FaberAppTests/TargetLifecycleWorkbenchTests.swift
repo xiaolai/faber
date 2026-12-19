@@ -573,7 +573,13 @@ struct TargetLifecycleWorkbenchTests {
         let inputs = [tap, letter, key, scroll]
         bridge.suppliesLinuxInspection = true
         let inspections = bridge.inspectedEpochs.count
-        for action in inputs { vm.enqueuePreviewInput(action, from: source) }
+        vm.enqueuePreviewInput(tap, from: source)
+        await vm.previewDispatch?.value
+        #expect(bridge.inputRequests.map(\.action) == [tap])
+        #expect(bridge.inspectedEpochs.count == inspections)
+        #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
+        vm.selectOverlay(.hitTargets)
+        for action in inputs.dropFirst() { vm.enqueuePreviewInput(action, from: source) }
         await vm.previewDispatch?.value
         for _ in 0..<100 where vm.targetState(id: "gtk")?.latestObservation == nil {
             try await Task.sleep(for: .milliseconds(10))
@@ -582,6 +588,17 @@ struct TargetLifecycleWorkbenchTests {
         #expect(bridge.inspectedEpochs.count == inspections + 1)
         #expect(bridge.inputRequests.map(\.action) == inputs)
         #expect(bridge.inputRequests.allSatisfy { $0.session == "preview" && $0.epoch == 3 && $0.width == 1 && $0.height == 1 })
+
+        let console = ConsolePresentation(session: "preview", epoch: 3) { _, _ in
+            .init(session: "preview", epoch: 3, token: "agent", seq: 8, image: png, width: 1, height: 1)
+        }
+        vm.consoles["gtk"] = console
+        await console.refresh()
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        #expect(vm.beginSmartPin(targetId: "gtk", normalizedX: 0.5, normalizedY: 0.5) == nil)
+        vm.enqueuePreviewInput(tap, from: source)
+        #expect(vm.previewDispatch == nil)
+        vm.consoles["gtk"] = nil
 
         vm.isLiveFrameHeld = true
         vm.enqueuePreviewInput(tap, from: source)

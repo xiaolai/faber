@@ -156,6 +156,7 @@ struct FocusStageView: View {
                     }
                 }
             )
+            .consoleSurface(target: target, viewModel: viewModel)
             .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
 
             if target.lastError != nil {

@@ -23,6 +23,7 @@ struct FaberWorkbenchSidebarView: View {
                 targetsSection
                 screensSection
                 declaredScenariosSection
+                ConsoleNotesSidebar(viewModel: viewModel)
                 openPinsSection
             }
             .padding(.top, WorkbenchMetrics.spaceMD)
@@ -504,7 +505,11 @@ struct FaberWorkbenchStageView: View {
         }
     }
 
+    @ViewBuilder
     private var inputModePicker: some View {
+        if !WorkbenchMode.isAppStoreBuild {
+            ConsoleOverlayButton(viewModel: viewModel)
+        }
         Picker("Preview mode", selection: $viewModel.isPinModeEnabled) {
             Text("Interact").tag(false)
             Text("Pin").tag(true)
@@ -512,7 +517,8 @@ struct FaberWorkbenchStageView: View {
         .pickerStyle(.segmented)
         .labelsHidden()
         .controlSize(.small)
-        .help("Interact with the focused preview by clicking, dragging or typing. Scroll in Fit view. Select Pin to annotate.")
+        .disabled(viewModel.focusedConsole?.blocksInput == true)
+        .help("Interact directly or use Pin for an inspected node. Annotate a frozen frame with ⇧⌘A.")
     }
 
     @ViewBuilder
@@ -597,6 +603,13 @@ struct FaberWorkbenchStageView: View {
 
     static func handleStageKeyPress(_ press: KeyPress, viewModel: WorkbenchViewModel) -> KeyPress.Result {
         guard press.modifiers.isEmpty, !viewModel.isBrowserCompareActive else { return .ignored }
+        if let console = viewModel.focusedConsole, console.blocksInput {
+            if press.key == .escape {
+                Task { await console.dismiss() }
+                return .handled
+            }
+            return .ignored
+        }
         if press.key == .space {
             viewModel.toggleHoldLiveFrame()
             return .handled

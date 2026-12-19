@@ -45,7 +45,7 @@ struct PreviewInputSource: Equatable {
 
 extension WorkbenchViewModel {
     func previewInputSource(for id: String) -> PreviewInputSource? {
-        guard let target = targetState(id: id),
+        guard let target = targetState(id: id), console(for: target)?.blocksInput != true,
               WorkbenchWorkflow.acceptsInput(focused: id == focusedTargetId, interactive: activeLens == .focus || activeLens == .compare,
                   browser: isBrowserCompareActive, pin: isPinModeEnabled, draft: pendingPinDraft != nil, held: isLiveFrameHeld,
                   asleep: target.isAsleep, busy: target.isBusy, applying: target.isApplying, error: target.mediaError != nil,
@@ -101,7 +101,10 @@ extension WorkbenchViewModel {
             }
             guard let self else { return }
             self.previewDispatch = nil
-            for source in changed.values {
+            // Remote control does not require accessibility. Explicit inspection
+            // overlays refresh after a burst, and semantic pins inspect on demand.
+            guard self.inspectionOverlay != .off else { return }
+            for source in changed.values where self.previewInputSource(for: source.targetID) == source {
                 self.inspectAfterInput(source)
             }
         }

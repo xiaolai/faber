@@ -1,0 +1,127 @@
+import FaberProtocol
+import SwiftUI
+
+// The daemon owns the freeze. This cache belongs to exactly one visible tile.
+// Each mutation invalidates older status reads, even in the same epoch.
+@Observable @MainActor
+final class ConsolePresentation {
+    typealias Call = @MainActor (ConsoleOperation, ConsoleOverlayRequest) async throws -> ConsoleOverlayState
+    let session: String
+    let epoch: UInt64
+    private let call: Call
+    private var revision = UUID()
+    private(set) var token: String?
+    private(set) var image: NSImage?
+    private(set) var notes: [ConsoleAnnotation] = []
+    private(set) var busy = false
+    var warning: String?
+    var blocksInput: Bool { busy || token != nil }
+
+    init(session: String, epoch: UInt64, call: @escaping Call) {
+        self.session = session
+        self.epoch = epoch
+        self.call = call
+    }
+
+    func refresh() async {
+        guard !busy else { return }
+        let ticket = revision
+        do {
+            let state = try await call(.status, .init(session: session, epoch: epoch, token: token))
+            guard ticket == revision, !Task.isCancelled else { return }
+            try present(state)
+        } catch {
+            if ticket == revision, !Task.isCancelled, token != nil {
+                warning = "Cannot refresh the frozen frame. " + error.localizedDescription
+            }
+        }
+    }
+
+    func activate() async {
+        guard !blocksInput else { return }
+        await update(.activate, .init(session: session, epoch: epoch))
+    }
+
+    func dismiss() async {
+        guard let token else { return }
+        await update(.dismiss, .init(session: session, epoch: epoch, token: token))
+    }
+
+    func save(region: CGRect, text: String, on frameToken: String) async {
+        guard frameToken == token else { return }
+        await update(.create, .init(session: session, epoch: epoch, token: frameToken,
+            x: region.minX, y: region.minY, width: region.width, height: region.height, note: text))
+    }
+
+    func replay(_ note: ConsoleAnnotation) async -> NSImage? {
+        do {
+            let state = try await call(.replay, .init(session: session, epoch: epoch, token: note.token))
+            guard state.session == session, state.epoch == epoch, state.token == note.token,
+                  state.seq == note.seq, let bytes = state.image, let replay = NSImage(data: bytes) else {
+                throw DaemonClientError.invalidResponse("Saved frame is no longer available.")
+            }
+            return replay
+        } catch {
+            warning = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func update(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async {
+        guard !busy else { return }
+        revision = UUID()
+        busy = true
+        warning = nil
+        defer { busy = false }
+        do {
+            let state = try await call(method, request)
+            try present(state)
+        } catch {
+            warning = error.localizedDescription
+        }
+    }
+
+    private func present(_ state: ConsoleOverlayState) throws {
+        guard state.session == session, state.epoch == epoch else {
+            throw DaemonClientError.invalidResponse("The console session changed.")
+        }
+        if let incoming = state.token {
+            if incoming != token || image == nil {
+                guard let bytes = state.image, let decoded = NSImage(data: bytes) else {
+                    throw DaemonClientError.invalidResponse("Cannot display the frozen frame.")
+                }
+                image = decoded
+            }
+        } else {
+            image = nil
+        }
+        if token != state.token { token = state.token }
+        if notes != state.notes { notes = state.notes }
+    }
+}
+
+extension WorkbenchViewModel {
+    func console(for target: WorkbenchTargetState) -> ConsolePresentation? {
+        guard let current = consoles[target.id], current.session == target.sessionId, current.epoch == target.epoch else {
+            return nil
+        }
+        return current
+    }
+
+    var focusedConsole: ConsolePresentation? { focusedTarget.flatMap { console(for: $0) } }
+
+    func observeConsole(targetID: String, session: String?, epoch: UInt64) async {
+        guard !WorkbenchMode.isAppStoreBuild, let session, !Task.isCancelled else { return }
+        let console = ConsolePresentation(session: session, epoch: epoch) { [daemonClient] method, request in
+            try await daemonClient.consoleOverlay(method, request)
+        }
+        consoles[targetID] = console
+        defer {
+            if consoles[targetID] === console { consoles[targetID] = nil }
+        }
+        while !Task.isCancelled, consoles[targetID] === console {
+            await console.refresh()
+            do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+        }
+    }
+}

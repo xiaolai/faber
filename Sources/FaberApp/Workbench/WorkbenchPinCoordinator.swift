@@ -42,7 +42,7 @@ extension WorkbenchViewModel {
     /// Acquire a fresh daemon snapshot on a live tap, even after a long idle period.
     /// A held frame must never be rebound to the current live scene.
     func placePin(targetId: String, normalizedX: Double, normalizedY: Double) async {
-        guard let target = targetState(id: targetId), pendingPinDraft == nil else { return }
+        guard let target = targetState(id: targetId), console(for: target)?.blocksInput != true, pendingPinDraft == nil else { return }
         guard daemonConnected, let session = target.sessionId, !isLiveFrameHeld else {
             beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY)
             return
@@ -79,7 +79,7 @@ extension WorkbenchViewModel {
 
     @discardableResult
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
-        guard let target = targetState(id: targetId), WorkbenchWorkflow.pinAllowed(
+        guard let target = targetState(id: targetId), console(for: target)?.blocksInput != true, WorkbenchWorkflow.pinAllowed(
             applying: target.isApplying || target.awaitingInputInspection, missingScene: target.needsPreviewScene) else { return nil }
         let selection = WorkbenchWorkflow.pinSelection(in: target.latestObservation, nx: normalizedX, ny: normalizedY)
         let draft = PendingPinDraft(
@@ -104,7 +104,7 @@ extension WorkbenchViewModel {
         let draft = pendingPinDraft
         let target = draft.flatMap { targetState(id: $0.targetId) }
         let valid = target.map {
-            WorkbenchWorkflow.pinAllowed(applying: $0.isApplying || $0.awaitingInputInspection, missingScene: $0.needsPreviewScene,
+            console(for: $0)?.blocksInput != true && WorkbenchWorkflow.pinAllowed(applying: $0.isApplying || $0.awaitingInputInspection, missingScene: $0.needsPreviewScene,
                 session: draft?.sessionId == $0.sessionId, epoch: draft?.epoch == $0.epoch,
                 screen: draft?.screenID == pinScreen(for: $0) && draft?.snapshot == $0.latestObservation?.snapshot)
         } ?? false
