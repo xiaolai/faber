@@ -144,6 +144,25 @@ struct ParityEngineTests {
         #expect(await board.run(frame).data == nil)
     }
 
+    @Test func damagedArchiveDoesNotReportAvailableFrames() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let board = try engine(RecordingDriver(), RecordingDriver())
+        let initial = await board.run(open)
+        let id = try #require(initial.id)
+        let revision = try #require(initial.revision)
+        let marked = await board.run(.init(op: .mark, id: id, browser: .webkit, revision: revision,
+                                           x: 0.25, y: 0.5, note: "Saved", operationId: "saved"))
+        #expect(marked.ok)
+        let digest = try #require(initial.columns.first?.digest)
+        let store = ArtifactStore(root: root.appendingPathComponent("artifacts/sha256"))
+        try Data("broken".utf8).write(to: store.url(for: digest), options: .atomic)
+        let restarted = try engine(RecordingDriver(), RecordingDriver())
+        let status = await restarted.run(.init(op: .status, id: id))
+        #expect(status.archived && !status.ok && status.code == "gap")
+        #expect(status.columns.first?.digest == nil)
+        #expect(status.notes.count == 1)
+    }
+
     @Test func archivedVerificationPreservesGapAndReadablePeers() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let driver = try RecordingDriver(unavailable: .firefox)

@@ -31,6 +31,15 @@ struct ParityEvidence {
         var result = ParityReceipt(id: id, mode: last.mode, revision: last.revision,
                                    columns: last.columns, notes: saved, width: last.width, height: last.height,
                                    theme: last.theme, locale: last.locale)
+        // A digest in SQLite is not proof that the artifact is still readable.
+        for index in result.columns.indices {
+            guard let digest = result.columns[index].digest else { continue }
+            do { _ = try artifacts.read(digest) }
+            catch {
+                result.columns[index].problem = "Saved image is missing or corrupt."
+                result.columns[index].digest = nil
+            }
+        }
         result.archived = true
         result.updateAvailability()
         if result.ok { result.message = "Saved evidence" }

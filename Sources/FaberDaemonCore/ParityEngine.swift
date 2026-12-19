@@ -67,13 +67,7 @@ actor ParityEngine {
             }
             return .init(boards: active + saved)
         }
-        let lane: UInt8 = switch request.op {
-        case .open, .notes, .frame: 0
-        case .close: 1
-        case .status: 2
-        case .mark: 3
-        default: 4
-        }
+        let lane = faber_parity_lane_v1(request.op.tag)
         let state = request.op == .open ? opening : boards[key]?.state ?? FaberParityBoard()
         let route = faber_parity_route_v1(lane, boards[key] != nil, state.closing, state.busy)
         do {
@@ -106,7 +100,8 @@ actor ParityEngine {
                 default: return .conflict("Close another \(mode.rawValue) board first. Use list to find open boards.")
                 }
                 let id = UUID().uuidString
-                let result = ParityReceipt(id: id, mode: mode, width: request.width ?? 1280, height: request.height ?? 800,
+                let result = ParityReceipt(id: id, mode: mode, width: faber_parity_dimension_v1(false, request.width ?? 0),
+                                           height: faber_parity_dimension_v1(true, request.height ?? 0),
                                            theme: request.theme ?? "system", locale: request.locale ?? "system")
                 return await refresh(id, Board(open: request, result: result), request)
             case .notes:
@@ -114,11 +109,18 @@ actor ParityEngine {
                 let notes = try evidence.notes(key)
                 return .init(id: key, mode: notes.first?.mode ?? .preview, notes: notes)
             case .frame:
-                if let browser = request.browser, let current = boards[key], current.result.revision == request.revision,
-                   let bytes = current.frames[browser] {
+                let current = boards[key]
+                let bytes = request.browser.flatMap { current?.frames[$0] }
+                let digest = current?.result.columns.first { $0.browser == request.browser }?.digest
+                let plan = faber_parity_frame_source_v1(request.browser != nil, current != nil,
+                    current?.result.revision == request.revision, bytes != nil, bytes.map(ArtifactStore.sha256) == digest)
+                switch plan {
+                case 0: return try evidence.frame(request)
+                case 1:
+                    guard let current, let bytes else { throw ArtifactStore.Failure.corruptObject }
                     return .init(id: key, mode: current.result.mode, revision: request.revision, data: bytes)
+                default: throw ArtifactStore.Failure.corruptObject
                 }
-                return try evidence.frame(request)
             default:
                 guard var board = boards[key] else { return .conflict("Board is closed. Open a new one or read saved notes.") }
                 if request.op == .status { return board.result }
@@ -155,7 +157,7 @@ actor ParityEngine {
                     action, exists: previous != nil, closing: original.state.closing,
                     other: request.browser.map { $0 != browser } ?? false, problem: previous?.problem != nil,
                     started: original.state.started & Board.bit(browser) != 0,
-                    resize: request.url == nil && (mode == .verify || result.locale == original.result.locale)
+                    resize: faber_parity_resize_v1(request.url != nil, mode == .verify, result.locale == original.result.locale)
                 )
                 if plan == .reuse {
                     columns[browser] = previous
@@ -171,8 +173,11 @@ actor ParityEngine {
             for await sample in group {
                 columns[sample.column.browser] = sample.column
                 board.frames[sample.column.browser] = sample.image
-                if sample.image != nil { board.transition(.started, Board.bit(sample.column.browser)) }
-                else if action != .capture { board.transition(.stopped, Board.bit(sample.column.browser)) }
+                switch faber_parity_lifecycle_v1(sample.image != nil, action == .capture) {
+                case 1: board.transition(.started, Board.bit(sample.column.browser))
+                case 2: board.transition(.stopped, Board.bit(sample.column.browser))
+                default: break
+                }
             }
         }
         result.columns = ParityBrowser.allCases.compactMap { columns[$0] }

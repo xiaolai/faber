@@ -21,7 +21,7 @@ public enum ParityBrowser: String, CaseIterable, Codable, Sendable {
 public enum ParityOp: String, CaseIterable, Codable, Sendable {
     case describe, list, open, status, navigate, reload, scroll, capture, frame, mark, notes, close
 
-    private var tag: UInt8 {
+    package var tag: UInt8 {
         switch self {
         case .describe: 0
         case .list: 1

@@ -2,6 +2,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+uint8_t faber_parity_lane_v1(uint8_t op);
+uint8_t faber_parity_lifecycle_v1(bool image,bool capture);
+bool faber_parity_resize_v1(bool url,bool verify,bool same);
+bool faber_parity_difference_v1(bool prior,bool changed);
+uint8_t faber_parity_frame_source_v1(bool browser,bool known,bool revision,bool bytes,bool digest);
+size_t faber_parity_dimension_v1(bool height,size_t requested);
 uint8_t faber_parity_group_v1(bool digest,bool warned,bool url,bool aligned,size_t max_count,bool present);
 bool faber_parity_control_v1(const uint8_t *tag,size_t len);
 bool faber_parity_css_v1(const uint8_t *data,size_t len,const size_t *sizes,size_t count);

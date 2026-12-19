@@ -251,3 +251,56 @@ pub unsafe extern "C" fn faber_parity_css_v1(
     }
     rest.is_empty() && style_change(different, pixels, crate::faber_parity_style_v1(max - min))
 }
+
+#[no_mangle]
+pub extern "C" fn faber_parity_lane_v1(op: u8) -> u8 {
+    match op {
+        2 | 8 | 10 => 0,
+        11 => 1,
+        3 => 2,
+        9 => 3,
+        _ => 4,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_lifecycle_v1(image: bool, capture: bool) -> u8 {
+    if image {
+        1
+    } else if capture {
+        0
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_resize_v1(url: bool, verify: bool, same: bool) -> bool {
+    !url && (verify || same)
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_difference_v1(prior: bool, changed: bool) -> bool {
+    !prior && changed
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_frame_source_v1(
+    browser: bool,
+    known: bool,
+    revision: bool,
+    bytes: bool,
+    digest: bool,
+) -> u8 {
+    if !browser || !known || !revision || !bytes {
+        0
+    } else if !digest {
+        2
+    } else {
+        1
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_parity_dimension_v1(height: bool, requested: usize) -> usize {
+    match (requested, height) {
+        (0, true) => 800,
+        (0, false) => 1280,
+        _ => requested,
+    }
+}

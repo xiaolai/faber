@@ -115,7 +115,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let surface = sample(a, b, c, d, e, f) as u8;
             let group = faber_parity_group_v1(a, b, c, d, 1 + e as usize, f);
             let changed = style_change(a, b, c) as u8;
-            format!(",{field},{navigation},{address},{available},{mark},{peer},{surface},{group},{changed}")
+            let lane = faber_parity_lane_v1((*cmd).try_into()?);
+            let lifecycle = faber_parity_lifecycle_v1(a, b);
+            let resize = faber_parity_resize_v1(a, b, c) as u8;
+            let difference = faber_parity_difference_v1(a, b) as u8;
+            let source = faber_parity_frame_source_v1(a, b, c, d, e);
+            format!(",{field},{navigation},{address},{available},{mark},{peer},{surface},{group},{changed},{lane},{lifecycle},{resize},{difference},{source}")
         } else {
             String::new()
         };

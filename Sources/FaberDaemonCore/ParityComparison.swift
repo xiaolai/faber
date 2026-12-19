@@ -100,17 +100,16 @@ enum ParityComparison {
         for (property, path) in geometry {
             let values = items.map { $0[keyPath: path] }
             guard let low = values.min(), let high = values.max() else { continue }
-            guard faber_parity_geometry_v1(high - low) else { continue }
+            guard faber_parity_difference_v1(!changes.isEmpty, faber_parity_geometry_v1(high - low)) else { continue }
             changes.append(.init(property: property, values: values.map(cssPixels)))
-            break
         }
+        let geometryCount = changes.count
         let names = Set(items.flatMap { $0.styles.keys })
         for property in names.sorted() {
             let values = items.map { $0.styles[property] }
-            guard styleDiffers(values) else { continue }
+            guard faber_parity_difference_v1(changes.count > geometryCount, styleDiffers(values)) else { continue }
             changes.append(.init(property: short(property, limit: 24),
                                  values: values.map { $0.map { short($0, limit: 32) } ?? "unavailable" }))
-            break
         }
         return changes
     }
