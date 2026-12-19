@@ -16,7 +16,7 @@ struct PinRPCTests {
     }
 
     private func capture(_ daemon: DaemonRouter, _ session: SQLiteLedger.Session, ref: String,
-                         width: Double = 18, id: String = "save") throws -> InspectNode {
+                         width: Double = 18, id: String = "save", route: String = "/home") throws -> InspectNode {
         let ctx = try #require(CGContext(data: nil, width: 400, height: 320, bitsPerComponent: 8, bytesPerRow: 1600,
                                          space: CGColorSpaceCreateDeviceRGB(),
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -29,7 +29,7 @@ struct PinRPCTests {
         let node = InspectNode(ref: "@e1", role: "button", name: "Save", nativeId: id,
                                bounds: rect, hit: rect, interactive: true, enabled: true)
         let observation = try InspectObservation(session: session.session, epoch: session.epoch, snapshot: ref,
-            revision: 1, platform: .web, routeObserved: "/home", frame: frame, nodes: [node],
+            revision: 1, platform: .web, routeObserved: route, frame: frame, nodes: [node],
             consistency: .instrumented, settle: .stable)
         try daemon.ledger.saveSnapshot(observation, cleanSHA256: daemon.artifacts.put(png),
                                        treeSHA256: daemon.artifacts.put(JSONEncoder().encode(observation)))
@@ -89,6 +89,10 @@ struct PinRPCTests {
         #expect(fixed.afterSha256 != nil && fixed.afterSha256 != fixed.beforeSha256)
         _ = try capture(reopened, session, ref: "p4", width: 30, id: "another-button")
         #expect(try pin(reopened, verify).verifyState == .needsALook)
+        _ = try capture(reopened, session, ref: "p5", width: 30, route: "/other")
+        #expect(try pin(reopened, verify).verifyState == .needsALook)
+        _ = try capture(reopened, session, ref: "p6", width: 24)
+        #expect(try pin(reopened, verify).verifyState == .cleared)
         let resolved = try pin(reopened, ["op": .string("resolve"), "pinId": pinId])
         #expect(resolved.status == .resolved && resolved.resolvedAt != nil)
         #expect(throws: JSONRPCError.self) { try pin(reopened, verify) }

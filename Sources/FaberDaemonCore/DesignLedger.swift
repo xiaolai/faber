@@ -1,3 +1,6 @@
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -2152,7 +2155,22 @@ extension SQLiteLedger {
         allowFrozen: Bool
     ) throws -> DesignLease {
         let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
-        if lease.closed || lease.expiresAt <= now {
+        let sameWriter = lease.writerId == writerId
+        let identity = lease.epoch == epoch && lease.leaseGeneration == leaseGeneration
+        let expired = lease.expiresAt <= now
+        let decision: UInt32
+        #if FABER_RUST_CORE
+        decision = faber_design_write_v1(lease.closed, expired, lease.frozen, allowFrozen, sameWriter, identity)
+        #else
+        if lease.closed || expired { decision = 1 }
+        else if lease.frozen && !allowFrozen { decision = 2 }
+        else if !sameWriter { decision = 3 }
+        else if !identity { decision = 4 }
+        else { decision = 0 }
+        #endif
+        switch decision {
+        case 0: return lease
+        case 1:
             throw DesignContractError.domain(
                 code: .expiredLease,
                 message: "Lease for session '\(sessionId)' is closed or expired.",
@@ -2160,8 +2178,7 @@ extension SQLiteLedger {
                 session: sessionId,
                 epoch: lease.epoch
             )
-        }
-        if !allowFrozen && lease.frozen {
+        case 2:
             throw DesignContractError.domain(
                 code: .sessionFrozen,
                 message: "Session '\(sessionId)' is frozen by an OUTCOME_UNKNOWN event; reconcile before writing.",
@@ -2169,8 +2186,7 @@ extension SQLiteLedger {
                 session: sessionId,
                 epoch: lease.epoch
             )
-        }
-        guard lease.writerId == writerId else {
+        case 3:
             throw DesignContractError.domain(
                 code: .unauthorized,
                 message: "Writer '\(writerId)' does not hold the lease for session '\(sessionId)'.",
@@ -2178,8 +2194,7 @@ extension SQLiteLedger {
                 session: sessionId,
                 epoch: lease.epoch
             )
-        }
-        guard lease.epoch == epoch, lease.leaseGeneration == leaseGeneration else {
+        default:
             throw DesignContractError.domain(
                 code: .staleBase,
                 message: "Stale lease identity (epoch \(epoch)/gen \(leaseGeneration)); current is epoch \(lease.epoch)/gen \(lease.leaseGeneration).",
@@ -2189,7 +2204,6 @@ extension SQLiteLedger {
                 epoch: lease.epoch
             )
         }
-        return lease
     }
 
     private func loadJobLocked(jobId: String) throws -> DesignJobSnapshot {
@@ -2275,19 +2289,26 @@ extension SQLiteLedger {
         }
         let lease = try loadSessionLocked(projectId: projectId, sessionId: sessionId)
         let isExpired = lease.closed || lease.expiresAt <= now
-        let currentStatus: String
-        if lease.closed {
-            currentStatus = "closed"
-        } else if lease.frozen {
-            currentStatus = "frozen"
-        } else if isExpired {
-            currentStatus = "expired"
-        } else {
-            currentStatus = "active"
-        }
         let generationMatches = historical.epoch == lease.epoch && historical.leaseGeneration == lease.leaseGeneration
-        let valid = currentStatus == "active" && generationMatches
-        let validity = currentStatus == "active" && !generationMatches ? "active with a newer lease" : currentStatus
+        let decision: UInt32
+        #if FABER_RUST_CORE
+        decision = faber_design_replay_v1(lease.closed, lease.expiresAt <= now, lease.frozen, generationMatches)
+        #else
+        if lease.closed { decision = 1 }
+        else if lease.frozen { decision = 2 }
+        else if isExpired { decision = 3 }
+        else if !generationMatches { decision = 4 }
+        else { decision = 0 }
+        #endif
+        let currentStatus: String
+        switch decision {
+        case 0, 4: currentStatus = "active"
+        case 1: currentStatus = "closed"
+        case 2: currentStatus = "frozen"
+        default: currentStatus = "expired"
+        }
+        let valid = decision == 0
+        let validity = decision == 4 ? "active with a newer lease" : currentStatus
         let invalidMessage = markReplayed
             ? "Replayed historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."
             : "Historical \(historical.op.rawValue) receipt; session '\(sessionId)' is currently \(validity)."

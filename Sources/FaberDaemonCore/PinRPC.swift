@@ -1,6 +1,9 @@
 #if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import FaberProtocol
 import Foundation
 
@@ -198,14 +201,22 @@ extension DaemonRouter {
             $0.nativeId?.isEmpty == false && $0.nativeId == pin.node?.nativeId && $0.role == pin.node?.role
         }
         let node = matches.count == 1 ? matches.first : nil
-        var state = PinRecord.Verification.needsALook
-        if let node, node.visible != false, node.enabled, after.isGradable, !pin.measuredRuleIds.isEmpty,
-           before.routeObserved != nil, before.routeObserved == after.routeObserved,
-           before.frame.clean.px == after.frame.clean.px, before.frame.toPx == after.frame.toPx {
+        let route = before.routeObserved != nil && before.routeObserved == after.routeObserved
+        let frame = before.frame.clean.px == after.frame.clean.px && before.frame.toPx == after.frame.toPx
+        let eligible: Bool
+        #if FABER_RUST_CORE
+        eligible = faber_pin_gate_v1(node != nil, node?.visible != false, node?.enabled == true,
+                                     after.isGradable, !pin.measuredRuleIds.isEmpty, route, frame)
+        #else
+        eligible = node != nil && node?.visible != false && node?.enabled == true &&
+            after.isGradable && !pin.measuredRuleIds.isEmpty && route && frame
+        #endif
+        var failed = false
+        var complete = false
+        if eligible, let node {
             let failures = try measuredRules(after, for: node)
-            if !failures.isDisjoint(with: pin.measuredRuleIds) {
-                state = .stillFailing
-            } else if pin.measuredRuleIds.allSatisfy({ rule in
+            failed = !failures.isDisjoint(with: pin.measuredRuleIds)
+            complete = pin.measuredRuleIds.allSatisfy { rule in
                 // Absence from the findings alone may indicate a skipped check.
                 switch rule {
                 case "web.target.hit-area":
@@ -215,10 +226,18 @@ extension DaemonRouter {
                     return !node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 default: return false
                 }
-            }) {
-                state = .cleared
             }
         }
+        let state: PinRecord.Verification
+        #if FABER_RUST_CORE
+        switch faber_pin_verdict_v1(eligible, failed, complete) {
+        case 1: state = .stillFailing
+        case 2: state = .cleared
+        default: state = .needsALook
+        }
+        #else
+        state = failed ? .stillFailing : complete ? .cleared : .needsALook
+        #endif
         let crop = try evidence.crop(node: node, x: pin.nx, y: pin.ny, store: artifacts)
         try ledger.verifyPin(pin, against: after, crop: crop, state: state)
     }
