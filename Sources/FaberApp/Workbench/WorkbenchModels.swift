@@ -135,19 +135,7 @@ enum WorkbenchDeviceClass: String, CaseIterable, Identifiable, Hashable, Sendabl
     }
 
     static func classify(platform: FaberPlatform, posture: FaberPosture?) -> WorkbenchDeviceClass {
-        switch platform {
-        case .macos, .windows, .linux:
-            return .desktop
-        case .ios, .android, .harmony:
-            return .phone
-        case .web:
-            switch posture {
-            case .phone, .tablet, .folded, .halfOpen, .unfolded:
-                return .phone
-            case .desktop, .none:
-                return .desktop
-            }
-        }
+        ProjectTargetPolicy(platform: platform, posture: posture).isPhone ? .phone : .desktop
     }
 }
 

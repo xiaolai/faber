@@ -217,15 +217,8 @@ extension FaberManifest {
                   target.sourcePaths?.contains(where: \.isBlank) != true else {
                 throw ManifestError("Invalid id, app or source path in targets.\(id)")
             }
-            if let posture = target.posture {
-                switch (target.platform, posture) {
-                case (.macos, .desktop), (.linux, .desktop), (.windows, .desktop),
-                     (.ios, .phone), (.ios, .tablet), (.web, .desktop), (.web, .phone), (.web, .tablet),
-                     (.android, .phone), (.android, .tablet), (.android, .folded), (.android, .halfOpen), (.android, .unfolded),
-                     (.harmony, .phone), (.harmony, .tablet), (.harmony, .folded), (.harmony, .halfOpen), (.harmony, .unfolded):
-                    break
-                default: throw ManifestError("Invalid posture for targets.\(id)")
-                }
+            guard ProjectTargetPolicy(platform: target.platform, posture: target.posture).validPosture else {
+                throw ManifestError("Invalid posture for targets.\(id)")
             }
             if let size = target.viewport, size.count != 2 || !size.allSatisfy({ (1...65535).contains($0) }) {
                 throw ManifestError("targets.\(id).viewport must contain two dimensions in 1...65535")

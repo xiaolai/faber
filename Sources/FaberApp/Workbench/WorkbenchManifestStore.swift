@@ -5,54 +5,18 @@ import Foundation
 // MARK: - Manifest Store, Starter YAML & Era Adoption Helpers
 
 enum WorkbenchManifestStore {
-    static let sixPostureDisclosure: [FaberPosture] = [
-        .phone, .tablet, .folded, .halfOpen, .unfolded, .desktop,
-    ]
-
-    static func defaultViewport(for platform: FaberPlatform, deviceClass: WorkbenchDeviceClass) -> [Int] {
-        switch (platform, deviceClass) {
-        case (.web, .desktop), (.macos, _), (.windows, _), (.linux, _):
-            return [1440, 900]
-        case (.web, .phone), (.ios, _), (.android, _), (.harmony, _):
-            return [390, 844]
-        }
-    }
-
-    /// Canonical 7-OS display order: macOS, iOS, Android, HarmonyOS, Windows, Linux, Web.
-    static func canonicalPlatformRank(_ platform: FaberPlatform) -> Int {
-        switch platform {
-        case .macos: 0
-        case .ios: 1
-        case .android: 2
-        case .harmony: 3
-        case .windows: 4
-        case .linux: 5
-        case .web: 6
-        }
-    }
-
     static func buildTargets(from manifest: FaberManifest) -> [WorkbenchTargetState] {
-        let built: [WorkbenchTargetState] = manifest.targets.compactMap { id, spec in
-            let devClass = WorkbenchDeviceClass.classify(platform: spec.platform, posture: spec.posture)
-            var foldablePostures: [FaberPosture] = []
-            if spec.platform == .android || spec.platform == .harmony {
-                let foldableMarkers: Set<FaberPosture> = [.folded, .halfOpen, .unfolded]
-                let declaredFoldable = spec.posture.map { foldableMarkers.contains($0) } ?? false
-                let flowDeclaresFoldable = manifest.flows.values.flatMap(\.self).contains { step in
-                    step.action.posture.map { foldableMarkers.contains($0) } ?? false
-                }
-                if declaredFoldable || flowDeclaresFoldable {
-                    foldablePostures = sixPostureDisclosure
-                }
-            }
+        let hasFoldableFlow = manifest.hasFoldableFlow
+        let built: [WorkbenchTargetState] = manifest.targets.map { id, spec in
+            let policy = ProjectTargetPolicy(platform: spec.platform, posture: spec.posture,
+                                             profiled: spec.desktop != nil, foldableFlow: hasFoldableFlow)
             return WorkbenchTargetState(
                 id: id,
                 platform: spec.platform,
-                deviceClass: devClass,
+                deviceClass: policy.isPhone ? .phone : .desktop,
                 posture: spec.posture,
-                declaredFoldablePostures: foldablePostures,
-                viewport: spec.viewport ?? (spec.desktop != nil
-                    ? WorkbenchMetrics.linuxDefaultViewport : defaultViewport(for: spec.platform, deviceClass: devClass)),
+                declaredFoldablePostures: policy.disclosedPostures,
+                viewport: spec.viewport ?? policy.defaultViewport,
                 sessionId: nil,
                 epoch: 0,
                 captureKind: spec.platform == .harmony ? .sampledPreview : .continuousVideo,
@@ -72,8 +36,8 @@ enum WorkbenchManifestStore {
             )
         }
         return built.sorted { lhs, rhs in
-            let lhsRank = canonicalPlatformRank(lhs.platform)
-            let rhsRank = canonicalPlatformRank(rhs.platform)
+            let lhsRank = ProjectTargetPolicy.rank(lhs.platform)
+            let rhsRank = ProjectTargetPolicy.rank(rhs.platform)
             if lhsRank != rhsRank { return lhsRank < rhsRank }
             if lhs.deviceClass != rhs.deviceClass {
                 return lhs.deviceClass == .desktop
