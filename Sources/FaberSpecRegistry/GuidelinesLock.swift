@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// The immutable identity stored in faber.lock.json alongside other provenance.
@@ -101,12 +102,18 @@ struct RegistryInputs {
               Set(entries.keys) == Set(PlatformID.allCases.map(\.guidelinesKey)),
               entries.values.allSatisfy({ Set($0.keys) == entryKeys }),
               let lock = try? JSONDecoder().decode(GuidelinesLock.self, from: data),
-              lock.schemaVersion == 2,
-              !lock.release.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              lock.previousRelease?.isEmpty != true, lock.previousRelease != lock.release else {
+              faber_registry_release_v1(Int64(lock.schemaVersion),
+                                        !lock.release.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                        Int64(lock.previousRelease?.utf8.count ?? -1),
+                                        lock.previousRelease == lock.release) else {
             throw GuidelinesLockError.invalid("guidelines/pins.lock.json")
         }
         return lock
+    }
+
+    static func validDigest(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        return faber_inspect_token_v1(bytes, bytes.count, true, true)
     }
 
     static func digest(_ data: Data) -> String {
@@ -130,14 +137,15 @@ struct RegistryInputs {
                 throw GuidelinesLockError.invalid("platforms.\(platform.guidelinesKey)")
             }
             let stack = try decoder.decode(PlatformPinsLock.self, from: data)
-            guard stack.schemaVersion == "1.0", stack.platform == platform, !stack.sdkVersion.isEmpty,
-                  !stack.compilerPin.isEmpty, !stack.runtimePins.isEmpty else {
+            guard faber_registry_stack_v1(stack.schemaVersion == "1.0", stack.platform.registryCode,
+                                          platform.registryCode, stack.sdkVersion.utf8.count,
+                                          stack.compilerPin.utf8.count, stack.runtimePins.count) else {
                 throw GuidelinesLockError.invalid("stacks/\(platform.rawValue)/pins.lock.json")
             }
             evidence += [entry.toolchainSHA256, entry.runtimeImageSHA256, stack.specDigestSHA256]
             pins[platform] = stack
         }
-        guard evidence.compactMap({ $0 }).allSatisfy({ $0.wholeMatch(of: /[a-f0-9]{64}/) != nil }) else {
+        guard evidence.compactMap({ $0 }).allSatisfy(Self.validDigest) else {
             throw GuidelinesLockError.invalid("SHA-256 evidence")
         }
         return (lock, identity, pins)
@@ -150,7 +158,7 @@ extension RegistryInputs {
     static func archived(pin: GuidelinesPin, objects: URL) throws -> Self {
         let fm = FileManager.default
         func object(_ digest: String) throws -> Data {
-            guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
+            guard Self.validDigest(digest) else {
                 throw GuidelinesLockError.invalid("SHA-256 object name")
             }
             let objectURL = objects.appending(path: digest)

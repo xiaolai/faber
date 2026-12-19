@@ -1,6 +1,8 @@
+use faber_policy::contour::*;
 use faber_policy::host::*;
 use faber_policy::native::*;
 use faber_policy::operations::*;
+use faber_policy::spec_registry::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !std::env::args().skip(1).eq(["--json"]) {
@@ -19,6 +21,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .collect::<Result<_, _>>()?;
         let &[a, b, c, d, e, f] = values.as_slice() else {
             return Err("expected six flags".into());
+        };
+        let defaults = faber_platform_defaults_v1(op.parse()?);
+        let canvas = match defaults.canvas {
+            1024 => 1,
+            432 => 2,
+            512 => 3,
+            _ => 0,
         };
         let out = [
             faber_update_destination_v1(a, b, c, d, e, f),
@@ -47,6 +56,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_route_observed_v1(a, b, c, d),
             faber_route_request_v1(a, b, c, d),
             faber_build_hook_v1(a, b, c, d, e, f),
+            node(a, b, c, d) as u8,
+            ring(a, b, c, d),
+            100 * defaults.menu as u8 + 10 * defaults.token + canvas,
+            faber_registry_release_v1(if a { 2 } else { 1 }, b, c as i64, d) as u8,
+            faber_registry_stack_v1(a, 0, (!b) as u8, c as usize, d as usize, e as usize) as u8,
+            registry(a, b, c, d, e, f) as u8,
+            contour(op.parse()?, a),
+            perimeter(a, b),
         ];
         println!("{out:?}");
     }

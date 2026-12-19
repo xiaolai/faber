@@ -193,7 +193,7 @@ public struct SpecFreshnessAuditor: Sendable {
 
         let anyAppleToolAvailable = probes.contains { $0.available }
         let sdk = macSDKVersion.flatMap { Double($0.split(separator: ".").prefix(2).joined(separator: ".")) }
-        let belowFloor = sdk.map { $0 < expectedMinMacOSSDK } ?? false
+        let belowFloor = faber_sdk_below_v1(sdk ?? .nan, expectedMinMacOSSDK)
         let status: FreshnessStatus
         switch faber_spec_freshness_v1(anyAppleToolAvailable ? 1 : 0, actoolOut.succeeded ? 1 : 0,
                                       sdk == nil ? 0 : 1, belowFloor ? 1 : 0) {

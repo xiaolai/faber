@@ -261,6 +261,80 @@ pub fn hook(build:u64,relative:u64,inside:u64,directory:u64,executable:u64,timed
     else if (executable != 1) | (timed != 1) { 3 } else { 0 }
 }
 
+#[total]
+pub fn node(valid:u64,fresh:u64,parent:u64,syntax:u64) -> u64
+    ensures { result ≡ 1 → (valid ≡ 1) × (fresh ≡ 1) }
+    ensures { (parent ≡ 1) × (syntax ≡ 0) → result ≡ 0 }
+    ensures { (valid ≡ 1) × (fresh ≡ 1) × (parent ≡ 0) → result ≡ 1 }
+{
+    if (valid == 1) & (fresh == 1) & ((parent == 0) | (syntax == 1)) { 1 } else { 0 }
+}
+#[total]
+pub fn ring(drop_event:u64,positive:u64,advanced:u64,full:u64) -> u64
+    ensures { (drop_event ≡ 1) × (positive ≡ 1) → result ≡ 3 }
+    ensures { (drop_event ≡ 0) × (advanced ≡ 0) → result ≡ 0 }
+    ensures { result ≡ 2 → (advanced ≡ 1) × (full ≡ 1) }
+{
+    if drop_event == 1 { if positive == 1 { 3 } else { 0 } }
+    else if advanced != 1 { 0 } else if full == 1 { 2 } else { 1 }
+}
+#[total]
+pub fn catalog(op:u64) -> u64
+    ensures { op ≡ 0 → result ≡ 111 }
+    ensures { op ≡ 1 → result ≡ 11 }
+    ensures { op ≡ 2 → result ≡ 32 }
+    ensures { op ≡ 3 → result ≡ 43 }
+    ensures { op ≡ 4 → result ≡ 53 }
+    ensures { op ≡ 5 → result ≡ 71 }
+    ensures { op ≡ 6 → result ≡ 23 }
+{
+    if op == 0 { 111 } else if op == 1 { 11 } else if op == 2 { 32 } else if op == 3 { 43 }
+    else if op == 4 { 53 } else if op == 5 { 71 } else if op == 6 { 23 } else { 0 }
+}
+#[total]
+pub fn release(schema:u64,named:u64,prior:u64,same:u64) -> u64
+    ensures { result ≡ 1 → (schema ≡ 1) × (named ≡ 1) }
+    ensures { result ≡ 1 → (prior ≡ 1) × (same ≡ 0) }
+{
+    if (schema == 1) & (named == 1) & (prior == 1) & (same == 0) { 1 } else { 0 }
+}
+#[total]
+pub fn stack(schema:u64,target:u64,sdk:u64,compiler:u64,runtime:u64) -> u64
+    ensures { result ≡ 1 → (schema ≡ 1) × (target ≡ 1) }
+    ensures { result ≡ 1 → (sdk ≡ 1) × (compiler ≡ 1) × (runtime ≡ 1) }
+{
+    if (schema == 1) & (target == 1) & (sdk == 1) & (compiler == 1) & (runtime == 1) { 1 } else { 0 }
+}
+#[total]
+pub fn registry(icons:u64,ui:u64,masks:u64,canvas:u64,aligned:u64,exponent:u64) -> u64
+    ensures { result ≡ 1 → (icons ≡ 1) × (ui ≡ 1) × (masks ≡ 1) }
+    ensures { result ≡ 1 → (canvas ≡ 1) × (aligned ≡ 1) × (exponent ≡ 1) }
+{
+    if (icons == 1) & (ui == 1) & (masks == 1) & (canvas == 1) & (aligned == 1) & (exponent == 1) { 1 } else { 0 }
+}
+#[total]
+pub fn contour(op:u64,alternate:u64) -> u64
+    ensures { op ≡ 0 → result ≡ 50 }
+    ensures { op ≡ 1 → result ≡ 20 }
+    ensures { op ≡ 2 → result ≡ 40 }
+    ensures { op ≡ 3 → result ≡ 60 }
+    ensures { (op ≡ 4) × (alternate ≡ 1) → result ≡ 100 }
+    ensures { (op ≡ 4) × (alternate ≡ 0) → result ≡ 20 }
+    ensures { op ≡ 5 → result ≡ 32 }
+    ensures { op ≡ 6 → result ≡ 48 }
+{
+    if op == 0 { 50 } else if op == 1 { 20 } else if op == 2 { 40 }
+    else if op == 3 { 60 } else if op == 4 { if alternate == 1 { 100 } else { 20 } }
+    else if op == 5 { 32 } else if op == 6 { 48 } else { 0 }
+}
+#[total]
+pub fn perimeter(boxed:u64,sharp:u64) -> u64
+    ensures { boxed ≡ 0 → result ≡ 0 }
+    ensures { (boxed ≡ 1) × (sharp ≡ 1) → result ≡ 1 }
+    ensures { (boxed ≡ 1) × (sharp ≡ 0) → result ≡ 2 }
+{
+    if boxed != 1 { 0 } else if sharp == 1 { 1 } else { 2 }
+}
 #[unconfined]
 fn main() {
     loop {
@@ -275,9 +349,9 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let op:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
             action(a,b,c),receipt(a,b,c,d),snapshot(a,b,c,d),proof(a,b,c,d),
             remote(a,b,c,d,e,f),member(op,a,b,c,d,e,f),mobile(a,b,c,d,e,f),cursor(a,b,op),retry(a),
-            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f));
+            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b));
     }
 }

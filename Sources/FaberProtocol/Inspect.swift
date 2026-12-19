@@ -278,12 +278,16 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         guard faber_snapshot_v1(!session.isEmpty && !snapshot.isEmpty, expiresInMs > 0, consistency == .bracketed, skewBoundMs != nil) else {
             throw AgentContractError.invalid("missing snapshot identity, expiration or bracketed skew")
         }
-        var refs = Set<String>()
+        var bytes = [UInt8]()
+        var lengths = [Int]()
         for node in nodes {
-            guard let ref = node.ref, isElementRef(ref), refs.insert(ref).inserted,
-                  node.parentRef.map(isElementRef) != false else {
-                throw AgentContractError.invalid("each observation node requires a unique @eN ref")
+            for field in [node.ref, node.parentRef] {
+                lengths.append(field?.utf8.count ?? -1)
+                if let field { bytes.append(contentsOf: field.utf8) }
             }
+        }
+        guard faber_snapshot_nodes_v1(bytes, bytes.count, lengths, lengths.count) else {
+            throw AgentContractError.invalid("each observation node requires a unique @eN ref")
         }
         self.session = session
         self.epoch = epoch

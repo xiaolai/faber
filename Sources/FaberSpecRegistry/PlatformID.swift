@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Canonical token output ecosystems emitted by `FaberTokens`.
@@ -14,14 +15,18 @@ public enum TokenEcosystem: String, CaseIterable, Codable, Hashable, Sendable, I
 
     /// Canonical generated filename for this ecosystem.
     public var fileName: String {
+        String(cString: faber_token_filename_v1(code))
+    }
+
+    fileprivate var code: UInt8 {
         switch self {
-        case .swift: "DS.swift"
-        case .css: "tokens.css"
-        case .kotlin: "DSTokens.kt"
-        case .xaml: "DSResources.xaml"
-        case .rust: "ds_tokens.rs"
-        case .gtkcss: "gtk-tokens.css"
-        case .arkts: "DSTokens.ets"
+        case .swift: 1
+        case .css: 2
+        case .kotlin: 3
+        case .xaml: 4
+        case .rust: 5
+        case .gtkcss: 6
+        case .arkts: 7
         }
     }
 
@@ -62,28 +67,22 @@ public enum PlatformID: String, CaseIterable, Codable, Hashable, Sendable, Ident
         }
     }
 
+    var registryCode: UInt8 {
+        switch self {
+        case .macos: 0
+        case .ios: 1
+        case .android: 2
+        case .windows: 3
+        case .linux: 4
+        case .harmonyos: 5
+        case .web: 6
+        }
+    }
+
+    private var defaults: FaberPlatformDefaults { faber_platform_defaults_v1(registryCode) }
     public var primaryTokenEcosystem: TokenEcosystem {
-        switch self {
-        case .macos, .ios: .swift
-        case .web: .css
-        case .android: .kotlin
-        case .windows: .xaml
-        case .linux: .rust
-        case .harmonyos: .arkts
-        }
+        TokenEcosystem.allCases.first { $0.code == defaults.token }!
     }
-
-    /// Only macOS supports the `utility.menu-bar` archetype.
-    public var supportsMenuBarArchetype: Bool {
-        self == .macos
-    }
-
-    /// Canonical master icon canvas size in pixels.
-    public var defaultIconCanvasSize: Int {
-        switch self {
-        case .macos, .ios, .harmonyos: 1024
-        case .android: 432
-        case .windows, .linux, .web: 512
-        }
-    }
+    public var supportsMenuBarArchetype: Bool { defaults.menu }
+    public var defaultIconCanvasSize: Int { defaults.canvas }
 }

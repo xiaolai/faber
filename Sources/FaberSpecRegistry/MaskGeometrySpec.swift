@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// A normalized 2D point in unit icon canvas space (`[0, 1] × [0, 1]`).
@@ -120,110 +121,24 @@ public struct MaskGeometrySpec: Codable, Hashable, Sendable, Identifiable {
 
     /// Samples a deterministic closed contour of normalized points in `[0, 1] × [0, 1]` representing this mask.
     public func sampleNormalizedContour(pointCount: Int = 128) -> [NormalizedPoint] {
-        let count = max(16, pointCount)
-        switch shape {
-        case .continuousSquircle:
-            return Self.sampleSuperellipse(exponent: superellipseExponent ?? 5.0, halfExtent: 0.5, count: count)
-        case .adaptiveCircle:
-            return Self.sampleSuperellipse(exponent: 2.0, halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .webMaskableCircle:
-            let radius = (safeZone.circularDiameterRatio ?? 0.80) / 2.0
-            return Self.sampleSuperellipse(exponent: 2.0, halfExtent: radius, count: count)
-        case .adaptiveSquircle:
-            return Self.sampleSuperellipse(exponent: superellipseExponent ?? 4.0, halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .adaptiveRoundedSquare:
-            return Self.sampleSuperellipse(exponent: superellipseExponent ?? 6.0, halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .adaptiveTeardrop:
-            return Self.sampleTeardrop(halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .adaptiveCylinder:
-            return Self.sampleSuperellipse(exponent: superellipseExponent ?? 3.2, halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .adaptivePebble:
-            return Self.samplePebble(halfExtent: 0.5 - bleedTrimFraction, count: count)
-        case .harmonyRoundedSquare:
-            return Self.sampleSuperellipse(exponent: superellipseExponent ?? 4.8, halfExtent: 0.5, count: count)
-        case .platedSquare, .unplatedTransparent, .freeformHicolor, .webAnySquare:
-            return Self.sampleRoundedBox(cornerRadius: cornerRadiusRatio, count: count)
+        let tag: UInt8 = switch shape {
+        case .continuousSquircle: 0
+        case .adaptiveCircle: 1
+        case .adaptiveSquircle: 2
+        case .adaptiveRoundedSquare: 3
+        case .adaptiveTeardrop: 4
+        case .adaptiveCylinder: 5
+        case .harmonyRoundedSquare: 6
+        case .adaptivePebble: 7
+        case .webMaskableCircle: 8
+        case .platedSquare, .unplatedTransparent, .freeformHicolor, .webAnySquare: 9
         }
-    }
-
-    private static func sampleSuperellipse(exponent n: Double, halfExtent r: Double, count: Int) -> [NormalizedPoint] {
-        let exp = 2.0 / max(n, 1.0)
-        return (0..<count).map { i in
-            let theta = (Double(i) / Double(count)) * (2.0 * .pi)
-            let ct = cos(theta)
-            let st = sin(theta)
-            let x = 0.5 + r * (ct >= 0 ? 1.0 : -1.0) * pow(abs(ct), exp)
-            let y = 0.5 + r * (st >= 0 ? 1.0 : -1.0) * pow(abs(st), exp)
-            return NormalizedPoint(x: x, y: y)
-        }
-    }
-
-    private static func sampleTeardrop(halfExtent r: Double, count: Int) -> [NormalizedPoint] {
-        // Android teardrop: circular in 3 quadrants, sharp-ish rounded corner in bottom-right quadrant.
-        return (0..<count).map { i in
-            let theta = (Double(i) / Double(count)) * (2.0 * .pi)
-            let ct = cos(theta)
-            let st = sin(theta)
-            let inBottomRight = (ct > 0 && st > 0)
-            let n = inBottomRight ? 10.0 : 2.0
-            let exp = 2.0 / n
-            let x = 0.5 + r * (ct >= 0 ? 1.0 : -1.0) * pow(abs(ct), exp)
-            let y = 0.5 + r * (st >= 0 ? 1.0 : -1.0) * pow(abs(st), exp)
-            return NormalizedPoint(x: x, y: y)
-        }
-    }
-
-    private static func samplePebble(halfExtent r: Double, count: Int) -> [NormalizedPoint] {
-        // Organic asymmetric Android pebble contour bounded within [0.5 - r, 0.5 + r].
-        return (0..<count).map { i in
-            let theta = (Double(i) / Double(count)) * (2.0 * .pi)
-            let modulation = 0.94 + 0.06 * cos(3.0 * theta - 0.4)
-            let rad = r * modulation
-            return NormalizedPoint(x: 0.5 + rad * cos(theta), y: 0.5 + rad * sin(theta))
-        }
-    }
-
-    private static func sampleRoundedBox(cornerRadius: Double, count: Int) -> [NormalizedPoint] {
-        let cr = min(max(cornerRadius, 0.0), 0.5)
-        if cr <= 0.0001 {
-            // Sample perimeter of unit square [0, 1] x [0, 1]
-            let perSide = max(4, count / 4)
-            var pts: [NormalizedPoint] = []
-            pts.reserveCapacity(perSide * 4)
-            for i in 0..<perSide {
-                let t = Double(i) / Double(perSide)
-                pts.append(NormalizedPoint(x: t, y: 0.0))
-            }
-            for i in 0..<perSide {
-                let t = Double(i) / Double(perSide)
-                pts.append(NormalizedPoint(x: 1.0, y: t))
-            }
-            for i in 0..<perSide {
-                let t = Double(i) / Double(perSide)
-                pts.append(NormalizedPoint(x: 1.0 - t, y: 1.0))
-            }
-            for i in 0..<perSide {
-                let t = Double(i) / Double(perSide)
-                pts.append(NormalizedPoint(x: 0.0, y: 1.0 - t))
-            }
-            return pts
-        }
-        let perCorner = max(4, count / 4)
-        let centers: [(Double, Double, Double)] = [
-            (1.0 - cr, cr, -Double.pi / 2.0),
-            (1.0 - cr, 1.0 - cr, 0.0),
-            (cr, 1.0 - cr, Double.pi / 2.0),
-            (cr, cr, Double.pi),
-        ]
-        var pts: [NormalizedPoint] = []
-        pts.reserveCapacity(perCorner * 4)
-        for (cx, cy, startAngle) in centers {
-            for j in 0..<perCorner {
-                let frac = Double(j) / Double(perCorner)
-                let a = startAngle + frac * (Double.pi / 2.0)
-                pts.append(NormalizedPoint(x: cx + cr * cos(a), y: cy + cr * sin(a)))
-            }
-        }
-        return pts
+        let input = FaberMaskInput(shape: tag, exponent: superellipseExponent ?? .nan,
+                                   bleed: bleedTrimFraction, diameter: safeZone.circularDiameterRatio ?? .nan,
+                                   corner: cornerRadiusRatio)
+        let count = faber_contour_count_v1(tag, Int64(pointCount))
+        var points = Array(repeating: FaberMaskPoint(), count: count)
+        guard faber_contour_v1(input, &points, count) else { return [] }
+        return points.map { NormalizedPoint(x: $0.x, y: $0.y) }
     }
 }

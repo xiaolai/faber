@@ -195,9 +195,125 @@ pub unsafe extern "C" fn faber_inspect_token_v1(
             && b.iter()
                 .all(|v| v.is_ascii_hexdigit() && !v.is_ascii_uppercase());
     }
-    b.starts_with(b"@e") && len >= 3 && b[2] != b'0' && b[2..].iter().all(u8::is_ascii_digit)
+    element(b)
 }
 
+fn element(b: &[u8]) -> bool {
+    b.starts_with(b"@e") && b.len() >= 3 && b[2] != b'0' && b[2..].iter().all(u8::is_ascii_digit)
+}
+
+pub fn node(valid: bool, fresh: bool, parent: bool, syntax: bool) -> bool {
+    valid && fresh && (!parent || syntax)
+}
+
+fn nodes(mut data: &[u8], lengths: &[isize]) -> bool {
+    let mut refs = std::collections::HashSet::new();
+    let (pairs, tail) = lengths.as_chunks::<2>();
+    if !tail.is_empty() {
+        return false;
+    }
+    for pair in pairs {
+        let Ok(n) = usize::try_from(pair[0]) else {
+            return false;
+        };
+        let Some((id, rest)) = data.split_at_checked(n) else {
+            return false;
+        };
+        let parent = pair[1] != -1;
+        let Ok(m) = usize::try_from(if parent { pair[1] } else { 0 }) else {
+            return false;
+        };
+        let Some((p, tail)) = rest.split_at_checked(m) else {
+            return false;
+        };
+        if !node(element(id), refs.insert(id), parent, element(p)) {
+            return false;
+        }
+        data = tail;
+    }
+    data.is_empty()
+}
+
+/// # Safety
+/// Borrowed buffers contain len bytes and count aligned lengths, respectively.
+/// Each pair represents ref and parentRef. -1 denotes an absent field.
+#[no_mangle]
+pub unsafe extern "C" fn faber_snapshot_nodes_v1(
+    data: *const u8,
+    len: usize,
+    lengths: *const isize,
+    count: usize,
+) -> bool {
+    if count == 0 {
+        return len == 0;
+    }
+    if data.is_null()
+        || lengths.is_null()
+        || len > isize::MAX as usize
+        || count > isize::MAX as usize / std::mem::size_of::<isize>()
+    {
+        return false;
+    }
+    unsafe {
+        nodes(
+            std::slice::from_raw_parts(data, len),
+            std::slice::from_raw_parts(lengths, count),
+        )
+    }
+}
+
+pub fn ring(drop_event: bool, positive: bool, advanced: bool, full: bool) -> u8 {
+    if drop_event {
+        if positive {
+            3
+        } else {
+            0
+        }
+    } else if !advanced {
+        0
+    } else if full {
+        2
+    } else {
+        1
+    }
+}
+#[repr(C)]
+pub struct LogEffect {
+    pub next: u64,
+    pub effect: u8,
+}
+#[no_mangle]
+pub extern "C" fn faber_log_effect_v1(
+    seq: u64,
+    count: usize,
+    capacity: usize,
+    drop_event: bool,
+    skipped: u64,
+) -> LogEffect {
+    let next = faber_log_advance_v1(seq, if drop_event { skipped } else { 1 });
+    LogEffect {
+        next,
+        effect: ring(drop_event, skipped > 0, next > seq, count >= capacity),
+    }
+}
+#[test]
+fn snapshot_fields_are_bounded_and_unique() {
+    assert!(nodes(b"@e1@e2@e1", &[3, -1, 3, 3]));
+    assert!(!nodes(b"@e1@e1", &[3, -1, 3, -1]));
+    for lengths in [
+        &[3, 0][..],
+        &[3, -2],
+        &[3, -1, 0],
+        &[isize::MAX, -1],
+        &[-1, 3],
+        &[2, -1],
+    ] {
+        assert!(!nodes(b"@e1", lengths));
+    }
+    assert!(!nodes(b"@e1@e0", &[3, 3]));
+    assert_eq!(faber_log_effect_v1(u64::MAX, 1, 1, false, 0).effect, 0);
+    assert_eq!(faber_log_effect_v1(u64::MAX, 1, 1, true, 1).effect, 3);
+}
 #[repr(C)]
 pub struct LogPage {
     offset: usize,

@@ -152,7 +152,8 @@ public struct PlatformEras: Codable, Equatable, Sendable {
             let c = try decoder.strictFields(CodingKeys.self)
             baseline = try c.decode(String.self, forKey: .baseline)
             wcag = try c.decode(String.self, forKey: .wcag)
-            guard baseline.wholeMatch(of: /[0-9]{4}/) != nil else { throw ManifestError("Web baseline must be a four-digit year") }
+            let bytes = Array(baseline.utf8)
+            guard bytes.count == 4, faber_baseline_year_v1(bytes.withUnsafeBytes { $0.loadUnaligned(as: UInt32.self).littleEndian }) else { throw ManifestError("Web baseline must be a four-digit year") }
             _ = try versionRange(wcag, wcag)
         }
     }

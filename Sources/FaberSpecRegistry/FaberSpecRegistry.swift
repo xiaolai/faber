@@ -1,3 +1,4 @@
+import FaberRust
 import Foundation
 
 /// Read-only, hash-bound platform specs and stack pins. The embedded registry
@@ -45,7 +46,7 @@ public struct FaberSpecRegistry: Sendable {
         if pin.guidelinesSHA256 == RegistryInputs.digest(RegistryInputs.bundled.lock) {
             return try resolve(expected: pin)
         }
-        guard pin.guidelinesSHA256.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
+        guard RegistryInputs.validDigest(pin.guidelinesSHA256) else {
             throw GuidelinesLockError.invalid("SHA-256 object name")
         }
         let manifestURL = objects.appending(path: pin.guidelinesSHA256)
@@ -63,17 +64,25 @@ public struct FaberSpecRegistry: Sendable {
             let ui: [UISpecRecord]
         }
         let records = try JSONDecoder().decode(Records.self, from: inputs.records)
-        let platforms = Set(PlatformID.allCases)
-        let masks = records.icons.flatMap(\.allMasks)
-        guard records.icons.count == platforms.count, Set(records.icons.map(\.platform)) == platforms,
-              records.ui.count == platforms.count, Set(records.ui.map(\.platform)) == platforms,
-              Set(masks.map(\.id)).count == masks.count,
-              records.icons.allSatisfy({ icon in
-                  icon.canvasSizePx > 0 && icon.allMasks.allSatisfy { $0.platform == icon.platform }
-              }),
-              records.icons.first(where: { $0.platform == .macos })?.primaryMask.superellipseExponent != nil else {
+        let icons = records.icons.map {
+            FaberRegistryIcon(platform: $0.platform.registryCode, canvas: Int64($0.canvasSizePx),
+                              exponent: $0.primaryMask.superellipseExponent != nil)
+        }
+        let ui = records.ui.map { $0.platform.registryCode }
+        var ids = [String: Int]()
+        var entries = [FaberRegistryMask]()
+        for icon in records.icons {
+            for mask in icon.allMasks {
+                let id = ids[mask.id] ?? ids.count
+                ids[mask.id] = id
+                entries.append(FaberRegistryMask(owner: icon.platform.registryCode,
+                                                 platform: mask.platform.registryCode, id: id))
+            }
+        }
+        guard faber_registry_records_v1(icons, icons.count, ui, ui.count, entries, entries.count) else {
             throw GuidelinesLockError.invalid("guidelines/registry.json")
         }
+        let masks = records.icons.flatMap(\.allMasks)
         iconSpecsByPlatform = Dictionary(uniqueKeysWithValues: records.icons.map { ($0.platform, $0) })
         uiSpecsByPlatform = Dictionary(uniqueKeysWithValues: records.ui.map { ($0.platform, $0) })
         masksByID = Dictionary(uniqueKeysWithValues: masks.map { ($0.id, $0) })

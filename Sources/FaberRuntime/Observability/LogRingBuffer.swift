@@ -20,18 +20,17 @@ public struct LogRingBuffer: Sendable {
     /// A transport overflow precedes its retained tail. Keep the ring contiguous
     /// so the next page accounts for both the skipped lines and the old prefix.
     mutating func recordDropped(_ count: UInt64) {
-        guard count > 0 else { return }
+        let plan = faber_log_effect_v1(nextSeq, lines.count, capacity, true, count)
+        guard plan.effect == 3 else { return }
         lines.removeAll(keepingCapacity: true)
-        nextSeq = faber_log_advance_v1(nextSeq, count)
+        nextSeq = plan.next
     }
 
     public mutating func append(level: String, message: String) {
-        let newSeq = faber_log_advance_v1(nextSeq, 1)
-        guard newSeq != nextSeq else { return }
-        nextSeq = newSeq
-        if lines.count >= capacity {
-            lines.removeFirst()
-        }
+        let plan = faber_log_effect_v1(nextSeq, lines.count, capacity, false, 0)
+        guard plan.effect != 0 else { return }
+        nextSeq = plan.next
+        if plan.effect == 2 { lines.removeFirst() }
         lines.append(InspectLogs.Line(seq: nextSeq, level: redactor.logField(level, maxBytes: 64), message: redactor.logField(message)))
     }
 
