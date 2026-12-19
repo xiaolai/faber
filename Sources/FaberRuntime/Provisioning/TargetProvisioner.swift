@@ -306,10 +306,16 @@ public struct TargetProvisioner: Sendable {
             return make(status: "infra", platform: "macos", name: name, channel: channel, source: "tart", steps: [],
                         remediation: "Cannot find the Faber source root for faber-macos-guest.", exitCode: 3)
         }
-        let guestSource = root.appendingPathComponent("tools/faber-macos-guest/faber-macos-guest.swift")
-        guard FileManager.default.fileExists(atPath: guestSource.path) else {
+        let guestDir = root.appendingPathComponent("tools/faber-macos-guest")
+        let guestSource = guestDir.appendingPathComponent("faber-macos-guest.swift")
+        let header = guestDir.appendingPathComponent("GuestPolicy.h")
+        let packaged = guestDir.appendingPathComponent("GuestPolicy.o")
+        let object = FileManager.default.fileExists(atPath: packaged.path)
+            ? packaged : root.appendingPathComponent("core/target/GuestPolicy.o")
+        guard [guestSource, header].allSatisfy({ FileManager.default.isReadableFile(atPath: $0.path) }),
+              !execute || FileManager.default.isReadableFile(atPath: object.path) else {
             return make(status: "infra", platform: "macos", name: name, channel: channel, source: "tart", steps: [],
-                        remediation: "Missing tools/faber-macos-guest/faber-macos-guest.swift.", exitCode: 3)
+                        remediation: "Missing guest build inputs. Reinstall the CLI or run scripts/build-guest-policy.sh from source.", exitCode: 3)
         }
         var steps: [TargetProvisionStep] = []
         let clone = RuntimeCommandSpec(
@@ -332,10 +338,10 @@ public struct TargetProvisioner: Sendable {
         if execute {
             do {
                 try FileManager.default.createDirectory(at: staged.deletingLastPathComponent(), withIntermediateDirectories: true)
-                if FileManager.default.fileExists(atPath: staged.path) {
-                    try FileManager.default.removeItem(at: staged)
+                for source in [guestSource, header, object] {
+                    let destination = staged.deletingLastPathComponent().appendingPathComponent(source.lastPathComponent)
+                    try Data(contentsOf: source).write(to: destination, options: .atomic)
                 }
-                try FileManager.default.copyItem(at: guestSource, to: staged)
                 steps.append(TargetProvisionStep(id: "guest-stage", detail: "Staged the ScreenCaptureKit guest agent.", command: staged.path, state: "done"))
             } catch {
                 return make(status: "failed", platform: "macos", name: name, channel: channel, source: "tart-oci", steps: steps,
@@ -344,10 +350,10 @@ public struct TargetProvisioner: Sendable {
         } else {
             steps.append(TargetProvisionStep(id: "guest-stage", detail: "Stage the ScreenCaptureKit guest agent.", command: staged.path, state: "planned"))
         }
-        let compile = "tart exec \(name) -- swiftc \(staged.path) -o \(QualifiedDesktopDrivers.guestBinary)"
+        let compile = "swiftc -import-objc-header GuestPolicy.h faber-macos-guest.swift GuestPolicy.o -o \(QualifiedDesktopDrivers.guestBinary)"
         steps.append(TargetProvisionStep(
             id: "guest-compile",
-            detail: "Compile faber-macos-guest inside the Tart guest after first boot. Capture uses ScreenCaptureKit, not the host.",
+            detail: "Transfer the staged guest directory to Tart and compile there after first boot. Capture uses ScreenCaptureKit.",
             command: compile,
             state: "deferred"
         ))

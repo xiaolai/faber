@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import Foundation
 import Synchronization
@@ -8,19 +9,34 @@ public struct LiveStatusReport: Codable, Equatable, Hashable, Sendable {
     public let activeSessions: [LiveSession]
     public let capabilities: [LiveCapabilityStatus]
     public let liveErrors: LiveWallErrorsReport
+    // Older persisted reports predate the explicit inventory scope.
+    public let scope: String?
+    public let verified: Bool?
+    public let inventoryStatus: String?
 
     public init(
         host: String,
         timestamp: String = ISO8601DateFormatter().string(from: Date()),
         activeSessions: [LiveSession],
         capabilities: [LiveCapabilityStatus],
-        liveErrors: LiveWallErrorsReport = LiveWallErrorsReport.empty()
+        liveErrors: LiveWallErrorsReport = LiveWallErrorsReport.empty(),
+        fullyProbed: Bool = false
     ) {
         self.host = host
         self.timestamp = timestamp
         self.activeSessions = activeSessions
         self.capabilities = capabilities
         self.liveErrors = liveErrors
+        scope = "capabilityInventory"
+        verified = false
+        inventoryStatus = switch faber_inventory_status_v1(liveErrors.readError == nil, !liveErrors.ok, fullyProbed,
+            !capabilities.isEmpty, capabilities.allSatisfy { $0.available && $0.implemented }) {
+        case 1: "errorsReported"
+        case 2: "incomplete"
+        case 3: "unavailable"
+        case 4: "available"
+        default: "unreadable"
+        }
     }
 }
 
@@ -103,7 +119,9 @@ public struct LiveRunnerRegistry: Sendable {
             host: explicitHost ?? "local",
             activeSessions: sessions,
             capabilities: capabilities,
-            liveErrors: liveErrors
+            liveErrors: liveErrors,
+            fullyProbed: probeAvailability && capabilities.count == orderedPlatforms.count
+                && !(fast && hostMap.values.contains { $0 != nil })
         )
     }
 

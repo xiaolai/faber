@@ -14,6 +14,9 @@ source_digest() {
         LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done | shasum -a 256
 }
 inputs=$(source_digest)
+if [[ "$(uname -s)" == Darwin ]]; then
+    bash "$root/scripts/build-guest-policy.sh"
+fi
 target="$root/core/target"
 cargo build --frozen --manifest-path core/Cargo.toml --target-dir "$target" -p faber-bridge --release >&2
 archive="$target/release/libfaber_bridge.a"

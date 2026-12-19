@@ -291,6 +291,9 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
     if [[ -f "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
         mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest"
         cp "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift"
+        cp "${REPO_ROOT}/tools/faber-macos-guest/GuestPolicy.h" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
+        bash "${REPO_ROOT}/scripts/build-guest-policy.sh"
+        cp "${REPO_ROOT}/core/target/GuestPolicy.o" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
     fi
 else
     # Mac App Store bundle embeds immutable Design Atlas guidelines (pure YAML/JSON data, zero scripts/helpers).
@@ -488,6 +491,7 @@ if [[ "${INSTALL_CLI}" -eq 1 ]]; then
     if [[ -f "${APP_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
         mkdir -p "${CLI_SHARE_DIR}/tools/faber-macos-guest"
         cp "${APP_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift" "${CLI_SHARE_DIR}/tools/faber-macos-guest/faber-macos-guest.swift"
+        cp "${APP_BUNDLE}/Contents/Resources/tools/faber-macos-guest/GuestPolicy."{h,o} "${CLI_SHARE_DIR}/tools/faber-macos-guest/"
     fi
     for helper in "${HELPERS[@]}"; do
         helper_name="${helper}${HELPER_SUFFIX}"

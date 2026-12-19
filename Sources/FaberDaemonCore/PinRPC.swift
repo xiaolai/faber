@@ -104,10 +104,10 @@ extension DaemonRouter {
             guard stored.record.status == .open else { throw JSONRPCError.invalid("Pin already resolved") }
             if let rawState = request.state?.trimmingCharacters(in: .whitespacesAndNewlines), !rawState.isEmpty {
                 let parsed: PinRecord.Verification
-                switch rawState {
-                case "still-failing", "stillFailing": parsed = .stillFailing
-                case "cleared": parsed = .cleared
-                case "needs-a-look", "needsALook": parsed = .needsALook
+                switch rawState.utf8.contains(0) ? 0 : faber_pin_option_v1(false, rawState) {
+                case 1: parsed = .stillFailing
+                case 2: parsed = .cleared
+                case 3: parsed = .needsALook
                 default: throw JSONRPCError.invalid("Unknown pin state '\(rawState)'. Expected still-failing, cleared, or needs-a-look.")
                 }
                 try ledger.setPinVerifyState(id, state: parsed)
@@ -119,7 +119,7 @@ extension DaemonRouter {
             try ledger.resolvePin(id, resolvedSha: request.sha)
         case "export":
             let format = request.format ?? "agent-brief"
-            guard ["agent-brief", "json", "markdown"].contains(format) else {
+            guard !format.utf8.contains(0), faber_pin_option_v1(true, format) != 0 else {
                 throw JSONRPCError.invalid("Unknown export format '\(format)'. Expected agent-brief, json, or markdown.")
             }
             if let id = request.pinId {

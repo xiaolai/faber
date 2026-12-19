@@ -190,11 +190,11 @@ struct WorkbenchSmoke {
                 try? perform("media.preview") {
                     let frame = try preview.frame(epoch: epoch)
                     let h = frame.header
-                    guard h.generation == epoch, h.sessionHash == MediaFrameHeader.sessionHash(session),
-                          let source = CGImageSourceCreateWithData(frame.payload as CFData, nil),
+                    guard let source = CGImageSourceCreateWithData(frame.payload as CFData, nil),
                           let image = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
-                          CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
-                          image.width == h.width, image.height == h.height else {
+                          faber_media_frame_v1(h.generation == epoch, h.sessionHash == MediaFrameHeader.sessionHash(session),
+                            CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete,
+                            image.width == h.width, image.height == h.height) else {
                         throw SmokeFailure("Invalid or stale preview frame at epoch \(epoch)")
                     }
                     record("media.preview", h.captureKind != .sampledPreview,
@@ -285,12 +285,12 @@ struct WorkbenchSmoke {
         }
         guard let url = expected.string else { return false }
         if let digest = observation.observedURLSHA256 {
-            return digest == WebDriver.urlDigest(url)
+            return faber_url_proof_v1(true, digest == WebDriver.urlDigest(url), false, false)
         }
         // W3C reports the full URL. A legacy path alone cannot verify origin or query.
         guard let observed = observation.routeObserved, var actual = URLComponents(string: observed),
               actual.host != nil else { return false }
         if actual.path.isEmpty { actual.path = "/" }
-        return actual.string == url
+        return faber_url_proof_v1(false, false, actual.host != nil, actual.string == url)
     }
 }

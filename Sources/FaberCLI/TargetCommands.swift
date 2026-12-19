@@ -3,6 +3,7 @@ import FaberDaemonCore
 #endif
 import FaberConformance
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import FaberSpecRegistry
 import Foundation
@@ -284,7 +285,8 @@ extension CLIParser {
             }
         }
         if background != nil || priority != nil {
-            guard verb == "set", let id, let background, theme == nil, route == nil, posture == nil, width == nil, height == nil else {
+            guard verb == "set", let id, let background,
+                  faber_mcp_set_v1(width != nil, height != nil, true, theme != nil || route != nil || posture != nil) == 2 else {
                 throw CLIError.usage("Use target set --id <target> --background|--foreground [--priority <n>].")
             }
             return .target(.activity(id: id, background: background, priority: priority ?? 0, json: json))
@@ -303,11 +305,15 @@ extension CLIParser {
             var resolvedHeight = height
             var resolvedPlatform = platform
             let loaded = manifestPath != nil ? try manifest(at: manifestPath) : try? manifest(at: nil)
-            if let target = loaded?.targets[id], target.desktop != nil || resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil {
-                if let desktop = target.desktop {
-                    guard device == nil || device == desktop.defaultDevice || device == "faber-linux-" + desktop.rawValue,
-                          bundleId == nil, url == nil,
-                          posture == nil || posture == "desktop" else {
+            let declared = loaded?.targets[id]
+            let desktop = declared?.desktop
+            let plan = faber_cli_target_v1(desktop != nil,
+                device == nil || device == desktop?.defaultDevice || device == desktop.map { "faber-linux-" + $0.rawValue },
+                bundleId != nil, url != nil, posture == nil || posture == "desktop",
+                resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil)
+            if let target = declared, plan != 3 {
+                if let desktop {
+                    guard plan == 2 else {
                         throw CLIError.usage("Use the manifest's desktop recipe and VM \(desktop.defaultDevice).")
                     }
                     device = desktop.defaultDevice
@@ -341,7 +347,7 @@ extension CLIParser {
             return .target(.down(id: id, json: json))
         case "set":
             guard let id else { throw CLIError.usage("target set requires --id") }
-            guard (width == nil) == (height == nil) else { throw CLIError.usage("Supply both --width and --height.") }
+            guard faber_mcp_set_v1(width != nil, height != nil, false, false) == 1 else { throw CLIError.usage("Supply both --width and --height.") }
             let viewport = [width, height].compactMap { $0 }
             return .target(.set(id: id, theme: theme, route: route, posture: posture,
                                 viewport: viewport.isEmpty ? nil : viewport, json: json))

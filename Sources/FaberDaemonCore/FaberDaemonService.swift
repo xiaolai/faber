@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import FaberCore
 import Synchronization
@@ -261,7 +262,7 @@ final class DaemonRouter: Sendable {
             case "session.start":
                 let request = try value.decode(SessionStart.self)
                 guard !request.targetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                      request.viewport.map({ $0.count == 2 && $0.allSatisfy { (1...65535).contains($0) } }) != false
+                      request.viewport.map({ faber_open_viewport_v1($0.count, Int64($0.first ?? 0), Int64($0.last ?? 0)) }) != false
                 else { throw JSONRPCError.invalid() }
                 return try withOwnership(request.platform) { try startSession(request) }
             case "doctor":
@@ -324,12 +325,11 @@ final class DaemonRouter: Sendable {
                 guard case .string(let id) = fields["session"], !id.isEmpty else { throw JSONRPCError.invalid() }
                 let (observation, sha, unverified, preview) = try applyTarget(fields, session: id)
                 var result: [String: JSONValue] = [
-                    "status": .string(observation.frame.captureKind != .sampledPreview && observation.isGradable && unverified.isEmpty ? "settled" : "sampled"),
+                    "status": .string(faber_media_grade_v1(observation.frame.captureKind == .sampledPreview, observation.isGradable, unverified.isEmpty, preview != nil) ? "settled" : "sampled"),
                     "frameSha256": .string(sha), "epoch": .unsigned(observation.epoch)
                 ]
                 if let preview {
                     result["linux"] = try JSONValue(encoding: preview)
-                    result["status"] = .string("sampled")
                 }
                 if !unverified.isEmpty { result["unverifiedSettings"] = .array(unverified.map(JSONValue.string)) }
                 return .object(["resultsBySession": .object([id: .object(result)])])
@@ -908,7 +908,7 @@ final class DaemonRouter: Sendable {
                     let maxFps: Int?
                 }
                 let preference = try value.decode(Preference.self)
-                guard (1...240).contains(preference.maxFps ?? 30) else { throw JSONRPCError.invalid() }
+                guard faber_preview_rate_v1(Int64(preference.maxFps ?? 30)) else { throw JSONRPCError.invalid() }
                 if !media.hasFrame(session: id, generation: current.epoch) {
                     // A viewer joining a quiet target needs an initial frame. This
                     // preview must not supersede the agent’s current snapshot.
@@ -952,20 +952,22 @@ final class DaemonRouter: Sendable {
                         }
                         try self.requireCapability(.capture, for: current)
                         let frame = try sessions.native.preview(sessions.nativeGuest(current))
-                        guard let size = LayerNormalizer.rasterDimensions(from: frame.png) else {
+                        guard let size = LayerNormalizer.rasterDimensions(from: frame.png),
+                              let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
+                              frame.png.count <= MediaFrameHeader.maxPayloadSize else {
                             throw JSONRPCError.offline("Invalid mobile preview")
                         }
                         try self.ledger.recordCaptureKind(frame.captureKind, session: current)
                         let now = DispatchTime.now().uptimeNanoseconds
                         let header = try MediaFrameHeader(codec: .png, captureKind: frame.captureKind, flags: [.keyframe],
                             sessionHash: MediaFrameHeader.sessionHash(id), generation: current.epoch, seq: now, ptsNs: now,
-                            width: UInt16(size.width), height: UInt16(size.height), payloadLen: UInt32(frame.png.count))
+                            width: width, height: height, payloadLen: UInt32(frame.png.count))
                         try self.media.publish(MediaFrame(header: header, payload: frame.png))
                         return frame.captureKind == .sampledPreview
                     }
                     guard let sampled else { return }
                     failures = 0
-                    Thread.sleep(forTimeInterval: sampled ? 1 : 1.0 / 30)
+                    Thread.sleep(forTimeInterval: faber_preview_delay_v1(sampled, 0))
                 } catch {
                     failures += 1
                     let failure = PreviewFailure(error, consecutive: failures)
@@ -981,7 +983,7 @@ final class DaemonRouter: Sendable {
                     if failure.retry {
                         // The driver discarded the failed feed. Recheck the session,
                         // subscribers and capture proof before opening another one.
-                        Thread.sleep(forTimeInterval: 0.25 * Double(failures))
+                        Thread.sleep(forTimeInterval: faber_preview_delay_v1(false, failures))
                         continue
                     }
                     self.serialized(id) {
@@ -996,13 +998,14 @@ final class DaemonRouter: Sendable {
 
     @discardableResult
     private func persist(_ observation: InspectObservation, in session: Session, previewOnly: Bool = false) throws -> String {
-        guard observation.session == session.session, observation.epoch == session.epoch,
-              observation.platform == session.platform else { throw JSONRPCError.offline("Mismatched capture identity") }
+        guard faber_capture_identity_v1(observation.session == session.session, !observation.snapshot.isEmpty,
+              observation.epoch == session.epoch, observation.platform == session.platform, true) else { throw JSONRPCError.offline("Mismatched capture identity") }
         let frame = observation.frame
         let bytes = try Data(contentsOf: URL(fileURLWithPath: frame.clean.image))
         guard bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.payloadTooLarge }
         guard let size = LayerNormalizer.rasterDimensions(from: bytes),
-              [Int(size.width), Int(size.height)] == frame.clean.px,
+              let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
+              [Int(width), Int(height)] == frame.clean.px,
               bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
             throw JSONRPCError.offline("Invalid capture or frame dimensions")
         }
@@ -1019,7 +1022,7 @@ final class DaemonRouter: Sendable {
             captureKind: frame.captureKind,
             flags: observation.isGradable ? [.keyframe, .settled] : [.keyframe],
             sessionHash: MediaFrameHeader.sessionHash(session.session), generation: session.epoch,
-            seq: now, ptsNs: now, width: UInt16(frame.clean.px[0]), height: UInt16(frame.clean.px[1]),
+            seq: now, ptsNs: now, width: width, height: height,
             payloadLen: UInt32(bytes.count))
         try media.publish(MediaFrame(header: header, payload: bytes))
         return clean

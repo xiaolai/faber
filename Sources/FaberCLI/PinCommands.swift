@@ -3,6 +3,7 @@ import FaberDaemonCore
 #endif
 import FaberConformance
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import FaberSpecRegistry
 import Foundation
@@ -46,7 +47,9 @@ extension OrthogonalCommands {
                     params: ["session": resolved.session, "epoch": resolved.epoch, "timeoutMs": 5_000]
                 )
                 guard obsData.exitCode == 0,
-                      let obs = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
+                      let obs = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data),
+                      faber_capture_identity_v1(obs.session == resolved.session, !obs.snapshot.isEmpty,
+                          obs.epoch == resolved.epoch, obs.platform.rawValue == resolved.platform, true) else {
                     let line = String(decoding: obsData.data, as: UTF8.self)
                     return CLIOutput(stdout: line.hasSuffix("\n") ? line : line + "\n", stderr: "", exitCode: 1)
                 }
@@ -94,7 +97,7 @@ extension OrthogonalCommands {
             }) else { throw CLIError.usage("unknown pin \(id)") }
             return emit(pin, exit: 0, json: json, plain: "resolved \(pin.pinId)")
         case .export(let format, let json):
-            guard ["agent-brief", "json", "markdown"].contains(format) else {
+            guard !format.utf8.contains(0), faber_pin_option_v1(true, format) != 0 else {
                 throw CLIError.usage("Unknown pins format '\(format)'. Valid formats: agent-brief, json, markdown.")
             }
             if let forwarded = try forward(method: "pins.op", params: ["op": "export", "format": format]) { return forwarded }
@@ -211,7 +214,10 @@ private func makePin(_ add: PinsAdd) throws -> PinRecord {
 }
 
 private func replacing(_ pin: PinRecord, verify: PinRecord.Verification?, status: PinRecord.Status, resolvedAt: String?, resolvedSha: String?) throws -> PinRecord {
-    try PinRecord(
+    guard faber_pin_transition_v1(pin.status == .resolved, status == .resolved) != 0 else {
+        throw CLIError.usage("Pin already resolved")
+    }
+    return try PinRecord(
         pinId: pin.pinId, projectId: pin.projectId, session: pin.session, targetId: pin.targetId,
         platform: pin.platform, deviceClass: pin.deviceClass, screenId: pin.screenId, scenario: pin.scenario,
         nx: pin.nx, ny: pin.ny, node: pin.node, measuredRuleIds: pin.measuredRuleIds, note: pin.note,
@@ -222,10 +228,10 @@ private func replacing(_ pin: PinRecord, verify: PinRecord.Verification?, status
 }
 
 private func pinVerification(_ raw: String) throws -> PinRecord.Verification {
-    switch raw {
-    case "still-failing", "stillFailing": return .stillFailing
-    case "cleared": return .cleared
-    case "needs-a-look", "needsALook": return .needsALook
+    switch raw.utf8.contains(0) ? 0 : faber_pin_option_v1(false, raw) {
+    case 1: return .stillFailing
+    case 2: return .cleared
+    case 3: return .needsALook
     default: throw CLIError.usage("Unknown pin state '\(raw)'.")
     }
 }

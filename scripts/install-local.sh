@@ -118,21 +118,16 @@ verify_share_stacks() {
     local share_dir="$1"
     local repo_root
     repo_root="$(cd "${SCRIPT_DIR}/.." && pwd)"
-    if [[ ! -f "${share_dir}/stacks/windows/Autounattend.xml" ]]; then
-        mkdir -p "${share_dir}"
-        rm -rf "${share_dir:?}/stacks"
-        cp -R "${repo_root}/stacks" "${share_dir}/stacks"
-    fi
-    if [[ ! -f "${share_dir}/stacks/windows/Autounattend.xml" ]]; then
-        echo "ERROR: Missing ${share_dir}/stacks/windows/Autounattend.xml after install." >&2
-        exit 1
-    fi
-    if [[ ! -f "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
-        mkdir -p "${share_dir}/tools/faber-macos-guest"
-        cp "${repo_root}/tools/faber-macos-guest/faber-macos-guest.swift" "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift"
-    fi
-    if [[ ! -f "${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
-        echo "ERROR: Missing ${share_dir}/tools/faber-macos-guest/faber-macos-guest.swift after install." >&2
+    local asset
+    for asset in stacks/windows/Autounattend.xml stacks/linux/faber-linux-desktop.yaml \
+        tools/faber-macos-guest/faber-macos-guest.swift tools/faber-macos-guest/GuestPolicy.h; do
+        if ! cmp -s "${repo_root}/${asset}" "${share_dir}/${asset}"; then
+            echo "ERROR: Missing or stale ${asset} after install." >&2
+            exit 1
+        fi
+    done
+    if ! cmp -s "${repo_root}/core/target/GuestPolicy.o" "${share_dir}/tools/faber-macos-guest/GuestPolicy.o"; then
+        echo "ERROR: Missing or stale macOS guest policy after install." >&2
         exit 1
     fi
 }

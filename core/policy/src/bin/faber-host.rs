@@ -1,4 +1,5 @@
 use faber_policy::contour::*;
+use faber_policy::guest::*;
 use faber_policy::host::*;
 use faber_policy::inspection::*;
 use faber_policy::inventory::*;
@@ -13,6 +14,7 @@ use faber_policy::runners::*;
 use faber_policy::smoke::*;
 use faber_policy::spec_registry::*;
 use faber_policy::stream::*;
+use faber_policy::workflow::*;
 use std::io::{self, BufRead};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !std::env::args().skip(1).eq(["--json"]) {
@@ -173,6 +175,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_flow_input_v1(op.parse()?, a, b, c, d, e, f) as u8,
             faber_route_start_v1(a, b, c),
             faber_graph_edge_v1(a, b, c),
+            faber_cli_snapshot_v1(a, b, c, d),
+            faber_cli_target_v1(a, b, c, d, e, f),
+            faber_media_grade_v1(a, b, c, d) as u8,
+            faber_url_proof_v1(a, b, c, d) as u8,
+            faber_media_frame_v1(a, b, c, d, e) as u8,
+            faber_web_matrix_v1(a, b, c),
+            faber_guest_identity_v1(a, b, c, d, e, f),
+            faber_guest_launch_v1(a, b, c, d, e, f),
+            faber_inventory_status_v1(a, b, c, d, e),
+            faber_open_project_v1(a, b),
         ];
         println!("{out:?}");
     }

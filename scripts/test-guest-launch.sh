@@ -3,7 +3,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 helper=tools/faber-macos-guest/faber-macos-guest.swift
-swiftc -typecheck "$helper"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+header=tools/faber-macos-guest/GuestPolicy.h
+bash scripts/build-guest-policy.sh "$tmp/GuestPolicy.o"
+swiftc -import-objc-header "$header" "$helper" "$tmp/GuestPolicy.o" -o "$tmp/guest"
 {
     echo 'import Foundation'
     sed -n '/^func forwardedArguments(/,/^func performCleanLaunch(/{ /^func performCleanLaunch(/!p; }' "$helper"
@@ -31,4 +35,6 @@ for index in [1,3,5,7] {
 }
 precondition(build(launch + ["--another", "value"]) == nil)
 SWIFT
-} | swift -
+} >"$tmp/main.swift"
+swiftc -import-objc-header "$header" "$tmp/main.swift" "$tmp/GuestPolicy.o" -o "$tmp/check"
+"$tmp/check"

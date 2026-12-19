@@ -66,6 +66,7 @@ mod tests {
 pub mod contour;
 pub mod digest;
 pub mod dom;
+pub mod guest;
 pub mod inspection;
 pub mod inventory;
 pub mod logs;
@@ -77,3 +78,4 @@ pub mod runners;
 pub mod smoke;
 pub mod spec_registry;
 pub mod update;
+pub mod workflow;

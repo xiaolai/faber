@@ -3,6 +3,7 @@ import FaberDaemonCore
 #endif
 import FaberConformance
 import FaberProtocol
+import FaberRust
 import FaberRuntime
 import FaberSpecRegistry
 import Foundation
@@ -145,21 +146,23 @@ extension OrthogonalCommands {
             let resolved = try resolveDaemonSession(targetOrSession: command.target)
             let epoch = command.epoch ?? resolved.epoch
             let snapshot: String
-            if let explicit = command.snapshot {
-                snapshot = explicit
-            } else if let latest = resolved.snapshot, !latest.isEmpty, epoch == resolved.epoch {
-                snapshot = latest
-            } else if action.ref != nil || epoch != resolved.epoch {
+            switch faber_cli_snapshot_v1(command.snapshot != nil, resolved.snapshot?.isEmpty == false,
+                                         epoch == resolved.epoch, action.ref != nil) {
+            case 1: snapshot = command.snapshot ?? ""
+            case 2: snapshot = resolved.snapshot ?? ""
+            case 0:
                 // A fresh inspection can assign the same ordinal to a different
                 // element. Only the caller can authorize rebinding that ref.
                 throw AgentFailure(code: .staleRef, message: "Inspect the target again before acting.", actionId: actionId)
-            } else {
+            default:
                 let obsData = try daemonCallResult(
                     method: "inspect",
                     params: ["session": resolved.session, "epoch": epoch, "timeoutMs": command.timeoutMs], timeoutMs: 90_000
                 )
                 guard obsData.exitCode == 0,
-                      let decoded = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data) else {
+                      let decoded = try? JSONDecoder().decode(InspectObservation.self, from: obsData.data),
+                      faber_capture_identity_v1(decoded.session == resolved.session, !decoded.snapshot.isEmpty,
+                          decoded.epoch == epoch, decoded.platform.rawValue == resolved.platform, true) else {
                     let line = String(decoding: obsData.data, as: UTF8.self)
                     return CLIOutput(stdout: line.hasSuffix("\n") ? line : line + "\n", stderr: "", exitCode: 1)
                 }
@@ -203,9 +206,10 @@ extension OrthogonalCommands {
         if let parity = command.parity {
             return ParityCommands.run(parity)
         }
-        if command.webObserve != nil || command.webRun != nil {
-            guard command.manifest == nil, command.scenarios.isEmpty, command.targets.isEmpty,
-                  (command.webObserve == nil) != (command.webRun == nil) else {
+        let matrix = faber_web_matrix_v1(command.webObserve != nil, command.webRun != nil,
+            command.manifest != nil || !command.scenarios.isEmpty || !command.targets.isEmpty)
+        if matrix != 3 {
+            guard matrix != 0 else {
                 throw CLIError.usage("Use --web-observe or --web-run alone, without manifest filters.")
             }
             let method: String, params: [String: Any]

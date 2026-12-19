@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberDaemonCore
 import FaberProtocol
@@ -246,11 +247,12 @@ enum LiveCommands {
         switch subcommand {
         case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let allowHostWindow, let json):
             let resolvedRepoPath: String
-            if let repoPath, !repoPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                resolvedRepoPath = repoPath
-            } else if let existingRepo = try manager.liveWallStateStore.readIfPresent()?.repoPath, !existingRepo.isEmpty {
-                resolvedRepoPath = existingRepo
-            } else {
+            let explicit = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            let saved = explicit ? nil : try manager.liveWallStateStore.readIfPresent()?.repoPath
+            switch faber_open_project_v1(explicit, saved?.isEmpty == false) {
+            case 1: resolvedRepoPath = repoPath ?? ""
+            case 2: resolvedRepoPath = saved ?? ""
+            default:
                 throw CLIError.usage("Missing required --repo <path> option for 'live open'.")
             }
             let repoURL = URL(fileURLWithPath: resolvedRepoPath).standardizedFileURL
@@ -286,6 +288,7 @@ enum LiveCommands {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
             }
             var lines: [String] = ["Faber Live OS Status (host=\(report.host))"]
+            lines.append("Inventory only. Workbench verification requires target smoke.")
             for cap in report.capabilities {
                 let state = cap.available ? (cap.implemented ? "AVAILABLE" : "TOOLS_ONLY") : "UNAVAILABLE"
                 let toolsSummary = cap.tools.map { "\($0.tool)=\($0.available ? "yes" : "no")" }.joined(separator: ", ")

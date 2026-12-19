@@ -8,7 +8,7 @@ import OSLog
 import ScreenCaptureKit
 
 // MARK: - Faber macOS Isolated Guest Runner (Protocol v3)
-// Compiles cleanly with `swiftc faber-macos-guest.swift -o faber-macos-guest` inside an isolated
+// Compiles cleanly with `swiftc -import-objc-header GuestPolicy.h faber-macos-guest.swift GuestPolicy.o -o faber-macos-guest` inside an isolated
 // macOS Tart/VZ VM and services VirtioFSMailbox (`--mailbox <dir>`) or single-shot JSON CLI verbs:
 // `ax-tree`, `input` (base64 JSON), `logs`, `capture --output -`, `identity`, `clean-launch`, `clean-quit`.
 
@@ -275,19 +275,25 @@ func buildIdentityReport(
 
         var errorCode: String?
         var detail: String?
-        if let expectedPID, Int32(pid) != expectedPID {
+        let identity = faber_guest_identity_v1(
+            expectedPID == nil || Int32(pid) == expectedPID,
+            expectedBinaryPath == nil || procPath == expectedBinaryPath,
+            expectedSHA256?.isEmpty != false || sha.lowercased() == expectedSHA256?.lowercased(),
+            expectedWindowTitle?.isEmpty != false || winInfo.title == expectedWindowTitle,
+            requireSheet, winInfo.hasSheet && winInfo.sheetOwnerPID == Int32(pid))
+        if identity == 1, let expectedPID {
             errorCode = "stale_process"
             detail = "Observed PID \(pid) does not match expected PID \(expectedPID)."
-        } else if let expectedBinaryPath, procPath != expectedBinaryPath {
+        } else if identity == 2, let expectedBinaryPath {
             errorCode = "stale_process"
             detail = "Loaded binary '\(procPath)' does not match expected '\(expectedBinaryPath)'."
-        } else if let expectedSHA256, !expectedSHA256.isEmpty, sha.lowercased() != expectedSHA256.lowercased() {
+        } else if identity == 3, let expectedSHA256 {
             errorCode = "stale_process"
             detail = "Loaded binary SHA-256 '\(sha)' does not match expected '\(expectedSHA256)'."
-        } else if let expectedWindowTitle, !expectedWindowTitle.isEmpty, winInfo.title != expectedWindowTitle {
+        } else if identity == 4, let expectedWindowTitle {
             errorCode = "window_mismatch"
             detail = "Foreground window '\(winInfo.title ?? "nil")' does not match '\(expectedWindowTitle)'."
-        } else if requireSheet && (!winInfo.hasSheet || winInfo.sheetOwnerPID != Int32(pid)) {
+        } else if identity == 5 {
             errorCode = "window_mismatch"
             detail = "Required active sheet owned by PID \(pid) was not observed."
         }
@@ -325,8 +331,9 @@ func isAllowedAppBundlePath(_ path: String) -> Bool {
 
 func performCleanQuit(bundleId: String, expectedPID: Int32? = nil, generation: String? = nil) -> CleanQuitJSON {
     let apps = activeRunningApps(bundleId: bundleId)
-    if apps.isEmpty {
-        if let expectedPID, isPIDAlive(expectedPID) {
+    let disposition = faber_guest_pid_v1(apps.count, expectedPID != nil, expectedPID.map(isPIDAlive) == true)
+    if disposition == 1 || disposition == 2 {
+        if disposition == 1, let expectedPID {
             return CleanQuitJSON(
                 ok: false, errorCode: "stale_process",
                 detail: "Expected PID \(expectedPID) is still alive outside runningApplications.",
@@ -341,7 +348,7 @@ func performCleanQuit(bundleId: String, expectedPID: Int32? = nil, generation: S
             terminatedPIDs: [], verifiedGone: true
         )
     }
-    if expectedPID != nil, apps.count > 1 {
+    if disposition == 3 {
         return CleanQuitJSON(
             ok: false, errorCode: "ambiguous_pid",
             detail: "Refused clean-quit for '\(bundleId)': multiple PIDs running (\(apps.map(\.processIdentifier))).",
@@ -429,27 +436,26 @@ func mailboxArguments(_ payload: [String: String]) -> [String]? {
 func openArguments(bundleId: String, appPath: String, launch: [String]?) -> [String]? {
     guard let launch else { return nil }
     let args = ["-n", appPath]
-    if launch.isEmpty { return args }
-    guard bundleId == "review.faber.app", appPath == "/Applications/Faber.app",
-          [4, 6, 8].contains(launch.count),
-          launch[0] == "--design-scene", launch[1] == "icon-studio.export-sheet",
-          launch[2] == "--design-fixture-app-name",
-          !launch[3].isEmpty, !launch[3].hasPrefix("-"), launch[3].utf8.count <= 256,
-          launch[3] == launch[3].trimmingCharacters(in: .whitespacesAndNewlines),
-          launch[3].rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
-    var index = 4
-    if index < launch.count && launch[index] == "--design-fixture-appearance" {
-        guard ["default-light", "light", "dark", "clear", "tinted"].contains(launch[index + 1]) else { return nil }
-        index += 2
+    let appearance = launch.dropFirst(4).first == "--design-fixture-appearance"
+    let index = appearance ? 6 : 4
+    let selection = launch.dropFirst(index).first == "--design-fixture-selection"
+    let title = launch.dropFirst(3).first ?? ""
+    guard launch.isEmpty || faber_guest_argv_v1(launch.count, appearance, selection, title.utf8.count) else { return nil }
+    let validScene = launch.count >= 4 && launch[0] == "--design-scene" && launch[1] == "icon-studio.export-sheet"
+        && launch[2] == "--design-fixture-app-name"
+    let validTitle = !title.hasPrefix("-") && title == title.trimmingCharacters(in: .whitespacesAndNewlines)
+        && title.rangeOfCharacter(from: .controlCharacters) == nil
+    let validAppearance = !appearance || ["default-light", "light", "dark", "clear", "tinted"].contains(launch[5])
+    let value = selection ? launch[index + 1] : "none"
+    let items = value == "none" ? [] : value.components(separatedBy: ",")
+    let validSelection = Set(items).count == items.count &&
+        Set(items).isSubset(of: ["apple", "android", "windows", "linux", "harmony", "web"])
+    switch faber_guest_launch_v1(launch.isEmpty, bundleId == "review.faber.app" && appPath == "/Applications/Faber.app",
+                                 validScene, validTitle, validAppearance, validSelection) {
+    case 1: return args
+    case 2: return args + ["--args"] + launch
+    default: return nil
     }
-    if index < launch.count {
-        guard index + 2 == launch.count, launch[index] == "--design-fixture-selection" else { return nil }
-        let value = launch[index + 1]
-        let items = value == "none" ? [] : value.components(separatedBy: ",")
-        guard Set(items).count == items.count,
-              Set(items).isSubset(of: ["apple", "android", "windows", "linux", "harmony", "web"]) else { return nil }
-    }
-    return args + ["--args"] + launch
 }
 
 func performCleanLaunch(
