@@ -17,7 +17,7 @@ The CLI evaluates three independent decisions per row.
   0 (fresh) even without optional tools.
 * `desktop` is 1 if there are desktop source findings. Without findings, toolkit
   evidence gives 0 (pass) and missing evidence gives 2 (review required).
-  The desktop `exit` value is 1 only for a strict failure.
+  Strict desktop checks exit 1 on FAIL or REVIEW_REQUIRED, including missing toolkit evidence. Non-strict inspection exits 0 and reports the verdict.
 
 Source scanning, probe execution, parsing version numbers, warning text and
 evidence collection remain host responsibilities.

@@ -211,3 +211,109 @@ pub extern "C" fn faber_cmd_starter_v1(obsidian: bool, emerald: bool) -> bool {
 pub extern "C" fn faber_cmd_listing_v1(success: bool, decoded: bool) -> bool {
     success && decoded
 }
+
+/// Process success describes the CLI invocation. Explicit failure evidence
+/// remains authoritative on the MCP envelope, including legacy exit-zero skips.
+#[no_mangle]
+pub extern "C" fn faber_cmd_mcp_error_v1(
+    failed: bool,
+    rejected: bool,
+    outcome: bool,
+    embedded: bool,
+) -> bool {
+    failed || rejected || outcome || embedded
+}
+/// # Safety
+/// The label must be a readable NUL-terminated UTF-8 string.
+#[no_mangle]
+pub unsafe extern "C" fn faber_cmd_rejected_v1(label: *const c_char) -> bool {
+    if label.is_null() {
+        return true;
+    }
+    let Ok(label) = unsafe { CStr::from_ptr(label) }.to_str() else {
+        return true;
+    };
+    matches!(
+        label.trim().to_ascii_uppercase().as_str(),
+        "FAIL"
+            | "FAILED"
+            | "ERROR"
+            | "INFRA_ERROR"
+            | "SKIPPED"
+            | "UNAVAILABLE"
+            | "UNSUPPORTED_ENV"
+            | "REVIEW_REQUIRED"
+            | "INCOMPATIBLE"
+            | "OUTCOME_UNKNOWN"
+    )
+}
+/// 0 means a populated readable inventory, never proof of an end-to-end run.
+#[no_mangle]
+pub extern "C" fn faber_cmd_inventory_v1(
+    listed: bool,
+    active: bool,
+    clean: bool,
+    current: bool,
+    healthy: bool,
+    recent: bool,
+) -> u8 {
+    if faber_cmd_status_v1(listed, active, clean, current, healthy) && !recent {
+        0
+    } else if !listed || !healthy {
+        3
+    } else if !clean || !current || recent {
+        1
+    } else {
+        3
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_cmd_inventory_exit_v1(listed: bool, reachable: bool) -> u8 {
+    if listed && reachable {
+        0
+    } else {
+        3
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_cmd_health_v1(pid: bool, accepted: bool, version: bool) -> bool {
+    pid && accepted && version
+}
+#[test]
+fn inventory_transport_never_certifies_a_skipped_tool() {
+    assert_eq!(faber_cmd_inventory_exit_v1(true, true), 0);
+    assert_eq!(
+        faber_cmd_inventory_v1(true, false, true, true, true, false),
+        3
+    );
+    assert_eq!(
+        faber_cmd_inventory_v1(true, true, true, true, true, true),
+        1
+    );
+    assert!(faber_cmd_mcp_error_v1(false, true, false, false));
+    assert!(unsafe { faber_cmd_rejected_v1(c" skipped ".as_ptr()) });
+    assert!(!unsafe { faber_cmd_rejected_v1(c"INVENTORY".as_ptr()) });
+}
+
+/// session.list includes paused, suspended and unverified guests.
+#[no_mangle]
+pub extern "C" fn faber_cmd_session_state_v1(
+    running: bool,
+    paused: bool,
+    refresh: bool,
+    identity: bool,
+) -> u8 {
+    if !identity || refresh {
+        2
+    } else if running {
+        1
+    } else if paused {
+        0
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_cmd_diagnostics_v1(clean: bool, valid: bool, recent: bool) -> bool {
+    clean && valid && !recent
+}

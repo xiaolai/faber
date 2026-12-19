@@ -44,6 +44,25 @@ enum OrthogonalCommands {
         return CLIOutput(stdout: stdout, stderr: stderr, exitCode: output.exitCode)
     }
 
+    static func sessionInventoryState(_ row: DaemonSessionSummary) -> UInt8 {
+        faber_cmd_session_state_v1(
+            row.status == "running", row.status == "suspended" || row.status == "paused",
+            row.linuxRefreshError?.isEmpty == false,
+            !row.session.isEmpty && !row.targetId.isEmpty && !row.platform.isEmpty
+        )
+    }
+
+    private static func inventoryResult(
+        listed: Bool, active: Bool, errors: LiveWallErrorsReport, current: Bool, healthy: Bool, valid: Bool = true
+    ) -> (ok: Bool, status: String, exit: Int32) {
+        let result = faber_cmd_inventory_v1(
+            listed, active, faber_cmd_diagnostics_v1(errors.ok, valid, false), current, healthy,
+            (errors.workbench?.errorCount ?? 0) > 0
+        )
+        return (result == 0, result == 0 ? "INVENTORY" : (result == 3 ? "SKIPPED" : "FAIL"),
+                Int32(faber_cmd_inventory_exit_v1(listed, healthy)))
+    }
+
     static func status(json: Bool) throws -> CLIOutput {
         if FaberDaemonClient.controlMode() == "daemon" {
             let healthResult = try daemonCallResult(method: "daemon.health", params: [:])
@@ -54,18 +73,33 @@ enum OrthogonalCommands {
             let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] ?? [:]
             let daemonVersion = healthObj["version"] as? String
             let drift = daemonVersionDrift(daemonVersion: daemonVersion)
+            struct Inventory: Decodable { let sessions: [DaemonSessionSummary] }
+            var states: [UInt8] = []
             var sessionsArray: [Any] = []
             var listed = false
             if let listResult = try? daemonCallResult(method: "session.list", params: [:]),
                listResult.exitCode == 0,
                let listObj = (try? JSONSerialization.jsonObject(with: listResult.data)) as? [String: Any],
-               let rawSessions = listObj["sessions"] as? [Any] {
+               listObj["ok"] as? Bool != false,
+               let inventory = try? JSONDecoder().decode(Inventory.self, from: listResult.data),
+               let rawSessions = listObj["sessions"] as? [[String: Any]] {
+                states = inventory.sessions.map(sessionInventoryState)
                 sessionsArray = rawSessions
                 listed = true
             }
             let errors = try LiveWallStateStore().errorsReport(limit: 10)
+            let healthy = faber_cmd_health_v1(
+                (healthObj["pid"] as? Int ?? 0) > 0, healthObj["ok"] as? Bool != false,
+                daemonVersion?.isEmpty == false
+            )
+            let inventory = inventoryResult(
+                listed: listed, active: states.contains(1), errors: errors, current: !drift.mismatch,
+                healthy: healthy, valid: !states.contains(2)
+            )
             var payload: [String: Any] = [
-                "ok": faber_cmd_status_v1(listed, !sessionsArray.isEmpty, errors.ok, !drift.mismatch, healthObj["pid"] != nil),
+                "ok": inventory.ok,
+                "status": inventory.status,
+                "verified": false,
                 "scope": "daemonAndDiagnostics",
                 "sessionListAvailable": listed,
                 "activeErrorCount": errors.activeErrorCount,
@@ -87,10 +121,10 @@ enum OrthogonalCommands {
             let warningStderr = drift.warning.map { "WARNING: \($0)\n" } ?? ""
             if json {
                 let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: warningStderr, exitCode: 0)
+                return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: warningStderr, exitCode: inventory.exit)
             }
             let mismatchSuffix = drift.mismatch ? " daemonVersionMismatch=true" : ""
-            return CLIOutput(stdout: "mode=daemon workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) sessions=\(listed ? String(sessionsArray.count) : "unknown")\(mismatchSuffix)\n", stderr: warningStderr, exitCode: 0)
+            return CLIOutput(stdout: "mode=daemon status=\(inventory.status) verified=false workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) sessions=\(listed ? String(sessionsArray.count) : "unknown")\(mismatchSuffix)\n", stderr: warningStderr, exitCode: inventory.exit)
         }
         let plane = try SharedWebControl.plane()
         let slots = try SyncBridge.wait { await plane.list() }
@@ -99,10 +133,13 @@ enum OrthogonalCommands {
         let rows = slots.map {
             TargetRow(id: $0.targetId, session: $0.session, url: $0.url, width: $0.width, height: $0.height, epoch: $0.latestEpoch, snapshot: $0.latestSnapshot, theme: $0.theme)
         }
-        let encodedRows = (try? JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))) as? [Any] ?? []
+        let encodedRows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))
         let errors = try LiveWallStateStore().errorsReport(limit: 10)
+        let inventory = inventoryResult(listed: true, active: !rows.isEmpty, errors: errors, current: true, healthy: true)
         let payload: [String: Any] = [
-            "ok": faber_cmd_status_v1(true, !rows.isEmpty, errors.ok, true, true),
+            "ok": inventory.ok,
+            "status": inventory.status,
+            "verified": false,
             "inventoryAvailable": true,
             "mode": "local",
             "scope": "localInventory",
@@ -118,9 +155,9 @@ enum OrthogonalCommands {
         ]
         if json {
             let encoded = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
-            return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+            return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: "", exitCode: inventory.exit)
         }
-        return CLIOutput(stdout: "mode=local workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: 0)
+        return CLIOutput(stdout: "mode=local status=\(inventory.status) verified=false workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: inventory.exit)
     }
 
     static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool) throws -> CLIOutput {

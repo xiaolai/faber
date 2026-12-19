@@ -372,8 +372,11 @@ struct Wave4CLIMCPTests {
         #expect((higCall["isError"] as? Bool) == false)
 
         let statusCall = try #require(byID[8]?["result"] as? [String: Any])
-        #expect((statusCall["isError"] as? Bool) == false)
         let statusText = try #require((statusCall["content"] as? [[String: Any]])?.first?["text"] as? String)
+        let receipt = try #require(JSONSerialization.jsonObject(with: Data(statusText.utf8)) as? [String: Any])
+        let inventoryOK = try #require(receipt["ok"] as? Bool)
+        #expect(statusCall["isError"] as? Bool == !inventoryOK)
+        #expect(receipt["verified"] as? Bool == false)
         #expect(statusText.contains("\"transport\""))
     }
 }

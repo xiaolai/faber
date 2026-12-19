@@ -394,6 +394,18 @@ fn main() -> ExitCode {
                 audit_baseline::rank(native, sdk),
             ];
             println!("{baseline_results:?}");
+            let mcp_results = [
+                u8::from(cli_operations::faber_cmd_mcp_error_v1(native, sdk, a, b)),
+                cli_operations::faber_cmd_inventory_v1(native, sdk, a, b, c, d),
+                cli_operations::faber_cmd_inventory_exit_v1(native, sdk),
+                u8::from(cli_operations::faber_cmd_health_v1(native, sdk, a)),
+            ];
+            println!("{mcp_results:?}");
+            let inventory_results = [
+                cli_operations::faber_cmd_session_state_v1(native, sdk, a, b),
+                u8::from(cli_operations::faber_cmd_diagnostics_v1(native, sdk, a)),
+            ];
+            println!("{inventory_results:?}");
         }
         return ExitCode::SUCCESS;
     }

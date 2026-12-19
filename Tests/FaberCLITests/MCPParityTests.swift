@@ -31,13 +31,53 @@ struct MCPParityTests {
             if mcp {
                 let envelope = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
                 let result = try #require(envelope?["result"] as? [String: Any])
+                #expect(result["isError"] as? Bool == true)
                 let content = try #require(result["content"] as? [[String: String]])
                 bytes = Data(try #require(content.first?["text"]).utf8)
             }
             let report = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
             #expect(report["ok"] as? Bool == false)
+            #expect(report["verified"] as? Bool == false)
+            #expect(report["status"] as? String == "SKIPPED")
             #expect((report["sessions"] as? [Any])?.isEmpty == true)
             #expect((report["workbench"] as? [String: Any])?["verification"] as? String == "notRun")
+        }
+    }
+
+    @Test("A nonempty daemon inventory can contain no active session")
+    func sessionStateEvidence() {
+        func state(_ status: String?, error: String? = nil) -> UInt8 {
+            OrthogonalCommands.sessionInventoryState(DaemonSessionSummary(
+                session: "session", targetId: "linux-kde", platform: "linux", status: status,
+                epoch: 1, linuxRefreshError: error
+            ))
+        }
+        #expect(state("running") == 1)
+        #expect(state("paused") == 0)
+        #expect(state("suspended") == 0)
+        #expect(state("unverified") == 2)
+        #expect(state(nil) == 2)
+        #expect(state("running", error: "refresh failed") == 2)
+    }
+
+    @Test("MCP tool outcome honors explicit failure evidence independently of process exit")
+    func toolResultEvidence() throws {
+        let rows: [(String, Int32, Bool)] = [
+            (#"{"ok":false,"scope":"localInventory"}"#, 0, true),
+            (#"{"ok":true,"verified":false,"status":"INVENTORY"}"#, 0, false),
+            (#"{"ok":true,"verdict":"FAIL"}"#, 0, true),
+            (#"{"status":"SKIPPED","verified":false}"#, 0, true),
+            (#"{"overallVerdict":"SKIPPED"}"#, 0, true),
+            (#"{"exitCode":3}"#, 0, true),
+            (#"{"ok":true}"#, 1, true),
+            (#"{"ok":true}"#, 0, false),
+        ]
+        for (json, exit, expected) in rows {
+            let output = CLIOutput(stdout: json, stderr: "", exitCode: exit)
+            let result = MCPTransport.toolResult(output, includeStructuredContent: true)
+            #expect(result["isError"] as? Bool == expected)
+            #expect(result["structuredContent"] != nil)
+            #expect((result["content"] as? [[String: String]])?.first?["text"] == json)
         }
     }
 

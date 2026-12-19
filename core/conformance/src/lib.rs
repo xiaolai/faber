@@ -73,7 +73,7 @@ pub extern "C" fn faber_desktop_verdict_v1(findings: u64, toolkit: u8) -> u8 {
 
 #[no_mangle]
 pub extern "C" fn faber_desktop_exit_v1(verdict: u8, strict: u8) -> u8 {
-    u8::from(verdict == 1 && strict == 1)
+    u8::from(verdict != 0 && strict == 1)
 }
 
 #[cfg(test)]
@@ -107,7 +107,7 @@ mod tests {
         for (count, toolkit, verdict) in [(0, 0, 2), (0, 1, 0), (1, 0, 1), (u64::MAX, 1, 1)] {
             assert_eq!(faber_desktop_verdict_v1(count, toolkit), verdict);
             assert_eq!(faber_desktop_exit_v1(verdict, 0), 0);
-            assert_eq!(faber_desktop_exit_v1(verdict, 1), u8::from(count != 0));
+            assert_eq!(faber_desktop_exit_v1(verdict, 1), u8::from(verdict != 0));
         }
     }
 }

@@ -41,11 +41,11 @@ pub fn desktop(count: u64, toolkit: u64) -> u64
 
 #[total]
 pub fn desktop_exit(verdict: u64, strict: u64) -> u64
-    ensures { verdict ≡ 1 → strict ≡ 1 → result ≡ 1 }
-    ensures { 0 < result → (verdict ≡ 1) × (strict ≡ 1) }
+    ensures { 0 < verdict → strict ≡ 1 → result ≡ 1 }
+    ensures { 0 < result → (0 < verdict) × (strict ≡ 1) }
     ensures { strict ≡ 0 → result ≡ 0 }
 {
-    if (verdict == 1) & (strict == 1) { 1 } else { 0 }
+    if (verdict != 0) & (strict == 1) { 1 } else { 0 }
 }
 
 #[total]
@@ -2828,6 +2828,158 @@ pub fn baseline_rank(error:u64,warning:u64) -> u64
     if error == 1 { 2 } else if warning == 1 { 1 } else { 0 }
 }
 
+#[total]
+pub fn mcp_result(failed:u64,rejected:u64,outcome:u64,embedded:u64) -> u64
+    ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 0 → result ≡ 0 }
+    ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 1 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 0 → outcome ≡ 1 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 1 → outcome ≡ 0 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 1 → outcome ≡ 0 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 1 → outcome ≡ 1 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 0 → rejected ≡ 1 → outcome ≡ 1 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 0 → outcome ≡ 0 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 0 → outcome ≡ 1 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 0 → outcome ≡ 1 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 1 → outcome ≡ 0 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 1 → outcome ≡ 0 → embedded ≡ 1 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 1 → outcome ≡ 1 → embedded ≡ 0 → result ≡ 1 }
+    ensures { failed ≡ 1 → rejected ≡ 1 → outcome ≡ 1 → embedded ≡ 1 → result ≡ 1 }
+{
+    if (failed == 1) | (rejected == 1) | (outcome == 1) | (embedded == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn mcp_inventory(listed:u64,active:u64,clean:u64,current:u64,healthy:u64,recent:u64) -> u64
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 0 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 0 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 0 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 0 → recent ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 0 → result ≡ 0 }
+    ensures { listed ≡ 1 → active ≡ 1 → clean ≡ 1 → current ≡ 1 → healthy ≡ 1 → recent ≡ 1 → result ≡ 1 }
+{
+    if (listed == 0) | (healthy == 0) { 3 } else if (clean == 0) | (current == 0) | (recent == 1) { 1 } else if active == 0 { 3 } else { 0 }
+}
+
+#[total]
+pub fn mcp_exit(listed:u64,reachable:u64) -> u64
+    ensures { listed ≡ 0 → reachable ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 0 → reachable ≡ 1 → result ≡ 3 }
+    ensures { listed ≡ 1 → reachable ≡ 0 → result ≡ 3 }
+    ensures { listed ≡ 1 → reachable ≡ 1 → result ≡ 0 }
+{
+    if (listed == 1) & (reachable == 1) { 0 } else { 3 }
+}
+
+#[total]
+pub fn mcp_health(pid:u64,accepted:u64,version:u64) -> u64
+    ensures { pid ≡ 0 → accepted ≡ 0 → version ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → accepted ≡ 0 → version ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 0 → accepted ≡ 1 → version ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 0 → accepted ≡ 1 → version ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → accepted ≡ 0 → version ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → accepted ≡ 0 → version ≡ 1 → result ≡ 0 }
+    ensures { pid ≡ 1 → accepted ≡ 1 → version ≡ 0 → result ≡ 0 }
+    ensures { pid ≡ 1 → accepted ≡ 1 → version ≡ 1 → result ≡ 1 }
+{
+    if (pid == 1) & (accepted == 1) & (version == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn mcp_session_state(running:u64,paused:u64,refresh:u64,identity:u64) -> u64
+    ensures { running ≡ 0 → paused ≡ 0 → refresh ≡ 0 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 0 → refresh ≡ 0 → identity ≡ 1 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 0 → refresh ≡ 1 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 0 → refresh ≡ 1 → identity ≡ 1 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 1 → refresh ≡ 0 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 1 → refresh ≡ 0 → identity ≡ 1 → result ≡ 0 }
+    ensures { running ≡ 0 → paused ≡ 1 → refresh ≡ 1 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 0 → paused ≡ 1 → refresh ≡ 1 → identity ≡ 1 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 0 → refresh ≡ 0 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 0 → refresh ≡ 0 → identity ≡ 1 → result ≡ 1 }
+    ensures { running ≡ 1 → paused ≡ 0 → refresh ≡ 1 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 0 → refresh ≡ 1 → identity ≡ 1 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 1 → refresh ≡ 0 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 1 → refresh ≡ 0 → identity ≡ 1 → result ≡ 1 }
+    ensures { running ≡ 1 → paused ≡ 1 → refresh ≡ 1 → identity ≡ 0 → result ≡ 2 }
+    ensures { running ≡ 1 → paused ≡ 1 → refresh ≡ 1 → identity ≡ 1 → result ≡ 2 }
+{
+    if (identity == 0) | (refresh == 1) { 2 } else if running == 1 { 1 } else if paused == 1 { 0 } else { 2 }
+}
+
+#[total]
+pub fn mcp_diagnostics(clean:u64,valid:u64,recent:u64) -> u64
+    ensures { clean ≡ 0 → valid ≡ 0 → recent ≡ 0 → result ≡ 0 }
+    ensures { clean ≡ 0 → valid ≡ 0 → recent ≡ 1 → result ≡ 0 }
+    ensures { clean ≡ 0 → valid ≡ 1 → recent ≡ 0 → result ≡ 0 }
+    ensures { clean ≡ 0 → valid ≡ 1 → recent ≡ 1 → result ≡ 0 }
+    ensures { clean ≡ 1 → valid ≡ 0 → recent ≡ 0 → result ≡ 0 }
+    ensures { clean ≡ 1 → valid ≡ 0 → recent ≡ 1 → result ≡ 0 }
+    ensures { clean ≡ 1 → valid ≡ 1 → recent ≡ 0 → result ≡ 1 }
+    ensures { clean ≡ 1 → valid ≡ 1 → recent ≡ 1 → result ≡ 0 }
+{
+    if (clean == 1) & (valid == 1) & (recent == 0) { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -3072,6 +3224,14 @@ fn main() {
                 baseline_plate(v0,v1),
                 baseline_contrast(v0,v1,v2),
                 baseline_rank(v0,v1));
+            println!("{} {} {} {}",
+                mcp_result(v0,v1,v2,v3),
+                mcp_inventory(v0,v1,v2,v3,v4,v5),
+                mcp_exit(v0,v1),
+                mcp_health(v0,v1,v2));
+            println!("{} {}",
+                mcp_session_state(v0,v1,v2,v3),
+                mcp_diagnostics(v0,v1,v2));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

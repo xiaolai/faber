@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import FaberCore
 import FaberProtocol
@@ -223,7 +224,15 @@ enum MCPTransport {
         let parsedObject: [String: Any]? = text.data(using: .utf8)
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
 
-        if output.exitCode != 0 {
+        // A legacy process exit may describe a successful inventory read
+        // even when the receipt explicitly reports an unavailable operation.
+        let labels = ["status", "verdict", "overallVerdict"].compactMap { parsedObject?[$0] as? String }
+        let failed = faber_cmd_mcp_error_v1(
+            output.exitCode != 0, parsedObject?["ok"] as? Bool == false,
+            labels.contains { $0.utf8.contains(0) || faber_cmd_rejected_v1($0) },
+            (parsedObject?["exitCode"] as? Int ?? 0) != 0
+        )
+        if failed {
             if let parsedObject {
                 var result: [String: Any] = [
                     "content": [["type": "text", "text": text]],

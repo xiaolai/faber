@@ -87,7 +87,7 @@ struct Wave4AuditParityTests {
         let raw = try check("linux-gnome", expected: 1)
         #expect((raw["findings"] as? [[String: Any]])?.first?["ruleId"] as? String == "linux.gnome.adw-window")
         try write("// adw.NewApplicationWindow(app)", to: "linux/gnome/ui.go")
-        let unverified = try check("linux-gnome", expected: 0)
+        let unverified = try check("linux-gnome", expected: 1)
         #expect(unverified["verdict"] as? String == "REVIEW_REQUIRED")
     }
 
