@@ -416,6 +416,59 @@ struct LinuxDesktopPreviewTests {
         }
     }
 
+    @Test("Only a new GNOME seat is centered, and a missing compositor socket fails closed")
+    func pointerStartup() throws {
+        let launch = LinuxPreviewGuest.launch
+        let start = try #require(launch.range(of: "if native and desktop == \"gnome\" and not main_pid"))
+        let end = try #require(launch.range(of: "run(\"systemd-run\"", range: start.upperBound..<launch.endIndex))
+        let setup = launch[start.lowerBound..<end.lowerBound]
+        let code = #"""
+        import os, socket, subprocess, tempfile
+        from pathlib import Path
+        native, desktop = True, "gnome"
+        def main_pid(name):
+            assert name == "faber-pointer.service"
+            return active
+        def run(*args): subprocess.run(args, check=True)
+        def stub(name, body):
+            path = Path(name)
+            path.write_text("#!/bin/sh\n" + body)
+            path.chmod(0o700)
+        with tempfile.TemporaryDirectory(dir="/tmp") as temp:
+            os.chdir(temp)
+            os.environ.update(XDG_RUNTIME_DIR=temp, PATH=temp + ":/usr/bin:/bin")
+            stub("systemctl", 'if [ "$2" = show ]; then echo 42; else exit 1; fi')
+            stub("systemd-run", 'echo start >> actions')
+            stub("swaymsg", '''if [ "$1" = -r ]; then
+                echo '[{"name":"seat0","capabilities":1}]'
+            else
+                echo "$@" >> actions
+            fi''')
+            actions = Path("actions")
+            active = 0
+            try:
+                exec(setup)
+                raise AssertionError("accepted missing IPC socket")
+            except subprocess.CalledProcessError: pass
+            assert not actions.exists()
+            with socket.socket(socket.AF_UNIX) as server:
+                server.bind(f"{temp}/sway-ipc.{os.getuid()}.42.sock")
+                exec(setup)
+                assert actions.read_text().splitlines() == ["start", "-q seat seat0 cursor set 720 450"]
+                actions.unlink()
+                active = 123
+                exec(setup)
+                assert not actions.exists()
+            os.chdir("/")
+        """#
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-c", "import sys; setup = sys.argv[1]\n" + code, String(setup)]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
+    }
+
     @Test("Only a verified GNOME launch may dismiss the startup overview, at most twice")
     func startupOverview() throws {
         let launch = LinuxPreviewGuest.launch
