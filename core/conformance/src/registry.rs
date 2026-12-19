@@ -239,7 +239,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
             let [first, first_stale, second_stale] = bits(f)?;
             (if first { first_stale } else { second_stale }).to_string()
         }
-        _ => return None,
+        _ => return crate::guidelines::decide(op, f),
     })
 }
 

@@ -481,6 +481,64 @@ pub fn diagnostic(hit:u64,allow:u64,token:u64,guard:u64,test:u64,fallback:u64) -
     if (hit == 1) & (allow == 0) & (token == 0) & (guard == 0) & (test == 0) & (fallback == 0) { 1 } else { 0 }
 }
 
+#[total]
+pub fn legacy_collision(previous:u64,same:u64,canonical:u64) -> u64
+    ensures { previous ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 1 → result ≡ 0 }
+    ensures { canonical ≡ 1 → result ≡ 0 }
+    ensures { previous ≡ 1 → same ≡ 0 → canonical ≡ 0 → result ≡ 1 }
+{
+    if (previous == 1) & (same == 0) & (canonical == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn binding(present:u64,occupied:u64) -> u64
+    ensures { present ≡ 0 → result ≡ 0 }
+    ensures { present ≡ 1 → occupied ≡ 0 → result ≡ 1 }
+    ensures { present ≡ 1 → occupied ≡ 1 → result ≡ 2 }
+{
+    if present == 0 { 0 } else if occupied == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn asset(file:u64,nonempty:u64,platform:u64) -> u64
+    ensures { file ≡ 0 → result ≡ 1 }
+    ensures { nonempty ≡ 0 → result ≡ 1 }
+    ensures { file ≡ 1 → nonempty ≡ 1 → platform ≡ 0 → result ≡ 2 }
+    ensures { file ≡ 1 → nonempty ≡ 1 → platform ≡ 1 → result ≡ 0 }
+{
+    if (file == 0) | (nonempty == 0) { 1 } else if platform == 0 { 2 } else { 0 }
+}
+
+#[total]
+pub fn reserved(geo2:u64,geo3:u64,emitter:u64,relaunch:u64,optical:u64) -> u64
+    ensures { geo2 ≡ 0 → geo3 ≡ 0 → result ≡ 0 }
+    ensures { geo2 ≡ 1 → emitter ≡ 1 → result ≡ 1 }
+    ensures { geo3 ≡ 1 → emitter ≡ 1 → result ≡ 1 }
+    ensures { geo2 ≡ 1 → relaunch ≡ 0 → result ≡ 1 }
+    ensures { geo3 ≡ 1 → optical ≡ 0 → result ≡ 1 }
+    ensures { emitter ≡ 0 → relaunch ≡ 1 → optical ≡ 1 → result ≡ 0 }
+{
+    if ((geo2 == 1) & ((emitter == 1) | (relaunch == 0))) | ((geo3 == 1) & ((emitter == 1) | (optical == 0))) { 1 } else { 0 }
+}
+
+#[total]
+pub fn identity(present:u64,engine:u64,bound:u64,alias:u64,duplicate:u64,citation:u64) -> u64
+    ensures { present ≡ 0 → result ≡ 16 }
+    ensures { present ≡ 1 → engine ≡ 0 → alias ≡ 0 → duplicate ≡ 0 → citation ≡ 1 → result ≡ 0 }
+    ensures { present ≡ 1 → engine ≡ 1 → bound ≡ 0 → alias ≡ 0 → duplicate ≡ 0 → citation ≡ 1 → result ≡ 1 }
+    ensures { present ≡ 1 → engine ≡ 1 → bound ≡ 0 → alias ≡ 1 → duplicate ≡ 1 → citation ≡ 0 → result ≡ 15 }
+    ensures { present ≡ 1 → bound ≡ 1 → alias ≡ 0 → duplicate ≡ 0 → citation ≡ 1 → result ≡ 0 }
+{
+    if present == 0 { 16 } else {
+        let x:u64 = if (engine == 1) & (bound == 0) { 1 } else { 0 };
+        let y:u64 = if alias == 1 { 2 } else { 0 };
+        let z:u64 = if duplicate == 1 { 4 } else { 0 };
+        let c:u64 = if citation == 0 { 8 } else { 0 };
+        x | y | z | c
+    }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -520,6 +578,12 @@ fn main() {
                 hotkey(v0,v1,v2,v3,v4,v5),
                 placeholder(v0,v1,v2,v3),
                 diagnostic(v0,v1,v2,v3,v4,v5));
+            println!("{} {} {} {} {}",
+                legacy_collision(v0,v1,v2),
+                binding(v0,v1),
+                asset(v0,v1,v2),
+                reserved(v0,v1,v2,v3,v4),
+                identity(v0,v1,v2,v3,v4,v5));
             continue;
         }
         let mut fields = line.split_whitespace();

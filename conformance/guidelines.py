@@ -6,12 +6,22 @@ import json
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 from .core_adapter import evaluate
 from .rules import ALL_RULES
 from .yaml_compat import loads_yaml
 
-PLATFORMS = ("macos", "ios", "windows", "android", "harmony", "linux", "web")
+PLATFORMS = tuple(evaluate("pack-platforms"))
+
+
+def _key(value) -> str:
+    return quote(str(value), errors="surrogatepass") or "-"
+
+
+def _reserved(code, title=None):
+    text = (title or "").lower()
+    return evaluate("reserved", _key(code), title is None, "relaunch" in text, "optical" in text)
 
 
 def platform_key(name: str) -> str:
@@ -92,9 +102,9 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     collisions: List[Dict[str, str]] = []
 
     # 1. Check rules.py invariants (BUG-08: GEO-002 relaunch-only, GEO-003 optical-square-only)
-    if "relaunch" not in ALL_RULES["GEO-002"].title.lower():
+    if _reserved("GEO-002", ALL_RULES["GEO-002"].title):
         errors.append("GEO-002 in rules.py must remain Window Relaunch & Resize Invariant.")
-    if "optical" not in ALL_RULES["GEO-003"].title.lower():
+    if _reserved("GEO-003", ALL_RULES["GEO-003"].title):
         errors.append("GEO-003 in rules.py must remain Aspect-Ratio Optical Square Check.")
 
     # Check canonical vs legacy_alias 1-to-1 mapping in ALL_RULES
@@ -102,7 +112,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     for rid, spec in ALL_RULES.items():
         if spec.legacy_alias:
             prev = alias_owner.get(spec.legacy_alias)
-            if prev and prev != rid and spec.legacy_alias != rid:
+            if evaluate("legacy-collision", bool(prev), prev == rid, spec.legacy_alias == rid):
                 collisions.append({"id": spec.legacy_alias, "first": prev, "second": rid})
                 errors.append(f"Legacy alias collision in rules.py for {spec.legacy_alias!r}: {prev} vs {rid}")
             alias_owner[spec.legacy_alias] = rid
@@ -111,7 +121,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     grader_src = (conformance_dir / "grader.py").read_text(encoding="utf-8")
     for m in re.finditer(r'code\s*=\s*"([^"]+)"', grader_src):
         emitted_code = m.group(1)
-        if emitted_code in ("GEO-002", "GEO-003"):
+        if _reserved(emitted_code):
             collisions.append({"id": emitted_code, "first": "conformance/rules.py", "second": "conformance/grader.py"})
             errors.append(f"BUG-08 collision: grader.py emits reserved code {emitted_code!r}")
 
@@ -121,15 +131,18 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     canonical = {row.get("id") for row in rows}
     if not evaluate("patterns", len(rows), len(canonical), all(canonical)):
         errors.append("Expected nine unique crosswalk patterns")
-    if sorted(crosswalk.get("platforms") or []) != sorted(PLATFORMS):
+    if not evaluate("pack-coverage", *map(_key, crosswalk.get("platforms") or [])):
         errors.append("Crosswalk must list all seven platform keys")
     for row in rows:
-        if set(row.get("platforms") or {}) != set(PLATFORMS):
+        if not evaluate("pack-coverage", *map(_key, row.get("platforms") or {})):
             errors.append(f"Incomplete crosswalk row {row.get('id')!r}")
+    artifacts = evaluate("pack-assets")
+    fields = evaluate("pack-fields")
+    cell_fields = evaluate("pack-cell")
     for platform in PLATFORMS:
-        for name in ("rules.yaml", "patterns.yaml", "citations.json", "digest.md"):
+        for name in artifacts:
             artifact = gdir / platform / name
-            if not artifact.is_file() or not artifact.stat().st_size:
+            if evaluate("asset", artifact.is_file(), artifact.is_file() and artifact.stat().st_size > 0, True):
                 errors.append(f"Missing or empty {platform}/{name}")
 
     # 3. Check all guidelines/*/rules.yaml packs
@@ -142,8 +155,10 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
             citations = load_platform_citations(platform, gdir)
             for name in ("rules.yaml", "patterns.yaml"):
                 path = rules_file.parent / name
-                if path.is_file() and loads_yaml(path.read_text(encoding="utf-8")).get("platform") != platform:
-                    errors.append(f"Platform mismatch in {path}")
+                if path.is_file() and path.stat().st_size:
+                    declared = loads_yaml(path.read_text(encoding="utf-8")).get("platform")
+                    if evaluate("asset", True, True, declared == platform) == 2:
+                        errors.append(f"Platform mismatch in {path}")
             patterns = load_platform_patterns(platform, gdir)
             ids = {r.get("id") for r in rules}
             if not evaluate("patterns", len(patterns), len(canonical), {p.get("id") for p in patterns} == canonical):
@@ -154,7 +169,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                     errors.append(f"Broken rule reference in {platform}/{pattern.get('id')}")
             for row in rows:
                 cell = (row.get("platforms") or {}).get(platform, {})
-                complete = all(cell.get(k) for k in ("native_constructs", "key_rules", "anti_patterns", "notes"))
+                complete = all(cell.get(k) for k in cell_fields)
                 reference = evaluate("reference", complete, set(cell.get("key_rules") or []) <= ids)
                 if reference == 1:
                     errors.append(f"Incomplete crosswalk cell {platform}/{row.get('id')}")
@@ -163,10 +178,13 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
             bindings = set()
             for rule in rules:
                 rid = str(rule.get("id") or "").strip()
-                if not rid:
+                engine = rule.get("engine_id")
+                cit = rule.get("official_citation")
+                identity = evaluate("identity", bool(rid), bool(engine), engine in ALL_RULES,
+                                    rid in seen_yaml_aliases, rid in seen_yaml_ids, cit in citations)
+                if identity & 16:
                     errors.append(f"Rule missing 'id' in {rules_file}")
                     continue
-                fields = ("severity", "tier", "confidence", "applies_when", "skip_when", "native_fix")
                 problems = evaluate("rule-meta", all(rule.get(field) for field in fields),
                                     rule.get("confidence") == "measured", bool(rule.get("threshold")),
                                     bool(rule.get("golden_snippet")), rule.get("tier") == "rubric",
@@ -177,23 +195,23 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                     errors.append(f"Measured rule {rid!r} lacks a threshold or golden snippet")
                 if problems & 4:
                     errors.append(f"Rubric rule {rid!r} cannot block")
-                if rule.get("engine_id") and rule["engine_id"] not in ALL_RULES:
+                if identity & 1:
                     errors.append(f"Unknown engine binding for {rid!r}")
-                if rid in seen_yaml_aliases:
+                if identity & 2:
                     collisions.append({"id": rid, "first": seen_yaml_aliases[rid], "second": rid})
                     errors.append(f"Canonical rule {rid!r} collides with a legacy alias")
                 for key in [rid, rule.get("engine_id")] + (rule.get("legacy_aliases") or []):
-                    if key and key in bindings:
+                    action = evaluate("binding", bool(key), key in bindings)
+                    if action == 2:
                         errors.append(f"Ambiguous binding {key!r} in {platform}")
-                    if key:
+                    if action:
                         bindings.add(key)
-                if rid in seen_yaml_ids:
+                if identity & 4:
                     collisions.append({"id": rid, "first": seen_yaml_ids[rid], "second": f"{rules_file}"})
                     errors.append(f"Duplicate rule id {rid!r} across guidelines packs")
                 seen_yaml_ids[rid] = str(rules_file)
 
-                cit = rule.get("official_citation")
-                if cit not in citations:
+                if identity & 8:
                     errors.append(f"Rule {rid!r} references missing citation {cit!r} in {platform}/citations.json")
 
                 for alias in rule.get("legacy_aliases") or []:
@@ -201,7 +219,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                     if not a:
                         continue
                     issues = evaluate("alias", bool(a), a in seen_yaml_aliases,
-                                      a in seen_yaml_ids and seen_yaml_ids[a] != rid, a in ("GEO-002", "GEO-003"))
+                                      a in seen_yaml_ids and seen_yaml_ids[a] != rid, _reserved(a))
                     if issues & 1:
                         collisions.append({"id": a, "first": seen_yaml_aliases[a], "second": rid})
                         errors.append(f"Duplicate 1-to-1 legacy_alias {a!r}: {seen_yaml_aliases[a]} vs {rid}")
