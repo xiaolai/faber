@@ -205,6 +205,16 @@ struct FaberSpecRegistryTests {
         #expect(freshReport.iosSDKVersion == "26.2")
         #expect(freshReport.warnings.isEmpty)
 
+        let baselineOnly = MockToolchainRunner { _, args in
+            if args == ["--sdk", "macosx", "--show-sdk-version"] {
+                return ToolchainCommandOutput(exitCode: 0, stdout: "26.0", stderr: "")
+            }
+            return ToolchainCommandOutput(exitCode: args == ["actool", "--version"] ? 0 : 1, stdout: "", stderr: "")
+        }
+        let baseline = SpecFreshnessAuditor(runner: baselineOnly).audit(expectedMinMacOSSDK: 26.0)
+        #expect(baseline.status == .fresh)
+        #expect(baseline.warnings.count == 1 && baseline.warnings[0].contains("ictool"))
+
         // 2. Stale (older macOS SDK 15.4)
         let staleRunner = MockToolchainRunner { _, args in
             if args == ["--sdk", "macosx", "--show-sdk-version"] {

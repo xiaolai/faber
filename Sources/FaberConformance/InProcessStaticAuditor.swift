@@ -1,3 +1,6 @@
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -29,7 +32,7 @@ public struct InProcessAuditResult: Equatable, Sendable {
     }
 }
 
-/// Pure-Swift, App-Sandbox-safe Static Design-System & Asset-Binary auditor.
+/// In-process, App-Sandbox-safe Static Design-System & Asset-Binary auditor.
 /// Evaluates source code and binary image/icon assets directly in-process without spawning Python or CLI helpers.
 public struct InProcessStaticAuditor: Sendable {
     private static let ignoredDirectories: Set<String> = [
@@ -461,10 +464,23 @@ extension InProcessStaticAuditor {
             }
         }
         let hasToolkitEvidence = evidence.keys.contains { desktop == .gnome || $0.hasPrefix("Kirigami.") }
+        #if FABER_RUST_CORE
+        let code = faber_desktop_verdict_v1(UInt64(findings.count), hasToolkitEvidence ? 1 : 0)
+        let verdict: AuditVerdict
+        switch code {
+        case 0: verdict = .pass
+        case 1: verdict = .fail
+        case 2: verdict = .reviewRequired
+        default: throw DesktopSourceError("Unknown desktop source audit verdict")
+        }
+        let exitCode = Int(faber_desktop_exit_v1(code, strict ? 1 : 0))
+        #else
         let verdict: AuditVerdict = !findings.isEmpty ? .fail : (hasToolkitEvidence ? .pass : .reviewRequired)
+        let exitCode = strict && verdict == .fail ? 1 : 0
+        #endif
         let scope = "Built-in \(desktop.title) source checks only. No visual verification or project guideline evaluation."
         return UnifiedAuditReceipt(
-            verdict: verdict, exitCode: strict && verdict == .fail ? 1 : 0, platform: "linux", strict: strict,
+            verdict: verdict, exitCode: exitCode, platform: "linux", strict: strict,
             modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
             summary: .init(totalFindings: findings.count, measuredCount: findings.count, inferredCount: 0,
                            advisoryCount: 0, suppressedCount: 0, filesScanned: scanned, elementsInspected: 0),

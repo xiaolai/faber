@@ -1,0 +1,75 @@
+#[total]
+pub fn blocking(measured: u64, rubric: u64, error: u64, muted: u64) -> bool
+    ensures { result ≡ true → (measured ≡ 1) × (rubric ≡ 0) × (error ≡ 1) × (muted ≡ 0) }
+    ensures { measured ≡ 1 → rubric ≡ 0 → error ≡ 1 → muted ≡ 0 → result ≡ true }
+{
+    (measured == 1) & (rubric == 0) & (error == 1) & (muted == 0)
+}
+
+#[total]
+pub fn outcome(skip: u64, blocks: bool) -> u64
+    ensures { 0 < skip → result ≡ 3 }
+    ensures { skip ≡ 0 → blocks ≡ true → result ≡ 1 }
+    ensures { skip ≡ 0 → blocks ≡ false → result ≡ 0 }
+    ensures { result ≡ 0 → (skip ≡ 0) × (blocks ≡ false) }
+{
+    if skip != 0 { 3 } else if blocks { 1 } else { 0 }
+}
+
+#[total]
+pub fn freshness(available: u64, tool: u64, known: u64, old: u64) -> u64
+    ensures { available ≡ 0 → result ≡ 2 }
+    ensures { result ≡ 0 → (0 < available) × (tool ≡ 1) × (known ≡ 1) × (old ≡ 0) }
+    ensures { 0 < available → tool ≡ 1 → known ≡ 1 → old ≡ 0 → result ≡ 0 }
+    ensures { 0 < available → 0 < old → result ≡ 1 }
+    ensures { 0 < available → known ≡ 0 → result ≡ 1 }
+    ensures { 0 < available → tool ≡ 0 → result ≡ 1 }
+{
+    if available == 0 { 2 }
+    else if (tool == 1) & (known == 1) & (old == 0) { 0 } else { 1 }
+}
+
+#[total]
+pub fn desktop(count: u64, toolkit: u64) -> u64
+    ensures { 0 < count → result ≡ 1 }
+    ensures { count ≡ 0 → toolkit ≡ 1 → result ≡ 0 }
+    ensures { count ≡ 0 → toolkit ≡ 0 → result ≡ 2 }
+    ensures { result ≡ 0 → (count ≡ 0) × (toolkit ≡ 1) }
+{
+    if count != 0 { 1 } else if toolkit == 1 { 0 } else { 2 }
+}
+
+#[total]
+pub fn desktop_exit(verdict: u64, strict: u64) -> u64
+    ensures { verdict ≡ 1 → strict ≡ 1 → result ≡ 1 }
+    ensures { 0 < result → (verdict ≡ 1) × (strict ≡ 1) }
+    ensures { strict ≡ 0 → result ≡ 0 }
+{
+    if (verdict == 1) & (strict == 1) { 1 } else { 0 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let measured: u64 = fields.next().unwrap().parse().unwrap();
+        let rubric: u64 = fields.next().unwrap().parse().unwrap();
+        let error: u64 = fields.next().unwrap().parse().unwrap();
+        let muted: u64 = fields.next().unwrap().parse().unwrap();
+        let skip: u64 = fields.next().unwrap().parse().unwrap();
+        let available: u64 = fields.next().unwrap().parse().unwrap();
+        let tool: u64 = fields.next().unwrap().parse().unwrap();
+        let known: u64 = fields.next().unwrap().parse().unwrap();
+        let old: u64 = fields.next().unwrap().parse().unwrap();
+        let toolkit: u64 = fields.next().unwrap().parse().unwrap();
+        let strict: u64 = fields.next().unwrap().parse().unwrap();
+        let count: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let blocks = blocking(measured, rubric, error, muted);
+        let verdict = desktop(count, toolkit);
+        println!("{} {} {} {} {}", blocks as u64, outcome(skip, blocks),
+            freshness(available, tool, known, old), verdict, desktop_exit(verdict, strict));
+    }
+}

@@ -1,3 +1,6 @@
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import Foundation
 
 /// Output returned by invoking a local developer toolchain command.
@@ -191,7 +194,24 @@ public struct SpecFreshnessAuditor: Sendable {
         ))
 
         let anyAppleToolAvailable = probes.contains { $0.available }
+        let sdk = macSDKVersion.flatMap { Double($0.split(separator: ".").prefix(2).joined(separator: ".")) }
+        let belowFloor = sdk.map { $0 < expectedMinMacOSSDK } ?? false
+        let status: FreshnessStatus
+        #if FABER_RUST_CORE
+        switch faber_spec_freshness_v1(anyAppleToolAvailable ? 1 : 0, actoolOut.succeeded ? 1 : 0,
+                                      sdk == nil ? 0 : 1, belowFloor ? 1 : 0) {
+        case 0: status = .fresh
+        case 1: status = .stale
+        default: status = .unavailable
+        }
+        #else
         if !anyAppleToolAvailable {
+            status = .unavailable
+        } else {
+            status = !actoolOut.succeeded || sdk == nil || belowFloor ? .stale : .fresh
+        }
+        #endif
+        if status == .unavailable {
             warnings.append("No Apple Xcode/SDK tools available via \(xcrunPath); spec freshness check fell back to unavailable.")
             return SpecFreshnessReport(
                 auditedAt: timestamp,
@@ -204,21 +224,16 @@ public struct SpecFreshnessAuditor: Sendable {
             )
         }
 
-        var isStale = false
-
         if !actoolOut.succeeded {
             warnings.append("xcrun actool is unavailable; .icon / Assets.car compilation cannot be verified locally.")
-            isStale = true
         }
 
-        if let macSDKVersion, let numeric = Double(macSDKVersion.split(separator: ".").prefix(2).joined(separator: ".")) {
-            if numeric < expectedMinMacOSSDK {
+        if let macSDKVersion, sdk != nil {
+            if belowFloor {
                 warnings.append("Local macOS SDK \(macSDKVersion) is older than required baseline \(expectedMinMacOSSDK).")
-                isStale = true
             }
         } else {
             warnings.append("Unable to determine local macOS SDK version via xcrun --sdk macosx --show-sdk-version.")
-            isStale = true
         }
 
         if !ictoolAvailable {
@@ -227,7 +242,7 @@ public struct SpecFreshnessAuditor: Sendable {
 
         return SpecFreshnessReport(
             auditedAt: timestamp,
-            status: isStale ? .stale : .fresh,
+            status: status,
             xcodeVersion: xcodeVersion,
             macosSDKVersion: macSDKVersion,
             iosSDKVersion: iosSDKVersion,

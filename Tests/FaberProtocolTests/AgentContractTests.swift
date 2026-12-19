@@ -164,6 +164,9 @@ struct AgentContractTests {
         try roundTrip(passing)
         try roundTrip(failing)
         try roundTrip(skipped)
+        let unavailable = try AuditReceipt(platform: .web, findings: [measured], skipReason: "offline")
+        #expect(unavailable.status == .skipped && unavailable.exitCode == 3)
+        try roundTrip(unavailable)
         try reject(passing) { $0["exitCode"] = 1 }
         try reject(skipped) { $0["skipReason"] = "" }
     }
