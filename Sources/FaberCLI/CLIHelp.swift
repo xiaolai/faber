@@ -295,6 +295,9 @@ extension CLIParser {
               faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]
               faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
               faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import [--id <target>] [--url <url>] [--json]
+              faber target console.input --session <id> --epoch <n> --width <px> --height <px> --action <json|-> --json
+              faber target overlay.activate|overlay.status|overlay.dismiss --request <json|-> --json
+              faber target annotation.create|annotation.list|annotation.replay --request <json|-> --json
               faber app launch|kill|route [--target <id>] [--manifest <faber.yaml>] [--json]
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
               faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]

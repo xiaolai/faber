@@ -105,3 +105,12 @@ faber skill print [--json]
 faber skill status [--target agy|codex|claude|cursor|all] [--json]
 faber skill install [--target agy|codex|claude|cursor|all] [--force] [--json]
 ```
+
+## Remote console annotations
+
+Use `faber_target` with `op` and a `request` object, or `faber target <op> --request - --json` with that object on stdin. Get the session and epoch from the running target. Pass both on every request.
+
+1. Check `overlay.status`. Leave existing human annotations undisturbed.
+2. Send `overlay.activate` to freeze the current image. Supply `seq` when matching a specific frame. Check the returned image before marking it.
+3. With the returned token, send `annotation.create` with normalized x and y, optional positive width and height, and a note up to 4096 UTF-8 bytes. Visual marks do not establish an accessibility result.
+4. Use `annotation.list` for recent notes and `annotation.replay` with the saved token for the original image. Dismiss your own layer with `overlay.dismiss` and its token. The guest can change behind a frozen image. Inspect a fresh frame before resuming input.

@@ -205,9 +205,9 @@
     "sha256": "5af58b99b9d8ce600295f77b987a21848a695ad320b57f195ac397851755b9e2"
   },
   "Sources/FaberApp/LiveWall/MediaSocketFrameView.swift": {
-    "reason": "Presents an offline frame and preserves runtime remediation without inferring installation state from the availability of setup controls.",
+    "reason": "Propagates keyboard focus changes to the visible tile.",
     "role": "presentation",
-    "sha256": "19dbc1ed9bed4ae2f17d476a50637059edc6bc3c4fdfdaf8e03b691cea296db3"
+    "sha256": "9f694662a75e28b449b5e55bdf687cefacba660f83ffe4025eab924d86d784c1"
   },
   "Sources/FaberApp/Settings/FaberPermissionsManager.swift": {
     "reason": "Native macOS bookmark, system permission and settings integrations.",
@@ -252,17 +252,17 @@
   "Sources/FaberApp/Workbench/CompareStageView.swift": {
     "reason": "Places the console overlay over each comparison surface.",
     "role": "presentation",
-    "sha256": "6c9bff3c150badab80b84ac982302ee5de59e6e6cced42f08ef2be75fcbcbc31"
+    "sha256": "58f07281bf80009ede4aa87f60794c95207ad9b5b6c77fadf75a8f731a362ef8"
   },
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Caches server state by tile and decodes server frames for display.",
     "role": "presentation",
-    "sha256": "684cd4561bd906e58278a35757bd8681b73285139d6defda912d0adbc3b28571"
+    "sha256": "045d2e29def61f8d922965ac4cbf0d493c5f7a95ddcb2abdb793573ced583b93"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
     "role": "presentation",
-    "sha256": "affdb7a9b6955814d2dac734c688f3614aa42568fc8c2c01ce4e846a878defb3"
+    "sha256": "6a52707f63655c29d8dfef419ffb4d1eb026af5e128907991057916ee25e033f"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -272,12 +272,12 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Binds Annotate, Resume and keyboard shortcuts to the focused console.",
     "role": "presentation",
-    "sha256": "ae971fa8f836fbc009973aeafa0a35449e0aa0b0af7085dd0068660a67eeb431"
+    "sha256": "190d9825cedde76aae1fffe5065fea0b521d4aa31712f76e44852868fa289460"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
     "role": "presentation",
-    "sha256": "cff3129cbcc2880686474a537228e8b3d1acc0619c2cb4f123b3265b5d6a8eb0"
+    "sha256": "1d495a5175ac3bf85ddd5d98b78f0341948c85fa0e5192729cde7edf0afc6d11"
   },
   "Sources/FaberApp/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -315,9 +315,9 @@
     "sha256": "554592ecbe3ec6469590dcaac4cc90b471f546ffc87475e49929a6eab354da65"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
-    "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation.",
-    "role": "adapter",
-    "sha256": "b252659d796b98382922121d716b1e905af4602be4dfe9b774fc73868b9e835b"
+    "reason": "Drops visible annotation history when switching projects.",
+    "role": "presentation",
+    "sha256": "b6b7cdb1104f7f4f4df81f3af3b99ddf0d5d922d468c5bae9132b655e00b7c50"
   },
   "Sources/FaberApp/Workbench/WorkbenchMetrics.swift": {
     "reason": "Stores visual note measurements.",
@@ -337,17 +337,17 @@
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "45c9631784978ab95538f93003d7cbfb0f34babc0526da41367a6e4a0754247f"
+    "sha256": "7f0b9e1d0793fc7aedf48ccd5b9c8d0a3e6db5043a468aadc37e7c930da5a0e3"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "6b31a4bcc7c08695703384213340adc54f982d85111931b99eaeed8c07d66538"
+    "sha256": "06eb5bc8a722d7e6c4537a1ec894d91cd3b20bb3b4455f4b874a3f2ffe09a3fb"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "helpText renders command-specific help.",
+    "reason": "Describes CLI flags for console and annotation operations.",
     "role": "presentation",
-    "sha256": "29506944e201f850eec08f7d90ebdc182dad33ce8bf6d2dbbb81043175995ce0"
+    "sha256": "f859bb2d32585db02aed894a4dcef68cace63eb716a62f1c4148a1718b7a5eb6"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "parse and parseLivePlatformList adapt command-line tokens into typed commands.",
@@ -957,7 +957,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Releases displayed overlays after acknowledged guest shutdown.",
     "role": "adapter",
-    "sha256": "4fc984cce732d5c57cd03623c13772d7c0e18fe7c6f96848bc348057a59c3ceb"
+    "sha256": "fabdc009ed1e2c6be545e1524b481860a07061aceaa81dafa3a5994cacb0e028"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Obtains native or browser frame data from the bound driver, including on reopen.",
     "role": "adapter",
-    "sha256": "566d9517497e67b0fe03d541b92e5e3352bf79cb4b598d55dacb755809bede02"
+    "sha256": "6d92517b5cf03a3171760fe8884df5e1b5d95b7d57bff01653aff74802ec0a20"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Translates validated pointer and keyboard requests to the owned WebDriver endpoint.",
     "role": "adapter",
-    "sha256": "295410eb97156900be15281c818cf4d8dc6bacbedcd497f37440b6e1a9258a70"
+    "sha256": "3d42c954534d040afd378f0710c891f89cafd68a4b28c13f834b1aac9019b88a"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

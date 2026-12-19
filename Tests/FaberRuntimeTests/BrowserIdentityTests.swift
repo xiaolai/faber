@@ -358,6 +358,14 @@ struct BrowserIdentityTests {
             action: .init(op: .tap, norm: [0.5, 0.25]))
         let frame = try await client.consoleInput(sessionId: session.sessionId, request: pointer)
         #expect(frame == shot.pngData)
+        let scroll = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
+            action: .init(op: .scroll, norm: [1, 1], delta: [0.2, -0.2]))
+        _ = try await client.consoleInput(sessionId: session.sessionId, request: scroll)
+        #expect(await transport.lastMotion == [1023, 719, 1, -1])
+        let swipe = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
+            action: .init(op: .swipe, xy: [0, 0], endXY: [2047, 1439], durationMs: 100))
+        _ = try await client.consoleInput(sessionId: session.sessionId, request: swipe)
+        #expect(await transport.lastMotion == [1023, 719])
         let resized = try PreviewInputRequest(session: "console", epoch: 1, width: 2000, height: 1440,
             action: .init(op: .tap, norm: [0.5, 0.25]))
         await #expect(throws: (any Error).self) {
@@ -645,7 +653,15 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
         self.remainingDeleteFailures = failDeleteCount
     }
 
+    private(set) var lastMotion: [Int] = []
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
+        if request.url.lastPathComponent == "actions", let body = request.body,
+           let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+           let sources = json["actions"] as? [[String: Any]],
+           let steps = sources.first?["actions"] as? [[String: Any]],
+           let motion = steps.last(where: { $0["x"] != nil }) {
+            lastMotion = ["x", "y", "deltaX", "deltaY"].compactMap { motion[$0] as? Int }
+        }
         let path = request.url.path
         if request.method == "POST" && path == "/session" {
             var caps: [String: Any] = [
