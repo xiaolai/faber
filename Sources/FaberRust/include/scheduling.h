@@ -11,3 +11,10 @@ uint8_t faber_exit_v1(uint8_t verified,uint8_t cancelled,uint8_t release,uint8_t
 // Stage 0 waiting, 1 shortage, 2 lost CAS, 3 contended, 4 promoted.
 // 0 skip, 1 attempt, 2 fence, 3 discard, 4 admit, 5 admit and fence
 uint8_t faber_queue_v1(uint8_t stage,uint8_t foreground,uint8_t blocked,uint8_t cancelled);
+// Operation 0 snapshot, 1 restore, 2 suspend, 3 resume. Initial status
+// 0 running, 1 suspended, 2 other. Outcome 0 success, 1 failure, 2 uncertain.
+// Steps 0 start, 1 disk, 2 invalidate, 3 invoke, 4 suspend, 5 reserve RAM,
+// 6 reserve lease, 7 begin resume, 8 confirm launch, 9 finish resume,
+// 10 undo ledger, 11 undo lease, 12 undo RAM, 13 done, 14 failed,
+// 15 unverified resume, 16 invalid state.
+uint8_t faber_checkpoint_step_v1(uint8_t op,uint8_t status,uint8_t completed,uint8_t outcome);

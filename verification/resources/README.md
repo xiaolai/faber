@@ -16,3 +16,5 @@ Eviction requires elevated pressure, background status and an active or paused n
 For a negative control in a temporary copy change `a >= s` to `a > s`. The admission contract failed theorem checking at the equality boundary on the pinned toolchain.
 
 The additional lease contracts cover restart probes, durable cancellation, verified release, host retention for queued or active peers, and FIFO promotion fences. The comparison exercises all combinations of the finite lease inputs. The process probe, SQLite commit, token freshness and actual VM effects remain host responsibilities. For a refund negative control, invert the unverified path from 0 to 1 in a temporary copy.
+
+The checkpoint contract covers snapshot, restore, suspend and resume, including every effect outcome. In particular, a failed resume invokes ledger, lease and RAM compensation in order. Unverified resume skips all refunds. The differential checks every operation, initial status, effect and outcome against independent sequences.

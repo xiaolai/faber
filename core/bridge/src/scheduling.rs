@@ -58,3 +58,8 @@ pub extern "C" fn faber_queue_v1(stage: u8, foreground: u8, blocked: u8, cancell
     };
     queue_plan(stage, foreground != 0, blocked != 0, cancelled != 0) as u8
 }
+
+#[no_mangle]
+pub extern "C" fn faber_checkpoint_step_v1(op: u8, status: u8, completed: u8, outcome: u8) -> u8 {
+    checkpoint(op, status, completed, outcome).map_or(255, |step| step as u8)
+}

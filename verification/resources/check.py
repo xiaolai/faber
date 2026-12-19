@@ -20,16 +20,38 @@ def governor_cases():
             yield pressure, 0, 0, 2, 1, 2, 3, 2, MAX, MAX, bg, suspended, web, *pair
 
 
-def cases():
+def lease_cases():
     for row in governor_cases():
         yield row + (0,) * 12
     for facts in itertools.product(range(9), range(2), range(2), range(4), *([range(2)] * 7), range(5)):
         yield (0,) * 17 + facts
 
 
+def cases():
+    for row in lease_cases():
+        yield row + (0,) * 4
+    for vm in itertools.product(range(4), range(3), range(13), range(3)):
+        yield (0,) * 29 + vm
+
+
+def checkpoint(op, status, step, outcome):
+    if status != int(op == 3):
+        return 16
+    if outcome:
+        if op != 3:
+            return 14
+        return {3: 15 if outcome == 2 else 10, 6: 12, 7: 11}.get(step, 14)
+    path = [[0, 1, 3, 13], [0, 1, 2, 3, 13], [0, 1, 2, 3, 4, 13],
+            [0, 5, 6, 7, 3, 8, 9, 13]][op]
+    edges = dict(zip(path, path[1:]))
+    if op == 3:
+        edges.update({10: 11, 11: 12})
+    return edges.get(step, 14)
+
+
 def reference(p, heavy, active, slots, used, adding, limit, disk, free, required,
               background, suspended, web, first, age, second, other_age,
-              state, lease_web, zero, probe, cancel, verified, release, queued, occupied, fg, blocked, stage):
+              state, lease_web, zero, probe, cancel, verified, release, queued, occupied, fg, blocked, stage, *vm):
     failures = (p == 2, heavy and active >= slots, min(MAX, used + adding) > limit,
                 disk == 1, disk == 2 and free < required)
     code = next((i for i, failed in enumerate(failures, 1) if failed), 0)
@@ -45,7 +67,7 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     cancellation = [1, 2, 2, 2, 2, 2, 2, 0, 0][state]
     refund = verified * (1 + cancel + 2 * int(release and not (queued or occupied)))
     schedule = [int(not cancel and not (fg and blocked)), 2 * fg, 3, 2, 4 + fg][stage]
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule]
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm)]
 
 
 def compare(rows, model, rust):

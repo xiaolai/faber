@@ -8,6 +8,26 @@ import Testing
 
 @Suite("Guest settlement and recovery decisions")
 struct GuestSchedulingTests {
+    @Test func resumeCompensationPreservesUncertainCharges() throws {
+        typealias Effect = GuestScheduling.Effect
+        func trace(_ step: Effect, _ outcome: GuestScheduling.Outcome) throws -> [Effect] {
+            var effect = try GuestScheduling.checkpoint(.resume, status: "suspended", after: step, outcome: outcome)
+            var steps = [effect]
+            while [.undoLedger, .undoLease, .undoRAM].contains(effect), steps.count <= 4 {
+                effect = try GuestScheduling.checkpoint(.resume, status: "suspended", after: effect)
+                steps.append(effect)
+            }
+            return steps
+        }
+        #expect(try trace(.reserveLease, .failure) == [.undoRAM, .failed])
+        #expect(try trace(.beginResume, .failure) == [.undoLease, .undoRAM, .failed])
+        #expect(try trace(.invoke, .failure) == [.undoLedger, .undoLease, .undoRAM, .failed])
+        #expect(try trace(.invoke, .uncertain) == [.unverified])
+        #expect(try trace(.confirmLaunch, .failure) == [.failed])
+        #expect(try trace(.undoLease, .failure) == [.failed])
+        #expect(try GuestScheduling.checkpoint(.resume, status: "running") == .invalidState)
+    }
+
     @Test func recoveryUsesOnlyRequiredProbes() throws {
         for state in GuestReservationStore.ReservationState.allCases {
             for web in [false, true] {

@@ -180,3 +180,86 @@ mod tests {
         );
     }
 }
+
+/// The host executes one effect at a time, then reports its outcome. Only
+/// confirmed resume failure permits rolling back RAM after invoking the driver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Checkpoint {
+    Start,
+    Disk,
+    Invalidate,
+    Invoke,
+    Suspend,
+    ReserveRam,
+    ReserveLease,
+    BeginResume,
+    ConfirmLaunch,
+    FinishResume,
+    UndoLedger,
+    UndoLease,
+    UndoRam,
+    Done,
+    Failed,
+    Unverified,
+    InvalidState,
+}
+
+pub fn checkpoint(op: u8, status: u8, completed: u8, outcome: u8) -> Option<Checkpoint> {
+    use Checkpoint::*;
+    const EFFECTS: [Checkpoint; 13] = [
+        Start,
+        Disk,
+        Invalidate,
+        Invoke,
+        Suspend,
+        ReserveRam,
+        ReserveLease,
+        BeginResume,
+        ConfirmLaunch,
+        FinishResume,
+        UndoLedger,
+        UndoLease,
+        UndoRam,
+    ];
+    let step = *EFFECTS.get(usize::from(completed))?;
+    if op > 3 || status > 2 || outcome > 2 {
+        return None;
+    }
+    if status != u8::from(op == 3) {
+        return Some(InvalidState);
+    }
+    Some(match (op, step, outcome) {
+        (3, Invoke, 2) => Unverified,
+        (3, Invoke, 1) => UndoLedger,
+        (3, BeginResume, 1 | 2) => UndoLease,
+        (3, ReserveLease, 1 | 2) => UndoRam,
+        (_, _, 1 | 2) => Failed,
+
+        (3, Start, _) => ReserveRam,
+        (3, ReserveRam, _) => ReserveLease,
+        (3, ReserveLease, _) => BeginResume,
+        (3, BeginResume, _) => Invoke,
+        (3, Invoke, _) => ConfirmLaunch,
+        (3, ConfirmLaunch, _) => FinishResume,
+        (3, FinishResume, _) => Done,
+        (3, UndoLedger, _) => UndoLease,
+        (3, UndoLease, _) => UndoRam,
+        (3, _, _) => Failed,
+
+        (_, Start, _) => Disk,
+        (0, Disk, _) => Invoke,
+        (_, Disk, _) => Invalidate,
+        (1 | 2, Invalidate, _) => Invoke,
+        (2, Invoke, _) => Suspend,
+        (2, Suspend, _) | (_, Invoke, _) => Done,
+        _ => Failed,
+    })
+}
+
+#[test]
+fn checkpoint_rejects_invalid_inputs() {
+    for facts in [(4, 0, 0, 0), (1, 3, 0, 0), (0, 0, 13, 0), (3, 1, 3, 3)] {
+        assert_eq!(checkpoint(facts.0, facts.1, facts.2, facts.3), None);
+    }
+}

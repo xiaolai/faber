@@ -100,5 +100,48 @@ enum GuestScheduling {
         }
         #endif
     }
+
+    enum Effect: UInt8 {
+        case start, disk, invalidate, invoke, suspend, reserveRAM, reserveLease
+        case beginResume, confirmLaunch, finishResume, undoLedger, undoLease
+        case undoRAM, done, failed, unverified, invalidState
+    }
+    enum Outcome: UInt8 { case success, failure, uncertain }
+
+    static func checkpoint(_ op: CheckpointOperation, status: String, after step: Effect = .start,
+                           outcome: Outcome = .success) throws -> Effect {
+        #if FABER_RUST_CORE
+        let code: UInt8 = switch op {
+        case .snapshot: 0
+        case .restore: 1
+        case .suspend: 2
+        case .resume: 3
+        }
+        let state: UInt8 = status == "running" ? 0 : status == "suspended" ? 1 : 2
+        let raw = faber_checkpoint_step_v1(code, state, step.rawValue, outcome.rawValue)
+        guard let result = Effect(rawValue: raw), result != .start else { throw invalid }
+        return result
+        #else
+        guard status == (op == .resume ? "suspended" : "running") else { return .invalidState }
+        if outcome != .success {
+            guard op == .resume else { return .failed }
+            switch step {
+            case .invoke: return outcome == .uncertain ? .unverified : .undoLedger
+            case .beginResume: return .undoLease
+            case .reserveLease: return .undoRAM
+            default: return .failed
+            }
+        }
+        let path: [Effect] = switch op {
+        case .snapshot: [.start, .disk, .invoke, .done]
+        case .restore: [.start, .disk, .invalidate, .invoke, .done]
+        case .suspend: [.start, .disk, .invalidate, .invoke, .suspend, .done]
+        case .resume: [.start, .reserveRAM, .reserveLease, .beginResume, .invoke, .confirmLaunch,
+                       .finishResume, .done, .undoLedger, .undoLease, .undoRAM, .failed]
+        }
+        guard let index = path.firstIndex(of: step), index + 1 < path.count else { return .failed }
+        return path[index + 1]
+        #endif
+    }
 }
 #endif

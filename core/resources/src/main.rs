@@ -38,9 +38,7 @@ fn main() -> Result<(), &'static str> {
         }
         let [state, web, zero, probe, cancel, verified, release, queued, occupied, fg, blocked, stage] =
             facts;
-        if fields.next().is_some()
-            || web | zero | cancel | verified | release | queued | occupied | fg | blocked > 1
-        {
+        if web | zero | cancel | verified | release | queued | occupied | fg | blocked > 1 {
             return Err("invalid facts");
         }
         let lease = LeaseState::decode(state).ok_or("invalid state")?;
@@ -68,7 +66,26 @@ fn main() -> Result<(), &'static str> {
             occupied == 1,
         ) as u8;
         let schedule = queue_plan(stage, fg == 1, blocked == 1, cancel == 1) as u8;
-        println!("[{admit},{eligible},{before},{next},{cancel_plan},{refund},{schedule}]");
+        let prefix =
+            format!("{admit},{eligible},{before},{next},{cancel_plan},{refund},{schedule}");
+        if fields.clone().next().is_none() {
+            println!("[{prefix}]");
+            continue;
+        }
+        let mut vm = [0u8; 4];
+        for n in &mut vm {
+            *n = fields
+                .next()
+                .ok_or("short VM facts")?
+                .parse()
+                .map_err(|_| "invalid VM fact")?;
+        }
+        if fields.next().is_some() {
+            return Err("trailing facts");
+        }
+        let [op, status, step, outcome] = vm;
+        let effect = checkpoint(op, status, step, outcome).ok_or("invalid VM facts")? as u8;
+        println!("[{prefix},{effect}]");
     }
     Ok(())
 }

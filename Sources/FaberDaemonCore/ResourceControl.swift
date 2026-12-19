@@ -557,7 +557,8 @@ extension DaemonRouter {
         guard [.macos, .linux, .windows].contains(session.platform) else {
             throw JSONRPCError.offline("This target has no VM checkpoint driver.")
         }
-        guard session.status == (op == .resume ? "suspended" : "running") else {
+        var effect = try GuestScheduling.checkpoint(op, status: session.status)
+        guard effect != .invalidState else {
             throw JSONRPCError.invalid("Invalid guest state for \(op.rawValue)")
         }
         try requireCapability(.checkpoint, for: session.platform)
@@ -572,47 +573,46 @@ extension DaemonRouter {
         let leaseRec = matching.first
         let leaseId = leaseRec?.leaseId
         let govKey = leaseRec.map { GuestScheduler.guestKey(host: $0.host, guest: $0.guest) } ?? id
-        if op == .resume {
-            let ram = try ledger.suspendedRAM(id)
-            try governor.reserveResume(govKey)
+        var failure: (any Error)?
+        var ram: UInt64 = 0
+        while effect != .done {
+            var outcome = GuestScheduling.Outcome.success
             do {
-                if let leaseRec { try entry.scheduler.reserveResume(leaseRec, ram: ram) }
-            } catch {
-                governor.markSuspended(govKey)
-                throw error
-            }
-            do {
-                try ledger.beginResume(id)
-            } catch {
-                if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
-                governor.markSuspended(govKey)
-                throw error
-            }
-            do { try runtime.checkpoint(op, session: session, tag: tag) }
-            catch CheckpointFailure.resumeUnverified {
-                throw JSONRPCError.offline("Resume was not confirmed. RAM remains reserved until a verified stop.")
-            } catch {
-                try ledger.finishResume(id, running: false)
-                if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
-                governor.markSuspended(govKey)
-                throw error
-            }
-            if let leaseId { _ = try entry.scheduler.confirmLaunched(leaseId: leaseId, processIdentity: id) }
-            try ledger.finishResume(id, running: true)
-        } else {
-            try governor.checkDiskHeadroom()
-            if op != .snapshot {
-                try ledger.advanceEpoch(id)
-                media.end(session: id)
-            }
-            try runtime.checkpoint(op, session: session, tag: tag)
-            if op == .suspend {
-                try ledger.confirmSuspension(id)
-                if let leaseId {
-                    try entry.scheduler.confirmSuspended(leaseId: leaseId)
-                } else {
-                    governor.markSuspended(govKey)
+                switch effect {
+                case .disk: try governor.checkDiskHeadroom()
+                case .invalidate:
+                    try ledger.advanceEpoch(id)
+                    media.end(session: id)
+                case .invoke: try runtime.checkpoint(op, session: session, tag: tag)
+                case .suspend:
+                    try ledger.confirmSuspension(id)
+                    if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
+                    else { governor.markSuspended(govKey) }
+                case .reserveRAM:
+                    ram = try ledger.suspendedRAM(id)
+                    try governor.reserveResume(govKey)
+                case .reserveLease:
+                    if let leaseRec { try entry.scheduler.reserveResume(leaseRec, ram: ram) }
+                case .beginResume: try ledger.beginResume(id)
+                case .confirmLaunch:
+                    if let leaseId { _ = try entry.scheduler.confirmLaunched(leaseId: leaseId, processIdentity: id) }
+                case .finishResume: try ledger.finishResume(id, running: true)
+                case .undoLedger: try ledger.finishResume(id, running: false)
+                case .undoLease:
+                    if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
+                case .undoRAM: governor.markSuspended(govKey)
+                case .start, .invalidState, .done, .failed, .unverified:
+                    throw JSONRPCError.offline("Invalid checkpoint effect")
                 }
+            } catch {
+                failure = error
+                if case CheckpointFailure.resumeUnverified = error { outcome = .uncertain }
+                else { outcome = .failure }
+            }
+            effect = try GuestScheduling.checkpoint(op, status: session.status, after: effect, outcome: outcome)
+            if effect == .failed { throw failure ?? JSONRPCError.offline("Invalid checkpoint transition") }
+            if effect == .unverified {
+                throw JSONRPCError.offline("Resume was not confirmed. RAM remains reserved until a verified stop.")
             }
         }
         return .object(["ok": .bool(true), "operation": .string(op.rawValue), "session": .string(id),
