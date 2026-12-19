@@ -83,3 +83,11 @@ double faber_icon_metric_v1(uint8_t,const uint8_t*,size_t,const uint8_t*,size_t)
 bool faber_icon_desktop_warning_v1(bool,bool,uint8_t,uint32_t);
 double faber_icon_overshoot_v1(double);
 uint8_t faber_icon_alpha_v1(uint8_t,uint8_t,uint8_t);
+typedef struct { double x,y,w,h; uint8_t error; } FaberLayerFit;
+typedef struct { size_t size; double scale, threshold; uint8_t mode; } FaberTrayPlan;
+typedef struct { double x,y,d,halo; } FaberTrayDot;
+typedef struct { size_t w,h,target; double threshold,r,g,b; uint8_t mode; } FaberTrayMask;
+FaberLayerFit faber_icon_layer_v1(size_t,size_t,int64_t,bool);
+FaberTrayPlan faber_icon_tray_plan_v1(bool,uint8_t,size_t,double,double);
+FaberTrayDot faber_icon_dot_v1(size_t,size_t);
+bool faber_icon_mask_v1(uint8_t*,size_t,FaberTrayMask);

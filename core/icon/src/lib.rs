@@ -10,6 +10,7 @@ pub mod publication;
 pub mod rendition;
 pub mod session;
 pub mod studio;
+pub mod tray;
 pub const MAX_CANVAS: u64 = 4096;
 
 #[no_mangle]

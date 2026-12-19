@@ -870,6 +870,53 @@ pub fn contrast(alpha:u64) -> u64
     if alpha < 33 { 0 } else { 1 }
 }
 
+#[total]
+pub fn layer(canvas:u64,source:u64) -> u64
+    ensures { canvas ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 0 → (canvas ≡ 1) × (source ≡ 1) }
+    ensures { canvas ≡ 1 → source ≡ 0 → result ≡ 2 }
+{
+    if canvas != 1 { 1 } else if source != 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn tray_style(template:u64,style:u64) -> u64
+    ensures { template ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 3 → (template ≡ 1) × (style ≡ 3) }
+    ensures { result ≡ 2 → (template ≡ 1) × (style ≡ 2) }
+    ensures { template ≡ 1 → style ≡ 1 → result ≡ 1 }
+{
+    if template != 1 { 0 } else if style == 3 { 3 } else if style == 2 { 2 } else { 1 }
+}
+
+#[total]
+pub fn work_size(size:u64,style:u64) -> u64
+    ensures { size < 64 → style ≡ 2 → result ≡ 64 }
+    ensures { size < 64 → style ≡ 3 → result ≡ 64 }
+    ensures { 63 < size → result ≡ size }
+    ensures { style ≡ 1 → result ≡ size }
+{
+    if (size < 64) & ((style == 2) | (style == 3)) { 64 } else { size }
+}
+
+#[total]
+pub fn edge_width(size:u64) -> u64
+    ensures { size < 25 → result ≡ 2 }
+    ensures { 24 < size → result ≡ 1 }
+{
+    if size < 25 { 2 } else { 1 }
+}
+
+#[total]
+pub fn cutout(opaque:u64,ratio:u64,size:u64,width:u64) -> u64
+    ensures { opaque < 16 → result ≡ 0 }
+    ensures { ratio ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (size < 25) × (47 < width) × (ratio ≡ 1) × (15 < opaque) }
+{
+    if (opaque < 16) | (ratio != 1) { 0 }
+    else if (size < 25) & (47 < width) { 2 } else { 1 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -893,7 +940,7 @@ fn main() {
         let overridden:u64 = fields.next().unwrap().parse().unwrap();
         let code:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
             position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
             publish(name, moving, style) as u64, refine(current,enabled,overridden,code), scan(current,enabled,overridden,moving),
@@ -902,6 +949,6 @@ fn main() {
             authorize(current,enabled,n,overridden),launch(current,enabled,overridden),
             timing(n,selected,code,current,enabled),safety(current,enabled,overridden),
             fresh(n,selected),spacing(code),header(schema,current,selected,enabled),
-            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
+            binding(current,enabled,overridden,n,moving),target(current,enabled),startup(current,enabled),preference(current,enabled,overridden,moving),starter(code),recovery_asset(current,enabled,overridden),source(current,enabled),preview(current,enabled,overridden),preview_job(code),autosave(current,enabled,overridden),advance(current,enabled,overridden),receipt(current,enabled,overridden),channel(current,enabled,overridden,moving),metadata(current,enabled),background_group(current,enabled,overridden,moving),asset_name(current,enabled,overridden,moving),geometry(current,enabled,overridden),restore_action(current,enabled),current_render(current,enabled,overridden),color_source(code),compiler(current,enabled),master(current,enabled,overridden),mask_name(code),snapshot(current,enabled,overridden),studio_target(code,current),render_plan(current,enabled,overridden),project_scan(current,enabled),stroke(code,n),alpha_zone(code,n,selected),outside(code,n,current,enabled),placement(current,enabled,overridden),snap(code),desktop(current,enabled,platform,code),contrast(code),layer(current,enabled),tray_style(current,code),work_size(n,code),edge_width(code),cutout(code,enabled,n,selected),android_pixels(code),harmony_pixels(code),linux_pixels(code),symbolic_pixels(code),favicon_pixels(code),png_pixels(code),web_pixels(code),mask_pixels(code),windows_pixels(code),tray_pixels(code),fluent_pixels(code),badge_pixels(code),msix_pixels(code),mac_pixels(code),ios_pixels(code),ipad_pixels(code),menu_pixels(code));
     }
 }

@@ -1,3 +1,4 @@
+import FaberRust
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -44,16 +45,11 @@ public enum LayerNormalizer {
         alphaThreshold: UInt8 = 8,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0, canvasSize <= IconProject.maxCanvasSize else {
-            throw LayerNormalizerError.invalidCanvasSize(canvasSize)
-        }
         let srcWidth = cgImage.width
         let srcHeight = cgImage.height
-        let maxSourcePixels = IconProject.maxCanvasSize * IconProject.maxCanvasSize
-        let (pixelCount, pixOverflow) = srcWidth.multipliedReportingOverflow(by: srcHeight)
-        guard srcWidth > 0, srcHeight > 0, !pixOverflow, pixelCount <= maxSourcePixels else {
-            throw LayerNormalizerError.invalidSourceImage
-        }
+        let plan = faber_icon_layer_v1(srcWidth, srcHeight, Int64(canvasSize), false)
+        if plan.error == 1 { throw LayerNormalizerError.invalidCanvasSize(canvasSize) }
+        if plan.error != 0 { throw LayerNormalizerError.invalidSourceImage }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         let bytesPerPixel = 4
@@ -82,30 +78,10 @@ public enum LayerNormalizer {
             readContext.clear(CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
             readContext.draw(cgImage, in: CGRect(x: 0, y: 0, width: srcWidth, height: srcHeight))
 
-            var minX = srcWidth
-            var minY = srcHeight
-            var maxX = -1
-            var maxY = -1
-
             let bytes = rawBuffer.bindMemory(to: UInt8.self)
-            for y in 0..<srcHeight {
-                let rowOffset = y * bytesPerRow
-                for x in 0..<srcWidth {
-                    let alpha = bytes[rowOffset + x * bytesPerPixel + 3]
-                    if alpha > alphaThreshold {
-                        if x < minX { minX = x }
-                        if x > maxX { maxX = x }
-                        if y < minY { minY = y }
-                        if y > maxY { maxY = y }
-                    }
-                }
-            }
-
-            guard maxX >= minX, maxY >= minY else {
-                throw LayerNormalizerError.emptyForeground
-            }
-
-            let rect = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+            let ink = faber_icon_ink_v1(bytes.baseAddress, bytes.count, srcWidth, srcHeight, alphaThreshold)
+            guard ink.w > 0 else { throw LayerNormalizerError.emptyForeground }
+            let rect = CGRect(x: ink.x, y: ink.y, width: ink.w, height: ink.h)
             guard let img = readContext.makeImage() else {
                 throw LayerNormalizerError.imageCreationFailed
             }
@@ -119,20 +95,7 @@ public enum LayerNormalizer {
             throw LayerNormalizerError.imageCreationFailed
         }
 
-        let targetSize = Double(canvasSize)
-        let scaledWidth: Double
-        let scaledHeight: Double
-        if cropWidth >= cropHeight {
-            scaledWidth = targetSize
-            scaledHeight = max(1.0, (Double(cropHeight) * targetSize / Double(cropWidth)).rounded())
-        } else {
-            scaledHeight = targetSize
-            scaledWidth = max(1.0, (Double(cropWidth) * targetSize / Double(cropHeight)).rounded())
-        }
-
-        let originX = ((targetSize - scaledWidth) / 2.0).rounded(.down)
-        let originY = ((targetSize - scaledHeight) / 2.0).rounded(.down)
-
+        let fit = faber_icon_layer_v1(cropWidth, cropHeight, Int64(canvasSize), false)
         guard let outContext = CGContext(
             data: nil,
             width: canvasSize,
@@ -149,7 +112,7 @@ public enum LayerNormalizer {
         outContext.interpolationQuality = .high
         outContext.draw(
             cropped,
-            in: CGRect(x: originX, y: originY, width: scaledWidth, height: scaledHeight)
+            in: CGRect(x: fit.x, y: fit.y, width: fit.w, height: fit.h)
         )
 
         guard let result = outContext.makeImage() else {
@@ -164,16 +127,11 @@ public enum LayerNormalizer {
         cgImage: CGImage,
         canvasSize: Int = IconProject.defaultCanvasSize
     ) throws -> CGImage {
-        guard canvasSize > 0 else {
-            throw LayerNormalizerError.invalidCanvasSize(canvasSize)
-        }
         let srcWidth = cgImage.width
         let srcHeight = cgImage.height
-        let maxSourcePixels = IconProject.maxCanvasSize * IconProject.maxCanvasSize
-        let (pixelCount, pixOverflow) = srcWidth.multipliedReportingOverflow(by: srcHeight)
-        guard srcWidth > 0, srcHeight > 0, !pixOverflow, pixelCount <= maxSourcePixels else {
-            throw LayerNormalizerError.invalidSourceImage
-        }
+        let plan = faber_icon_layer_v1(srcWidth, srcHeight, Int64(canvasSize), true)
+        if plan.error == 1 { throw LayerNormalizerError.invalidCanvasSize(canvasSize) }
+        if plan.error != 0 { throw LayerNormalizerError.invalidSourceImage }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -193,18 +151,8 @@ public enum LayerNormalizer {
         context.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
         context.fill(CGRect(x: 0, y: 0, width: target, height: target))
 
-        let scale = max(target / Double(srcWidth), target / Double(srcHeight))
-        let drawWidth = Double(srcWidth) * scale
-        let drawHeight = Double(srcHeight) * scale
-        let drawX = (target - drawWidth) / 2.0
-        let drawY = (target - drawHeight) / 2.0
-
         context.interpolationQuality = .high
-        context.draw(
-            cgImage,
-            in: CGRect(x: drawX, y: drawY, width: drawWidth, height: drawHeight)
-        )
-
+        context.draw(cgImage, in: CGRect(x: plan.x, y: plan.y, width: plan.w, height: plan.h))
         guard let result = context.makeImage() else {
             throw LayerNormalizerError.imageCreationFailed
         }
