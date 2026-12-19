@@ -247,7 +247,7 @@ public final class LiveSessionStore: Sendable {
             let resolvedHostValue = try Self.normalizedExplicitHost(host)
 
             let existing = try liveWallStateStore.readIfPresent()
-            let isSameRepo = existing?.repoPath == resolvedRepoURL.path
+            let isSameRepo = existing?.matchesManifest(root: resolvedRepoURL, source: manifestURL) == true
             let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
             let sourcePlan = faber_session_workspace_v1(false, platforms?.isEmpty == false,
                                                          !routePlatforms.isEmpty, isSameRepo)
@@ -262,7 +262,7 @@ public final class LiveSessionStore: Sendable {
             var finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
             if writePlan != 0 {
                 _ = try liveWallStateStore.update { state in
-                    let same = faber_session_workspace_v1(false, false, false, state.repoPath == resolvedRepoURL.path) == 3
+                    let same = state.matchesManifest(root: resolvedRepoURL, source: manifestURL)
                     finalBaseURL = resolvedBaseURL ?? (same ? state.webBaseURL : nil)
                     finalBundleId = resolvedBundleId ?? (same ? state.targetBundleId : nil)
                     state.repoPath = resolvedRepoURL.path

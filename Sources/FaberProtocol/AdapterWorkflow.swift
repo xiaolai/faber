@@ -265,3 +265,19 @@ extension AdapterWorkflow {
         return BrowserRuntime.validFrame(width: pixels.0, height: pixels.1, scale: scale) ? scale : nil
     }
 }
+
+extension AdapterWorkflow {
+    package static func manifestMatch(root: Bool, saved: Bool, exact: Bool, standard: Bool) -> Bool {
+        faber_adapter_manifest_match_v1(root, saved, exact, standard)
+    }
+
+    package enum ManifestBind: UInt8 { case retain, direct, directory }
+    package static func manifestBind(provided: Bool, direct: Bool, same: Bool) -> ManifestBind {
+        ManifestBind(rawValue: faber_adapter_manifest_bind_v1(provided, direct, same)) ?? .retain
+    }
+
+    package enum EffectStatus: UInt8 { case reject, report, accept, publish }
+    package static func effectStatus(ok: Bool, studio: Bool) -> EffectStatus {
+        EffectStatus(rawValue: faber_adapter_effect_status_v1(ok, studio)) ?? .reject
+    }
+}

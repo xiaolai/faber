@@ -444,6 +444,23 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
         self.pinnedIssues = pinnedIssues
     }
 
+    func matchesManifest(root: URL, source: URL) -> Bool {
+        AdapterWorkflow.manifestMatch(root: repoPath == root.path, saved: manifestPath != nil,
+            exact: manifestPath == source.path, standard: source.path == RouteManifest.manifestURL(inRepo: root).path)
+    }
+
+    mutating func bindManifest(at path: String?) {
+        guard let path = LiveSessionStore.normalizedOptional(path) else { return }
+        let location = LiveWallPolicy.location(URL(fileURLWithPath: path))
+        switch AdapterWorkflow.manifestBind(provided: true, direct: location.source != nil,
+                                            same: repoPath == location.root.path) {
+        case .retain: return
+        case .direct, .directory:
+            repoPath = location.root.path
+            manifestPath = location.source?.path
+        }
+    }
+
     public func normalizedPinnedIssues(platform filter: LivePlatform? = nil) -> [LivePinnedIssue] {
         (pinnedIssues ?? []).filter { LiveWallPolicy.matches(filter, $0.platform) }
     }
@@ -654,6 +671,18 @@ public final class LiveWallStateStore: @unchecked Sendable {
         let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
         let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
         return "\(mtime):\(size)"
+    }
+
+    /// A failed adapter acknowledgement must be visible to CLI readers even when the transport succeeded.
+    func acknowledge(_ receipt: LiveActionReceipt, source: String) throws -> AdapterWorkflow.EffectStatus {
+        let effect = AdapterWorkflow.effectStatus(ok: receipt.ok, studio: source == "studio")
+        if effect == .report {
+            try update { state in
+                state.recordError(platform: receipt.platform, source: source, action: receipt.action,
+                                  message: receipt.detail.isEmpty ? "Action was not acknowledged." : receipt.detail)
+            }
+        }
+        return effect
     }
 
     public func readIfPresent() throws -> LiveWallState? {

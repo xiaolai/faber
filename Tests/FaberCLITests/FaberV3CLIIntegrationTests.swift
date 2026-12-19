@@ -252,6 +252,26 @@ struct FaberV3CLIIntegrationTests {
         #expect(savedState.activePlatforms == [.web, .windows])
     }
 
+    @Test("Direct JSON manifests survive CLI reopen and same-folder switching")
+    func liveOpenPreservesDirectManifest() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let env = ["FABER_LIVE_SESSIONS_PATH": root.appendingPathComponent("sessions.json").path,
+                   "FABER_LIVE_WALL_STATE_PATH": root.appendingPathComponent("wall.json").path]
+        let direct = root.appendingPathComponent("custom.routes.json")
+        try RouteManifest.starter(app: "Custom", deepLinkScheme: "custom").save(to: direct)
+        try RouteManifest.starter(app: "Default", deepLinkScheme: "ordinary").save(to: RouteManifest.manifestURL(inRepo: root))
+        for (args, title) in [(["--repo", direct.path], "Custom"), ([], "Custom"),
+                              (["--repo", root.path], "Default"), ([], "Default")] {
+            let result = try runCLI(["live", "open"] + args + ["--json"], extraEnvironment: env)
+            #expect(result.exitCode == 0, "stderr: \(result.stderr)")
+            let receipt = try JSONDecoder().decode(LiveOpenWorkspaceReceipt.self, from: Data(result.stdout.utf8))
+            #expect(receipt.app == title)
+            #expect(receipt.repoPath == root.standardizedFileURL.path)
+            #expect(receipt.manifestPath == (title == "Custom" ? direct.path : RouteManifest.manifestURL(inRepo: root).path))
+        }
+    }
+
     @Test("Corrupt Live Wall state fails CLI reads and survives every attempted edit")
     func corruptLiveWallState() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -241,6 +241,12 @@ enum LiveSubcommand: Equatable, Sendable {
 // MARK: - Live Command Handlers
 
 enum LiveCommands {
+    private static func routeDocument(at path: String) throws -> (URL, RouteManifest) {
+        let location = LiveWallPolicy.location(URL(fileURLWithPath: path))
+        let file = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
+        return (file, try RouteManifest.load(from: file))
+    }
+
     static func run(_ subcommand: LiveSubcommand) throws -> CLIOutput {
         let manager = LiveSessionManager()
 
@@ -248,7 +254,8 @@ enum LiveCommands {
         case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let allowHostWindow, let json):
             let resolvedRepoPath: String
             let explicit = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            let saved = explicit ? nil : try manager.liveWallStateStore.readIfPresent()?.repoPath
+            let state = explicit ? nil : try manager.liveWallStateStore.readIfPresent()
+            let saved = LiveWallPolicy.setting(state?.manifestPath) ?? state?.repoPath
             switch faber_open_project_v1(explicit, saved?.isEmpty == false) {
             case 1: resolvedRepoPath = repoPath ?? ""
             case 2: resolvedRepoPath = saved ?? ""
@@ -417,8 +424,7 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
-            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let (document, manifest) = try routeDocument(at: repoPath)
             let receipt = try manager.navigate(
                 manifest: manifest,
                 routeId: routeId,
@@ -429,7 +435,7 @@ enum LiveCommands {
                 device: device,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path,
+                repoPath: document.path,
                 allowHostWindow: allowHostWindow
             )
             if json {
@@ -538,8 +544,7 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
-            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let (document, manifest) = try routeDocument(at: repoPath)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
             let report = try manager.captureMatrix(
                 manifest: manifest,
@@ -554,7 +559,7 @@ enum LiveCommands {
                 settleMs: settleMs,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path,
+                repoPath: document.path,
                 allowHostWindow: allowHostWindow,
                 verifyVisual: verifyVisual
             )
@@ -633,8 +638,7 @@ enum LiveCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
         case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
-            let repoURL = URL(fileURLWithPath: repoPath).standardizedFileURL
-            let manifest = try RouteManifest.load(fromRepo: repoURL)
+            let (document, manifest) = try routeDocument(at: repoPath)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
             let report = try manager.runFlow(
                 manifest: manifest,
@@ -648,7 +652,7 @@ enum LiveCommands {
                 settleMs: settleMs,
                 port: port,
                 proxyJump: proxyJump,
-                repoPath: repoURL.path,
+                repoPath: document.path,
                 allowHostWindow: allowHostWindow,
                 verifyVisual: verifyVisual
             )

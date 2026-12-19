@@ -690,6 +690,30 @@ pub extern "C" fn faber_adapter_driver_scale_v1(width: f64, height: f64, px: u64
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_adapter_manifest_match_v1(
+    root: bool,
+    saved: bool,
+    exact: bool,
+    standard: bool,
+) -> bool {
+    root && if saved { exact } else { standard }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_manifest_bind_v1(provided: bool, direct: bool, same: bool) -> u8 {
+    if !provided {
+        0
+    } else if direct {
+        1
+    } else {
+        2 * u8::from(!same)
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_adapter_effect_status_v1(ok: bool, studio: bool) -> u8 {
+    1 + 2 * ok as u8 - studio as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,5 +743,12 @@ mod tests {
                 > score(false, false, true, false, true, true, u64::MAX)
         );
         assert_eq!(score(false, false, false, false, true, true, 1), 0);
+    }
+    #[test]
+    fn custom_manifest_is_not_a_directory_default() {
+        assert!(!faber_adapter_manifest_match_v1(true, false, false, false));
+        assert!(!faber_adapter_manifest_match_v1(true, true, false, true));
+        assert!(faber_adapter_manifest_match_v1(true, true, true, false));
+        assert!(faber_adapter_manifest_match_v1(true, false, false, true));
     }
 }

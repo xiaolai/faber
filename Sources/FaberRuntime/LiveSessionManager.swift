@@ -488,7 +488,8 @@ public final class LiveSessionManager: Sendable {
                 let tap = LiveInputAction.tap(x: center.x, y: center.y, target: nil)
                 if path == .focus, let text {
                     let focusReceipt = try sessionStore.checkedReceipt(adapter.input(action: tap, session: session), for: session)
-                    guard focusReceipt.ok else { return focusReceipt }
+                    let focus = try liveWallStateStore.acknowledge(focusReceipt, source: source)
+                    guard focus == .accept || focus == .publish else { return focusReceipt }
                     prefixCommands.append(contentsOf: focusReceipt.commands)
                     effectiveAction = .type(text: text, target: nil)
                 } else {
@@ -499,7 +500,8 @@ public final class LiveSessionManager: Sendable {
             let receipt = try sessionStore.checkedReceipt(
                 adapter.input(action: effectiveAction, session: session), for: session, prefixCommands: prefixCommands
             )
-            guard receipt.ok else { return receipt }
+            let effect = try liveWallStateStore.acknowledge(receipt, source: source)
+            guard effect == .accept || effect == .publish else { return receipt }
 
             if case .posture(let newPosture) = action {
                 let vp = newPosture.defaultViewport
@@ -519,7 +521,7 @@ public final class LiveSessionManager: Sendable {
                 }
             }
 
-            if source != "studio" {
+            if effect == .publish {
                 _ = try liveWallStateStore.update { state in
                     if case .posture(let newPosture) = action { state.posture = newPosture }
                     state.clearPlatformError(platform, actionMessage: receipt.detail)

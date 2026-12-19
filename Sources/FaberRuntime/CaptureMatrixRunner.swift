@@ -316,8 +316,8 @@ public struct CaptureMatrixRunner: Sendable {
         try encoder.encode(matrixManifest).write(to: manifestURL, options: .atomic)
 
         if faber_observe_capture_save_v1(source == "studio", false, false) != 0 {
-            _ = try? liveWallStateStore.update { state in
-                if let repo = LiveSessionStore.normalizedOptional(repoPath) { state.repoPath = repo }
+            _ = try liveWallStateStore.update { state in
+                state.bindManifest(at: repoPath)
                 if let lastTheme = resolvedThemes.last { state.appearance = lastTheme }
                 if let fixture = LiveSessionStore.normalizedOptional(fixture) { state.fixture = fixture }
                 if let cleanBundleId { state.targetBundleId = cleanBundleId }
@@ -378,7 +378,7 @@ public struct CaptureMatrixRunner: Sendable {
         var meta = baseSession.metadata
         if let theme { meta["theme"] = theme.rawValue }
         if let cleanBundleId { meta["bundleId"] = cleanBundleId }
-        let wallState = liveWallStateStore.loadIfExists()
+        let wallState = try liveWallStateStore.readIfPresent()
         if let cleanURL {
             meta["currentURL"] = cleanURL
             let lowerURL = cleanURL.lowercased()
@@ -449,8 +449,8 @@ public struct CaptureMatrixRunner: Sendable {
                         )
                     }
                 }
-                _ = try? liveWallStateStore.update { state in
-                    if let repo = LiveSessionStore.normalizedOptional(repoPath) { state.repoPath = repo }
+                _ = try liveWallStateStore.update { state in
+                    state.bindManifest(at: repoPath)
                     if let theme { state.appearance = theme }
                     if platform == .web {
                         if let cleanURL {

@@ -56,7 +56,8 @@ def reference(a, b, c, d, e, f, g):
             a*(1+c*20+min(15,b)),
             3 if a else 2 if c else d, (1-a)*max(c,d*e), a*(1-c)*d, 1 if a else 3-d if c else 4*e, 1 if a else c*(3-d), a*c*d, 0 if not d else 1 if a else 2 if c else 4-e, a*c*(1-d), a*c*d*e, a*c*d*e, max(a,c,d,e), 1 if a else 2*c*d*e, a*(1+c+2*d),
             a*(1-c+2*c*d), a*c*d*e, 2*a*c*d+(1-a)*(1-c)*e, a*c*d*e,
-            [0,50,10,100,30,128,1,0][g]]
+            [0,50,10,100,30,128,1,0][g],
+            a*(c*d+(1-c)*e), a*(c+(1-c)*(1-d)*2), 1+2*a-c]
 
 
 def compare(rows, model, rust):

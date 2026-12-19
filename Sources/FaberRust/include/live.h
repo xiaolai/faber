@@ -140,3 +140,6 @@ uint8_t faber_adapter_bridge_geometry_v1(bool width, bool height, bool positive,
 bool faber_adapter_driver_context_v1(bool known, bool matching, bool observed, bool ready);
 uint16_t faber_adapter_driver_limit_v1(uint8_t tag);
 double faber_adapter_driver_scale_v1(double width, double height, uint64_t px, uint64_t py);
+bool faber_adapter_manifest_match_v1(bool root, bool saved, bool exact, bool standard);
+uint8_t faber_adapter_manifest_bind_v1(bool provided, bool direct, bool same);
+uint8_t faber_adapter_effect_status_v1(bool ok, bool studio);

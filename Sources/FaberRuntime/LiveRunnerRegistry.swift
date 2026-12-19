@@ -443,7 +443,7 @@ public struct LiveRunnerRegistry: Sendable {
             for: platform, sessionId: sessionId, host: host, device: device,
             port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
         )
-        let wallState = liveWallStateStore.loadIfExists()
+        let wallState = try liveWallStateStore.readIfPresent()
         let baseURL = RouteManifest.normalizedWebBaseURL(explicitBaseURL)
             ?? LiveSessionStore.normalizedOptional(session.metadata["baseURL"])
             ?? manifest.effectiveDefaultWebBaseURL
@@ -466,7 +466,8 @@ public struct LiveRunnerRegistry: Sendable {
                 route: route, deepLink: deepLink, fixture: fixture, theme: theme, session: effectiveSessionForNav
             )
             let receipt = try sessionStore.checkedReceipt(rawReceipt, for: session)
-            guard receipt.ok else { return receipt }
+            let effect = try liveWallStateStore.acknowledge(receipt, source: source)
+            guard effect == .publish || effect == .accept else { return receipt }
 
             try sessionStore.updateExistingSession(
                 sessionId: session.sessionId, platform: session.platform,
@@ -486,10 +487,10 @@ public struct LiveRunnerRegistry: Sendable {
                 )
             }
 
-            if source != "studio" {
-                _ = try? liveWallStateStore.update { state in
+            if effect == .publish {
+                _ = try liveWallStateStore.update { state in
                     state.ensurePlatformVisible(platform)
-                    if let repo = LiveSessionStore.normalizedOptional(repoPath) { state.repoPath = repo }
+                    state.bindManifest(at: repoPath)
                     state.selectedRouteId = route.id
                     if let theme { state.appearance = theme }
                     if let fixture = LiveSessionStore.normalizedOptional(fixture) { state.fixture = fixture }

@@ -319,9 +319,9 @@ public struct LiveFlowRunner: Sendable {
             steps: stepReceipts, errors: errors
         )
         if source != "studio" {
-            _ = try? liveWallStateStore.update { state in
+            _ = try liveWallStateStore.update { state in
                 state.ensurePlatformVisible(platform)
-                if let repo = LiveSessionStore.normalizedOptional(repoPath) { state.repoPath = repo }
+                state.bindManifest(at: repoPath)
                 state.selectedFlowId = flow.id
                 if let err = errors.first {
                     state.recordError(

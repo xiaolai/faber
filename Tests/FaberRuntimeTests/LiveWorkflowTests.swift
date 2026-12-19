@@ -4,6 +4,37 @@ import Testing
 @testable import FaberRuntime
 
 struct LiveWorkflowTests {
+    @Test func directRoutePersistsExactDocumentAndCorruptionPreventsDispatch() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let custom = root.appendingPathComponent("custom.json")
+        let wall = root.appendingPathComponent("wall.json")
+        let manifest = RouteManifest.starter(app: "Direct", deepLinkScheme: "sample")
+        try manifest.save(to: custom)
+        let mock = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0, stdoutString: "ok") }
+        let manager = LiveSessionManager(executor: mock,
+            sessionsFileURL: root.appendingPathComponent("sessions.json"), liveWallStateURL: wall)
+        let session = try manager.start(platform: .web)
+        _ = try manager.navigate(manifest: manifest, routeId: "home", platform: .web, repoPath: custom.path,
+                                 sessionId: session.sessionId)
+        let stored = try #require(try manager.liveWallStateStore.readIfPresent())
+        #expect(stored.repoPath == root.path)
+        #expect(stored.manifestPath == custom.path)
+        let failed = LiveActionReceipt(ok: false, platform: .web, sessionId: session.sessionId,
+                                       action: "tap", detail: "Tap rejected")
+        #expect(try manager.liveWallStateStore.acknowledge(failed, source: "cli") == .report)
+        #expect(try manager.liveWallStateStore.readIfPresent()?.lastErrorMessage?.contains("Tap rejected") == true)
+        let before = mock.executedSpecs.count
+        let corrupt = Data("{".utf8)
+        try corrupt.write(to: wall)
+        #expect(throws: (any Error).self) {
+            try manager.navigate(manifest: manifest, routeId: "home", platform: .web, repoPath: custom.path,
+                                 sessionId: session.sessionId)
+        }
+        #expect(mock.executedSpecs.count == before)
+        #expect(try Data(contentsOf: wall) == corrupt)
+    }
+
     @Test func platformPostureAndInputSelection() {
         #expect(PlatformCapabilityMetadata.all.map(\.platform) == [.web, .ios, .android, .harmony, .macos, .linux, .windows])
         #expect(LivePlatform.parse("Windows11") == .windows)

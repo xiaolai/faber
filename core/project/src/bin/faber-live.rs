@@ -144,6 +144,9 @@ fn main() -> Result<(), &'static str> {
             faber_adapter_bridge_geometry_v1(a == 1, c == 1, d == 1, e == 1) as u64,
             faber_adapter_driver_context_v1(a == 1, c == 1, d == 1, e == 1) as u64,
             faber_adapter_driver_limit_v1(g as u8) as u64,
+            faber_adapter_manifest_match_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_adapter_manifest_bind_v1(a == 1, c == 1, d == 1) as u64,
+            faber_adapter_effect_status_v1(a == 1, c == 1) as u64,
         ];
         println!("{result:?}");
     }
