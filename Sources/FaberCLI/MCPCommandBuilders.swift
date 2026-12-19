@@ -9,10 +9,12 @@ import Foundation
 extension MCPServer {
     static func buildTargetCommand(_ arguments: [String: Any]) throws -> CLICommand {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-            throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, smoke, up, down, set, snapshot, restore, suspend, resume, provision, import).")
+            throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, smoke, input, up, down, set, snapshot, restore, suspend, resume, provision, import).")
         }
         let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) ?? "web"
         switch op {
+        case "input":
+            return try PreviewInputCommand.build(arguments)
         case "smoke":
             guard let target = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]),
                   let path = MCPTransport.nonEmptyString(arguments["manifest"]) else {

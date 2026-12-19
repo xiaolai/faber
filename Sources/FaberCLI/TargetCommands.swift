@@ -8,6 +8,7 @@ import FaberSpecRegistry
 import Foundation
 
 enum TargetVerb: Equatable, Sendable {
+    case input(PreviewInputRequest)
     case smoke(id: String, manifest: String)
     case list(json: Bool)
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
@@ -24,6 +25,10 @@ enum TargetVerb: Equatable, Sendable {
 extension OrthogonalCommands {
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
         switch verb {
+        case .input(let request):
+            return try PreviewInputCommand.dispatch(request) { method, params in
+                try FaberDaemonClient.forEnvironment().call(method, params: params, autoLaunch: false)
+            }
         case .smoke(let id, let path):
             return try WorkbenchSmoke.live.output(id: id, path: path)
         case .list(let json):
@@ -216,9 +221,10 @@ extension OrthogonalCommands {
 extension CLIParser {
     static func parseTarget(_ args: [String]) throws -> CLICommand {
         guard let verb = args.first else {
-            throw CLIError.usage("Usage: faber target list|smoke|up|down|set|snapshot|restore|suspend|resume|provision|import")
+            throw CLIError.usage("Usage: faber target list|smoke|input|up|down|set|snapshot|restore|suspend|resume|provision|import")
         }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
+        if verb == "input" { return try PreviewInputCommand.parse(Array(args.dropFirst())) }
         if verb == "provision" { return try parseTargetProvision(Array(args.dropFirst())) }
         if verb == "import" { return try parseTargetImport(Array(args.dropFirst())) }
         var background: Bool?

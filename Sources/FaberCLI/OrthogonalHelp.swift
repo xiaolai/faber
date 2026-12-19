@@ -15,6 +15,9 @@ enum OrthogonalHelp {
             return """
             Usage:
               faber target list [--json]
+              faber target input --session <session> --epoch <epoch> --width <px> --height <px> --action <json|-> --json
+                Supply all four values from the same live frame. Use --action - to read JSON from stdin for text.
+                Example action: '{"op":"tap","norm":[0.5,0.5]}'. Dispatch does not verify effect. Never replay a lost reply.
               faber target smoke --id <idle-target> --manifest <faber.yaml> --json
                 Check Workbench media, every declared route, inspection and live audit on the running daemon.
               faber target up --id <target> --url <url> [--width <px>] [--height <px>] [--platform web] [--json]

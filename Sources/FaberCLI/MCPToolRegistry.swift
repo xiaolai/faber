@@ -314,6 +314,24 @@ enum MCPToolRegistry {
         ]
     }
 
+    private static var previewInputActionSchema: [String: Any] {
+        func pair(_ description: String) -> [String: Any] {
+            ["type": "array", "items": ["type": "number"], "minItems": 2, "maxItems": 2, "description": description]
+        }
+        let properties: [String: Any] = [
+            "op": enumProp(["tap", "scroll", "swipe", "type", "key"], "Preview input operation."),
+            "norm": pair("Normalized [x,y] in 0...1 for tap or scroll."),
+            "delta": pair("Scroll delta [dx,dy]."),
+            "xy": pair("Swipe start in frame pixels."),
+            "endXY": pair("Swipe end in frame pixels."),
+            "durationMs": intProp("Swipe duration.", min: 0, max: 5000),
+            "text": stringProp("Text for the focused field. Avoid secrets."),
+            "key": stringProp("Key name."),
+        ]
+        return ["type": "object", "description": "One preview action on the explicit live frame.",
+                "required": ["op"], "properties": properties, "additionalProperties": false]
+    }
+
     private static func legacyToolDefinitions() -> [[String: Any]] {
         [
             tool(
@@ -334,9 +352,9 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_target",
-                "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest.",
+                "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest. Input dispatches once against an explicit preview frame. Its effect remains unverified. Never retry automatically.",
                 [
-                    "op": enumProp(["list", "smoke", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
+                    "op": enumProp(["list", "smoke", "input", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"], "Target operation."),
                     "name": stringProp("Device name for provision or import. Linux client guests use faber-linux-gnome or faber-linux-kde."),
                     "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
                     "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),
@@ -344,6 +362,9 @@ enum MCPToolRegistry {
                     "dryRun": boolProp("Plan provision or import without installing or launching anything.", defaultValue: false),
                     "id": stringProp("Target id."),
                     "target": stringProp("Alias for target id."),
+                    "session": stringProp("Exact live frame session for input."),
+                    "epoch": intProp("Exact live frame epoch for input.", min: 0),
+                    "action": previewInputActionSchema,
                     "url": stringProp("Page URL for up."),
                     "platform": enumProp(allPlatforms, "Target platform."),
                     "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),
@@ -354,8 +375,8 @@ enum MCPToolRegistry {
                     "routeId": stringProp("Alias for route id."),
                     "background": boolProp("Allow pressure eviction while idle."),
                     "priority": intProp("Lower numbers are evicted first.", min: -1000, max: 1000),
-                    "width": intProp("Viewport width in logical pixels. Linux set requires height too.", min: 100, max: 7680),
-                    "height": intProp("Viewport height in logical pixels.", min: 100, max: 4320),
+                    "width": intProp("Live frame pixel width for input, otherwise logical viewport width.", min: 1, max: 65535),
+                    "height": intProp("Live frame pixel height for input, otherwise logical viewport height.", min: 1, max: 65535),
                     "theme": enumProp(["light", "dark", "system"], "Appearance theme. System is available for Linux desktop previews."),
                 ],
                 required: ["op"],
