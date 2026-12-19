@@ -35,7 +35,9 @@ def reference(a, b, c, d, e, f, g):
             max(1-a,c), a*c*(1+d), a*max(1-c,d), 0 if a else 2-c*d, max(b,a,c),
             c*(1 if g==7 and not a else 2*d), a*max(1-c,d), max(1-a,c),
             0 if not (a or d) else 1 if c and b else 2,
-            1 if not a else d if c else max(e,int(f==1)), a*(1+c*d), min(b,20)]
+            1 if not a else d if c else max(e,int(f==1)), a*(1+c*d), min(b,20),
+            int(not a and 1<=g<=6 and (not c or g==4)), int(a and c and (not d or b>0 and e)),
+            0 if not a else 255 if not c else [255,7,14,20,32,64,128,255][g]]
 
 
 def compare(rows, model, rust):

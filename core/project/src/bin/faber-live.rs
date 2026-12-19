@@ -73,6 +73,9 @@ fn main() -> Result<(), &'static str> {
             faber_wall_dismiss_v1(a == 1, c == 1, d == 1, e == 1, f == 1) as u64,
             faber_wall_record_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_history_v1(b),
+            faber_wall_begin_action_v1(g as u8, a == 1, c == 1) as u64,
+            faber_wall_receipt_v1(a == 1, c == 1, d == 1, b, e == 1) as u64,
+            faber_wall_operation_v1(g as u8, a == 1, c == 1) as u64,
         ];
         println!("{result:?}");
     }

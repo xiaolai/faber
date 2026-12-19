@@ -332,6 +332,7 @@ struct LiveWallTests {
             let platform: LivePlatform
             let isImplemented: Bool = true
             let reachableHosts: Set<String>
+            var stopConfirmed = true
             var lastProbedHost: String?
             var lastStartHost: String?
             var lastNavigateHost: String?
@@ -370,7 +371,8 @@ struct LiveWallTests {
             }
 
             func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
-                LiveActionReceipt(ok: true, platform: platform, action: "stop", detail: "stopped on \(host ?? "local")")
+                LiveActionReceipt(ok: stopConfirmed, platform: platform, action: "stop",
+                                  detail: stopConfirmed ? "stopped on \(host ?? "local")" : "stop rejected")
             }
 
             func navigate(
@@ -470,6 +472,16 @@ struct LiveWallTests {
         let cap = await vm.captureSnapshot(for: .windows)
         #expect(cap?.ok == true)
         #expect(winStub.lastCaptureHost == "win-runner-lab")
+
+        winStub.stopConfirmed = false
+        let rejected = await vm.stopSession(for: .windows)
+        #expect(rejected == nil)
+        #expect(vm.activeSession(for: .windows)?.sessionId == started?.sessionId)
+        #expect(vm.platformErrors[.windows] == "stop rejected")
+        #expect(!vm.isPlatformBusy(.windows))
+        let errors = try manager.wallErrorsReport(platform: .windows)
+        #expect(!errors.ok)
+        #expect(errors.lastErrorMessage == "stop rejected")
 
         // 3. Non-empty UI SSH Host overrides runners.json.
         vm.remoteHost = "override-win"

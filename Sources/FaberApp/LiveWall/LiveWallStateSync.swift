@@ -322,10 +322,6 @@ extension LiveWallViewModel {
         }
     }
 
-    func recordStudioFrameError(_ errorMessage: String, platform: LivePlatform) {
-        recordStudioError(platform: platform, action: "capture", message: errorMessage, updateFrameError: true)
-    }
-
     func clearStudioPlatformError(_ platform: LivePlatform, actionMessage: String? = nil) {
         writeWallState { state in
             state.clearPlatformError(platform, actionMessage: actionMessage)

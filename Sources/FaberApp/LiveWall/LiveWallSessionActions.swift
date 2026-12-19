@@ -11,6 +11,38 @@ import Virtualization
 // MARK: - Live Session, Status, Interactive Input, Capture & Flow Actions
 
 extension LiveWallViewModel {
+    private func begin(_ operation: LiveWallPolicy.Operation, on platform: LivePlatform) -> Bool {
+        guard LiveWallPolicy.begin(operation, busy: busyPlatforms.contains(platform),
+                                   missing: isPlatformNotConfigured(platform)) else { return false }
+        busyPlatforms.insert(platform)
+        lastSessionError = nil
+        platformErrors.removeValue(forKey: platform)
+        return true
+    }
+
+    private func complete<T>(_ result: Result<T, Error>, operation: LiveWallPolicy.Operation,
+                             platform: LivePlatform, generation: UUID, action: String,
+                             validate: (T) -> (Bool, String)) -> (T, LiveWallPolicy.Effects)? {
+        let valid: Bool
+        let message: String
+        switch result {
+        case .success(let value): (valid, message) = validate(value)
+        case .failure(let error): (valid, message) = (false, error.localizedDescription)
+        }
+        switch LiveWallPolicy.completion(operation, current: generation == wallProjectGeneration, valid: valid) {
+        case .stale: return nil
+        case .report:
+            let error = message.isEmpty ? "The adapter did not confirm \(action)." : message
+            platformErrors[platform] = error
+            lastSessionError = "[\(platform.shortTitle)] \(error)"
+            recordStudioError(platform: platform, action: action, message: error)
+            return nil
+        case .apply(let effects):
+            guard case .success(let value) = result else { return nil }
+            return (value, effects)
+        }
+    }
+
     var isPerformingAnySessionAction: Bool {
         !busyPlatforms.isEmpty
     }
@@ -77,9 +109,18 @@ extension LiveWallViewModel {
     @discardableResult
     func syncSessionsFromDaemonBridge() async -> [DaemonSessionSummary] {
         guard let bridge = daemonBridge else { return [] }
-        guard let summaries = try? await bridge.listSessions(targetId: nil, platform: nil) else {
+        let generation = wallProjectGeneration
+        let summaries: [DaemonSessionSummary]
+        do {
+            summaries = try await bridge.listSessions(targetId: nil, platform: nil)
+        } catch {
+            guard generation == wallProjectGeneration else { return [] }
+            statusError = error.localizedDescription
+            recordStudioError(platform: nil, action: "session.list", message: error.localizedDescription,
+                              updateFrameError: false)
             return []
         }
+        guard generation == wallProjectGeneration else { return [] }
         for summary in summaries {
             guard let platform = LivePlatform.parse(summary.platform) else { continue }
             selectedPlatforms.insert(platform)
@@ -91,11 +132,7 @@ extension LiveWallViewModel {
     /// and automatically captures an initial PNG frame (surfacing capture errors inside the card).
     @discardableResult
     func startSession(for platform: LivePlatform, device: String? = nil) async -> LiveSession? {
-        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
-        guard plan.contains(.available) else {
-            platformErrors.removeValue(forKey: platform)
-            return nil
-        }
+        let plan = LiveWallPolicy.session(platform.faberPlatform)
         let manager = self.sessionManager
         let resolvedBaseURL: String? = plan.contains(.web)
             ? (effectiveWebBaseURL ?? manifest.effectiveDefaultWebBaseURL)
@@ -109,41 +146,33 @@ extension LiveWallViewModel {
             allowHostWindow: allowHostWindow
         )
 
-        busyPlatforms.insert(platform)
+        guard begin(.start, on: platform) else { return nil }
         defer { busyPlatforms.remove(platform) }
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
 
         let generation = wallProjectGeneration
         let result: Result<LiveSession, Error> = await Task.detached(priority: .userInitiated) {
             Result { try manager.start(platform: platform, options: options, source: "studio") }
         }.value
 
-        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                           success: (try? result.get()) != nil, operation: .start)
-        guard effect != .ignore else { return nil }
-        switch result {
-        case .success(let session):
-            activeSessions[platform] = session
-            if plan.contains(.attach) {
-                attachedVMMetadata[platform] = session
-            }
-            if plan.contains(.web) {
-                webNavigationError = nil
-            }
-            persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
-
-            if effect == .capture, let capReceipt = await performCapture(for: platform) {
-                lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
-            }
-            return session
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioError(platform: platform, action: "start", message: msg)
-            return nil
+        guard let (session, effects) = complete(result, operation: .start, platform: platform,
+            generation: generation, action: "start", validate: {
+            (LiveWallPolicy.receipt(ok: !$0.sessionId.isEmpty, same: $0.platform == platform), "Invalid session acknowledgement.")
+        }), effects.contains(.bind) else { return nil }
+        activeSessions[platform] = session
+        if plan.contains(.attach) {
+            attachedVMMetadata[platform] = session
         }
+        if plan.contains(.web) {
+            webNavigationError = nil
+        }
+        if effects.contains(.persist) {
+            persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
+        }
+
+        if effects.contains(.capture), let capReceipt = await performCapture(for: platform) {
+            lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
+        }
+        return session
     }
 
     /// Stops the active live session for `platform` via `LiveSessionManager` off `@MainActor`.
@@ -153,9 +182,7 @@ extension LiveWallViewModel {
         let existingId = activeSessions[platform]?.sessionId
         let host = effectiveRemoteHost
 
-        busyPlatforms.insert(platform)
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
+        guard begin(.stop, on: platform) else { return nil }
         defer { busyPlatforms.remove(platform) }
 
         let generation = wallProjectGeneration
@@ -163,36 +190,25 @@ extension LiveWallViewModel {
             Result { try manager.stop(platform: platform, sessionId: existingId, host: host, source: "studio") }
         }.value
 
-        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                    success: (try? result.get()) != nil) != .ignore else { return nil }
-        switch result {
-        case .success(let receipt):
-            activeSessions.removeValue(forKey: platform)
-            attachedVMMetadata.removeValue(forKey: platform)
-            #if canImport(Virtualization)
-            attachedVirtualMachines.removeValue(forKey: platform)
-            #endif
-            lastSessionFeedback = receipt.detail
-            clearStudioPlatformError(platform, actionMessage: receipt.detail)
-            return receipt
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioError(platform: platform, action: "stop", message: msg)
-            return nil
-        }
+        guard let (receipt, effects) = complete(result, operation: .stop, platform: platform,
+            generation: generation, action: "stop", validate: {
+            (LiveWallPolicy.receipt(ok: $0.ok, same: $0.platform == platform), $0.detail)
+        }), effects.contains(.detach) else { return nil }
+        activeSessions.removeValue(forKey: platform)
+        attachedVMMetadata.removeValue(forKey: platform)
+        #if canImport(Virtualization)
+        attachedVirtualMachines.removeValue(forKey: platform)
+        #endif
+        lastSessionFeedback = receipt.detail
+        clearStudioPlatformError(platform, actionMessage: receipt.detail)
+        return receipt
     }
 
     /// Navigates `platform` to `routeId` (or `selectedRoute`) via `LiveSessionManager` off `@MainActor`
     /// and automatically captures an updated live PNG frame.
     @discardableResult
     func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
-        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
-        guard plan.contains(.available) else {
-            platformErrors.removeValue(forKey: platform)
-            return nil
-        }
+        let plan = LiveWallPolicy.session(platform.faberPlatform)
         guard let targetRouteId = LiveWallPolicy.selection(routeId, fallback: selectedRoute?.id) else {
             let msg = "No route selected to navigate."
             lastSessionError = msg
@@ -209,10 +225,8 @@ extension LiveWallViewModel {
         let currentRepoPath = repoURL?.standardizedFileURL.path
         let hostWindowOptIn = allowHostWindow
 
-        busyPlatforms.insert(platform)
+        guard begin(.navigate, on: platform) else { return nil }
         defer { busyPlatforms.remove(platform) }
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
 
         let generation = wallProjectGeneration
         let result: Result<LiveActionReceipt, Error> = await Task.detached(priority: .userInitiated) {
@@ -233,43 +247,28 @@ extension LiveWallViewModel {
             }
         }.value
 
-        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                           success: (try? result.get()) != nil, operation: .navigate)
-        guard effect != .ignore else { return nil }
-        switch result {
-        case .success(let receipt):
-            selectedRouteId = targetRouteId
-            if plan.contains(.web) {
-                webNavigationError = nil
-            }
-            lastSessionFeedback = receipt.detail
-            applyActiveSessions(manager.loadActiveSessions())
-            persistStudioWallState(actionMessage: receipt.detail)
-
-            if effect == .capture, let capReceipt = await performCapture(for: platform) {
-                lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
-            }
-            return receipt
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioError(platform: platform, action: "navigate", message: msg)
-            return nil
+        guard let (receipt, effects) = complete(result, operation: .navigate, platform: platform,
+            generation: generation, action: "navigate", validate: {
+            (LiveWallPolicy.receipt(ok: $0.ok, same: $0.platform == platform), $0.detail)
+        }), effects.contains(.route) else { return nil }
+        selectedRouteId = targetRouteId
+        if plan.contains(.web) {
+            webNavigationError = nil
         }
+        lastSessionFeedback = receipt.detail
+        applyActiveSessions(manager.loadActiveSessions())
+        if effects.contains(.persist) { persistStudioWallState(actionMessage: receipt.detail) }
+
+        if effects.contains(.capture), let capReceipt = await performCapture(for: platform) {
+            lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
+        }
+        return receipt
     }
 
     /// Captures a live PNG snapshot for `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
     @discardableResult
     func captureSnapshot(for platform: LivePlatform) async -> LiveCaptureReceipt? {
-        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
-        guard plan.contains(.available) else {
-            platformErrors.removeValue(forKey: platform)
-            return nil
-        }
-        busyPlatforms.insert(platform)
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
+        guard begin(.capture, on: platform) else { return nil }
         defer { busyPlatforms.remove(platform) }
 
         return await performCapture(for: platform)
@@ -287,7 +286,8 @@ extension LiveWallViewModel {
         imagePixelSize: CGSize,
         displayAspectSize: CGSize? = nil
     ) async -> LiveActionReceipt? {
-        guard WorkbenchWorkflow.allows(.wallInput, busy: isPlatformBusy(platform), web: platform == .web, pin: isPinModeEnabled) else {
+        guard LiveWallPolicy.begin(.input, busy: isPlatformBusy(platform), missing: isPlatformNotConfigured(platform)),
+              WorkbenchWorkflow.allows(.wallInput, busy: isPlatformBusy(platform), web: platform == .web, pin: isPinModeEnabled) else {
             return nil
         }
         guard let mapped = LiveSurfaceCoordinateMapper.mapTap(
@@ -362,9 +362,7 @@ extension LiveWallViewModel {
         let device = activeSessions[platform]?.device
         let hostWindowOptIn = allowHostWindow
 
-        busyPlatforms.insert(platform)
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
+        guard begin(.input, on: platform) else { return nil }
         defer {
             busyPlatforms.remove(platform)
             if let feedbackId, tapFeedbacks[platform]?.id == feedbackId {
@@ -400,26 +398,18 @@ extension LiveWallViewModel {
             }
         }.value
 
-        let effect = LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                           success: (try? result.get()) != nil, operation: .input)
-        guard effect != .ignore else { return nil }
-        switch result {
-        case .success(let receipt):
-            if tapSettleNanoseconds > 0 {
-                try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
-            }
-            guard generation == wallProjectGeneration else { return nil }
-            if effect == .capture, await performCapture(for: platform) != nil {
-                lastSessionFeedback = successMessage
-            }
-            return receipt
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioError(platform: platform, action: action.actionName, message: msg)
-            return nil
+        guard let (receipt, effects) = complete(result, operation: .input, platform: platform,
+            generation: generation, action: action.actionName, validate: {
+            (LiveWallPolicy.receipt(ok: $0.ok, same: $0.platform == platform), $0.detail)
+        }), effects.contains(.settle) else { return nil }
+        if tapSettleNanoseconds > 0 {
+            try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
         }
+        guard generation == wallProjectGeneration else { return nil }
+        if effects.contains(.capture), await performCapture(for: platform) != nil {
+            lastSessionFeedback = successMessage
+        }
+        return receipt
     }
 
     func performCapture(for platform: LivePlatform) async -> LiveCaptureReceipt? {
@@ -456,23 +446,17 @@ extension LiveWallViewModel {
             }
         }.value
 
-        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                    success: (try? result.get()) != nil) != .ignore else { return nil }
-        switch result {
-        case .success(let receipt):
-            platformErrors.removeValue(forKey: platform)
-            capturedFramePaths[platform] = receipt.outputPath
-            capturedFrameTimestamps[platform] = Date()
-            lastSessionFeedback = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
-            recordStudioFrameSuccess(receipt, platform: platform)
-            return receipt
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioFrameError(msg, platform: platform)
-            return nil
-        }
+        guard let (receipt, effects) = complete(result, operation: .capture, platform: platform,
+            generation: generation, action: "capture", validate: {
+            (LiveWallPolicy.receipt(ok: $0.ok, same: $0.platform == platform, bytes: $0.bytes, path: $0.outputPath),
+             $0.note ?? "No frame was captured.")
+        }), effects.contains(.frame) else { return nil }
+        platformErrors.removeValue(forKey: platform)
+        capturedFramePaths[platform] = receipt.outputPath
+        capturedFrameTimestamps[platform] = Date()
+        lastSessionFeedback = "Captured \(platform.shortTitle) frame (\(receipt.bytes) bytes)"
+        recordStudioFrameSuccess(receipt, platform: platform)
+        return receipt
     }
 
     /// Executes a declarative route flow on `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
@@ -497,9 +481,7 @@ extension LiveWallViewModel {
         let currentRepoPath = repoURL?.standardizedFileURL.path
         let hostWindowOptIn = allowHostWindow
 
-        busyPlatforms.insert(platform)
-        lastSessionError = nil
-        platformErrors.removeValue(forKey: platform)
+        guard begin(.flow, on: platform) else { return nil }
         defer { busyPlatforms.remove(platform) }
 
         let generation = wallProjectGeneration
@@ -522,35 +504,29 @@ extension LiveWallViewModel {
             }
         }.value
 
-        guard LiveWallPolicy.commit(current: generation == wallProjectGeneration,
-                                    success: (try? result.get()) != nil) != .ignore else { return nil }
-        switch result {
-        case .success(let report):
-            lastFlowReport = report
-            let shot = report.steps.compactMap(\.screenshotPath).last
-            let resultPlan = LiveWallPolicy.flow(ok: report.ok, shot: shot != nil, error: !report.errors.isEmpty)
-            if resultPlan.contains(.frame), let lastShot = shot {
-                capturedFramePaths[platform] = lastShot
-                capturedFrameTimestamps[platform] = Date()
-            }
-            if resultPlan.contains(.passed) {
-                platformErrors.removeValue(forKey: platform)
-                lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
-                clearStudioPlatformError(platform, actionMessage: lastSessionFeedback)
-            } else {
-                let err = resultPlan.contains(.fallback) ? "Flow '\(report.flowId)' failed on \(platform.shortTitle)." : (report.errors.first ?? "")
-                platformErrors[platform] = err
-                lastSessionError = err
-                recordStudioError(platform: platform, action: "flow", message: err)
-            }
-            return report
-        case .failure(let error):
-            let msg = error.localizedDescription
-            platformErrors[platform] = msg
-            lastSessionError = "[\(platform.shortTitle)] \(msg)"
-            recordStudioError(platform: platform, action: "flow", message: msg)
-            return nil
+        guard let (report, effects) = complete(result, operation: .flow, platform: platform,
+            generation: generation, action: "flow", validate: {
+            (LiveWallPolicy.receipt(ok: $0.flowId == targetFlowId, same: $0.platform == platform),
+             "Unexpected flow acknowledgement.")
+        }), effects.contains(.flow) else { return nil }
+        lastFlowReport = report
+        let shot = report.steps.compactMap(\.screenshotPath).last
+        let resultPlan = LiveWallPolicy.flow(ok: report.ok, shot: shot != nil, error: !report.errors.isEmpty)
+        if resultPlan.contains(.frame), let lastShot = shot {
+            capturedFramePaths[platform] = lastShot
+            capturedFrameTimestamps[platform] = Date()
         }
+        if resultPlan.contains(.passed) {
+            platformErrors.removeValue(forKey: platform)
+            lastSessionFeedback = "Flow '\(report.flowId)' passed on \(platform.shortTitle) (\(report.steps.count) step(s))"
+            clearStudioPlatformError(platform, actionMessage: lastSessionFeedback)
+        } else {
+            let err = resultPlan.contains(.fallback) ? "Flow '\(report.flowId)' failed on \(platform.shortTitle)." : (report.errors.first ?? "")
+            platformErrors[platform] = err
+            lastSessionError = err
+            recordStudioError(platform: platform, action: "flow", message: err)
+        }
+        return report
     }
 
     /// Executes the selected declarative flow across all configured active platforms in `orderedSelectedPlatforms`.

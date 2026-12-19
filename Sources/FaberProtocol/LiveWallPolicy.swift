@@ -130,11 +130,7 @@ extension LiveWallPolicy {
         SessionPlan(rawValue: faber_wall_plan_v1(ProjectTargetPolicy.platformID(platform), missing))
     }
 
-    package enum Operation: UInt8 { case start = 1, navigate, input }
-    package static func refresh(_ operation: Operation, success: Bool) -> Bool {
-        faber_wall_refresh_v1(operation.rawValue, success)
-    }
-
+    package enum Operation: UInt8 { case start = 1, navigate, input, stop, capture, flow }
     package static func exportJSON(request: Bool?, preferred: Bool) -> Bool {
         faber_wall_export_v1(request != nil, request == true, preferred)
     }
@@ -222,12 +218,6 @@ extension LiveWallPolicy {
 }
 
 extension LiveWallPolicy {
-    package enum Commit: UInt8 { case ignore, failure, apply, capture }
-    package static func commit(current: Bool, success: Bool, operation: Operation? = nil) -> Commit {
-        let capture = operation.map { refresh($0, success: success) } ?? false
-        return Commit(rawValue: faber_wall_commit_v1(current, success, capture)) ?? .ignore
-    }
-
     package static func clearError(cleared: Bool, remaining: Bool, failed: Bool) -> Bool {
         faber_wall_clear_error_v1(cleared, remaining, failed)
     }
@@ -304,5 +294,37 @@ extension LiveWallPolicy {
 
     package static func history(_ count: Int) -> Int {
         Int(faber_wall_history_v1(UInt64(clamping: count)))
+    }
+}
+
+extension LiveWallPolicy {
+    package static func begin(_ operation: Operation, busy: Bool, missing: Bool) -> Bool {
+        faber_wall_begin_action_v1(operation.rawValue, busy, missing)
+    }
+
+    package static func receipt(ok: Bool, same: Bool, bytes: Int? = nil, path: String? = nil) -> Bool {
+        faber_wall_receipt_v1(ok, same, bytes != nil, UInt64(clamping: bytes ?? 0), path?.isEmpty == false)
+    }
+
+    package struct Effects: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let bind = Self(rawValue: 1)
+        package static let persist = Self(rawValue: 2)
+        package static let capture = Self(rawValue: 4)
+        package static let route = Self(rawValue: 8)
+        package static let settle = Self(rawValue: 16)
+        package static let detach = Self(rawValue: 32)
+        package static let frame = Self(rawValue: 64)
+        package static let flow = Self(rawValue: 128)
+    }
+
+    package enum Completion: Equatable { case stale, report, apply(Effects) }
+    package static func completion(_ operation: Operation, current: Bool, valid: Bool) -> Completion {
+        switch faber_wall_operation_v1(operation.rawValue, current, valid) {
+        case 0: return .stale
+        case 255: return .report
+        case let flags: return .apply(Effects(rawValue: flags))
+        }
     }
 }

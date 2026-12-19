@@ -496,6 +496,45 @@ pub fn history(count:u64)->u64
     if count > 20 {20} else {count}
 }
 
+#[total]
+pub fn begin_action(op:u64,busy:u64,missing:u64)->u64
+    ensures { busy ≡ 1 → result ≡ 0 }
+    ensures { op ≡ 4 → busy ≡ 0 → result ≡ 1 }
+    ensures { op ≡ 1 → missing ≡ 1 → result ≡ 0 }
+    ensures { op ≡ 0 → result ≡ 0 }
+    ensures { 6 < op → result ≡ 0 }
+{
+    if busy != 0 || op == 0 || op > 6 {0}
+    else if missing == 0 || op == 4 {1} else {0}
+}
+
+#[total]
+pub fn receipt(ok:u64,identity:u64,capture:u64,bytes:u64,path:u64)->u64
+    ensures { ok ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 0 → result ≡ 0 }
+    ensures { capture ≡ 1 → bytes ≡ 0 → result ≡ 0 }
+    ensures { capture ≡ 1 → path ≡ 0 → result ≡ 0 }
+    ensures { ok ≡ 1 → identity ≡ 1 → capture ≡ 0 → result ≡ 1 }
+{
+    if ok == 1 && identity == 1 && (capture == 0 || (bytes > 0 && path == 1)) {1} else {0}
+}
+
+#[total]
+pub fn operation(op:u64,current:u64,valid:u64)->u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { current ≡ 1 → valid ≡ 0 → result ≡ 255 }
+    ensures { result ≡ 7 → op ≡ 1 }
+    ensures { result ≡ 14 → op ≡ 2 }
+    ensures { result ≡ 20 → op ≡ 3 }
+    ensures { result ≡ 32 → op ≡ 4 }
+    ensures { result ≡ 64 → op ≡ 5 }
+    ensures { result ≡ 128 → op ≡ 6 }
+{
+    if current != 1 {0} else if valid != 1 {255} else if op == 1 {7}
+    else if op == 2 {14} else if op == 3 {20} else if op == 4 {32}
+    else if op == 5 {64} else if op == 6 {128} else {255}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -510,7 +549,7 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
-            reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a),selection(a,c,d),draft(a,c),flow(a,c,d),snapshot(a,c,d),sync(a,c,d),banner(a,c,d),metadata(g,a,c),launch(a,c,d),base(g,a,c),clamp_index(b,f),commit(a,c,d),clear_error(a,c,d),tap(a,c,d),capability(g,a,c,d,e),pin_write(a,c),pin_receipt(a,c,d),incoming(a,c,d),read_state(a,c,d),active_errors(b,a,c),
+            reservation(g,a,c,d),runner_status(a,c,d),matches_filter(a,c),clear_frame(a,c,b,d),dismiss(a,c,d,e,f),record(a,c,d),history(b),begin_action(g,a,c),receipt(a,c,d,b,e),operation(g,a,c));
     }
 }

@@ -66,3 +66,6 @@ uint8_t faber_wall_clear_frame_v1(bool failed, bool path, uint64_t bytes, bool e
 bool faber_wall_dismiss_v1(bool filtered, bool structured, bool same, bool empty, bool prefix);
 uint8_t faber_wall_record_v1(bool message, bool platform, bool frame);
 uint64_t faber_wall_history_v1(uint64_t count);
+bool faber_wall_begin_action_v1(uint8_t op, bool busy, bool missing);
+bool faber_wall_receipt_v1(bool ok, bool identity, bool capture, uint64_t bytes, bool path);
+uint8_t faber_wall_operation_v1(uint8_t op, bool current, bool valid);

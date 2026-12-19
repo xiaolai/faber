@@ -28,3 +28,10 @@ if bash "$scratch/live/prove.sh" "$1" "$scratch/unreadable" >"$scratch/log" 2>&1
     exit 1
 fi
 grep -F 'error: `read_state` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/live/src/main.rt"
+sed -i 's/if ok == 1 \&\& identity == 1 \&\& (capture/if ok == 0 \&\& identity == 1 \&\& (capture/' "$scratch/live/src/main.rt"
+if bash "$scratch/live/prove.sh" "$1" "$scratch/failed" >"$scratch/log" 2>&1; then
+    echo "A failed action acknowledgement was accepted" >&2
+    exit 1
+fi
+grep -F 'error: `receipt` has goals' "$scratch/log"

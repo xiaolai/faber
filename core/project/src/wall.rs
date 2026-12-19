@@ -561,6 +561,49 @@ pub extern "C" fn faber_wall_history_v1(count: u64) -> u64 {
     count.min(20)
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_begin_action_v1(op: u8, busy: bool, missing: bool) -> bool {
+    !busy && (1..=6).contains(&op) && (!missing || op == 4)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_wall_receipt_v1(
+    ok: bool,
+    identity: bool,
+    capture: bool,
+    bytes: u64,
+    path: bool,
+) -> bool {
+    ok && identity && (!capture || (bytes > 0 && path))
+}
+
+/// 0 drops a stale callback, 255 reports failure. Successful operations
+/// carry their primary mutation and any required persistence or capture.
+#[no_mangle]
+pub extern "C" fn faber_wall_operation_v1(op: u8, current: bool, valid: bool) -> u8 {
+    const PERSIST: u8 = 2;
+    const CAPTURE: u8 = 4;
+    let primary = match op {
+        1 => 1 | PERSIST,
+        2 => 8 | PERSIST,
+        3 => 16,
+        4 => 32,
+        5 => 64,
+        6 => 128,
+        _ => 0,
+    };
+    match faber_wall_commit_v1(
+        current,
+        valid && primary != 0,
+        faber_wall_refresh_v1(op, valid),
+    ) {
+        0 => 0,
+        2 => primary,
+        3 => primary | CAPTURE,
+        _ => u8::MAX,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
