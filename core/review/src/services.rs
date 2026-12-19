@@ -170,3 +170,118 @@ fn design_boundaries() {
     assert_eq!(provenance(true, false, 1, 2, 5001), 1);
     assert!(!invariant(false, false, false, true));
 }
+
+/// 0 no workload, 1 resolve the unique running target, 2 use the existing binding.
+pub fn workload(project: bool, session: bool, opening: bool, target: bool, matching: bool) -> u32 {
+    if !project {
+        return 0;
+    }
+    if session && !opening {
+        if target && !matching {
+            return 0;
+        }
+        return 2;
+    }
+    u32::from(target)
+}
+
+/// A missing binding permits offline evidence. A broken one must never silently downgrade.
+pub fn binding(present: bool, running: bool, manifest: bool) -> u32 {
+    if !present {
+        0
+    } else if running && manifest {
+        1
+    } else {
+        2
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct CaptureGate {
+    pub ready: bool,
+    pub replayed: bool,
+    pub current: bool,
+    pub target: bool,
+    pub matching: bool,
+    pub bound: bool,
+    pub cold: bool,
+    pub receipt: bool,
+}
+pub fn capture_ready(ready: bool, replayed: bool) -> bool {
+    ready && !replayed
+}
+
+impl CaptureGate {
+    /// 0 skip, 1 inspect, 2 stale revision, 3 wrong target, 4 invalid live evidence.
+    pub fn decide(self) -> u32 {
+        if !capture_ready(self.ready, self.replayed) {
+            return 0;
+        }
+        if !self.current {
+            return 2;
+        }
+        if self.target && !self.matching {
+            return 3;
+        }
+        if !self.bound {
+            return 0;
+        }
+        if self.cold || self.receipt {
+            return 4;
+        }
+        1
+    }
+}
+
+#[test]
+fn capture_cannot_cross_targets_or_claim_cold_evidence() {
+    assert_eq!(workload(true, true, true, true, false), 1);
+    assert_eq!(workload(true, true, false, true, false), 0);
+    assert_eq!(workload(true, true, false, false, false), 2);
+    assert_eq!(binding(true, false, true), 2);
+    assert_eq!(binding(true, true, false), 2);
+    let gate = CaptureGate {
+        ready: true,
+        replayed: false,
+        current: true,
+        target: true,
+        matching: true,
+        bound: true,
+        cold: false,
+        receipt: false,
+    };
+    assert_eq!(gate.decide(), 1);
+    assert_eq!(
+        CaptureGate {
+            replayed: true,
+            ..gate
+        }
+        .decide(),
+        0
+    );
+    assert_eq!(
+        CaptureGate {
+            current: false,
+            ..gate
+        }
+        .decide(),
+        2
+    );
+    assert_eq!(
+        CaptureGate {
+            matching: false,
+            ..gate
+        }
+        .decide(),
+        3
+    );
+    assert_eq!(CaptureGate { cold: true, ..gate }.decide(), 4);
+    assert_eq!(
+        CaptureGate {
+            receipt: true,
+            ..gate
+        }
+        .decide(),
+        4
+    );
+}

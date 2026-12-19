@@ -15,3 +15,10 @@ bool faber_design_invariant_v1(bool invalid,bool duplicate,bool orphan,bool link
 uint32_t faber_design_provenance_v1(bool project,bool session,int64_t now,int64_t expiry,int64_t captured);
 bool faber_design_terminal_v1(const char *state);
 int32_t faber_design_exit_v1(const char *state);
+// Workload route: 0 skip, 1 unique running target, 2 existing binding.
+uint32_t faber_design_workload_v1(bool project,bool session,bool opening,bool target,bool matching);
+// 0 absent, 1 usable, 2 stopped or manifest changed.
+uint32_t faber_design_binding_v1(bool present,bool running,bool manifest);
+bool faber_design_capture_ready_v1(bool ready,bool replayed);
+// 0 skip, 1 inspect, 2 stale revision, 3 wrong target, 4 invalid live evidence.
+uint32_t faber_design_capture_v1(int64_t revision,int64_t base,bool target,bool matching,bool bound,bool cold,bool receipt);

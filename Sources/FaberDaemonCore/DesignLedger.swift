@@ -575,26 +575,60 @@ extension SQLiteLedger {
     }
 
     private func boundTargetLocked(project: String, session: String) throws -> String? {
-        guard let row = try query(.boundSession, [session, project]).first else { return nil }
-        guard let id = row[0], let path = row[1], row[3] == "running",
-              let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              PureSwiftSHA256.hexDigest(of: bytes) == row[2] else {
+        let row = try query(.boundSession, [session, project]).first
+        let running = row?[3] == "running"
+        let digest = running ? row?[1].flatMap { path in
+            (try? Data(contentsOf: URL(fileURLWithPath: path))).map { PureSwiftSHA256.hexDigest(of: $0) }
+        } : nil
+        switch faber_design_binding_v1(row != nil, running, digest != nil && digest == row?[2]) {
+        case 0: return nil
+        case 1:
+            guard let id = row?[0] else { throw Failure.corruptRecord }
+            return id
+        default:
             throw DesignContractError.domain(code: .missingEvidence, message: "Bound target stopped or manifest changed.",
                                              hint: "Restart the target and open a new design session.")
         }
-        return id
     }
 
     func designWorkloadSession(_ request: DesignRequest) throws -> String? {
         try lock.withLock {
-            guard let project = request.projectId else { return nil }
-            if let design = request.session, request.op != .open {
-                let lease = try loadSessionLocked(projectId: project, sessionId: design)
-                guard request.targetId == nil || request.targetId == lease.targetId else { return nil }
-                return try boundTargetLocked(project: project, session: design)
+            func route(matching: Bool) -> UInt32 {
+                faber_design_workload_v1(request.projectId != nil, request.session != nil, request.op == .open,
+                                         request.targetId != nil, matching)
             }
-            guard let target = request.targetId else { return nil }
-            return try uniqueLiveTargetLocked(project: project, target: target)
+            switch route(matching: true) {
+            case 0: return nil
+            case 1:
+                guard let project = request.projectId, let target = request.targetId else { throw Failure.corruptRecord }
+                return try uniqueLiveTargetLocked(project: project, target: target)
+            case 2:
+                guard let project = request.projectId, let design = request.session else { throw Failure.corruptRecord }
+                let lease = try loadSessionLocked(projectId: project, sessionId: design)
+                guard route(matching: request.targetId == lease.targetId) == 2 else { return nil }
+                return try boundTargetLocked(project: project, session: design)
+            default: throw Failure.corruptRecord
+            }
+        }
+    }
+
+    private func checkCapture(_ request: DesignRequest, lease: DesignLease, bound: Bool) throws -> Bool {
+        let decision = faber_design_capture_v1(lease.revision, request.baseRevision ?? lease.revision,
+                                               request.targetId != nil, request.targetId == lease.targetId, bound,
+                                               request.evidenceKind == .cold, request.receiptDigest != nil)
+        switch decision {
+        case 0: return false
+        case 1: return true
+        case 2:
+            throw DesignContractError.domain(code: .staleBase,
+                message: "Base revision \(request.baseRevision ?? lease.revision) does not match current session revision \(lease.revision).",
+                hint: "Call 'faber design status' to refresh revision before retrying.",
+                operationId: request.operationId, session: lease.session, epoch: lease.epoch)
+        case 3:
+            throw DesignContractError.domain(code: .invalidInput, message: "Target differs from the design session.")
+        case 4:
+            throw DesignContractError.domain(code: .invalidInput, message: "Live capture generates its own receipt and cannot prove a cold start.")
+        default: throw Failure.corruptRecord
         }
     }
 
@@ -604,22 +638,15 @@ extension SQLiteLedger {
         try lock.withLock {
             guard let project = request.projectId, let operation = request.operationId, let id = request.session,
                   let writer = request.writerId, let epoch = request.epoch, let generation = request.leaseGeneration,
-                  let revision = request.baseRevision else { return nil }
-            if try lookupOperationLocked(projectId: project, operationId: operation,
-                                         requestDigest: request.normalizedRequestDigest()) != nil { return nil }
+                  request.baseRevision != nil else { return nil }
+            let replayed = try lookupOperationLocked(projectId: project, operationId: operation,
+                                                      requestDigest: request.normalizedRequestDigest()) != nil
+            guard faber_design_capture_ready_v1(request.op == .capture && request.dryRun != true, replayed) else { return nil }
             let lease = try loadAndValidateLeaseLocked(projectId: project, sessionId: id, writerId: writer,
                 epoch: epoch, leaseGeneration: generation, operationId: operation, now: nowMs(), allowFrozen: false)
-            guard lease.revision == revision else {
-                throw DesignContractError.domain(code: .staleBase, message: "Refresh the design revision before capturing.")
-            }
-            guard request.targetId == nil || request.targetId == lease.targetId else {
-                throw DesignContractError.domain(code: .invalidInput, message: "Target differs from the design session.")
-            }
-            guard let live = try boundTargetLocked(project: project, session: id) else { return nil }
-            guard request.evidenceKind != .cold, request.receiptDigest == nil else {
-                throw DesignContractError.domain(code: .invalidInput, message: "Live capture generates its own receipt and cannot prove a cold start.")
-            }
-            return live
+            _ = try checkCapture(request, lease: lease, bound: false)
+            let live = try boundTargetLocked(project: project, session: id)
+            return try checkCapture(request, lease: lease, bound: live != nil) ? live : nil
         }
     }
 
@@ -698,17 +725,7 @@ extension SQLiteLedger {
                 allowFrozen: false
             )
 
-            guard lease.revision == baseRevision else {
-                throw DesignContractError.domain(
-                    code: .staleBase,
-                    message: "Base revision \(baseRevision) does not match current session revision \(lease.revision).",
-                    hint: "Call 'faber design status' to refresh revision before retrying.",
-                    operationId: operationId,
-                    session: sessionId,
-                    epoch: lease.epoch
-                )
-            }
-
+            _ = try checkCapture(request, lease: lease, bound: liveSnapshot != nil)
             let live = try liveSnapshot.map {
                 try liveFrameLocked($0, project: projectId, design: sessionId, store: artifactStore, now: now)
             }
@@ -1033,16 +1050,7 @@ extension SQLiteLedger {
                     now: now,
                     allowFrozen: false
                 )
-                if let baseRevision = request.baseRevision, loaded.revision != baseRevision {
-                    throw DesignContractError.domain(
-                        code: .staleBase,
-                        message: "Base revision \(baseRevision) does not match current session revision \(loaded.revision).",
-                        hint: "Call 'faber design status' to refresh revision before retrying.",
-                        operationId: operationId,
-                        session: explicitSession,
-                        epoch: loaded.epoch
-                    )
-                }
+                _ = try checkCapture(request, lease: loaded, bound: false)
                 sessionId = explicitSession
                 lease = loaded
             } else {

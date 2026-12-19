@@ -514,3 +514,45 @@ pub unsafe extern "C" fn faber_design_exit_v1(state: *const c_char) -> i32 {
         .to_str()
         .map_or(5, job_exit) as i32
 }
+
+use faber_review_core::services::{binding, workload, CaptureGate};
+#[no_mangle]
+pub extern "C" fn faber_design_workload_v1(
+    project: bool,
+    session: bool,
+    opening: bool,
+    target: bool,
+    matching: bool,
+) -> u32 {
+    workload(project, session, opening, target, matching)
+}
+#[no_mangle]
+pub extern "C" fn faber_design_binding_v1(present: bool, running: bool, manifest: bool) -> u32 {
+    binding(present, running, manifest)
+}
+#[no_mangle]
+pub extern "C" fn faber_design_capture_ready_v1(ready: bool, replayed: bool) -> bool {
+    faber_review_core::services::capture_ready(ready, replayed)
+}
+#[no_mangle]
+pub extern "C" fn faber_design_capture_v1(
+    revision: i64,
+    base: i64,
+    target: bool,
+    matching: bool,
+    bound: bool,
+    cold: bool,
+    receipt: bool,
+) -> u32 {
+    CaptureGate {
+        ready: true,
+        replayed: false,
+        current: revision == base,
+        target,
+        matching,
+        bound,
+        cold,
+        receipt,
+    }
+    .decide()
+}

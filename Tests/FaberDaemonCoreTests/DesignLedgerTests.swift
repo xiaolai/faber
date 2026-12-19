@@ -83,6 +83,26 @@ struct DesignLedgerTests {
         ))
     }
 
+    @Test("Capture rejects a mismatched target even when the guest preflight is bypassed")
+    func rejectsCrossTargetEvidence() throws {
+        defer { cleanup() }
+        let ledger = try SQLiteLedger(url: database)
+        let opened = try openSession(ledger)
+        let request = try DesignRequest(
+            op: .capture, projectId: "proj-1", operationId: "wrong-target",
+            session: opened.session, targetId: "another-target", writerId: "writer-1",
+            epoch: opened.epoch, leaseGeneration: opened.leaseGeneration, baseRevision: 0
+        )
+        do {
+            _ = try ledger.captureDesignEvidence(request, allowSyntheticForTesting: true)
+            Issue.record("Capture crossed targets")
+        } catch let error as DesignContractError {
+            #expect(error.code == .invalidInput)
+        }
+        let status = try ledger.designStatus(try DesignRequest(op: .status, session: opened.session))
+        #expect(status.revision == 0)
+    }
+
     @Test("Concurrent revision writes at baseRevision allow at most 1 success and reject others with STALE_BASE")
     func concurrentRevisionWritesAtMostOneSucceeds() async throws {
         defer { cleanup() }

@@ -1,4 +1,6 @@
-use faber_review_core::services::{advance, invariant, outcome, provenance, schedule};
+use faber_review_core::services::{
+    advance, binding, invariant, outcome, provenance, schedule, workload, CaptureGate,
+};
 use faber_review_core::storage::{available, fits, more, watch, Step::*};
 use std::io::{self, BufRead};
 fn main() -> io::Result<()> {
@@ -33,7 +35,7 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{},{},{},{},{},{},{},{},{},{}]",
+            "[{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
             more(count) as u8,
@@ -51,7 +53,26 @@ fn main() -> io::Result<()> {
             schedule(queued == 1, cancel == 1, deadline == 1) as u8,
             exit,
             provenance(writer == 1, current == 1, used, bytes, count),
-            invariant(lease != 0, frozen != 0, valid != 0, writer != 0) as u8
+            invariant(lease != 0, frozen != 0, valid != 0, writer != 0) as u8,
+            workload(
+                queued == 1,
+                cancel == 1,
+                deadline == 1,
+                lease == 1,
+                frozen == 1
+            ),
+            binding(valid == 1, writer == 1, current == 1),
+            CaptureGate {
+                ready: ok == 1,
+                replayed: queued != 0,
+                current: cancel == 1,
+                target: deadline == 1,
+                matching: lease == 1,
+                bound: frozen == 1,
+                cold: valid != 0,
+                receipt: writer != 0
+            }
+            .decide()
         );
     }
     Ok(())
