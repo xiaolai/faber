@@ -12,6 +12,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
         .init(executor: executor, adbExecutable: session.metadata["adb"])
     }
     private let harmony: HarmonyOSLiveAdapter
+    private let harmonyDeployedDirectory: URL
     #if !FABER_APP_STORE
     private let streams = Mutex<[String: MobileVideo]>([:])
     // A declined permission or revoked stream must not open another dialog on
@@ -19,8 +20,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
     private let sampled = Mutex<Set<String>>([])
     #endif
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        harmonyDeployedDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Huawei/Emulator/deployed")
+    ) {
         self.executor = executor
+        self.harmonyDeployedDirectory = harmonyDeployedDirectory
         ios = .init(executor: executor)
         harmony = .init(executor: executor)
     }
@@ -80,13 +85,58 @@ public final class MobileObservationDriver: NativeObservationDriver {
             let output = try text(android(session).buildADBCommand(device: device, args: ["shell", "wm", "density"], host: nil))
             density = output.matches(of: /(?:Physical|Override) density:\s*([0-9]+)/).last.flatMap { Double($0.1) }
         } else {
-            let output = try text(hdc(session, ["shell", "param", "get", "const.display.density"]))
-            density = Double(output)
+            density = harmonyDensity(session)
         }
         guard let density, (60...1600).contains(density) else {
             throw LiveRuntimeError.ioFailed("Cannot verify the guest display density.")
         }
         return density / 160
+    }
+
+    private func harmonyDensity(_ session: LiveSession) -> Double? {
+        // 1. Live guest sysparam (supported on physical devices and newer images).
+        if let spec = try? hdc(session, ["shell", "param", "get", "const.display.density"]),
+           let output = try? text(spec),
+           let value = Double(output), (60...1600).contains(value) {
+            return value
+        }
+        // 2. DevEco Studio emulator config.ini (`hw.lcd.density=<dpi>`), used by
+        //    HarmonyOS 5.0.5 (API 17) where `const.display.density` returns errNum:1002.
+        if let emulatorName = session.metadata["emulatorName"],
+           !emulatorName.isEmpty,
+           !emulatorName.contains("/"),
+           !emulatorName.contains("..") {
+            let configURL = harmonyDeployedDirectory.appending(path: "\(emulatorName)/config.ini")
+            if let contents = try? String(contentsOf: configURL, encoding: .utf8),
+               let value = Self.parseHarmonyConfigDensity(contents), (60...1600).contains(value) {
+                return value
+            }
+        }
+        // 3. DisplayManagerService dump fallback if DPI is advertised there.
+        if let spec = try? hdc(session, ["shell", "hidumper", "-s", "DisplayManagerService", "-a", "-a"]),
+           let output = try? text(spec),
+           let value = Self.parseHidumperDensity(output), (60...1600).contains(value) {
+            return value
+        }
+        return nil
+    }
+
+    static func parseHarmonyConfigDensity(_ content: String) -> Double? {
+        for rawLine in content.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("hw.lcd.density=") else { continue }
+            let rawValue = line.dropFirst("hw.lcd.density=".count).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let value = Double(rawValue) { return value }
+        }
+        return nil
+    }
+
+    static func parseHidumperDensity(_ output: String) -> Double? {
+        if let match = output.firstMatch(of: /(?i)(?:densityDpi|dpi|density)\s*[:=]\s*([0-9]+(?:\.[0-9]+)?)/),
+           let value = Double(match.1) {
+            return value
+        }
+        return nil
     }
 
     #if !FABER_APP_STORE

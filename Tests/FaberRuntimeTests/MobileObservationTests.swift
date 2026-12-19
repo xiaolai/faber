@@ -513,4 +513,69 @@ extension MobileObservationTests {
         #expect(mock.executedSpecs.filter { $0.arguments.contains("shutdown") }.count == (raced ? 0 : 1))
         #expect(mock.executedSpecs.filter { $0.arguments == ["simctl", "list", "devices", "-j"] }.count == (raced ? 0 : 1))
     }
+
+    @Test("HarmonyOS density falls back to emulator config.ini hw.lcd.density when const.display.density fails (#2290)")
+    func harmonyDensityFallback() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appending(path: "faber-harmony-density-\(UUID().uuidString)")
+        let hvdDir = tempRoot.appending(path: "faber_harmony")
+        try FileManager.default.createDirectory(at: hvdDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+        try """
+        name=faber_harmony
+        os.apiVersion=17
+        hw.lcd.density=560
+        hw.lcd.single.width=1320
+        """.write(to: hvdDir.appending(path: "config.ini"), atomically: true, encoding: .utf8)
+
+        let png = Data([
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+            0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+            0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+            0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+            0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ])
+        let mock = MockCommandExecutor { spec in
+            if spec.arguments.contains("const.display.density") {
+                return .init(exitCode: 0, stdoutString: #"Get parameter "const.display.density" fail! errNum is:1002!"#)
+            }
+            if spec.arguments.contains("recv"), let localPath = spec.arguments.last {
+                try? png.write(to: URL(fileURLWithPath: localPath))
+                return .init(exitCode: 0)
+            }
+            return .init(exitCode: 0)
+        }
+        let session = LiveSession(
+            sessionId: "harmony-density-test",
+            platform: .harmony,
+            device: "127.0.0.1:14899",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["target": "127.0.0.1:14899", "emulatorName": "faber_harmony", "canary": "sampled"]
+        )
+        let driver = MobileObservationDriver(executor: mock, harmonyDeployedDirectory: tempRoot)
+        let frame = try driver.frame(session)
+        #expect(frame.scale == 3.5)
+
+        // Missing config.ini + failing const.display.density + empty hidumper must still fail strictly.
+        let missingSession = LiveSession(
+            sessionId: "harmony-density-missing",
+            platform: .harmony,
+            device: "127.0.0.1:14899",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: ["target": "127.0.0.1:14899", "emulatorName": "nonexistent_hvd", "canary": "sampled"]
+        )
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try driver.frame(missingSession)
+        }
+    }
 }
