@@ -353,6 +353,16 @@ struct StudioViewModelTests {
         // Craft audit report is populated cleanly.
         #expect(vm.craftAuditReport.inkCoverage16px >= 0.0)
         #expect(vm.craftAuditReport.strokeSurvival18px >= 0.0)
+        vm.selectedMaskPlatform = .androidCircle
+        let androidWarning = vm.craftAuditReport.warnings.contains { $0.checkID == .androidSafeZoneClipping }
+        #expect(vm.activeMaskOverflow?.warning == androidWarning)
+        #expect(vm.activeMaskOverflow?.percent == vm.craftAuditReport.androidSafeZoneOverflowRatio * 100)
+        vm.selectedMaskPlatform = .webMaskable
+        let webWarning = vm.craftAuditReport.warnings.contains { $0.checkID == .pwaMaskableSafeZoneClipping }
+        #expect(vm.activeMaskOverflow?.warning == webWarning)
+        #expect(vm.activeMaskOverflow?.percent == vm.craftAuditReport.pwaSafeZoneOverflowRatio * 100)
+        vm.selectedMaskPlatform = .appleSquircle
+        #expect(vm.activeMaskOverflow == nil)
     }
 
     @Test("Background Fill Studio switches cleanly across Solid, Gradient, and Texture with curated palettes and undo")

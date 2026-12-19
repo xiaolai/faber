@@ -1,0 +1,52 @@
+// Binary64 bit patterns are monotone for finite nonnegative measurements.
+// Contrast zero denotes no background sample. No decimal rounding occurs.
+#[total]
+pub fn ink(value: u64) -> bool
+    ensures { result ≡ true → value < 4599976659396224614 }
+    ensures { value < 4599976659396224614 → result ≡ true }
+{
+    value < 4599976659396224614
+}
+
+#[total]
+pub fn stroke(value: u64) -> bool
+    ensures { result ≡ true → value < 4603579539098121011 }
+    ensures { value < 4603579539098121011 → result ≡ true }
+{
+    value < 4603579539098121011
+}
+
+#[total]
+pub fn clipped(value: u64) -> bool
+    ensures { result ≡ true → 4581421828931458171 < value }
+    ensures { 4581421828931458171 < value → result ≡ true }
+{
+    value > 4581421828931458171
+}
+
+#[total]
+pub fn contrast(value: u64) -> bool
+    ensures { result ≡ true → (0 < value) × (value < 4612811918334230528) }
+    ensures { (0 < value) → (value < 4612811918334230528) → result ≡ true }
+    ensures { value ≡ 0 → result ≡ false }
+{
+    (value > 0) & (value < 4612811918334230528)
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let coverage: u64 = fields.next().unwrap().parse().unwrap();
+        let survival: u64 = fields.next().unwrap().parse().unwrap();
+        let android: u64 = fields.next().unwrap().parse().unwrap();
+        let pwa: u64 = fields.next().unwrap().parse().unwrap();
+        let light: u64 = fields.next().unwrap().parse().unwrap();
+        let dark: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        println!("{} {} {} {} {} {}", ink(coverage) as u64, stroke(survival) as u64,
+            clipped(android) as u64, clipped(pwa) as u64, contrast(light) as u64, contrast(dark) as u64);
+    }
+}

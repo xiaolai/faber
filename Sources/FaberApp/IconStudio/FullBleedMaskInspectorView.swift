@@ -427,11 +427,11 @@ struct FullBleedMaskInspectorView: View {
                 telemetryPill(label: "Bleed Trim", value: trimPercent)
                 telemetryPill(label: "16px Ink", value: "\(ink16Percent)%")
 
-                if let overflow = viewModel.activeMaskSafeZoneOverflowPercent {
+                if let overflow = viewModel.activeMaskOverflow {
                     telemetryPill(
                         label: "Overflow",
-                        value: String(format: "%.1f%%", overflow),
-                        isWarning: overflow > OpticalCraftAuditor.maxSafeZoneOverflowRatio * 100.0
+                        value: String(format: "%.1f%%", overflow.percent),
+                        isWarning: overflow.warning
                     )
                 }
             }

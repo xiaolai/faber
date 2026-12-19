@@ -784,15 +784,20 @@ final class StudioViewModel {
     }
 
     /// Returns safe-zone overflow percentage for circular-safe-zone platforms when audited.
-    var activeMaskSafeZoneOverflowPercent: Double? {
+    var activeMaskOverflow: (percent: Double, warning: Bool)? {
+        let measurement: Double
+        let check: OpticalCraftCheckID
         switch selectedMaskPlatform {
         case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
-            return craftAuditReport.androidSafeZoneOverflowRatio * 100.0
+            measurement = craftAuditReport.androidSafeZoneOverflowRatio
+            check = .androidSafeZoneClipping
         case .webMaskable:
-            return craftAuditReport.pwaSafeZoneOverflowRatio * 100.0
+            measurement = craftAuditReport.pwaSafeZoneOverflowRatio
+            check = .pwaMaskableSafeZoneClipping
         case .appleSquircle, .harmonyOS, .windowsUnplated:
             return nil
         }
+        return (measurement * 100, craftAuditReport.warnings.contains { $0.checkID == check })
     }
 
     func thumbnailImage(for layer: ForegroundLayer) -> CGImage? {

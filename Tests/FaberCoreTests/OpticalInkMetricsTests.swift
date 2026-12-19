@@ -5,6 +5,18 @@ import Testing
 
 @Suite("Optical Ink Metrics & Craft Auditor Tests")
 struct OpticalInkMetricsTests {
+    @Test func opticalThresholdsPreserveExactBoundaries() {
+        let none = OpticalCraftAuditor.checks(coverage: 0.35, survival: 0.60, android: 0.02,
+                                               pwa: 0.02, light: nil, dark: 2.5)
+        #expect(none.isEmpty)
+        let android = OpticalCraftAuditor.checks(coverage: 0.35.nextDown, survival: 0.60,
+                                                  android: 0.02.nextUp, pwa: 0, light: 2.5.nextDown, dark: nil)
+        #expect(android == [.tinySizeTooSmall, .androidSafeZoneClipping, .lowLightContrast])
+        let pwa = OpticalCraftAuditor.checks(coverage: 1, survival: 0.60.nextDown,
+                                              android: 0, pwa: 0.02.nextUp, light: 3, dark: 1)
+        #expect(pwa == [.thinStrokeCollapse, .pwaMaskableSafeZoneClipping, .lowDarkContrast])
+    }
+
     @Test("Tight alpha bounding box trims generous transparent padding")
     func tightAlphaBoundingBoxTrimsPadding() throws {
         // 256x256 canvas with a solid 80x80 square at (88, 88) => 69% transparent padding.

@@ -1,0 +1,6 @@
+[package]
+name = "faber-policy"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Portable optical craft decisions for Faber icons"

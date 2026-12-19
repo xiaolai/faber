@@ -1,5 +1,8 @@
 import CoreGraphics
 import Foundation
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 
 /// Severity level for an automated `OpticalCraftAuditor` diagnostic.
 public enum OpticalCraftSeverity: String, Codable, CaseIterable, Sendable, Hashable {
@@ -85,10 +88,39 @@ public struct OpticalCraftReport: Codable, Equatable, Sendable {
 /// 3. Android `66/108dp` Adaptive and W3C `80%` PWA Maskable safe-zone clipping.
 /// 4. Foreground-vs-background WCAG 2.1 relative luminance contrast (`< 2.5:1`) in Light & Dark modes.
 public enum OpticalCraftAuditor {
+    #if FABER_RUST_CORE
+    public static let minInkCoverage16px = faber_optical_limit_v1(0)
+    public static let minStrokeSurvival18px = faber_optical_limit_v1(1)
+    public static let maxSafeZoneOverflowRatio = faber_optical_limit_v1(2)
+    public static let minContrastRatio = faber_optical_limit_v1(3)
+    #else
     public static let minInkCoverage16px: Double = 0.35
     public static let minStrokeSurvival18px: Double = 0.60
     public static let maxSafeZoneOverflowRatio: Double = 0.02
     public static let minContrastRatio: Double = 2.5
+
+    #endif
+
+    static func checks(coverage: Double, survival: Double, android: Double, pwa: Double,
+                       light: Double?, dark: Double?) -> Set<OpticalCraftCheckID> {
+        #if FABER_RUST_CORE
+        let bits = faber_optical_warnings_v1(coverage, survival, android, pwa, light ?? 0, dark ?? 0)
+        let ids: [OpticalCraftCheckID] = [
+            .tinySizeTooSmall, .thinStrokeCollapse, .androidSafeZoneClipping,
+            .pwaMaskableSafeZoneClipping, .lowLightContrast, .lowDarkContrast
+        ]
+        return Set(ids.enumerated().compactMap { bits & (1 << $0.offset) == 0 ? nil : $0.element })
+        #else
+        var flags = Set<OpticalCraftCheckID>()
+        if coverage < minInkCoverage16px { flags.insert(.tinySizeTooSmall) }
+        if survival < minStrokeSurvival18px { flags.insert(.thinStrokeCollapse) }
+        if android > maxSafeZoneOverflowRatio { flags.insert(.androidSafeZoneClipping) }
+        if pwa > maxSafeZoneOverflowRatio { flags.insert(.pwaMaskableSafeZoneClipping) }
+        if let light, light < minContrastRatio { flags.insert(.lowLightContrast) }
+        if let dark, dark < minContrastRatio { flags.insert(.lowDarkContrast) }
+        return flags
+        #endif
+    }
 
     private static var sRGBColorSpace: CGColorSpace {
         CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
@@ -168,9 +200,16 @@ public enum OpticalCraftAuditor {
 
         var warnings: [OpticalCraftWarning] = []
 
-        // 1. 16px Tiny-Size Legibility
         let coverage16 = measure16pxInkBoxCoverage(foreground: foreground)
-        if coverage16 < minInkCoverage16px {
+        let survival18 = measure18pxStrokeSurvival(foreground: foreground, traySpec: traySpec)
+        let (androidOverflow, pwaOverflow) = measureSafeZoneOverflow(foreground: foreground)
+        let lightContrast = lightBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
+        let darkContrast = darkBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
+        let flags = checks(coverage: coverage16, survival: survival18,
+                           android: androidOverflow, pwa: pwaOverflow, light: lightContrast, dark: darkContrast)
+
+        // 1. 16px Tiny-Size Legibility
+        if flags.contains(.tinySizeTooSmall) {
             let pct = Int((coverage16 * 100.0).rounded())
             warnings.append(
                 OpticalCraftWarning(
@@ -183,8 +222,7 @@ public enum OpticalCraftAuditor {
         }
 
         // 2. 18pt Thin-Stroke Collapse
-        let survival18 = measure18pxStrokeSurvival(foreground: foreground, traySpec: traySpec)
-        if survival18 < minStrokeSurvival18px {
+        if flags.contains(.thinStrokeCollapse) {
             let lossPct = Int(((1.0 - survival18) * 100.0).rounded())
             warnings.append(
                 OpticalCraftWarning(
@@ -197,8 +235,7 @@ public enum OpticalCraftAuditor {
         }
 
         // 3. Adaptive (66/108dp) & PWA Maskable (80%) Safe-Zone Clipping
-        let (androidOverflow, pwaOverflow) = measureSafeZoneOverflow(foreground: foreground)
-        if androidOverflow > maxSafeZoneOverflowRatio {
+        if flags.contains(.androidSafeZoneClipping) {
             let pct = Int((androidOverflow * 100.0).rounded())
             warnings.append(
                 OpticalCraftWarning(
@@ -209,7 +246,7 @@ public enum OpticalCraftAuditor {
                 )
             )
         }
-        if pwaOverflow > maxSafeZoneOverflowRatio {
+        if flags.contains(.pwaMaskableSafeZoneClipping) {
             let pct = Int((pwaOverflow * 100.0).rounded())
             warnings.append(
                 OpticalCraftWarning(
@@ -222,8 +259,7 @@ public enum OpticalCraftAuditor {
         }
 
         // 4. Light & Dark Foreground-vs-Background WCAG Luminance Contrast
-        let lightContrast = lightBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
-        if let ratio = lightContrast, ratio < minContrastRatio {
+        if let ratio = lightContrast, flags.contains(.lowLightContrast) {
             let formatted = String(format: "%.2f:1", locale: Locale(identifier: "en_US_POSIX"), ratio)
             warnings.append(
                 OpticalCraftWarning(
@@ -235,8 +271,7 @@ public enum OpticalCraftAuditor {
             )
         }
 
-        let darkContrast = darkBackground.flatMap { measureContrastRatio(foreground: foreground, background: $0) }
-        if let ratio = darkContrast, ratio < minContrastRatio {
+        if let ratio = darkContrast, flags.contains(.lowDarkContrast) {
             let formatted = String(format: "%.2f:1", locale: Locale(identifier: "en_US_POSIX"), ratio)
             warnings.append(
                 OpticalCraftWarning(
