@@ -137,3 +137,21 @@ bool faber_icon_bake_v1(double);
 typedef struct { size_t size; double scale,radians; } FaberIconRotation;
 FaberIconRotation faber_icon_rotation_v1(size_t,size_t,double,double);
 size_t faber_icon_unique_v1(const uint8_t*,size_t,const uint8_t*,size_t,uint8_t*,size_t);
+typedef struct {
+    uint16_t pixels,scale;
+    bool opaque;
+    const char *label,*prefix,*idiom,*platform;
+} FaberAppleSlot;
+FaberAppleSlot faber_icon_apple_slot_v1(uint8_t,size_t);
+const char *faber_icon_apple_label_v1(uint8_t);
+size_t faber_icon_apple_pixels_v1(int64_t,int64_t,int64_t);
+uint8_t faber_icon_import_kind_v1(bool,bool,bool);
+bool faber_icon_tray_merge_v1(bool,bool,bool);
+bool faber_icon_perimeter_v1(const uint8_t*,size_t,size_t,size_t);
+typedef struct {
+    size_t size;
+    double scale;
+    bool glass,contact;
+    const char *prefix,*ext;
+} FaberIconImportPlan;
+FaberIconImportPlan faber_icon_import_plan_v1(uint8_t,bool,bool);

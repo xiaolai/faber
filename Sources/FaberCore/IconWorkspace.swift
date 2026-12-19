@@ -144,16 +144,19 @@ package final class IconWorkspace {
         let preservedBundleID = project.bundleIdentifier
         let preservedTray = project.trayIcon
         let preservedTrayAssetName = customTrayAssetName
-        let preservedTrayAssetData: (String, Data)? = {
-            if case .customAsset(let path) = preservedTray.source, let data = assets[path] {
-                return (path, data)
+        func mergeTray(into next: inout [String: Data]) {
+            let path = TrayIconRenderer.trayAsset(preservedTray.source, resolve: true).path
+            let data = path.flatMap { assets[$0] }
+            let occupied = path.flatMap { next[$0] } != nil
+            if faber_icon_tray_merge_v1(data != nil, occupied, path != nil), let path, let data {
+                next[path] = data
             }
-            return nil
-        }()
+        }
 
         do {
-            switch icon.kind {
-            case .appleIconBundle:
+            let kind = faber_icon_import_kind_v1(icon.kind == .appleIconBundle, icon.kind == .macICNS, icon.kind == .vectorSVG)
+            switch kind {
+            case 1:
                 let bundle = try AppleIconBundleCodec.read(from: icon.url)
                 var reconstructed = AppleIconBundleCodec.reconstructProject(
                     from: bundle,
@@ -164,59 +167,49 @@ package final class IconWorkspace {
                 reconstructed.trayIcon = preservedTray
 
                 var nextAssets = bundle.assets
-                if let (trayPath, trayData) = preservedTrayAssetData, nextAssets[trayPath] == nil {
-                    nextAssets[trayPath] = trayData
-                }
-
+                mergeTray(into: &nextAssets)
                 assets = nextAssets
                 project = reconstructed
                 hiddenLayerIDs = []
                 selectedLayerID = reconstructed.foregroundLayers.first?.id
                 sampledTextureName = nil
 
-            case .appIconSet, .rasterImage, .vectorSVG, .macICNS:
+            default:
                 let rawData = try Data(contentsOf: icon.url)
                 let decodedImage: CGImage
                 let assetData: Data
-                let assetExt: String
 
-                if icon.kind == .macICNS {
+                if kind == 2 {
                     guard let icnsImage = ProjectIconDiscovery.decodeHighestResolutionICNS(from: rawData) else {
                         throw LayerNormalizerError.imageDecodingFailed
                     }
                     decodedImage = icnsImage
                     assetData = try LayerNormalizer.pngData(from: icnsImage)
-                    assetExt = "png"
-                } else if icon.kind == .vectorSVG {
+                } else if kind == 3 {
                     decodedImage = try LayerNormalizer.cgImage(from: rawData)
                     assetData = rawData
-                    assetExt = "svg"
                 } else {
                     decodedImage = try LayerNormalizer.cgImage(from: rawData)
                     assetData = try LayerNormalizer.pngData(from: decodedImage)
-                    assetExt = "png"
                 }
 
-                let isTransparentSubject = Self.hasTransparentPerimeter(decodedImage)
-                let safeAssetName = "project_icon_\(UUID().uuidString.prefix(8).lowercased()).\(assetExt)"
+                let plan = faber_icon_import_plan_v1(0, Self.hasTransparentPerimeter(decodedImage), kind == 3)
+                let safeAssetName = plan.assetName
                 let layer = ForegroundLayer(
                     name: icon.displayName,
                     assetPath: safeAssetName,
-                    scale: isTransparentSubject ? ForegroundLayer.studioScale : 1.0,
+                    scale: plan.scale,
                     offsetX: 0,
                     offsetY: 0,
                     rotationDegrees: 0,
                     opacity: 1.0,
-                    glass: isTransparentSubject,
+                    glass: plan.glass,
                     specular: false,
-                    contactShadow: isTransparentSubject ? .defaultContact : .none
+                    contactShadow: plan.contact ? .defaultContact : .none
                 )
 
                 var nextAssets: [String: Data] = [safeAssetName: assetData]
-                if let (trayPath, trayData) = preservedTrayAssetData {
-                    nextAssets[trayPath] = trayData
-                }
-
+                mergeTray(into: &nextAssets)
                 assets = nextAssets
                 project = IconProject(
                     name: preservedName,
@@ -253,11 +246,11 @@ package final class IconWorkspace {
         let assetName: String
         let payload: Data
         if trayIcon.kind == .vectorSVG, SafeFileIO.isValidSVGData(rawData) {
-            assetName = "tray_project_\(UUID().uuidString.prefix(8).lowercased()).svg"
+            assetName = faber_icon_import_plan_v1(1, false, true).assetName
             payload = rawData
         } else if let cg = try? LayerNormalizer.cgImage(from: rawData),
                   let png = try? LayerNormalizer.pngData(from: cg) {
-            assetName = "tray_project_\(UUID().uuidString.prefix(8).lowercased()).png"
+            assetName = faber_icon_import_plan_v1(1, false, false).assetName
             payload = png
         } else {
             return
@@ -294,15 +287,9 @@ package final class IconWorkspace {
             return true
         }
         guard ok else { return false }
-        let samplePoints: [(Int, Int)] = [
-            (0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1),
-            (w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2),
-        ]
-        let packed = samplePoints.reduce(UInt64(0)) { acc, point in
-            (acc << 8) | UInt64(pixels[(point.1 * w + point.0) * 4 + 3])
-        }
-        return faber_icon_subject_v1(packed)
+        return faber_icon_perimeter_v1(pixels, pixels.count, w, h)
     }
+
     package func toggleLayerVisibility(_ id: UUID) {
         guard let index = project.foregroundLayers.firstIndex(where: { $0.id == id }) else { return }
         project.applyLayers(.toggle, index: index, selection: &selectedLayerID, hidden: &hiddenLayerIDs)
@@ -404,14 +391,15 @@ extension IconWorkspace {
 extension IconWorkspace {
     package static func sampleTexture(from url: URL) async throws -> (assetName: String, pngData: Data, displayName: String) {
         return try await Task.detached(priority: .userInitiated) {
+            let plan = faber_icon_import_plan_v1(2, false, false)
             let data = try Data(contentsOf: url)
             let source = try LayerNormalizer.cgImage(from: data)
             let sampled = try BackgroundTextureSampler.sampleFullBleedTexture(
                 from: source,
-                canvasSize: IconProject.defaultCanvasSize
+                canvasSize: plan.size
             )
             let png = try LayerNormalizer.pngData(from: sampled)
-            let uniqueName = "bg_sampled_\(UUID().uuidString.prefix(8).lowercased()).png"
+            let uniqueName = plan.assetName
             return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
         }.value
     }
@@ -420,26 +408,27 @@ extension IconWorkspace {
 extension IconWorkspace {
     package static func foreground(from url: URL) async throws -> (layer: ForegroundLayer, pngData: Data, method: SubjectCutoutMethod) {
         return try await Task.detached(priority: .userInitiated) {
+            let plan = faber_icon_import_plan_v1(3, false, false)
             let data = try Data(contentsOf: url)
             let source = try LayerNormalizer.cgImage(from: data)
             let cutout = try SubjectCutoutEngine.extractForeground(
                 from: source,
-                canvasSize: IconProject.defaultCanvasSize
+                canvasSize: plan.size
             )
             let png = try LayerNormalizer.pngData(from: cutout.image)
-            let uniqueName = "fg_\(UUID().uuidString.prefix(8).lowercased()).png"
+            let uniqueName = plan.assetName
             let displayName = url.deletingPathExtension().lastPathComponent
             let layer = ForegroundLayer(
                 name: displayName.isEmpty ? "Imported Layer" : displayName,
                 assetPath: uniqueName,
-                scale: ForegroundLayer.studioScale,
+                scale: plan.scale,
                 offsetX: 0,
                 offsetY: 0,
                 rotationDegrees: 0,
                 opacity: 1.0,
-                glass: true,
+                glass: plan.glass,
                 specular: false,
-                contactShadow: .defaultContact
+                contactShadow: plan.contact ? .defaultContact : .none
             )
             return (layer, png, cutout.method)
         }.value
@@ -449,14 +438,15 @@ extension IconWorkspace {
 extension IconWorkspace {
     package static func tray(from url: URL) async throws -> (assetName: String, pngData: Data, displayName: String) {
         return try await Task.detached(priority: .userInitiated) {
+            let plan = faber_icon_import_plan_v1(4, false, false)
             let data = try Data(contentsOf: url)
             let source = try LayerNormalizer.cgImage(from: data)
             let cutout = try SubjectCutoutEngine.extractForeground(
                 from: source,
-                canvasSize: 256
+                canvasSize: plan.size
             )
             let png = try LayerNormalizer.pngData(from: cutout.image)
-            let uniqueName = "tray_\(UUID().uuidString.prefix(8).lowercased()).png"
+            let uniqueName = plan.assetName
             return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
         }.value
     }
@@ -606,5 +596,12 @@ extension IconWorkspace {
                 if !Task.isCancelled { onError(error) }
             }
         }
+    }
+}
+
+private extension FaberIconImportPlan {
+    var assetName: String {
+        let id = UUID().uuidString.prefix(8).lowercased()
+        return "\(String(cString: prefix))\(id).\(String(cString: ext))"
     }
 }

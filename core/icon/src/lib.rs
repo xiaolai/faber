@@ -1,4 +1,5 @@
 //! Decisions for an icon document. The caller supplies normalized metadata and layer ranks.
+pub mod apple_slots;
 pub mod artwork;
 pub mod bundle;
 pub mod compositor;

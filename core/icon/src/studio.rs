@@ -51,7 +51,7 @@ pub fn link(
     }
 }
 pub fn perimeter(alpha: [u8; 8]) -> bool {
-    alpha.iter().filter(|&&a| a < 245).count() >= 4
+    alpha_subject(alpha.iter().filter(|&&a| a < 245).count() as u64)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -217,6 +217,88 @@ pub fn candidate(relative: &str, size: u32) -> Option<Candidate> {
         score,
     })
 }
+pub fn alpha_subject(low: u64) -> bool {
+    low >= 4
+}
+
+#[no_mangle]
+pub extern "C" fn faber_icon_import_kind_v1(bundle: bool, icns: bool, svg: bool) -> u8 {
+    match (bundle, icns, svg) {
+        (true, ..) => 1,
+        (_, true, _) => 2,
+        (_, _, true) => 3,
+        _ => 4,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_icon_tray_merge_v1(preserved: bool, collision: bool, custom: bool) -> bool {
+    preserved && !collision && custom
+}
+
+/// # Safety
+/// Readable, tightly packed RGBA buffer of len bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_perimeter_v1(
+    data: *const u8,
+    len: usize,
+    w: usize,
+    h: usize,
+) -> bool {
+    if data.is_null()
+        || len == 0
+        || len > isize::MAX as usize
+        || w.checked_mul(h).and_then(|n| n.checked_mul(4)) != Some(len)
+    {
+        return false;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, len) };
+    let points = [
+        (0, 0),
+        (w - 1, 0),
+        (0, h - 1),
+        (w - 1, h - 1),
+        (w / 2, 0),
+        (w / 2, h - 1),
+        (0, h / 2),
+        (w - 1, h / 2),
+    ];
+    perimeter(points.map(|(x, y)| bytes[(y * w + x) * 4 + 3]))
+}
+
+#[repr(C)]
+pub struct ImportPlan {
+    pub size: usize,
+    pub scale: f64,
+    pub glass: bool,
+    pub contact: bool,
+    pub prefix: *const std::ffi::c_char,
+    pub ext: *const std::ffi::c_char,
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_import_plan_v1(kind: u8, transparent: bool, svg: bool) -> ImportPlan {
+    let prefix = match kind {
+        0 => c"project_icon_",
+        1 => c"tray_project_",
+        2 => c"bg_sampled_",
+        3 => c"fg_",
+        _ => c"tray_",
+    };
+    let subject = transparent || kind == 3;
+    ImportPlan {
+        size: if kind == 4 { 256 } else { 1024 },
+        scale: if subject {
+            crate::document::RESET[0]
+        } else {
+            1.
+        },
+        glass: subject,
+        contact: subject,
+        prefix: prefix.as_ptr(),
+        ext: if svg { c"svg" } else { c"png" }.as_ptr(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

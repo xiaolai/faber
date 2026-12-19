@@ -242,7 +242,8 @@ public enum AppleIconCompiler {
 
         // Pure-CoreGraphics fallback when Icon Composer.app / ictool is absent or running inside App Sandbox.
         let bundle = try AppleIconBundleCodec.read(from: iconBundleURL)
-        let targetPixels = max(1, max(width, height) * max(1, scale))
+        let targetPixels = faber_icon_apple_pixels_v1(Int64(width), Int64(height), Int64(scale))
+        guard targetPixels > 0 else { throw IconCompositorError.invalidCanvasSize(max(width, height)) }
         let fallbackProject = reconstructProject(from: bundle, canvasSize: targetPixels)
         let rendered = try IconCompositor.renderMacOSDockComposite(
             project: fallbackProject,
@@ -417,93 +418,32 @@ public enum AppleIconCompiler {
             }
         }
 
-        if let macMaster {
-            let macSlots = IconRenditions.mac.slots
-            for slot in macSlots {
-                let filename = "icon_mac_\(slot.size)@\(slot.scale).png"
+        let families: [(AppleIconPlatform, UInt8)] = [(.macOS, 1), (.iOS, 2), (.iPadOS, 3), (.watchOS, 4)]
+        for (platform, family) in families where platformSet.contains(platform) {
+            var index = 0
+            while true {
+                let slot = faber_icon_apple_slot_v1(family, index)
+                guard slot.pixels > 0 else { break }
+                index += 1
+                let size = String(cString: slot.label)
+                let scale = slot.scale == 0 ? nil : "\(slot.scale)x"
+                let os = String(cString: slot.platform)
+                let suffix = scale.map { "@" + $0 } ?? ""
+                let filename = "icon_\(String(cString: slot.prefix))_\(size)\(suffix).png"
+                guard let master = slot.opaque ? fullBleedMaster : macMaster else {
+                    throw AppleIconCompilerError.emptyPlatforms
+                }
                 try writeSlot(
                     filename: filename,
-                    pixels: slot.pixels,
-                    master: macMaster,
-                    opaque: false,
+                    pixels: Int(slot.pixels),
+                    master: master,
+                    opaque: slot.opaque,
                     entry: AppIconContentsImage(
-                        filename: filename,
-                        idiom: "mac",
-                        platform: nil,
-                        scale: slot.scale,
-                        size: slot.size
+                        filename: filename, idiom: String(cString: slot.idiom),
+                        platform: os.isEmpty ? nil : os, scale: scale, size: size
                     )
                 )
             }
-        }
-
-        if platformSet.contains(.iOS), let fullBleedMaster {
-            try writeSlot(
-                filename: "icon_ios_1024x1024.png",
-                pixels: 1024,
-                master: fullBleedMaster,
-                opaque: true,
-                entry: AppIconContentsImage(
-                    filename: "icon_ios_1024x1024.png",
-                    idiom: "universal",
-                    platform: "ios",
-                    scale: nil,
-                    size: "1024x1024"
-                )
-            )
-            let iosSlots = IconRenditions.ios.slots
-            for slot in iosSlots {
-                let filename = "icon_ios_\(slot.size)@\(slot.scale).png"
-                try writeSlot(
-                    filename: filename,
-                    pixels: slot.pixels,
-                    master: fullBleedMaster,
-                    opaque: true,
-                    entry: AppIconContentsImage(
-                        filename: filename,
-                        idiom: "iphone",
-                        platform: nil,
-                        scale: slot.scale,
-                        size: slot.size
-                    )
-                )
-            }
-        }
-
-        if platformSet.contains(.iPadOS), let fullBleedMaster {
-            let ipadSlots = IconRenditions.ipad.slots
-            for slot in ipadSlots {
-                let filename = "icon_ipad_\(slot.size)@\(slot.scale).png"
-                try writeSlot(
-                    filename: filename,
-                    pixels: slot.pixels,
-                    master: fullBleedMaster,
-                    opaque: true,
-                    entry: AppIconContentsImage(
-                        filename: filename,
-                        idiom: "ipad",
-                        platform: nil,
-                        scale: slot.scale,
-                        size: slot.size
-                    )
-                )
-            }
-        }
-
-        if platformSet.contains(.watchOS), let fullBleedMaster {
-            try writeSlot(
-                filename: "icon_watchos_1024x1024.png",
-                pixels: 1024,
-                master: fullBleedMaster,
-                opaque: true,
-                entry: AppIconContentsImage(
-                    filename: "icon_watchos_1024x1024.png",
-                    idiom: "universal",
-                    platform: "watchos",
-                    scale: nil,
-                    size: "1024x1024"
-                )
-            )
         }
 
         let contents = AppIconContents(
@@ -558,15 +498,15 @@ public enum AppleIconCompiler {
         let pdfSource = try TrayIconRenderer.renderTrayImage(
             project: project,
             assets: assets,
-            size: 54,
+            size: slots[slots.count - 1].pixels,
             tintColor: TrayIconRenderer.blackTint
         )
-        let pdfData = try TrayIconRenderer.encodeTemplatePDF(image: pdfSource, pointSize: 18.0)
+        let pdfData = try TrayIconRenderer.encodeTemplatePDF(image: pdfSource, pointSize: Double(slots[0].pixels))
         let pdfURL = imagesetURL.appendingPathComponent("MenuBarIconTemplate.pdf", isDirectory: false)
         try pdfData.write(to: pdfURL, options: .atomic)
         generatedFiles.append(pdfURL)
 
-        let renderingIntent = (project.trayIcon.renderingMode == .templateMonochrome) ? "template" : "original"
+        let renderingIntent = String(cString: faber_icon_apple_label_v1(project.trayIcon.renderingMode == .templateMonochrome ? 4 : 5))
         let contents = MenuBarImagesetContents(
             images: imageEntries,
             info: AppIconContentsInfo(author: "faber", version: 1),
@@ -589,12 +529,13 @@ public enum AppleIconCompiler {
     // MARK: - Internal Helpers
 
     private static func ictoolRendition(for appearance: IconAppearance) -> String {
-        switch appearance {
-        case .defaultLight: return "Default"
-        case .dark: return "Dark"
-        case .clear: return "ClearLight"
-        case .tinted: return "TintedDark"
+        let id: UInt8 = switch appearance {
+        case .defaultLight: 0
+        case .dark: 1
+        case .clear: 2
+        case .tinted: 3
         }
+        return String(cString: faber_icon_apple_label_v1(id))
     }
 
     private static func reconstructProject(from bundle: AppleIconBundle, canvasSize: Int) -> IconProject {
