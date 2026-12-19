@@ -107,3 +107,8 @@ bool faber_smoke_trace_v1(const FaberSmokeEvidence *,size_t count,size_t routes,
 bool faber_smoke_confirm_v1(bool owned,bool identity,bool stable,bool verified,bool frame,bool distinct);
 uint8_t faber_smoke_observe_v1(bool session,bool epoch,bool platform,bool complete,bool sampled);
 bool faber_smoke_digest_v1(const uint8_t *,size_t);
+bool faber_finding_v1(bool rule,bool element,int64_t line,bool muted,bool rubric,bool advisory);
+typedef struct { double x,y; size_t count; int64_t width,height; bool node,parent,empty_rule,empty_identity,newline; } FaberPinInput;
+bool faber_pin_admit_v1(FaberPinInput);
+uint8_t faber_pin_match_v1(bool stable,size_t matches,bool reference,bool audit,size_t rules);
+uint8_t faber_toggle_v1(const uint8_t *,size_t);

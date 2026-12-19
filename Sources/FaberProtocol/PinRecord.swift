@@ -53,11 +53,14 @@ public struct PinRecord: Codable, Hashable, Sendable {
                 nodeCrop: String, contextCrop: String, reproduce: String,
                 beforeSha256: String? = nil, afterSha256: String? = nil, verifyState: Verification? = nil,
                 status: Status = .open, createdAt: String? = nil, resolvedAt: String? = nil, resolvedSha: String? = nil) throws {
-        guard (0...1).contains(nx), (0...1).contains(ny), scenario.viewport.count == 2,
-              scenario.viewport.allSatisfy({ (1...65535).contains($0) }), node?.ref.map(isElementRef) != false,
-              node?.parentRef.map(isElementRef) != false, !measuredRuleIds.contains(""),
-              ![pinId, projectId, session, targetId, screenId, nodeCrop, contextCrop, reproduce].contains(""),
-              note?.contains(where: \.isNewline) != true else {
+        let identity = [pinId, projectId, session, targetId, screenId, nodeCrop, contextCrop, reproduce]
+        let input = FaberPinInput(x: nx, y: ny, count: scenario.viewport.count,
+                                  width: Int64(scenario.viewport.first ?? 0), height: Int64(scenario.viewport.last ?? 0),
+                                  node: node?.ref.map(isElementRef) != false,
+                                  parent: node?.parentRef.map(isElementRef) != false,
+                                  empty_rule: measuredRuleIds.contains(""), empty_identity: identity.contains(""),
+                                  newline: note?.contains(where: \.isNewline) == true)
+        guard faber_pin_admit_v1(input) else {
             throw AgentContractError.invalid("invalid pin identity, location, note or reproduction evidence")
         }
         self.pinId = pinId
@@ -111,9 +114,9 @@ public struct PinRecord: Codable, Hashable, Sendable {
 
 extension PinRecord {
     package func matchingNode(in observation: InspectObservation) -> InspectNode? {
-        guard let node, let stableID = node.nativeId, !stableID.isEmpty else { return nil }
+        guard let node, let stableID = node.nativeId else { return nil }
         let matches = observation.nodes.filter { $0.nativeId == stableID && $0.role == node.role }
-        return matches.count == 1 ? matches.first : nil
+        return faber_pin_match_v1(!stableID.isEmpty, matches.count, false, false, 0) != 0 ? matches.first : nil
     }
 
     package static func verdict(eligible: Bool, failed: Bool, complete: Bool) -> Verification {
@@ -127,8 +130,10 @@ extension PinRecord {
     /// A cached audit can identify an outstanding finding. Only a fresh,
     /// comparable observation with positive measurements can clear one.
     package func cachedVerdict(observation: InspectObservation?, audit: AuditReceipt?) -> Verification {
-        guard let observation, let current = matchingNode(in: observation),
-              current.ref != nil, let audit, !measuredRuleIds.isEmpty else { return .needsALook }
+        let match = observation.flatMap(matchingNode)
+        let eligibility = faber_pin_match_v1(node?.nativeId?.isEmpty == false, match == nil ? 0 : 1,
+                                             match?.ref != nil, audit != nil, measuredRuleIds.count)
+        guard eligibility == 2, let current = match, let audit else { return .needsALook }
         let failed = WorkbenchWorkflow.pinRuleIDs(node: current, audit: audit).contains { measuredRuleIds.contains($0) }
         return Self.verdict(eligible: true, failed: failed, complete: false)
     }

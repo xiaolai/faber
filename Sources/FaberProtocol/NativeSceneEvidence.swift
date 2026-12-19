@@ -1,3 +1,5 @@
+import FaberRust
+
 /// Explicit toggle/checkbox state reported by the native accessibility bridge.
 /// Missing or unrecognized state from a legacy helper MUST decode as `.unknown`,
 /// never silently coerced to `.off` or `.on`.
@@ -9,42 +11,12 @@ public enum ToggleState: String, Codable, Hashable, Sendable {
     /// Parses raw accessibility values (boolean, numeric 0/1/2/mixed, or string) into explicit state.
     /// Mixed values (e.g. `2`, `-1`, `"mixed"`) and missing values always map to `.unknown`.
     public static func fromRawAXValue(_ raw: String?) -> ToggleState {
-        guard let raw else { return .unknown }
-        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "1", "true", "on":
-            return .on
-        case "0", "false", "off":
-            return .off
-        default:
-            return .unknown
+        let bytes = Array((raw ?? "").utf8)
+        switch faber_toggle_v1(bytes, bytes.count) {
+        case 1: return .on
+        case 2: return .off
+        default: return .unknown
         }
-    }
-}
-
-private extension String {
-    func trimmingCharacters(in set: WhitespaceSet) -> String {
-        var start = startIndex
-        var end = endIndex
-        while start < end, set.contains(self[start]) {
-            start = index(after: start)
-        }
-        while end > start {
-            let prev = index(before: end)
-            if set.contains(self[prev]) {
-                end = prev
-            } else {
-                break
-            }
-        }
-        return String(self[start..<end])
-    }
-}
-
-private enum WhitespaceSet {
-    case whitespacesAndNewlines
-
-    func contains(_ ch: Character) -> Bool {
-        ch.isWhitespace || ch.isNewline
     }
 }
 

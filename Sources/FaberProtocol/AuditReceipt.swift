@@ -27,10 +27,9 @@ public struct AuditFinding: Codable, Hashable, Sendable {
                 path: String? = nil, line: Int? = nil, snippet: String? = nil, legacyAlias: String? = nil,
                 ref: String? = nil, bounds: AgentRect? = nil, mutedReason: String? = nil,
                 officialCitation: String? = nil, nativeFix: String? = nil) throws {
-        guard !ruleId.isEmpty, ref.map(isElementRef) != false,
-              (line == nil || line! >= 0),
-              mutedReason?.allSatisfy(\.isWhitespace) != true,
-              tier != .rubric || confidence == .advisory else {
+        guard faber_finding_v1(!ruleId.isEmpty, ref.map(isElementRef) != false, Int64(line ?? 0),
+                              mutedReason?.allSatisfy(\.isWhitespace) != true,
+                              tier == .rubric, confidence == .advisory) else {
             throw AgentContractError.invalid("invalid audit identity, suppression reason or rubric confidence")
         }
         self.ruleId = ruleId

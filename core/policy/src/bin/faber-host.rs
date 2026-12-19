@@ -1,6 +1,7 @@
 use faber_policy::contour::*;
 use faber_policy::host::*;
 use faber_policy::native::*;
+use faber_policy::observation::*;
 use faber_policy::operations::*;
 use faber_policy::portable::*;
 use faber_policy::smoke::*;
@@ -76,6 +77,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_smoke_confirm_v1(a, b, c, d, e, f) as u8,
             faber_smoke_observe_v1(a, b, c, d, e),
             loopstep(op.parse()?, a, b),
+            faber_finding_v1(a, b, if c { 0 } else { -1 }, d, e, f) as u8,
+            pin(a, b, c, d, e, f) as u8,
+            faber_pin_match_v1(a, b as usize, c, d, e as usize),
+            toggle(a, b),
         ];
         println!("{out:?}");
     }
