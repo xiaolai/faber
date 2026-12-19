@@ -136,19 +136,24 @@ struct PreviewInputLayer: View {
     @FocusState private var acceptsKeys: Bool
     @State private var pointer: CGPoint?
     @State private var began: Date?
+    @State private var scrolling = false
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
-            Group {
+            ZStack {
                 if forwardsWheel {
                     ScrollView([.horizontal, .vertical]) {
                         Color.clear.frame(width: 65536, height: 65536)
                     }
+                    .focusable(false)
                     .defaultScrollAnchor(.center)
                     .scrollIndicators(.hidden)
+                    .onScrollPhaseChange { _, phase in
+                        scrolling = phase == .interacting || phase == .decelerating
+                    }
                     .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { old, new in
-                        guard let pointer, size.width > 0, size.height > 0 else { return }
+                        guard scrolling, let pointer, size.width > 0, size.height > 0 else { return }
                         let dx = (new.x - old.x) * CGFloat(source.width) / size.width
                         let dy = (new.y - old.y) * CGFloat(source.height) / size.height
                         guard abs(dx) + abs(dy) > 0, abs(dx) < CGFloat(source.width), abs(dy) < CGFloat(source.height),
@@ -198,6 +203,7 @@ struct PreviewInputLayer: View {
             .onChange(of: source) { _, _ in
                 began = nil
                 acceptsKeys = false
+                scrolling = false
             }
             .accessibilityLabel("Interact with live preview")
         }

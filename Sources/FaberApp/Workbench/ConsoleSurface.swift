@@ -16,7 +16,7 @@ extension View {
             .allowsHitTesting(console?.blocksInput != true)
             .overlay {
                 if let console, let token = console.token, let image = console.image {
-                    FrozenConsole(console: console, token: token, image: image)
+                    FrozenConsole(console: console, token: token, image: image, isFocused: viewModel.focusedTargetId == target.id)
                         .id(token)
                         .onAppear {
                             viewModel.focusTarget(target.id)
@@ -66,6 +66,7 @@ struct FrozenConsole: View {
     let console: ConsolePresentation
     let token: String
     let image: NSImage
+    let isFocused: Bool
     @State private var draft: CGRect?
     @State private var editing = false
     @State private var text = ""
@@ -87,6 +88,7 @@ struct FrozenConsole: View {
                 Spacer()
                 Text("Click or drag to annotate").foregroundStyle(.secondary)
                 Button("Resume") { Task { await console.dismiss() } }
+                    .keyboardShortcut(isFocused && !editing ? .cancelAction : nil)
             }
             .font(.caption)
             .padding(.horizontal, WorkbenchMetrics.spaceSM)
