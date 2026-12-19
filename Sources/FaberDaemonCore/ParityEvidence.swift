@@ -9,11 +9,7 @@ struct ParityEvidence {
 
     func archives(excluding active: Set<String>) throws -> [ParityBoardInfo] {
         let rows = try ledger.transaction {
-            try ledger.query("""
-                SELECT board, note_json FROM parity_notes WHERE rowid IN (
-                    SELECT MAX(rowid) FROM parity_notes WHERE profile=? GROUP BY board
-                ) ORDER BY rowid DESC
-                """, [profile])
+            try ledger.query(.latestParityNotes, [profile])
         }
         return try rows.compactMap { row in
             guard let id = row[0], !active.contains(id), let json = row[1] else { return nil }
@@ -42,7 +38,7 @@ struct ParityEvidence {
 
     func notes(_ id: String) throws -> [ParityNote] {
         let rows = try ledger.transaction {
-            try ledger.query("SELECT note_json FROM parity_notes WHERE profile=? AND board=? ORDER BY rowid",
+            try ledger.query(.parityHistory,
                              [profile, id])
         }
         return try rows.map { row in
@@ -66,7 +62,7 @@ struct ParityEvidence {
         let key = [profile, id, op]
         let hash = ArtifactStore.sha256(Data(try SQLiteLedger.json(request).utf8))
         let prior = try ledger.transaction {
-            try ledger.query("SELECT request_sha FROM parity_notes WHERE profile=? AND board=? AND operation=?", key)
+            try ledger.query(.parityOperation, key)
         }
         var reply = current
         reply.ok = true
@@ -112,7 +108,7 @@ struct ParityEvidence {
         note.theme = current.theme
         note.locale = current.locale
         _ = try ledger.transaction {
-            try ledger.query("INSERT INTO parity_notes(profile,board,operation,request_sha,note_json) VALUES (?,?,?,?,?)",
+            try ledger.query(.appendParityNote,
                              key + [hash, try SQLiteLedger.json(note)])
         }
         reply.notes.append(note)

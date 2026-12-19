@@ -166,13 +166,6 @@ public final class GuestReservationStore: @unchecked Sendable {
     private let lock = NSLock()
     private let nowMs: @Sendable () -> Int64
 
-    private static let recordColumns = """
-        lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-        ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-        requires_foreground, measured, state, created_at, updated_at,
-        configured_host_ram_bytes, process_id, process_identity, cancel_requested
-        """
-
     public init(
         url: URL,
         nowMs: @escaping @Sendable () -> Int64 = {
@@ -200,7 +193,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     }
 
     private func bootGenerationUnlocked() throws -> UInt64 {
-        guard let raw = try query("SELECT value FROM reservation_meta WHERE key='boot_generation'").first?.first.flatMap({ $0 }),
+        guard let raw = try query(.bootGeneration).first?.first.flatMap({ $0 }),
               let value = UInt64(raw) else {
             throw Failure.invalidRecord("Missing boot_generation")
         }
@@ -210,12 +203,12 @@ public final class GuestReservationStore: @unchecked Sendable {
     @discardableResult
     public func advanceBootGeneration() throws -> UInt64 {
         try transaction {
-            guard let raw = try query("SELECT value FROM reservation_meta WHERE key='boot_generation'").first?.first.flatMap({ $0 }),
+            guard let raw = try query(.bootGeneration).first?.first.flatMap({ $0 }),
                   let current = UInt64(raw) else {
                 throw Failure.invalidRecord("Missing boot_generation")
             }
             let next = current &+ 1
-            try query("UPDATE reservation_meta SET value=? WHERE key='boot_generation'", [String(next)])
+            try query(.setBootGeneration, [String(next)])
             return next
         }
     }
@@ -251,20 +244,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             instance.hostDiskReservedBytes = max(prior.hostDiskReservedBytes, instance.hostDiskReservedBytes)
             if prior.state.holdsForeground { instance.state = prior.state }
         }
-        let totals = try query("""
-            SELECT
-              (SELECT COALESCE(SUM(host_ram_reserved_bytes),0) FROM guest_instances
-                WHERE host=?1 AND guest<>?2 AND state IN ('reserving','running','paused','unverified','reprobeRequired')),
-              (SELECT COALESCE(SUM(host_disk_reserved_bytes),0) FROM guest_instances
-                WHERE host=?1 AND guest<>?2 AND state IN ('reserving','running','paused','unverified','reprobeRequired','suspended')),
-              (SELECT COUNT(*) FROM guest_instances WHERE host=?1 AND guest<>?2
-                AND platform IN ('macos','linux','windows') AND state IN ('reserving','running','paused','unverified','reprobeRequired')),
-              COALESCE(SUM(CASE WHEN guest=?2 THEN guest_internal_ram_bytes ELSE 0 END),0),
-              COALESCE(SUM(CASE WHEN guest=?2 THEN guest_internal_disk_bytes ELSE 0 END),0),
-              COALESCE(SUM(guest_internal_disk_bytes),0)
-            FROM guest_reservations
-            WHERE host=?1 AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-            """, [instance.host, instance.guest])
+        let totals = try query(.hostTotals, [instance.host, instance.guest])
         guard let row = totals.first, row.count == 6 else { throw Failure.invalidRecord("Missing capacity totals") }
         func used(_ index: Int) throws -> UInt64 {
             guard let value = row[index].flatMap(UInt64.init) else { throw Failure.invalidRecord("Invalid capacity total") }
@@ -303,10 +283,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             var instance = try checkedInstanceUnlocked(admission)
             instance.state = .unverified
             _ = try upsertGuestInstanceUnlocked(instance)
-            try query("""
-                UPDATE guest_reservations SET state='unverified', ram_reserved_bytes=?,
-                    guest_internal_ram_bytes=?, updated_at=? WHERE lease_id=?
-                """, [String(instance.hostRAMReservedBytes), String(admission.guestRAM), String(nowMs()), record.leaseId])
+            try query(.markReservationUnverified, [String(instance.hostRAMReservedBytes), String(admission.guestRAM), String(nowMs()), record.leaseId])
         }
     }
 
@@ -339,14 +316,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             let created = record.createdAtMs > 0 ? record.createdAtMs : now
             let updated = record.updatedAtMs > 0 ? record.updatedAtMs : now
             do {
-                try query("""
-                    INSERT INTO guest_reservations(
-                        lease_id, host, guest, platform, workload_kind, boot_generation, job_id,
-                        ram_reserved_bytes, disk_reserved_bytes, guest_internal_ram_bytes, guest_internal_disk_bytes,
-                        requires_foreground, measured, state, created_at, updated_at,
-                        configured_host_ram_bytes, process_id, process_identity, cancel_requested
-                    ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                    """, [
+                try query(.insertReservation, [
                     record.leaseId,
                     record.host,
                     record.guest,
@@ -478,11 +448,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 guard current.state.holdsResources, try bootGenerationUnlocked() == current.bootGeneration else {
                     throw Failure.invalidRecord("Guest acknowledgement refers to a closed lease or prior boot")
                 }
-                try query("""
-                    UPDATE guest_instances SET state=?, process_id=COALESCE(?,process_id),
-                        process_identity=COALESCE(?,process_identity), updated_at=?
-                    WHERE host=? AND guest=? AND boot_generation=?
-                    """, [state.rawValue, processId.map(String.init), processIdentity, String(nowMs()),
+                try query(.updateInstanceProcess, [state.rawValue, processId.map(String.init), processIdentity, String(nowMs()),
                            current.host, current.guest, String(current.bootGeneration)])
                 if db.changes == 0, try fetchGuestInstanceUnlocked(host: current.host, guest: current.guest) != nil {
                     throw Failure.invalidRecord("Guest acknowledgement belongs to a different boot")
@@ -517,14 +483,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             let nextIdentity = processIdentity ?? current.processIdentity
             let nextCancel = cancelRequested ?? current.cancelRequested
             do {
-                try query("""
-                    UPDATE guest_reservations
-                    SET guest=?, state=?, boot_generation=?, ram_reserved_bytes=?, disk_reserved_bytes=?,
-                        guest_internal_ram_bytes=?, guest_internal_disk_bytes=?, measured=?,
-                        configured_host_ram_bytes=?, process_id=?, process_identity=?, cancel_requested=?,
-                        updated_at=?
-                    WHERE lease_id=?
-                    """, [
+                try query(.updateReservation, [
                     nextGuest,
                     state.rawValue,
                     String(nextBoot),
@@ -582,11 +541,7 @@ public final class GuestReservationStore: @unchecked Sendable {
         guard expectedLiveStop == current, try bootGenerationUnlocked() == current.bootGeneration,
               let identity = current.processIdentity, current.state.holdsResources,
               !next.holdsResources else { throw Failure.staleStopReceipt }
-        let matches = try query("""
-            SELECT lease_id FROM guest_reservations WHERE process_identity=? AND platform=?
-              AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
-            LIMIT 2
-            """, [identity, current.platform.rawValue])
+        let matches = try query(.processLeases, [identity, current.platform.rawValue])
         guard matches.count == 1 else { throw Failure.staleStopReceipt }
     }
 
@@ -602,10 +557,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                   current.guest == record.guest, current.processIdentity == record.processIdentity,
                   current.processId == record.processId else { throw Failure.staleStopReceipt }
             guard current.state.holdsResources else { return nil }
-            let siblings = try query("""
-                SELECT DISTINCT state FROM guest_reservations
-                WHERE host=? AND guest=? AND lease_id<>?
-                """, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
+            let siblings = try query(.siblingStates, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
                     guard let raw = row[0], let state = ReservationState(rawValue: raw) else {
                         throw Failure.invalidRecord("Invalid guest reservation state")
                     }
@@ -619,17 +571,13 @@ public final class GuestReservationStore: @unchecked Sendable {
             }
             let now = String(nowMs())
             if plan == .retain {
-                try query("UPDATE guest_reservations SET state='unverified', updated_at=? WHERE lease_id=?",
+                try query(.flagUnverified,
                           [now, current.leaseId])
             } else {
-                try query("""
-                    UPDATE guest_reservations SET state=?, ram_reserved_bytes=0, disk_reserved_bytes=0,
-                        guest_internal_ram_bytes=0, guest_internal_disk_bytes=0, updated_at=?
-                    WHERE lease_id=?
-                    """, [plan.state.rawValue, now, current.leaseId])
+                try query(.clearReservationResources, [plan.state.rawValue, now, current.leaseId])
             }
             if plan == .retain || plan.releaseHostIfIdle {
-                try query("UPDATE guest_instances SET state=?, updated_at=? WHERE host=? AND guest=?",
+                try query(.setInstanceState,
                           [plan == .retain ? "unverified" : "released", now, current.host, current.guest])
             }
             return plan
@@ -644,11 +592,7 @@ public final class GuestReservationStore: @unchecked Sendable {
                 throw Failure.notFound(leaseId)
             }
             let now = nowMs()
-            try query("""
-                UPDATE guest_reservations
-                SET cancel_requested=1, updated_at=?
-                WHERE lease_id=?
-                """, [String(now), leaseId])
+            try query(.requestCancellation, [String(now), leaseId])
             var updated = current
             updated.cancelRequested = true
             updated.updatedAtMs = now
@@ -667,18 +611,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             }
             guard current.state == .queued else { return nil }
             let now = nowMs()
-            try query("""
-                UPDATE guest_reservations
-                SET state='cancelled',
-                    ram_reserved_bytes=0,
-                    disk_reserved_bytes=0,
-                    guest_internal_ram_bytes=0,
-                    guest_internal_disk_bytes=0,
-                    cancel_requested=1,
-                    updated_at=?
-                WHERE lease_id=?
-                  AND state='queued'
-                """, [String(now), leaseId])
+            try query(.cancelReservation, [String(now), leaseId])
             guard db.changes == 1 else {
                 return nil
             }
@@ -762,20 +695,7 @@ public final class GuestReservationStore: @unchecked Sendable {
 
             let now = nowMs()
             do {
-                try query("""
-                    UPDATE guest_reservations
-                    SET state='reserving',
-                        boot_generation=?,
-                        ram_reserved_bytes=?,
-                        disk_reserved_bytes=?,
-                        guest_internal_ram_bytes=?,
-                        guest_internal_disk_bytes=?,
-                        updated_at=?
-                    WHERE lease_id=?
-                      AND state='queued'
-                      AND cancel_requested=0
-                      AND boot_generation=?
-                    """, [
+                try query(.promoteReservation, [
                     String(nextBoot),
                     String(ramReservedBytes),
                     String(diskReservedBytes),
@@ -851,49 +771,28 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     public func records(forJobId jobId: String) throws -> [Record] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                WHERE job_id=?
-                ORDER BY rowid ASC
-                """, [jobId])
+            let rows = try query(.reservationsForJob, [jobId])
             return try rows.map(decodeRow)
         }
     }
 
     public func activeRecords(host: String? = nil, guest: String? = nil) throws -> [Record] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                WHERE state IN ('queued','reserving','running','paused','suspended','unverified','reprobeRequired')
-                  AND (?1 IS NULL OR host=?1)
-                  AND (?2 IS NULL OR guest=?2)
-                ORDER BY rowid ASC
-                """, [host, guest])
+            let rows = try query(.activeReservations, [host, guest])
             return try rows.map(decodeRow)
         }
     }
 
     public func queuedRecords() throws -> [Record] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                WHERE state='queued'
-                ORDER BY rowid ASC
-                """)
+            let rows = try query(.queuedReservations)
             return try rows.map(decodeRow)
         }
     }
 
     public func allRecords() throws -> [Record] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                ORDER BY rowid ASC
-                """)
+            let rows = try query(.allReservations)
             return try rows.map(decodeRow)
         }
     }
@@ -911,23 +810,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     private func upsertGuestInstanceUnlocked(_ instance: GuestInstance) throws -> GuestInstance {
         let now = nowMs()
         let updatedAt = instance.updatedAtMs > 0 ? instance.updatedAtMs : now
-        try query("""
-            INSERT INTO guest_instances(
-                host, guest, platform, boot_generation, configured_ram_bytes,
-                host_ram_reserved_bytes, host_disk_reserved_bytes,
-                process_id, process_identity, state, updated_at
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-            ON CONFLICT(host, guest) DO UPDATE SET
-                platform=excluded.platform,
-                boot_generation=excluded.boot_generation,
-                configured_ram_bytes=excluded.configured_ram_bytes,
-                host_ram_reserved_bytes=excluded.host_ram_reserved_bytes,
-                host_disk_reserved_bytes=excluded.host_disk_reserved_bytes,
-                process_id=COALESCE(excluded.process_id, guest_instances.process_id),
-                process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
-                state=excluded.state,
-                updated_at=excluded.updated_at
-            """, [
+        try query(.upsertInstance, [
             instance.host,
             instance.guest,
             instance.platform.rawValue,
@@ -953,15 +836,7 @@ public final class GuestReservationStore: @unchecked Sendable {
 
     public func activeGuestInstances(host: String? = nil) throws -> [GuestInstance] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT host, guest, platform, boot_generation, configured_ram_bytes,
-                       host_ram_reserved_bytes, host_disk_reserved_bytes,
-                       process_id, process_identity, state, updated_at
-                FROM guest_instances
-                WHERE state IN ('reserving','running','paused','suspended','unverified','reprobeRequired')
-                  AND (?1 IS NULL OR host=?1)
-                ORDER BY rowid ASC
-                """, [host])
+            let rows = try query(.listInstances, [host])
             return try rows.map(decodeGuestInstanceRow)
         }
     }
@@ -984,10 +859,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             }
             let now = nowMs()
             if state == .released {
-                let holders = try query("""
-                    SELECT 1 FROM guest_reservations WHERE host=? AND guest=?
-                    AND state IN ('reserving','running','paused','suspended','unverified','reprobeRequired') LIMIT 1
-                    """, [host, guest])
+                let holders = try query(.instanceHolders, [host, guest])
                 if !holders.isEmpty { return current }
             }
             let nextBoot = bootGeneration ?? current.bootGeneration
@@ -996,13 +868,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             let nextHostDisk = hostDiskReservedBytes ?? current.hostDiskReservedBytes
             let nextPID = processId ?? current.processId
             let nextIdentity = processIdentity ?? current.processIdentity
-            try query("""
-                UPDATE guest_instances
-                SET state=?, boot_generation=?, configured_ram_bytes=?,
-                    host_ram_reserved_bytes=?, host_disk_reserved_bytes=?,
-                    process_id=?, process_identity=?, updated_at=?
-                WHERE host=? AND guest=?
-                """, [
+            try query(.updateInstance, [
                 state.rawValue,
                 String(nextBoot),
                 String(nextConfigured),
@@ -1040,21 +906,8 @@ public final class GuestReservationStore: @unchecked Sendable {
         try transaction {
             guard let existing = try fetchGuestInstanceUnlocked(host: host, guest: oldGuest) else { return }
             let now = nowMs()
-            try query("DELETE FROM guest_instances WHERE host=? AND guest=?", [host, oldGuest])
-            try query("""
-                INSERT INTO guest_instances(
-                    host, guest, platform, boot_generation, configured_ram_bytes,
-                    host_ram_reserved_bytes, host_disk_reserved_bytes,
-                    process_id, process_identity, state, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
-                ON CONFLICT(host, guest) DO UPDATE SET
-                    configured_ram_bytes=MAX(guest_instances.configured_ram_bytes, excluded.configured_ram_bytes),
-                    host_ram_reserved_bytes=MAX(guest_instances.host_ram_reserved_bytes, excluded.host_ram_reserved_bytes),
-                    host_disk_reserved_bytes=MAX(guest_instances.host_disk_reserved_bytes, excluded.host_disk_reserved_bytes),
-                    process_identity=COALESCE(excluded.process_identity, guest_instances.process_identity),
-                    state=excluded.state,
-                    updated_at=excluded.updated_at
-                """, [
+            try query(.deleteInstance, [host, oldGuest])
+            try query(.mergeInstance, [
                 existing.host,
                 newGuest,
                 existing.platform.rawValue,
@@ -1077,50 +930,20 @@ public final class GuestReservationStore: @unchecked Sendable {
         guest: String,
         bootGeneration: UInt64?
     ) throws -> Record? {
-        let rows: [[String?]]
-        if let bootGeneration {
-            rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                WHERE host=? AND guest=? AND boot_generation=?
-                  AND requires_foreground=1
-                  AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-                ORDER BY rowid ASC
-                LIMIT 1
-                """, [host, guest, String(bootGeneration)])
-        } else {
-            rows = try query("""
-                SELECT \(Self.recordColumns)
-                FROM guest_reservations
-                WHERE host=? AND guest=?
-                  AND requires_foreground=1
-                  AND state IN ('reserving','running','paused','unverified','reprobeRequired')
-                ORDER BY rowid ASC
-                LIMIT 1
-                """, [host, guest])
-        }
+        let generation = bootGeneration.map { [String($0)] } ?? []
+        let rows = try query(.foregroundReservation, [host, guest] + generation)
         guard let first = rows.first else { return nil }
         return try decodeRow(first)
     }
 
     private func fetchRecordUnlocked(leaseId: String) throws -> Record? {
-        let rows = try query("""
-            SELECT \(Self.recordColumns)
-            FROM guest_reservations
-            WHERE lease_id=?
-            """, [leaseId])
+        let rows = try query(.reservation, [leaseId])
         guard let first = rows.first else { return nil }
         return try decodeRow(first)
     }
 
     private func fetchGuestInstanceUnlocked(host: String, guest: String) throws -> GuestInstance? {
-        let rows = try query("""
-            SELECT host, guest, platform, boot_generation, configured_ram_bytes,
-                   host_ram_reserved_bytes, host_disk_reserved_bytes,
-                   process_id, process_identity, state, updated_at
-            FROM guest_instances
-            WHERE host=? AND guest=?
-            """, [host, guest])
+        let rows = try query(.guestInstance, [host, guest])
         guard let first = rows.first else { return nil }
         return try decodeGuestInstanceRow(first)
     }
@@ -1206,7 +1029,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func query(_ sql: String, _ params: [String?] = []) throws -> [[String?]] {
-        try db.query(sql, params)
+    private func query(_ statement: LedgerStatement, _ params: [String?] = []) throws -> [[String?]] {
+        try db.query(statement, params)
     }
 }

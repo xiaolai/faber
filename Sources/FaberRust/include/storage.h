@@ -28,6 +28,8 @@ uint32_t faber_sql_transaction_v1(FaberSQL *, void *, FaberApply);
 typedef void (*FaberCell)(void *, int32_t, const uint8_t *, int32_t);
 // Text parameters are concatenated UTF-8 spans. A length of -1 denotes NULL.
 // Every pointer except the connection is borrowed for the call only.
+// Static SQL for a named operation and its binding count. NULL for unknown signatures.
+const char *faber_sql_statement_v1(const char *name, size_t count);
 uint32_t faber_sql_query_v1(FaberSQL *,const char *,const uint8_t *,size_t,const int32_t *,size_t,void *,FaberCell);
 // Call under an existing write transaction. Actions 0 daemon boot, 1 design
 // restart, 2 suspend, 3 prepare resume, 4 resumed, 5 resume failed, 6 stop.

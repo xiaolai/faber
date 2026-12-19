@@ -1,12 +1,29 @@
 #if !FABER_APP_STORE
 import Foundation
 import Testing
+import FaberRust
 @testable import FaberDaemonCore
 
 @Suite("Review storage transaction port")
 struct ReviewTransactionTests {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private var database: URL { root.appendingPathComponent("review.db") }
+
+    @Test func ledgerStatementSignatures() throws {
+        for statement in LedgerStatement.allCases {
+            let counts = (0...32).filter { faber_sql_statement_v1(statement.rawValue, $0) != nil }
+            switch statement {
+            case .resolvePin, .foregroundReservation:
+                #expect(counts == [2, 3])
+            default:
+                #expect(counts.count == 1, "Missing or ambiguous signature for \(statement.rawValue)")
+            }
+        }
+        #expect(faber_sql_statement_v1("unknown", 0) == nil)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ledger = try SQLiteLedger(url: database)
+        #expect(throws: SQLiteLedger.Failure.self) { try ledger.query(.resolvePin, ["incomplete"]) }
+    }
 
     @Test func rollbackAfterFailedCommitAndRestart() throws {
         defer { try? FileManager.default.removeItem(at: root) }

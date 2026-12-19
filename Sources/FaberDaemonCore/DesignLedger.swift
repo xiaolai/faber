@@ -99,12 +99,7 @@ extension SQLiteLedger {
             }
             let capAt = capturedAt ?? now
             let expAt = expiresAt ?? (capAt + Self.defaultFrameFreshnessMs)
-            try query(
-                """
-                INSERT OR REPLACE INTO design_frame_provenance(
-                    frame_digest, project_id, session_id, width, height, captured_at, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
+            try query(.saveFrameProvenance,
                 [
                     digest, projectId, sessionId,
                     String(dims.width), String(dims.height),
@@ -130,39 +125,16 @@ extension SQLiteLedger {
     /// All 4 queries MUST return empty sets on a healthy ledger.
     public func verifyDesignInvariants() throws -> DesignInvariantReport {
         try lock.withLock {
-            let q1 = try query(
-                """
-                SELECT id FROM design_evidence
-                 WHERE verified = 1 AND (kind IS NULL OR kind <> 'cold' OR receipt_digest IS NULL
-                       OR frame_digest IS NULL OR build_id IS NULL OR scene_digest IS NULL)
-                """
-            ).compactMap { $0[0] }
+            let q1 = try query(.invalidVerifiedEvidence).compactMap { $0[0] }
 
-            let q2 = try query(
-                """
-                SELECT project_id, operation_id FROM design_ops
-                 GROUP BY project_id, operation_id HAVING count(*) > 1
-                """
-            ).compactMap { row -> String? in
+            let q2 = try query(.duplicateOperations).compactMap { row -> String? in
                 guard let p = row[0], let o = row[1] else { return nil }
                 return "\(p):\(o)"
             }
 
-            let q3 = try query(
-                """
-                SELECT o.operation_id FROM design_ops o
-                 LEFT JOIN design_sessions s ON o.session_id = s.id
-                 WHERE s.id IS NULL OR s.project_id <> o.project_id
-                """
-            ).compactMap { $0[0] }
+            let q3 = try query(.orphanedOperations).compactMap { $0[0] }
 
-            let q4 = try query(
-                """
-                SELECT o.operation_id FROM design_ops o LEFT JOIN design_jobs j ON j.job_id = o.job_id
-                 WHERE o.job_id IS NOT NULL AND (j.job_id IS NULL OR j.project_id <> o.project_id
-                       OR j.operation_id <> o.operation_id)
-                """
-            ).compactMap { $0[0] }
+            let q4 = try query(.mismatchedJobs).compactMap { $0[0] }
 
             return DesignInvariantReport(
                 invalidVerifiedEvidenceIds: q1,
@@ -345,7 +317,7 @@ extension SQLiteLedger {
             }
             let sessionId: String
             if let requestedSession = request.session {
-                let exists = try !query("SELECT 1 FROM design_sessions WHERE id = ?", [requestedSession]).isEmpty
+                let exists = try !query(.designSessionExists, [requestedSession]).isEmpty
                 if exists {
                     throw DesignContractError.domain(
                         code: .busy,
@@ -360,13 +332,7 @@ extension SQLiteLedger {
             }
 
             let expiresAt = now + ttlMs
-            try query(
-                """
-                INSERT INTO design_sessions(
-                    id, project_id, target_id, epoch, owner_id, writer_id, lease_generation,
-                    expires_at, revision, scene_digest, source_digest, build_id, frozen, closed, updated_at
-                ) VALUES (?, ?, ?, 1, ?, ?, 1, ?, 0, ?, ?, ?, 0, 0, ?)
-                """,
+            try query(.openDesignSession,
                 [
                     sessionId, projectId, request.targetId, ownerId, writerId,
                     String(expiresAt), request.sceneDigest, request.sourceDigest, request.buildId, String(now),
@@ -375,7 +341,7 @@ extension SQLiteLedger {
 
             let boundSession = try request.targetId.flatMap { try uniqueLiveTargetLocked(project: projectId, target: $0) }
             if let id = boundSession {
-                try query("INSERT INTO design_live_bindings(design_id, live_id) VALUES (?,?)", [sessionId, id])
+                try query(.bindDesignSession, [sessionId, id])
             }
             let receipt = DesignReceipt(
                 op: .open,
@@ -450,12 +416,7 @@ extension SQLiteLedger {
             )
             let nextGeneration = lease.leaseGeneration + 1
             let nextExpiresAt = now + ttlMs
-            try query(
-                """
-                UPDATE design_sessions
-                   SET lease_generation = ?, expires_at = ?, updated_at = ?
-                 WHERE id = ? AND project_id = ? AND epoch = ? AND lease_generation = ? AND closed = 0
-                """,
+            try query(.renewDesignLease,
                 [
                     String(nextGeneration), String(nextExpiresAt), String(now),
                     sessionId, projectId, String(epoch), String(leaseGeneration),
@@ -538,8 +499,7 @@ extension SQLiteLedger {
                 now: now,
                 allowFrozen: true
             )
-            try query(
-                "UPDATE design_sessions SET closed = 1, updated_at = ? WHERE id = ? AND project_id = ?",
+            try query(.closeDesignSession,
                 [String(now), sessionId, projectId]
             )
             // Note: Dedup records in design_ops are intentionally preserved after close so late replays
@@ -590,15 +550,12 @@ extension SQLiteLedger {
             return
         }
         guard let manifest, manifest.targets[targetId]?.platform == platform else { return }
-        try query("INSERT INTO design_live_targets(session_id, project_id, manifest_digest) VALUES (?,?,?)",
+        try query(.registerLiveTarget,
                   [id, manifest.project.id, PureSwiftSHA256.hexDigest(of: data)])
     }
 
     private func uniqueLiveTargetLocked(project: String, target: String) throws -> String? {
-        let matches = try query("""
-            SELECT session_id FROM design_live_targets JOIN sessions USING(session_id)
-            WHERE project_id=? AND target_id=? AND status='running' LIMIT 2
-            """, [project, target])
+        let matches = try query(.findLiveTarget, [project, target])
         guard matches.count <= 1 else {
             throw DesignContractError.domain(code: .invalidInput, message: "Multiple running sessions match this project and target.",
                                              hint: "Stop duplicate targets before opening a design session.")
@@ -607,13 +564,7 @@ extension SQLiteLedger {
     }
 
     private func boundTargetLocked(project: String, session: String) throws -> String? {
-        guard let row = try query("""
-            SELECT s.session_id, s.manifest_path, t.manifest_digest, s.status
-            FROM design_sessions d JOIN design_live_bindings b ON d.id=b.design_id
-            JOIN design_live_targets t ON b.live_id=t.session_id AND d.project_id=t.project_id
-            JOIN sessions s ON s.session_id=b.live_id AND d.target_id=s.target_id
-            WHERE d.id=? AND d.project_id=?
-            """, [session, project]).first else { return nil }
+        guard let row = try query(.boundSession, [session, project]).first else { return nil }
         guard let id = row[0], let path = row[1], row[3] == "running",
               let bytes = try? Data(contentsOf: URL(fileURLWithPath: path)),
               PureSwiftSHA256.hexDigest(of: bytes) == row[2] else {
@@ -670,11 +621,7 @@ extension SQLiteLedger {
     private func liveFrameLocked(_ source: LiveSnapshot, project: String, design: String,
                                  store: ArtifactStore?, now: Int64) throws -> (id: String, data: Data, expiry: Int64) {
         guard let store, try boundTargetLocked(project: project, session: design) == source.session,
-              let row = try query("""
-                SELECT snapshot_id,snapshot_ref,revision,tree_json_sha256,clean_sha256,expires_at,platform
-                FROM snapshots JOIN sessions USING(session_id,epoch)
-                WHERE session_id=? AND epoch=? AND status='running' ORDER BY snapshot_id DESC LIMIT 1
-                """, [source.session, String(source.epoch)]).first,
+              let row = try query(.designSnapshot, [source.session, String(source.epoch)]).first,
               let id = row[0], row[1] == source.ref, let treeHash = row[3], let frameHash = row[4],
               let expiry = row[5].flatMap(Int64.init), expiry > now,
               let tree = try? store.read(treeHash), PureSwiftSHA256.hexDigest(of: tree) == treeHash,
@@ -837,12 +784,7 @@ extension SQLiteLedger {
                     )
                 }
                 let expAt = frameExpiresAt ?? (now + Self.defaultFrameFreshnessMs)
-                try query(
-                    """
-                    INSERT OR REPLACE INTO design_frame_provenance(
-                        frame_digest, project_id, session_id, width, height, captured_at, expires_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
+                try query(.saveFrameProvenance,
                     [
                         storedDigest, projectId, sessionId,
                         String(dims.width), String(dims.height),
@@ -894,12 +836,7 @@ extension SQLiteLedger {
                         )
                     }
                     // Verify session/project provenance and capture freshness for referenced frameDigest.
-                    let provRows = try query(
-                        """
-                        SELECT project_id, session_id, captured_at, expires_at
-                          FROM design_frame_provenance
-                         WHERE frame_digest = ?
-                        """,
+                    let provRows = try query(.frameProvenance,
                         [requestedDigest]
                     )
                     guard !provRows.isEmpty else {
@@ -981,14 +918,7 @@ extension SQLiteLedger {
                 verified: verified
             )
 
-            try query(
-                """
-                UPDATE design_sessions
-                   SET revision = ?, scene_digest = COALESCE(?, scene_digest),
-                       source_digest = COALESCE(?, source_digest), build_id = COALESCE(?, build_id),
-                       updated_at = ?
-                 WHERE id = ? AND project_id = ? AND epoch = ? AND lease_generation = ? AND revision = ? AND frozen = 0 AND closed = 0
-                """,
+            try query(.advanceDesignRevision,
                 [
                     String(nextRevision), sceneDigest, sourceDigest, buildId, String(now),
                     sessionId, projectId, String(epoch), String(leaseGeneration), String(baseRevision),
@@ -1004,13 +934,7 @@ extension SQLiteLedger {
                 )
             }
 
-            try query(
-                """
-                INSERT INTO design_evidence(
-                    id, session_id, revision, kind, scene_digest, source_digest,
-                    build_id, frame_digest, receipt_digest, verified, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+            try query(.insertEvidence,
                 [
                     evidence.id, evidence.sessionId, String(evidence.revision), evidence.kind.rawValue,
                     evidence.sceneDigest, evidence.sourceDigest, evidence.buildId,
@@ -1019,7 +943,7 @@ extension SQLiteLedger {
             )
 
             if let live {
-                try query("INSERT INTO design_live_observations(evidence_id,snapshot_id) VALUES (?,?)",
+                try query(.linkObservation,
                           [evidenceId, live.id])
             }
             let receipt = DesignReceipt(
@@ -1124,13 +1048,7 @@ extension SQLiteLedger {
                 let ownerId = request.ownerId ?? "agent"
                 let writerId = request.writerId ?? "job-runner"
                 let expiresAt = now + deadlineMs
-                try query(
-                    """
-                    INSERT INTO design_sessions(
-                        id, project_id, target_id, epoch, owner_id, writer_id, lease_generation,
-                        expires_at, revision, scene_digest, source_digest, build_id, frozen, closed, updated_at
-                    ) VALUES (?, ?, ?, 1, ?, ?, 1, ?, 0, ?, ?, ?, 0, 0, ?)
-                    """,
+                try query(.createJobSession,
                     [
                         sessionId, projectId, request.targetId, ownerId, writerId,
                         String(expiresAt), request.sceneDigest, request.sourceDigest, request.buildId, String(now),
@@ -1208,7 +1126,7 @@ extension SQLiteLedger {
         try transaction {
             // The host codec verifies payload shape and hashes the exact stored
             // bytes. Rust binds this digest to the job and its active write lease.
-            let raw = try query("SELECT receipt_json FROM design_ops WHERE job_id=?", [jobId]).first?[0]
+            let raw = try query(.jobReceipt, [jobId]).first?[0]
             let digest = raw.flatMap { text -> String? in
                 let bytes = Data(text.utf8)
                 guard (try? JSONDecoder().decode(DesignReceipt.self, from: bytes)) != nil else { return nil }
@@ -1345,8 +1263,7 @@ extension SQLiteLedger {
                         jobId: jobId
                     )
                 }
-                let opRows = try query(
-                    "SELECT session_id FROM design_ops WHERE project_id = ? AND operation_id = ?",
+                let opRows = try query(.operationSession,
                     [job.projectId, job.operationId]
                 )
                 guard let jobSessionId = opRows.first?[0] else {
@@ -1366,12 +1283,7 @@ extension SQLiteLedger {
                 if let sessionId = request.session {
                     lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
                 } else if let projectId = request.projectId {
-                    let rows = try query(
-                        """
-                        SELECT id FROM design_sessions
-                         WHERE project_id = ?
-                         ORDER BY updated_at DESC, rowid DESC LIMIT 1
-                        """,
+                    let rows = try query(.latestDesignSession,
                         [projectId]
                     )
                     guard let latestId = rows.first?[0] else {
@@ -1388,13 +1300,7 @@ extension SQLiteLedger {
                     )
                 }
 
-                let jobRows = try query(
-                    """
-                    SELECT j.job_id FROM design_jobs j
-                      JOIN design_ops o ON o.project_id = j.project_id AND o.operation_id = j.operation_id
-                     WHERE o.session_id = ?
-                     ORDER BY j.updated_at DESC, j.rowid DESC LIMIT 1
-                    """,
+                let jobRows = try query(.latestDesignJob,
                     [lease.session]
                 )
                 resolvedJob = try jobRows.first?[0].map { try loadJobLocked(jobId: $0) }
@@ -1453,8 +1359,7 @@ extension SQLiteLedger {
                         jobId: jobId
                     )
                 }
-                let opRows = try query(
-                    "SELECT session_id FROM design_ops WHERE project_id = ? AND operation_id = ?",
+                let opRows = try query(.operationSession,
                     [job.projectId, job.operationId]
                 )
                 let sessionId = opRows.first?[0]
@@ -1485,12 +1390,7 @@ extension SQLiteLedger {
                     message: "result requires jobId or operationId (or targetOperationId)."
                 )
             }
-            let rows = try query(
-                """
-                SELECT session_id, phase, job_id, receipt_json
-                  FROM design_ops
-                 WHERE project_id = ? AND operation_id = ?
-                """,
+            let rows = try query(.operationStatus,
                 [projectId, lookupOpId]
             )
             guard let row = rows.first, let sessionId = row[0], let phase = row[1] else {
@@ -1593,14 +1493,7 @@ extension SQLiteLedger {
             }
 
             if let evidenceId = request.evidenceId {
-                let rows = try query(
-                    """
-                    SELECT e.id, e.session_id, e.revision, e.kind, e.scene_digest, e.source_digest,
-                           e.build_id, e.frame_digest, e.receipt_digest, e.verified, s.project_id
-                      FROM design_evidence e
-                      JOIN design_sessions s ON s.id = e.session_id
-                     WHERE e.id = ?
-                    """,
+                let rows = try query(.evidence,
                     [evidenceId]
                 )
                 guard let row = rows.first, let authoritativeProjectId = row[10] else {
@@ -1646,16 +1539,7 @@ extension SQLiteLedger {
             let lease = try loadSessionLocked(projectId: request.projectId, sessionId: sessionId)
             let limit = request.limit ?? 50
             let offset = request.offset ?? 0
-            let rows = try query(
-                """
-                SELECT e.id, e.session_id, e.revision, e.kind, e.scene_digest, e.source_digest,
-                       e.build_id, e.frame_digest, e.receipt_digest, e.verified
-                  FROM design_evidence e
-                  JOIN design_sessions s ON s.id = e.session_id
-                 WHERE e.session_id = ? AND s.project_id = ?
-                 ORDER BY e.revision ASC, e.rowid ASC
-                 LIMIT ? OFFSET ?
-                """,
+            let rows = try query(.evidencePage,
                 [lease.session, lease.projectId, String(limit), String(offset)]
             )
             let items = try rows.map(decodeEvidenceRow)
@@ -1676,7 +1560,7 @@ extension SQLiteLedger {
 
     public func isDesignJobCancelRequested(jobId: String) throws -> Bool {
         try lock.withLock {
-            let rows = try query("SELECT cancel_requested FROM design_jobs WHERE job_id = ?", [jobId])
+            let rows = try query(.cancellationRequested, [jobId])
             return rows.first?[0] == "1"
         }
     }
@@ -1740,13 +1624,7 @@ extension SQLiteLedger {
     }
 
     private func loadSessionLocked(projectId: String?, sessionId: String) throws -> DesignLease {
-        let rows = try query(
-            """
-            SELECT id, project_id, target_id, epoch, owner_id, writer_id, lease_generation,
-                   expires_at, revision, scene_digest, source_digest, build_id, frozen, closed
-              FROM design_sessions
-             WHERE id = ?
-            """,
+        let rows = try query(.designLease,
             [sessionId]
         )
         guard let row = rows.first else {
@@ -1848,13 +1726,7 @@ extension SQLiteLedger {
     }
 
     private func loadJobLocked(jobId: String) throws -> DesignJobSnapshot {
-        let rows = try query(
-            """
-            SELECT job_id, project_id, operation_id, input_digest, state, deadline,
-                   cancel_requested, effect, result_digest
-              FROM design_jobs
-             WHERE job_id = ?
-            """,
+        let rows = try query(.designJob,
             [jobId]
         )
         guard let row = rows.first else {

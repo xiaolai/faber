@@ -78,16 +78,24 @@ final class SQLStore {
 
     @discardableResult
     func service(_ op: OperationKind, _ values: [String?]) throws -> (status: UInt32, row: [String?]) {
-        let (status, rows) = try invoke("", values, op)
+        let (status, rows) = try invoke(nil, values, op)
         return (status, rows.first ?? [])
     }
 
-    func query(_ sql: String, _ values: [String?]) throws -> [[String?]] {
-        try invoke(sql, values, nil).1
+    func query(_ statement: LedgerStatement, _ values: [String?]) throws -> [[String?]] {
+        guard let sql = faber_sql_statement_v1(statement.rawValue, values.count) else {
+            throw failure("Unknown statement or incorrect parameter count for \(statement.rawValue)")
+        }
+        return try invoke(sql, values, nil).1
     }
 
-    private func invoke(_ sql: String, _ values: [String?], _ op: OperationKind?) throws -> (UInt32, [[String?]]) {
+    // Review has its own versioned Rust statement catalog.
+    func query(_ sql: String, _ values: [String?]) throws -> [[String?]] {
         guard !sql.utf8.contains(0) else { throw failure("Invalid SQL") }
+        return try sql.withCString { try invoke($0, values, nil).1 }
+    }
+
+    private func invoke(_ sql: UnsafePointer<CChar>?, _ values: [String?], _ op: OperationKind?) throws -> (UInt32, [[String?]]) {
         var bytes = [UInt8]()
         let lengths: [Int32] = try values.map { value in
             guard let value else { return -1 }

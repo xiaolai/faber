@@ -62,11 +62,7 @@ public final class SQLiteLedger: @unchecked Sendable {
             }
             let now = String(nowMs())
             let status = unverified ? "unverified" : "running"
-            try query("""
-                INSERT INTO sessions(session_id,target_id,platform,device,posture,status,capture_kind,epoch,
-                                     created_at,updated_at,manifest_path,ram_reserved_bytes,disk_reserved_bytes)
-                VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)
-                """, [id, targetId, platform.rawValue, device, posture, status, captureKind.rawValue, now, now, manifestPath,
+            try query(.createSession, [id, targetId, platform.rawValue, device, posture, status, captureKind.rawValue, now, now, manifestPath,
                       String(ramReservedBytes), String(diskReservedBytes)])
             if let manifestPath {
                 try recordDesignLiveTargetLocked(id, targetId: targetId, platform: platform, path: manifestPath)
@@ -80,13 +76,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     public func sessions(targetId: String? = nil, platform: FaberPlatform? = nil,
                          includeSuspended: Bool = false) throws -> [Session] {
         try lock.withLock {
-            let rows = try query("""
-                SELECT session_id,target_id,platform,device,posture,capture_kind,epoch,status,manifest_path,
-                       ram_reserved_bytes,disk_reserved_bytes FROM sessions
-                WHERE (status='running' OR (?3='1' AND status IN ('suspended','paused','unverified')))
-                  AND (?1 IS NULL OR target_id=?1) AND (?2 IS NULL OR platform=?2)
-                ORDER BY rowid
-                """, [targetId, platform?.rawValue, includeSuspended ? "1" : "0"])
+            let rows = try query(.sessions, [targetId, platform?.rawValue, includeSuspended ? "1" : "0"])
             return try rows.map { row in
                 guard let id = row[0], let targetId = row[1], let platform = row[2].flatMap(FaberPlatform.init),
                       let kind = row[5].flatMap(CaptureKind.init), let epoch = row[6].flatMap(UInt64.init),
@@ -109,7 +99,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     /// RAM, but must reacquire the same amount before the driver may resume.
     func suspendedRAM(_ id: String) throws -> UInt64 {
         try lock.withLock {
-            guard let row = try query("SELECT ram_bytes FROM suspended_guests WHERE session_id=?", [id]).first,
+            guard let row = try query(.suspendedRAM, [id]).first,
                   let ram = row[0].flatMap(UInt64.init) else { throw Failure.corruptRecord }
             return ram
         }
@@ -135,10 +125,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     @discardableResult
     public func advanceEpoch(_ session: String) throws -> UInt64 {
         try lock.withLock {
-            let rows = try query("""
-                UPDATE sessions SET epoch=epoch+1,updated_at=?
-                WHERE session_id=? AND status='running' RETURNING epoch
-                """, [String(nowMs()), session])
+            let rows = try query(.advanceEpoch, [String(nowMs()), session])
             guard let row = rows.first, let epoch = row[0].flatMap(UInt64.init) else { throw Failure.invalidSession }
             return epoch
         }
@@ -146,7 +133,7 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func setPosture(_ posture: FaberPosture, session: String) throws {
         try lock.withLock {
-            try query("UPDATE sessions SET posture=?,updated_at=? WHERE session_id=? AND status='running'",
+            try query(.updatePosture,
                       [posture.rawValue, String(nowMs()), session])
             guard db.changes == 1 else { throw Failure.invalidSession }
         }
@@ -155,9 +142,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     func recordCaptureKind(_ kind: CaptureKind, session: Session) throws {
         guard kind != session.captureKind else { return }
         try lock.withLock {
-            try query("""
-                UPDATE sessions SET capture_kind=? WHERE session_id=? AND epoch=? AND status='running'
-                """, [kind.rawValue, session.session, String(session.epoch)])
+            try query(.updateCapture, [kind.rawValue, session.session, String(session.epoch)])
             guard db.changes == 1 else { throw Self.stale() }
         }
     }
@@ -168,12 +153,7 @@ public final class SQLiteLedger: @unchecked Sendable {
             let now = nowMs()
             guard let duration = Int64(exactly: observation.expiresInMs),
                   now <= Int64.max - duration else { throw Failure.corruptRecord }
-            try query("""
-                INSERT INTO snapshots(snapshot_ref,session_id,epoch,revision,route_observed,clean_sha256,som_sha256,
-                                      tree_json_sha256,consistency,skew_bound_ms,created_at,expires_at)
-                SELECT ?,session_id,epoch,?,?,?,?,?,?,?,?,? FROM sessions
-                WHERE session_id=? AND platform=? AND epoch=? AND status='running'
-                """, [observation.snapshot, String(observation.revision), observation.routeObserved, cleanSHA256,
+            try query(.insertSnapshot, [observation.snapshot, String(observation.revision), observation.routeObserved, cleanSHA256,
                       somSHA256, treeSHA256, observation.consistency.rawValue, observation.skewBoundMs.map(String.init),
                       String(now), String(now + duration), observation.session, observation.platform.rawValue,
                       String(observation.epoch)])
@@ -185,7 +165,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     /// even when the transport loses the acknowledgement.
     func expireSnapshots(for session: Session) throws {
         _ = try lock.withLock {
-            try query("UPDATE snapshots SET expires_at=0 WHERE session_id=? AND epoch=? AND expires_at>0",
+            try query(.expireSnapshots,
                       [session.session, String(session.epoch)])
         }
     }
@@ -206,10 +186,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     // one SQLite read snapshot so a concurrent epoch change can't mix frames.
     func snapshotHashes(session: String, snapshot: String) throws -> (tree: String?, clean: String?)? {
         try lock.withLock {
-            let rows = try query("""
-                SELECT tree_json_sha256,clean_sha256 FROM snapshots JOIN sessions USING(session_id,epoch)
-                WHERE session_id=? AND snapshot_ref=? AND status='running'
-                """, [session, snapshot])
+            let rows = try query(.snapshotDigests, [session, snapshot])
             return rows.first.map { ($0[0], $0[1]) }
         }
     }
@@ -217,10 +194,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     private func currentSnapshot(_ session: String) throws -> (id: String, ref: String, epoch: UInt64)? {
         // Test expiry after selecting the most recent snapshot. An older ref
         // must never become valid again when a newer, shorter-lived one expires.
-        let rows = try query("""
-            SELECT snapshot_id,snapshot_ref,epoch,expires_at FROM snapshots JOIN sessions USING(session_id,epoch)
-            WHERE session_id=? AND status='running' ORDER BY snapshot_id DESC LIMIT 1
-            """, [session])
+        let rows = try query(.latestSnapshot, [session])
         guard let row = rows.first else { return nil }
         guard let id = row[0], let ref = row[1], let epoch = row[2].flatMap(UInt64.init),
               let expiry = row[3].flatMap(Int64.init) else { throw Failure.corruptRecord }
@@ -243,7 +217,7 @@ public final class SQLiteLedger: @unchecked Sendable {
             receipt.snapshot == request.snapshot && receipt.epoch == request.epoch
         }
         let cached: ActReceipt? = try transaction {
-            if let row = try query("SELECT request_json,dispatch_state,effect_state,settle_state,result_json FROM actions WHERE action_id=?",
+            if let row = try query(.actionReceipt,
                                    [request.actionId]).first {
                 guard row[0] == summary else { throw unknown }
                 if row[1] == "notSent", row[2] == "unverified", row[4] == nil { throw Self.stale(request.actionId) }
@@ -259,10 +233,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                   snapshot.ref == request.snapshot, snapshot.epoch == request.epoch else {
                 throw Self.stale(request.actionId)
             }
-            try query("""
-                INSERT INTO actions(action_id,session_id,epoch,snapshot_id,request_json,dispatch_state,effect_state,created_at)
-                VALUES (?,?,?,?,?,'unknown','unknown',?)
-                """, [request.actionId, request.session, String(request.epoch), snapshot.id, summary, String(nowMs())])
+            try query(.reserveAction, [request.actionId, request.session, String(request.epoch), snapshot.id, summary, String(nowMs())])
             return nil
         }
         if let cached { return cached }
@@ -272,7 +243,7 @@ public final class SQLiteLedger: @unchecked Sendable {
             receipt = try dispatch()
         } catch let failure as AgentFailure where failure.code == .staleRef {
             try lock.withLock {
-                _ = try query("UPDATE actions SET dispatch_state='notSent',effect_state='unverified' WHERE action_id=?",
+                _ = try query(.rejectAction,
                           [request.actionId])
             }
             throw failure
@@ -287,9 +258,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                                          actionId: receipt.actionId, dispatch: receipt.dispatch, effect: receipt.effect,
                                          settle: receipt.settle, routeObserved: request.action.op == .type ? nil : receipt.routeObserved)
             try lock.withLock {
-                try query("""
-                    UPDATE actions SET dispatch_state=?,effect_state=?,settle_state=?,result_json=? WHERE action_id=?
-                    """, [receipt.dispatch.rawValue, receipt.effect.rawValue, receipt.settle.rawValue,
+                try query(.finishAction, [receipt.dispatch.rawValue, receipt.effect.rawValue, receipt.settle.rawValue,
                           try Self.json(compact), request.actionId])
                 guard db.changes == 1 else { throw unknown }
             }
@@ -306,10 +275,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     func recordRun(id: String, project: String, kind: String, verdict: String,
                    platforms: [String], receiptSHA256: String) throws {
         try lock.withLock {
-            _ = try query("""
-                INSERT INTO runs(run_id,project_id,kind,verdict,platforms_json,receipt_sha256,created_at)
-                VALUES (?,?,?,?,?,?,?)
-                """, [id, project, kind, verdict, try Self.json(platforms), receiptSHA256, String(nowMs())])
+            _ = try query(.saveRun, [id, project, kind, verdict, try Self.json(platforms), receiptSHA256, String(nowMs())])
         }
     }
 
@@ -322,29 +288,18 @@ public final class SQLiteLedger: @unchecked Sendable {
         try transaction {
             guard let snapshot = try currentSnapshot(pin.session), snapshot.epoch == source.epoch,
                   snapshot.ref == source.snapshot else { throw Self.stale() }
-            try query("""
-                INSERT INTO pins(pin_id,project_id,session_id,target_id,platform,device_class,screen_id,scenario_json,
-                    nx,ny,node_json,measured_rule_ids_json,note,node_crop_sha256,context_crop_sha256,before_sha256,status,created_at)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'open',?)
-                """, [pin.pinId, pin.projectId, pin.session, pin.targetId, pin.platform.rawValue, pin.deviceClass.rawValue,
+            try query(.createPin, [pin.pinId, pin.projectId, pin.session, pin.targetId, pin.platform.rawValue, pin.deviceClass.rawValue,
                       pin.screenId, try Self.json(pin.scenario), String(pin.nx), String(pin.ny), try pin.node.map(Self.json),
                       try Self.json(pin.measuredRuleIds), pin.note, pin.beforeSha256, contextDigest,
                       pin.beforeSha256, String(nowMs())])
-            try query("INSERT INTO pin_sources(pin_id,snapshot_id,reproduce) VALUES(?,?,?)",
+            try query(.attachPin,
                       [pin.pinId, snapshot.id, pin.reproduce])
         }
     }
 
     func storedPins(project: String?, id: String?, store: ArtifactStore) throws -> [StoredPin] {
         let rows = try lock.withLock {
-            try query("""
-                SELECT p.pin_id,p.project_id,p.session_id,p.target_id,p.platform,p.device_class,p.screen_id,p.scenario_json,
-                       p.nx,p.ny,p.node_json,p.measured_rule_ids_json,p.note,p.node_crop_sha256,p.context_crop_sha256,
-                       s.reproduce,p.before_sha256,p.after_sha256,p.verify_state,p.status,p.created_at,p.resolved_at,
-                       p.resolved_sha,o.tree_json_sha256
-                FROM pins p JOIN pin_sources s USING(pin_id) JOIN snapshots o USING(snapshot_id)
-                WHERE (?1 IS NULL OR p.project_id=?1) AND (?2 IS NULL OR p.pin_id=?2) ORDER BY p.rowid DESC
-                """, [project, id])
+            try query(.pins, [project, id])
         }
         return try rows.map { row in
             func required(_ index: Int) throws -> String {
@@ -377,7 +332,7 @@ public final class SQLiteLedger: @unchecked Sendable {
         try transaction {
             guard let snapshot = try currentSnapshot(pin.session), snapshot.epoch == observation.epoch,
                   snapshot.ref == observation.snapshot else { throw Self.stale() }
-            try query("UPDATE pins SET after_sha256=?,verify_state=? WHERE pin_id=? AND status='open'",
+            try query(.verifyPin,
                       [crop, state.rawValue, pin.pinId])
             guard db.changes == 1 else { throw Failure.invalidSession }
         }
@@ -385,7 +340,7 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func setPinVerifyState(_ id: String, state: PinRecord.Verification) throws {
         try lock.withLock {
-            _ = try query("UPDATE pins SET verify_state=? WHERE pin_id=? AND status='open'",
+            _ = try query(.markPinVerification,
                           [state.rawValue, id])
             guard db.changes == 1 else { throw Failure.invalidSession }
         }
@@ -393,23 +348,18 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func resolvePin(_ id: String, resolvedSha: String? = nil) throws {
         try lock.withLock {
+            var values = [String(nowMs())]
             if let sha = resolvedSha?.trimmingCharacters(in: .whitespacesAndNewlines), !sha.isEmpty {
-                _ = try query("""
-                    UPDATE pins SET status='resolved',resolved_at=?,resolved_sha=?
-                    WHERE pin_id=? AND status='open'
-                    """, [String(nowMs()), sha, id])
-            } else {
-                _ = try query("""
-                    UPDATE pins SET status='resolved',resolved_at=?,resolved_sha=COALESCE(after_sha256,before_sha256)
-                    WHERE pin_id=? AND status='open'
-                    """, [String(nowMs()), id])
+                values.append(sha)
             }
+            values.append(id)
+            try query(.resolvePin, values)
         }
     }
 
     func runtimeCapability(_ platform: FaberPlatform, includePending: Bool = false) throws -> RuntimeCapability? {
         try lock.withLock {
-            guard let value = try query("SELECT receipt_json FROM runtime_capabilities WHERE platform=?",
+            guard let value = try query(.runtimeCapability,
                                         [platform.rawValue]).first?[0] else { return nil }
             if let proof = try? JSONDecoder().decode(RuntimeCapability.self, from: Data(value.utf8)),
                proof.platform == platform { return proof }
@@ -446,18 +396,18 @@ public final class SQLiteLedger: @unchecked Sendable {
     func invalidateRuntimeCapability(_ platform: FaberPlatform) throws {
         try lock.withLock {
             // A suspended or interrupted check cannot restore legacy access.
-            _ = try query("INSERT OR REPLACE INTO runtime_capabilities(platform,receipt_json) VALUES (?, 'null')",
+            _ = try query(.invalidateCapability,
                           [platform.rawValue])
         }
     }
 
     func hasRecordedAction(_ id: String) throws -> Bool {
-        try lock.withLock { try !query("SELECT 1 FROM actions WHERE action_id=?", [id]).isEmpty }
+        try lock.withLock { try !query(.actionExists, [id]).isEmpty }
     }
 
     func saveRuntimeCapability(_ proof: RuntimeCapability) throws {
         try lock.withLock {
-            _ = try query("INSERT OR REPLACE INTO runtime_capabilities(platform, receipt_json) VALUES (?,?)",
+            _ = try query(.storeCapability,
                           [proof.platform.rawValue, try Self.json(proof)])
         }
     }
@@ -477,6 +427,11 @@ public final class SQLiteLedger: @unchecked Sendable {
                 throw error
             }
         }
+    }
+
+    @discardableResult
+    func query(_ statement: LedgerStatement, _ values: [String?] = []) throws -> [[String?]] {
+        try db.query(statement, values)
     }
 
     @discardableResult

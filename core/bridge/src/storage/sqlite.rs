@@ -1,6 +1,7 @@
 //! Rust owns SQLite handles, migrations, bindings, execution and transactions.
 //! The native application supplies the system SQLite library and a lock per
 //! connection. Every callback is synchronous, including the transaction body.
+mod catalog;
 mod update;
 use super::faber_review_sql_v1;
 use faber_review_core::storage::{transact, Step};
