@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":17}}"#);
+        println!(r#"{{"protocol":18}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -385,6 +385,15 @@ fn main() -> ExitCode {
                 u8::from(cli_operations::faber_cmd_listing_v1(native, sdk)),
             ];
             println!("{option_results:?}");
+            let baseline_results = [
+                audit_baseline::source(native, sdk),
+                u8::from(audit_baseline::budget(native, sdk, a, b)),
+                u8::from(audit_baseline::show(native, sdk)),
+                u8::from(audit_baseline::platform(native, sdk)),
+                audit_baseline::contrast(native, sdk, a),
+                audit_baseline::rank(native, sdk),
+            ];
+            println!("{baseline_results:?}");
         }
         return ExitCode::SUCCESS;
     }

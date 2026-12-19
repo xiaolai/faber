@@ -680,3 +680,23 @@ def test_unified_web_audit_bad_fails_and_repaired_passes(tmp_path: Path) -> None
     assert ratchet_receipt["verdict"] == "PASS"
     assert ratchet_receipt["exitCode"] == 0
     assert ratchet_receipt["baseline"]["suppressedCount"] == len(bad_receipt["findings"])
+
+
+def test_unified_baseline_occurrences_are_scoped_and_lossless() -> None:
+    from conformance.audit import _baseline_row
+    from conformance.core_adapter import evaluate
+
+    base = {"ruleId": "web.name", "source": "live", "elementId": "a|b,c\n示例", "cellId": "dark",
+            "snippet": "label", "metrics": {"size": 4.0}}
+    equivalent = {"code": "web.name", "element_id": "a|b,c\n示例", "cell_id": "dark",
+                  "message": "label", "metrics": {"size": 4}}
+    rows = [
+        _baseline_row({**equivalent, "metrics": {"size": 4.1}}),
+        _baseline_row({**equivalent, "cell_id": "light"}),
+        _baseline_row(equivalent, protected=True),
+        _baseline_row({**equivalent, "confidence": "inferred"}),
+        _baseline_row(equivalent),
+        _baseline_row(equivalent),
+    ]
+    result = evaluate("baseline-pair", 1, _baseline_row(base), *rows)
+    assert result == {"waived": [False, False, False, False, True, False], "resolved": 0}

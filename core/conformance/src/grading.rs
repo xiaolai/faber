@@ -218,6 +218,7 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::desktop_analyzer::decide(op, &f))
                 .or_else(|| crate::audit_workflow::decide(op, &f))
                 .or_else(|| crate::audit_scope::decide(op, &f))
+                .or_else(|| crate::audit_baseline::decide(op, &f))
                 .or_else(|| crate::render_checks::decide(op, &f))
                 .or_else(|| crate::source_checks::decide(op, &f))
                 .or_else(|| crate::icon_audit::decide(op, &f))

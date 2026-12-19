@@ -16,12 +16,11 @@ Exit codes (RFC Section 1.5.1 & 2.4):
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 import json
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -198,7 +197,8 @@ def _enrich_live_finding(
     if not legacy_alias and meta.get("legacy_aliases"):
         legacy_alias = str(meta["legacy_aliases"][0])
     raw_sev = str(raw.get("severity") or "error").lower()
-    severity = "error" if raw_sev in ("fail", "error") else ("warning" if raw_sev in ("warn", "warning", "review_required") else "info")
+    severity = evaluate("baseline-rank", raw_sev in ("fail", "error"),
+                        raw_sev in ("warn", "warning", "review_required"))
     return {
         "ruleId": meta.get("id", code),
         "legacyAlias": legacy_alias,
@@ -230,21 +230,21 @@ def _canonical_metrics(value: Any) -> Any:
     return value
 
 
-def _unified_fingerprint(item: Dict[str, Any]) -> Tuple[str, ...]:
-    # One occurrence cannot buy a waiver for another screen or a more severe finding.
-    return (
-        str(item.get("ruleId") or item.get("rule_id") or item.get("code") or ""),
-        str(item.get("source") or ("live" if item.get("element_id") or item.get("elementId") else "static")),
-        str(item.get("path") or item.get("elementId") or item.get("element_id") or ""),
-        str(item.get("cellId") or item.get("cell_id") or ""),
-        str(item.get("snippet") or item.get("message") or ""),
-        str(item.get("severity", "error")),
-        # Match the actual measured violation, even if a control kept the same ref.
+def _baseline_row(item: Dict[str, Any], protected: bool = False) -> str:
+    """Encode parser output losslessly for the whitespace-delimited Rust worker."""
+    fields = (
+        item.get("ruleId") or item.get("rule_id") or item.get("code"),
+        item.get("source"), item.get("path"), item.get("elementId") or item.get("element_id"),
+        item.get("cellId") or item.get("cell_id"), item.get("snippet"), item.get("message"),
+        item.get("severity", "error"),
         json.dumps(_canonical_metrics(item.get("metrics") or {}), sort_keys=True, separators=(",", ":")),
     )
+    values = [str(value or "").encode("utf-8", errors="surrogatepass").hex() for value in fields]
+    values.extend((str(int(item.get("confidence", "measured") == "measured")), str(int(protected))))
+    return ",".join(values)
 
 
-def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[str, ...]]:
+def _load_unified_baseline(baseline_path: Path, platform: str) -> List[str]:
     data = json.loads(baseline_path.read_text(encoding="utf-8"))
     if isinstance(data, dict):
         if data.get("mode") == "multi-platform" and isinstance(data.get("results"), list):
@@ -276,13 +276,13 @@ def _load_unified_baseline(baseline_path: Path, platform: str) -> Counter[Tuple[
                     entries.extend(raw_dedup)
                 data = entries
         else:
-            if data.get("platform") and platform_key(data["platform"]) != platform:
-                return Counter()
+            declared = data.get("platform")
+            if not evaluate("baseline-platform", bool(declared), platform_key(declared) == platform if declared else False):
+                return []
             data = data.get("findings") or data.get("entries") or []
     if not isinstance(data, list):
         raise ValueError(f"Invalid baseline JSON structure in {baseline_path}")
-    return Counter(_unified_fingerprint(item) for item in data
-                   if isinstance(item, dict) and item.get("confidence", "measured") == "measured")
+    return [_baseline_row(item) for item in data if isinstance(item, dict)]
 
 
 def run_unified_audit(
@@ -420,7 +420,7 @@ def run_unified_audit(
                 )
                 continue
             if sf.tier == "tier0":
-                provenance.add(_unified_fingerprint(enriched))
+                provenance.add(enriched["ruleId"])
             findings.append(enriched)
 
     # 2. Live pass
@@ -516,12 +516,14 @@ def run_unified_audit(
 
         if project_rules is not None and contrast_report:
             contrast_codes = ("contrast.wcag-aa.text", "contrast.wcag-aa.ui", "contrast.apca.text", "contrast.apca.ui")
-            if not any(code in rule_meta and code not in excluded and
-                       rule_meta[code].get("confidence") == "measured" for code in contrast_codes):
+            measured = any(code in rule_meta and code not in excluded and
+                           rule_meta[code].get("confidence") == "measured" for code in contrast_codes)
+            status = evaluate("baseline-contrast", measured, bool(contrast_report["checkedColorPairs"]), contrast_failed)
+            if status == "UNMEASURED":
                 contrast_report = {"contrastStatus": "UNMEASURED", "checkedColorPairs": 0,
                                    "minTextRatio": None, "minUIRatio": None}
-            elif contrast_report["checkedColorPairs"]:
-                contrast_report["contrastStatus"] = "FAIL" if contrast_failed else "PASS"
+            else:
+                contrast_report["contrastStatus"] = status
 
     # 3. Optional advisory rubric findings (never exit 1)
     shelf = None
@@ -552,32 +554,28 @@ def run_unified_audit(
             )
 
     # 4. Hide `inferred` findings unless --include-inferred
-    if not include_inferred:
+    if not evaluate("baseline-show", True, include_inferred):
         findings = [f for f in findings if f.get("confidence") != "inferred"]
 
     # 5. Apply optional --baseline ratchet
     baseline_meta: Optional[Dict[str, Any]] = None
     if baseline_path is not None and (static or live):
         try:
-            budget = _load_unified_baseline(baseline_path, platform)
+            baseline = _load_unified_baseline(baseline_path, platform)
         except (OSError, ValueError):
             reason = "INVALID_BASELINE"
-            budget = Counter()
-        ratcheted: List[Dict[str, Any]] = []
-        suppressed_count = 0
-        for item in findings:
-            fp = _unified_fingerprint(item)
-            if evaluate("gate-filter", fp in provenance, False, budget[fp] > 0, item["confidence"] == "measured") == 2:
-                budget[fp] -= 1
-                suppressed_count += 1
-                continue
-            ratcheted.append(item)
-        findings = ratcheted
+            baseline = []
+        records = [_baseline_row(item, item["ruleId"] in provenance) for item in findings]
+        result = evaluate("baseline-pair", len(baseline), *baseline, *records)
+        waived = result["waived"]
+        if len(waived) != len(findings):
+            raise ValueError("Incomplete Rust baseline result")
+        findings = [item for item, consumed in zip(findings, waived) if not consumed]
         baseline_meta = {
             "path": str(baseline_path),
-            "suppressedCount": suppressed_count,
+            "suppressedCount": sum(waived),
             "newFindingsCount": len(findings),
-            "resolvedCount": sum(budget.values()),
+            "resolvedCount": result["resolved"],
         }
 
     measured_count = sum(1 for f in findings if f["confidence"] == "measured")
