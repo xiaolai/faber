@@ -561,13 +561,14 @@ public struct IconProject: Codable, Equatable, Sendable {
                 issues.append("\(label) solid color channels must be finite and within 0.0...1.0")
             }
         case .gradient(let grad):
-            if !grad.startColor.isValid {
+            let mask = faber_icon_gradient_errors_v1(grad.startColor.isValid, grad.endColor.isValid, grad.angleDegrees)
+            if mask & 1 != 0 {
                 issues.append("\(label) gradient startColor channels must be finite and within 0.0...1.0")
             }
-            if !grad.endColor.isValid {
+            if mask & 2 != 0 {
                 issues.append("\(label) gradient endColor channels must be finite and within 0.0...1.0")
             }
-            if !grad.angleDegrees.isFinite {
+            if mask & 4 != 0 {
                 issues.append("\(label) gradient angleDegrees must be finite")
             }
         case .proceduralMaterial:

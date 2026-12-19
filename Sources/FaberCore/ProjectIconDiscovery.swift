@@ -113,41 +113,6 @@ package struct ProjectIconDiscoveryResult: Equatable, Sendable {
 ///    `windows/**/Square*Logo*.png`, `harmony/**/app_icon*.png`, etc.)
 /// 4. macOS `.icns`
 package enum ProjectIconDiscovery {
-    private static let ignoredDirectoryNames: Set<String> = [
-        ".git",
-        "node_modules",
-        ".build",
-        "DerivedData",
-        "dist",
-        "build",
-        ".wt",
-        "Pods",
-        ".next",
-        ".nuxt",
-        ".turbo",
-        ".cache",
-        "target",
-        "vendor",
-        ".gradle",
-        "out",
-        "coverage",
-        "__pycache__",
-        ".venv",
-        ".faber",
-        "Carthage",
-        ".swiftpm",
-        "Tests",
-        "UITests",
-        "Fixtures",
-        "fixtures",
-        "__tests__",
-        "test-results",
-    ]
-
-    private static let rasterExtensions: Set<String> = ["png", "webp", "jpg", "jpeg"]
-
-    /// Scans `repoURL` (read-only, ignoring build/dependency folders and symlinks) and returns
-    /// the highest-priority primary app icon, primary tray icon, and curated per-platform icon list.
     package static func discover(in repoURL: URL) -> ProjectIconDiscoveryResult {
         let rootURL = repoURL.standardizedFileURL
         let fm = FileManager.default
@@ -191,43 +156,23 @@ package enum ProjectIconDiscovery {
             }
 
             let name = values?.name ?? itemURL.lastPathComponent
-            let nameLower = name.lowercased()
-            let isDirectory = values?.isDirectory ?? false
-
-            if isDirectory {
-                if ignoredDirectoryNames.contains(name) {
-                    enumerator.skipDescendants()
-                    continue
-                }
-                // Check Apple `.icon` bundle
-                if nameLower.hasSuffix(".icon") {
-                    enumerator.skipDescendants()
-                    if let discovered = evaluateAppleIconBundle(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
-                        appCandidates.append(discovered)
+            if values?.isDirectory == true {
+                let kind = name.withCString { faber_icon_discover_v1($0, true) }
+                if kind != 0 { enumerator.skipDescendants() }
+                switch kind {
+                case 2:
+                    if let icon = evaluateAppleIconBundle(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
+                        appCandidates.append(icon)
                     }
-                    continue
-                }
-                // Check `AppIcon.appiconset`
-                if nameLower.hasSuffix(".appiconset") {
-                    enumerator.skipDescendants()
-                    if let discovered = evaluateAppIconSet(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
-                        appCandidates.append(discovered)
+                case 3:
+                    if let icon = evaluateAppIconSet(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
+                        appCandidates.append(icon)
                     }
-                    continue
-                }
-                // Check `MenuBarIcon.imageset` / `*Tray*.imageset`
-                if nameLower.hasSuffix(".imageset"),
-                   candidate(nameLower, size: 0).platform == 8 {
-                    enumerator.skipDescendants()
-                    if let discovered = evaluateTrayImageSet(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
-                        trayCandidates.append(discovered)
+                case 4:
+                    if let icon = evaluateTrayImageSet(at: itemURL, rootPathWithSlash: rootPathWithSlash) {
+                        trayCandidates.append(icon)
                     }
-                    continue
-                }
-                // Skip Xcode project/workspace internals
-                if nameLower.hasSuffix(".xcodeproj") || nameLower.hasSuffix(".xcworkspace") || nameLower.hasSuffix(".app") {
-                    enumerator.skipDescendants()
-                    continue
+                default: break
                 }
                 continue
             }
@@ -249,7 +194,7 @@ package enum ProjectIconDiscovery {
                 size = 1024
                 kind = .vectorSVG
             default:
-                guard rasterExtensions.contains(ext), let dimension = rasterMaxDimension(at: itemURL) else { continue }
+                guard name.withCString({ faber_icon_discover_v1($0, false) }) != 0, let dimension = rasterMaxDimension(at: itemURL) else { continue }
                 size = dimension
                 kind = .rasterImage
             }
@@ -264,13 +209,14 @@ package enum ProjectIconDiscovery {
             if icon.isTray { trayCandidates.append(icon) } else { appCandidates.append(icon) }
         }
 
-        let sortedApps = appCandidates.sorted(by: compareCandidates)
-        let sortedTrays = trayCandidates.sorted(by: compareCandidates)
-
-        let primaryApp = sortedApps.first
-        let primaryTray = sortedTrays.first
-
-        let curated = curateDiscoveredList(apps: sortedApps, trays: sortedTrays)
+        // Use the native localized path order as the stable tie-breaker for Rust.
+        let candidates = (appCandidates + trayCandidates).sorted {
+            $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
+        }
+        let ordered = curate(candidates)
+        let primaryApp = ordered.first.flatMap { candidates.indices.contains($0) ? candidates[$0] : nil }
+        let primaryTray = ordered.dropFirst().first.flatMap { candidates.indices.contains($0) ? candidates[$0] : nil }
+        let curated = ordered.dropFirst(2).map { candidates[$0] }
 
         return ProjectIconDiscoveryResult(
             repoURL: rootURL,
@@ -352,77 +298,26 @@ package enum ProjectIconDiscovery {
 
     // MARK: - Resolution & Curation Helpers
 
-    private static func compareCandidates(_ lhs: DiscoveredProjectIcon, _ rhs: DiscoveredProjectIcon) -> Bool {
-        if lhs.priorityScore != rhs.priorityScore {
-            return lhs.priorityScore < rhs.priorityScore
-        }
-        let lhsSize = lhs.pixelSize ?? 0
-        let rhsSize = rhs.pixelSize ?? 0
-        if lhsSize != rhsSize {
-            return lhsSize > rhsSize
-        }
-        return lhs.relativePath.localizedStandardCompare(rhs.relativePath) == .orderedAscending
-    }
-
-    /// Deduplicates density variants (e.g. Android `mipmap-mdpi`..`xxxhdpi`, `@1x`/`@2x`/`@3x` tray)
-    /// while preserving all distinct per-platform icon assets sorted cleanly by platform.
-    private static func curateDiscoveredList(
-        apps: [DiscoveredProjectIcon],
-        trays: [DiscoveredProjectIcon]
-    ) -> [DiscoveredProjectIcon] {
-        var bestBySlot: [String: DiscoveredProjectIcon] = [:]
-
-        for item in apps {
-            let normalizedName = normalizeDensityStem(item.displayName)
-            let slotKey = "\(item.platform.rawValue)::\(item.kind.rawValue)::\(normalizedName)"
-            if let existing = bestBySlot[slotKey] {
-                if compareCandidates(item, existing) {
-                    bestBySlot[slotKey] = item
-                }
-            } else {
-                bestBySlot[slotKey] = item
+    private static func curate(_ candidates: [DiscoveredProjectIcon]) -> [Int] {
+        guard !candidates.isEmpty else { return [] }
+        var names: [UInt8] = []
+        let entries = candidates.map { item in
+            let kind: UInt8 = switch item.kind {
+            case .appleIconBundle: 1
+            case .appIconSet: 2
+            case .vectorSVG: 3
+            case .rasterImage: 4
+            case .macICNS: 5
             }
+            names.append(contentsOf: item.displayName.precomposedStringWithCanonicalMapping.utf8)
+            return FaberDiscoveryEntry(
+                score: UInt64(clamping: item.priorityScore), pixels: UInt64(clamping: item.pixelSize ?? 0),
+                end: names.count, platform: UInt8(item.platform.sortOrder), kind: kind
+            )
         }
-
-        // Cap per-platform entries to keep sidebar crisp while keeping highest-res representatives.
-        var groupedByPlatform: [ProjectIconPlatform: [DiscoveredProjectIcon]] = [:]
-        for item in bestBySlot.values {
-            groupedByPlatform[item.platform, default: []].append(item)
-        }
-
-        var result: [DiscoveredProjectIcon] = []
-        for platform in ProjectIconPlatform.allCases.sorted(by: { $0.sortOrder < $1.sortOrder }) {
-            guard platform != .tray else { continue }
-            let items = (groupedByPlatform[platform] ?? []).sorted(by: compareCandidates)
-            result.append(contentsOf: items.prefix(3))
-        }
-
-        // Deduplicate tray icons by normalized stem (@1x/@2x/@3x)
-        var bestTrayBySlot: [String: DiscoveredProjectIcon] = [:]
-        for tray in trays {
-            let normalizedName = normalizeDensityStem(tray.displayName)
-            if let existing = bestTrayBySlot[normalizedName] {
-                if compareCandidates(tray, existing) {
-                    bestTrayBySlot[normalizedName] = tray
-                }
-            } else {
-                bestTrayBySlot[normalizedName] = tray
-            }
-        }
-        let curatedTrays = bestTrayBySlot.values.sorted(by: compareCandidates).prefix(2)
-        result.append(contentsOf: curatedTrays)
-
-        return result
-    }
-
-    private static func normalizeDensityStem(_ stem: String) -> String {
-        var s = stem.lowercased()
-        for suffix in ["@3x", "@2x", "@1x", "-512", "_512", "-192", "_192", "-1024", "_1024", "-32x32", "-16x16"] {
-            if s.hasSuffix(suffix) {
-                s = String(s.dropLast(suffix.count))
-            }
-        }
-        return s
+        var indices = [Int](repeating: 0, count: entries.count + 2)
+        let n = faber_icon_curate_v1(entries, entries.count, names, names.count, &indices)
+        return Array(indices.prefix(n))
     }
 
     private static func bestRasterImage(in directoryURL: URL) -> (url: URL, pixelSize: Int)? {
@@ -439,13 +334,10 @@ package enum ProjectIconDiscovery {
         for fileURL in contents {
             let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
             guard values?.isSymbolicLink != true, values?.isRegularFile == true else { continue }
-            let ext = fileURL.pathExtension.lowercased()
-            guard rasterExtensions.contains(ext) else { continue }
-            guard let dim = rasterMaxDimension(at: fileURL), dim > 0 else { continue }
-            let nameLower = fileURL.lastPathComponent.lowercased()
-            let penalty = (nameLower.contains("dark") || nameLower.contains("tinted")) ? 1 : 0
+            let penalty = Int(fileURL.lastPathComponent.withCString { faber_icon_discover_v1($0, false) })
+            guard penalty != 0, let dim = rasterMaxDimension(at: fileURL), dim > 0 else { continue }
             if let current = best {
-                if penalty < current.penalty || (penalty == current.penalty && dim > current.pixelSize) {
+                if faber_icon_raster_rank_v1(UInt64(penalty), UInt64(current.penalty), UInt64(dim), UInt64(current.pixelSize)) {
                     best = (fileURL, dim, penalty)
                 }
             } else {

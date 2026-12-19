@@ -375,12 +375,12 @@ public enum AppleIconBundleCodec {
             var layerImageName = fg.assetPath
             var effectiveScale = fg.scale
             // Bake rotationDegrees into a bundle-local rotated PNG since Apple icon.json has no rotation field.
-            if abs(fg.rotationDegrees) > 0.001 {
+            if faber_icon_bake_v1(fg.rotationDegrees) {
                 guard let sourceData = resolvedAssets[fg.assetPath] else {
                     throw AppleIconBundleError.missingAsset(fg.assetPath)
                 }
                 let sourceImage = try LayerNormalizer.cgImage(from: sourceData)
-                let (rotatedImage, scaleCompensation) = try renderRotatedSquare(sourceImage, degrees: fg.rotationDegrees)
+                let (rotatedImage, scale) = try renderRotatedSquare(sourceImage, degrees: fg.rotationDegrees, scale: fg.scale)
                 let rotatedPNG = try LayerNormalizer.pngData(from: rotatedImage)
                 let baseStem = (fg.assetPath as NSString).deletingPathExtension
                 let uniqueName = Self.uniqueAssetName(
@@ -389,7 +389,7 @@ public enum AppleIconBundleCodec {
                 )
                 resolvedAssets[uniqueName] = rotatedPNG
                 layerImageName = uniqueName
-                effectiveScale = min(ForegroundLayer.validScaleRange.upperBound, fg.scale * scaleCompensation)
+                effectiveScale = scale
             }
 
             let layer = AppleIconLayer(
@@ -422,15 +422,20 @@ public enum AppleIconBundleCodec {
             AppleIconBoolSpecialization(appearance: "tinted", value: true),
         ]
         let backgroundGroup: AppleIconGroup
-        let existingKeysLower = { Set(resolvedAssets.keys.map { $0.lowercased() }) }
+        func reservation(_ preferred: String, preset: Bool = false) -> UInt8 {
+            let name = preferred.lowercased()
+            let occupied = preset ? resolvedAssets[preferred] != nil : resolvedAssets.keys.contains { $0.lowercased() == name }
+            return faber_icon_reserve_v1(preset, foregroundAssetNamesLower.contains(name), occupied)
+        }
         switch project.background {
         case .proceduralMaterial(let preset):
             let preferredName = preset.defaultAssetName
-            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased())
+            let action = reservation(preferredName, preset: true)
+            let collides = action == 2
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_\(preferredName)", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            if resolvedAssets[assetName] == nil || collides {
+            if action != 0 {
                 resolvedAssets[assetName] = try MaterialPresets.generatePNGData(
                     preset: preset,
                     canvasSize: project.canvasSize
@@ -449,7 +454,7 @@ public enum AppleIconBundleCodec {
 
         case .gradient(let gradientSpec):
             let preferredName = "bg_gradient.png"
-            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased()) || existingKeysLower().contains(preferredName.lowercased())
+            let collides = reservation(preferredName) == 2
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_gradient.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
@@ -471,7 +476,7 @@ public enum AppleIconBundleCodec {
 
         case .solid(let color):
             let preferredName = "bg_solid.png"
-            let collides = foregroundAssetNamesLower.contains(preferredName.lowercased()) || existingKeysLower().contains(preferredName.lowercased())
+            let collides = reservation(preferredName) == 2
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_solid.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
@@ -651,31 +656,18 @@ public enum AppleIconBundleCodec {
     }
 
     private static func uniqueAssetName(preferred: String, avoiding existing: Set<String>) -> String {
-        let existingLower = Set(existing.map { $0.lowercased() })
-        if !existingLower.contains(preferred.lowercased()) { return preferred }
-        let ns = preferred as NSString
-        let ext = ns.pathExtension
-        let stem = ns.deletingPathExtension
-        var counter = 2
-        while true {
-            let candidate = ext.isEmpty ? "\(stem)_\(counter)" : "\(stem)_\(counter).\(ext)"
-            if !existingLower.contains(candidate.lowercased()) {
-                return candidate
-            }
-            counter += 1
-        }
+        let name = Array(preferred.utf8)
+        let keys = Array(existing.joined(separator: "\0").utf8)
+        let count = faber_icon_unique_v1(name, name.count, keys, keys.count, nil, 0)
+        var output = [UInt8](repeating: 0, count: count)
+        _ = faber_icon_unique_v1(name, name.count, keys, keys.count, &output, count)
+        return String(decoding: output, as: UTF8.self)
     }
 
-    private static func renderRotatedSquare(_ image: CGImage, degrees: Double) throws -> (CGImage, Double) {
-        let origSize = max(image.width, image.height)
-        guard origSize > 0, origSize <= IconProject.maxCanvasSize else {
-            throw LayerNormalizerError.invalidCanvasSize(origSize)
-        }
-        let radians = abs(degrees) * .pi / 180.0
-        let boundFloat = Double(image.width) * abs(cos(radians)) + Double(image.height) * abs(sin(radians))
-        let boundH = Double(image.width) * abs(sin(radians)) + Double(image.height) * abs(cos(radians))
-        let size = min(IconProject.maxCanvasSize, max(origSize, Int(ceil(max(boundFloat, boundH)))))
-        let scaleCompensation = Double(size) / Double(origSize)
+    private static func renderRotatedSquare(_ image: CGImage, degrees: Double, scale: Double) throws -> (CGImage, Double) {
+        let rotation = faber_icon_rotation_v1(image.width, image.height, degrees, scale)
+        let size = rotation.size
+        guard size > 0 else { throw LayerNormalizerError.invalidCanvasSize(max(image.width, image.height)) }
 
         let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -693,23 +685,24 @@ public enum AppleIconBundleCodec {
         context.clear(CGRect(x: 0, y: 0, width: s, height: s))
         context.interpolationQuality = .high
         context.translateBy(x: s * 0.5, y: s * 0.5)
-        context.rotate(by: -CGFloat(degrees) * .pi / 180.0)
+        context.rotate(by: rotation.radians)
         let drawW = CGFloat(image.width)
         let drawH = CGFloat(image.height)
         context.draw(image, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
         guard let result = context.makeImage() else {
             throw LayerNormalizerError.imageCreationFailed
         }
-        return (result, scaleCompensation)
+        return (result, rotation.scale)
     }
 
     private static func validateSquareSize(_ size: CGSize, assetName: String) throws {
-        let width = Int(size.width.rounded())
-        let height = Int(size.height.rounded())
-        guard width > 0, height > 0 else {
+        let width = Int(exactly: size.width.rounded()) ?? 0
+        let height = Int(exactly: size.height.rounded()) ?? 0
+        let issue = faber_icon_manifest_size_v1(UInt64(clamping: width), UInt64(clamping: height))
+        if issue == 1 {
             throw AppleIconBundleError.invalidSize(assetName: assetName, width: width, height: height)
         }
-        guard width == height else {
+        if issue == 2 {
             throw AppleIconBundleError.nonSquareAsset(assetName: assetName, width: width, height: height)
         }
     }
