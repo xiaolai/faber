@@ -282,24 +282,32 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     mutating func bindSession(_ id: String?) {
-        let decision = WorkbenchWorkflow.rebind(changed: sessionId != id, media: lastError == mediaError)
-        guard decision != .keep else { return }
+        let reset = WorkbenchWorkflow.reset(changed: sessionId != id, media: lastError == mediaError)
+        guard !reset.isEmpty else { return }
         sessionId = id
-        mediaTicket = nil
-        if decision == .clearMedia { lastError = nil }
-        mediaError = nil
-        epoch = 0
-        frameGeneration = 0
-        frameSeq = 0
-        lastGoodFrame = nil
-        latestObservation = nil
-        contrastReport = nil
-        auditReceipt = nil
-        appliedRouteID = nil
-        appliedAppearance = nil
-        linuxRefreshError = nil
-        unverifiedSettings = []
-        isApplying = false
+        if reset.contains(.diagnostic) { lastError = nil }
+        if reset.contains(.epoch) { epoch = 0 }
+        if reset.contains(.media) {
+            mediaTicket = nil
+            mediaError = nil
+            frameGeneration = 0
+            frameSeq = 0
+            lastGoodFrame = nil
+        }
+        if reset.contains(.observations) {
+            latestObservation = nil
+            contrastReport = nil
+            auditReceipt = nil
+        }
+        if reset.contains(.scene) {
+            appliedRouteID = nil
+            appliedAppearance = nil
+            linuxRefreshError = nil
+        }
+        if reset.contains(.settings) {
+            unverifiedSettings = []
+            isApplying = false
+        }
     }
 
     var previewState: (missing: Bool, sync: Bool) {
@@ -429,7 +437,7 @@ struct RunLedgerEntry: Identifiable, Hashable, Sendable {
     var captureOnly = false
 
     @MainActor var currentSummary: (verdict: String, detail: String) {
-        guard !evidenceCells.isEmpty else { return (verdict, detail) }
+        guard WorkbenchWorkflow.recomputeSummary(evidenceCells.count) else { return (verdict, detail) }
         return WorkbenchViewModel.summarizeMatrixRunVerdict(cells: evidenceCells, captureOnly: captureOnly)
     }
 }

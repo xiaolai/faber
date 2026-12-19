@@ -91,12 +91,13 @@ extension LiveWallViewModel {
     /// and automatically captures an initial PNG frame (surfacing capture errors inside the card).
     @discardableResult
     func startSession(for platform: LivePlatform, device: String? = nil) async -> LiveSession? {
-        if isPlatformNotConfigured(platform) {
+        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
+        guard plan.contains(.available) else {
             platformErrors.removeValue(forKey: platform)
             return nil
         }
         let manager = self.sessionManager
-        let resolvedBaseURL: String? = (platform == .web)
+        let resolvedBaseURL: String? = plan.contains(.web)
             ? (effectiveWebBaseURL ?? manifest.effectiveDefaultWebBaseURL)
             : nil
         let options = LiveStartOptions(
@@ -116,18 +117,19 @@ extension LiveWallViewModel {
             Result { try manager.start(platform: platform, options: options, source: "studio") }
         }.value
 
+        let refresh = LiveWallPolicy.refresh(.start, success: (try? result.get()) != nil)
         switch result {
         case .success(let session):
             activeSessions[platform] = session
-            if LiveWallPolicy.attach(platform.faberPlatform) {
+            if plan.contains(.attach) {
                 attachedVMMetadata[platform] = session
             }
-            if platform == .web {
+            if plan.contains(.web) {
                 webNavigationError = nil
             }
             persistStudioWallState(actionMessage: "Started \(platform.shortTitle) session (\(session.sessionId))")
 
-            if let capReceipt = await performCapture(for: platform) {
+            if refresh, let capReceipt = await performCapture(for: platform) {
                 lastSessionFeedback = "Started \(platform.shortTitle) (\(session.sessionId)) & captured frame (\(capReceipt.bytes) bytes)"
             }
             busyPlatforms.remove(platform)
@@ -181,7 +183,8 @@ extension LiveWallViewModel {
     /// and automatically captures an updated live PNG frame.
     @discardableResult
     func navigate(to routeId: String? = nil, platform: LivePlatform) async -> LiveActionReceipt? {
-        if isPlatformNotConfigured(platform) {
+        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
+        guard plan.contains(.available) else {
             platformErrors.removeValue(forKey: platform)
             return nil
         }
@@ -197,7 +200,7 @@ extension LiveWallViewModel {
         let currentFixture = self.fixture.rawValue
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
-        let explicitBase = (platform == .web) ? effectiveWebBaseURL : nil
+        let explicitBase = plan.contains(.web) ? effectiveWebBaseURL : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
         let hostWindowOptIn = allowHostWindow
 
@@ -223,17 +226,18 @@ extension LiveWallViewModel {
             }
         }.value
 
+        let refresh = LiveWallPolicy.refresh(.navigate, success: (try? result.get()) != nil)
         switch result {
         case .success(let receipt):
             selectedRouteId = targetRouteId
-            if platform == .web {
+            if plan.contains(.web) {
                 webNavigationError = nil
             }
             lastSessionFeedback = receipt.detail
             applyActiveSessions(manager.loadActiveSessions())
             persistStudioWallState(actionMessage: receipt.detail)
 
-            if let capReceipt = await performCapture(for: platform) {
+            if refresh, let capReceipt = await performCapture(for: platform) {
                 lastSessionFeedback = "Navigated \(platform.shortTitle) -> '\(targetRouteId)' (\(capReceipt.bytes) bytes)"
             }
             busyPlatforms.remove(platform)
@@ -251,7 +255,8 @@ extension LiveWallViewModel {
     /// Captures a live PNG snapshot for `platform` off `@MainActor` and updates `capturedFramePaths[platform]`.
     @discardableResult
     func captureSnapshot(for platform: LivePlatform) async -> LiveCaptureReceipt? {
-        if isPlatformNotConfigured(platform) {
+        let plan = LiveWallPolicy.session(platform.faberPlatform, missing: isPlatformNotConfigured(platform))
+        guard plan.contains(.available) else {
             platformErrors.removeValue(forKey: platform)
             return nil
         }
@@ -386,12 +391,13 @@ extension LiveWallViewModel {
             }
         }.value
 
+        let refresh = LiveWallPolicy.refresh(.input, success: (try? result.get()) != nil)
         switch result {
         case .success(let receipt):
             if tapSettleNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: tapSettleNanoseconds)
             }
-            if await performCapture(for: platform) != nil {
+            if refresh, await performCapture(for: platform) != nil {
                 lastSessionFeedback = successMessage
             }
             return receipt
@@ -413,7 +419,7 @@ extension LiveWallViewModel {
         let host = effectiveRemoteHost
         let device = activeSessions[platform]?.device
         let bundleId = effectiveBundleId(for: platform)
-        let captureURL: String? = (platform == .web || platform == .macos || platform == .windows)
+        let captureURL: String? = LiveWallPolicy.session(platform.faberPlatform).contains(.captureURL)
             ? resolvedDeepLink(for: platform)
             : nil
         let currentRepoPath = repoURL?.standardizedFileURL.path
@@ -529,7 +535,9 @@ extension LiveWallViewModel {
 
     /// Executes the selected declarative flow across all configured active platforms in `orderedSelectedPlatforms`.
     func runFlowAcrossSelectedPlatforms(flowId: String? = nil) async {
-        let targets = orderedSelectedPlatforms.filter { !isPlatformNotConfigured($0) }
+        let targets = orderedSelectedPlatforms.filter {
+            LiveWallPolicy.session($0.faberPlatform, missing: isPlatformNotConfigured($0)).contains(.available)
+        }
         for platform in targets {
             _ = await runFlow(flowId: flowId, platform: platform)
         }

@@ -202,3 +202,15 @@ extension WorkbenchWorkflowTests {
         #expect(queue.take() == nil)
     }
 }
+
+extension WorkbenchWorkflowTests {
+    @Test func resetMaskRetainsNonMediaDiagnostic() {
+        let reset = WorkbenchWorkflow.reset(changed: true, media: false)
+        #expect(reset == [.media, .epoch, .observations, .scene, .settings])
+        #expect(WorkbenchWorkflow.reset(changed: false, media: true).isEmpty)
+        #expect(WorkbenchWorkflow.reset(changed: true, media: true).contains(.diagnostic))
+        #expect(WorkbenchWorkflow.browser("WEB-Chrome") == "Google Chrome")
+        #expect(WorkbenchWorkflow.browser("web-web-Safari") == nil)
+        #expect(!WorkbenchWorkflow.recomputeSummary(0))
+    }
+}

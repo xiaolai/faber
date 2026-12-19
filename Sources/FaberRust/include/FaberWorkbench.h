@@ -87,3 +87,6 @@ uint8_t faber_workbench_verify_pin_v1(bool context, bool unchanged, bool remote,
 bool faber_workbench_provision_v1(const uint8_t *data, size_t count);
 bool faber_queue_invalidate_v1(bool context, bool held, bool pin);
 bool faber_queue_project_v1(uint8_t operation, uint8_t *flags, size_t count);
+uint8_t faber_workbench_reset_v1(bool changed, bool media);
+bool faber_workbench_summary_v1(uint64_t count);
+uint8_t faber_workbench_browser_v1(const uint8_t *data, size_t count);

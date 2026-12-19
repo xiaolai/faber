@@ -902,12 +902,7 @@ extension WorkbenchViewModel {
     }
 
     private static func inferredBrowserProduct(for targetId: String) -> String? {
-        switch targetId.lowercased() {
-        case "web-safari", "safari": return "Safari"
-        case "web-chrome", "chrome": return "Google Chrome"
-        case "web-firefox", "firefox": return "Mozilla Firefox"
-        default: return nil
-        }
+        WorkbenchWorkflow.browser(targetId)
     }
 
     func forwardInspectedTap(targetId: String, normalizedX: Double, normalizedY: Double) async {

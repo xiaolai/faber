@@ -115,3 +115,36 @@ extension LiveWallPolicy {
         faber_wall_advance_v1(generation, incoming)
     }
 }
+
+extension LiveWallPolicy {
+    package struct SessionPlan: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let available = Self(rawValue: 1)
+        package static let web = Self(rawValue: 2)
+        package static let captureURL = Self(rawValue: 4)
+        package static let attach = Self(rawValue: 8)
+    }
+
+    package static func session(_ platform: FaberPlatform, missing: Bool = false) -> SessionPlan {
+        SessionPlan(rawValue: faber_wall_plan_v1(ProjectTargetPolicy.platformID(platform), missing))
+    }
+
+    package enum Operation: UInt8 { case start = 1, navigate, input }
+    package static func refresh(_ operation: Operation, success: Bool) -> Bool {
+        faber_wall_refresh_v1(operation.rawValue, success)
+    }
+
+    package static func exportJSON(request: Bool?, preferred: Bool) -> Bool {
+        faber_wall_export_v1(request != nil, request == true, preferred)
+    }
+
+    package static func edits(_ operation: Edit, matches: [Bool]?) -> [PinChange]? {
+        guard faber_wall_edit_present_v1(matches != nil, operation.rawValue) else { return nil }
+        var flags: [UInt8] = (matches ?? []).map { $0 ? 1 : 0 }
+        let count = flags.count
+        guard count > 0 else { return [] }
+        guard faber_wall_edits_v1(operation.rawValue, &flags, count) else { return nil }
+        return flags.map { PinChange(rawValue: $0) ?? .keep }
+    }
+}

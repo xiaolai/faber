@@ -204,6 +204,44 @@ pub fn advance(current:u64,incoming:u64)->u64
     if incoming < current {current} else {incoming}
 }
 
+#[total]
+pub fn wall_plan(p:u64,missing:u64)->u64
+    ensures { missing ≡ 1 → result ≡ 0 }
+    ensures { p ≡ 7 → missing ≡ 0 → result ≡ 7 }
+    ensures { p ≡ 4 → missing ≡ 0 → result ≡ 5 }
+    ensures { p ≡ 1 → missing ≡ 0 → result ≡ 13 }
+    ensures { p ≡ 5 → missing ≡ 0 → result ≡ 9 }
+{
+    if missing == 1 {0} else if p == 7 {7} else if p == 4 {5}
+    else if p == 1 {13} else if p == 5 {9} else {1}
+}
+
+#[total]
+pub fn edit_present(exists:u64,op:u64)->u64
+    ensures { exists ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 3 → result ≡ 1 }
+    ensures { op ≡ 2 → exists ≡ 0 → result ≡ 0 }
+{
+    if exists == 1 || op == 3 {1} else {0}
+}
+
+#[total]
+pub fn pin_export(explicit:u64,json:u64,preferred:u64)->u64
+    ensures { explicit ≡ 1 → result ≡ json }
+    ensures { explicit ≡ 0 → result ≡ preferred }
+{
+    if explicit == 1 {json} else {preferred}
+}
+
+#[total]
+pub fn refresh(op:u64,success:u64)->u64
+    ensures { success ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (op ≡ 1) ⊎ (op ≡ 2) ⊎ (op ≡ 3) }
+    ensures { op ≡ 1 → success ≡ 1 → result ≡ 1 }
+{
+    if success == 1 && (op == 1 || op == 2 || op == 3) {1} else {0}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -218,6 +256,6 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f));
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e),target(g),typography(a,c,d,e,b),hit(a,c,d,e),backoff(a,b),cursor(a,c,d,e),toggle(a,b),missing(g,a,c,d),stale(a,c,d,e),replacement(b,f),pin(g,a,c),visible(a,c),navigation(a,c,d,e),bundle(g,a),restore(a,c),attach(g),note(a,c),recovery(a,c,b,d),advance(b,f),wall_plan(g,a),edit_present(a,g),pin_export(a,c,d),refresh(g,a));
     }
 }

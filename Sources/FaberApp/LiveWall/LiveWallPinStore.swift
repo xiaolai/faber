@@ -49,17 +49,13 @@ extension LiveWallViewModel {
 
     private func editPins(_ operation: LiveWallPolicy.Edit, id: UUID? = nil, note: String = "") {
         commitPins { state in
-            var handled = false
-            guard let stored = state.pinnedIssues else {
-                if operation == .clear { state.pinnedIssues = [] }
-                return
-            }
-            state.pinnedIssues = stored.compactMap { issue in
-                switch LiveWallPolicy.pin(operation, matches: issue.id == id, handled: handled) {
+            let stored = state.pinnedIssues
+            guard let plan = LiveWallPolicy.edits(operation, matches: stored?.map { $0.id == id }) else { return }
+            state.pinnedIssues = zip(stored ?? [], plan).compactMap { issue, action in
+                switch action {
                 case .keep: return issue
                 case .remove: return nil
                 case .update:
-                    handled = true
                     var updated = issue
                     updated.note = note
                     return updated
@@ -92,7 +88,8 @@ extension LiveWallViewModel {
 
     @discardableResult
     func copyPinnedIssuesToPasteboard(format: PinnedIssueExportFormat? = nil) -> String {
-        let fmt = format ?? exportFormat
+        let fmt: PinnedIssueExportFormat = LiveWallPolicy.exportJSON(request: format.map { $0 == .json },
+            preferred: exportFormat == .json) ? .json : .markdown
         let payload = (fmt == .json) ? exportPinnedIssuesJSON() : exportPinnedIssuesMarkdown()
         let pb = NSPasteboard.general
         pb.clearContents()

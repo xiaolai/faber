@@ -243,6 +243,45 @@ pub unsafe extern "C" fn faber_queue_project_v1(
     true
 }
 
+/// A changed session invalidates the media ticket, scene, observations,
+/// in-flight settings and epoch. Preserve unrelated host diagnostics.
+#[no_mangle]
+pub extern "C" fn faber_workbench_reset_v1(changed: bool, media: bool) -> u8 {
+    match faber_rebind_v1(changed, media) {
+        1 => 31,
+        2 => 63,
+        _ => 0,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_workbench_summary_v1(count: u64) -> bool {
+    count > 0
+}
+
+pub fn browser_product(safari: bool, chrome: bool, firefox: bool) -> u8 {
+    if safari {
+        1
+    } else if chrome {
+        2
+    } else if firefox {
+        3
+    } else {
+        0
+    }
+}
+/// # Safety
+/// The target buffer must be readable for count bytes during this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_workbench_browser_v1(data: *const u8, count: usize) -> u8 {
+    if data.is_null() || count > isize::MAX as usize {
+        return 0;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(data, count) };
+    let lower = bytes.to_ascii_lowercase();
+    let key = lower.strip_prefix(b"web-").unwrap_or(&lower);
+    browser_product(key == b"safari", key == b"chrome", key == b"firefox")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -35,3 +35,8 @@ size_t faber_wall_note_v1(bool explicit_note, FaberWallString value, FaberWallSt
 typedef struct {uint8_t action; uint16_t delay; uint64_t count;} FaberRecoveryPlan;
 FaberRecoveryPlan faber_wall_recovery_v1(bool active, bool outage, uint64_t count);
 uint64_t faber_wall_advance_v1(uint64_t current, uint64_t incoming);
+uint8_t faber_wall_plan_v1(uint8_t platform, bool missing);
+bool faber_wall_edit_present_v1(bool exists, uint8_t op);
+bool faber_wall_export_v1(bool explicit_format, bool json, bool preferred);
+bool faber_wall_refresh_v1(uint8_t op, bool success);
+bool faber_wall_edits_v1(uint8_t op, uint8_t *flags, size_t count);

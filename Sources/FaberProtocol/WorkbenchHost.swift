@@ -147,3 +147,31 @@ package struct PreviewPayloads<Source: Equatable> {
         project(4, matching: source)
     }
 }
+
+extension WorkbenchWorkflow {
+    package struct Reset: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let media = Self(rawValue: 1)
+        package static let scene = Self(rawValue: 2)
+        package static let observations = Self(rawValue: 4)
+        package static let settings = Self(rawValue: 8)
+        package static let epoch = Self(rawValue: 16)
+        package static let diagnostic = Self(rawValue: 32)
+    }
+    package static func reset(changed: Bool, media: Bool) -> Reset {
+        Reset(rawValue: faber_workbench_reset_v1(changed, media))
+    }
+    package static func recomputeSummary(_ count: Int) -> Bool {
+        faber_workbench_summary_v1(UInt64(clamping: count))
+    }
+    package static func browser(_ targetID: String) -> String? {
+        var copy = targetID
+        switch copy.withUTF8({ faber_workbench_browser_v1($0.baseAddress, $0.count) }) {
+        case 1: return "Safari"
+        case 2: return "Google Chrome"
+        case 3: return "Mozilla Firefox"
+        default: return nil
+        }
+    }
+}

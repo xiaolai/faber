@@ -43,6 +43,10 @@ fn main() -> Result<(), &'static str> {
             note(a == 1, c == 1) as u64,
             recovery(a == 1, c == 1, b, d == 1),
             faber_wall_advance_v1(b, f),
+            faber_wall_plan_v1(g as u8, a == 1) as u64,
+            faber_wall_edit_present_v1(a == 1, g as u8) as u64,
+            faber_wall_export_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_refresh_v1(g as u8, a == 1) as u64,
         ];
         println!("{result:?}");
     }

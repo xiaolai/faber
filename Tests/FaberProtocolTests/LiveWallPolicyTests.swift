@@ -58,3 +58,17 @@ extension LiveWallPolicyTests {
         #expect(LiveWallPolicy.advance(.max, incoming: 0) == .max)
     }
 }
+
+extension LiveWallPolicyTests {
+    @Test func sessionPlanAndPinEdits() {
+        #expect(LiveWallPolicy.session(.macos) == [.available, .captureURL, .attach])
+        #expect(LiveWallPolicy.session(.web) == [.available, .web, .captureURL])
+        #expect(LiveWallPolicy.session(.windows, missing: true).isEmpty)
+        #expect(!LiveWallPolicy.refresh(.input, success: false))
+        #expect(LiveWallPolicy.edits(.update, matches: [false, true, true]) == [.keep, .update, .keep])
+        #expect(LiveWallPolicy.edits(.remove, matches: [true, false, true]) == [.remove, .keep, .remove])
+        #expect(LiveWallPolicy.edits(.clear, matches: nil) == [])
+        #expect(LiveWallPolicy.edits(.update, matches: nil) == nil)
+        #expect(!LiveWallPolicy.exportJSON(request: false, preferred: true))
+    }
+}

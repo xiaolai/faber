@@ -320,6 +320,48 @@ pub extern "C" fn faber_wall_advance_v1(current: u64, incoming: u64) -> u64 {
     current.max(incoming)
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_plan_v1(p: u8, missing: bool) -> u8 {
+    if missing {
+        return 0;
+    }
+    1 | (u8::from(p == 7) << 1)
+        | (u8::from(matches!(p, 1 | 4 | 7)) << 2)
+        | (u8::from(faber_wall_attach_v1(p)) << 3)
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_edit_present_v1(exists: bool, op: u8) -> bool {
+    exists || op == 3
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_export_v1(explicit: bool, json: bool, preferred: bool) -> bool {
+    if explicit {
+        json
+    } else {
+        preferred
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_refresh_v1(op: u8, success: bool) -> bool {
+    success && matches!(op, 1..=3)
+}
+
+/// # Safety
+/// Each input flag must be a writable byte indicating whether a pin matches
+/// the requested UUID. Output bytes identify retain/update/drop operations.
+#[no_mangle]
+pub unsafe extern "C" fn faber_wall_edits_v1(op: u8, flags: *mut u8, count: usize) -> bool {
+    if count > isize::MAX as usize || flags.is_null() || !(1..=3).contains(&op) {
+        return false;
+    }
+    let mut handled = false;
+    for row in unsafe { std::slice::from_raw_parts_mut(flags, count) } {
+        *row = faber_wall_pin_v1(op, *row == 1, handled);
+        handled |= *row == 1;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

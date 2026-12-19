@@ -105,6 +105,9 @@ fn main() -> ExitCode {
                     target_flags(a, b) as u8,
                     projection(nums[7], a) as u8,
                     faber_queue_invalidate_v1(a, b, c) as u8,
+                    faber_workbench_reset_v1(a, b),
+                    faber_workbench_summary_v1(nums[0]) as u8,
+                    browser_product(a, b, c),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }
