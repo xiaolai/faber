@@ -1,0 +1,49 @@
+#[total]
+pub fn next(step: u64, success: u64) -> u64
+    ensures { step ≡ 0 → success ≡ 0 → result ≡ 5 }
+    ensures { step ≡ 0 → success ≡ 1 → result ≡ 1 }
+    ensures { step ≡ 1 → success ≡ 0 → result ≡ 3 }
+    ensures { step ≡ 1 → success ≡ 1 → result ≡ 2 }
+    ensures { step ≡ 2 → success ≡ 0 → result ≡ 3 }
+    ensures { result ≡ 4 → (step ≡ 2) × (success ≡ 1) }
+    ensures { 2 < step → result ≡ 5 }
+{
+    if step > 2 { return 5; }
+    if success != 1 { if step == 0 { return 5; } return 3; }
+    if step == 2 { return 4; }
+    step + 1
+}
+
+#[total]
+pub fn fits(used: u64, bytes: u64) -> bool
+    ensures { result ≡ true → used + bytes < 2147483649 }
+    ensures { bytes ≡ 0 → result ≡ false }
+    ensures { 0 < bytes → used + bytes < 2147483649 → result ≡ true }
+{
+    if (used > 2147483648) | (bytes == 0) { return false; }
+    bytes <= 2147483648 - used
+}
+
+#[total]
+pub fn more(count: u64) -> bool
+    ensures { result ≡ true → 100 < count }
+    ensures { 100 < count → result ≡ true }
+{
+    count > 100
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let step: u64 = fields.next().unwrap().parse().unwrap();
+        let ok: u64 = fields.next().unwrap().parse().unwrap();
+        let used: u64 = fields.next().unwrap().parse().unwrap();
+        let bytes: u64 = fields.next().unwrap().parse().unwrap();
+        let count: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        println!("{} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64);
+    }
+}

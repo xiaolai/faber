@@ -1,5 +1,6 @@
 [package]
 name = "faber-review-core"
+default-run = "faber-review-core"
 version = "0.1.0"
 edition = "2021"
 publish = false

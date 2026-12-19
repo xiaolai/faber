@@ -9,3 +9,7 @@
 #include "FaberProject.h"
 #include "FaberEvidence.h"
 #include "FaberIcon.h"
+#include "history.h"
+#include "scheduling.h"
+#include "document.h"
+#include "storage.h"

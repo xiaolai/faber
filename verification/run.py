@@ -10,7 +10,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
-DOMAINS = ("visual", "policy", "resources", "workbench", "parity", "project", "evidence", "conformance", "icon")
+DOMAINS = ("visual", "policy", "resources", "workbench", "parity", "project", "evidence", "conformance", "icon", "history", "storage")
 
 
 def digest(path):

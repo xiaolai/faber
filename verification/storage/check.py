@@ -1,0 +1,22 @@
+"""Compare transaction steps, capacity overflow and pagination boundaries."""
+import argparse
+import itertools
+import json
+import subprocess
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--model", required=True)
+parser.add_argument("--rust", required=True)
+args = parser.parse_args()
+limit = 2**31
+maximum = 2**64 - 1
+amounts = [0, 1, limit-1, limit, limit+1, maximum]
+rows = list(itertools.product([0,1,2,3,4,5,maximum], [0,1,2], amounts, amounts, [0,99,100,101,maximum]))
+data = "".join(" ".join(map(str,row))+"\n" for row in rows)
+def run(command):
+    return subprocess.check_output([command], text=True, input=data, timeout=30).splitlines()
+
+for row, model, rust in zip(rows, run(args.model), run(args.rust), strict=True):
+    if list(map(int, model.split())) != json.loads(rust):
+        raise ValueError((row, model, rust))
+print(json.dumps({"ok":True, "storageCases":len(rows)}))
