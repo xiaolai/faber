@@ -28,7 +28,7 @@ struct WorkbenchSmokeTests {
         }
     }
 
-    @Test(arguments: ["pass", "digest", "wrongDigest", "pathOnly", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "stop"])
+    @Test(arguments: ["pass", "digest", "wrongDigest", "pathOnly", "duplicate", "wrongPath", "busy", "reuse", "subscribe", "stale", "invalid", "reset", "route", "sampled", "inspect", "audit", "hitArea", "stop"])
     func fullLoop(_ fault: String) throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".yaml")
         defer { try? FileManager.default.removeItem(at: url) }
@@ -92,7 +92,9 @@ struct WorkbenchSmokeTests {
             case "audit.run":
                 #expect(fields["snapshot"] == .string("snapshot-\(epoch)"))
                 #expect(fields["live"] == .bool(true))
-                return try JSONValue(encoding: AuditReceipt(platform: .web, findings: [], skipReason: fault == "audit" ? "missing" : nil))
+                let findings = try fault == "hitArea" ? [AuditFinding(ruleId: "web.target.hit-area",
+                    tier: .runtime, severity: .error, confidence: .measured, message: "Too small", ref: "@e21")] : []
+                return try JSONValue(encoding: AuditReceipt(platform: .web, findings: findings, skipReason: fault == "audit" ? "missing" : nil))
             case "session.stop":
                 stopped.append(try #require(fields["session"]).decode(String.self))
                 return .object(["ok": .bool(fault != "stop")])
@@ -122,6 +124,7 @@ struct WorkbenchSmokeTests {
             if fault == "inspect" { #expect(!report.steps.contains { $0.method == "audit.run" }) }
             if fault == "duplicate" { #expect(report.steps.contains { $0.method == "route.frame" && !$0.ok }) }
             if ["wrongPath", "wrongDigest", "pathOnly"].contains(fault) { #expect(report.steps.contains { $0.method == "route.observed" && !$0.ok }) }
+            if fault == "hitArea" { #expect(output.stdout.contains("web.target.hit-area @e21")) }
             if fault == "route" { #expect(output.stdout.contains("-32602 undeclared route")) }
         }
     }

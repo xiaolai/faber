@@ -197,8 +197,11 @@ struct WorkbenchSmoke {
                     "platform": .string(target.platform.rawValue), "live": .bool(true), "static": .bool(false),
                     "session": .string(session), "snapshot": .string(observation.snapshot)
                 ]), 90).decode(FaberProtocol.AuditReceipt.self)
+                let blockers = receipt.findings.filter(\.isBlocking).prefix(5).map { finding in
+                    [finding.ruleId, finding.ref].compactMap { $0 }.joined(separator: " ")
+                }.joined(separator: ", ")
                 record("audit.run", receipt.platform == target.platform && receipt.status == .pass && receipt.exitCode == 0,
-                       "\(receipt.status.rawValue) findings=\(receipt.findings.count) \(receipt.skipReason ?? "")")
+                       "\(receipt.status.rawValue) findings=\(receipt.findings.count) \(receipt.skipReason ?? blockers)")
             }
         }
 
