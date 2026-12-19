@@ -100,7 +100,25 @@ fn main() -> Result<(), &'static str> {
             return Err("invalid reservation facts");
         }
         let plan = faber_vm_reservation_v1(phase, durable, flag, kind);
-        println!("[{prefix},{effect},{occupancy},{plan}]");
+        let charge = budget::charge(state, web != 0);
+        let reuse = budget::reuse(web != 0, zero != 0);
+        let budget = budget::budget(
+            web != 0,
+            zero != 0,
+            cancel != 0,
+            verified != 0,
+            release != 0,
+        );
+        let queue = budget::queue(
+            d as u8,
+            cancel != 0,
+            verified != 0,
+            release != 0,
+            queued != 0,
+            occupied != 0,
+            fg != 0,
+        );
+        println!("[{prefix},{effect},{occupancy},{plan},{charge},{reuse},{budget},{queue}]");
     }
     Ok(())
 }

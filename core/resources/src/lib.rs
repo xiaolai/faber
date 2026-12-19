@@ -1,4 +1,5 @@
 //! Deterministic host resource decisions. The caller holds the inventory lock.
+pub mod budget;
 pub mod interaction;
 pub mod scheduling;
 #[no_mangle]

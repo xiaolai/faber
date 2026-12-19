@@ -20,3 +20,25 @@ uint8_t faber_transport_dispatch_v1(uint8_t pending);
 // Kind is error tag (0..8 preflight, 9+ uncertain), or receipt.ok for stop.
 // Returns 0 retain, 1 record running, 2 release, 3 require recovery probe.
 uint8_t faber_vm_reservation_v1(uint8_t phase, uint8_t durable, uint8_t flag, uint8_t kind);
+#include <stdbool.h>
+#include <stddef.h>
+typedef struct {uint64_t ram,disk;} FaberGuestCost;
+typedef struct {
+    bool existing,suspended,heavy,measured,conflict;
+    FaberGuestCost host,guest,used,limits;
+    uint64_t ceiling,growth,slots;
+} FaberBudgetRequest;
+typedef struct {
+    FaberGuestCost incremental;
+    uint64_t usable, required;
+    bool heavy;
+    uint8_t decision;
+    bool conflict,busy_ram,busy_disk;
+} FaberBudgetPlan;
+FaberGuestCost faber_workload_cost_v1(uint8_t);
+FaberGuestCost faber_guest_cost_v1(uint8_t,bool,bool,uint64_t);
+bool faber_guest_heavy_v1(uint8_t,uint64_t);
+uint64_t faber_guest_ceiling_v1(uint64_t);
+size_t faber_guest_slots_v1(uint64_t,int64_t);
+FaberBudgetPlan faber_budget_plan_v1(FaberBudgetRequest);
+uint8_t faber_budget_result_v1(FaberBudgetPlan,bool,uint64_t,uint8_t);

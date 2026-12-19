@@ -72,7 +72,11 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
     phase, durable, flag, kind = vm[4:]
     plan = [2 if flag else durable, 2 if kind < 9 else 3 * durable,
             3, 2 if flag and kind == 1 else 0][phase]
-    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan]
+    charge = 0 if lease_web and state in (1,4) else 1 if state in (1,4,5) else 3 if state == 7 else 2
+    reuse = zero if lease_web else 2
+    budget = next((i for i, x in enumerate((lease_web, zero, cancel, verified, release), 1) if x), 0)
+    queue = next((i for i, x in enumerate((disk==1, disk==2, cancel, verified, release, queued, occupied, fg), 6) if x), 0)
+    return [code, int(eligible), int(before), recovery, cancellation, refund, schedule, checkpoint(*vm[:4]), [1,7,7,7,3,7,7,0,0][state], plan, charge, reuse, budget, queue]
 
 
 def compare(rows, model, rust):
