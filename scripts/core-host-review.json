@@ -262,7 +262,7 @@
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
     "role": "presentation",
-    "sha256": "b0ec796119c6b694e0dff927fae1cad9fa781f17676e3d2902469d05a026fdd2"
+    "sha256": "affdb7a9b6955814d2dac734c688f3614aa42568fc8c2c01ce4e846a878defb3"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -337,7 +337,7 @@
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "f000c32c6a74069cb3c6b84815a41a9886ff081c732ff0c48e571ab1624a1374"
+    "sha256": "45c9631784978ab95538f93003d7cbfb0f34babc0526da41367a6e4a0754247f"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
@@ -420,9 +420,9 @@
     "sha256": "a63f3bcd11f7f6203ead8e1243fab4d540bf47e711361882f508e9a91be1d25a"
   },
   "Sources/FaberCLI/LiveCommands.swift": {
-    "reason": "Passes route file selection through LiveWallPolicy, invokes native effects and renders receipts.",
-    "role": "adapter",
-    "sha256": "88173bbbdeb0474505e272539c6106c6c63b516ec06f818be874cd536550d4d9"
+    "reason": "Includes the daemon console inventory without starting guests.",
+    "role": "transport",
+    "sha256": "f6d9ca4be74646c9a29efd43edf409e5d52ed25ba2df930d2d01d8e2256b2d81"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -807,7 +807,7 @@
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
     "role": "adapter",
-    "sha256": "4f392f2db2012841e5e74ccaca1d93a72339b568eeccd84504636ed143b80f2a"
+    "sha256": "210cf11eade860c5bc4731b683e4b341f3f97f72e26e239f7cee1a44b4120bc8"
   },
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
@@ -847,7 +847,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Serializes session commands and publishes display samples independently of audit snapshots.",
     "role": "transport",
-    "sha256": "3a48e7b26a0f4c7b8e59af0e0ec2b6ffd4d4afd7a66a4bbf1b84bcc2398a1bb1"
+    "sha256": "d1f5818dd4223a71bfc347f202629007c3ae7ef5ea681269cbb4f4de6b61c7fc"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -870,9 +870,9 @@
     "sha256": "a82901e023094b38931c68d0b6dac56ebad0a27a622019615abd03b3031417fe"
   },
   "Sources/FaberDaemonCore/LinuxPreview.swift": {
-    "reason": "Executes guest commands and reads process and desktop evidence. Rust admits recipes and matches native shell and process identity.",
+    "reason": "Binds console identity independently of visible accessibility nodes.",
     "role": "adapter",
-    "sha256": "05c1edfadf72c7ee8bf1750c5406370b09b415e7d9fc08ac7ecb6f34ac3d74b2"
+    "sha256": "a086628a1211bc831098c9876dad29eeeab9b24c29b22d3ad0800fe37af63ee7"
   },
   "Sources/FaberDaemonCore/LinuxSourceWatcher.swift": {
     "reason": "Filesystem monitoring, digest IO and debouncing with Rust eligibility, stamp and refresh rules.",
@@ -892,7 +892,7 @@
   "Sources/FaberDaemonCore/MediaHub.swift": {
     "reason": "Retains bounded display frames and associates immutable frame handles with sessions.",
     "role": "transport",
-    "sha256": "8f5c0f0a22638339bd9ab3b100f56b42d24d4e7f5ab4ae946cde53a28b586485"
+    "sha256": "0a9a3e62816b4d6026dc36366017944e303223b5682f6dd73da71784650c7ad4"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
     "reason": "Native process shutdown, tool invocation and polling from Rust guest identity, ownership, peer and stop decisions.",
@@ -917,7 +917,7 @@
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Passes the managed RFB transport to guest ownership validation.",
     "role": "adapter",
-    "sha256": "02beb19d40812a5da3656b7d5d32104dbdd1e85bb81c470c88ea62e82a743386"
+    "sha256": "5636a6ea87327ea6738db8436108ba68c2af8d1f20404a8afbb528e2782371e7"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -1285,9 +1285,9 @@
     "sha256": "ac898617f14eeb66dddf5f090a3fe9dd98cbe24899101663a80b9819268cf98a"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
-    "reason": "Reads the guest monitor geometry separately from the client launch viewport.",
+    "reason": "Chooses dedicated proof for managed console captures.",
     "role": "adapter",
-    "sha256": "680070e07b1c0c181c6fdf2cf6b6e125e062980e5ebaac0cb11e101c73984ed3"
+    "sha256": "465b40393d22843df10288fee5e86f9051c0235f188d44b18439e652535833a5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
     "reason": "Reuses guest pointer initialization for live input on the isolated preview seat.",
@@ -1295,9 +1295,9 @@
     "sha256": "4bbda32608c7b8421a71b9e7763a7c002d133a750b118ce7360d40ceb0472509"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Attaches a virtual pointer before GNOME launch, checks overview state via D-Bus and handles disappearing guest processes.",
+    "reason": "Checks compositor ownership, process binding, project and scene without consulting AT-SPI for display.",
     "role": "adapter",
-    "sha256": "4221cff7ec01c63651194f1b76ca6c90076817c9adcad95ec0013e4b966b5967"
+    "sha256": "a9bf8a2978daf34de24a1a22c8edb8d21100e3a16e6573bdc43a003dd47eddac"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1552,7 +1552,7 @@
   "Sources/FaberRuntime/Virtualization/WindowsConsole.swift": {
     "reason": "Checks local socket identity and lifetime, passes its descriptor to Rust and encodes returned pixels.",
     "role": "adapter",
-    "sha256": "02402781c27ec8d35ca5ca7ff09ef1af6b22e6f8c95c423a09edd887b37e0279"
+    "sha256": "dbb3afa8a2c713ca79edee5def7da682cec6c27010e1504f5ba8a37654aa7dbb"
   },
   "Sources/FaberRuntime/Virtualization/WindowsISOResolver.swift": {
     "reason": "Native URLSession and cache effects under Rust origin, HTTP and cache decisions.",
