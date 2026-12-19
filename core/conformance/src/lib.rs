@@ -2,6 +2,7 @@
 pub mod catalog;
 pub mod grading;
 pub mod receipts;
+pub mod registry;
 pub mod rules;
 pub mod stack;
 pub use receipts::*;

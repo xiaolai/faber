@@ -18,10 +18,10 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+from conformance.core_adapter import evaluate
 from conformance.yaml_compat import loads_yaml
 
 MAX_LINES = 40
-ALIASES = {"harmony": "harmonyos", "apple": "macos", "win": "windows"}
 
 FALLBACK_CARDS: Dict[str, Dict[str, Dict[str, Any]]] = {
     "macos": {
@@ -118,8 +118,8 @@ FALLBACK_CARDS: Dict[str, Dict[str, Dict[str, Any]]] = {
 
 
 def normalize_platform(platform: str) -> str:
-    key = ALIASES.get(platform, platform)
-    if key not in FALLBACK_CARDS and key not in {"harmonyos"}:
+    key = evaluate("brief-platform", platform) if platform.isalnum() else ""
+    if not key:
         known = ", ".join(sorted(FALLBACK_CARDS))
         raise ValueError(f"Unknown platform '{platform}'. Expected one of: {known}.")
     return key
@@ -142,7 +142,7 @@ def load_cards(guidelines: Optional[Path] = None) -> Dict[str, Dict[str, Dict[st
 
 def sdk_line(platform: str, stacks: Optional[Path] = None) -> str:
     root = stacks or (Path(__file__).resolve().parent.parent / "stacks")
-    key = "harmonyos" if platform == "harmony" else platform
+    key = normalize_platform(platform)
     pins_path = root / key / "pins.lock.json"
     if not pins_path.is_file():
         return "unpinned (no stacks lock)"
@@ -161,11 +161,16 @@ def sdk_line(platform: str, stacks: Optional[Path] = None) -> str:
 
 def render_brief(platform: str, surfaces: Sequence[str], *, guidelines: Optional[Path] = None, stacks: Optional[Path] = None) -> Dict[str, Any]:
     key = normalize_platform(platform)
-    if not surfaces:
-        raise ValueError("At least one --surface is required.")
     cards = load_cards(guidelines).get(key, {})
     unknown = [name for name in surfaces if name not in cards]
-    if unknown:
+    counts = []
+    for name in surfaces:
+        card = cards.get(name) or {}
+        counts.extend([len(card.get("must") or []), len(card.get("must_not") or []), bool(card.get("golden"))])
+    decision, keep, must, ban, golden = evaluate("brief", bool(unknown), *counts)
+    if decision == 1:
+        raise ValueError("At least one --surface is required.")
+    if decision == 2:
         known = ", ".join(sorted(cards)) or "(none)"
         raise ValueError(f"Unknown surface(s) {', '.join(unknown)} for {key}. Known: {known}.")
 
@@ -184,17 +189,10 @@ def render_brief(platform: str, surfaces: Sequence[str], *, guidelines: Optional
         lines.append(verify)
         return lines
 
-    kept = list(surfaces)
-    lines = build(3, 2, True, kept)
-    while len(lines) > MAX_LINES and len(kept) > 1:
-        kept = kept[:-1]
-        lines = build(2, 1, True, kept)
-        lines.insert(-1, f"More: {', '.join(surfaces[len(kept):])}")
-    if len(lines) > MAX_LINES:
-        lines = build(2, 1, False, kept[:1])
-    if len(lines) > MAX_LINES:
-        lines = lines[: MAX_LINES - 1] + [f"Verify: faber audit --assets --platform {key} --json"]
-    text = "\n".join(lines[:MAX_LINES])
+    lines = build(must, ban, golden, surfaces[:keep])
+    if keep < len(surfaces):
+        lines.insert(-1, f"More: {', '.join(surfaces[keep:])}")
+    text = "\n".join(lines)
     return {
         "schemaVersion": "1.0",
         "ok": True,

@@ -106,8 +106,8 @@ def brake_findings(
     kept: List[Dict[str, Any]] = []
     skipped: List[Dict[str, Any]] = []
     for finding in findings:
-        rule = str(finding.get("id") or finding.get("rule") or "")
-        if rule in stale:
+        primary, secondary = finding.get("id"), finding.get("rule")
+        if decide("stale-filter", bool(primary), str(primary) in stale, str(secondary or "") in stale):
             skipped.append(dict(finding))
         else:
             kept.append(dict(finding))

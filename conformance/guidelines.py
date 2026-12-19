@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from .core_adapter import evaluate
 from .rules import ALL_RULES
 from .yaml_compat import loads_yaml
 
@@ -70,14 +71,15 @@ def get_rule_metadata_map(platform: str = "web", guidelines_dir: Optional[Path] 
     out: Dict[str, Dict[str, Any]] = {}
     for rule in load_platform_rules(platform, guidelines_dir):
         rid = str(rule.get("id", "")).strip()
-        if not rid:
+        if not evaluate("mapping", bool(rid), False, rid in out):
             continue
         out[rid] = rule
-        if rule.get("engine_id"):
-            out[rule["engine_id"]] = rule
+        engine = rule.get("engine_id")
+        if evaluate("mapping", bool(engine), False, engine in out):
+            out[engine] = rule
         for alias in rule.get("legacy_aliases") or []:
             a = str(alias).strip()
-            if a and a not in out:
+            if evaluate("mapping", bool(a), True, a in out):
                 out[a] = rule
     return out
 
@@ -117,7 +119,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     crosswalk = load_crosswalk(gdir)
     rows = crosswalk.get("patterns") or []
     canonical = {row.get("id") for row in rows}
-    if len(rows) != 9 or len(canonical) != 9 or not all(canonical):
+    if not evaluate("patterns", len(rows), len(canonical), all(canonical)):
         errors.append("Expected nine unique crosswalk patterns")
     if sorted(crosswalk.get("platforms") or []) != sorted(PLATFORMS):
         errors.append("Crosswalk must list all seven platform keys")
@@ -144,17 +146,19 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                     errors.append(f"Platform mismatch in {path}")
             patterns = load_platform_patterns(platform, gdir)
             ids = {r.get("id") for r in rules}
-            if len(patterns) != 9 or {p.get("id") for p in patterns} != canonical:
+            if not evaluate("patterns", len(patterns), len(canonical), {p.get("id") for p in patterns} == canonical):
                 errors.append(f"Pattern set mismatch for {platform}")
             for pattern in patterns:
                 refs = pattern.get("rule_ids")
-                if not refs or not set(refs) <= ids:
+                if evaluate("reference", bool(refs), set(refs or []) <= ids):
                     errors.append(f"Broken rule reference in {platform}/{pattern.get('id')}")
             for row in rows:
                 cell = (row.get("platforms") or {}).get(platform, {})
-                if not all(cell.get(k) for k in ("native_constructs", "key_rules", "anti_patterns", "notes")):
+                complete = all(cell.get(k) for k in ("native_constructs", "key_rules", "anti_patterns", "notes"))
+                reference = evaluate("reference", complete, set(cell.get("key_rules") or []) <= ids)
+                if reference == 1:
                     errors.append(f"Incomplete crosswalk cell {platform}/{row.get('id')}")
-                elif not set(cell["key_rules"]) <= ids:
+                elif reference == 2:
                     errors.append(f"Broken crosswalk reference in {platform}/{row.get('id')}")
             bindings = set()
             for rule in rules:
@@ -162,11 +166,16 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                 if not rid:
                     errors.append(f"Rule missing 'id' in {rules_file}")
                     continue
-                if not all(rule.get(field) for field in ("severity", "tier", "confidence", "applies_when", "skip_when", "native_fix")):
+                fields = ("severity", "tier", "confidence", "applies_when", "skip_when", "native_fix")
+                problems = evaluate("rule-meta", all(rule.get(field) for field in fields),
+                                    rule.get("confidence") == "measured", bool(rule.get("threshold")),
+                                    bool(rule.get("golden_snippet")), rule.get("tier") == "rubric",
+                                    rule.get("confidence") == "advisory")
+                if problems & 1:
                     errors.append(f"Incomplete rule {rid!r}")
-                if rule.get("confidence") == "measured" and not (rule.get("threshold") and rule.get("golden_snippet")):
+                if problems & 2:
                     errors.append(f"Measured rule {rid!r} lacks a threshold or golden snippet")
-                if rule.get("tier") == "rubric" and rule.get("confidence") != "advisory":
+                if problems & 4:
                     errors.append(f"Rubric rule {rid!r} cannot block")
                 if rule.get("engine_id") and rule["engine_id"] not in ALL_RULES:
                     errors.append(f"Unknown engine binding for {rid!r}")
@@ -191,13 +200,15 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
                     a = str(alias).strip()
                     if not a:
                         continue
-                    if a in seen_yaml_aliases:
+                    issues = evaluate("alias", bool(a), a in seen_yaml_aliases,
+                                      a in seen_yaml_ids and seen_yaml_ids[a] != rid, a in ("GEO-002", "GEO-003"))
+                    if issues & 1:
                         collisions.append({"id": a, "first": seen_yaml_aliases[a], "second": rid})
                         errors.append(f"Duplicate 1-to-1 legacy_alias {a!r}: {seen_yaml_aliases[a]} vs {rid}")
-                    if a in seen_yaml_ids and seen_yaml_ids[a] != rid:
+                    if issues & 2:
                         collisions.append({"id": a, "first": a, "second": rid})
                         errors.append(f"Legacy alias {a!r} collides with canonical rule id")
-                    if a in ("GEO-002", "GEO-003"):
+                    if issues & 4:
                         collisions.append({"id": a, "first": "rules.py", "second": rid})
                         errors.append(f"Guidelines rule {rid!r} cannot alias reserved {a!r}")
                     seen_yaml_aliases[a] = rid

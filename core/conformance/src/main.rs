@@ -111,6 +111,18 @@ fn main() -> ExitCode {
                 catalog::screen(native, sdk, a),
             ];
             println!("{lifecycle:?}");
+            let registry = [
+                u8::from(registry::token(native, sdk, a, b, c)),
+                u8::from(registry::noncolor(native, sdk, a, b, c, d)),
+                u8::from(registry::detector(native, sdk, a, b)),
+                registry::brief(native, sdk, a, b, c),
+                registry::alias(native, sdk, a, b),
+                registry::validation(native, sdk, a, b, c, d),
+                u8::from(registry::mapping(native, sdk, a)),
+                registry::reference(native, sdk),
+                u8::from(registry::file_test(native, sdk, a, b)),
+            ];
+            println!("{registry:?}");
         }
         return ExitCode::SUCCESS;
     }

@@ -132,7 +132,7 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
                 f[2].parse::<usize>().ok()? >= f[3].parse::<usize>().ok()?,
             )
         }
-        _ => return None,
+        _ => return crate::registry::decide(op, f),
     };
     Some(result.to_string())
 }

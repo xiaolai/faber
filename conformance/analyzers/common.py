@@ -10,6 +10,8 @@ Replaces brittle single-line regexes with:
 
 from __future__ import annotations
 
+from ..core_adapter import evaluate
+
 import ast
 import fnmatch
 import os
@@ -174,30 +176,17 @@ def is_token_definition_file(
     extra_token_files: Sequence[str] = (),
 ) -> bool:
     """Return True for canonical design-token / theme definition files (app-agnostic)."""
-    if is_generated_token_file(path, source):
-        return True
-    stem = path.stem
-    if TOKEN_DEF_STEM_RE.search(stem):
-        return True
-    if path.suffix.lower() != ".css" and CODE_THEME_STEM_RE.search(stem):
-        return True
-    if extra_token_files:
-        posix = path.as_posix()
-        name = path.name
-        for pat in extra_token_files:
-            cleaned = pat.strip().lstrip("./")
-            if not cleaned:
-                continue
-            if fnmatch.fnmatch(name, cleaned) or fnmatch.fnmatch(posix, cleaned) or fnmatch.fnmatch(posix, f"*/{cleaned}"):
-                return True
-    return False
+    posix = path.as_posix()
+    patterns = [p.strip().lstrip("./") for p in extra_token_files]
+    extra = any(p and (fnmatch.fnmatch(path.name, p) or fnmatch.fnmatch(posix, p)
+                       or fnmatch.fnmatch(posix, f"*/{p}")) for p in patterns)
+    return evaluate("token", is_generated_token_file(path, source), bool(TOKEN_DEF_STEM_RE.search(path.stem)),
+                    path.suffix.lower() == ".css", bool(CODE_THEME_STEM_RE.search(path.stem)), extra)
 
 
 def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -> bool:
     """Return True when a 0x... hex literal is clearly non-color (Unicode, FourCharCode, bitmask)."""
     low = match_text.lower()
-    if not low.startswith("0x"):
-        return False
     line_start = code.rfind("\n", 0, start) + 1
     line_end = code.find("\n", end)
     if line_end == -1:
@@ -206,23 +195,10 @@ def is_non_color_hex_literal(code: str, start: int, end: int, match_text: str) -
     after = code[end:line_end]
     line_text = code[line_start:line_end]
 
-    # Explicit color constructors are always colors
-    if _COLOR_CTOR_BEFORE_RE.search(before):
-        return False
-
-    # Bitwise masks / shifts
-    if _BITWISE_BEFORE_RE.search(before) or _BITWISE_AFTER_RE.search(after):
-        return True
-
-    # Apple FourCharCode / OSType / Carbon event / Unicode scalar / bitmask context
-    if _NON_COLOR_CONTEXT_RE.search(line_text):
-        return True
-
-    # Well-known Unicode codepoint bounds outside color-related lines
-    if low in _UNICODE_BOUNDARY_HEX and not _COLOR_PROP_CONTEXT_RE.search(line_text):
-        return True
-
-    return False
+    return evaluate("noncolor", low.startswith("0x"), bool(_COLOR_CTOR_BEFORE_RE.search(before)),
+                    bool(_BITWISE_BEFORE_RE.search(before) or _BITWISE_AFTER_RE.search(after)),
+                    bool(_NON_COLOR_CONTEXT_RE.search(line_text)), low in _UNICODE_BOUNDARY_HEX,
+                    bool(_COLOR_PROP_CONTEXT_RE.search(line_text)))
 
 
 def load_faber_yaml_config(root: Path) -> Dict[str, Any]:
@@ -381,16 +357,8 @@ def is_test_file(path: Path, *, root: Optional[Path] = None) -> bool:
     else:
         dir_parts = path.parts if is_dir else path.parts[:-1]
 
-    if any(is_test_dir_name(part) for part in dir_parts):
-        return True
-    if is_dir:
-        return False
-    name = path.name
-    if _DOTTED_OR_SNAKE_TEST_FILE_RE.search(name):
-        return True
-    if _PASCAL_TEST_FILE_RE.search(name):
-        return True
-    return False
+    return evaluate("test-file", any(is_test_dir_name(part) for part in dir_parts), is_dir,
+                    bool(_DOTTED_OR_SNAKE_TEST_FILE_RE.search(path.name)), bool(_PASCAL_TEST_FILE_RE.search(path.name)))
 
 
 def strip_rust_cfg_test_blocks(code: str) -> str:
