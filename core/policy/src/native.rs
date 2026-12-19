@@ -257,3 +257,73 @@ pub extern "C" fn faber_linux_refresh_v1(
         u8::from(changed || resumed)
     }
 }
+
+/// Zero synthesizes an unregistered session only when no peer exists.
+#[no_mangle]
+pub extern "C" fn faber_session_select_v1(matches: usize, explicit: bool, platform: bool) -> u8 {
+    match matches {
+        0 if explicit || platform => 2,
+        0 => 0,
+        1 => 1,
+        _ => 3,
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_session_update_v1(exact: bool, known: bool, insert: bool) -> u8 {
+    if exact {
+        1
+    } else if !known && insert {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_session_precedence_v1(requested: bool, existing: bool) -> u8 {
+    if requested {
+        1
+    } else if existing {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_session_owner_v1(platform: bool, identified: bool, matching: bool) -> bool {
+    platform && (!identified || matching)
+}
+#[no_mangle]
+pub extern "C" fn faber_session_workspace_v1(
+    studio: bool,
+    requested: bool,
+    available: bool,
+    same: bool,
+) -> u8 {
+    if studio {
+        0
+    } else if requested {
+        1
+    } else if available {
+        2
+    } else if same {
+        3
+    } else {
+        4
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_session_limit_v1(port: bool, value: i64) -> bool {
+    if port {
+        (1..=65535).contains(&value)
+    } else {
+        (0..=30000).contains(&value)
+    }
+}
+#[test]
+fn never_revive_an_existing_or_ambiguous_session() {
+    assert_eq!(faber_session_select_v1(2, false, true), 3);
+    assert_eq!(faber_session_select_v1(0, true, false), 2);
+    assert_eq!(faber_session_select_v1(0, false, true), 2);
+    assert_eq!(faber_session_update_v1(false, true, true), 0);
+    assert!(!faber_session_owner_v1(false, false, false));
+}

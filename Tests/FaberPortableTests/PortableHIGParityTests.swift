@@ -5,6 +5,13 @@ import Testing
 
 @Suite("Portable HIG CLI vs Stdio MCP Parity (WI-011)")
 struct PortableHIGParityTests {
+    @Test func oversizedFrameDoesNotOverflowOrConsumePartialData() {
+        var buffer = Data("Content-Length: \(Int.max)\r\n\r\n{}".utf8)
+        let before = buffer
+        #expect(PortableMCPServer.extractNextFrame(from: &buffer) == nil)
+        #expect(buffer == before)
+    }
+
     // MARK: - Helpers
 
     private func decodeJSON<T: Decodable>(_ type: T.Type, from text: String) throws -> T {

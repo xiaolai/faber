@@ -94,6 +94,8 @@ uint8_t faber_registry_archive_v1(bool valid,bool bundled,bool exists);
 uint8_t faber_registry_binding_v1(bool expected,bool release,bool digest,bool records);
 bool faber_registry_artifact_v1(bool stack,bool declared,bool present,bool matching);
 bool faber_registry_digest_v1(const uint8_t *,size_t);
+bool faber_portable_full_v1(bool cli,bool full,bool has,bool compact);
+uint8_t faber_portable_frame_v1(int64_t length,size_t available);
 uint8_t faber_portable_query_v1(bool target,bool product,bool operation);
 const char *faber_portable_catalog_v1(uint8_t group,size_t index);
 const char *faber_portable_product_v1(const char *target);
@@ -112,3 +114,9 @@ typedef struct { double x,y; size_t count; int64_t width,height; bool node,paren
 bool faber_pin_admit_v1(FaberPinInput);
 uint8_t faber_pin_match_v1(bool stable,size_t matches,bool reference,bool audit,size_t rules);
 uint8_t faber_toggle_v1(const uint8_t *,size_t);
+uint8_t faber_session_select_v1(size_t matches,bool explicit_id,bool platform);
+uint8_t faber_session_update_v1(bool exact,bool known,bool insert);
+uint8_t faber_session_precedence_v1(bool requested,bool existing);
+bool faber_session_owner_v1(bool platform,bool identified,bool matching);
+uint8_t faber_session_workspace_v1(bool studio,bool requested,bool available,bool same);
+bool faber_session_limit_v1(bool port,int64_t value);

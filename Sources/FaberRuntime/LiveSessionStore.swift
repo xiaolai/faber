@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import Foundation
 import Synchronization
@@ -12,6 +13,8 @@ public final class LiveSessionStore: Sendable {
         self.sessionsFileURL = sessionsFileURL.standardizedFileURL
         self.runnerRegistry = runnerRegistry
     }
+
+    public func readActiveSessions() throws -> [LiveSession] { try loadSessions() }
 
     public func loadActiveSessions() -> [LiveSession] {
         (try? loadSessions()) ?? []
@@ -52,12 +55,14 @@ public final class LiveSessionStore: Sendable {
         merge: (LiveSession) -> LiveSession
     ) throws {
         try mutateSessions { current in
-            if let idx = current.firstIndex(where: { $0.sessionId == sessionId && $0.platform == platform }) {
+            let idx = current.firstIndex { $0.sessionId == sessionId && $0.platform == platform }
+            let effect = faber_session_update_v1(idx != nil, current.contains { $0.sessionId == sessionId }, allowInsert)
+            if effect == 1, let idx {
                 var next = current
                 next[idx] = merge(current[idx])
                 return next
             }
-            if allowInsert, !current.contains(where: { $0.sessionId == sessionId }) {
+            if effect == 2 {
                 return current + [merge(synthesizedFallback)]
             }
             return current
@@ -98,7 +103,7 @@ public final class LiveSessionStore: Sendable {
         for session: LiveSession,
         prefixCommands: [String] = []
     ) throws -> LiveActionReceipt {
-        guard receipt.platform == session.platform, receipt.sessionId == nil || receipt.sessionId == session.sessionId else {
+        guard faber_session_owner_v1(receipt.platform == session.platform, receipt.sessionId != nil, receipt.sessionId == session.sessionId) else {
             throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
         }
         return LiveActionReceipt(
@@ -123,10 +128,12 @@ public final class LiveSessionStore: Sendable {
                 && (requestedHost == nil || session.host == requestedHost)
                 && (requestedDevice == nil || session.device == requestedDevice)
         }
-        guard matches.count <= 1 else {
+        let selection = faber_session_select_v1(matches.count, sessionId != nil,
+                                                sessions.contains { $0.platform == platform })
+        if selection == 3 {
             throw LiveRuntimeError.invalidInput("Multiple active \(platform.rawValue) sessions. Specify a session id.")
         }
-        if matches.isEmpty, sessionId != nil || sessions.contains(where: { $0.platform == platform }) {
+        if selection == 2 {
             throw LiveRuntimeError.sessionNotFound(platform: platform)
         }
         return matches.first
@@ -145,19 +152,21 @@ public final class LiveSessionStore: Sendable {
             in: loadSessions(), platform: platform, sessionId: sessionId, host: host, device: device
         )
         let resolvedHost: String = try {
-            if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let source = faber_session_precedence_v1(Self.normalizedOptional(host) != nil, existing?.host.isEmpty == false)
+            if source == 1, let host {
                 return try runnerRegistry.resolvedHost(for: platform, explicitHost: host) ?? "local"
             }
-            if let existingHost = existing?.host, !existingHost.isEmpty {
+            if source == 2, let existingHost = existing?.host {
                 return existingHost
             }
             return try runnerRegistry.resolvedHost(for: platform, explicitHost: nil) ?? "local"
         }()
         let resolvedDevice: String? = try {
-            if let device, !device.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let source = faber_session_precedence_v1(Self.normalizedOptional(device) != nil, existing?.device?.isEmpty == false)
+            if source == 1, let device {
                 return try RuntimeInputSanitizer.validateDeviceIdentifier(device)
             }
-            if let existingDevice = existing?.device, !existingDevice.isEmpty {
+            if source == 2, let existingDevice = existing?.device {
                 return existingDevice
             }
             return try runnerRegistry.resolvedDevice(for: platform, explicitDevice: nil)
@@ -168,7 +177,7 @@ public final class LiveSessionStore: Sendable {
             meta["allowHostWindow"] = "1"
         }
         if let port {
-            guard (1...65535).contains(port) else {
+            guard faber_session_limit_v1(true, Int64(port)) else {
                 throw LiveRuntimeError.invalidInput("Invalid SSH port '\(port)': expected 1...65535.")
             }
             meta["port"] = "\(port)"
@@ -229,28 +238,34 @@ public final class LiveSessionStore: Sendable {
             let resolvedBundleId = try Self.normalizedBundleId(bundleId) ?? manifest.effectiveDefaultMacOSBundleID
             let resolvedHostValue = try Self.normalizedExplicitHost(host)
 
-            let existing = liveWallStateStore.loadIfExists()
+            let existing = try liveWallStateStore.readIfPresent()
             let isSameRepo = existing?.repoPath == resolvedRepoURL.path
-            let finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
-            let finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
-            let finalPlatforms: [LivePlatform] = {
-                if let platforms, !platforms.isEmpty { return platforms }
-                let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
-                var deduped: [LivePlatform] = []
-                for p in routePlatforms where !deduped.contains(p) { deduped.append(p) }
-                return deduped.isEmpty ? LivePlatform.allCases : deduped
-            }()
-
-            if source != "studio" {
-                _ = try? liveWallStateStore.update { state in
+            let routePlatforms = resolvedRoute?.platforms ?? manifest.routes.flatMap(\.platforms)
+            let sourcePlan = faber_session_workspace_v1(false, platforms?.isEmpty == false,
+                                                         !routePlatforms.isEmpty, isSameRepo)
+            var seen = Set<LivePlatform>()
+            let finalPlatforms: [LivePlatform] = switch sourcePlan {
+            case 1: platforms ?? []
+            case 2: routePlatforms.filter { seen.insert($0).inserted }
+            default: LivePlatform.allCases
+            }
+            let writePlan = faber_session_workspace_v1(source == "studio", false, false, isSameRepo)
+            var finalBaseURL = resolvedBaseURL ?? (isSameRepo ? existing?.webBaseURL : nil)
+            var finalBundleId = resolvedBundleId ?? (isSameRepo ? existing?.targetBundleId : nil)
+            if writePlan != 0 {
+                _ = try liveWallStateStore.update { state in
+                    let same = faber_session_workspace_v1(false, false, false, state.repoPath == resolvedRepoURL.path) == 3
+                    finalBaseURL = resolvedBaseURL ?? (same ? state.webBaseURL : nil)
+                    finalBundleId = resolvedBundleId ?? (same ? state.targetBundleId : nil)
                     state.repoPath = resolvedRepoURL.path
                     state.selectedRouteId = resolvedRoute?.id
                     state.selectedFlowId = manifest.flows.first?.id
                     if let theme { state.appearance = theme }
                     if let fixture = Self.normalizedOptional(fixture) { state.fixture = fixture }
                     if let posture { state.posture = posture }
-                    if let finalBaseURL { state.webBaseURL = finalBaseURL }
-                    if let finalBundleId { state.targetBundleId = finalBundleId }
+                    state.webBaseURL = finalBaseURL
+                    state.targetBundleId = finalBundleId
+                    if !same { state.remoteHost = nil }
                     state.allowHostWindow = allowHostWindow
                     if let resolvedHostValue { state.remoteHost = resolvedHostValue == "local" ? "" : resolvedHostValue }
                     state.activePlatforms = finalPlatforms
@@ -300,7 +315,7 @@ public final class LiveSessionStore: Sendable {
 
     package static func validatedSettleMs(_ raw: Int?) throws -> Int {
         guard let raw else { return 0 }
-        guard raw >= 0, raw <= 30_000 else {
+        guard faber_session_limit_v1(false, Int64(raw)) else {
             throw LiveRuntimeError.invalidInput("Invalid --settle-ms '\(raw)': expected an integer in 0...30000.")
         }
         return raw

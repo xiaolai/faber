@@ -1,3 +1,4 @@
+import FaberRust
 import FaberSpecRegistry
 import Foundation
 
@@ -117,8 +118,11 @@ public enum PortableProbeCLI {
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
-            if arg == "--compact" { compact = true; i += 1; continue }
-            if arg == "--full" { compact = false; i += 1; continue }
+            if arg == "--compact" || arg == "--full" {
+                compact = !faber_portable_full_v1(true, !compact, true, arg == "--compact")
+                i += 1
+                continue
+            }
             if arg == "-h" || arg == "--help" {
                 return PortableCLIOutput(stdout: helpText, stderr: "", exitCode: 0)
             }
@@ -133,7 +137,7 @@ public enum PortableProbeCLI {
                     guard let val = consumeValue(inline: inline, args: args, index: &i) else {
                         return usageError("Option '--limit' requires an integer value in 1...500.", json: json)
                     }
-                    guard let parsed = parseStrictCLIInRange(val, min: 1, max: 500) else {
+                    guard let parsed = parsePageValue(val, limit: true) else {
                         return usageError("Option '--limit' must be an integer in 1...500 (got '\(val)').", json: json)
                     }
                     limit = parsed
@@ -141,7 +145,7 @@ public enum PortableProbeCLI {
                     guard let val = consumeValue(inline: inline, args: args, index: &i) else {
                         return usageError("Option '--offset' requires an integer value >= 0.", json: json)
                     }
-                    guard let parsed = parseStrictCLIInRange(val, min: 0, max: Int.max) else {
+                    guard let parsed = parsePageValue(val, limit: false) else {
                         return usageError("Option '--offset' must be an integer >= 0 (got '\(val)').", json: json)
                     }
                     offset = parsed
@@ -270,12 +274,14 @@ public enum PortableProbeCLI {
         return value
     }
 
-    private static func parseStrictCLIInRange(_ raw: String, min: Int, max: Int) -> Int? {
+    private static func parsePageValue(_ raw: String, limit: Bool) -> Int? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let digits = trimmed.hasPrefix("-") ? trimmed.dropFirst() : trimmed[...]
         guard !digits.isEmpty, digits.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { return nil }
-        guard let value = Int(trimmed), value >= min, value <= max else { return nil }
+        guard let value = Int(trimmed),
+              faber_portable_page_v1(limit, limit ? Int64(value) : 0, limit ? 0 : Int64(value), 0).status == 0
+        else { return nil }
         return value
     }
 
@@ -488,8 +494,18 @@ public struct PortableMCPServer: Sendable {
         }
     }
 
+    private static func keys(_ group: UInt8) -> Set<String> {
+        var result: Set<String> = []
+        var index = 0
+        while let key = faber_portable_catalog_v1(group, index) {
+            result.insert(String(cString: key))
+            index += 1
+        }
+        return result
+    }
+
     private func handleHIGTool(_ arguments: [String: PortableJSONValue]) -> PortableJSONValue {
-        let allowedKeys: Set<String> = ["op", "platform", "limit", "offset", "compact", "full"]
+        let allowedKeys = Self.keys(6)
         let unknown = Set(arguments.keys).subtracting(allowedKeys)
         if !unknown.isEmpty {
             return toolError("Unknown argument(s) for faber_hig: \(unknown.sorted().joined(separator: ", ")).", exitCode: 2)
@@ -549,7 +565,7 @@ public struct PortableMCPServer: Sendable {
             guard let b = rawCompact.boolValue else {
                 return toolError("Argument 'compact' must be a boolean.", exitCode: 2)
             }
-            if !b { full = true }
+            full = faber_portable_full_v1(false, full, true, b)
         }
 
         do {
@@ -577,7 +593,7 @@ public struct PortableMCPServer: Sendable {
     }
 
     private func handleDesignReadTool(_ arguments: [String: PortableJSONValue]) -> PortableJSONValue {
-        let allowedKeys: Set<String> = ["op", "target", "product", "operation"]
+        let allowedKeys = Self.keys(7)
         let unknown = Set(arguments.keys).subtracting(allowedKeys)
         if !unknown.isEmpty {
             return toolError("Unknown argument(s) for faber_design_read: \(unknown.sorted().joined(separator: ", ")).", exitCode: 2)
@@ -888,13 +904,16 @@ public struct PortableMCPServer: Sendable {
                     contentLength = Int(parts[1].trimmingCharacters(in: .whitespaces))
                 }
             }
-            guard let length = contentLength, length >= 0 else {
+            let bodyStart = headerEnd.upperBound
+            let length = contentLength ?? -1
+            switch faber_portable_frame_v1(Int64(length), buffer.endIndex - bodyStart) {
+            case 2: break
+            case 1: return nil
+            default:
                 buffer.removeSubrange(buffer.startIndex..<headerEnd.upperBound)
                 return nil
             }
-            let bodyStart = headerEnd.upperBound
             let bodyEnd = bodyStart + length
-            guard buffer.count >= bodyEnd - buffer.startIndex else { return nil }
             let payload = buffer.subdata(in: bodyStart..<bodyEnd)
             buffer.removeSubrange(buffer.startIndex..<bodyEnd)
             return ExtractedFrame(payload: payload, usedContentLength: true)

@@ -94,6 +94,7 @@ pub extern "C" fn faber_portable_catalog_v1(group: u8, index: usize) -> *const c
         ]
         .get(index)
         .copied(),
+        6 | 7 => portable_key(group == 7, index),
         5 => [c"static", c"error", c"measured"].get(index).copied(),
         _ => None,
     }
@@ -244,4 +245,34 @@ fn pages_are_bounded() {
     assert_eq!(faber_portable_page_v1(true, 501, 0, 30).status, 1);
     assert_eq!(faber_portable_page_v1(true, 0, 0, 30).status, 1);
     assert_eq!(faber_portable_page_v1(true, 1, -1, 30).status, 2);
+}
+
+fn portable_key(design: bool, index: usize) -> Option<&'static CStr> {
+    if design {
+        [c"op", c"target", c"product", c"operation"]
+            .get(index)
+            .copied()
+    } else {
+        [c"op", c"platform", c"limit", c"offset", c"compact", c"full"]
+            .get(index)
+            .copied()
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_portable_full_v1(cli: bool, full: bool, has: bool, compact: bool) -> bool {
+    if has && (cli || !compact) {
+        !compact
+    } else {
+        full
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_portable_frame_v1(length: i64, available: usize) -> u8 {
+    match usize::try_from(length) {
+        Err(_) => 0,
+        Ok(n) if n > available => 1,
+        Ok(_) => 2,
+    }
 }

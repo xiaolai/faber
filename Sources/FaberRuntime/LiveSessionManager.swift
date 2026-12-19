@@ -1,3 +1,4 @@
+import FaberRust
 import Darwin
 import FaberConformance
 import Foundation
@@ -134,7 +135,7 @@ public final class LiveSessionManager: Sendable {
         theme: LiveTheme? = nil,
         posture: DevicePosture? = nil
     ) throws -> LivePinsReport {
-        let state = liveWallStateStore.load()
+        let state = try liveWallStateStore.readIfPresent() ?? LiveWallState()
         let issue = LivePinnedIssue(
             routeId: LiveSessionStore.normalizedOptional(routeId) ?? state.selectedRouteId ?? "home",
             platform: platform,
@@ -246,7 +247,7 @@ public final class LiveSessionManager: Sendable {
         let resolvedDevice = try runnerRegistry.resolvedDevice(
             for: platform, explicitDevice: LiveSessionStore.normalizedOptional(options.device)
         )
-        let existingWall = liveWallStateStore.loadIfExists()
+        let existingWall = try liveWallStateStore.readIfPresent()
         let effectiveBaseURL = RouteManifest.normalizedWebBaseURL(options.baseURL)
             ?? (platform == .web ? RouteManifest.normalizedWebBaseURL(existingWall?.webBaseURL) : nil)
         let effectiveBundleId = LiveSessionStore.normalizedOptional(options.bundleId)
@@ -257,6 +258,7 @@ public final class LiveSessionManager: Sendable {
             bundleId: effectiveBundleId, allowHostWindow: options.allowHostWindow
         )
         let startup = MobileGuestStartup()
+        let session: LiveSession
         do {
             _ = try sessionStore.loadSessions()
             let owner = platform == .windows && resolvedHost == nil ? windowsOwner : nil
@@ -296,7 +298,7 @@ public final class LiveSessionManager: Sendable {
                 )
                 metadata.merge(try prepareRegistration(pending)) { _, new in new }
             }
-            let session = LiveSession(
+            session = LiveSession(
                 sessionId: started.sessionId, platform: platform, device: started.device,
                 posture: started.posture, host: started.host, status: started.status,
                 startedAt: started.startedAt, metadata: metadata
@@ -307,18 +309,6 @@ public final class LiveSessionManager: Sendable {
                 }
                 return current + [session]
             }
-            if source != "studio" {
-                _ = try? liveWallStateStore.update { state in
-                    state.ensurePlatformVisible(platform)
-                    if platform == .web, let effectiveBaseURL { state.webBaseURL = effectiveBaseURL }
-                    if platform == .macos, let effectiveBundleId { state.targetBundleId = effectiveBundleId }
-                    if let posture = options.posture { state.posture = posture }
-                    state.clearPlatformError(
-                        platform, actionMessage: "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
-                    )
-                }
-            }
-            return session
         } catch {
             let error = startup.rollback(error)
             if source != "studio" {
@@ -328,6 +318,19 @@ public final class LiveSessionManager: Sendable {
             }
             throw error
         }
+        // Registration committed. A wall write failure must not roll back a registered guest.
+        if source != "studio" {
+            _ = try liveWallStateStore.update { state in
+                state.ensurePlatformVisible(platform)
+                if platform == .web, let effectiveBaseURL { state.webBaseURL = effectiveBaseURL }
+                if platform == .macos, let effectiveBundleId { state.targetBundleId = effectiveBundleId }
+                if let posture = options.posture { state.posture = posture }
+                state.clearPlatformError(
+                    platform, actionMessage: "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
+                )
+            }
+        }
+        return session
     }
 
     public func stop(
@@ -360,12 +363,12 @@ public final class LiveSessionManager: Sendable {
                 receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
             }
             guard receipt.ok else { return receipt }
-            guard receipt.platform == platform, receipt.sessionId == nil || receipt.sessionId == resolvedSessionId else {
+            guard faber_session_owner_v1(receipt.platform == platform, receipt.sessionId != nil, receipt.sessionId == resolvedSessionId) else {
                 throw LiveRuntimeError.invalidInput("Adapter acknowledged a different session.")
             }
             try forgetStoppedSession(platform: platform, sessionId: resolvedSessionId)
             if source != "studio" {
-                _ = try? liveWallStateStore.update { state in
+                _ = try liveWallStateStore.update { state in
                     state.clearPlatformError(platform, actionMessage: receipt.detail)
                 }
             }
@@ -393,6 +396,8 @@ public final class LiveSessionManager: Sendable {
     public func activeSession(for platform: LivePlatform, sessionId: String? = nil) -> LiveSession? {
         try? sessionStore.selectedSession(in: sessionStore.loadSessions(), platform: platform, sessionId: sessionId, host: nil)
     }
+
+    public func readActiveSessions() throws -> [LiveSession] { try sessionStore.readActiveSessions() }
 
     public func loadActiveSessions() -> [LiveSession] { sessionStore.loadActiveSessions() }
 
@@ -501,7 +506,7 @@ public final class LiveSessionManager: Sendable {
             }
 
             if source != "studio" {
-                _ = try? liveWallStateStore.update { state in
+                _ = try liveWallStateStore.update { state in
                     if case .posture(let newPosture) = action { state.posture = newPosture }
                     state.clearPlatformError(platform, actionMessage: receipt.detail)
                 }

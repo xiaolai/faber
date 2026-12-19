@@ -81,6 +81,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pin(a, b, c, d, e, f) as u8,
             faber_pin_match_v1(a, b as usize, c, d, e as usize),
             toggle(a, b),
+            faber_session_select_v1(if b { 2 } else { a as usize }, c, d),
+            faber_session_update_v1(a, b, c),
+            faber_session_precedence_v1(a, b),
+            faber_session_owner_v1(a, b, c) as u8,
+            faber_session_workspace_v1(a, b, c, d),
+            faber_portable_full_v1(a, b, c, d) as u8,
+            (!faber_portable_catalog_v1(6 + a as u8, op.parse()?).is_null()) as u8,
+            faber_portable_frame_v1(if a { 1 } else { -1 }, b as usize),
         ];
         println!("{out:?}");
     }

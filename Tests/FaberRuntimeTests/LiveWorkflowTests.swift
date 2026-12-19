@@ -3,6 +3,26 @@ import Testing
 @testable import FaberRuntime
 
 struct LiveWorkflowTests {
+    @Test func corruptWallAndRegistryCannotReportSuccess() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let route = RouteDefinition(id: "home", title: "Home", group: "Sample", deepLink: "example://home",
+                                    webPath: "/", fixtures: [], platforms: [.web])
+        let manifest = RouteManifest(app: "Example", deepLinkScheme: "example", routes: [route])
+        try manifest.save(to: RouteManifest.manifestURL(inRepo: root))
+        let file = root.appendingPathComponent("wall.json")
+        let registry = root.appendingPathComponent("sessions.json")
+        let manager = LiveSessionManager(sessionsFileURL: registry, liveWallStateURL: file)
+        _ = try manager.openWorkspace(repoURL: root)
+        let invalid = Data("bad".utf8)
+        try invalid.write(to: file)
+        #expect(throws: (any Error).self) { try manager.openWorkspace(repoURL: root) }
+        #expect(try Data(contentsOf: file) == invalid)
+        try invalid.write(to: registry)
+        #expect(throws: (any Error).self) { try manager.readActiveSessions() }
+        #expect(try Data(contentsOf: registry) == invalid)
+    }
+
     @Test func receiptNeedsMatchingImageAndIdentity() throws {
         let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: output) }
