@@ -164,6 +164,7 @@ extension DaemonRouter {
     }
 
     private struct Evidence {
+        let session: Session
         let observation: InspectObservation
         let treeURL, cleanURL: URL
         let projectRoot: URL?
@@ -191,7 +192,7 @@ extension DaemonRouter {
               [Int(size.width), Int(size.height)] == observed.frame.clean.px else {
             throw JSONRPCError.offline("Missing, corrupt or mismatched observation artifacts.")
         }
-        return try Evidence(observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean),
+        return try Evidence(session: session, observation: observed, treeURL: artifacts.url(for: tree), cleanURL: artifacts.url(for: clean),
                             projectRoot: session.manifestPath.map { URL(fileURLWithPath: $0).deletingLastPathComponent() })
     }
 
@@ -202,7 +203,7 @@ extension DaemonRouter {
         guard useStatic || useLive || useRubric else { throw JSONRPCError.invalid("Missing audit input.") }
         let capture = useLive || (useRubric && request.session != nil) ? try evidence(request) : nil
         let platform = capture?.observation.platform ?? request.platform ?? .web
-        if useLive { try requireCapability(.audit, for: platform) }
+        if useLive, let capture { try requireCapability(.audit, for: capture.session) }
         if useLive, let capture, !capture.observation.isGradable {
             return try JSONValue(encoding: FaberProtocol.AuditReceipt(
                 platform: platform, findings: [], skipReason: "UNSETTLED_FRAME"

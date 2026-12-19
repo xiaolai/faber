@@ -231,7 +231,8 @@ struct LinuxDesktopPreviewTests {
             return response
         }
         let adapter = LinuxLiveAdapter(executor: executor)
-        let live = try adapter.launchDesktop(desktop: desktop, instance: desktop.defaultDevice, projectRoot: project)
+        let live = try adapter.launchDesktop(desktop: desktop, instance: desktop.defaultDevice, projectRoot: project, buildDev: true)
+        #expect(executor.executedSpecs.last?.arguments.dropLast().last == "build-dev")
         #expect(live.pid == 42 && live.observedDesktop == "sway" && !live.nativeDesktop)
         #expect(executor.executedSpecs.count == 3)
         let stage = try #require(executor.executedSpecs.first { $0.arguments.first == "copy" })

@@ -346,7 +346,7 @@ extension DaemonRouter {
             uniquingKeysWith: { _, latest in latest }
         )
         var vmStateByGuestKey: [String: String] = [:]
-        let hasTrackedVM = try scheduler.store.activeGuestInstances().contains { $0.guest.hasPrefix("vm:") }
+        let hasTrackedVM = try scheduler.store.activeGuestInstances().contains { $0.host == "local" && $0.guest.hasPrefix("vm:") }
         if let runtimeSessions, hasTrackedVM {
             for vm in runtimeSessions.windows.list().vms {
                 let faberPlatform = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform
@@ -379,7 +379,7 @@ extension DaemonRouter {
                 }
                 // 2. Live VM / adapter driver probe when running against real RuntimeSessions.
                 if hasLiveRuntimeProbe {
-                    if let vmState = vmStatesSnapshot[rec.guest] {
+                    if rec.host == "local", let vmState = vmStatesSnapshot[rec.guest] {
                         if vmState == "running" || vmState == "paused" {
                             return .alive
                         }
@@ -419,7 +419,7 @@ extension DaemonRouter {
         entry.leaseBySession.withLock { map in
             map.removeAll()
             for rec in activeStoreRecords {
-                trackedGuestKeys.insert(rec.guest)
+                trackedGuestKeys.insert(GuestScheduler.guestKey(host: rec.host, guest: rec.guest))
                 if let identity = rec.processIdentity {
                     map[identity] = rec.leaseId
                     trackedSessionIds.insert(identity)
@@ -436,6 +436,10 @@ extension DaemonRouter {
             trackedSessionIds.insert(rec.guest)
         }
 
+        func remoteDesktop(_ live: LiveSession) -> Bool {
+            live.host != "local" && (live.platform == .macos || (live.platform == .windows && live.metadata["vmPID"] == nil))
+        }
+
         // Recover ONLY legacy SQLiteLedger sessions that predate or sit outside GuestReservationStore.
         for session in sessions where !trackedSessionIds.contains(session.session) {
             let state = ResourceGovernor.State(rawValue: session.status) ?? .running
@@ -444,7 +448,10 @@ extension DaemonRouter {
             let guestRAM: UInt64? = session.platform == .web
                 ? (ram > 0 ? ram : nil)
                 : (ram > overhead ? ram - overhead : nil)
-            let charge = ResourceGovernor.Reservation(platform: session.platform, guestRAMBytes: guestRAM)
+            let charge = ResourceGovernor.Reservation(
+                platform: session.platform, guestRAMBytes: guestRAM,
+                remoteDesktop: liveRegistrationBySessionId[session.session].map(remoteDesktop) ?? false
+            )
             governor.recoverHostGuest(session.session, reservation: charge, state: state)
         }
 
@@ -456,15 +463,17 @@ extension DaemonRouter {
             for live in liveRegistrations where live.platform != .web && !known.contains(live.sessionId) {
                 guard let platform = FaberPlatform(rawValue: live.platform.rawValue) else { continue }
                 let device = live.metadata["vmName"] ?? live.metadata["instance"] ?? live.device
-                let canonicalGuest = LocalVMManager.supportedPlatforms.contains(live.platform)
+                let guest = LocalVMManager.supportedPlatforms.contains(live.platform)
                     ? LocalVMManager.canonicalGuestKey(
                         platform: platform,
                         vmName: device ?? LocalVMManager.defaultVMName(for: live.platform)
                     )
                     : live.sessionId
-                let ram = LocalVMManager.supportedPlatforms.contains(live.platform)
+                let remote = remoteDesktop(live)
+                let canonicalGuest = GuestScheduler.guestKey(host: remote ? live.host : "local", guest: guest)
+                let ram = !remote && LocalVMManager.supportedPlatforms.contains(live.platform)
                     ? try runtime.windows.configuredRAM(platform: live.platform, name: device) : nil
-                let charge = ResourceGovernor.Reservation(platform: platform, guestRAMBytes: ram)
+                let charge = ResourceGovernor.Reservation(platform: platform, guestRAMBytes: ram, remoteDesktop: remote)
                 try ledger.startSession(targetId: live.metadata["targetId"] ?? live.sessionId, platform: platform,
                     device: device, posture: live.posture?.rawValue, sessionId: live.sessionId,
                     ramReservedBytes: charge.ramBytes, diskReservedBytes: charge.growthBytes, unverified: true)
@@ -667,7 +676,7 @@ public struct GuestJobRequest: Codable, Equatable, Sendable {
         let hostPlatform: FaberPlatform = (platform == .web && !standaloneHostPlatform) ? .macos : platform
         let hostReservation = ResourceGovernor.Reservation(
             platform: hostPlatform,
-            guestRAMBytes: hostGuestRAMBytes
+            guestRAMBytes: hostGuestRAMBytes, remoteDesktop: host != "local" && platform != .web
         )
         return ResourceGovernor.WorkloadBudget(
             workloadId: leaseId,
@@ -1525,7 +1534,7 @@ public final class GuestScheduler: Sendable {
                 guard refreshed.state.holdsResources else { continue }
                 let hostRes = ResourceGovernor.Reservation(
                     platform: refreshed.platform,
-                    guestRAMBytes: refreshed.configuredRAMBytes
+                    guestRAMBytes: refreshed.configuredRAMBytes, remoteDesktop: refreshed.host != "local"
                 )
                 switch refreshed.state {
                 case .paused:
@@ -1684,7 +1693,8 @@ public final class GuestScheduler: Sendable {
         } else {
             hostRAMOverride = nil
         }
-        let hostRes = ResourceGovernor.Reservation(platform: hostPlatform, guestRAMBytes: hostRAMOverride)
+        let hostRes = ResourceGovernor.Reservation(platform: hostPlatform, guestRAMBytes: hostRAMOverride,
+                                                   remoteDesktop: record.host != "local" && record.platform != .web)
         let budget = ResourceGovernor.WorkloadBudget(
             workloadId: record.leaseId,
             guestId: key,

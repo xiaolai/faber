@@ -161,7 +161,7 @@ struct RuntimeSessions: SessionRuntime {
             return .init(platform: .macos, guestRAMBytes: try windows.configuredRAM(platform: .macos, name: nil))
         }
         if remoteSSHHost(for: request.platform) != nil {
-            return .init(platform: request.platform, guestRAMBytes: 0)
+            return .init(platform: request.platform, guestRAMBytes: 0, remoteDesktop: true)
         }
         guard let platform = LivePlatform(rawValue: request.platform.rawValue),
               LocalVMManager.supportedPlatforms.contains(platform) else {

@@ -92,7 +92,7 @@ extension LinuxLiveAdapter {
     public func launchDesktop(
         desktop: LinuxDesktop, instance: String, projectRoot: URL,
         scene: String = "populated", theme: String = "system",
-        width: Int = 1120, height: Int = 740, rebuild: Bool = true
+        width: Int = 1120, height: Int = 740, rebuild: Bool = true, buildDev: Bool = false
     ) throws -> LinuxDesktopEvidence {
         guard Self.validPreview(scene, theme, width, height) else {
             throw LiveRuntimeError.invalidInput("Unsupported Linux demo state, color scheme or dimensions.")
@@ -109,7 +109,7 @@ extension LinuxLiveAdapter {
         let evidence = try readDesktop(desktop, command: guestCommand(
             instance, script: LinuxPreviewGuest.launch,
             arguments: [desktop.rawValue, key, scene, theme, String(width), String(height),
-                        rebuild ? staging.lastPathComponent : "-"]
+                        buildDev ? "build-dev" : "build", rebuild ? staging.lastPathComponent : "-"]
         ))
         guard evidence.projectKey == key, evidence.scene == scene, evidence.theme == theme,
               evidence.width == width, evidence.height == height else {

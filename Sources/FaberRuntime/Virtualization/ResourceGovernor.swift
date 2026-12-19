@@ -165,10 +165,17 @@ public final class ResourceGovernor: Sendable {
     public struct Reservation: Codable, Equatable, Sendable {
         public let platform: FaberPlatform
         public let ramBytes, growthBytes: UInt64
-        public var heavy: Bool { [.macos, .windows, .linux].contains(platform) }
+        public var heavy: Bool { ramBytes > 0 && [.macos, .windows, .linux].contains(platform) }
 
-        public init(platform: FaberPlatform, guestRAMBytes: UInt64? = nil) {
+        public init(platform: FaberPlatform, guestRAMBytes: UInt64? = nil, remoteDesktop: Bool = false) {
             self.platform = platform
+            // An SSH desktop still owns a foreground lease and workload budget,
+            // but it neither boots a local VM nor grows a local VM image.
+            if remoteDesktop && (platform == .macos || platform == .windows) {
+                ramBytes = 0
+                growthBytes = 0
+                return
+            }
             switch platform {
             case .macos, .windows, .linux:
                 ramBytes = (guestRAMBytes ?? 8 * gib).addingSaturated(gib)

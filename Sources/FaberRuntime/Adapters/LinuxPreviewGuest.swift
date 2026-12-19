@@ -20,7 +20,9 @@ enum LinuxPreviewGuest {
 
     static let launch = common + "\n" + #"""
     import fcntl, shutil
-    key, scene, theme, width, height, staging = sys.argv[2:]
+    key, scene, theme, width, height, build_target, staging = sys.argv[2:]
+    if build_target not in ("build", "build-dev"):
+        raise SystemExit("Faber: Invalid build target.")
     if not re.fullmatch("[a-f0-9]{64}", key):
         raise SystemExit("Faber: Invalid project key.")
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -63,7 +65,7 @@ enum LinuxPreviewGuest {
                                          r"\g<1> 1", recipe.read_text()))
             # Keep the last good window up until the replacement build succeeds.
             with (root / "build.log").open("wb") as log:
-                build = subprocess.run(["make", "-C", "linux/" + desktop, "build"],
+                build = subprocess.run(["make", "-C", "linux/" + desktop, build_target],
                                        cwd=work, stdout=log, stderr=log, timeout=600,
                                        env={**os.environ, "GOTOOLCHAIN": "local", "GOWORK": "off",
                                             "TMPDIR": str(root), "GOMAXPROCS": "2", "GOFLAGS": "-p=1", "CMAKE_BUILD_PARALLEL_LEVEL": "1"})

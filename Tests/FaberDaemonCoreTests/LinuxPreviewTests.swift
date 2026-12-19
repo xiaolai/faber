@@ -44,6 +44,14 @@ struct LinuxPreviewTests {
         let start = SessionStart(targetId: "custom", platform: .linux, device: nil, posture: .desktop,
                                  viewport: nil, baseURL: nil, bundleId: nil, manifestPath: file.path)
         #expect(try runtime.resolvedGuestDevice(for: start) == desktop.defaultDevice)
+        #expect(!preview.buildDev)
+        try text.replacingOccurrences(of: ", build]", with: ", build-dev]")
+            .write(to: file, atomically: true, encoding: .utf8)
+        let dev = try #require(try LinuxPreview(path: file.path, targetId: "custom", device: desktop.defaultDevice))
+        #expect(dev.buildDev)
+        try text.replacingOccurrences(of: ", build]", with: ", build-dev, clean]")
+            .write(to: file, atomically: true, encoding: .utf8)
+        #expect(throws: JSONRPCError.self) { try runtime.resolvedGuestDevice(for: start) }
         try text.replacingOccurrences(of: "on: target", with: "on: build")
             .write(to: file, atomically: true, encoding: .utf8)
         #expect(throws: JSONRPCError.self) { try runtime.resolvedGuestDevice(for: start) }

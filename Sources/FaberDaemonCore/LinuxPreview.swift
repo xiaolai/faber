@@ -7,6 +7,7 @@ import Foundation
 /// never a source of commands for the host.
 struct LinuxPreview {
     let desktop: LinuxDesktop
+    let buildDev: Bool
     let root: URL
     let targetId: String
     let manifest: FaberManifest
@@ -25,11 +26,13 @@ struct LinuxPreview {
         let directory = "linux/\(profile.rawValue)"
         guard target.platform == .linux, device == nil || profile.defaultDevice == device,
               bundle == nil, target.app == "\(directory)/build/mochie-\(profile.rawValue)",
-              target.build?.on == .target, target.build?.argv == ["make", "-C", directory, "build"],
+              target.build?.on == .target, let argv = target.build?.argv,
+              argv == ["make", "-C", directory, "build"] || argv == ["make", "-C", directory, "build-dev"],
               target.build?.cwd == nil, target.install == nil, (target.launchArgs ?? []).isEmpty,
               Set(target.sourcePaths ?? []) == [directory, "core"] else {
             throw JSONRPCError.invalid("Expected the matching on-target Mochie client recipe, shared core and \(profile.defaultDevice).")
         }
+        buildDev = argv.last == "build-dev"
         desktop = profile
         root = url.deletingLastPathComponent()
         self.targetId = targetId
@@ -63,7 +66,7 @@ struct LinuxPreview {
         }
         let proof = try LinuxLiveAdapter().launchDesktop(
             desktop: desktop, instance: desktop.defaultDevice, projectRoot: root, scene: scene, theme: theme,
-            width: size[0], height: size[1], rebuild: rebuild)
+            width: size[0], height: size[1], rebuild: rebuild, buildDev: buildDev)
         guard proof.projectKey == LinuxDesktopEvidence.key(for: root), proof.desktop == desktop,
               proof.scene == scene, proof.theme == theme else {
             throw JSONRPCError.offline("The running Linux preview did not match the project and scene.")

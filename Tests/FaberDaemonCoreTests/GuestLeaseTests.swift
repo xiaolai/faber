@@ -437,9 +437,19 @@ struct GuestLeaseTests {
         #expect(leaseB.host == "mini-b" && leaseB.guest == "faber-macos")
         #expect(scheduler.activeForegroundLeaseId(on: "faber-macos", host: "mini-a") == leaseA.leaseId)
         #expect(scheduler.activeForegroundLeaseId(on: "faber-macos", host: "mini-b") == leaseB.leaseId)
-        #expect(scheduler.governor.usage.activeHeavyVMs == 2)
-        #expect(try scheduler.store.guestInstance(host: "mini-a", guest: "faber-macos") != nil)
-        #expect(try scheduler.store.guestInstance(host: "mini-b", guest: "faber-macos") != nil)
+        #expect(scheduler.governor.usage.activeHeavyVMs == 0)
+        for lease in [leaseA, leaseB] {
+            let instance = try #require(try scheduler.store.guestInstance(host: lease.host, guest: lease.guest))
+            #expect(instance.hostRAMReservedBytes == 0 && instance.hostDiskReservedBytes == 0)
+            _ = try scheduler.confirmLaunched(leaseId: lease.leaseId)
+        }
+        let restarted = GuestScheduler(
+            governor: ResourceGovernor(physicalRAM: 48 * gib, capacity: { _ in .max }),
+            store: scheduler.store
+        )
+        try restarted.recover(probe: { _ in .alive })
+        #expect(restarted.governor.usage.activeHeavyVMs == 0)
+        #expect(restarted.activeForegroundLeaseId(on: leaseA.guest, host: leaseA.host) == leaseA.leaseId)
     }
 
     @Test func crossGuestCapacityWakeOnRelease() throws {

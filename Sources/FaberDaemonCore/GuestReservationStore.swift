@@ -317,7 +317,7 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
         try check("Host RAM", admission.ramLimit, used(0), instance.hostRAMReservedBytes)
         try check("Host disk", admission.diskLimit, used(1), instance.hostDiskReservedBytes, used(5), admission.guestDisk)
-        if [.macos, .linux, .windows].contains(instance.platform) {
+        if instance.host == "local" && [.macos, .linux, .windows].contains(instance.platform) {
             try check("Heavy VM limit", UInt64(max(0, admission.heavyLimit)), used(2), 1)
         }
         try check("Guest RAM", admission.guestRAMLimit, used(3), admission.guestRAM)

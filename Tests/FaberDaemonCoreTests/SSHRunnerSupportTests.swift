@@ -87,7 +87,8 @@ struct SSHRunnerSupportTests {
             manifestPath: nil
         )
         let macReservation = try sessions.reservation(for: macRequest)
-        #expect(macReservation == ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: 0))
+        #expect(!macReservation.heavy && macReservation.ramBytes == 0 && macReservation.growthBytes == 0)
+        #expect(ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: 0).heavy)
 
         let router = try DaemonRouter(
             paths: paths,
@@ -97,6 +98,28 @@ struct SSHRunnerSupportTests {
         let job = try router.guestJobRequest(for: macRequest, charge: macReservation)
         #expect(job.host == "mac-runner.example.com")
         #expect(job.hostGuestRAMBytes == nil)
+        let scheduler = try router.guestScheduler()
+        for id in ["gnome", "kde"] {
+            try router.governor.admit(.init(platform: .linux), id: id)
+        }
+        #expect(router.governor.usage.activeHeavyVMs == 2)
+        #expect(scheduler.dryRun(job).availability == .available)
+        let winRequest = SessionStart(
+            targetId: "win-target", platform: .windows, device: nil, posture: nil,
+            viewport: nil, baseURL: nil, bundleId: nil, manifestPath: nil
+        )
+        let winJob = try router.guestJobRequest(for: winRequest, charge: sessions.reservation(for: winRequest))
+        #expect(scheduler.dryRun(winJob).availability == .available)
+        for request in [job, winJob] {
+            let budget = request.workloadBudget(leaseId: request.jobId)
+            #expect(!budget.hostGuestReservation.heavy)
+            #expect(budget.requiresExclusiveForeground)
+            try router.governor.admitWorkload(budget)
+        }
+        #expect(router.governor.usage.activeHeavyVMs == 2)
+        #expect(throws: (any Error).self) {
+            try router.governor.admit(.init(platform: .macos), id: "another-local-vm")
+        }
     }
 
     @Test func capabilityGateBypassesLocalDoctorChecksForRemoteSSHRunners() throws {
@@ -302,7 +325,7 @@ struct SSHRunnerSupportTests {
             try preview.probe(
                 .audit,
                 live: live,
-                executor: FakeFontExecutor(output: "DejaVu Sans\nLiberation Sans\n", exitCode: 0)
+                executor: FakeFontExecutor(output: "DejaVu Sans\nNoto Sans CJK JP\nLiberation Sans\n", exitCode: 0)
             )
         }
     }

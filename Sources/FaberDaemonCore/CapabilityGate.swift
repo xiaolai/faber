@@ -93,10 +93,12 @@ extension LinuxPreview {
         if checks.contains("notoSansCJKSC") {
             let fontCmd = RuntimeCommandSpec(
                 executable: "limactl",
-                arguments: ["shell", desktop.defaultDevice, "--", "fc-list", ":", "family"]
+                arguments: ["shell", "--workdir=/tmp", desktop.defaultDevice, "--", "fc-list", ":", "family"]
             )
             guard let output = try? executor.execute(fontCmd), output.exitCode == 0,
-                  output.stdoutString.localizedCaseInsensitiveContains("Noto Sans CJK") else {
+                  output.stdoutString.split(whereSeparator: { $0.isNewline || $0 == "," }).contains(where: {
+                      $0.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Noto Sans CJK SC") == .orderedSame
+                  }) else {
                 throw JSONRPCError.offline("Noto Sans CJK SC is not installed in \(desktop.defaultDevice).")
             }
         }
