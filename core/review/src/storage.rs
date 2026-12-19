@@ -43,9 +43,68 @@ pub fn more(count: u64) -> bool {
     count > PAGE
 }
 
+pub fn available(head: u64, position: u64) -> u64 {
+    head.saturating_sub(position)
+}
+
+pub fn watch(following: bool, foreground: bool, recent: bool) -> bool {
+    following && (!foreground || recent)
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub struct Window {
+    pub first: u64,
+    pub cursor: u64,
+    pub count: u64,
+}
+
+impl Window {
+    /// Both views are returned oldest-first. Offset counts backward from the
+    /// current head for history, and is the last delivered cursor for events.
+    pub fn events(head: u64, position: u64, history: bool) -> Option<Self> {
+        if head > i64::MAX as u64 || (!history && position > head) {
+            return None;
+        }
+        let remaining = available(head, position);
+        let count = PAGE.min(remaining);
+        let cursor = if history { remaining } else { position + count };
+        let first = if count > 0 { cursor - count + 1 } else { 0 };
+        Some(Self {
+            first,
+            cursor,
+            count,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{transact, Step::*};
+    use super::{transact, Step::*, Window};
+
+    #[test]
+    fn window_cursors_are_gapless_and_never_advance_past_the_head() {
+        for head in [0, 1, 99, 100, 101, 225, i64::MAX as u64] {
+            for position in [0, 1, 100, 200, head, head + 1] {
+                let page = Window::events(head, position, true).unwrap();
+                assert_eq!(page.cursor, head.saturating_sub(position));
+                assert!(page.count <= 100);
+                if page.count > 0 {
+                    assert_eq!(page.first + page.count - 1, page.cursor);
+                }
+                let stream = Window::events(head, position, false);
+                if position > head {
+                    assert_eq!(stream, None);
+                } else {
+                    let stream = stream.unwrap();
+                    assert_eq!(stream.cursor, (position + 100).min(head));
+                    assert_eq!(stream.count, page.count);
+                    if stream.count > 0 {
+                        assert_eq!(stream.first, position + 1);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn abort_only_owned_transactions_and_never_replay_body() {

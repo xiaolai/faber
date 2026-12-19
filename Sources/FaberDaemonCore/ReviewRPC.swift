@@ -229,9 +229,7 @@ struct ReviewEngine {
                 result.revisions = [revision]
             case .events:
                 let after = request.after ?? 0
-                guard after <= result.cursor else { throw ReviewFailure.conflict("Cursor is ahead of the review.") }
-                result.events = try ledger.reviewEvents(output: output.id, after: after)
-                result.cursor = result.events.last?.sequence ?? after
+                try ledger.reviewEvents(output: output.id, after: after, receipt: &result)
             case .get, .context, .export:
                 result.outputs = [output]
                 try ledger.reviewHistory(output: output.id, receipt: &result, offset: request.offset ?? 0)
@@ -462,7 +460,14 @@ struct ReviewEngine {
             let cutoff = ContinuousClock.now - .seconds(3)
             ledger.reviewActivity = ledger.reviewActivity.filter { $0.value >= cutoff }
             return try ledger.reviewSources(profile: profile).filter {
-                $0.output.following && ($0.output.foregroundOnly != true || ledger.reviewActivity[$0.output.id] != nil)
+                let output = $0.output
+                let recent = ledger.reviewActivity[output.id] != nil
+                #if FABER_RUST_CORE
+                return faber_review_watch_v1(output.following ? 1 : 0, output.foregroundOnly == true ? 1 : 0,
+                                             recent ? 1 : 0) == 1
+                #else
+                return output.following && (output.foregroundOnly != true || recent)
+                #endif
             }
         }
     }

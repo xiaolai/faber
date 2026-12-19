@@ -74,13 +74,44 @@ INSERT INTO review_schema(singleton, version) VALUES (1, 1);".as_ptr(),
         15 => c"INSERT INTO review_issues(output_id, issue_id, issue_json) VALUES(?,?,?)".as_ptr(),
         16 => c"UPDATE review_issues SET issue_json=? WHERE output_id=? AND issue_id=?".as_ptr(),
         17 => c"SELECT COALESCE(MAX(cursor),0) FROM review_events WHERE output_id=?".as_ptr(),
-        18 => c"INSERT INTO review_events(output_id, cursor, event_json) VALUES(?,?,?)".as_ptr(),
-        19 => c"SELECT event_json FROM review_events WHERE output_id=? AND cursor>? ORDER BY cursor LIMIT 100".as_ptr(),
+        18 => c"INSERT INTO review_events(output_id, cursor, event_json) SELECT ?1,?2,?3 WHERE CAST(?2 AS INTEGER)=(SELECT COALESCE(MAX(cursor),0)+1 FROM review_events WHERE output_id=?1) RETURNING cursor".as_ptr(),
+        19 => c"SELECT cursor, event_json FROM review_events WHERE output_id=? AND cursor>? ORDER BY cursor LIMIT 100".as_ptr(),
         20 => c"SELECT revision_json FROM review_revisions WHERE output_id=? ORDER BY generation DESC LIMIT 101 OFFSET ?".as_ptr(),
         21 => c"SELECT issue_json FROM review_issues WHERE output_id=? ORDER BY rowid DESC LIMIT 101 OFFSET ?".as_ptr(),
-        22 => c"SELECT event_json FROM review_events WHERE output_id=? ORDER BY cursor DESC LIMIT 101 OFFSET ?".as_ptr(),
-        23 => c"SELECT output_id, request_digest, receipt_json FROM review_ops WHERE profile=? AND operation_id=?".as_ptr(),
-        24 => c"INSERT INTO review_ops(profile, operation_id, request_digest, output_id, receipt_json) VALUES(?,?,?,?,?)".as_ptr(),
+        22 => c"SELECT cursor, event_json FROM review_events WHERE output_id=? ORDER BY cursor DESC LIMIT 101 OFFSET ?".as_ptr(),
+        23 => c"SELECT o.output_id, o.request_digest, o.receipt_json, e.event_json FROM review_ops o LEFT JOIN review_events e ON e.output_id=o.output_id AND e.cursor=json_extract(o.receipt_json,'$.cursor') WHERE o.profile=? AND o.operation_id=?".as_ptr(),
+        24 => c"INSERT INTO review_ops(profile, operation_id, request_digest, output_id, receipt_json) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS (SELECT 1 FROM review_events WHERE output_id=?4 AND cursor=json_extract(?5,'$.cursor') AND event_json=?6) RETURNING operation_id".as_ptr(),
         _ => std::ptr::null(),
     }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct FaberReviewWindow {
+    pub first: u64,
+    pub cursor: u64,
+    pub count: u64,
+    pub page: u64,
+}
+
+#[no_mangle]
+pub extern "C" fn faber_review_window_v1(
+    head: u64,
+    position: u64,
+    history: u32,
+) -> FaberReviewWindow {
+    let Some(w) = faber_review_core::storage::Window::events(head, position, history == 1) else {
+        return FaberReviewWindow::default();
+    };
+    FaberReviewWindow {
+        first: w.first,
+        cursor: w.cursor,
+        count: w.count,
+        page: PAGE,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_review_watch_v1(following: u32, foreground: u32, recent: u32) -> u32 {
+    faber_review_core::storage::watch(following == 1, foreground == 1, recent == 1).into()
 }

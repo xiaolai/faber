@@ -6,6 +6,31 @@ import SQLite3
 import FaberRust
 #endif
 
+/// An event page is valid only if every durable cursor and decoded event
+/// agrees with the contiguous range derived from this transaction's head.
+private struct ReviewEventWindow {
+    let first, cursor, count, page: Int
+
+    init(head: Int, position: Int, history: Bool) throws {
+        guard head >= 0, position >= 0 else { throw SQLiteLedger.Failure.corruptRecord }
+        #if FABER_RUST_CORE
+        let w = faber_review_window_v1(UInt64(head), UInt64(position), history ? 1 : 0)
+        guard w.page != 0 else { throw ReviewFailure.conflict("Cursor is ahead of the review.") }
+        first = Int(w.first)
+        cursor = Int(w.cursor)
+        count = Int(w.count)
+        page = Int(w.page)
+        #else
+        guard history || position <= head else { throw ReviewFailure.conflict("Cursor is ahead of the review.") }
+        page = 100
+        let remaining = max(head - position, 0)
+        count = min(page, remaining)
+        cursor = history ? remaining : position + count
+        first = count == 0 ? 0 : cursor - count + 1
+        #endif
+    }
+}
+
 extension SQLiteLedger {
     // Independent from design sessions, pins, snapshots and their migration history.
     // Older daemons can continue to serve those tables if a newer review schema exists.
@@ -99,27 +124,43 @@ extension SQLiteLedger {
 
     func reviewCursor(_ output: String) throws -> Int {
         guard let raw = try query(ReviewStatement.cursor.sql(), [output])
-            .first?[0], let cursor = Int(raw) else { throw Failure.corruptRecord }
+            .first?[0], let cursor = Int(raw), cursor >= 0 else { throw Failure.corruptRecord }
         return cursor
     }
 
     func insertReviewEvent(_ event: ReviewEvent) throws {
-        try query(ReviewStatement.appendEvent.sql(),
-                  [event.outputId, String(event.sequence), try Self.json(event)])
+        let rows = try query(ReviewStatement.appendEvent.sql(),
+                             [event.outputId, String(event.sequence), try Self.json(event)])
+        guard rows == [[String(event.sequence)]] else { throw Failure.corruptRecord }
     }
 
-    func reviewEvents(output: String, after: Int) throws -> [ReviewEvent] {
-        try query(ReviewStatement.events.sql(), [output, String(after)]).map { try reviewDecode($0[0]) }
+    private func decodeEvents(_ rows: [[String?]], output: String, window: ReviewEventWindow) throws -> [ReviewEvent] {
+        guard rows.count == window.count else { throw Failure.corruptRecord }
+        return try rows.enumerated().map { index, row in
+            let event: ReviewEvent = try reviewDecode(row[1])
+            let sequence = window.first + index
+            guard row[0] == String(sequence), event.sequence == sequence, event.outputId == output
+            else { throw Failure.corruptRecord }
+            return event
+        }
+    }
+
+    func reviewEvents(output: String, after: Int, receipt: inout ReviewReceipt) throws {
+        let window = try ReviewEventWindow(head: receipt.cursor, position: after, history: false)
+        let rows = try query(ReviewStatement.events.sql(), [output, String(after)])
+        receipt.events = try decodeEvents(rows, output: output, window: window)
+        receipt.cursor = window.cursor
     }
 
     func reviewHistory(output: String, receipt: inout ReviewReceipt, offset: Int = 0) throws {
+        let window = try ReviewEventWindow(head: receipt.cursor, position: offset, history: true)
         let values = [output, String(offset)]
         let revisions = try query(ReviewStatement.revisionsPage.sql(), values)
         let issues = try query(ReviewStatement.issuesPage.sql(), values)
         let events = try query(ReviewStatement.eventsPage.sql(), values)
-        receipt.revisions = try revisions.prefix(100).reversed().map { try reviewDecode($0[0]) }
-        receipt.issues = try issues.prefix(100).reversed().map { try reviewDecode($0[0]) }
-        receipt.events = try events.prefix(100).reversed().map { try reviewDecode($0[0]) }
+        receipt.revisions = try revisions.prefix(window.page).reversed().map { try reviewDecode($0[0]) }
+        receipt.issues = try issues.prefix(window.page).reversed().map { try reviewDecode($0[0]) }
+        receipt.events = try decodeEvents(Array(events.prefix(window.page).reversed()), output: output, window: window)
         let largest = max(revisions.count, issues.count, events.count)
         #if FABER_RUST_CORE
         let stride = Int(faber_review_page_v1(UInt64(largest)))
@@ -133,12 +174,20 @@ extension SQLiteLedger {
     func reviewReplay(profile: String, operation: String) throws -> (String, String, ReviewReceipt)? {
         guard let row = try query(ReviewStatement.replay.sql(), [profile, operation]).first else { return nil }
         guard let id = row[0], let digest = row[1] else { throw Failure.corruptRecord }
-        return (id, digest, try reviewDecode(row[2]))
+        let receipt: ReviewReceipt = try reviewDecode(row[2])
+        let event: ReviewEvent = try reviewDecode(row[3])
+        guard receipt.outputId == id, event.outputId == id, event.sequence == receipt.cursor,
+              receipt.events == [event] else { throw Failure.corruptRecord }
+        return (id, digest, receipt)
     }
 
     func insertReviewOperation(profile: String, operation: String, digest: String,
                                output: String, receipt: ReviewReceipt) throws {
-        try query(ReviewStatement.record.sql(), [profile, operation, digest, output, try Self.json(receipt)])
+        guard receipt.outputId == output, receipt.events.count == 1, let event = receipt.events.first,
+              event.outputId == output, event.sequence == receipt.cursor else { throw Failure.corruptRecord }
+        let rows = try query(ReviewStatement.record.sql(),
+                             [profile, operation, digest, output, try Self.json(receipt), try Self.json(event)])
+        guard rows == [[operation]] else { throw Failure.corruptRecord }
     }
 }
 #endif

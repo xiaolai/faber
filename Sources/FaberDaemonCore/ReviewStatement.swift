@@ -84,13 +84,13 @@ enum ReviewStatement: UInt32 {
         case .createIssue: return "INSERT INTO review_issues(output_id, issue_id, issue_json) VALUES(?,?,?)"
         case .updateIssue: return "UPDATE review_issues SET issue_json=? WHERE output_id=? AND issue_id=?"
         case .cursor: return "SELECT COALESCE(MAX(cursor),0) FROM review_events WHERE output_id=?"
-        case .appendEvent: return "INSERT INTO review_events(output_id, cursor, event_json) VALUES(?,?,?)"
-        case .events: return "SELECT event_json FROM review_events WHERE output_id=? AND cursor>? ORDER BY cursor LIMIT 100"
+        case .appendEvent: return "INSERT INTO review_events(output_id, cursor, event_json) SELECT ?1,?2,?3 WHERE CAST(?2 AS INTEGER)=(SELECT COALESCE(MAX(cursor),0)+1 FROM review_events WHERE output_id=?1) RETURNING cursor"
+        case .events: return "SELECT cursor, event_json FROM review_events WHERE output_id=? AND cursor>? ORDER BY cursor LIMIT 100"
         case .revisionsPage: return "SELECT revision_json FROM review_revisions WHERE output_id=? ORDER BY generation DESC LIMIT 101 OFFSET ?"
         case .issuesPage: return "SELECT issue_json FROM review_issues WHERE output_id=? ORDER BY rowid DESC LIMIT 101 OFFSET ?"
-        case .eventsPage: return "SELECT event_json FROM review_events WHERE output_id=? ORDER BY cursor DESC LIMIT 101 OFFSET ?"
-        case .replay: return "SELECT output_id, request_digest, receipt_json FROM review_ops WHERE profile=? AND operation_id=?"
-        case .record: return "INSERT INTO review_ops(profile, operation_id, request_digest, output_id, receipt_json) VALUES(?,?,?,?,?)"
+        case .eventsPage: return "SELECT cursor, event_json FROM review_events WHERE output_id=? ORDER BY cursor DESC LIMIT 101 OFFSET ?"
+        case .replay: return "SELECT o.output_id, o.request_digest, o.receipt_json, e.event_json FROM review_ops o LEFT JOIN review_events e ON e.output_id=o.output_id AND e.cursor=json_extract(o.receipt_json,'$.cursor') WHERE o.profile=? AND o.operation_id=?"
+        case .record: return "INSERT INTO review_ops(profile, operation_id, request_digest, output_id, receipt_json) SELECT ?1,?2,?3,?4,?5 WHERE EXISTS (SELECT 1 FROM review_events WHERE output_id=?4 AND cursor=json_extract(?5,'$.cursor') AND event_json=?6) RETURNING operation_id"
         }
         #endif
     }

@@ -1,4 +1,4 @@
-use faber_review_core::storage::{fits, more, Step::*};
+use faber_review_core::storage::{available, fits, more, watch, Step::*};
 use std::io::{self, BufRead};
 fn main() -> io::Result<()> {
     for line in io::stdin().lock().lines() {
@@ -10,6 +10,7 @@ fn main() -> io::Result<()> {
         let [step, ok, used, bytes, count] = values[..] else {
             return Err(io::ErrorKind::InvalidData.into());
         };
+        let active = watch(step == 1, ok != 0, used == 1);
         let step = match step {
             0 => Begin,
             1 => Apply,
@@ -17,10 +18,12 @@ fn main() -> io::Result<()> {
             _ => Failed,
         };
         println!(
-            "[{},{},{}]",
+            "[{},{},{},{},{}]",
             step.next(ok == 1) as u32,
             fits(used, bytes) as u8,
-            more(count) as u8
+            more(count) as u8,
+            available(used, bytes),
+            active as u8
         );
     }
     Ok(())

@@ -32,6 +32,26 @@ pub fn more(count: u64) -> bool
     count > 100
 }
 
+#[total]
+pub fn available(head: u64, position: u64) -> u64
+    ensures { head < position → result ≡ 0 }
+    ensures { position ≡ head → result ≡ 0 }
+    ensures { position < head → result + position ≡ head }
+{
+    if position >= head { return 0; }
+    head - position
+}
+
+#[total]
+pub fn watch(following: u64, foreground: u64, recent: u64) -> bool
+    ensures { following ≡ 0 → result ≡ false }
+    ensures { foreground ≡ 1 → recent ≡ 0 → result ≡ false }
+    ensures { following ≡ 1 → foreground ≡ 0 → result ≡ true }
+    ensures { following ≡ 1 → recent ≡ 1 → result ≡ true }
+{
+    (following == 1) & ((foreground == 0) | (recent == 1))
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -44,6 +64,6 @@ fn main() {
         let bytes: u64 = fields.next().unwrap().parse().unwrap();
         let count: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64);
+        println!("{} {} {} {} {}", next(step, ok), fits(used, bytes) as u64, more(count) as u64, available(used, bytes), watch(step, ok, used) as u64);
     }
 }

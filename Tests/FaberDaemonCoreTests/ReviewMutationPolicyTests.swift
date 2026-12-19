@@ -51,6 +51,18 @@ struct ReviewMutationPolicyTests {
         #expect(history.revisions.first?.id != history.revisions.last?.id)
         #expect(history.events.map(\.sequence) == [1, 2, 3, 4, 5])
         #expect(try restarted.ledger.query("SELECT COUNT(*) FROM review_ops") == [["1"]])
+
+        // Corrupt only the payload, leaving SQL cursor and receipt intact.
+        try restarted.ledger.query("UPDATE review_events SET event_json=(SELECT event_json FROM review_events WHERE cursor=2) WHERE cursor=1")
+        let reader = ReviewEngine(ledger: restarted.ledger, artifacts: restarted.artifacts)
+        #expect(reader.run(request).code == "failed")
+        #expect(reader.run(.init(op: .events, outputId: id, after: 0)).code == "failed")
+        #expect(reader.run(.init(op: .open, operationId: "open", path: file.path)).code == "failed")
+        try restarted.ledger.query("DELETE FROM review_events WHERE cursor=3")
+        #expect(reader.run(.init(op: .events, outputId: id, after: 2)).code == "failed")
+        #expect(throws: SQLiteLedger.Failure.self) {
+            try restarted.ledger.insertReviewEvent(ReviewEvent(sequence: 7, op: .observe, outputId: id))
+        }
     }
 
     @Test func fenceAndOverflow() throws {
