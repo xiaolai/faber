@@ -52,6 +52,21 @@ struct ParityWebDriverTests {
         #expect(guest.state.withLock { $0.closed } == [.safari, .chrome, .firefox])
     }
 
+    @Test("Invalid scroll and mismatched product are rejected before modifying the session")
+    func mismatchedDriver() async throws {
+        let guest = ParityGuest()
+        let driver = ParityWebDriver(executor: guest, environment: ParityGuest.endpoints)
+        _ = try await driver.perform(command(.chromium, .open))
+        var mismatch = command(.webkit, .navigate)
+        mismatch.session = ParityBrowser.chromium.rawValue
+        let before = guest.state.withLock { $0.calls }
+        await #expect(throws: WebBrowserIdentityError.self) { try await driver.perform(mismatch) }
+        let missing = command(.chromium, .scroll)
+        await #expect(throws: WebBrowserIdentityError.self) { try await driver.perform(missing) }
+        #expect(guest.state.withLock { $0.calls } == before)
+        _ = try await driver.perform(command(.chromium, .close))
+    }
+
     @Test("Verified scrolling warns only beyond one percentage point")
     func scrollBoundary() async throws {
         let guest = ParityGuest()

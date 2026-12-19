@@ -107,7 +107,7 @@ fn main() -> ExitCode {
                     faber_queue_invalidate_v1(a, b, c) as u8,
                     faber_workbench_reset_v1(a, b),
                     faber_workbench_summary_v1(nums[0]) as u8,
-                    browser_product(a, b, c),
+                    faber_driver_product_v1(a, b, c),
                     faber_pin_screen_v1(a, b, c),
                     faber_pin_save_v1(a, b, c),
                     faber_pin_response_v1(a, b, c, s, x),
@@ -136,7 +136,19 @@ fn main() -> ExitCode {
                     faber_session_failure_v1(a, b),
                     faber_workbench_sync_reply_v1(a, b, c, s),
                     faber_workbench_idle_v1(a, b, c),
+                    faber_board_scroll_v1(a, b, c, s),
+                    faber_board_release_v1(a, b, c, s, x),
+                    faber_driver_step_v1(nums[0], a, b),
+                    faber_driver_capture_v1(nums[0], a, b, c, s),
+                    faber_driver_evidence_v1(a, b, c) as u8,
+                    faber_driver_warning_v1(a, b, c, s),
                 ];
+                let mut policy = policy.map(u64::from).to_vec();
+                policy.extend([
+                    faber_board_delay_v1(a, b),
+                    faber_board_width_v1(nums[0]),
+                    faber_board_height_v1(nums[0]),
+                ]);
                 format!(r#","policy":{policy:?}"#)
             }
             _ => return ExitCode::from(2),

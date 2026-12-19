@@ -111,6 +111,32 @@ private actor TestBrowserParityBridge {
 
 @MainActor
 struct BrowserParityViewModelTests {
+    @Test func monitorStopsOnDeactivateAndOwnedBoardClosesOnceAfterRefresh() async throws {
+        let bridge = TestBrowserParityBridge()
+        let gate = ParityOperationGate()
+        let model = BrowserParityViewModel { request in
+            if request.op == .capture { await gate.pause() }
+            return await bridge.send(request)
+        }
+        model.address = "https://example.test/"
+        await model.submitAddress()
+        let monitor = Task { await model.monitor() }
+        await gate.waitUntilPaused()
+        model.deactivate()
+        model.deactivate()
+        #expect(await bridge.requests.allSatisfy { $0.op != .close })
+        gate.resume()
+        await monitor.value
+        for _ in 0..<100 {
+            if await bridge.requests.contains(where: { $0.op == .close }) { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let requests = await bridge.requests
+        #expect(requests.filter { $0.op == .close }.map(\.id) == ["board"])
+        #expect(requests.filter { $0.op == .capture }.count == 1)
+        #expect(model.boardID == nil)
+    }
+
     @Test func successfulCloseForDifferentBoardDoesNotClearCurrentBoard() async {
         let bridge = TestBrowserParityBridge()
         let model = BrowserParityViewModel { request in

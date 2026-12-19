@@ -70,6 +70,11 @@ def main(model, rust):
                                 int(n==6), (1-a)*b*c])
         expected_policy.extend([(1-a)*(2 if c else b), 1+2*max(a,b),
                                 a*b*(1+c*(2-s)), 3 if c else 2 if a else b])
+        driver = 0 if n>5 else 1 if n==5 else 5*a if n else 2 if a else 3+b
+        expected_policy.extend([a*b*c*(1+s), a*b*(1-c)*(1-s)*(1+x), driver,
+                                a*b*c*{0:1,1:1,2:2,3:3*s,4:4}.get(n,0), a*b*c,
+                                1-a+2*(1-b)+4*c*(1-s), 1200*(1-a)*b,
+                                {0:1440,1:768,2:390}.get(n,0), {0:900,1:1024,2:844}.get(n,0)])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

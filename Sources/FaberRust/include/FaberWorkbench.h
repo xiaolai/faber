@@ -124,3 +124,13 @@ FaberComparePlan faber_workbench_compare_v1(FaberCompareItem *items, size_t coun
 uint8_t faber_workbench_change_status_v1(const uint8_t *data, size_t count, bool failed);
 uint8_t faber_workbench_sync_reply_v1(bool current, bool ticket, bool failed, bool preserve);
 uint8_t faber_workbench_idle_v1(bool asleep, bool frame, bool error);
+uint64_t faber_board_delay_v1(bool cancelled, bool current);
+uint8_t faber_board_scroll_v1(bool current, bool working, bool pending, bool same);
+uint8_t faber_board_release_v1(bool owned, bool attached, bool archived, bool closing, bool refresh);
+uint64_t faber_board_width_v1(uint64_t preset);
+uint64_t faber_board_height_v1(uint64_t preset);
+uint8_t faber_driver_product_v1(bool webkit, bool chromium, bool firefox);
+uint8_t faber_driver_step_v1(uint64_t action, bool exists, bool endpoint);
+uint8_t faber_driver_capture_v1(uint64_t action, bool verified, bool version, bool same, bool scroll);
+bool faber_driver_evidence_v1(bool width, bool height, bool pixels);
+uint8_t faber_driver_warning_v1(bool system_theme, bool system_locale, bool scroll, bool aligned);

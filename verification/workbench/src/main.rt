@@ -771,6 +771,107 @@ pub fn idle_target(asleep:u64,frame:u64,error:u64)->u64
     if error == 1 {3} else if asleep == 1 {2} else if frame == 1 {1} else {0}
 }
 
+#[total]
+pub fn monitor_delay(cancelled:u64,current:u64)->u64
+    ensures { cancelled ≡ 1 → result ≡ 0 }
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { cancelled ≡ 0 → current ≡ 1 → result ≡ 1200 }
+{
+    if cancelled == 0 && current == 1 {1200} else {0}
+}
+
+#[total]
+pub fn deliver_scroll(current:u64,working:u64,pending:u64,same:u64)->u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { working ≡ 0 → result ≡ 0 }
+    ensures { pending ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → same ≡ 1 }
+    ensures { current ≡ 1 → working ≡ 1 → pending ≡ 1 → same ≡ 0 → result ≡ 1 }
+{
+    if current != 1 || working != 1 || pending != 1 {0} else if same == 1 {2} else {1}
+}
+
+#[total]
+pub fn release_board(owned:u64,attached:u64,archived:u64,closing:u64,refresh:u64)->u64
+    ensures { owned ≡ 0 → result ≡ 0 }
+    ensures { attached ≡ 0 → result ≡ 0 }
+    ensures { archived ≡ 1 → result ≡ 0 }
+    ensures { closing ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 2 → refresh ≡ 1 }
+{
+    if owned != 1 || attached != 1 || archived != 0 || closing != 0 {0}
+    else if refresh == 1 {2} else {1}
+}
+
+#[total]
+pub fn driver_step(action:u64,exists:u64,endpoint:u64)->u64
+    ensures { action ≡ 5 → result ≡ 1 }
+    ensures { action ≡ 0 → exists ≡ 1 → result ≡ 2 }
+    ensures { action ≡ 0 → exists ≡ 0 → endpoint ≡ 0 → result ≡ 3 }
+    ensures { action ≡ 0 → exists ≡ 0 → endpoint ≡ 1 → result ≡ 4 }
+    ensures { result ≡ 5 → exists ≡ 1 }
+    ensures { 5 < action → result ≡ 0 }
+{
+    if action > 5 {0} else if action == 5 {1}
+    else if action == 0 {if exists == 1 {2} else if endpoint == 1 {4} else {3}}
+    else if exists == 1 {5} else {0}
+}
+
+#[total]
+pub fn driver_capture(action:u64,verified:u64,version:u64,same:u64,scroll:u64)->u64
+    ensures { verified ≡ 0 → result ≡ 0 }
+    ensures { version ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → result ≡ 0 }
+    ensures { action ≡ 3 → scroll ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 3 → (action ≡ 3) × (scroll ≡ 1) }
+    ensures { 4 < action → result ≡ 0 }
+{
+    if verified != 1 || version != 1 || same != 1 {0}
+    else if action < 2 {1} else if action == 2 {2} else if action == 3 && scroll == 1 {3}
+    else if action == 4 {4} else {0}
+}
+
+#[total]
+pub fn driver_evidence(width:u64,height:u64,pixels:u64)->u64
+    ensures { width ≡ 0 → result ≡ 0 }
+    ensures { height ≡ 0 → result ≡ 0 }
+    ensures { pixels ≡ 0 → result ≡ 0 }
+    ensures { width ≡ 1 → height ≡ 1 → pixels ≡ 1 → result ≡ 1 }
+{
+    if width == 1 && height == 1 && pixels == 1 {1} else {0}
+}
+
+#[total]
+pub fn driver_warning(system_theme:u64,system_locale:u64,scroll:u64,aligned:u64)->u64
+    ensures { result < 8 }
+    ensures { system_theme ≡ 1 → system_locale ≡ 1 → scroll ≡ 0 → result ≡ 0 }
+    ensures { scroll ≡ 1 → aligned ≡ 0 → 3 < result }
+    ensures { aligned ≡ 1 → result < 4 }
+{
+    let a:u64 = if system_theme == 1 {0} else {1};
+    let b:u64 = if system_locale == 1 {0} else {2};
+    let c:u64 = if scroll == 1 && aligned == 0 {4} else {0};
+    a+b+c
+}
+
+#[total]
+pub fn browser_preset_width(preset:u64)->u64
+    ensures { preset ≡ 0 → result ≡ 1440 }
+    ensures { preset ≡ 1 → result ≡ 768 }
+    ensures { preset ≡ 2 → result ≡ 390 }
+{
+    if preset == 0 {1440} else if preset == 1 {768} else if preset == 2 {390} else {0}
+}
+
+#[total]
+pub fn browser_preset_height(preset:u64)->u64
+    ensures { preset ≡ 0 → result ≡ 900 }
+    ensures { preset ≡ 1 → result ≡ 1024 }
+    ensures { preset ≡ 2 → result ≡ 844 }
+{
+    if preset == 0 {900} else if preset == 1 {1024} else if preset == 2 {844} else {0}
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -790,7 +891,7 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
@@ -804,6 +905,7 @@ fn main() {
            verify_remote(a,b),pin_identity(a,b,c,same,cross),pin_ack(a,b,c,same),
            pin_stage(a,b,c,same,cross),pin_rebase(a,b,c,same,cross),pin_projection(a,b,c),
            column_limit(count,a),comparison(a,b,count),sampled(count),initial_restore(a,b,c),
-           change_status(a,b,c),dispatch_failure(a,b),sync_reply(a,b,c,same),idle_target(a,b,c));
+           change_status(a,b,c),dispatch_failure(a,b),sync_reply(a,b,c,same),idle_target(a,b,c),
+           deliver_scroll(a,b,c,same),release_board(a,b,c,same,cross),driver_step(count,a,b),driver_capture(count,a,b,c,same),driver_evidence(a,b,c),driver_warning(a,b,c,same),monitor_delay(a,b),browser_preset_width(count),browser_preset_height(count));
     }
 }

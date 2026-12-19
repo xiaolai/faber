@@ -9,21 +9,16 @@ package enum BrowserViewportPreset: String, CaseIterable {
     case tablet = "Tablet"
     case phone = "Phone"
 
-    package var width: Int {
+    private var presetID: UInt64 {
         switch self {
-        case .desktop: 1440
-        case .tablet: 768
-        case .phone: 390
+        case .desktop: 0
+        case .tablet: 1
+        case .phone: 2
         }
     }
 
-    package var height: Int {
-        switch self {
-        case .desktop: 900
-        case .tablet: 1024
-        case .phone: 844
-        }
-    }
+    package var width: Int { Int(faber_board_width_v1(presetID)) }
+    package var height: Int { Int(faber_board_height_v1(presetID)) }
 
     package var title: String { "\(rawValue) · \(width) × \(height)" }
 }
@@ -83,6 +78,7 @@ package final class BrowserSession {
         }
     }
 
+    @ObservationIgnored private var monitorID: UUID?
     private var pendingList: UUID?
     private var didSeedAddress = false
     private var displayedAddress = ""
@@ -270,25 +266,31 @@ package final class BrowserSession {
     }
 
     package func monitor() async {
-        while !Task.isCancelled {
+        let id = UUID()
+        monitorID = id
+        defer { if monitorID == id { monitorID = nil } }
+        while BrowserWorkflow.delay(cancelled: Task.isCancelled, current: monitorID == id) > 0 {
             await refresh()
-            do {
-                try await Task.sleep(for: .milliseconds(1200))
-            } catch {
-                return
-            }
+            let delay = BrowserWorkflow.delay(cancelled: Task.isCancelled, current: monitorID == id)
+            guard delay > 0 else { return }
+            do { try await Task.sleep(for: .milliseconds(delay)) }
+            catch { return }
         }
     }
 
     package func deactivate() {
-        let oldBoard = ownsBoard ? boardID : nil
+        monitorID = nil
+        let oldBoard = boardID
         let pendingRefresh = refreshTask
+        let release = BrowserWorkflow.release(owned: ownsBoard, attached: oldBoard != nil, archived: isArchived,
+            closing: oldBoard.map(closingBoards.contains) ?? false, refreshing: pendingRefresh != nil)
         clearBoard()
-        if let oldBoard {
-            Task {
-                await pendingRefresh?.value
-                await close(oldBoard)
-            }
+        guard release != .keep, let oldBoard else { return }
+        Task {
+            if release == .wait { await pendingRefresh?.value }
+            // The user can rejoin the same board while a capture is finishing.
+            guard boardID != oldBoard else { return }
+            await close(oldBoard)
         }
     }
 
@@ -445,9 +447,12 @@ package final class BrowserSession {
         guard current == generation else { return nil }
         defer { transition(.finish, current) }
         let result = await action(current)
-        while current == generation, let scroll = pendingScroll {
-            if scroll.target == scrollTarget {
-                _ = await read(scroll.request, generation: current)
+        while let scroll = pendingScroll {
+            switch BrowserWorkflow.scroll(current: current == generation, working: lifecycle.working,
+                                          pending: true, same: scroll.target == scrollTarget) {
+            case .stop: return result
+            case .drop: pendingScroll = nil
+            case .deliver: _ = await read(scroll.request, generation: current)
             }
             if faber_parity_fence_v1(current == generation, pendingScroll?.target == scroll.target,
                                      pendingScroll?.request == scroll.request, lifecycle.working) {
@@ -482,10 +487,9 @@ package final class BrowserSession {
                     closed: request.id.map { Self.isClosed(receipt, id: $0) } ?? false,
                     refreshing: isRefresh, pinned: hasActivePin)
             }
-            if disposition() == .reconcile, let id = request.id,
-               let status = try? await send(ParityRequest(op: .status, id: id)),
-               status.archived || Self.isClosed(status, id: id) {
-                receipt = status
+            if disposition() == .reconcile, let id = request.id {
+                let status = try await send(ParityRequest(op: .status, id: id))
+                if status.archived || Self.isClosed(status, id: id) { receipt = status }
             }
             switch disposition() {
             case .stale: return false

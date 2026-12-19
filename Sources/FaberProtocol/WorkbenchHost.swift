@@ -413,3 +413,65 @@ extension WorkbenchWorkflow {
         Idle(rawValue: faber_workbench_idle_v1(asleep, frame, error)) ?? .issues
     }
 }
+
+extension BrowserWorkflow {
+    package static func delay(cancelled: Bool, current: Bool) -> Int {
+        Int(faber_board_delay_v1(cancelled, current))
+    }
+
+    package enum Scroll: UInt8 { case stop, drop, deliver }
+    package static func scroll(current: Bool, working: Bool, pending: Bool, same: Bool) -> Scroll {
+        Scroll(rawValue: faber_board_scroll_v1(current, working, pending, same)) ?? .stop
+    }
+
+    package enum Release: UInt8 { case keep, close, wait }
+    package static func release(owned: Bool, attached: Bool, archived: Bool, closing: Bool, refreshing: Bool) -> Release {
+        Release(rawValue: faber_board_release_v1(owned, attached, archived, closing, refreshing)) ?? .keep
+    }
+
+    package enum Driver: UInt8 { case safari = 1, chrome, firefox }
+    package static func driver(_ browser: ParityBrowser) -> Driver? {
+        Driver(rawValue: faber_driver_product_v1(browser == .webkit, browser == .chromium, browser == .firefox))
+    }
+
+    private static func actionID(_ action: ParityAction) -> UInt64 {
+        switch action {
+        case .open: 0
+        case .navigate: 1
+        case .reload: 2
+        case .scroll: 3
+        case .capture: 4
+        case .close: 5
+        }
+    }
+
+    package enum DriverStep: UInt8 { case missing, close, duplicate, unavailable, open, resume }
+    package static func driverStep(_ action: ParityAction, exists: Bool, endpoint: Bool) -> DriverStep {
+        DriverStep(rawValue: faber_driver_step_v1(actionID(action), exists, endpoint)) ?? .missing
+    }
+
+    package enum Capture: UInt8 { case reject, navigate, reload, scroll, capture }
+    package static func capture(_ action: ParityAction, verified: Bool, version: String, same: Bool,
+                                scroll: Double?) -> Capture {
+        let known = !version.isEmpty && version.lowercased() != "unknown"
+        let position = scroll.map { faber_parity_position_v1(0, 0, $0) } ?? false
+        return Capture(rawValue: faber_driver_capture_v1(actionID(action), verified, known, same, position)) ?? .reject
+    }
+
+    package static func evidence(width: Bool, height: Bool, pixels: Bool) -> Bool {
+        faber_driver_evidence_v1(width, height, pixels)
+    }
+
+    package struct Warning: OptionSet {
+        package let rawValue: UInt8
+        package init(rawValue: UInt8) { self.rawValue = rawValue }
+        package static let theme = Self(rawValue: 1)
+        package static let locale = Self(rawValue: 2)
+        package static let scroll = Self(rawValue: 4)
+    }
+    package static func warnings(_ command: ParityCommand, observed: Double) -> Warning {
+        let aligned = command.scroll.map { faber_parity_scroll_v1($0 - observed) } ?? false
+        return Warning(rawValue: faber_driver_warning_v1(command.theme == "system", command.locale == "system",
+                                                         command.action == .scroll, aligned))
+    }
+}
