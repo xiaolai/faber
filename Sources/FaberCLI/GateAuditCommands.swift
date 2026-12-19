@@ -1,3 +1,4 @@
+import FaberRust
 import FaberConformance
 import FaberCore
 import FaberSpecRegistry
@@ -9,6 +10,7 @@ struct AuditCommandReceipt: Codable, Sendable {
     let spikeDir: String
     let outputDirectory: String
     let remoteHost: String?
+    let verified: Bool
     let overallVerdict: AuditVerdict
     let results: [AuditReceipt]
 }
@@ -60,7 +62,7 @@ enum GateAuditCommands {
             receipt = try bridge.run(targetURL: targetURL, options: options)
         }
 
-        let exitCode: Int32 = receipt.verdict == .skipped ? 3 : (receipt.passed ? 0 : 1)
+        let exitCode: Int32 = Int32(faber_cli_gate_v1(receipt.verdict == .skipped, !receipt.passed, false))
 
         if json {
             return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: exitCode)
@@ -283,26 +285,18 @@ enum GateAuditCommands {
             var filtered: [GateFinding] = []
             var suppressedCount = 0
             for f in rawFindings {
-                if f.tier != "tier0" {
-                    let fRule = f.ruleID.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let fSnippet = f.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
-                    let fMsg = f.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let matchIdx = remainingEntries.firstIndex(where: { entry in
-                        guard entry.path == f.path, entry.ruleID == fRule, entry.snippet == fSnippet else {
-                            return false
-                        }
-                        if !entry.explicitTier.isEmpty && entry.explicitTier != f.tier {
-                            return false
-                        }
-                        if f.tier == "tier2" {
-                            return entry.message == fMsg
-                        }
-                        return true
-                    }) {
-                        remainingEntries.remove(at: matchIdx)
-                        suppressedCount += 1
-                        continue
-                    }
+                let fRule = f.ruleID.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fSnippet = f.snippet.trimmingCharacters(in: .whitespacesAndNewlines)
+                let fMsg = f.message.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let matchIdx = remainingEntries.firstIndex(where: { entry in
+                    faber_cli_baseline_v1(
+                        f.tier == "tier0", entry.path == f.path && entry.ruleID == fRule && entry.snippet == fSnippet,
+                        !entry.explicitTier.isEmpty, entry.explicitTier == f.tier, f.tier == "tier2", entry.message == fMsg
+                    )
+                }) {
+                    remainingEntries.remove(at: matchIdx)
+                    suppressedCount += 1
+                    continue
                 }
                 filtered.append(f)
             }
@@ -319,18 +313,21 @@ enum GateAuditCommands {
         let anyTier0Fail = allFindings.contains { $0.tier == "tier0" }
         let anyTier1Fail = allFindings.contains { $0.tier == "tier1" }
         let anyTier2Fail = anyTier2NonSuppressibleFail || allFindings.contains { $0.tier == "tier2" }
-        let allPassed = !allFindings.contains { f in
-            f.severity == "error" || (options.strict && f.severity == "warning")
+        let blocking = allFindings.contains { f in
+            faber_cli_block_v1(true, false, f.severity == "error", f.severity == "warning", options.strict)
         }
-
-        let tiers: [String: String] = [
-            "tier0": anyTier0Fail ? "FAIL" : "PASS",
-            "tier1": anyTier1Fail ? "FAIL" : "PASS",
-            "tier2": anyTier2Fail ? "FAIL" : (anyTier2Evaluated ? "PASS" : "SKIPPED"),
+        func status(_ failed: Bool, skipped: Bool = false) -> String {
+            ["PASS", "FAIL", "SKIPPED"][Int(faber_cli_tier_v1(failed, false, skipped))]
+        }
+        let tiers = [
+            "tier0": status(anyTier0Fail),
+            "tier1": status(anyTier1Fail),
+            "tier2": status(anyTier2Fail, skipped: !anyTier2Evaluated),
         ]
+        let code = faber_cli_gate_v1(anySkipped, blocking, anyTier2NonSuppressibleFail)
 
         return GateReceipt(
-            verdict: anySkipped ? .skipped : (allPassed ? .pass : .fail),
+            verdict: code == 3 ? .skipped : (code == 0 ? .pass : .fail),
             strict: options.strict,
             target: rootURL.path,
             filesScanned: totalFiles,
@@ -422,16 +419,16 @@ enum GateAuditCommands {
             results.append(receipt)
         }
 
-        let overallVerdict = aggregateAuditVerdict(results.map(\.verdict))
+        let (overallVerdict, exitCode) = aggregateAuditVerdict(results.map(\.verdict))
         let aggregate = AuditCommandReceipt(
             spikeDir: spikeRoot.path,
             outputDirectory: outRoot.path,
             remoteHost: remoteHost,
+            verified: overallVerdict == .pass,
             overallVerdict: overallVerdict,
             results: results
         )
 
-        let exitCode: Int32 = (overallVerdict == .fail || overallVerdict == .infraError) ? 1 : 0
 
         if json {
             return CLIOutput(stdout: try CLIRunner.encodeJSON(aggregate) + "\n", stderr: "", exitCode: exitCode)
@@ -447,12 +444,13 @@ enum GateAuditCommands {
         return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: exitCode)
     }
 
-    private static func aggregateAuditVerdict(_ verdicts: [AuditVerdict]) -> AuditVerdict {
-        if verdicts.contains(.fail) { return .fail }
-        if verdicts.contains(.infraError) { return .infraError }
-        if verdicts.contains(.reviewRequired) { return .reviewRequired }
-        if verdicts.contains(.pass) { return .pass }
-        return .skipped
+    static func aggregateAuditVerdict(_ verdicts: [AuditVerdict]) -> (AuditVerdict, Int32) {
+        let code = faber_cli_aggregate_v1(
+            verdicts.contains(.fail), verdicts.contains(.infraError), verdicts.contains(.reviewRequired),
+            verdicts.contains(.skipped), verdicts.contains(.pass)
+        )
+        let values: [AuditVerdict] = [.pass, .fail, .infraError, .reviewRequired, .skipped]
+        return (values[Int(code)], faber_cli_audit_exit_v1(code, verdicts.count))
     }
 
     // MARK: - audit diff

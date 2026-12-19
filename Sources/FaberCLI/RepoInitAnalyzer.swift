@@ -1,3 +1,4 @@
+import FaberRust
 import FaberCore
 import FaberProtocol
 import Foundation
@@ -15,47 +16,20 @@ struct RepoInitReport: Codable, Equatable, Sendable {
 }
 
 enum RepoInitAnalyzer {
-    private static let ignoredDirectories: Set<String> = [
-        ".git", ".wt", "worktrees", "node_modules", ".build", ".swiftpm",
-        ".next", ".nuxt", ".svelte-kit", ".gradle", "DerivedData", "Pods",
-        "Carthage", "vendor", "third_party", "target", "bin", "obj", "dist",
-        "build", "out", ".cache", "coverage", "__pycache__", ".venv", "venv",
-        ".idea", ".vscode", ".turbo",
-    ]
+    private enum Probe: UInt8 {
+        case directory, fileExtension, cssPrefix, scheme, dependency, script, url, phone
 
-    private static let ignoredDirectoryExtensions: Set<String> = [
-        "app", "framework", "xcframework", "xcassets", "dSYM", "bundle",
-    ]
+        func callAsFunction(_ value: String) -> UInt8 {
+            guard !value.utf8.contains(0) else { return 0 }
+            return faber_repo_inspect_v1(rawValue, value)
+        }
+    }
 
-    private static let ignoredCSSPrefixes: Set<String> = [
-        "tw", "webkit", "moz", "ms", "o", "bs", "chakra", "mantine", "mui",
-        "ant", "radix", "shadcn", "next", "vite", "sb", "storybook", "fa",
-        "swiper", "toastify", "color", "font", "spacing", "space", "size",
-        "radius", "shadow", "border", "bg", "fg", "text", "surface", "accent",
-        "primary", "secondary", "neutral", "gray", "grey", "slate", "zinc",
-        "red", "blue", "green", "yellow", "orange", "purple", "pink", "white",
-        "black", "z", "transition", "duration", "ease", "opacity", "width",
-        "height", "padding", "margin", "gap", "grid", "flex", "line", "letter",
-        "icon", "btn", "button", "input", "card", "modal", "nav", "header",
-        "footer", "sidebar", "table", "list", "badge", "tag", "tooltip",
-        "focus", "hover", "active", "disabled", "error", "warning", "success",
-        "info", "dark", "light", "theme", "brand", "app", "ui", "sys", "ref",
-        "comp", "md", "mat", "fluent", "win", "apple", "ios", "macos",
-        "android", "harmony", "muted", "danger", "destructive", "chart",
-        "layout", "touch", "terminal", "popover", "ring", "foreground",
-        "background", "container", "section", "content", "panel", "drawer",
-        "dialog", "sheet", "menu", "tab", "tabs", "pill", "chip", "avatar",
-        "spinner", "skeleton", "progress", "slider", "switch", "checkbox",
-        "radio", "select", "textarea", "label", "form", "field", "link",
-        "code", "kbd", "prose", "scroll", "scrollbar", "backdrop", "overlay",
-        "elevated", "subtle", "strong", "inverse", "status", "positive",
-        "negative", "caution", "critical",
-    ]
-
-    private static let ignoredURLSchemes: Set<String> = [
-        "http", "https", "file", "about", "data", "mailto", "tel", "sms",
-        "geo", "javascript", "ws", "wss", "content", "market", "package",
-    ]
+    private static func choose(_ a: String?, _ b: String?, _ c: String?, _ d: String? = nil,
+                               _ e: String? = nil, _ f: String? = nil, fallback: String) -> String {
+        let index = faber_repo_choose_v1(a != nil, b != nil, c != nil, d != nil, e != nil, f != nil)
+        return [a, b, c, d, e, f, fallback][Int(index)] ?? fallback
+    }
 
     private static let maxScanDepth = 6
     private static let maxVisitedFiles = 20_000
@@ -74,7 +48,6 @@ enum RepoInitAnalyzer {
     private static let plistSchemesBlockRegex = try! NSRegularExpression(pattern: #"<key>\s*CFBundleURLSchemes\s*</key>\s*<array>([\s\S]*?)</array>"#)
     private static let plistStringItemRegex = try! NSRegularExpression(pattern: #"<string>\s*([^<\s]+)\s*</string>"#)
     private static let yamlInlineSchemesRegex = try! NSRegularExpression(pattern: #"CFBundleURLSchemes:\s*\[([^\]]+)\]"#)
-    private static let validSchemeRegex = try! NSRegularExpression(pattern: #"^[a-z][a-z0-9+.-]*$"#)
     private static let yamlBareKeyRegex = try! NSRegularExpression(pattern: #"^[A-Za-z_][A-Za-z0-9_-]*$"#)
     private static let webRoutePathRegex = try! NSRegularExpression(pattern: #"(?:\bpath\s*:\s*|\b(?:to|href)\s*=\s*)["'](/[^"'\s*?#:{}]*)["']"#)
 
@@ -196,7 +169,7 @@ enum RepoInitAnalyzer {
                     let isTokenFile = probe.tokens
                     for rawPrefix in allMatches(cssPrefixRegex, in: text) {
                         let prefix = rawPrefix.lowercased()
-                        guard !ignoredCSSPrefixes.contains(prefix) else { continue }
+                        guard Probe.cssPrefix(prefix) == 0 else { continue }
                         cssPrefixCounts[prefix, default: 0] += 1
                         if isTokenFile {
                             cssTokenFilePrefixes.insert(prefix)
@@ -221,8 +194,9 @@ enum RepoInitAnalyzer {
         // Per-directory Apple fallback so an explicit macOS Package.swift doesn't suppress an independent ios/Info.plist
         for rel in appleMarkerRelPaths {
             let scope = topDirectory(of: rel) ?? ""
-            guard !appleExplicitScopes.contains(scope) else { continue }
-            let targetPlatform: FaberPlatform = rel.lowercased().contains("ios") ? .ios : .macos
+            let decision = faber_repo_apple_v1(appleExplicitScopes.contains(scope), rel.lowercased().contains("ios"))
+            guard decision != 0 else { continue }
+            let targetPlatform: FaberPlatform = decision == 2 ? .ios : .macos
             recordPlatform(targetPlatform, topDir: topDirectory(of: rel))
         }
 
@@ -261,7 +235,7 @@ enum RepoInitAnalyzer {
 
         let discoveredCSSPrefixes = cssPrefixCounts
             .filter { prefix, count in
-                count >= 3 || (count >= 2 && cssTokenFilePrefixes.contains(prefix))
+                faber_repo_prefix_v1(count, cssTokenFilePrefixes.contains(prefix))
             }
             .sorted { lhs, rhs in
                 let lhsInTokens = cssTokenFilePrefixes.contains(lhs.key)
@@ -376,13 +350,13 @@ enum RepoInitAnalyzer {
                 if values?.isSymbolicLink == true { continue }
 
                 if values?.isDirectory == true {
-                    if ignoredDirectories.contains(name) { continue }
+                    if Probe.directory(name) != 0 { continue }
                     let ext = item.pathExtension.lowercased()
                     if ext == "xcodeproj" {
                         results.append(WalkEntry(relativePath: rel, url: item))
                         continue
                     }
-                    if ignoredDirectoryExtensions.contains(ext) { continue }
+                    if Probe.fileExtension(ext) != 0 { continue }
                     walk(dir: item, relPrefix: rel, depth: depth + 1)
                 } else if values?.isRegularFile == true {
                     results.append(WalkEntry(relativePath: rel, url: item))
@@ -568,12 +542,7 @@ enum RepoInitAnalyzer {
 
     private static func normalizeWebBaseURL(_ url: String?) -> String? {
         guard let url = trimmedNonEmpty(url) else { return nil }
-        if url.contains("://") { return url }
-        let lower = url.lowercased()
-        if lower.hasPrefix("localhost") || lower.hasPrefix("127.0.0.1") || lower.hasPrefix("[::1]") {
-            return "http://" + url
-        }
-        return url.contains(".") || url.contains(":") ? "https://" + url : url
+        return ["", "http://", "https://"][Int(Probe.url(url.lowercased()))] + url
     }
 
     private struct PackageJSONInfo {
@@ -593,24 +562,8 @@ enum RepoInitAnalyzer {
         let deps = ((obj["dependencies"] as? [String: Any]) ?? [:])
             .merging((obj["devDependencies"] as? [String: Any]) ?? [:]) { a, _ in a }
 
-        let webDeps: Set<String> = [
-            "vite", "next", "nuxt", "svelte", "@sveltejs/kit", "astro",
-            "react", "react-dom", "vue", "@angular/core", "solid-js", "preact",
-            "webpack", "parcel",
-        ]
-        let webScriptTokens = ["vite", "next ", "nuxt", "svelte-kit", "astro", "react-scripts", "webpack", "ng serve"]
-
-        let hasNextJS = deps.keys.contains("next") || scripts.values.contains { $0.lowercased().contains("next ") }
-        let hasWebDep = deps.keys.contains { webDeps.contains($0) }
-        let hasWebScript = scripts.values.contains { script in
-            let lower = script.lowercased()
-            return webScriptTokens.contains { lower.contains($0) }
-        }
-        return PackageJSONInfo(
-            name: name,
-            hasWebMarkers: hasWebDep || hasWebScript,
-            hasNextJS: hasNextJS
-        )
+        let markers = deps.keys.map { Probe.dependency($0) } + scripts.values.map { Probe.script($0.lowercased()) }
+        return PackageJSONInfo(name: name, hasWebMarkers: markers.contains { $0 > 0 }, hasNextJS: markers.contains(2))
     }
 
     private static func extractPlistURLSchemes(from text: String) -> [String] {
@@ -656,16 +609,7 @@ enum RepoInitAnalyzer {
 
     private static func isValidCustomScheme(_ raw: String) -> Bool {
         let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !lower.isEmpty,
-              !ignoredURLSchemes.contains(lower),
-              !lower.contains("$"),
-              !lower.contains("{"),
-              !lower.contains("}"),
-              hasMatch(validSchemeRegex, in: lower)
-        else {
-            return false
-        }
-        return true
+        return Probe.scheme(lower) != 0
     }
 
     private static func resolveAppName(
@@ -676,32 +620,20 @@ enum RepoInitAnalyzer {
         swiftPackageName: String?,
         repoURL: URL
     ) -> String {
-        if let name = trimmedNonEmpty(routesManifestAppName) { return name }
-        if let name = trimmedNonEmpty(projectYmlName) { return name }
-        if let name = trimmedNonEmpty(slnOrXcodeprojName) { return name }
-        if let rawPkg = trimmedNonEmpty(rootPackageJSONName) {
-            let cleaned = rawPkg.hasPrefix("@") ? String(rawPkg.split(separator: "/").last ?? Substring(rawPkg)) : rawPkg
-            if let final = trimmedNonEmpty(cleaned) { return final }
+        let package = trimmedNonEmpty(rootPackageJSONName).flatMap { raw in
+            trimmedNonEmpty(raw.hasPrefix("@") ? String(raw.split(separator: "/").last ?? Substring(raw)) : raw)
         }
-        if let name = trimmedNonEmpty(swiftPackageName) { return name }
-        return trimmedNonEmpty(repoURL.lastPathComponent) ?? "App"
+        return choose(trimmedNonEmpty(routesManifestAppName), trimmedNonEmpty(projectYmlName),
+                      trimmedNonEmpty(slnOrXcodeprojName), package, trimmedNonEmpty(swiftPackageName),
+                      trimmedNonEmpty(repoURL.lastPathComponent), fallback: "App")
     }
 
     private static func sanitizeProjectID(_ appName: String) -> String {
-        let lowered = appName.lowercased()
-        var result = ""
-        var lastWasDash = false
-        for ch in lowered {
-            if ch.isASCII && (ch.isLetter || ch.isNumber) {
-                result.append(ch)
-                lastWasDash = false
-            } else if !lastWasDash && !result.isEmpty {
-                result.append("-")
-                lastWasDash = true
-            }
-        }
-        while result.hasSuffix("-") { result.removeLast() }
-        return result.isEmpty ? "app" : result
+        let input = appName.replacingOccurrences(of: "\0", with: "-").lowercased()
+        let capacity = max(input.utf8.count, 3)
+        var bytes = [UInt8](repeating: 0, count: capacity)
+        let size = faber_repo_slug_v1(input, &bytes, capacity)
+        return String(decoding: bytes.prefix(size), as: UTF8.self)
     }
 
     private static func trimmedNonEmpty(_ raw: String?) -> String? {
@@ -995,25 +927,9 @@ enum RepoInitAnalyzer {
     }
 
     private static func defaultPlatformEraYAML(for platform: FaberPlatform, linuxClients: [LinuxClient]) -> String {
-        switch platform {
-        case .macos:
-            return "{minOS: \"26.0\", targetOS: \"26.0\"}"
-        case .ios:
-            return "{minOS: \"26.0\", targetOS: \"26.0\"}"
-        case .windows:
-            return "{minOS: \"10.0.19041\", targetOS: \"10.0.26100\", winAppSDK: \"1.8\"}"
-        case .android:
-            return "{minSdk: 34, targetSdk: 36, compileSdk: 36, material: \"1.4\"}"
-        case .harmony:
-            return "{compatible: \"6.0.0(20)\", target: \"6.0.0(20)\", compile: \"6.0.0(20)\"}"
-        case .linux:
-            let gtk = #"gtk: "4.16", libadwaita: "1.7""#
-            let qt = #"qt: "6.6", kirigami: "6.0""#
-            let pairs = linuxClients.isEmpty ? [gtk] : linuxClients.map { $0.desktop == .gnome ? gtk : qt }
-            return "{\(pairs.joined(separator: ", "))}"
-        case .web:
-            return "{baseline: \"2026\", wcag: \"2.2\"}"
-        }
+        String(cString: faber_repo_era_v1(
+            platform.rawValue, linuxClients.contains { $0.desktop == .gnome }, linuxClients.contains { $0.desktop == .kde }
+        ))
     }
 
     private static func renderRouteFixtureOptions(_ opts: FaberManifest.RouteFixtureOptions) -> [String] {
@@ -1094,16 +1010,8 @@ enum RepoInitAnalyzer {
         fallbackScheme: String?,
         projectId: String
     ) -> String {
-        if let manifestScheme = routesManifestScheme, isValidCustomScheme(manifestScheme) {
-            return manifestScheme.lowercased()
-        }
-        if let platformScheme = schemesByPlatform[platform]?.first {
-            return platformScheme
-        }
-        if let fallbackScheme {
-            return fallbackScheme
-        }
-        return projectId
+        let manifest = routesManifestScheme.flatMap { isValidCustomScheme($0) ? $0.lowercased() : nil }
+        return choose(manifest, schemesByPlatform[platform]?.first, fallbackScheme, fallback: projectId)
     }
 
     private static func routeIDFromWebPath(_ path: String) -> String {
@@ -1113,12 +1021,7 @@ enum RepoInitAnalyzer {
     }
 
     private static func defaultPosture(for platform: FaberPlatform) -> FaberPosture {
-        switch platform {
-        case .macos, .windows, .linux, .web:
-            return .desktop
-        case .ios, .android, .harmony:
-            return .phone
-        }
+        Probe.phone(platform.rawValue) == 1 ? .phone : .desktop
     }
 
     private static func yamlKey(_ key: String) -> String {

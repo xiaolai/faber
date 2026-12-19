@@ -1,3 +1,4 @@
+import FaberRust
 import FaberConformance
 import Foundation
 
@@ -159,7 +160,7 @@ enum HIGImmunityCommands {
             case "--state": state = value
             case "--observe": observe.append(value)
             case "--limit":
-                guard let parsed = Int(value), (0...500).contains(parsed) else {
+                guard let parsed = Int(value), faber_cli_hig_limit_v1(Int64(parsed), true) else {
                     throw CLIError.usage("Invalid --limit value '\(value)': expected an integer in 0...500.")
                 }
                 limit = parsed

@@ -42,3 +42,26 @@ uint8_t faber_static_asset_v1(int64_t bytes, bool svg, bool root, bool raster, b
 uint8_t faber_desktop_rule_v1(bool gnome, bool window, bool allow, bool qml, bool token, bool hex);
 bool faber_desktop_path_v1(bool absolute, bool parent, bool ignored, bool safe, bool dir);
 #include "FaberUpdatePolicy.h"
+
+// Existing, absent and incomplete project pins. Codes 0..4 map to missing, create,
+// incomplete, resolve, or resolve and retain the embedded release.
+uint8_t faber_cli_pin_v1(bool release, bool digest, bool valid, bool write, bool bundled);
+bool faber_cli_baseline_v1(bool provenance, bool key, bool tier, bool same, bool visual, bool message);
+// 0 pass, 1 fail, 2 infrastructure error, 3 review required, 4 skipped.
+uint8_t faber_cli_aggregate_v1(bool fail, bool infra, bool review, bool skip, bool pass);
+int32_t faber_cli_audit_exit_v1(uint8_t result, size_t count);
+bool faber_cli_block_v1(bool measured, bool muted, bool error, bool warning, bool strict);
+int32_t faber_cli_hig_exit_v1(bool error, bool fail, bool skip, int32_t first);
+bool faber_cli_shared_v1(bool ios, bool mac, bool remaining);
+uint8_t faber_cli_gate_v1(bool skipped, bool blocking, bool mandatory);
+uint8_t faber_cli_tier_v1(bool failed, bool mismatch, bool skipped);
+bool faber_cli_hig_limit_v1(int64_t value, bool allow_zero);
+size_t faber_cli_hig_page_v1(size_t total, size_t offset, size_t limit);
+
+// Select the first present candidate, or 6 when none is present.
+uint8_t faber_repo_choose_v1(bool a, bool b, bool c, bool d, bool e, bool f);
+bool faber_repo_prefix_v1(size_t count, bool tokens);
+uint8_t faber_repo_apple_v1(bool known, bool ios);
+uint8_t faber_repo_inspect_v1(uint8_t mode, const char *value);
+const char *faber_repo_era_v1(const char *platform, bool gtk, bool qt);
+size_t faber_repo_slug_v1(const char *value, uint8_t *output, size_t capacity);

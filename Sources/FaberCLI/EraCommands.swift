@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import FaberSpecRegistry
 import Foundation
@@ -61,18 +62,26 @@ enum EraCommands {
         var raw: Data?
         do { raw = try Data(contentsOf: url) } catch CocoaError.fileReadNoSuchFile {}
         var lock = try raw.map { try JSONDecoder().decode([String: JSONValue].self, from: $0) } ?? [:]
-        if lock["guidelinesRelease"] != nil || lock["guidelinesSHA256"] != nil {
+        let pin: GuidelinesPin? = {
             guard case .string(let release) = lock["guidelinesRelease"],
-                  case .string(let digest) = lock["guidelinesSHA256"] else {
+                  case .string(let digest) = lock["guidelinesSHA256"] else { return nil }
+            return GuidelinesPin(guidelinesRelease: release, guidelinesSHA256: digest)
+        }()
+        let action = faber_cli_pin_v1(
+            lock["guidelinesRelease"] != nil, lock["guidelinesSHA256"] != nil,
+            pin != nil, write, pin == FaberSpecRegistry.shared.pin
+        )
+        switch action {
+        case 0:
+            throw CLIError.infra("No project guideline pin. Run faber spec lock --project <dir>.")
+        case 1: break
+        default:
+            guard let pin else {
                 throw CLIError.infra("Incomplete guideline pin in faber.lock.json. Restore both release and SHA-256.")
             }
-            let pin = GuidelinesPin(guidelinesRelease: release, guidelinesSHA256: digest)
             let registry = try FaberSpecRegistry.resolve(pin: pin, objects: objects)
-            if write, pin == FaberSpecRegistry.shared.pin { try retainBundledRelease(in: objects) }
+            if action == 4 { try retainBundledRelease(in: objects) }
             return registry
-        }
-        guard write else {
-            throw CLIError.infra("No project guideline pin. Run faber spec lock --project <dir>.")
         }
 
         let registry = try FaberSpecRegistry.resolve()

@@ -232,6 +232,7 @@ struct FaberCLIv2Tests {
         #expect(auditRes.exitCode == 0, "stderr: \(auditRes.stderr)")
         let auditJSON = try parseJSONObject(auditRes.stdout)
         #expect(auditJSON["overallVerdict"] as? String == "SKIPPED")
+        #expect(auditJSON["verified"] as? Bool == false)
         let results = auditJSON["results"] as? [[String: Any]] ?? []
         #expect(results.count == 1)
         #expect(results.first?["target"] as? String == "macos")

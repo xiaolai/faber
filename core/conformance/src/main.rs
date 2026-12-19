@@ -282,6 +282,28 @@ fn main() -> ExitCode {
                 u8::from(native_geometry::row(native, sdk, a, b)),
             ];
             println!("{native_results:?}");
+            let cli_results = [
+                cli_audit::faber_cli_pin_v1(native, sdk, a, b, c),
+                u8::from(cli_audit::faber_cli_baseline_v1(native, sdk, a, b, c, d)),
+                cli_audit::faber_cli_aggregate_v1(native, sdk, a, b, c),
+                cli_audit::audit_exit(native, sdk, a, b, c),
+                u8::from(cli_audit::faber_cli_block_v1(native, sdk, a, b, c)),
+                cli_audit::hig_exit(native, sdk, a),
+                u8::from(cli_audit::faber_cli_shared_v1(native, sdk, a)),
+                cli_audit::faber_cli_gate_v1(native, sdk, a),
+                u8::from(cli_audit::refresh(native, sdk, a)),
+            ];
+            println!("{cli_results:?}");
+            let repo_results = [
+                repo_init::choose([native, sdk, a, b, c, d]),
+                u8::from(repo_init::prefix(native, sdk, a)),
+                repo_init::url(native, sdk, a),
+                repo_init::faber_repo_apple_v1(native, sdk),
+                u8::from(repo_init::scheme(native, sdk, a)),
+                repo_init::web(native, sdk, a),
+                repo_init::linux(native, sdk),
+            ];
+            println!("{repo_results:?}");
         }
         return ExitCode::SUCCESS;
     }

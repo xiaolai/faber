@@ -1,3 +1,4 @@
+import FaberRust
 #if !FABER_APP_STORE
 import FaberDaemonCore
 #endif
@@ -386,10 +387,7 @@ extension OrthogonalCommands {
             var deduplicatedAgainst: String? = nil
 
             var effectiveExit: Int32 {
-                if hadError { return firstErrorExit ?? 2 }
-                if hadFail { return 1 }
-                if hadInfra { return 3 }
-                return 0
+                faber_cli_hig_exit_v1(hadError, hadFail, hadInfra, firstErrorExit ?? 2)
             }
         }
 
@@ -503,17 +501,14 @@ extension OrthogonalCommands {
                 collected[iosIndex].deduplicatedAgainst = "macos"
                 // Never clear iOS's blocking status if macOS is not also failing or if any blocking iOS finding remains.
                 let hasRemainingBlockingIOS = uniqueIOSFindings.contains { f in
-                    guard f["mutedReason"] == nil else { return false }
                     let conf = ((f["confidence"] as? String) ?? "measured").lowercased()
-                    guard conf == "measured" else { return false }
                     let sev = ((f["severity"] as? String) ?? "error").lowercased()
-                    return sev == "error" || (command.strict && sev == "warning")
+                    return faber_cli_block_v1(conf == "measured", f["mutedReason"] != nil,
+                                              sev == "error", sev == "warning", command.strict)
                 }
-                if collected[iosIndex].hadFail
-                    && collected[macIndex].hadFail
-                    && !hasRemainingBlockingIOS {
-                    collected[iosIndex].hadFail = false
-                }
+                collected[iosIndex].hadFail = faber_cli_shared_v1(
+                    collected[iosIndex].hadFail, collected[macIndex].hadFail, hasRemainingBlockingIOS
+                )
             }
         }
 
@@ -569,21 +564,8 @@ extension OrthogonalCommands {
             plainLines.append("  [\(item.platform.rawValue)] \(verdictLabel) findings=\(unmutedCount)\(dedupNote) (\(item.dirs.map(\.path).joined(separator: ", ")))")
         }
 
-        let overallVerdict: String
-        let overallExit: Int32
-        if anyError {
-            overallVerdict = "ERROR"
-            overallExit = firstErrorExit ?? 2
-        } else if anyFail {
-            overallVerdict = "FAIL"
-            overallExit = 1
-        } else if anySkipped {
-            overallVerdict = "SKIPPED"
-            overallExit = 3
-        } else {
-            overallVerdict = "PASS"
-            overallExit = 0
-        }
+        let overallExit = faber_cli_hig_exit_v1(anyError, anyFail, anySkipped, firstErrorExit ?? 2)
+        let overallVerdict = [0: "PASS", 1: "FAIL", 3: "SKIPPED"][Int(overallExit)] ?? "ERROR"
         var payload: [String: Any] = [
             "schemaVersion": "1.0",
             "mode": "multi-platform",
@@ -671,7 +653,8 @@ extension OrthogonalCommands {
         json: Bool,
         noun: String
     ) -> CLIOutput {
-        let sliced = offset < all.count ? Array(all[offset..<min(all.count, offset + limit)]) : []
+        let count = faber_cli_hig_page_v1(all.count, offset, limit)
+        let sliced = count > 0 ? Array(all[offset..<(offset + count)]) : []
         let truncated = offset + sliced.count < all.count
         if compact {
             let compactRules = sliced.map {
@@ -812,7 +795,7 @@ extension CLIParser {
                 case "--platform": platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--limit":
                     let val = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
-                    guard (1...500).contains(val) else { throw CLIError.usage("Option '--limit' must be in 1...500.") }
+                    guard faber_cli_hig_limit_v1(Int64(val), false) else { throw CLIError.usage("Option '--limit' must be in 1...500.") }
                     limit = val
                 case "--offset":
                     let val = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
