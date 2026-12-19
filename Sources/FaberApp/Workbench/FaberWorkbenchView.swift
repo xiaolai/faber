@@ -9,6 +9,14 @@ struct FaberWorkbenchSidebarView: View {
     @State private var hoveredTargetId: String?
 
     var body: some View {
+        if viewModel.isBrowserCompareActive {
+            BrowserParitySidebar(model: viewModel.browserParity)
+        } else {
+            deviceSidebar
+        }
+    }
+
+    private var deviceSidebar: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: WorkbenchMetrics.sectionSpacing) {
                 projectHeaderSection
@@ -437,7 +445,7 @@ struct FaberWorkbenchStageView: View {
                 case .focus:
                     FocusStageView(viewModel: viewModel)
                 case .compare:
-                    CompareStageView(viewModel: viewModel)
+                    compareStage
                 case .review:
                     ReviewStageView(viewModel: viewModel)
                 case .icon:
@@ -451,9 +459,41 @@ struct FaberWorkbenchStageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            if viewModel.activeLens != .review && viewModel.activeLens != .icon {
+            if viewModel.activeLens != .review && viewModel.activeLens != .icon && !viewModel.isBrowserCompareActive {
                 floatingStageHUD
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var compareStage: some View {
+        if WorkbenchMode.isAppStoreBuild {
+            CompareStageView(viewModel: viewModel)
+        } else {
+            compareWorkspace
+        }
+    }
+
+    private var compareWorkspace: some View {
+        VStack(spacing: WorkbenchMetrics.spaceMD) {
+            Picker("Compare", selection: $viewModel.compareKind) {
+                ForEach(WorkbenchCompareKind.allCases, id: \.self) { kind in
+                    Text(kind.rawValue).tag(kind)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+            .frame(width: WorkbenchMetrics.browserComparePickerWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, WorkbenchMetrics.spaceLG)
+            .padding(.top, WorkbenchMetrics.spaceLG)
+
+            if viewModel.isBrowserCompareActive {
+                BrowserParityStageView(model: viewModel.browserParity, suggestedURL: viewModel.suggestedBrowserURL)
+            } else {
+                CompareStageView(viewModel: viewModel)
             }
         }
     }
@@ -560,7 +600,7 @@ struct FaberWorkbenchStageView: View {
     }
 
     static func handleStageKeyPress(_ press: KeyPress, viewModel: WorkbenchViewModel) -> KeyPress.Result {
-        guard press.modifiers.isEmpty else { return .ignored }
+        guard press.modifiers.isEmpty, !viewModel.isBrowserCompareActive else { return .ignored }
         if press.key == .space {
             viewModel.toggleHoldLiveFrame()
             return .handled
@@ -612,7 +652,11 @@ struct FaberWorkbenchView: View {
         } detail: {
             FaberWorkbenchStageView(viewModel: viewModel)
         } inspector: {
-            HIGInspectorCard(viewModel: viewModel)
+            if viewModel.isBrowserCompareActive {
+                BrowserParityInspector(model: viewModel.browserParity)
+            } else {
+                HIGInspectorCard(viewModel: viewModel)
+            }
         }
         .toolbar {
             ToolbarItem(placement: .principal) {
@@ -632,14 +676,22 @@ struct FaberWorkbenchView: View {
             }
 
             ToolbarItemGroup(placement: .automatic) {
-                Picker("Scale Mode", selection: $viewModel.scaleMode) {
-                    ForEach(StageScaleMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
+                if viewModel.isBrowserCompareActive {
+                    Button {
+                        isInspectorPresented.toggle()
+                    } label: {
+                        Label("Browser Notes", systemImage: "text.bubble")
                     }
+                } else {
+                    Picker("Scale Mode", selection: $viewModel.scaleMode) {
+                        ForEach(StageScaleMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
             }
         }
         .fileImporter(

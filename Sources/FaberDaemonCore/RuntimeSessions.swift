@@ -1062,7 +1062,7 @@ private final class WebDriverPool: @unchecked Sendable {
     }
 }
 
-private enum RuntimeSync {
+enum RuntimeSync {
     private final class Box<T>: @unchecked Sendable {
         var result: Result<T, Error>?
     }

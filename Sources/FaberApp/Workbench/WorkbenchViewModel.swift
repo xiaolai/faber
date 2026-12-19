@@ -21,6 +21,15 @@ final class WorkbenchViewModel {
 
     // MARK: - Stage Lenses & Selection
     var activeLens: WorkbenchLens = .focus
+    var compareKind: WorkbenchCompareKind = .devices
+    var isBrowserCompareActive: Bool {
+        !WorkbenchMode.isAppStoreBuild && activeLens == .compare && compareKind == .browsers
+    }
+    let browserParity: BrowserParityViewModel
+
+    var suggestedBrowserURL: String? {
+        manifest.targets.sorted { $0.key < $1.key }.first { $0.value.platform == .web }?.value.app
+    }
     var selectedDeviceClass: WorkbenchDeviceClass = .desktop
     var focusedTargetId: String = ""
     var compareTargetIds: [String] = []
@@ -141,10 +150,12 @@ final class WorkbenchViewModel {
         let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
         self.manifest = initialManifest
         #if DirectStudio && !FABER_APP_STORE
-        self.daemonClient = daemonClient ?? AppDaemonBridge()
+        let resolvedDaemon = daemonClient ?? AppDaemonBridge()
         #else
-        self.daemonClient = daemonClient ?? SandboxedAppDaemonBridge()
+        let resolvedDaemon = daemonClient ?? SandboxedAppDaemonBridge()
         #endif
+        self.daemonClient = resolvedDaemon
+        self.browserParity = BrowserParityViewModel { try await resolvedDaemon.parity($0) }
         self.userDefaults = userDefaults
         self.permissionsManager = permissionsManager
 

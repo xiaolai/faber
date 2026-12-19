@@ -71,7 +71,12 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
 
 // MARK: - Operate Workbench Enums & Models
 
-/// Four calm Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`, `⌘4` / `⇧⌘I`).
+enum WorkbenchCompareKind: String, CaseIterable, Hashable {
+    case devices = "Devices"
+    case browsers = "Browsers"
+}
+
+/// Four Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`, `⌘4` / `⇧⌘I`).
 enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
     case focus
     case compare

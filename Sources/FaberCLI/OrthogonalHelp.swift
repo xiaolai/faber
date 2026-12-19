@@ -73,9 +73,16 @@ enum OrthogonalHelp {
 
                    faber matrix --web-observe <plan.json> --json
                    faber matrix --web-run <run-id> --json
+                   faber matrix --parity <json|-|http(s)://URL> --json
 
             Manifest mode captures declared cells. Web observation opens fresh guest browser sessions for
             both builds, sends Tab and a click, and freezes the result. Use --web-run to recheck evidence.
+
+            Parity is exclusive of other matrix options. Use --parity '{"op":"describe"}' --json
+            to discover operations without a daemon. Pass - to read one JSON object up to 64 KiB
+            from stdin. A literal HTTP or HTTPS URL opens a preview board with a generated operationId.
+            Other operations use the running local daemon. Parity exits 2 for invalid requests,
+            3 for unavailable evidence, and 4 for conflicts.
             """
         case "hig":
             return """

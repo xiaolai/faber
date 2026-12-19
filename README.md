@@ -85,6 +85,7 @@ faber live runners --json
 ## Architecture & Packaging
 
 - [Capture the macOS export sheet from a manifest](examples/export-sheet.md)
+- [Review one live page side by side in three browsers and pin evidence](examples/web-parity.md)
 - [Compare two local builds in Safari, Chrome and Firefox](examples/web-matrix.md)
 - The cask stays on the last pinned release until the final public DMG matches the local copy. After publication, run `scripts/pin-cask.sh /absolute/path/to/Faber-<version>-arm64.dmg` with the release filename.
 

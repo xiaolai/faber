@@ -46,6 +46,7 @@ struct MatrixCommand: Equatable, Sendable {
     var json: Bool
     var webObserve: String? = nil
     var webRun: String? = nil
+    var parity: ParityRequest? = nil
 }
 
 enum AppVerb: Equatable, Sendable {
@@ -199,6 +200,9 @@ extension OrthogonalCommands {
     }
 
     static func matrix(_ command: MatrixCommand) throws -> CLIOutput {
+        if let parity = command.parity {
+            return ParityCommands.run(parity)
+        }
         if command.webObserve != nil || command.webRun != nil {
             guard command.manifest == nil, command.scenarios.isEmpty, command.targets.isEmpty,
                   (command.webObserve == nil) != (command.webRun == nil) else {
@@ -357,9 +361,10 @@ extension CLIParser {
 
     static func parseMatrix(_ args: [String]) throws -> CLICommand {
         var manifest: String?
-        var webObserve: String?, webRun: String?
+        var webObserve: String?, webRun: String?, parity: String?
         var scenarios: [String] = []
         var targets: [String] = []
+        var hasOtherOptions = false
         var json = false
         var i = 0
         while i < args.count {
@@ -368,6 +373,14 @@ extension CLIParser {
             if arg == "-h" || arg == "--help" { return .help(subcommand: "matrix") }
             guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'matrix'.") }
             switch flag {
+            case "--parity":
+                guard parity == nil else { throw ParityCommands.InvalidRequest("Supply exactly one --parity request.") }
+                do {
+                    parity = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                } catch {
+                    throw ParityCommands.InvalidRequest("Supply a JSON object, an HTTP or HTTPS URL, or - for stdin.")
+                }
+                continue
             case "--web-observe" where webObserve == nil: webObserve = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--web-run" where webRun == nil: webRun = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
@@ -377,8 +390,17 @@ extension CLIParser {
                 targets = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
             default: throw CLIError.usage("Unknown option '\(flag)' for 'matrix'.")
             }
+            hasOtherOptions = true
         }
-        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json, webObserve: webObserve, webRun: webRun))
+        if let parity {
+            guard !hasOtherOptions else {
+                throw ParityCommands.InvalidRequest("Use --parity without other matrix options.")
+            }
+            return .matrix(MatrixCommand(manifest: nil, scenarios: [], targets: [], json: json,
+                                         parity: try ParityCommands.parse(parity)))
+        }
+        return .matrix(MatrixCommand(manifest: manifest, scenarios: scenarios, targets: targets, json: json,
+                                     webObserve: webObserve, webRun: webRun))
     }
 }
 

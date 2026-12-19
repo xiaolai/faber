@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Tideglass Observatory</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --paper: #f5f1e8;
+      --ink: #142e2d;
+      --muted: #485d59;
+      --accent: #195d54;
+      --accent-ink: #fffdf6;
+      --rule: #a3b0a6;
+      --water: #163f45;
+      --contour: #4a7f79;
+      --foam: #c7dcc8;
+      --edge: clamp(1.25rem, 5vw, 4.5rem);
+      --line-width: 1px;
+      --focus-width: 2px;
+      --focus-offset: 4px;
+      --serif: Georgia, "Times New Roman", serif;
+      scrollbar-gutter: stable;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --paper: #142827;
+        --ink: #f6efe0;
+        --muted: #bdd0c6;
+        --accent: #a1dbc4;
+        --accent-ink: #142e2d;
+        --rule: #627f76;
+        --water: #0d383e;
+        --contour: #437570;
+      }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.55 system-ui, sans-serif; }
+    a { color: var(--accent); text-underline-offset: .24em; }
+    :focus-visible { outline: var(--focus-width) solid var(--accent); outline-offset: var(--focus-offset); }
+    .wrap { width: min(100%, 80rem); margin-inline: auto; padding-inline: var(--edge); }
+    .masthead, .site-footer {
+      display: flex;
+      justify-content: space-between;
+      gap: .75rem 1.5rem;
+      flex-wrap: wrap;
+      align-items: baseline;
+      padding-block: 1rem;
+    }
+    .masthead { border-bottom: var(--line-width) solid var(--rule); }
+    .masthead strong { font-family: var(--serif); font-size: 1.25rem; }
+    .masthead time, .site-footer { color: var(--muted); font-size: .875rem; }
+    .hero { padding-block: clamp(2rem, 6vw, 5.5rem); }
+    .overview, .details { display: grid; gap: clamp(1.5rem, 5vw, 4rem); align-items: start; }
+    .overview { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
+    .details { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
+    h1, h2 { font-family: var(--serif); font-weight: normal; margin: 0; }
+    h1 { font-size: clamp(2.5rem, 6.4vw, 5.75rem); line-height: .98; letter-spacing: -.045em; }
+    h2 { font-size: clamp(1.75rem, 3vw, 2.6rem); line-height: 1.1; }
+    p { max-width: 62ch; }
+    .lede { color: var(--muted); font-size: clamp(1rem, 2vw, 1.2rem); margin-block: 1rem 1.5rem; }
+    .action {
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.75rem;
+      padding: .5rem .875rem;
+      border-radius: .25rem;
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 650;
+    }
+    figure { margin: 0; }
+    .bathy {
+      display: flex;
+      justify-content: end;
+      align-items: end;
+      min-height: clamp(12rem, 26vw, 25rem);
+      padding: 1rem;
+      background: repeating-radial-gradient(ellipse at 12% 88%,
+        var(--water) 0 1.15rem, var(--contour) 1.18rem 1.25rem, var(--water) 1.28rem 2.2rem);
+      color: var(--foam);
+    }
+    .bathy span { background: var(--water); border: var(--line-width) solid var(--contour); padding: .25rem .5rem; font-size: .875rem; }
+    figcaption { color: var(--muted); margin-top: .5rem; font-size: .875rem; }
+    .records { margin: 0; border-top: var(--line-width) solid var(--rule); }
+    .records div { display: flex; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-bottom: var(--line-width) solid var(--rule); }
+    .records dd { margin: 0; text-align: end; font-weight: 650; font-variant-numeric: tabular-nums; }
+    .entry { border-top: var(--line-width) solid var(--rule); padding-block: clamp(2.5rem, 5vw, 4.5rem); }
+    .entry p { color: var(--muted); margin-bottom: 0; }
+    .site-footer { border-top: var(--line-width) solid var(--rule); }
+    [hidden] { display: none; }
+
+    @media (max-width: 46rem) {
+      .overview, .details { grid-template-columns: minmax(0, 1fr); }
+    }
+  </style>
+</head>
+<body id="top">
+  <header class="wrap masthead" id="masthead">
+    <strong>Tideglass Observatory</strong>
+    <time id="observation-date" datetime="2026-10-18">October 18, 2026</time>
+  </header>
+  <main class="wrap" id="main">
+    <section class="hero overview" id="overview" aria-labelledby="overview-title">
+      <div>
+        <h1 id="overview-title">Watching the tide come in.</h1>
+        <p class="lede">A field journal from the mouth of Greywater Inlet, where a narrow channel connects the salt marsh to the open sea.</p>
+        <a class="action" id="open-detail" href="?view=detail">Open the field record</a>
+      </div>
+      <figure id="inlet-chart">
+        <div class="bathy"><span aria-hidden="true">Greywater Inlet</span></div>
+        <figcaption>Illustrated depth contours around the inlet.</figcaption>
+      </figure>
+    </section>
+    <section class="hero details" id="detail" aria-labelledby="detail-title" hidden>
+      <div>
+        <h1 id="detail-title">East Jetty field record</h1>
+        <p class="lede">Three readings from the channel marker during the morning survey.</p>
+        <a class="action" id="back-overview" href="?view=overview">Back to the inlet</a>
+      </div>
+      <dl class="records" id="station-readings">
+        <div><dt>Water level</dt><dd>2.4 m</dd></div>
+        <div><dt>Surface temperature</dt><dd>14.8 °C</dd></div>
+        <div><dt>Wind</dt><dd>NW at 12 km/h</dd></div>
+      </dl>
+    </section>
+    <section class="entry" id="channel" aria-labelledby="channel-title">
+      <h2 id="channel-title">The channel</h2>
+      <p>A line of ripples makes the deepest part of the inlet visible from the jetty. As the tide rises, the line shifts toward the marsh and the outer sandbar disappears.</p>
+    </section>
+    <section class="entry" id="marsh" aria-labelledby="marsh-title">
+      <h2 id="marsh-title">The salt marsh</h2>
+      <p>Water enters first through the old drainage cuts. Cordgrass bends in the current while the higher banks stay dry long enough for shorebirds to feed.</p>
+    </section>
+    <section class="entry" id="next-survey" aria-labelledby="next-survey-title">
+      <h2 id="next-survey-title">Next survey</h2>
+      <p>The crew returns at low water to check the channel marker and map the exposed edge of the eastern sandbar.</p>
+    </section>
+  </main>
+  <footer class="wrap site-footer" id="footer">
+    <span>Tideglass field journal</span>
+    <a id="back-top" href="#top">Back to top</a>
+  </footer>
+  <script>
+    const detail = new URLSearchParams(location.search).get("view") === "detail";
+    document.getElementById("overview").hidden = detail;
+    document.getElementById("detail").hidden = !detail;
+    if (detail) document.title = "East Jetty field record · Tideglass Observatory";
+
+    const date = document.getElementById("observation-date");
+    date.textContent = new Intl.DateTimeFormat(navigator.language, {
+      dateStyle: "long", timeZone: "UTC"
+    }).format(new Date(date.dateTime));
+  </script>
+</body>
+</html>

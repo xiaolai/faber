@@ -1028,6 +1028,8 @@ struct FaberMainWindowView: View {
                     PNGReviewNotes(session: focusedPNG)
                 } else if workbenchViewModel.activeLens == .icon {
                     InspectorView(viewModel: studioViewModel)
+                } else if workbenchViewModel.isBrowserCompareActive {
+                    BrowserParityInspector(model: workbenchViewModel.browserParity)
                 } else {
                     HIGInspectorCard(viewModel: workbenchViewModel)
                 }
@@ -1120,6 +1122,18 @@ struct FaberMainWindowView: View {
                         }
                         .accessibilityLabel("Review Notes")
                         .help("Show or hide review notes and agent replies")
+                    } else if workbenchViewModel.isBrowserCompareActive {
+                        Button {
+                            isInspectorPresented.toggle()
+                        } label: {
+                            Label(
+                                "Browser Notes",
+                                systemImage: workbenchViewModel.browserParity.evidence?.receipt.notes.isEmpty == false
+                                    ? "text.bubble.fill" : "text.bubble"
+                            )
+                        }
+                        .help("Show or hide browser notes and findings")
+                        .accessibilityLabel("Browser Notes")
                     } else if !isAppIconLensActive {
                         Toggle(isOn: Binding(
                             get: { workbenchViewModel.scaleMode == .oneToOne },

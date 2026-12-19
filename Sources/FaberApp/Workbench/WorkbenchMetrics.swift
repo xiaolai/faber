@@ -88,6 +88,12 @@ enum WorkbenchMetrics {
     static let targetIconWidth: CGFloat = 16
     static let iconLensHeaderHeight: CGFloat = 40
     static let compareDevicePickerWidth: CGFloat = 152
+    static let browserComparePickerWidth: CGFloat = 176
+    static let browserColumnMinWidth: CGFloat = 212
+    static let browserViewportMinHeight: CGFloat = 216
+    static let browserScrollSliderWidth: CGFloat = 124
+    static let browserNoteEditorHeight: CGFloat = 88
+    static let browserModePickerWidth: CGFloat = 236
     static let compactLineLimit: Int = 2
     static let detailLineLimit: Int = 4
 

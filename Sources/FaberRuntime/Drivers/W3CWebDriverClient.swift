@@ -650,6 +650,17 @@ public struct W3CDOMMeasurement: Codable, Equatable, Sendable {
     public let accessibilitySource: WebAccessibilitySource
 }
 
+package struct W3CParityMeasurement: Decodable, Equatable, Sendable {
+    package let url: String
+    package let width: Int
+    package let height: Int
+    package let scroll: Double
+    package let elements: [ParityElement]
+    package let theme: String
+    package let locale: String
+    package let dpr: Double
+}
+
 // MARK: - W3C WebDriver Client Actor
 
 /// Clean W3C WebDriver client for real desktop Safari (`safaridriver`), Chrome (`chromedriver`),
@@ -777,7 +788,8 @@ public actor W3CWebDriverClient {
                 _ = try await sendRaw(
                     method: "DELETE",
                     url: endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
-                    bodyObject: nil
+                    bodyObject: nil,
+                    deletingSession: true
                 )
             } catch let teardownError {
                 let unverifiedProof = WebProductIdentityProof(
@@ -977,6 +989,25 @@ public actor W3CWebDriverClient {
         markCapabilityProven(sessionId: sessionId, key: "navigate", source: "webdriver-live-navigate")
     }
 
+    package func refresh(sessionId: String) async throws {
+        let session = try requireOwnedSession(sessionId)
+        _ = try await sendRaw(method: "POST", url: sessionURL(session, suffix: "refresh"), bodyObject: [:])
+    }
+
+    package func scroll(sessionId: String, fraction: Double) async throws {
+        guard (0...1).contains(fraction) else {
+            throw WebBrowserIdentityError.protocolError("Expected a vertical scroll fraction between 0 and 1.")
+        }
+        let session = try requireOwnedSession(sessionId)
+        let script = """
+        const root = document.scrollingElement || document.documentElement;
+        const range = Math.max(0, root.scrollHeight - window.innerHeight);
+        window.scrollTo({top: arguments[0] * range, behavior: 'instant'});
+        """
+        _ = try await sendRaw(method: "POST", url: sessionURL(session, suffix: "execute/sync"),
+                              bodyObject: ["script": script, "args": [fraction]])
+    }
+
     /// Calibrates outer window rect until `window.innerWidth`/`window.innerHeight` match
     /// the requested CSS viewport. Throws `unreachableViewport` (INCOMPARABLE) if OS/window
     /// constraints prevent reaching the exact CSS viewport.
@@ -1020,14 +1051,7 @@ public actor W3CWebDriverClient {
         )
     }
 
-    public func screenshot(
-        sessionId: String,
-        stabilitySelectors: [String] = [],
-        includeIdentifiedElements: Bool = false
-    ) async throws -> W3CScreenshotCapture {
-        let session = try requireOwnedSession(sessionId)
-        // Pre-screenshot fonts + two-RAF geometry stability check.
-        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
+    private func screenshotPNG(_ session: W3CWebDriverSession) async throws -> Data {
         let response = try await sendRaw(
             method: "GET",
             url: sessionURL(session, suffix: "screenshot"),
@@ -1042,6 +1066,50 @@ public actor W3CWebDriverClient {
         guard pngData.starts(with: pngSignature) else {
             throw WebBrowserIdentityError.protocolError("WebDriver screenshot payload is not a valid PNG image.")
         }
+        return pngData
+    }
+
+    /// Bracket the actual screenshot with the same DOM sampler used by the preview engines.
+    /// A page which moved during capture cannot provide a reliable link or style overlay.
+    package func parityCapture(sessionId: String) async throws -> (Data, W3CParityMeasurement) {
+        let session = try requireOwnedSession(sessionId)
+        let before = try await parityMeasurement(session)
+        let png = try await screenshotPNG(session)
+        let after = try await parityMeasurement(session)
+        guard before == after else {
+            throw WebBrowserIdentityError.protocolError("The page changed during capture. Wait for it to settle and retry.")
+        }
+        return (png, after)
+    }
+
+    private func parityMeasurement(_ session: W3CWebDriverSession) async throws -> W3CParityMeasurement {
+        let script = """
+        const done = arguments[arguments.length - 1];
+        Promise.resolve(document.fonts?.ready).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (document.readyState !== 'complete') return done(null);
+          const page = \(ParityDOM.measure);
+          done({...page, dpr: window.devicePixelRatio, locale: navigator.language,
+                theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'});
+        })));
+        """
+        let raw = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "execute/async"),
+                                        bodyObject: ["script": script, "args": []])
+        guard let page = try? JSONDecoder().decode(W3CParityMeasurement.self, from: JSONSerialization.data(withJSONObject: raw)),
+              !page.url.isEmpty, (0...1).contains(page.scroll) else {
+            throw WebBrowserIdentityError.protocolError("WebDriver returned an incomplete page measurement.")
+        }
+        return page
+    }
+
+    public func screenshot(
+        sessionId: String,
+        stabilitySelectors: [String] = [],
+        includeIdentifiedElements: Bool = false
+    ) async throws -> W3CScreenshotCapture {
+        let session = try requireOwnedSession(sessionId)
+        // Pre-screenshot fonts + two-RAF geometry stability check.
+        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
+        let pngData = try await screenshotPNG(session)
         // Post-screenshot stability re-check to prove geometry & viewport did not shift during capture.
         let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
         let stableBeforeAndAfter = pre.stableAcrossTwoFrames
@@ -1237,7 +1305,8 @@ public actor W3CWebDriverClient {
         _ = try await sendRaw(
             method: "DELETE",
             url: session.endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
-            bodyObject: nil
+            bodyObject: nil,
+            deletingSession: true
         )
         ownedSessions.removeValue(forKey: sessionId)
     }
@@ -1363,7 +1432,8 @@ public actor W3CWebDriverClient {
         return [:]
     }
 
-    private func sendRaw(method: String, url: URL, bodyObject: [String: Any]?) async throws -> [String: Any] {
+    private func sendRaw(method: String, url: URL, bodyObject: [String: Any]?,
+                         deletingSession: Bool = false) async throws -> [String: Any] {
         let bodyData: Data?
         if let bodyObject {
             bodyData = try JSONSerialization.data(withJSONObject: bodyObject)
@@ -1375,6 +1445,10 @@ public actor W3CWebDriverClient {
         if !(200...299).contains(response.statusCode) {
             let errObj = decoded["value"] as? [String: Any]
             let errCode = errObj?["error"] as? String ?? "http-\(response.statusCode)"
+            // The driver confirms the session no longer exists, even if a prior DELETE lost its reply.
+            if deletingSession, method == "DELETE", response.statusCode == 404, errCode == "invalid session id" {
+                return [:]
+            }
             let errMsg = errObj?["message"] as? String ?? "HTTP \(response.statusCode)"
             throw WebBrowserIdentityError.protocolError("\(errCode): \(errMsg)")
         }
