@@ -216,6 +216,7 @@ pub fn request(line: &str) -> Option<String> {
                 .or_else(|| crate::visual_conformance::decide(op, &f))
                 .or_else(|| crate::provenance::decide(op, &f))
                 .or_else(|| crate::desktop_analyzer::decide(op, &f))
+                .or_else(|| crate::audit_workflow::decide(op, &f))
         }
     })
 }

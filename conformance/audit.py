@@ -565,7 +565,7 @@ def run_unified_audit(
         suppressed_count = 0
         for item in findings:
             fp = _unified_fingerprint(item)
-            if item["confidence"] == "measured" and budget[fp] > 0:
+            if evaluate("gate-filter", False, False, budget[fp] > 0, item["confidence"] == "measured") == 2:
                 budget[fp] -= 1
                 suppressed_count += 1
                 continue

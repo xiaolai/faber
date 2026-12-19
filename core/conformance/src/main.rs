@@ -34,7 +34,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["protocol", "--json"] {
         // Bump together with conformance/core_adapter.py when changing wire operations.
-        println!(r#"{{"protocol":9}}"#);
+        println!(r#"{{"protocol":10}}"#);
         return ExitCode::SUCCESS;
     }
     if args == ["grade", "--json"] {
@@ -232,6 +232,17 @@ fn main() -> ExitCode {
                 desktop_analyzer::token_source(native, sdk, a, b, c, d),
             ];
             println!("{desktop_results:?}");
+            let workflow_results = [
+                audit_workflow::sdk_record(native, sdk, a),
+                audit_workflow::sdk_proposal(native, sdk, a, b, c),
+                audit_workflow::sdk_report(native, sdk),
+                u8::from(audit_workflow::sdk_destination(native, sdk, a)),
+                audit_workflow::gate_filter(native, sdk, a, b),
+                audit_workflow::tier_status(native, sdk, a),
+                audit_workflow::evidence_requirement(native, sdk, a),
+                audit_workflow::candidate_plan(native, sdk, a, b, c, d),
+            ];
+            println!("{workflow_results:?}");
         }
         return ExitCode::SUCCESS;
     }

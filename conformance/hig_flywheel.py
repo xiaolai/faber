@@ -165,8 +165,9 @@ def promote(
         verified=bool(candidate.get("citation_sha256")),
     )
     tier = str(candidate.get("tier") or "")
-    plan = evaluate("candidate", confidence == "advisory", bool(citation), status == "STALE_CITATION",
-                    bool(missing), tier == "assets", tier == "static")
+    pattern = str(candidate.get("detect") or "")
+    plan = evaluate("candidate-plan", confidence == "advisory", bool(citation), status == "STALE_CITATION",
+                    bool(missing), tier == "assets", tier == "static", bool(pattern))
     if plan == 0:
         return _result(candidate, False, "ADVISORY", "Uncited prose stays advisory and is not a rule.", 0)
     if plan == 1:
@@ -174,6 +175,8 @@ def promote(
     if plan == 2:
         return _result(candidate, False, "REJECTED", f"Missing fields: {', '.join(missing)}", 1)
 
+    if plan == 6:
+        return _result(candidate, False, "REJECTED", "Static scars need a detect pattern.", 1)
     bundle = inbox / scar_id
     platform = str(candidate["platform"])
     rule_id = str(candidate["rule_id"])
@@ -192,9 +195,6 @@ def promote(
         problems = (f"bad fixture did not fail {rule_id} (got {bad_ids})",
                     f"good fixture failed: {good_ids}", f"clean corpus false positives: {clean_ids}")
     elif plan == 4:
-        pattern = str(candidate.get("detect") or "")
-        if not pattern:
-            return _result(candidate, False, "REJECTED", "Static scars need a detect pattern.", 1)
         bad_hit = _static_hits(bad, pattern)
         good_hit = bad_hit and _static_hits(good, pattern)
         has_clean = clean is not None and any(clean.rglob("*"))

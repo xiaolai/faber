@@ -28,10 +28,16 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+from urllib.parse import quote
+
+if __package__ in (None, ""):
+    from core_adapter import evaluate
+else:
+    from .core_adapter import evaluate
 
 SWIFT_AVAILABLE_RE = re.compile(r"@available\(([^)]*)\)", re.IGNORECASE)
 SWIFT_PLATFORM_RE = re.compile(r"\b(macOS|iOS|iPadOS)\s+(\d+(?:\.\d+)*)", re.IGNORECASE)
-PLATFORMS = ("macos", "ios", "android", "linux", "windows", "harmonyos", "web")
+PLATFORMS = tuple(evaluate("sdk-platforms"))
 EXIT_INFRA = 3
 SWIFT_SYMBOL_RE = re.compile(
     r"^\s*public\s+(?:final\s+)?(struct|class|protocol|enum|func|actor)\s+([A-Za-z_][A-Za-z0-9_]*)",
@@ -205,10 +211,7 @@ def parse_mdn_bcd(path: Path) -> Dict[str, Any]:
     }
 
 
-_WINDOWS_PIN_KEYS = {
-    "microsoft.windowsappsdk": "windows-app-sdk",
-    "microsoft.windowsappsdk.winui": "winui3",
-}
+_WINDOWS_PIN_KEYS = evaluate("sdk-windows")
 _WINMD_TYPE_RE = re.compile(rb"(?:Microsoft|Windows)(?:\.[A-Za-z_][A-Za-z0-9_]*){2,}")
 _HARM_SYMBOL_RE = re.compile(
     r"declare\s+(?:class|interface|function|namespace)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -232,11 +235,10 @@ def _windows_pin_key(package_id: str, stacks_dir: Path) -> Optional[str]:
 
 
 def _stable_version(versions: Sequence[str]) -> str:
-    stable = [item for item in versions if "-" not in item]
-    pool = stable or list(versions)
-    if not pool:
+    index = evaluate("sdk-stable", *("-" not in item for item in versions))
+    if index < 0:
         raise ValueError("No Windows package versions")
-    return pool[-1]
+    return versions[index]
 
 
 def parse_windows_sdk(path: Path) -> Dict[str, Any]:
@@ -435,9 +437,10 @@ def harvest_specs(
     proposals: List[Dict[str, Any]] = []
 
     def record(plat: str) -> Dict[str, Any]:
-        if required and plat not in required:
+        outcome = evaluate("sdk-record", bool(required), plat in required, plat in current_pins)
+        if outcome == 1:
             raise ValueError(f"Unexpected {plat} evidence for --platform {requested}")
-        if plat not in current_pins:
+        if outcome == 2:
             raise ValueError(f"Missing or invalid {plat} stack lock")
         coverage.add(plat)
         return current_pins[plat]["data"]
@@ -488,9 +491,12 @@ def harvest_specs(
             raise ValueError("No matching Apple SDK evidence")
         for plat in sorted(platforms):
             pinned = record(plat)["sdkVersion"]
-            if target == plat and detected and _version_tuple(detected) != _version_tuple(pinned):
+            action = evaluate("sdk-change", bool(detected), bool(parsed["symbolCount"] or parsed["maxPlatformVersions"]),
+                              target == plat, _version_tuple(detected or "") == _version_tuple(pinned),
+                              bool(parsed["deprecatedSymbols"]))
+            if action & 1:
                 propose(plat, "sdkVersion", pinned, detected, "sdk-version-delta", path)
-            if parsed["deprecatedSymbols"]:
+            if action & 2:
                 propose(plat, "deprecatedSymbols", [], parsed["deprecatedSymbols"], "deprecation-notice", path)
 
     def gir_facts(parsed: Dict[str, Any], path: Path) -> None:
@@ -516,19 +522,21 @@ def harvest_specs(
         if not isinstance(current, str) or not current:
             raise ValueError(f"No pinned Android version for {key}")
         parsed["pinKey"] = key
-        if current != release:
+        if evaluate("sdk-change", bool(release), False, True, current == release, False) & 1:
             propose("android", f"runtimePins.{key}", current, release, "maven-release-delta", path)
 
     def mdn_facts(parsed: Dict[str, Any], path: Path) -> None:
-        if not parsed["featureCount"]:
+        action = evaluate("sdk-change", False, bool(parsed["featureCount"]), False, False, bool(parsed["deprecatedFeatures"]))
+        if action == 4:
             raise ValueError("No MDN browser compatibility features")
         record("web")
-        if parsed["deprecatedFeatures"]:
+        if action & 2:
             propose("web", "deprecatedFeatures", [], parsed["deprecatedFeatures"], "mdn-deprecation-notice", path)
 
     def windows_facts(parsed: Dict[str, Any], path: Path) -> None:
         record("windows")
         version = parsed.get("version")
+        current = None
         if version:
             key = _windows_pin_key(str(parsed.get("package") or ""), sdir)
             if not key:
@@ -537,21 +545,25 @@ def harvest_specs(
             if not isinstance(current, str) or not current:
                 raise ValueError(f"No pinned Windows version for {key}")
             parsed["pinKey"] = key
-            if current != version:
-                propose("windows", f"runtimePins.{key}", current, version, "windows-sdk-delta", path)
-        elif not parsed.get("symbolCount"):
+        action = evaluate("sdk-change", bool(version), bool(parsed.get("symbolCount")), True,
+                          current == version, bool(parsed.get("deprecatedSymbols")))
+        if action & 1:
+            propose("windows", f"runtimePins.{key}", current, version, "windows-sdk-delta", path)
+        elif action == 4:
             raise ValueError("No Windows SDK version or type names")
-        if parsed.get("deprecatedSymbols"):
+        if action & 2:
             propose("windows", "deprecatedSymbols", [], parsed["deprecatedSymbols"], "windows-deprecation-notice", path)
 
     def harmony_facts(parsed: Dict[str, Any], path: Path) -> None:
         pinned = record("harmonyos")["sdkVersion"]
         detected = parsed.get("sdkVersion")
-        if detected and detected != pinned:
+        action = evaluate("sdk-change", bool(detected), bool(parsed.get("symbolCount")), True,
+                          detected == pinned, bool(parsed.get("deprecatedSymbols")))
+        if action & 1:
             propose("harmonyos", "sdkVersion", pinned, detected, "harmony-sdk-delta", path)
-        elif not detected and not parsed.get("symbolCount"):
+        elif action == 4:
             raise ValueError("No HarmonyOS SDK version or symbols")
-        if parsed.get("deprecatedSymbols"):
+        if action & 2:
             propose("harmonyos", "deprecatedSymbols", [], parsed["deprecatedSymbols"], "harmony-deprecation-notice", path)
 
     inputs = (
@@ -585,7 +597,7 @@ def harvest_specs(
         "schemaVersion": "1.0",
         "generatedAt": checked_at,
         "checkedAt": checked_at,
-        "status": "UNKNOWN" if findings else ("DRIFT" if proposals else "CLEAN"),
+        "status": evaluate("sdk-report", bool(findings), bool(proposals)),
         "coverage": sorted(coverage),
         "sourceDigests": digests,
         "findings": findings,
@@ -650,7 +662,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
             for finding in report["findings"]:
                 print(f"  {finding}")
-        return {"UNKNOWN": EXIT_INFRA, "DRIFT": 2, "CLEAN": 0}[report["status"]]
+        return evaluate("sdk-exit", report["status"] == "UNKNOWN", report["status"] == "DRIFT", True)
 
     if args.out is not None:
         # Reject aliases even when the source is corrupt and produced no digest.
@@ -660,9 +672,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.lockfile:
             protected.append(args.lockfile)
         output = args.out.resolve()
-        if (output.name.casefold() in {"pins.lock.json", "faber.lock.json", "sources.json"}
-                or any(output == path.resolve() for path in protected)
-                or (output.exists() and output.stat().st_nlink > 1)):
+        if not evaluate("sdk-destination", quote(output.name.casefold()) or "-",
+                        any(output == path.resolve() for path in protected),
+                        output.exists() and output.stat().st_nlink > 1):
             parser.error("--out must be a separate report file")
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -671,7 +683,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(json.dumps(report, indent=2))
     else:
         print(f"Faber Harvest [{report['status']}]: {report['proposalCount']} proposals written to {args.out}")
-    return EXIT_INFRA if report["status"] == "UNKNOWN" else 0
+    return evaluate("sdk-exit", report["status"] == "UNKNOWN", report["status"] == "DRIFT", False)
 
 
 if __name__ == "__main__":

@@ -659,7 +659,7 @@ def run_gate(
     all_raw = tier0_findings + tier1_findings + tier2_findings
     after_allowlist: List[Finding] = []
     for f in all_raw:
-        if f.tier != "tier0" and _is_allowlisted(f, allowlist):
+        if evaluate("gate-filter", f.tier == "tier0", _is_allowlisted(f, allowlist), False, False) == 1:
             continue
         after_allowlist.append(f)
 
@@ -670,12 +670,11 @@ def run_gate(
         filtered: List[Finding] = []
         suppressed_count = 0
         for f in after_allowlist:
-            if f.tier != "tier0":
-                fp = _finding_fingerprint(f.path, f.rule_id, f.snippet, root, f.message)
-                if remaining_budget[fp] > 0:
-                    remaining_budget[fp] -= 1
-                    suppressed_count += 1
-                    continue
+            fp = _finding_fingerprint(f.path, f.rule_id, f.snippet, root, f.message)
+            if evaluate("gate-filter", f.tier == "tier0", False, remaining_budget[fp] > 0, True) == 2:
+                remaining_budget[fp] -= 1
+                suppressed_count += 1
+                continue
             filtered.append(f)
         resolved_count = sum(remaining_budget.values())
         baseline_meta = {
@@ -687,16 +686,11 @@ def run_gate(
     else:
         filtered = after_allowlist
 
-    t0_fail = any(f.tier == "tier0" for f in filtered)
-    t1_fail = any(f.tier == "tier1" for f in filtered)
-    t2_fail = any(f.tier == "tier2" for f in filtered) or bool(tier2_meta.get("platform_mismatch"))
-
-    tier0_status = "FAIL" if t0_fail else "PASS"
-    tier1_status = "FAIL" if t1_fail else "PASS"
-    if t2_fail:
-        tier2_status = "FAIL"
-    elif tier2_status == "FAIL":
-        tier2_status = "PASS"
+    tiers = {f.tier for f in filtered}
+    tier0_status = evaluate("tier-status", "tier0" in tiers, False, False)
+    tier1_status = evaluate("tier-status", "tier1" in tiers, False, False)
+    tier2_status = evaluate("tier-status", "tier2" in tiers, bool(tier2_meta.get("platform_mismatch")),
+                            tier2_status == "SKIPPED")
 
     failed = any(evaluate("blocks", f.confidence == "measured", f.severity == "error",
                           f.severity == "warning", strict) for f in filtered)

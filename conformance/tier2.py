@@ -100,7 +100,7 @@ def evaluate_tier2(
             break
 
     if evidence_file is None:
-        if require_tier2:
+        if evaluate("evidence-required", False, require_tier2, False) == 1:
             findings.append(
                 make_finding(
                     "VIS-001",
@@ -118,7 +118,7 @@ def evaluate_tier2(
         findings.append(make_finding("VIS-001", f"Corrupt Tier 2 evidence JSON: {exc}", path=file_str))
         return "FAIL", findings, {"evidence_found": True}
 
-    if not isinstance(data, dict):
+    if evaluate("evidence-required", True, require_tier2, isinstance(data, dict)) == 1:
         findings.append(make_finding("VIS-001", "Tier 2 evidence root must be a JSON object.", path=file_str))
         return "FAIL", findings, {"evidence_found": True}
 
@@ -331,7 +331,7 @@ def evaluate_tier2(
         else:
             after_allow.append(f)
 
-    status = "FAIL" if after_allow else "PASS"
+    status = evaluate("tier-status", bool(after_allow), False, False)
     return status, after_allow, {
         "evidence_found": True,
         "evidence_file": file_str,
