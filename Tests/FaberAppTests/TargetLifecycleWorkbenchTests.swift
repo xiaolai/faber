@@ -249,7 +249,7 @@ struct TargetLifecycleWorkbenchTests {
         return defaults
     }
 
-    private func makeTestManifest() throws -> FaberManifest {
+    private func makeTestManifest(saveTo url: URL? = nil) throws -> FaberManifest {
         let yaml = """
         version: 1
         project:
@@ -278,7 +278,27 @@ struct TargetLifecycleWorkbenchTests {
             macosMain: { open: "app://home" }
             androidPhone: { open: "app://home" }
         """
+        if let url { try Data(yaml.utf8).write(to: url) }
         return try FaberManifest.parse(yaml: yaml)
+    }
+
+    @Test("A direct Workbench YAML selection survives relaunch alongside a different default file")
+    func directWorkbenchManifestRestore() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("alternate.yaml")
+        _ = try makeTestManifest(saveTo: source)
+        try Data("invalid".utf8).write(to: root.appendingPathComponent("faber.yaml"))
+        let defaults = makeIsolatedDefaults()
+        let bridge = MockTargetLifecycleBridge()
+        let model = WorkbenchViewModel(daemonClient: bridge, userDefaults: defaults)
+        model.loadProject(at: source)
+        let reopened = WorkbenchViewModel(daemonClient: bridge, userDefaults: defaults)
+        #expect(reopened.sessionManifestURL?.path == source.standardizedFileURL.path)
+        #expect(reopened.projectURL?.path == root.standardizedFileURL.path)
+        #expect(reopened.projectLoadError == nil)
+        #expect(reopened.targets.map(\.id) == model.targets.map(\.id))
     }
 
     @Test("Resolution during pins.add follows the assigned daemon ID exactly once")

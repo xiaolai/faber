@@ -268,10 +268,16 @@ extension LiveWallPolicy {
         PinReceipt(rawValue: faber_wall_pin_receipt_v1(saved, matched, draft)) ?? .reject
     }
 
-    package static func pinWrite(repoPath: String?, current: URL?) -> Bool {
-        let path = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let repo = path.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
-        return faber_wall_pin_write_v1(path?.isEmpty == false, repo == current?.standardizedFileURL.path)
+    package static func publish(deliberate: Bool, repoPath: String?, current: URL?) -> Bool {
+        let repo = setting(repoPath).map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        return faber_wall_publish_v1(deliberate, repo != nil, current != nil, repo == current?.standardizedFileURL.path)
+    }
+
+    package static func move(index: Int, count: Int, after: Bool, forward: Bool) -> (index: Int, after: Bool)? {
+        let next = cursor(index: index, count: count, after: after, forward: forward)
+        let face = faber_wall_cursor_face_v1(next != nil, after)
+        guard let next, face != 0 else { return nil }
+        return (next, face == 2)
     }
 
     package static func incoming(current: Bool, same: Bool, newer: Bool) -> Bool {

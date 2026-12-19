@@ -8,7 +8,7 @@ import Foundation
 extension LiveWallViewModel {
     /// Loads `contracts/faber.routes.json` from a repository directory (or directly from a `.json` file URL).
     func loadRepository(at url: URL) {
-        loadRepositoryInternal(at: url, persistToSharedState: true, applyManifestDefaults: true)
+        loadRepositoryInternal(at: url, persistToSharedState: true, applyManifestDefaults: true, deliberate: true)
     }
 
     /// Records a repository file-importer failure both in-memory and in shared Live Wall state.
@@ -22,7 +22,8 @@ extension LiveWallViewModel {
     func loadRepositoryInternal(
         at url: URL,
         persistToSharedState: Bool,
-        applyManifestDefaults: Bool
+        applyManifestDefaults: Bool,
+        deliberate: Bool = false
     ) -> Bool {
         let location = LiveWallPolicy.location(url)
         let manifestURL = location.source ?? RouteManifest.manifestURL(inRepo: location.root)
@@ -31,7 +32,7 @@ extension LiveWallViewModel {
             install(loaded, root: location.root, source: url.standardizedFileURL,
                     path: manifestURL.path, defaults: applyManifestDefaults)
             if persistToSharedState {
-                persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'", clearBannerError: true)
+                persistStudioWallState(actionMessage: "Loaded repository '\(loaded.app)'", clearBannerError: true, deliberate: deliberate, restoring: !deliberate)
             }
             return true
         } catch {
@@ -72,7 +73,7 @@ extension LiveWallViewModel {
 
     func loadSample() {
         install(.sampleStarter())
-        persistStudioWallState(actionMessage: "Loaded Sample App starter", clearRepository: true)
+        persistStudioWallState(actionMessage: "Loaded Sample App starter", clearRepository: true, deliberate: true)
     }
 
     private var savedRepository: URL? {
@@ -274,9 +275,16 @@ extension LiveWallViewModel {
     }
 
     @discardableResult
-    func writeWallState(_ edit: (inout LiveWallState) throws -> Void) -> LiveWallState? {
+    func writeWallState(_ edit: (inout LiveWallState) throws -> Void, deliberate: Bool = false, restoring: Bool = false) -> LiveWallState? {
         do {
-            let receipt = try sessionManager.liveWallStateStore.update(edit)
+            let receipt = try sessionManager.liveWallStateStore.update { state in
+                guard LiveWallPolicy.publish(deliberate: deliberate, repoPath: state.repoPath, current: restoring ? nil : repoURL) else {
+                    throw NSError(domain: "Faber.LiveWall", code: 1, userInfo: [
+                        NSLocalizedDescriptionKey: "The shared project changed. Reload it before saving."
+                    ])
+                }
+                try edit(&state)
+            }
             wallWriteFailed = false
             // Only a successful read may acknowledge a token from another process.
             lastWallStateModToken = nil
@@ -291,9 +299,11 @@ extension LiveWallViewModel {
     func persistStudioWallState(
         actionMessage: String? = nil,
         clearBannerError: Bool = false,
-        clearRepository: Bool = false
+        clearRepository: Bool = false,
+        deliberate: Bool = false,
+        restoring: Bool = false
     ) {
-        writeWallState { state in
+        writeWallState({ state in
             if clearRepository {
                 state.repoPath = nil
             } else if let repoPath = repoURL?.standardizedFileURL.path {
@@ -315,7 +325,7 @@ extension LiveWallViewModel {
             if clearBannerError {
                 state.clearBannerErrorIfMatching(platform: nil)
             }
-        }
+        }, deliberate: deliberate, restoring: restoring)
     }
 
     func recordStudioFrameSuccess(_ receipt: LiveCaptureReceipt, platform: LivePlatform) {

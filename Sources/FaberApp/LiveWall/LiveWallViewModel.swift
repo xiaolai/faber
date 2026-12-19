@@ -261,16 +261,16 @@ final class LiveWallViewModel {
         persistStudioWallState()
     }
 
-    private func nextStep(forward: Bool) -> Int? {
-        LiveWallPolicy.cursor(index: activeFlowStepIndex, count: selectedFlow?.steps.count ?? 0,
+    private func nextStep(forward: Bool) -> (index: Int, after: Bool)? {
+        LiveWallPolicy.move(index: activeFlowStepIndex, count: selectedFlow?.steps.count ?? 0,
                               after: isShowingFlowAfterState, forward: forward)
     }
 
     private func move(forward: Bool) {
-        guard let flow = selectedFlow, let index = nextStep(forward: forward) else { return }
-        activeFlowStepIndex = index
-        isShowingFlowAfterState.toggle()
-        let step = flow.steps[index]
+        guard let flow = selectedFlow, let next = nextStep(forward: forward) else { return }
+        activeFlowStepIndex = next.index
+        isShowingFlowAfterState = next.after
+        let step = flow.steps[next.index]
         selectedRouteId = isShowingFlowAfterState ? step.toRoute : step.fromRoute
         persistStudioWallState()
     }

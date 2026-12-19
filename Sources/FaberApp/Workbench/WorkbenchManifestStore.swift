@@ -117,7 +117,7 @@ extension WorkbenchViewModel {
             projectURL = repoURL
             openedManifestURL = document.source
             projectLoadError = nil
-            userDefaults.set(repoURL.path, forKey: Self.lastOpenedManifestKey)
+            userDefaults.set((document.source ?? repoURL).path, forKey: Self.lastOpenedManifestKey)
             rebuildFromManifest(loaded)
         } catch {
             projectLoadError = error.localizedDescription
@@ -136,9 +136,20 @@ extension WorkbenchViewModel {
               !saved.isEmpty else {
             return
         }
-        let url = permissionsManager?.resolveBookmarkedURL(for: saved) ?? URL(fileURLWithPath: saved)
-        if WorkbenchWorkflow.restoreProject(explicit: explicit, saved: !saved.isEmpty,
-                                            available: ProjectDocument(url).available) { loadProject(at: url) }
+        // The bookmark covers a directory. A selected manifest can live alongside
+        // a different default manifest, so retain its identity on relaunch.
+        let savedURL = URL(fileURLWithPath: saved).standardizedFileURL
+        let bookmarked = permissionsManager?.resolveBookmarkedURL(for: saved)
+        let document = ProjectDocument(bookmarked ?? savedURL)
+        let root = bookmarked ?? permissionsManager?.resolveBookmarkedURL(for: document.root.path) ?? document.root
+        let source = document.source.map {
+            root.appendingPathComponent($0.path.dropFirst(document.root.path.count).description)
+        }
+        let available = source.map { FileManager.default.fileExists(atPath: $0.path) }
+            ?? ProjectDocument(root).available
+        if WorkbenchWorkflow.restoreProject(explicit: explicit, saved: true, available: available) {
+            loadProject(at: source ?? root)
+        }
     }
 
     func rebuildFromManifest(_ manifest: FaberManifest) {

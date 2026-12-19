@@ -70,5 +70,7 @@ bool faber_wall_begin_action_v1(uint8_t op, bool busy, bool missing);
 bool faber_wall_receipt_v1(bool ok, bool identity, bool capture, uint64_t bytes, bool path);
 uint8_t faber_wall_operation_v1(uint8_t op, bool current, bool valid);
 uint8_t faber_wall_install_v1(bool repo, bool defaults, bool web, bool bundle);
+bool faber_wall_publish_v1(bool deliberate, bool bound, bool local, bool same);
+uint8_t faber_wall_cursor_face_v1(bool valid, bool after);
 uint8_t faber_wall_pick_v1(bool flow, bool found, bool has_step);
 uint8_t faber_wall_session_read_v1(bool failed, bool duplicate, bool prior);

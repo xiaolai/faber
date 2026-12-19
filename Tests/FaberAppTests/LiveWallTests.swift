@@ -1253,6 +1253,10 @@ struct LiveWallTests {
         #expect(model.pinnedIssues == [original])
         #expect(model.draftPinNote == "not yet saved")
         #expect(model.lastSessionError?.contains("project changed") == true)
+        model.persistStudioWallState()
+        model.recordStudioError(platform: .ios, action: "late", message: "stale")
+        model.clearStudioPlatformError(.ios)
+        #expect(model.wallWriteFailed)
         #expect(try Data(contentsOf: manager.liveWallStateStore.fileURL) == previous)
     }
 

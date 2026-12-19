@@ -68,12 +68,7 @@ extension LiveWallViewModel {
     private func commitPins(consumeDraft: Bool = false, _ edit: (inout LiveWallState) -> Void) -> Bool {
         var matched = false
         let receipt = writeWallState { state in
-            matched = LiveWallPolicy.pinWrite(repoPath: state.repoPath, current: repoURL)
-            guard matched else {
-                throw NSError(domain: "Faber.LiveWall", code: 1, userInfo: [
-                    NSLocalizedDescriptionKey: "The shared project changed. Reload it before editing pins."
-                ])
-            }
+            matched = true // The store checked the project while holding its write lock.
             edit(&state)
         }
         let action = LiveWallPolicy.pinReceipt(saved: receipt != nil, matched: matched, draft: consumeDraft)

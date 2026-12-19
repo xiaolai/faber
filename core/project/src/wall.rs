@@ -638,6 +638,20 @@ pub extern "C" fn faber_wall_pick_v1(flow: bool, found: bool, has_step: bool) ->
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_wall_publish_v1(
+    deliberate: bool,
+    bound: bool,
+    local: bool,
+    same: bool,
+) -> bool {
+    deliberate || (bound == local && faber_wall_pin_write_v1(bound, same))
+}
+#[no_mangle]
+pub extern "C" fn faber_wall_cursor_face_v1(valid: bool, after: bool) -> u8 {
+    u8::from(valid) * (1 + u8::from(!after))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -79,6 +79,8 @@ fn main() -> Result<(), &'static str> {
             faber_wall_session_read_v1(a == 1, c == 1, d == 1) as u64,
             faber_wall_install_v1(a == 1, c == 1, d == 1, e == 1) as u64,
             faber_wall_pick_v1(a == 1, c == 1, d == 1) as u64,
+            faber_wall_publish_v1(a == 1, c == 1, d == 1, e == 1) as u64,
+            faber_wall_cursor_face_v1(a == 1, c == 1) as u64,
         ];
         println!("{result:?}");
     }

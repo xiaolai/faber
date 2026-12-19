@@ -786,7 +786,8 @@ enum LiveCommands {
                 return CLIOutput(stdout: "Cleared pinned issues (\(report.issueCount) remaining).\n", stderr: "", exitCode: 0)
 
             case .export(let platform, let format, let appName, let outputPath, let json):
-                let resolvedFormat: LivePinnedIssueExportFormat = json ? .json : format
+                let resolvedFormat: LivePinnedIssueExportFormat = LiveWallPolicy.exportJSON(
+                    request: json ? true : nil, preferred: format == .json) ? .json : .markdown
                 let resolvedApp = appName ?? "Faber App"
                 let report = manager.pinsReport(platform: platform)
                 if let message = report.readError {
