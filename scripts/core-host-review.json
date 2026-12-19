@@ -890,9 +890,9 @@
     "sha256": "67deb74ef02a5cc45c1df840d741858199492e68cb9a6ab03707e71b0091a598"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Acquires a second read-only frame and accessibility bracket when Rust rejects the initial sample and the original deadline allows it.",
+    "reason": "Brackets accessibility reads with inspection frames and applies the original deadline to a bounded second sample.",
     "role": "adapter",
-    "sha256": "e761ec578f4c47a490a6760e3ec076466761d9f6f70c4ca83cd9917dc32852ea"
+    "sha256": "78fc6e5bed2c60050b717385d4c119f8c138e97850d5eea5e663212ee23142d3"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Delivers native pointer and keyboard input for guests admitted by Rust isolation checks.",
@@ -1310,9 +1310,9 @@
     "sha256": "6a73f28e802c0d3c74b79a067f8acfd90af7c3579dc33d7a141f6ce84392e97d"
   },
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
-    "reason": "Reads device accessibility trees with one rebound retry for killed Android dump processes.",
+    "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
     "role": "adapter",
-    "sha256": "5111cd9a3e5555dd477bcb7d4b5b446c27765509d63171125bbb1b533529b891"
+    "sha256": "3a902d6f9c504dd96e900e0629f4cc0e7700831e68401f19261079ef2842502e"
   },
   "Sources/FaberRuntime/Drivers/MobileVideo.swift": {
     "reason": "Reads WDA and simulator frame streams with Rust frame, freshness and readiness checks.",
@@ -1320,9 +1320,9 @@
     "sha256": "faa0adad508cbf8dab64bdd63b6a5859f5dd4705a4d3e4da74458b87dea30082"
   },
   "Sources/FaberRuntime/Drivers/NativeObservationDriver.swift": {
-    "reason": "NativeFrame and the native driver interface describe capture, tree, log and input operations.",
+    "reason": "Provides distinct platform capture hooks for inspection evidence and live preview.",
     "role": "contract",
-    "sha256": "1244e49e5486e47846d0c4520f0e44ac100315d0c620619cd0035efe2c964487"
+    "sha256": "afef56ebcb0c1ea64cc88a2923ef332997b10a3e38dd6575592b686445b82a17"
   },
   "Sources/FaberRuntime/Drivers/ParityPreviewDriver.swift": {
     "reason": "Collects engine identity, capture and scroll evidence for Rust acceptance checks.",
