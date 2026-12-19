@@ -835,6 +835,7 @@ final class DaemonRouter: Sendable {
                 // A new action must pass before we journal a possible dispatch.
                 if try !ledger.hasRecordedAction(request.actionId),
                    let current = try ledger.sessions().first(where: { $0.session == id }) {
+                    try requireLiveConsole(current)
                     try requireCapability(.act, for: current, thenInspect: request.thenInspect == true)
                 }
                 let receipt = try ledger.performAction(request) {
@@ -880,10 +881,8 @@ final class DaemonRouter: Sendable {
                 return try checkpoint(op, current)
             case "console.input", "preview.input":
                 let request = try value.decode(PreviewInputRequest.self)
-                guard request.session == id,
-                      faber_console_transition_v1(0, request.epoch == current.epoch,
-                        media.overlay(id, epoch: current.epoch) != nil, media.matches(request), false) == 1,
-                      let sessions = runtime as? RuntimeSessions else {
+                try requireLiveConsole(current, input: request)
+                guard let sessions = runtime as? RuntimeSessions else {
                     throw JSONRPCError.invalid("Preview is stale or unavailable. Refresh the live frame.")
                 }
                 try requireCapability(.capture, for: current)

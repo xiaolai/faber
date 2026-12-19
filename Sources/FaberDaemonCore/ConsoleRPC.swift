@@ -15,21 +15,35 @@ extension SQLiteLedger {
     func consoleNotes(_ request: ConsoleOverlayRequest, replay: Bool = false,
                       saving note: ConsoleAnnotation? = nil) throws -> [ConsoleAnnotation] {
         let key = [request.session, String(request.epoch)]
-        return try transaction {
-            if let note {
-                let encoded = String(decoding: try JSONEncoder().encode(note), as: UTF8.self)
-                try query(.appendConsoleNote, [note.id] + key + [note.token, encoded])
-            }
+        func readNotes() throws -> [ConsoleAnnotation] {
             let rows = try query(replay ? .consoleReplay : .consoleNotes,
                                  replay ? key + [request.token ?? ""] : key)
             return try rows.map { row in
                 try JSONDecoder().decode(ConsoleAnnotation.self, from: Data((row[0] ?? "").utf8))
             }
         }
+        // Polls from visible tiles do not need a write transaction.
+        guard let note else { return try lock.withLock { try readNotes() } }
+        let encoded = String(decoding: try JSONEncoder().encode(note), as: UTF8.self)
+        return try transaction {
+            try query(.appendConsoleNote, [note.id] + key + [note.token, encoded])
+            return try readNotes()
+        }
     }
 }
 
 extension DaemonRouter {
+    func requireLiveConsole(_ current: Session, input: PreviewInputRequest? = nil) throws {
+        let frozen = media.overlay(current.session, epoch: current.epoch) != nil
+        // AX actions have their own snapshot checks inside the action journal.
+        let bound = input.map { $0.session == current.session && $0.epoch == current.epoch } ?? true
+        let matches = input.map { media.matches($0) } ?? true
+        guard faber_console_transition_v1(0, bound, frozen, matches, false) == 1 else {
+            throw JSONRPCError.invalid(frozen ? "Input not sent. Dismiss the annotation layer first."
+                : "Preview is stale or unavailable. Refresh the live frame.")
+        }
+    }
+
     func console(_ operation: ConsoleOperation, _ request: ConsoleOverlayRequest) throws -> JSONValue {
         let id = request.session
         guard !id.isEmpty else { throw JSONRPCError.invalid() }

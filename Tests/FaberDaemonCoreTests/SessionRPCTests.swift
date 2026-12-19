@@ -226,6 +226,12 @@ struct SessionRPCTests {
         }
         #expect(throws: (any Error).self) { try tap(session.epoch + 1) }
         #expect(throws: (any Error).self) { try tap(session.epoch, width: 321) }
+        let start = ConsoleOverlayRequest(session: session.session, epoch: session.epoch, seq: initial.header.seq)
+        let frozen = try client.call("overlay.activate", params: JSONValue(encoding: start)).decode(ConsoleOverlayState.self)
+        #expect(frozen.image == initial.payload)
+        #expect(throws: (any Error).self) { try tap(session.epoch) }
+        let release = ConsoleOverlayRequest(session: session.session, epoch: session.epoch, token: try #require(frozen.token))
+        _ = try client.call("overlay.dismiss", params: JSONValue(encoding: release))
         #expect(await transport.dispatches() == 0)
         struct Reply: Decodable { let dispatched: Bool; let effect: String }
         let response = try tap(session.epoch).decode(Reply.self)

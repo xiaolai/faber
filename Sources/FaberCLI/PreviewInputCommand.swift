@@ -68,6 +68,10 @@ enum PreviewInputCommand {
     }
 
     private static func failure(rpcCode: Int? = nil) -> CLIOutput {
+        if rpcCode == -32602 {
+            let refused = #"{"ok":false,"verified":false,"effect":"unverified","dispatched":false,"outcome":"rejected","retryable":false,"rpcCode":-32602,"hint":"Check overlay.status and the current session and frame."}"#
+            return CLIOutput(stdout: refused + "\n", stderr: "", exitCode: 1)
+        }
         let code = rpcCode.map { ",\"rpcCode\":\($0)" } ?? ""
         let receipt = #"{"ok":false,"verified":false,"effect":"unverified","outcome":"unknown","retryable":false,"hint":"Inspect a fresh frame before further input. Never replay this action."\#(code)}"#
         return CLIOutput(stdout: receipt + "\n", stderr: "", exitCode: 1)
