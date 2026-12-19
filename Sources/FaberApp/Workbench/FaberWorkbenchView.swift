@@ -403,6 +403,12 @@ struct FaberWorkbenchSidebarView: View {
                                         .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
                                 }
                             }
+                            if viewModel.unsyncedPinIDs.contains(pin.pinId) {
+                                Label("Not synced", systemImage: "exclamationmark.triangle")
+                                    .font(.caption2)
+                                    .foregroundStyle(.orange)
+                                    .help("The daemon has not confirmed this pin. It may only be available in this window.")
+                            }
                             if let note = pin.note {
                                 Text(note)
                                     .font(.caption2)
