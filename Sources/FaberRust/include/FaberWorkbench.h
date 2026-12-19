@@ -59,3 +59,12 @@ typedef struct { double values[6]; } FaberPinTransform;
 FaberPinSelection faber_pin_select_v1(const FaberPinNode *nodes, size_t count,
                                      double nx, double ny, double width, double height, FaberPinTransform transform);
 bool faber_pin_finding_v1(bool measured, bool matching, bool muted, bool runtime);
+
+bool faber_pin_reply_v1(bool context, bool identity, bool pending, bool present);
+uint8_t faber_preview_effect_v1(bool current, bool same, bool scroll, bool previous);
+uint8_t faber_rebind_v1(bool changed, bool media);
+uint8_t faber_phone_rank_v1(uint64_t platform);
+bool faber_remove_column_v1(uint64_t count, bool member);
+bool faber_era_match_v1(bool direct, bool apple, uint64_t platform);
+uint8_t faber_workspace_mode_v1(bool icon, bool atlas);
+uint8_t faber_focus_rank_v1(bool selected, bool frame, bool session);

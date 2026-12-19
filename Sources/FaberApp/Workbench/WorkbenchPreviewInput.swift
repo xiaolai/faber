@@ -61,11 +61,13 @@ extension WorkbenchViewModel {
     /// Never retry or redirect an action to another target after a context change.
     func enqueuePreviewInput(_ action: ActRequest.Action, from source: PreviewInputSource) {
         var merged: ActRequest.Action?
-        if let (lastSource, last) = previewQueue.last, source == lastSource,
-           action.op == .scroll, last.op == .scroll, let a = last.delta, let b = action.delta {
+        let effect = WorkbenchWorkflow.previewEffect(current: previewInputSource(for: source.targetID) == source,
+            same: previewQueue.last?.0 == source, scroll: action.op == .scroll, previous: previewQueue.last?.1.op == .scroll)
+        guard effect != .reject else { return }
+        if effect == .merge, let a = previewQueue.last?.1.delta, let b = action.delta {
             merged = try? ActRequest.Action(op: .scroll, norm: action.norm, delta: [a[0] + b[0], a[1] + b[1]])
         }
-        switch WorkbenchWorkflow.input(current: previewInputSource(for: source.targetID) == source,
+        switch WorkbenchWorkflow.input(current: true,
                                        merge: merged != nil, count: previewQueue.count) {
         case .append: break
         case .reject: return
@@ -85,7 +87,7 @@ extension WorkbenchViewModel {
         previewDispatch = Task { @MainActor [weak self] in
             while let self, !self.previewQueue.isEmpty {
                 let (source, action) = self.previewQueue.removeFirst()
-                guard self.previewInputSource(for: source.targetID) == source else { continue }
+                guard WorkbenchWorkflow.previewEffect(current: self.previewInputSource(for: source.targetID) == source) == .dispatch else { continue }
                 do {
                     let request = try PreviewInputRequest(session: source.session, epoch: source.epoch,
                         width: source.width, height: source.height, action: action)
@@ -101,7 +103,7 @@ extension WorkbenchViewModel {
                     try await self.daemonClient.previewInput(request)
                 } catch {
                     self.previewQueue.removeAll { $0.0 == source }
-                    guard self.previewInputSource(for: source.targetID) == source else { continue }
+                    guard WorkbenchWorkflow.previewEffect(current: self.previewInputSource(for: source.targetID) == source) == .dispatch else { continue }
                     await self.handlePostDispatchFailure(error, targetId: source.targetID, actionKind: "preview.input")
                 }
             }

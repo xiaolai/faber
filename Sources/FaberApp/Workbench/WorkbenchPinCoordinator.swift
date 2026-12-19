@@ -130,6 +130,7 @@ extension WorkbenchViewModel {
                 let snapshot = target.latestObservation?.snapshot
                 let epoch = target.epoch
                 let localID = record.pinId
+                let context = projectContext
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     do {
@@ -149,16 +150,20 @@ extension WorkbenchViewModel {
                             measuredRuleIds: record.measuredRuleIds,
                             note: record.note
                         )
+                        let index = self.pins.firstIndex(of: record)
+                        guard WorkbenchWorkflow.acceptPinReply(
+                            current: context == self.projectContext,
+                            identity: daemonPin.projectId == record.projectId && daemonPin.targetId == record.targetId
+                                && daemonPin.session == sid && daemonPin.screenId == record.screenId,
+                            pending: self.unsyncedPinIDs.contains(localID), present: index != nil
+                        ), let index else { return }
                         self.unsyncedPinIDs.remove(localID)
-                        if let idx = self.pins.firstIndex(where: { $0.pinId == localID }) {
-                            self.pins[idx] = daemonPin
-                        } else {
-                            self.replacePin(daemonPin)
-                        }
+                        self.pins[index] = daemonPin
                         if self.selectedPinId == localID {
                             self.selectedPinId = daemonPin.pinId
                         }
                     } catch {
+                        guard context == self.projectContext, self.pins.contains(record) else { return }
                         self.lastPinFeedback = error.localizedDescription
                     }
                 }
@@ -203,16 +208,25 @@ extension WorkbenchViewModel {
 
     /// Re-runs pin verification. A connected daemon wins. Otherwise the latest observation decides the inline badge.
     func reverifyPin(id: String) async {
-        guard pins.contains(where: { $0.pinId == id }) else { return }
+        guard let original = pins.first(where: { $0.pinId == id }) else { return }
+        let context = projectContext
         if daemonConnected, let updated = try? await daemonClient.verifyPin(pinId: id) {
-            replacePin(updated)
+            let index = pins.firstIndex(where: { $0.pinId == id })
+            guard WorkbenchWorkflow.acceptPinReply(
+                current: context == projectContext,
+                identity: updated.pinId == id && updated.projectId == original.projectId && updated.targetId == original.targetId,
+                pending: index.map { pins[$0] == original } ?? false, present: index != nil
+            ), let index else { return }
+            pins[index] = updated
             lastPinFeedback = updated.verifyState.map(PinVerifyBadge.title) ?? "Re-verified"
             await refreshSessionsFromDaemon(preservingErrors: true)
+            guard projectContext == context else { return }
             if let refreshed = targetState(id: updated.targetId), let sid = refreshed.sessionId {
                 await refreshInspectionAndAudit(targetId: refreshed.id, sessionId: sid, epoch: refreshed.epoch)
             }
             return
         }
+        guard context == projectContext, pins.contains(original) else { return }
         let state = localPinVerification(id: id)
         let after = pins.first(where: { $0.pinId == id })?.afterSha256
         setPinVerification(id: id, verifyState: state, afterSha: after)
@@ -252,11 +266,17 @@ extension WorkbenchViewModel {
         unsyncedPinIDs.insert(id)
         if daemonConnected {
             let client = daemonClient
+            let context = projectContext
             Task { @MainActor [weak self] in
-                if let synced = try? await client.resolvePin(pinId: id) {
-                    self?.unsyncedPinIDs.remove(id)
-                    self?.replacePin(synced)
-                }
+                guard let synced = try? await client.resolvePin(pinId: id), let self else { return }
+                let index = self.pins.firstIndex(of: updated)
+                guard WorkbenchWorkflow.acceptPinReply(
+                    current: context == self.projectContext,
+                    identity: synced.pinId == id && synced.projectId == updated.projectId && synced.status == .resolved,
+                    pending: self.unsyncedPinIDs.contains(id), present: index != nil
+                ), let index else { return }
+                self.unsyncedPinIDs.remove(id)
+                self.pins[index] = synced
             }
         }
     }
@@ -294,14 +314,6 @@ extension WorkbenchViewModel {
     }
 
     // MARK: - Private Hit Testing & Verification Helpers
-
-    private func replacePin(_ record: PinRecord) {
-        if let index = pins.firstIndex(where: { $0.pinId == record.pinId }) {
-            pins[index] = record
-        } else {
-            pins.insert(record, at: 0)
-        }
-    }
 
     private func localPinVerification(id: String) -> PinRecord.Verification {
         guard let pin = pins.first(where: { $0.pinId == id }),

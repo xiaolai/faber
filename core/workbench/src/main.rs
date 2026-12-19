@@ -83,6 +83,14 @@ fn main() -> ExitCode {
                     pin_sibling(d, a, b) as u8,
                     faber_pin_finding_v1(s, x, c, a) as u8,
                     pin_limit(nums[0]),
+                    faber_pin_reply_v1(a, b, c, s) as u8,
+                    faber_preview_effect_v1(a, b, c, s),
+                    faber_rebind_v1(a, b),
+                    faber_phone_rank_v1(nums[0]),
+                    faber_remove_column_v1(nums[0], a) as u8,
+                    faber_era_match_v1(a, b, nums[0]) as u8,
+                    faber_workspace_mode_v1(a, b),
+                    faber_focus_rank_v1(a, b, c),
                 ];
                 format!(r#","policy":{policy:?}"#)
             }

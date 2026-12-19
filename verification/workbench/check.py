@@ -17,6 +17,8 @@ def main(model, rust):
              for n, d, s, x, a, b, c, platform, stage in itertools.product((0, 1, 2), *([flag] * 6), range(3), range(7))]
     rows += [(n, d, s, x, 0, 0, 1, 0, a, b, c)
              for n, d, s, x, a, b, c in itertools.product(range(8), *([flag] * 6))]
+    rows += [(n, d, s, x, 2, 0, 1, 1, a, b, c)
+             for n, d, s, x, a, b, c in itertools.product(range(1, 9), *([flag] * 6))]
     data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     def run(*args):
         return subprocess.check_output(args, text=True, input=data, timeout=60).splitlines()
@@ -43,6 +45,10 @@ def main(model, rust):
         expected_policy.extend([sync[generation] if d else 0, lifecycle[generation] if d else 0,
                                 1 if a else 2 if b and (c or not d) else 0])
         expected_policy.extend([a*b*(1-c), x*(1-c) if d else s, (1-d)*max(a,b), a*s*x*(1-c), min(n,3)])
+        expected_policy.extend([a*b*c*s, a*(1+b*c*s), a*(1+b),
+                                {2:0, 3:1, 6:2, 7:3}.get(n,4), int(n>1 and a),
+                                int(a or b and n in (1,2)), 1 if a else 2*b,
+                                0 if a else 1 if b or c else 2])
         if policy != expected_policy:
             raise ValueError((row, policy, expected_policy))
         if json.loads(got) != dict(admission=admission, scope=scope, broadcast=broadcast, policy=policy):

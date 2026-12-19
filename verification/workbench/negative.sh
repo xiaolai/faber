@@ -18,3 +18,10 @@ if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&
     exit 1
 fi
 grep -F 'error: `pin_finding` has goals' "$scratch/log"
+cp "$here/src/main.rt" "$scratch/workbench/src/main.rt"
+sed -i 's/context == 1 \&\& identity == 1/context == 0 \&\& identity == 1/' "$scratch/workbench/src/main.rt"
+if bash "$scratch/workbench/prove.sh" "$1" "$scratch/mutant" >"$scratch/log" 2>&1; then
+    echo "A stale pin receipt was accepted" >&2
+    exit 1
+fi
+grep -F 'error: `pin_reply` has goals' "$scratch/log"

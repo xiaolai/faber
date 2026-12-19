@@ -238,6 +238,87 @@ pub fn pin_limit(n:u64) -> u64
     if n < 3 { n } else { 3 }
 }
 
+#[total]
+pub fn pin_reply(context:u64,identity:u64,pending:u64,present:u64) -> u64
+    ensures { result ≡ 1 → (context ≡ 1) × (identity ≡ 1) }
+    ensures { result ≡ 1 → (pending ≡ 1) × (present ≡ 1) }
+    ensures { context ≡ 0 → result ≡ 0 }
+    ensures { context ≡ 1 → identity ≡ 1 → pending ≡ 1 → present ≡ 1 → result ≡ 1 }
+{
+    if context == 1 && identity == 1 && pending == 1 && present == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn preview_effect(current:u64,same:u64,scroll:u64,previous:u64) -> u64
+    ensures { current ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 2 → (current ≡ 1) × (same ≡ 1) }
+    ensures { result ≡ 2 → (scroll ≡ 1) × (previous ≡ 1) }
+    ensures { current ≡ 1 → same ≡ 1 → scroll ≡ 1 → previous ≡ 1 → result ≡ 2 }
+    ensures { current ≡ 1 → previous ≡ 0 → result ≡ 1 }
+{
+    if current != 1 { 0 } else if same == 1 && scroll == 1 && previous == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn rebind(changed:u64,media:u64) -> u64
+    ensures { changed ≡ 0 → result ≡ 0 }
+    ensures { changed ≡ 1 → media ≡ 1 → result ≡ 2 }
+    ensures { changed ≡ 1 → media ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → media ≡ 1 }
+{
+    if changed != 1 { 0 } else if media == 1 { 2 } else { 1 }
+}
+
+#[total]
+pub fn phone_rank(platform:u64) -> u64
+    ensures { platform ≡ 2 → result ≡ 0 }
+    ensures { platform ≡ 3 → result ≡ 1 }
+    ensures { platform ≡ 6 → result ≡ 2 }
+    ensures { platform ≡ 7 → result ≡ 3 }
+    ensures { result ≤ 4 }
+{
+    if platform == 2 { 0 } else if platform == 3 { 1 } else if platform == 6 { 2 } else if platform == 7 { 3 } else { 4 }
+}
+
+#[total]
+pub fn remove_column(n:u64,member:u64) -> u64
+    ensures { result ≡ 1 → (1 < n) × (member ≡ 1) }
+    ensures { n ≤ 1 → result ≡ 0 }
+    ensures { 1 < n → member ≡ 1 → result ≡ 1 }
+{
+    if n > 1 && member == 1 { 1 } else { 0 }
+}
+
+#[total]
+pub fn era_match(direct:u64,apple:u64,platform:u64) -> u64
+    ensures { direct ≡ 1 → result ≡ 1 }
+    ensures { direct ≡ 0 → apple ≡ 0 → result ≡ 0 }
+    ensures { direct ≡ 0 → result ≡ 1 → (platform ≡ 1) ⊎ (platform ≡ 2) }
+    ensures { apple ≡ 1 → platform ≡ 1 → result ≡ 1 }
+    ensures { apple ≡ 1 → platform ≡ 2 → result ≡ 1 }
+{
+    if direct == 1 { 1 } else if apple == 1 && ((platform == 1) | (platform == 2)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn mode(icon:u64,atlas:u64) -> u64
+    ensures { icon ≡ 1 → result ≡ 1 }
+    ensures { icon ≡ 0 → atlas ≡ 1 → result ≡ 2 }
+    ensures { icon ≡ 0 → atlas ≡ 0 → result ≡ 0 }
+{
+    if icon == 1 { 1 } else if atlas == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn focus_rank(selected:u64,frame:u64,session:u64) -> u64
+    ensures { selected ≡ 1 → result ≡ 0 }
+    ensures { selected ≡ 0 → frame ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → session ≡ 1 → result ≡ 1 }
+    ensures { selected ≡ 0 → frame ≡ 0 → session ≡ 0 → result ≡ 2 }
+{
+    if selected == 1 { 0 } else if (frame == 1) | (session == 1) { 1 } else { 2 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -257,13 +338,15 @@ fn main() {
         let c:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
         let level = scope(platform, declared);
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(count, duplicate, same, cross), level, broadcast(level, selected, current),
            frame(duplicate,platform,declared,selected,current,count), queue(same,cross,count),
            commit(duplicate,same,cross,a,b), change(a,b,c,cross), scenario(duplicate,same,cross,a,b,c),
            inspect(current,duplicate,same,cross),result_step(a,b,c,duplicate,declared,count),
            matrix(a,b,c,platform,cross),session(duplicate,same,cross,declared,count,a),
            sync_next(current,duplicate,same,cross), lifecycle(current,duplicate,same,cross,a,b),
            runtime_failure(a,b,c,duplicate),pin_hit(a,b,c),pin_before(duplicate,same,cross,c),
-           pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count));
+           pin_sibling(duplicate,a,b),pin_finding(same,cross,c,a),pin_limit(count),
+           pin_reply(a,b,c,same),preview_effect(a,b,c,same),rebind(a,b),phone_rank(count),
+           remove_column(count,a),era_match(a,b,count),mode(a,b),focus_rank(a,b,c));
     }
 }

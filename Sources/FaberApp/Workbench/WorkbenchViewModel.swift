@@ -176,7 +176,7 @@ final class WorkbenchViewModel {
     func orderedCompareCandidates(for deviceClass: WorkbenchDeviceClass) -> [WorkbenchTargetState] {
         let matching = targets.filter { $0.deviceClass == deviceClass }
         guard deviceClass == .phone else { return matching }
-        return matching.sorted { phoneCompareRank($0) < phoneCompareRank($1) }
+        return matching.sorted { WorkbenchWorkflow.phoneRank($0.platform) < WorkbenchWorkflow.phoneRank($1.platform) }
     }
 
     var phoneClassCompareCaption: String {
@@ -399,8 +399,12 @@ final class WorkbenchViewModel {
     func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
         selectedDeviceClass = deviceClass
         let matching = orderedCompareCandidates(for: deviceClass)
-        if !matching.contains(where: { $0.id == focusedTargetId }),
-           let preferred = matching.first(where: { $0.lastGoodFrame != nil || $0.sessionId != nil }) ?? matching.first {
+        let focused = focusedTargetId
+        func rank(_ item: WorkbenchTargetState) -> UInt8 {
+            WorkbenchWorkflow.focusRank(selected: item.id == focused, frame: item.lastGoodFrame != nil,
+                                        session: item.sessionId != nil)
+        }
+        if let preferred = matching.min(by: { rank($0) < rank($1) }), preferred.id != focused {
             focusTarget(preferred.id)
         }
         if !allowCrossClassCompare {
@@ -440,7 +444,7 @@ final class WorkbenchViewModel {
     }
 
     func removeCompareTarget(_ targetId: String) {
-        guard compareTargetIds.count > 1 else { return }
+        guard WorkbenchWorkflow.removeColumn(count: compareTargetIds.count, member: compareTargetIds.contains(targetId)) else { return }
         compareTargetIds.removeAll { $0 == targetId }
     }
 
@@ -515,15 +519,5 @@ final class WorkbenchViewModel {
             captureOnly: captureOnly
         )
         runLedger.insert(entry, at: 0)
-    }
-
-    private func phoneCompareRank(_ target: WorkbenchTargetState) -> Int {
-        switch target.platform {
-        case .ios: 0
-        case .android: 1
-        case .harmony: 2
-        case .web: 3
-        default: 4
-        }
     }
 }

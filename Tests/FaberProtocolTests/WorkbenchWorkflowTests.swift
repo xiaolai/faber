@@ -2,6 +2,27 @@ import FaberProtocol
 import Testing
 
 struct WorkbenchWorkflowTests {
+    @Test func hostEventBoundaries() {
+        typealias Flow = WorkbenchWorkflow
+        #expect(!Flow.acceptPinReply(current: false, identity: true, pending: true, present: true))
+        #expect(!Flow.acceptPinReply(current: true, identity: true, pending: true, present: false))
+        #expect(Flow.acceptPinReply(current: true, identity: true, pending: true, present: true))
+        #expect(Flow.previewEffect(current: false, same: true, scroll: true, previous: true) == .reject)
+        #expect(Flow.previewEffect(current: true, same: true, scroll: true, previous: true) == .merge)
+        #expect(Flow.rebind(changed: true, media: true) == .clearMedia)
+        #expect(Flow.rebind(changed: false, media: true) == .keep)
+        #expect(Flow.workspace(icon: true, atlas: false) == .icon)
+        #expect(Flow.workspace(icon: false, atlas: true) == .atlas)
+        #expect(Flow.eraMatches(.macos, keys: ["apple"]))
+        #expect(Flow.eraMatches(.ios, keys: ["apple"]))
+        #expect(!Flow.eraMatches(.android, keys: ["apple"]))
+        #expect([FaberPlatform.ios, .android, .harmony, .web, .linux].map(Flow.phoneRank) == [0, 1, 2, 3, 4])
+        #expect(!Flow.removeColumn(count: 1, member: true))
+        #expect(!Flow.removeColumn(count: 2, member: false))
+        #expect(Flow.removeColumn(count: 2, member: true))
+        #expect(Flow.focusRank(selected: true, frame: false, session: false) == 0)
+    }
+
     @Test func synchronizationAndLifecycleEffects() {
         #expect(WorkbenchEffects.next(.enter, current: true, more: false, ready: false) == .list)
         #expect(WorkbenchEffects.next(.listed, current: true, more: false, ready: false) == .capabilities)

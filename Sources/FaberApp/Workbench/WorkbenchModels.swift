@@ -45,10 +45,11 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     /// Migrates persisted `@AppStorage("faber.ui.activeWorkspace")` values into the 2-mode shell:
     /// legacy `"iconStudio"` maps to `.workbench` with the `.icon` (`App Icon`) lens active.
     static func resolvePersistedDirectMode(rawValue: String) -> (mode: WorkbenchMode, initialLens: WorkbenchLens?) {
-        switch rawValue {
-        case WorkbenchMode.iconStudio.rawValue:
+        switch WorkbenchWorkflow.workspace(icon: rawValue == WorkbenchMode.iconStudio.rawValue,
+                                           atlas: rawValue == WorkbenchMode.designAtlas.rawValue) {
+        case .icon:
             return (.workbench, .icon)
-        case WorkbenchMode.designAtlas.rawValue:
+        case .atlas:
             return (.designAtlas, nil)
         default:
             return (.workbench, nil)
@@ -281,10 +282,11 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     mutating func bindSession(_ id: String?) {
-        guard sessionId != id else { return }
+        let decision = WorkbenchWorkflow.rebind(changed: sessionId != id, media: lastError == mediaError)
+        guard decision != .keep else { return }
         sessionId = id
         mediaTicket = nil
-        if lastError == mediaError { lastError = nil }
+        if decision == .clearMedia { lastError = nil }
         mediaError = nil
         epoch = 0
         frameGeneration = 0

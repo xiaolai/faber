@@ -56,9 +56,8 @@ enum WorkbenchManifestStore {
 extension WorkbenchViewModel {
     func noteEraShift(platformKey: String) {
         eraShiftPlatformKeys.insert(platformKey)
-        if platformKey == "apple" {
-            eraShiftPlatformKeys.insert("macos")
-            eraShiftPlatformKeys.insert("ios")
+        for platform in FaberPlatform.allCases where WorkbenchWorkflow.eraMatches(platform, keys: [platformKey]) {
+            eraShiftPlatformKeys.insert(platform.rawValue)
         }
         retagReviewFindings()
     }
@@ -215,9 +214,7 @@ extension WorkbenchViewModel {
     var projectYAMLForAtlas: String? { projectYAMLText }
 
     private func eraShiftApplies(to platform: FaberPlatform) -> Bool {
-        if eraShiftPlatformKeys.contains(platform.rawValue) { return true }
-        if eraShiftPlatformKeys.contains("apple"), platform == .macos || platform == .ios { return true }
-        return false
+        WorkbenchWorkflow.eraMatches(platform, keys: eraShiftPlatformKeys)
     }
 
     private var faberYAMLURL: URL? {
