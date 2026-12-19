@@ -89,13 +89,8 @@ enum GateAuditCommands {
     private static func detectMultiPlatformSpikeDirectories(at rootURL: URL) -> [(PlatformID, URL)]? {
         let fm = FileManager.default
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: rootURL.path, isDirectory: &isDir), isDir.boolValue else {
-            return nil
-        }
-        let rootLock = rootURL.appendingPathComponent("faber.lock.json")
-        if fm.fileExists(atPath: rootLock.path) {
-            return nil
-        }
+        let directory = fm.fileExists(atPath: rootURL.path, isDirectory: &isDir) && isDir.boolValue
+        let locked = fm.fileExists(atPath: rootURL.appendingPathComponent("faber.lock.json").path)
 
         var children: [(PlatformID, URL)] = []
         for platform in PlatformID.allCases.sorted(by: { $0.rawValue < $1.rawValue }) {
@@ -105,7 +100,7 @@ enum GateAuditCommands {
                 children.append((platform, childDir))
             }
         }
-        return children.isEmpty ? nil : children
+        return faber_cli_worktree_v1(directory, locked, !children.isEmpty) ? children : nil
     }
 
     private static func prefixAggregatedPath(_ rawPath: String, platform: PlatformID) -> String {
@@ -239,10 +234,12 @@ enum GateAuditCommands {
             for (relPath, rec) in sub.provenance.verifiedFiles {
                 verifiedFiles["\(platform.rawValue)/\(relPath)"] = rec
             }
-            if sub.tiers["tier2"] == "PASS" || sub.tiers["tier2"] == "FAIL" { anyTier2Evaluated = true }
-            if sub.tiers["tier2"] == "FAIL" && !sub.findings.contains(where: { $0.tier == "tier2" }) {
-                anyTier2NonSuppressibleFail = true
-            }
+            let proof = faber_cli_proof_v1(
+                sub.tiers["tier2"] == "PASS", sub.tiers["tier2"] == "FAIL",
+                sub.findings.contains { $0.tier == "tier2" }
+            )
+            if proof != 0 { anyTier2Evaluated = true }
+            if proof == 2 { anyTier2NonSuppressibleFail = true }
         }
 
         var allFindings = rawFindings

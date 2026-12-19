@@ -68,3 +68,13 @@ size_t faber_repo_slug_v1(const char *value, uint8_t *output, size_t capacity);
 
 bool faber_digest_adopt_v1(bool present, bool valid, bool safe, bool earlier);
 bool faber_digest_proposed_v1(bool present, bool moved);
+
+bool faber_cli_worktree_v1(bool directory, bool locked, bool children);
+uint8_t faber_cli_proof_v1(bool passed, bool failed, bool finding);
+bool faber_cli_folder_v1(bool declared, bool missing, bool unscoped);
+bool faber_cli_path_v1(bool same, bool ancestor);
+bool faber_cli_route_v1(bool slash, bool authority, bool parent, size_t count);
+bool faber_cli_token_order_v1(bool lhs, bool rhs, bool more, bool equal, bool alphabetical);
+// mac records followed by ios records. Each carries six UInt64LE length-prefixed
+// UTF-8 fields in order (rule, path, line, snippet, severity, confidence).
+bool faber_cli_apple_duplicates_v1(const uint8_t *input, size_t size, size_t mac, size_t ios, uint8_t *flags);

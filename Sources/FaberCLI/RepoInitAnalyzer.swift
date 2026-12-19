@@ -240,9 +240,8 @@ enum RepoInitAnalyzer {
             .sorted { lhs, rhs in
                 let lhsInTokens = cssTokenFilePrefixes.contains(lhs.key)
                 let rhsInTokens = cssTokenFilePrefixes.contains(rhs.key)
-                if lhsInTokens != rhsInTokens { return lhsInTokens }
-                if lhs.value != rhs.value { return lhs.value > rhs.value }
-                return lhs.key < rhs.key
+                return faber_cli_token_order_v1(lhsInTokens, rhsInTokens, lhs.value > rhs.value,
+                                                lhs.value == rhs.value, lhs.key < rhs.key)
             }
             .prefix(8)
             .map { "--\($0.key)-" }
@@ -399,16 +398,14 @@ enum RepoInitAnalyzer {
                 while normalized.count > 1 && normalized.hasSuffix("/") {
                     normalized.removeLast()
                 }
-                guard normalized.hasPrefix("/"),
-                      !normalized.hasPrefix("//"),
-                      !normalized.contains("..")
-                else { continue }
+                guard faber_cli_route_v1(normalized.hasPrefix("/"), raw.hasPrefix("//"),
+                                         normalized.contains(".."), paths.count) else { continue }
                 if seen.insert(normalized).inserted {
                     paths.append(normalized)
                 }
             }
         }
-        return Array(paths.prefix(16))
+        return paths
     }
 
     private struct LinuxClient {

@@ -2172,6 +2172,138 @@ pub fn gtk_shell(window:u64,owner:u64,binding:u64) -> u64
     if (window == 1) | ((owner == 1) & (binding == 0)) { 1 } else { 0 }
 }
 
+#[total]
+pub fn cli_worktree(directory:u64,locked:u64,children:u64) -> u64
+    ensures { directory ≡ 0 → locked ≡ 0 → children ≡ 0 → result ≡ 0 }
+    ensures { directory ≡ 0 → locked ≡ 0 → children ≡ 1 → result ≡ 0 }
+    ensures { directory ≡ 0 → locked ≡ 1 → children ≡ 0 → result ≡ 0 }
+    ensures { directory ≡ 0 → locked ≡ 1 → children ≡ 1 → result ≡ 0 }
+    ensures { directory ≡ 1 → locked ≡ 0 → children ≡ 0 → result ≡ 0 }
+    ensures { directory ≡ 1 → locked ≡ 0 → children ≡ 1 → result ≡ 1 }
+    ensures { directory ≡ 1 → locked ≡ 1 → children ≡ 0 → result ≡ 0 }
+    ensures { directory ≡ 1 → locked ≡ 1 → children ≡ 1 → result ≡ 0 }
+{
+    if (directory == 1) & (locked == 0) & (children == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cli_proof(passed:u64,failed:u64,finding:u64) -> u64
+    ensures { passed ≡ 0 → failed ≡ 0 → finding ≡ 0 → result ≡ 0 }
+    ensures { passed ≡ 0 → failed ≡ 0 → finding ≡ 1 → result ≡ 0 }
+    ensures { passed ≡ 0 → failed ≡ 1 → finding ≡ 0 → result ≡ 2 }
+    ensures { passed ≡ 0 → failed ≡ 1 → finding ≡ 1 → result ≡ 1 }
+    ensures { passed ≡ 1 → failed ≡ 0 → finding ≡ 0 → result ≡ 1 }
+    ensures { passed ≡ 1 → failed ≡ 0 → finding ≡ 1 → result ≡ 1 }
+    ensures { passed ≡ 1 → failed ≡ 1 → finding ≡ 0 → result ≡ 2 }
+    ensures { passed ≡ 1 → failed ≡ 1 → finding ≡ 1 → result ≡ 1 }
+{
+    if failed == 1 { if finding == 0 { 2 } else { 1 } } else { passed }
+}
+
+#[total]
+pub fn cli_folder(declared:u64,missing:u64,scope:u64) -> u64
+    ensures { declared ≡ 0 → missing ≡ 0 → scope ≡ 0 → result ≡ 1 }
+    ensures { declared ≡ 0 → missing ≡ 0 → scope ≡ 1 → result ≡ 1 }
+    ensures { declared ≡ 0 → missing ≡ 1 → scope ≡ 0 → result ≡ 1 }
+    ensures { declared ≡ 0 → missing ≡ 1 → scope ≡ 1 → result ≡ 1 }
+    ensures { declared ≡ 1 → missing ≡ 0 → scope ≡ 0 → result ≡ 0 }
+    ensures { declared ≡ 1 → missing ≡ 0 → scope ≡ 1 → result ≡ 1 }
+    ensures { declared ≡ 1 → missing ≡ 1 → scope ≡ 0 → result ≡ 1 }
+    ensures { declared ≡ 1 → missing ≡ 1 → scope ≡ 1 → result ≡ 1 }
+{
+    if (declared == 0) | (missing == 1) | (scope == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cli_path(same:u64,ancestor:u64) -> u64
+    ensures { same ≡ 0 → ancestor ≡ 0 → result ≡ 0 }
+    ensures { same ≡ 0 → ancestor ≡ 1 → result ≡ 1 }
+    ensures { same ≡ 1 → ancestor ≡ 0 → result ≡ 1 }
+    ensures { same ≡ 1 → ancestor ≡ 1 → result ≡ 1 }
+{
+    if (same == 1) | (ancestor == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cli_route(slash:u64,authority:u64,parent:u64,full:u64) -> u64
+    ensures { slash ≡ 0 → authority ≡ 0 → parent ≡ 0 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 0 → parent ≡ 0 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 0 → parent ≡ 1 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 0 → parent ≡ 1 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 1 → parent ≡ 0 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 1 → parent ≡ 0 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 1 → parent ≡ 1 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 0 → authority ≡ 1 → parent ≡ 1 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 0 → parent ≡ 0 → full ≡ 0 → result ≡ 1 }
+    ensures { slash ≡ 1 → authority ≡ 0 → parent ≡ 0 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 0 → parent ≡ 1 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 0 → parent ≡ 1 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 1 → parent ≡ 0 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 1 → parent ≡ 0 → full ≡ 1 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 1 → parent ≡ 1 → full ≡ 0 → result ≡ 0 }
+    ensures { slash ≡ 1 → authority ≡ 1 → parent ≡ 1 → full ≡ 1 → result ≡ 0 }
+{
+    if (slash == 1) & (authority == 0) & (parent == 0) & (full == 0) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cli_apple_rule(mac:u64,ios:u64) -> u64
+    ensures { mac ≡ 0 → ios ≡ 0 → result ≡ 0 }
+    ensures { mac ≡ 0 → ios ≡ 1 → result ≡ 2 }
+    ensures { mac ≡ 1 → ios ≡ 0 → result ≡ 1 }
+    ensures { mac ≡ 1 → ios ≡ 1 → result ≡ 1 }
+{
+    if mac == 1 { 1 } else if ios == 1 { 2 } else { 0 }
+}
+
+#[total]
+pub fn cli_apple_merge(matched:u64,budget:u64) -> u64
+    ensures { matched ≡ 0 → budget ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 0 → budget ≡ 1 → result ≡ 0 }
+    ensures { matched ≡ 1 → budget ≡ 0 → result ≡ 0 }
+    ensures { matched ≡ 1 → budget ≡ 1 → result ≡ 1 }
+{
+    if (matched == 1) & (budget == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn cli_token_order(lhs:u64,rhs:u64,more:u64,equal:u64,alphabetical:u64) -> u64
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 0 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 0 → rhs ≡ 1 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 0 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 0 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 0 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 0 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 0 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 1 → equal ≡ 0 → alphabetical ≡ 1 → result ≡ 1 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 0 → result ≡ 0 }
+    ensures { lhs ≡ 1 → rhs ≡ 1 → more ≡ 1 → equal ≡ 1 → alphabetical ≡ 1 → result ≡ 1 }
+{
+    if lhs == rhs { if equal == 1 { alphabetical } else { more } } else { lhs }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -2367,6 +2499,15 @@ fn main() {
                 swift_placeholder(v0,v1,v2),
                 gtk_response(v0,v1),
                 gtk_shell(v0,v1,v2));
+            println!("{} {} {} {} {} {} {} {}",
+                cli_worktree(v0,v1,v2),
+                cli_proof(v0,v1,v2),
+                cli_folder(v0,v1,v2),
+                cli_path(v0,v1),
+                cli_route(v0,v1,v2,v3),
+                cli_apple_rule(v0,v1),
+                cli_apple_merge(v0,v1),
+                cli_token_order(v0,v1,v2,v3,v4));
             println!("{} {} {} {} {} {} {} {}",
                 update_newer(v0,v1,v2,v3,v4,v5),
                 update_rank(v0,v1,v2,v3,v4,v5),

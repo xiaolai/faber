@@ -207,7 +207,7 @@ extension OrthogonalCommands {
         for candidate in withReal {
             let covered = kept.contains { parent in
                 let p = parent.real.hasSuffix("/") ? parent.real : parent.real + "/"
-                return candidate.real == parent.real || candidate.real.hasPrefix(p)
+                return faber_cli_path_v1(candidate.real == parent.real, candidate.real.hasPrefix(p))
             }
             if !covered {
                 kept.append(candidate)
@@ -234,26 +234,19 @@ extension OrthogonalCommands {
             var hasUnscopedTarget: Set<FaberPlatform> = []
             for target in manifest.targets.values {
                 let declared = target.sourcePaths ?? []
-                if declared.isEmpty {
-                    hasUnscopedTarget.insert(target.platform)
-                    pathsByPlatform[target.platform, default: []].insert(baseDir.path)
-                } else {
-                    for rel in declared {
-                        let candidate = baseDir.appendingPathComponent(rel).standardizedFileURL
-                        if fm.fileExists(atPath: candidate.path) {
-                            pathsByPlatform[target.platform, default: []].insert(candidate.path)
-                        }
-                    }
-                    if pathsByPlatform[target.platform]?.isEmpty != false {
-                        pathsByPlatform[target.platform, default: []].insert(baseDir.path)
-                    }
-                }
+                if declared.isEmpty { hasUnscopedTarget.insert(target.platform) }
+                let existing = declared.map { baseDir.appendingPathComponent($0).standardizedFileURL.path }
+                    .filter { fm.fileExists(atPath: $0) }
+                pathsByPlatform[target.platform, default: []].formUnion(existing)
             }
             if !pathsByPlatform.isEmpty {
                 return pathsByPlatform.keys
                     .sorted { $0.rawValue < $1.rawValue }
                     .map { platform in
-                        let dirs: [URL] = if hasUnscopedTarget.contains(platform) {
+                        let dirs: [URL] = if faber_cli_folder_v1(
+                            pathsByPlatform[platform] != nil, pathsByPlatform[platform]?.isEmpty != false,
+                            hasUnscopedTarget.contains(platform)
+                        ) {
                             [baseDir]
                         } else {
                             pruneNestedDirectories((pathsByPlatform[platform] ?? [baseDir.path]).map { URL(fileURLWithPath: $0) })
@@ -279,13 +272,6 @@ extension OrthogonalCommands {
         return []
     }
 
-    private static func appleCanonicalRuleKey(_ finding: [String: Any]) -> String {
-        let raw = ((finding["ruleId"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix("macos.") { return String(raw.dropFirst("macos.".count)) }
-        if raw.hasPrefix("ios.") { return String(raw.dropFirst("ios.".count)) }
-        return raw
-    }
-
     private static func repoRelativeFindingPath(_ rawPath: String, dir: URL, baseDir: URL) -> String {
         let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -301,13 +287,34 @@ extension OrthogonalCommands {
         return trimmed
     }
 
-    private static func appleDedupFingerprint(_ finding: [String: Any], repoRelPath: String) -> String {
-        let ruleKey = appleCanonicalRuleKey(finding)
-        let line = (finding["line"] as? Int) ?? 0
-        let snippet = ((finding["snippet"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let severity = ((finding["severity"] as? String) ?? "error").lowercased()
-        let confidence = ((finding["confidence"] as? String) ?? "measured").lowercased()
-        return "\(ruleKey)|\(repoRelPath)|\(line)|\(snippet)|\(severity)|\(confidence)"
+    static func appleDuplicates(
+        mac: [[String: Any]], macPaths: [String], ios: [[String: Any]], iosPaths: [String]
+    ) throws -> [UInt8] {
+        guard mac.count == macPaths.count, ios.count == iosPaths.count else {
+            throw CLIError.infra("Missing source path in shared Apple audit.")
+        }
+        guard !ios.isEmpty else { return [] }
+        var bytes: [UInt8] = []
+        func encode(_ value: String) {
+            var size = UInt64(value.utf8.count).littleEndian
+            withUnsafeBytes(of: &size) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: value.utf8)
+        }
+        for (findings, paths) in [(mac, macPaths), (ios, iosPaths)] {
+            for (finding, path) in zip(findings, paths) {
+                encode(finding["ruleId"] as? String ?? "")
+                encode(path)
+                encode(String(finding["line"] as? Int ?? 0))
+                encode(finding["snippet"] as? String ?? "")
+                encode(finding["severity"] as? String ?? "error")
+                encode(finding["confidence"] as? String ?? "measured")
+            }
+        }
+        var flags = [UInt8](repeating: 0, count: ios.count)
+        guard faber_cli_apple_duplicates_v1(bytes, bytes.count, mac.count, ios.count, &flags) else {
+            throw CLIError.infra("Invalid shared Apple audit findings.")
+        }
+        return flags
     }
 
     private static func scopedBaselineFile(
@@ -475,18 +482,16 @@ extension OrthogonalCommands {
         // so repo-wide totals never double-count shared Apple targets (single-platform `--platform ios` is unaffected).
         if let macIndex = collected.firstIndex(where: { $0.item.platform == .macos }),
            let iosIndex = collected.firstIndex(where: { $0.item.platform == .ios }) {
-            var macFingerprintCounts: [String: Int] = [:]
-            for (finding, relPath) in zip(collected[macIndex].findings, collected[macIndex].repoRelPaths) {
-                let fp = appleDedupFingerprint(finding, repoRelPath: relPath)
-                macFingerprintCounts[fp, default: 0] += 1
-            }
+            let duplicates = try appleDuplicates(
+                mac: collected[macIndex].findings, macPaths: collected[macIndex].repoRelPaths,
+                ios: collected[iosIndex].findings, iosPaths: collected[iosIndex].repoRelPaths
+            )
             var uniqueIOSFindings: [[String: Any]] = []
             var uniqueIOSPaths: [String] = []
             var dedupedIOSFindings: [[String: Any]] = []
-            for (finding, relPath) in zip(collected[iosIndex].findings, collected[iosIndex].repoRelPaths) {
-                let fp = appleDedupFingerprint(finding, repoRelPath: relPath)
-                if let remaining = macFingerprintCounts[fp], remaining > 0 {
-                    macFingerprintCounts[fp] = remaining - 1
+            for (index, finding) in collected[iosIndex].findings.enumerated() {
+                let relPath = collected[iosIndex].repoRelPaths[index]
+                if duplicates[index] == 1 {
                     dedupedIOSFindings.append(finding)
                 } else {
                     uniqueIOSFindings.append(finding)

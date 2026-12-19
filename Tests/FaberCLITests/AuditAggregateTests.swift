@@ -16,3 +16,17 @@ func auditAggregateEvidence() {
         #expect(code == exit)
     }
 }
+
+@Test("Apple findings share one matching occurrence without delimiter collisions")
+func appleAuditOccurrences() throws {
+    let mac = [["ruleId": "macos.icon|尺寸", "snippet": " x "]]
+    let ios = ["ios.icon", "ios.icon|尺寸", "ios.icon|尺寸"]
+        .map { ["ruleId": $0, "snippet": "x"] }
+    let flags = try OrthogonalCommands.appleDuplicates(
+        mac: mac, macPaths: ["App"], ios: ios, iosPaths: ["尺寸|App", "App", "App"]
+    )
+    #expect(flags == [0, 1, 0])
+    #expect(throws: CLIError.self) {
+        try OrthogonalCommands.appleDuplicates(mac: mac, macPaths: [], ios: [], iosPaths: [])
+    }
+}

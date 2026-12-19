@@ -7,6 +7,7 @@ pub mod catalog;
 pub mod cli_audit;
 pub mod controls;
 pub mod desktop_analyzer;
+pub mod discovery;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;

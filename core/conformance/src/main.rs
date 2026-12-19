@@ -331,6 +331,17 @@ fn main() -> ExitCode {
                 u8::from(render_checks::shell(native, sdk, a)),
             ];
             println!("{render_results:?}");
+            let discovery_results = [
+                u8::from(discovery::faber_cli_worktree_v1(native, sdk, a)),
+                discovery::faber_cli_proof_v1(native, sdk, a),
+                u8::from(discovery::faber_cli_folder_v1(native, sdk, a)),
+                u8::from(discovery::faber_cli_path_v1(native, sdk)),
+                u8::from(discovery::route(native, sdk, a, b)),
+                discovery::apple_rule(native, sdk),
+                u8::from(discovery::merge(native, sdk)),
+                u8::from(discovery::faber_cli_token_order_v1(native, sdk, a, b, c)),
+            ];
+            println!("{discovery_results:?}");
         }
         return ExitCode::SUCCESS;
     }
