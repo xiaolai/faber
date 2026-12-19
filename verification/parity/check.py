@@ -12,10 +12,18 @@ def cases():
         for kind, threshold in enumerate((2.0, 0.01, 0.01 + 2**-52)):
             center = struct.unpack(">Q", struct.pack(">d", threshold))[0]
             for bits in (0, 1, center - 1, center, center + 1, 0x7fefffffffffffff, 0x7ff0000000000000):
-                yield (*flags, kind, bits)
+                yield (*flags, kind, bits, *([0] * 22))
+    for values in itertools.product(range(6),range(2),range(2),range(2),range(3),range(2)):
+        yield (0,) * 8 + values + (0,) * 16
+    for values in itertools.product(range(2), repeat=3):
+        yield (0,) * 14 + values + (0,) * 13
+    for values in itertools.product(range(6), *([range(2)] * 6)):
+        yield (0,) * 17 + values + (0,) * 6
+    for values in itertools.product(range(2), repeat=6):
+        yield (0,) * 24 + values
 
 
-def reference(history, prior, clipped, missing, control, same, kind, bits):
+def reference(history, prior, clipped, missing, control, same, kind, bits, op, known, busy, bound, stage, failed, selected, admitted, viewport, action, exists, closing, other, problem, started, resize, archived, working, pending, attached, live, pinned):
     delta = struct.unpack(">d", struct.pack(">Q", bits))[0]
     metric = (delta > 2.0, delta > 0.01, delta <= 0.01 + 2**-52)[kind]
     if history and not missing and prior != clipped:
@@ -28,7 +36,23 @@ def reference(history, prior, clipped, missing, control, same, kind, bits):
         hint = 4
     else:
         hint = 0
-    return [hint, int(metric)]
+    web = 10
+    if stage == 0:
+        plans = [3,3,6,7,4,8 if bound else 2]
+        web = 1 if busy else plans[op] if known or op < 2 else 0
+    elif stage == 1 and op < 2 and not failed:
+        web = [5,4][op]
+    elif stage == 2 and op in (1,4):
+        web = (9 if op == 1 else 10) if failed else 5
+    cell = 0 if not selected else 2 + viewport if admitted else 1
+    reuse = not problem if closing else other or (problem and (action == 3 or (action == 4 and not started)))
+    dispatch = 3 if resize and action == 1 else 0
+    if exists and problem and action in (1,2):
+        dispatch = 2
+    if exists and reuse:
+        dispatch = 1
+    refresh = 0 if archived or working or pending or not attached else 1 + int(live and not pinned)
+    return [hint, int(metric), web, cell, dispatch, refresh]
 
 
 def compare(rows, model, rust):

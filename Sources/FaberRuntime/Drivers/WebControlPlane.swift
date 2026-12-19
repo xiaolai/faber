@@ -36,6 +36,9 @@ public struct MatrixCellReceipt: Codable, Sendable, Equatable {
 public actor WebControlPlane {
     public let driver: WebDriver
     private let faults: (any WebFaultInjection)?
+    // Hold a lane across actor suspension so an old inspection cannot
+    // republish a closed slot or replace a newer session's evidence.
+    private var busy = Set<String>()
     private var slots: [String: WebTargetSlot] = [:]
     private var latestSessionForTarget: [String: String] = [:]
 
@@ -87,50 +90,93 @@ public actor WebControlPlane {
         guard !targetId.isEmpty, !url.isEmpty, width > 0, height > 0 else {
             throw ControlPlaneError.usage("target up needs an id, url, and a positive viewport")
         }
-        let session = targetId
-        try await driver.open(session: session, url: url, width: width, height: height)
-        let slot = WebTargetSlot(
-            targetId: targetId,
-            session: session,
-            url: url,
-            width: width,
-            height: height,
-            platform: platform,
-            theme: "light",
-            latestSnapshot: nil,
-            latestEpoch: await driver.epoch(of: session)
-        )
-        slots[session] = slot
-        latestSessionForTarget[targetId] = session
-        return slot
+        let slot = WebTargetSlot(targetId: targetId, session: targetId, url: url, width: width,
+                                 height: height, platform: platform, theme: "light")
+        return try await open(slot, op: .up).0
     }
 
-    public func down(targetId: String) throws -> WebTargetSlot {
-        guard let session = latestSessionForTarget[targetId] ?? (slots[targetId]?.session),
-              var slot = slots[session] else {
-            throw ControlPlaneError.usage("unknown target \(targetId)")
+    private func open(_ initial: WebTargetSlot, op: BrowserWorkflow.Operation) async throws -> (WebTargetSlot, InspectObservation?) {
+        let session = initial.session
+        guard BrowserWorkflow.step(op, busy: busy.contains(session)) == .open else {
+            throw ControlPlaneError.unavailable("Web target is busy")
         }
+        busy.insert(session)
+        defer { busy.remove(session) }
+        var slot = initial
+        try await driver.open(session: session, url: slot.url, width: slot.width, height: slot.height)
+        slot.latestEpoch = await driver.epoch(of: session)
+        var observation: InspectObservation?
+        var effect = BrowserWorkflow.step(op, after: .opened)
+        if effect == .inspect {
+            do {
+                guard let epoch = slot.latestEpoch else { throw ControlPlaneError.unavailable("Missing web session epoch") }
+                let sample = try await driver.inspect(try InspectRequest(session: session, epoch: epoch, som: false, timeoutMs: 5_000))
+                slot.latestSnapshot = sample.snapshot
+                slot.latestEpoch = sample.epoch
+                observation = sample
+                effect = BrowserWorkflow.step(op, after: .inspected)
+            } catch {
+                if BrowserWorkflow.step(op, after: .inspected, failed: true) == .cleanup {
+                    await remove(slot)
+                }
+                throw error
+            }
+        }
+        guard effect == .publish else {
+            await remove(slot)
+            throw ControlPlaneError.unavailable("Cannot publish web target")
+        }
+        slots[session] = slot
+        latestSessionForTarget[slot.targetId] = session
+        return (slot, observation)
+    }
+
+    private func remove(_ slot: WebTargetSlot) async {
+        let session = slot.session
+        let targetId = slot.targetId
         slots[session] = nil
         if latestSessionForTarget[targetId] == session {
             latestSessionForTarget[targetId] = nil
         }
+        await driver.close(session: session)
+    }
+
+    private func lookup(_ targetId: String, op: BrowserWorkflow.Operation,
+                        expected: BrowserWorkflow.Effect) throws -> WebTargetSlot {
+        let preferred = op == .down ? latestSessionForTarget[targetId] : nil
+        let session = preferred ?? resolve(targetId) ?? targetId
+        let effect = BrowserWorkflow.step(op, known: slots[session] != nil, busy: busy.contains(session))
+        if effect == .busy { throw ControlPlaneError.unavailable("Web target is busy") }
+        guard effect == expected, let slot = slots[session] else {
+            throw ControlPlaneError.usage("unknown target \(targetId)")
+        }
+        return slot
+    }
+
+    public func down(targetId: String) async throws -> WebTargetSlot {
+        var slot = try lookup(targetId, op: .down, expected: .close)
+        busy.insert(slot.session)
+        defer { busy.remove(slot.session) }
+        await remove(slot)
         slot.latestSnapshot = nil
         return slot
     }
 
     public func set(targetId: String, theme: String?) throws -> WebTargetSlot {
-        guard let session = resolve(targetId), var slot = slots[session] else {
-            throw ControlPlaneError.usage("unknown target \(targetId)")
-        }
+        var slot = try lookup(targetId, op: .set, expected: .edit)
+        let session = slot.session
         if let theme, !theme.isEmpty { slot.theme = theme }
         slots[session] = slot
         return slot
     }
 
     public func inspect(targetId: String, som: Bool, depth: UInt?, logs: InspectRequest.LogCursor?, timeoutMs: UInt, interactive: Bool = false) async throws -> InspectObservation {
-        guard let session = resolve(targetId), let slot = slots[session] else {
-            throw AgentFailure(code: .staleRef, message: "unknown target \(targetId)")
-        }
+        let slot: WebTargetSlot
+        do { slot = try lookup(targetId, op: .inspect, expected: .inspect) }
+        catch ControlPlaneError.usage(let message) { throw AgentFailure(code: .staleRef, message: message) }
+        let session = slot.session
+        busy.insert(session)
+        defer { busy.remove(session) }
         let epoch: UInt64?
         if let known = slot.latestEpoch {
             epoch = known
@@ -149,6 +195,9 @@ public actor WebControlPlane {
             logs: logs,
             timeoutMs: timeoutMs
         ))
+        guard BrowserWorkflow.step(.inspect, after: .inspected) == .publish else {
+            throw ControlPlaneError.unavailable("Cannot publish web inspection")
+        }
         var updated = slot
         updated.latestSnapshot = observation.snapshot
         updated.latestEpoch = observation.epoch
@@ -157,6 +206,14 @@ public actor WebControlPlane {
     }
 
     public func act(_ request: ActRequest) async throws -> ActReceipt {
+        let session = request.session
+        let decision = BrowserWorkflow.step(.act, known: slots[session] != nil, busy: busy.contains(session), bound: true)
+        if decision == .busy { throw ControlPlaneError.unavailable("Web target is busy") }
+        guard decision == .dispatch else {
+            throw AgentFailure(code: .staleRef, message: "Unknown web session", actionId: request.actionId)
+        }
+        busy.insert(session)
+        defer { busy.remove(session) }
         if let armed = ProcessInfo.processInfo.environment["FABER_WEB_ARM_DROP_TARGET"], armed == request.session {
             await faults?.armDroppedReply(session: request.session)
             unsetenv("FABER_WEB_ARM_DROP_TARGET")
@@ -179,7 +236,10 @@ public actor WebControlPlane {
         }
         let boundSnapshot = snapshot ?? slot.latestSnapshot
         let boundEpoch = epoch ?? slot.latestEpoch
-        guard let boundSnapshot, let boundEpoch else {
+        let decision = BrowserWorkflow.step(.act, known: true, busy: busy.contains(session),
+                                            bound: boundSnapshot != nil && boundEpoch != nil)
+        if decision == .busy { throw ControlPlaneError.unavailable("Web target is busy") }
+        guard decision == .dispatch, let boundSnapshot, let boundEpoch else {
             throw AgentFailure(code: .staleRef, message: "inspect \(targetId) before acting", actionId: actionId)
         }
         let expect = expectRoute.map { ActRequest.Expectation(route: $0) }
@@ -196,43 +256,39 @@ public actor WebControlPlane {
     }
 
     public func runMatrix(manifest: FaberManifest, onlyScenarios: [String], onlyTargets: [String]) async throws -> [MatrixCellReceipt] {
-        let chosen = manifest.matrix.filter { id, cell in
-            (onlyScenarios.isEmpty || onlyScenarios.contains(id)) && (onlyTargets.isEmpty || onlyTargets.contains(cell.target))
-        }
-        guard !chosen.isEmpty else {
-            throw ControlPlaneError.usage("matrix has no matching cells")
-        }
-        var receipts: [MatrixCellReceipt] = []
-        for id in chosen.keys.sorted() {
-            guard let cell = chosen[id] else { continue }
-            guard let target = manifest.targets[cell.target], target.platform == .web, let app = target.app,
-                  let open = manifest.routes[cell.route]?.targets[cell.target]?.open else {
+        var plans: [(id: String, route: String, slot: WebTargetSlot)] = []
+        let desktop = DevicePosture.desktop.defaultViewport
+        for id in manifest.matrix.keys.sorted() {
+            guard let cell = manifest.matrix[id] else { continue }
+            let selected = (onlyScenarios.isEmpty || onlyScenarios.contains(id))
+                && (onlyTargets.isEmpty || onlyTargets.contains(cell.target))
+            let target = manifest.targets[cell.target]
+            let route = manifest.routes[cell.route]?.targets[cell.target]?.open
+            let plan = BrowserWorkflow.cell(selected: selected,
+                admitted: target?.platform == .web && target?.app != nil && route != nil,
+                viewport: target?.viewport?.count == 2)
+            if plan == .skip { continue }
+            guard plan != .reject, let app = target?.app, let route else {
                 throw ControlPlaneError.unavailable("matrix cell \(id) is not an admitted web target")
             }
-            let url = Self.join(app: app, open: open)
-            let desktop = DevicePosture.desktop.defaultViewport
-            let viewport = target.viewport ?? [desktop.width, desktop.height]
-            let width = viewport.count == 2 ? viewport[0] : desktop.width
-            let height = viewport.count == 2 ? viewport[1] : desktop.height
-            let session = "matrix-\(id)"
-            try await driver.open(session: session, url: url, width: width, height: height)
-            let epoch = await driver.epoch(of: session) ?? 1
-            var slot = WebTargetSlot(
-                targetId: cell.target, session: session, url: url, width: width, height: height,
-                platform: .web, theme: cell.theme?.rawValue ?? "light", latestSnapshot: nil, latestEpoch: epoch
-            )
-            slots[session] = slot
-            latestSessionForTarget[cell.target] = session
-            let observation = try await driver.inspect(try InspectRequest(session: session, epoch: epoch, som: false, timeoutMs: 5_000))
-            slot.latestSnapshot = observation.snapshot
-            slot.latestEpoch = observation.epoch
-            slots[session] = slot
+            let viewport = plan == .explicit ? target?.viewport : nil
+            let slot = WebTargetSlot(targetId: cell.target, session: "matrix-\(id)", url: Self.join(app: app, open: route),
+                                     width: viewport?.first ?? desktop.width, height: viewport?.last ?? desktop.height,
+                                     platform: .web, theme: cell.theme?.rawValue ?? "light")
+            plans.append((id, cell.route, slot))
+        }
+        guard !plans.isEmpty else { throw ControlPlaneError.usage("matrix has no matching cells") }
+        var receipts: [MatrixCellReceipt] = []
+        for (id, route, slot) in plans {
+            guard let observation = try await open(slot, op: .matrix).1 else {
+                throw ControlPlaneError.unavailable("Missing matrix inspection")
+            }
             receipts.append(MatrixCellReceipt(
                 id: id,
-                target: cell.target,
-                route: cell.route,
-                theme: cell.theme?.rawValue ?? "light",
-                session: session,
+                target: slot.targetId,
+                route: route,
+                theme: slot.theme,
+                session: slot.session,
                 snapshot: observation.snapshot,
                 epoch: observation.epoch,
                 settle: observation.settle.rawValue,

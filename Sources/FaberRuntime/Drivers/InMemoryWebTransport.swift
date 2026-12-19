@@ -47,6 +47,13 @@ public final class InMemoryWebTransport: WebContextTransport, WebFaultInjection,
         }
     }
 
+    public func close(session: String) async {
+        lock.withLock {
+            pages[session] = nil
+            drop.remove(session)
+        }
+    }
+
     public func snapshot(session: String) async throws -> WebPageSnapshot {
         try copy(session)
     }

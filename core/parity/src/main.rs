@@ -9,7 +9,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .split_whitespace()
             .map(str::parse::<u64>)
             .collect::<Result<Vec<_>, _>>()?;
-        let [history, prior, clipped, missing, control, same, metric, bits] = row[..] else {
+        let [history, prior, clipped, missing, control, same, metric, bits] =
+            row.get(..8).unwrap_or_default()[..]
+        else {
             return Err("expected eight integers".into());
         };
         let delta = f64::from_bits(bits);
@@ -30,7 +32,52 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             2 => faber_parity_scroll_v1(delta),
             _ => return Err("invalid metric".into()),
         };
-        println!("[{decision},{}]", result as u8);
+        if row.len() == 8 {
+            println!("[{decision},{}]", result as u8);
+            continue;
+        }
+        if row.len() != 30
+            || row[8] > 5
+            || row[12] > 2
+            || row[17] > 5
+            || row
+                .iter()
+                .enumerate()
+                .skip(8)
+                .any(|(i, &v)| !matches!(i, 8 | 12 | 17) && v > 1)
+        {
+            return Err("invalid lifecycle facts".into());
+        }
+        let web = faber_parity_web_v1(
+            row[8] as u8,
+            row[9] != 0,
+            row[10] != 0,
+            row[11] != 0,
+            row[12] as u8,
+            row[13] != 0,
+        );
+        let cell = faber_parity_cell_v1(row[14] != 0, row[15] != 0, row[16] != 0);
+        let column = faber_parity_column_v1(
+            row[17] as u8,
+            row[18] != 0,
+            row[19] != 0,
+            row[20] != 0,
+            row[21] != 0,
+            row[22] != 0,
+            row[23] != 0,
+        );
+        let refresh = faber_parity_refresh_v1(
+            row[24] != 0,
+            row[25] != 0,
+            row[26] != 0,
+            row[27] != 0,
+            row[28] != 0,
+            row[29] != 0,
+        );
+        println!(
+            "[{decision},{},{web},{cell},{column},{refresh}]",
+            result as u8
+        );
     }
     Ok(())
 }

@@ -19,13 +19,6 @@ actor ParityEngine {
         var frames: [ParityBrowser: Data] = [:]
         var started = Set<ParityBrowser>()
         var closing = false
-
-        func shouldReuse(_ column: ParityColumn, for action: ParityAction, target: ParityBrowser?) -> Bool {
-            if closing { return column.problem == nil }
-            if let target, target != column.browser { return true }
-            guard column.problem != nil else { return false }
-            return action == .scroll || (action == .capture && !started.contains(column.browser))
-        }
     }
     private struct Sample: Sendable {
         var column: ParityColumn
@@ -129,15 +122,19 @@ actor ParityEngine {
         await withTaskGroup(of: Sample.self) { group in
             for browser in ParityBrowser.allCases {
                 let previous = original.result.columns.first { $0.browser == browser }
-                if let previous, original.shouldReuse(previous, for: action, target: request.browser) {
+                let plan = BrowserWorkflow.dispatch(
+                    action, exists: previous != nil, closing: original.closing,
+                    other: request.browser.map { $0 != browser } ?? false, problem: previous?.problem != nil,
+                    started: original.started.contains(browser),
+                    resize: request.url == nil && (mode == .verify || result.locale == original.result.locale)
+                )
+                if plan == .reuse {
                     columns[browser] = previous
                     continue
                 }
-                let retry = previous?.problem != nil && (action == .reload || action == .navigate)
-                let resize = action == .navigate && request.url == nil
-                    && (mode == .verify || result.locale == original.result.locale)
+                let retry = plan == .retry
                 let cmd = ParityCommand(session: id + "-" + browser.rawValue, browser: browser,
-                                        action: retry ? .open : (resize ? .capture : action),
+                                        action: retry ? .open : (plan == .capture ? .capture : action),
                                         url: request.url ?? previous?.url ?? "", width: result.width, height: result.height,
                                         theme: result.theme, locale: result.locale, scroll: request.scroll)
                 group.addTask { await Self.sample(driver, cmd, mode, retry: retry) }

@@ -397,9 +397,11 @@ final class BrowserParityViewModel {
     }
 
     func refresh() async {
-        guard !isArchived, !isWorking, refreshTask == nil, let boardID else { return }
+        guard let operation = BrowserWorkflow.refresh(
+            archived: isArchived, working: isWorking, pending: refreshTask != nil,
+            attached: boardID != nil, live: isLive, pinned: hasActivePin
+        ), let boardID else { return }
         let current = generation
-        let operation: ParityOp = isLive && !hasActivePin ? .capture : .status
         isRefreshing = operation == .capture
         let task = Task {
             _ = await read(ParityRequest(op: operation, id: boardID), generation: current, isRefresh: true)
