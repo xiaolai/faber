@@ -50,7 +50,7 @@ struct LinuxDesktopPreviewTests {
         #expect(yaml.contains("libkirigami-dev"))
         #expect(yaml.contains("libadwaita-1-0"))
         #expect(yaml.contains("gnome-shell --devkit --wayland-display=wayland-faber"))
-        #expect(yaml.contains("kwin_wayland --wayland-display wayland-1 --socket wayland-faber"))
+        #expect(yaml.contains("kwin_wayland --wayland-display wayland-1 --socket wayland-faber --no-lockscreen"))
         #expect(yaml.contains("/usr/bin/plasmashell"))
         #expect(yaml.contains("faber-shell.service"))
         #expect(yaml.contains("pipewire.socket wireplumber.service"))

@@ -149,7 +149,8 @@ provision:
       Environment=XDG_CURRENT_DESKTOP=KDE
       Environment=KDE_SESSION_VERSION=6
       Environment=KDE_FULL_SESSION=true
-      ExecStart=/usr/bin/kwin_wayland --wayland-display wayland-1 --socket wayland-faber --width 1440 --height 900 /usr/bin/plasmashell
+      # Only this isolated virtual seat must remain visible between captures.
+      ExecStart=/usr/bin/kwin_wayland --wayland-display wayland-1 --socket wayland-faber --no-lockscreen --width 1440 --height 900 /usr/bin/plasmashell
       ExecStartPost=/bin/bash -ec 'for i in {1..150}; do if busctl --user --quiet status org.kde.plasmashell >/dev/null 2>&1 && test -S "%t/wayland-faber"; then exit 0; fi; sleep 0.1; done; exit 1'
       UNIT
           ;;
