@@ -52,6 +52,32 @@ pub fn position(n: u64, selected: u64, dest: u64, before: u64, moving: u64, rank
     n
 }
 
+// n is the sentinel for no selection in the old list. The new sentinel is n-1.
+#[total]
+pub fn deletion(n: u64, selected: u64, removed: u64) -> u64
+    ensures { n < removed + 1 → result ≡ n }
+    ensures { removed < n → n < selected → result ≡ n }
+    ensures { removed < n → selected < n → result < n }
+    ensures { removed < n → selected ≡ removed → result ≡ 0 }
+    ensures { removed < n → selected < removed → result ≡ selected }
+    ensures { removed < selected → removed < n → selected < n + 1 → result + 1 ≡ selected }
+{
+    if (n < removed) | (n == removed) | (n < selected) { return n; }
+    if selected == removed { return 0; }
+    if selected < removed { return selected; }
+    selected - 1
+}
+
+#[total]
+pub fn publish(car_required: u64, car_failed: u64, failed: u64) -> bool
+    ensures { result ≡ true → failed ≡ 0 }
+    ensures { result ≡ true → (car_required ≡ 0) ⊎ (car_failed ≡ 0) }
+    ensures { failed ≡ 0 → car_required ≡ 0 → result ≡ true }
+    ensures { failed ≡ 0 → car_failed ≡ 0 → result ≡ true }
+{
+    (failed == 0) & ((car_required == 0) | (car_failed == 0))
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -71,8 +97,9 @@ fn main() {
         let moving: u64 = fields.next().unwrap().parse().unwrap();
         let rank: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
+        println!("{} {} {} {} {} {} {} {}", missing(schema) as u64, missing(name) as u64,
             missing(targets) as u64, canvas_error(canvas) as u64, plate(platform, style) as u64,
-            position(n, selected, dest, before, moving, rank));
+            position(n, selected, dest, before, moving, rank), deletion(n, selected, dest),
+            publish(name, moving, style) as u64);
     }
 }

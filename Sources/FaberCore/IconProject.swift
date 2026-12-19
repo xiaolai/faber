@@ -544,10 +544,14 @@ public struct IconProject: Codable, Equatable, Sendable {
             if !AppleIconBundleCodec.isSafeAssetName(layer.assetPath) {
                 issues.append("foregroundLayers[\(index)].assetPath '\(layer.assetPath)' is invalid or contains path traversal")
             }
-            if !ForegroundLayer.validScaleRange.contains(layer.scale) || !layer.scale.isFinite {
+            let issuesMask = IconPolicy.transformIssues(layer)
+            if issuesMask & 1 != 0 {
                 issues.append("foregroundLayers[\(index)].scale (\(layer.scale)) must be in \(ForegroundLayer.validScaleRange)")
             }
-            if !(0.0...1.0).contains(layer.opacity) || !layer.opacity.isFinite {
+            if issuesMask & 4 != 0 {
+                issues.append("foregroundLayers[\(index)] offsets and rotation must be finite")
+            }
+            if issuesMask & 2 != 0 {
                 issues.append("foregroundLayers[\(index)].opacity (\(layer.opacity)) must be in 0.0...1.0")
             }
         }

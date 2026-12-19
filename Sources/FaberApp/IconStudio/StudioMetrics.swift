@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import FaberCore
 
 /// Centralized layout, sizing, typography, and slider metrics for FaberApp.
 /// Keeping all numeric constants here enforces zero hand-rolled magic numbers across SwiftUI views.
@@ -156,7 +157,7 @@ enum StudioMetrics {
     static let toolbarPickerWidth: CGFloat = 340
 
     // MARK: - Slider Ranges & Presets
-    static let defaultLayerScale: Double = 0.74
+    static let defaultLayerScale: Double = ForegroundLayer.studioScale
     static let scaleRange: ClosedRange<Double> = 0.40...1.05
     static let scalePresets: [Double] = [0.65, 0.74, 0.90]
     static let offsetRange: ClosedRange<Double> = -256.0...256.0

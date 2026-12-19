@@ -10,6 +10,19 @@ enum IconPolicy {
     static let maximumCanvas = 4096
     #endif
 
+    static func transformIssues(_ layer: ForegroundLayer) -> UInt8 {
+        #if FABER_RUST_CORE
+        faber_icon_transform_issues_v1(FaberIconTransform(scale: layer.scale, x: layer.offsetX,
+            y: layer.offsetY, rotation: layer.rotationDegrees, opacity: layer.opacity))
+        #else
+        var flags: UInt8 = 0
+        if !ForegroundLayer.validScaleRange.contains(layer.scale) { flags |= 1 }
+        if !(0.0...1.0).contains(layer.opacity) { flags |= 2 }
+        if !layer.offsetX.isFinite || !layer.offsetY.isFinite || !layer.rotationDegrees.isFinite { flags |= 4 }
+        return flags
+        #endif
+    }
+
     static func issues(schema: Int, name: String, targets: Int, canvas: Int? = nil) -> [String] {
         let hasName = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         #if FABER_RUST_CORE
@@ -30,9 +43,8 @@ enum IconPolicy {
         return issues
     }
 
-    static func plate(for target: PlatformTarget, style: PlatformBackgroundStyle = .osDefault) -> Bool {
-        #if FABER_RUST_CORE
-        let platform: UInt8 = switch target {
+    static func platformID(_ target: PlatformTarget) -> UInt8 {
+        switch target {
         case .apple: 1
         case .android: 2
         case .windows: 3
@@ -40,12 +52,16 @@ enum IconPolicy {
         case .harmony: 5
         case .web: 6
         }
+    }
+
+    static func plate(for target: PlatformTarget, style: PlatformBackgroundStyle = .osDefault) -> Bool {
+        #if FABER_RUST_CORE
         let overrideID: UInt8 = switch style {
         case .osDefault: 0
         case .freeformTransparent: 1
         case .platedBackground: 2
         }
-        return faber_icon_plate_v1(platform, overrideID) == 1
+        return faber_icon_plate_v1(platformID(target), overrideID) == 1
         #else
         switch style {
         case .osDefault: return target == .apple || target == .android || target == .harmony
@@ -57,6 +73,24 @@ enum IconPolicy {
 }
 
 extension IconProject {
+    /// A layer deletion updates selection and preview visibility together.
+    @discardableResult
+    public mutating func deleteLayer(_ id: UUID, selection: inout UUID?, hidden: inout Set<UUID>) -> Bool {
+        guard let removed = foregroundLayers.firstIndex(where: { $0.id == id }) else { return false }
+        let n = foregroundLayers.count
+        let selected = selection.flatMap { id in foregroundLayers.firstIndex(where: { $0.id == id }) } ?? n
+        #if FABER_RUST_CORE
+        let next = Int(faber_icon_deletion_v1(UInt64(n), UInt64(selected), UInt64(removed)))
+        #else
+        let next = selected == removed ? 0 : selected - (selected > removed ? 1 : 0)
+        #endif
+        guard next < n else { return false }
+        foregroundLayers.remove(at: removed)
+        hidden.remove(id)
+        selection = next < foregroundLayers.count ? foregroundLayers[next].id : nil
+        return true
+    }
+
     /// The destination is a gap in the original list. Reorder foreground layers atomically.
     /// A stale selection, invalid destination or unchanged order leaves the project untouched.
     @discardableResult
@@ -83,6 +117,40 @@ extension IconProject {
         #endif
         guard !order.elementsEqual(foregroundLayers.indices) else { return false }
         foregroundLayers = order.map { foregroundLayers[$0] }
+        return true
+    }
+}
+
+
+extension ForegroundLayer {
+    public static var studioScale: Double {
+        #if FABER_RUST_CORE
+        faber_icon_reset_v1().scale
+        #else
+        0.74
+        #endif
+    }
+
+    public mutating func resetTransform() {
+        #if FABER_RUST_CORE
+        let v = faber_icon_reset_v1()
+        (scale, offsetX, offsetY, rotationDegrees, opacity) = (v.scale, v.x, v.y, v.rotation, v.opacity)
+        #else
+        (scale, offsetX, offsetY, rotationDegrees, opacity) = (Self.studioScale, 0, 0, 0, 1)
+        #endif
+    }
+}
+
+extension IconProject {
+    /// Transform an isolated copy so invalid values never reach autosave or render.
+    @discardableResult
+    public mutating func editLayer(_ id: UUID, _ edit: (inout ForegroundLayer) -> Void) -> Bool {
+        guard let index = foregroundLayers.firstIndex(where: { $0.id == id }) else { return false }
+        var candidate = foregroundLayers[index]
+        edit(&candidate)
+        guard candidate.id == id, IconPolicy.transformIssues(candidate) == 0,
+              candidate != foregroundLayers[index] else { return false }
+        foregroundLayers[index] = candidate
         return true
     }
 }

@@ -36,22 +36,13 @@ struct ValidationReceipt: Codable, Sendable {
     let opticalCraft: OpticalCraftReport?
 }
 
-struct TargetBuildSummary: Codable, Sendable {
-    let target: String
-    let outputDirectory: String
-    let fileCount: Int
-    let totalBytes: Int
-    let files: [String]
-    let warnings: [String]
-}
-
 struct BuildReceipt: Codable, Sendable {
     let input: String
     let kind: String
     let outputDirectory: String
     let appName: String
     let appId: String
-    let targets: [TargetBuildSummary]
+    let targets: [IconTargetOutput]
     let totalFiles: Int
     let totalBytes: Int
 }
@@ -743,57 +734,12 @@ enum CLIRunner {
 
         let targets = requestedTargets ?? (project.targets.isEmpty ? PlatformTarget.allCases : project.targets)
         let outRoot = URL(fileURLWithPath: outputDirectory).standardizedFileURL
-        try FileManager.default.createDirectory(at: outRoot, withIntermediateDirectories: true)
-
-        var targetSummaries: [TargetBuildSummary] = []
-
-        // 1. Apple target (native .icon + Assets.car + AppIcon.appiconset + AppIcon.icns)
-        if targets.contains(.apple) {
-            try SafeFileIO.assertNoSymlinkPath(relativePath: PlatformTarget.apple.rawValue, under: outRoot)
-            let appleDir = outRoot.appendingPathComponent(PlatformTarget.apple.rawValue, isDirectory: true)
-            try FileManager.default.createDirectory(at: appleDir, withIntermediateDirectories: true)
-            let appleSummary = try compileAppleTarget(loaded: loaded, project: project, outputDir: appleDir, appearances: appearances)
-            targetSummaries.append(appleSummary)
-        }
-
-        // 2. Cross-platform targets (android, windows, linux, harmony, web)
-        let crossTargets = targets.compactMap(ExportTarget.init(platformTarget:))
-        var resolvedAppId = project.bundleIdentifier ?? deriveAppId(from: project.name)
-        if !crossTargets.isEmpty {
-            let needsTray = crossTargets.contains(.windows) || crossTargets.contains(.linux)
-            var exportSource = try IconExportSource(
-                project: project,
-                assetsDirectory: loaded.assetsDirectory,
-                assets: loaded.assets,
-                canvasSize: project.canvasSize,
-                resolveTrayAsset: needsTray
-            )
-            if let appIdOverride {
-                exportSource.appId = try CrossPlatformImageCodec.validateSafeIdentifier(appIdOverride)
-            }
-            resolvedAppId = exportSource.appId
-
-            let reports = try CrossPlatformExporter.export(
-                targets: crossTargets,
-                source: exportSource,
-                outputDirectory: outRoot
-            )
-            for report in reports {
-                targetSummaries.append(
-                    TargetBuildSummary(
-                        target: report.target.rawValue,
-                        outputDirectory: report.outputDirectory.path,
-                        fileCount: report.generatedFiles.count,
-                        totalBytes: report.totalBytes,
-                        files: report.generatedFiles,
-                        warnings: report.warnings
-                    )
-                )
-            }
-        }
-
-        let totalFiles = targetSummaries.reduce(0) { $0 + $1.fileCount }
-        let totalBytes = targetSummaries.reduce(0) { $0 + $1.totalBytes }
+        let result = try IconExportWorkflow.export(project: project, assets: loaded.assets, targets: targets,
+            to: outRoot, assetsDirectory: loaded.assetsDirectory, existingBundle: loaded.bundle, previews: appearances)
+        let targetSummaries = result.outputs
+        let resolvedAppId = result.appID
+        let totalFiles = result.totalFiles
+        let totalBytes = result.totalBytes
 
         let receipt = BuildReceipt(
             input: loaded.inputURL.path,
@@ -821,81 +767,6 @@ enum CLIRunner {
         }
         lines.append("Total: \(totalFiles) file(s), \(totalBytes) bytes across \(targetSummaries.count) target(s)")
         return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
-    }
-
-    // MARK: - Apple Compilation Helper
-
-    private static func compileAppleTarget(
-        loaded: LoadedIconSource,
-        project: IconProject,
-        outputDir: URL,
-        appearances: [IconAppearance] = []
-    ) throws -> TargetBuildSummary {
-        var warnings: [String] = []
-
-        // 1. Native .icon bundle
-        let iconBundleURL = outputDir.appendingPathComponent("AppIcon.icon", isDirectory: true)
-        if let existingBundle = loaded.bundle {
-            try AppleIconBundleCodec.write(existingBundle, to: iconBundleURL)
-        } else {
-            try AppleIconCompiler.compileIconBundle(project: project, assets: loaded.assets, to: iconBundleURL)
-        }
-
-        // 2. Compiled Assets.car via xcrun actool
-        _ = try AppleIconCompiler.compileAssetsCar(
-            iconBundleURL: iconBundleURL,
-            outputDir: outputDir,
-            appIconName: "AppIcon"
-        )
-
-        // 3. Multi-platform AppIcon.appiconset
-        let appIconSetURL = outputDir.appendingPathComponent("AppIcon.appiconset", isDirectory: true)
-        _ = try AppleIconCompiler.exportAppIconSet(
-            project: project,
-            assets: loaded.assets,
-            platforms: AppleIconPlatform.allCases,
-            to: appIconSetURL
-        )
-
-        // 4. Legacy macOS AppIcon.icns
-        let icnsURL = outputDir.appendingPathComponent("AppIcon.icns", isDirectory: false)
-        _ = try AppleIconCompiler.exportLegacyMacICNS(
-            project: project,
-            assets: loaded.assets,
-            to: icnsURL
-        )
-
-        // 5. macOS MenuBarIcon.imageset (matching Studio GUI export parity per Decision #253)
-        let menuBarSetURL = outputDir.appendingPathComponent("MenuBarIcon.imageset", isDirectory: true)
-        _ = try AppleIconCompiler.exportMenuBarTemplateSet(
-            project: project,
-            assets: loaded.assets,
-            to: menuBarSetURL
-        )
-
-        // 6. Optional appearance-specific 1024x1024 PNG renders (--appearance light|dark|clear|tinted|all)
-        for appearance in appearances {
-            let previewURL = outputDir.appendingPathComponent("AppIcon-\(appearance.rawValue).png", isDirectory: false)
-            _ = try AppleIconCompiler.renderWithIctool(
-                iconBundleURL: iconBundleURL,
-                appearance: appearance,
-                outputPNG: previewURL
-            )
-        }
-
-        let (files, totalBytes) = try enumerateFiles(under: outputDir)
-        if !files.contains("Assets.car") {
-            warnings.append("Assets.car was not found in apple output directory.")
-        }
-
-        return TargetBuildSummary(
-            target: PlatformTarget.apple.rawValue,
-            outputDirectory: outputDir.path,
-            fileCount: files.count,
-            totalBytes: totalBytes,
-            files: files,
-            warnings: warnings
-        )
     }
 
     // MARK: - Starter Asset Generator & Utilities
@@ -957,43 +828,6 @@ enum CLIRunner {
         }
         let normalized = try LayerNormalizer.trimForegroundToSquare(cgImage: rawImage, canvasSize: canvasSize)
         return try LayerNormalizer.pngData(from: normalized)
-    }
-
-    private static func deriveAppId(from name: String) -> String {
-        let slug = name
-            .lowercased()
-            .replacingOccurrences(of: " ", with: "-")
-            .filter { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "." || $0 == "_") }
-        return slug.isEmpty ? "app" : slug
-    }
-
-    private static func enumerateFiles(under rootURL: URL) throws -> (files: [String], totalBytes: Int) {
-        let fm = FileManager.default
-        let resolvedRoot = rootURL.resolvingSymlinksInPath()
-        let rootPrefix = resolvedRoot.path.hasSuffix("/") ? resolvedRoot.path : resolvedRoot.path + "/"
-
-        guard let enumerator = fm.enumerator(
-            at: resolvedRoot,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
-            return ([], 0)
-        }
-
-        var files: [String] = []
-        var totalBytes = 0
-        for case let itemURL as URL in enumerator {
-            let values = try itemURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-            guard values.isRegularFile == true else { continue }
-            let resolvedPath = itemURL.resolvingSymlinksInPath().path
-            let relative = resolvedPath.hasPrefix(rootPrefix)
-                ? String(resolvedPath.dropFirst(rootPrefix.count))
-                : itemURL.lastPathComponent
-            files.append(relative)
-            totalBytes += values.fileSize ?? 0
-        }
-
-        return (files.sorted(), totalBytes)
     }
 
     static func encodeJSONData<T: Encodable>(_ value: T) throws -> Data {

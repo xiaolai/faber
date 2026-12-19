@@ -1,0 +1,51 @@
+use faber_icon::document::{deletion, plan, publish};
+
+#[no_mangle]
+pub extern "C" fn faber_icon_deletion_v1(n: u64, selected: u64, removed: u64) -> u64 {
+    deletion(n, selected, removed)
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_publish_v1(required: u8, car_failed: u8, failed: u8) -> u8 {
+    u8::from(publish(required != 0, car_failed != 0, failed != 0))
+}
+#[no_mangle]
+pub extern "C" fn faber_icon_export_plan_v1(mut platforms: u64, previews: u8) -> u64 {
+    let mut ids = Vec::new();
+    while platforms != 0 {
+        ids.push((platforms & 15) as u8);
+        platforms >>= 4;
+    }
+    let Some(steps) = plan(&ids, previews != 0) else {
+        return u64::MAX;
+    };
+    steps
+        .into_iter()
+        .rev()
+        .fold(0, |code, e| (code << 4) | e as u64)
+}
+
+#[repr(C)]
+pub struct FaberIconTransform {
+    scale: f64,
+    x: f64,
+    y: f64,
+    rotation: f64,
+    opacity: f64,
+}
+
+#[no_mangle]
+pub extern "C" fn faber_icon_reset_v1() -> FaberIconTransform {
+    let [scale, x, y, rotation, opacity] = faber_icon::document::RESET;
+    FaberIconTransform {
+        scale,
+        x,
+        y,
+        rotation,
+        opacity,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_icon_transform_issues_v1(t: FaberIconTransform) -> u8 {
+    faber_icon::document::issues([t.scale, t.x, t.y, t.rotation, t.opacity])
+}
