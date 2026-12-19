@@ -1,4 +1,4 @@
-use faber_workbench::{faber_compare_admit_v1, faber_posture_broadcast_v1, faber_posture_scope_v1};
+use faber_workbench::*;
 use std::io::{self, BufRead};
 use std::process::ExitCode;
 
@@ -33,11 +33,50 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     for line in io::stdin().lock().lines() {
-        let Some([admit, scope, broadcast]) = line.ok().and_then(|s| decide(&s)) else {
+        let Ok(row) = line else {
+            return ExitCode::from(2);
+        };
+        let values: Vec<_> = row.split_whitespace().collect();
+        let Some([admit, scope, broadcast]) = values.get(..8).and_then(|s| decide(&s.join(" ")))
+        else {
             eprintln!("Invalid compare target");
             return ExitCode::from(2);
         };
-        println!("{{\"admission\":{admit},\"scope\":{scope},\"broadcast\":{broadcast}}}");
+        let policy = match values.len() {
+            8 => String::new(),
+            11 => {
+                let Ok(nums) = values
+                    .iter()
+                    .map(|v| v.parse::<u64>())
+                    .collect::<Result<Vec<_>, _>>()
+                else {
+                    return ExitCode::from(2);
+                };
+                if nums[8..].iter().any(|n| *n > 1) {
+                    return ExitCode::from(2);
+                }
+                let (d, s, x, a, b, c) = (
+                    nums[1] == 1,
+                    nums[2] == 1,
+                    nums[3] == 1,
+                    nums[8] == 1,
+                    nums[9] == 1,
+                    nums[10] == 1,
+                );
+                let policy = [
+                    u8::from(faber_frame_accept_v1(
+                        d, nums[4], nums[5], nums[6], nums[7], nums[0],
+                    )),
+                    faber_input_queue_v1(s, x, nums[0]),
+                    u8::from(faber_pin_commit_v1(d, s, x, a, b)),
+                    faber_board_change_v1(a, b, c, x),
+                    faber_scenario_gate_v1(d, s, x, a, b, c),
+                ];
+                format!(r#","policy":{policy:?}"#)
+            }
+            _ => return ExitCode::from(2),
+        };
+        println!("{{\"admission\":{admit},\"scope\":{scope},\"broadcast\":{broadcast}{policy}}}");
     }
     ExitCode::SUCCESS
 }

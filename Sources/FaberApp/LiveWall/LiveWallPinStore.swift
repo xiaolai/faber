@@ -28,37 +28,41 @@ extension LiveWallViewModel {
             normalizedPoint: NormalizedSurfacePoint(x: normalizedX, y: normalizedY),
             note: effectiveNote.isEmpty ? "Visual issue pinned on \(platform.shortTitle)" : effectiveNote
         )
-        pinnedIssues.append(issue)
         if note == nil {
             draftPinNote = ""
         }
-        persistPinnedIssuesToSharedStore()
+        commitPins { $0.addPinnedIssue(issue) }
         return issue
     }
 
     func updatePinnedIssueNote(id: UUID, note: String) {
-        guard let idx = pinnedIssues.firstIndex(where: { $0.id == id }) else { return }
-        pinnedIssues[idx].note = note
-        persistPinnedIssuesToSharedStore()
+        commitPins { state in
+            guard let index = state.pinnedIssues?.firstIndex(where: { $0.id == id }) else { return }
+            state.pinnedIssues?[index].note = note
+        }
     }
 
     func removePinnedIssue(id: UUID) {
-        pinnedIssues.removeAll { $0.id == id }
-        persistPinnedIssuesToSharedStore()
+        commitPins { $0.pinnedIssues?.removeAll { issue in issue.id == id } }
     }
 
     func clearPinnedIssues() {
-        pinnedIssues.removeAll()
         lastExportFeedback = nil
-        persistPinnedIssuesToSharedStore()
+        commitPins { $0.clearPinnedIssues() }
     }
 
-    private func persistPinnedIssuesToSharedStore() {
-        let snapshot = pinnedIssues
-        _ = try? sessionManager.liveWallStateStore.update { state in
-            state.pinnedIssues = snapshot
+    /// Apply only this edit to the current locked state. A GUI snapshot
+    /// may be older than a concurrent CLI or MCP addition.
+    private func commitPins(_ edit: (inout LiveWallState) -> Void) {
+        do {
+            let receipt = try sessionManager.liveWallStateStore.update(edit)
+            pinnedIssues = receipt.normalizedPinnedIssues()
+            // A writer can change the file immediately after the lock is
+            // released. Leave its modification token for the next read.
+            lastWallStateModToken = nil
+        } catch {
+            lastSessionError = error.localizedDescription
         }
-        lastWallStateModToken = sessionManager.liveWallStateStore.modificationToken()
     }
 
     func exportPinnedIssuesJSON() -> String {

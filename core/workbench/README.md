@@ -20,3 +20,12 @@ posture or use phone if absent. The host looks up the target before invoking
 the policy and applies the returned decision.
 
 For example, `3 0 1 0 1 6 1 4` gives `{"admission":2,"scope":2,"broadcast":4}`.
+
+The verification runner appends three binary flags A, B, C to request five
+additional decisions in the policy array. Frame ordering uses duplicate as held,
+platform as minimum generation, declared and selected as the prior generation
+and sequence, and current and count as the incoming generation and sequence.
+Queue eligibility uses same, cross and count. Pin commit uses duplicate, same,
+cross, A and B. Board replacement uses A, B, C and cross. Scenario eligibility
+uses duplicate, same, cross, A, B and C. The original eight-column input remains
+available with its original output.

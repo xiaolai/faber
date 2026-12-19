@@ -44,15 +44,15 @@ struct PreviewInputSource: Equatable {
 
 extension WorkbenchViewModel {
     func previewInputSource(for id: String) -> PreviewInputSource? {
-        guard id == focusedTargetId, activeLens == .focus || activeLens == .compare,
-              !isBrowserCompareActive, !isPinModeEnabled, pendingPinDraft == nil, !isLiveFrameHeld,
-              let target = targetState(id: id), !target.isAsleep, !target.isBusy, !target.isApplying,
-              target.mediaError == nil, target.statusWord != .offline,
-              let session = target.sessionId, let ticket = target.mediaTicket,
-              let frame = target.lastGoodFrame, frame.sessionId == session,
-              frame.header.sessionHash == MediaFrameHeader.sessionHash(session),
-              target.epoch == frame.header.generation, target.frameGeneration == target.epoch,
-              target.frameSeq == frame.header.seq, frame.pixelSize == frame.declaredHeaderSize else { return nil }
+        guard let target = targetState(id),
+              WorkbenchWorkflow.acceptsInput(focused: id == focusedTargetId, interactive: activeLens == .focus || activeLens == .compare,
+                  browser: isBrowserCompareActive, pin: isPinModeEnabled, draft: pendingPinDraft != nil, held: isLiveFrameHeld,
+                  asleep: target.isAsleep, busy: target.isBusy, applying: target.isApplying, error: target.mediaError != nil,
+                  offline: target.statusWord == .offline),
+              let session = target.sessionId, let ticket = target.mediaTicket, let frame = target.lastGoodFrame,
+              WorkbenchWorkflow.inputFrame(frame.header, session: session, actual: frame.sessionId, epoch: target.epoch,
+                  generation: target.frameGeneration, sequence: target.frameSeq, size: frame.pixelSize == frame.declaredHeaderSize)
+        else { return nil }
         return PreviewInputSource(targetID: id, session: session, ticket: ticket, epoch: target.epoch,
                                   width: frame.cgImage.width, height: frame.cgImage.height)
     }
@@ -60,14 +60,19 @@ extension WorkbenchViewModel {
     /// Preserve ordering across a tap that focuses a field and the following keys.
     /// Never retry or redirect an action to another target after a context change.
     func enqueuePreviewInput(_ action: ActRequest.Action, from source: PreviewInputSource) {
-        guard previewInputSource(for: source.targetID) == source else { return }
+        var merged: ActRequest.Action?
         if let (lastSource, last) = previewQueue.last, source == lastSource,
-           action.op == .scroll, last.op == .scroll, let a = last.delta, let b = action.delta,
-           let merged = try? ActRequest.Action(op: .scroll, norm: action.norm, delta: [a[0] + b[0], a[1] + b[1]]) {
-            previewQueue[previewQueue.count - 1].1 = merged
-            return
+           action.op == .scroll, last.op == .scroll, let a = last.delta, let b = action.delta {
+            merged = try? ActRequest.Action(op: .scroll, norm: action.norm, delta: [a[0] + b[0], a[1] + b[1]])
         }
-        guard previewQueue.count < 128 else {
+        switch WorkbenchWorkflow.input(current: previewInputSource(for: source.targetID) == source,
+                                       merge: merged != nil, count: previewQueue.count) {
+        case .append: break
+        case .reject: return
+        case .merge:
+            if let merged { previewQueue[previewQueue.count - 1].1 = merged }
+            return
+        case .cancel:
             previewQueue.removeAll()
             if let i = targets.firstIndex(where: { $0.id == source.targetID }) {
                 targets[i].lastError = "Input is delayed. Pending actions were cancelled. Check the preview before continuing."

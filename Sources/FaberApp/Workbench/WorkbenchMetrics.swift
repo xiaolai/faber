@@ -150,7 +150,7 @@ enum WorkbenchMetrics {
     static let linuxDefaultViewport = ProjectTargetPolicy(platform: .linux, posture: nil, profiled: true).defaultViewport
     static let linuxViewports = [linuxDefaultViewport, [1440, 900], [1280, 800], [800, 600]]
     static func supportsLinuxViewport(_ size: [Int]) -> Bool {
-        size.count == 2 && (320...1440).contains(size[0]) && (240...900).contains(size[1])
+        WorkbenchWorkflow.validViewport(size)
     }
 
     // MARK: - Type Scale Multipliers

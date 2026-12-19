@@ -275,7 +275,7 @@ extension LiveWallViewModel {
         imagePixelSize: CGSize,
         displayAspectSize: CGSize? = nil
     ) async -> LiveActionReceipt? {
-        guard platform != .web, !isPinModeEnabled, !isPlatformBusy(platform) else {
+        guard WorkbenchWorkflow.allows(.wallInput, busy: isPlatformBusy(platform), web: platform == .web, pin: isPinModeEnabled) else {
             return nil
         }
         guard let mapped = LiveSurfaceCoordinateMapper.mapTap(
@@ -343,7 +343,7 @@ extension LiveWallViewModel {
         successMessage: String,
         feedbackId: UUID? = nil
     ) async -> LiveActionReceipt? {
-        guard platform != .web else { return nil }
+        guard WorkbenchWorkflow.allows(.wallInput, busy: isPlatformBusy(platform), web: platform == .web) else { return nil }
 
         let manager = self.sessionManager
         let host = effectiveRemoteHost

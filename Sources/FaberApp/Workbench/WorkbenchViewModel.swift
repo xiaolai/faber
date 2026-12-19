@@ -55,10 +55,8 @@ final class WorkbenchViewModel {
     private var selectionScope: [String] = []
     var selectedScreenId: String {
         get {
-            if orderedRouteIDs.contains(preferredScreenID) { return preferredScreenID }
-            // Never substitute another route for an explicit invalid scenario.
-            if !preferredScreenID.isEmpty && selectionScope == targetIDsForScope() { return "" }
-            return defaultScreenID
+            WorkbenchWorkflow.selected(preferredScreenID, sameScope: selectionScope == targetIDsForScope(),
+                                       routes: scopedRoutes)
         }
         set {
             preferredScreenID = newValue
@@ -103,11 +101,6 @@ final class WorkbenchViewModel {
     var selectedPinId: String?
     var lastPinFeedback: String?
 
-    private struct PendingUpdatePinsSnapshot: Codable {
-        let savedByPID: Int32
-        let pins: [PinRecord]
-    }
-
     static var pendingUpdatePinsURL: URL {
         FaberRuntimeProfile.current.dataDir
             .appendingPathComponent("pending-update-workbench-pins.json", isDirectory: false)
@@ -120,17 +113,9 @@ final class WorkbenchViewModel {
     /// Persists unsynced or offline Workbench pins across Update & Restart so they are never lost
     /// and never permanently block future updates.
     func savePendingUpdatePinsSnapshot(to url: URL = WorkbenchViewModel.pendingUpdatePinsURL) throws {
-        let livePinIDs = Set(pins.map(\.pinId))
-        unsyncedPinIDs.formIntersection(livePinIDs)
-        let toPreserve = pins.filter { unsyncedPinIDs.contains($0.pinId) || $0.session.hasPrefix("offline-") }
-        guard !toPreserve.isEmpty else { return }
-        let fm = FileManager.default
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let snapshot = PendingUpdatePinsSnapshot(
-            savedByPID: ProcessInfo.processInfo.processIdentifier,
-            pins: toPreserve
-        )
-        let data = try JSONEncoder().encode(snapshot)
+        guard let data = try WorkbenchWorkflow.snapshot(pins: pins, pending: &unsyncedPinIDs,
+            pid: ProcessInfo.processInfo.processIdentifier) else { return }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
     }
 
@@ -143,20 +128,8 @@ final class WorkbenchViewModel {
         let fm = FileManager.default
         guard fm.fileExists(atPath: url.path),
               let data = try? Data(contentsOf: url),
-              let snapshot = try? JSONDecoder().decode(PendingUpdatePinsSnapshot.self, from: data) else {
-            return false
-        }
-        if !allowSamePIDForTesting && snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier {
-            return false
-        }
-        for pin in snapshot.pins.reversed() {
-            if let existingIdx = pins.firstIndex(where: { $0.pinId == pin.pinId }) {
-                pins[existingIdx] = pin
-            } else {
-                pins.insert(pin, at: 0)
-            }
-            unsyncedPinIDs.insert(pin.pinId)
-        }
+              WorkbenchWorkflow.restore(data, pid: ProcessInfo.processInfo.processIdentifier, allowSame: allowSamePIDForTesting,
+                                        pins: &pins, pending: &unsyncedPinIDs) else { return false }
         try? fm.removeItem(at: url)
         return true
     }
@@ -314,21 +287,12 @@ final class WorkbenchViewModel {
         return WorkbenchMetrics.linuxDefaultViewport
     }
 
-    var defaultScreenID: String {
-        let ids = orderedRouteIDs
-        let previews = linuxPreviewScope
-        return ids.first { id in
-            previews.allSatisfy { manifest.routes[id]?.targets[$0.id]?.open == "demo:populated" }
-        } ?? ids.first ?? ""
+    private var scopedRoutes: (ids: [String], preferred: String) {
+        WorkbenchWorkflow.routes(manifest, targets: targetIDsForScope(), desktops: linuxPreviewScope.map(\.id))
     }
 
-    var orderedRouteIDs: [String] {
-        let ids = targetIDsForScope()
-        guard !ids.isEmpty else { return [] }
-        return manifest.routes.keys.filter { route in
-            ids.allSatisfy { manifest.routes[route]?.targets[$0] != nil }
-        }.sorted()
-    }
+    var defaultScreenID: String { scopedRoutes.preferred }
+    var orderedRouteIDs: [String] { scopedRoutes.ids }
 
     var orderedScenarioOptions: [String] {
         var list = Self.standardScenarios

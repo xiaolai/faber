@@ -194,14 +194,9 @@ extension WorkbenchViewModel {
         activeDiffState = nil
         applyScope = .thisPlatform
 
-        if let primaryDesktop = targets
-            .filter({ $0.deviceClass == .desktop })
-            .max(by: { ($0.viewport.first ?? 0) < ($1.viewport.first ?? 0) }) {
-            selectedDeviceClass = .desktop
-            focusedTargetId = primaryDesktop.id
-        } else if let firstAny = targets.first {
-            selectedDeviceClass = firstAny.deviceClass
-            focusedTargetId = firstAny.id
+        if let primary = WorkbenchWorkflow.primary(targets.map { ($0.deviceClass == .desktop, $0.viewport.first ?? 0) }) {
+            selectedDeviceClass = targets[primary].deviceClass
+            focusedTargetId = targets[primary].id
         }
         compareTargetIds = Array(
             orderedCompareCandidates(for: selectedDeviceClass)

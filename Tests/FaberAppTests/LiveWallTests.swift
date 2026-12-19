@@ -1132,6 +1132,11 @@ struct LiveWallTests {
             theme: .dark,
             posture: .phone
         )
+        // The GUI still has one pin. Editing it must not drop the previous CLI write.
+        let local = try #require(vm.pinnedIssues.first)
+        vm.updatePinnedIssueNote(id: local.id, note: "Toolbar spacing revised")
+        #expect(cliManager.pinsReport().issueCount == 2)
+        #expect(vm.pinnedIssues.first?.note == "Toolbar spacing revised")
         vm.syncFromSharedStateIfAvailable(force: true)
         #expect(vm.pinnedIssues.count == 2)
         #expect(vm.pinnedIssues.contains { $0.platform == .ios && $0.note == "Bottom button clipped" })

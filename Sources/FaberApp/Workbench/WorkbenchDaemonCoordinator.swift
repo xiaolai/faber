@@ -143,16 +143,9 @@ extension WorkbenchViewModel {
     }
 
     private func matchesProject(_ session: DaemonSessionSummary, target: WorkbenchTargetState) -> Bool {
-        guard session.resolvedPlatform == target.platform else { return false }
-        if let desktop = target.desktop, session.device != desktop.defaultDevice { return false }
-        if target.desktop == nil, LinuxDesktop.allCases.contains(where: { session.device == $0.defaultDevice }) { return false }
-        // Older daemons lack the manifest path. Never guess a Linux profile by ID alone.
-        guard let path = session.manifestPath, !path.isEmpty else {
-            return target.desktop == nil || target.sessionId == session.session
-        }
-        guard let expected = sessionManifestURL else { return false }
-        return URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
-            == expected.standardizedFileURL.resolvingSymlinksInPath()
+        WorkbenchWorkflow.matches(platform: session.resolvedPlatform == target.platform, desktop: target.desktop,
+            device: session.device, path: session.manifestPath, expected: sessionManifestURL,
+            sameSession: target.sessionId == session.session)
     }
 
     private func applyDaemonSessions(_ sessions: [DaemonSessionSummary], preservingErrors: Bool) {
@@ -299,16 +292,9 @@ extension WorkbenchViewModel {
             return
         }
         let targetId = targets[idx].id
-        // Holding live frame (`Space`) freezes the focused tile at its current frame.
-        if isLiveFrameHeld && targetId == focusedTargetId {
-            return
-        }
-        // A delayed packet from a retired generation must not replace a refreshed preview.
-        if (targets[idx].desktop != nil && frame.header.generation < targets[idx].epoch)
-            || frame.header.generation < targets[idx].frameGeneration
-            || (frame.header.generation == targets[idx].frameGeneration && frame.header.seq <= targets[idx].frameSeq) {
-            return
-        }
+        guard WorkbenchWorkflow.accept(frame.header, held: isLiveFrameHeld && targetId == focusedTargetId,
+            minimum: targets[idx].desktop == nil ? 0 : targets[idx].epoch,
+            displayed: targets[idx].frameGeneration, sequence: targets[idx].frameSeq) else { return }
         guard let decoded = DecodedMediaFrame.decode(from: frame, sessionId: targets[idx].sessionId) else {
             return
         }
@@ -405,16 +391,17 @@ extension WorkbenchViewModel {
     // MARK: - Scenario Broadcast & Applying State
 
     func targetIDsForScope() -> [String] {
-        switch applyScope {
-        case .thisPlatform:
-            return focusedTarget.map { [$0.id] } ?? []
-        case .visiblePeers:
-            if activeLens == .compare {
-                return compareTargetIds
-            }
-            return filteredTargetsForActiveClass.map(\.id)
-        case .allTargets:
-            return targets.map(\.id)
+        let requested: WorkbenchWorkflow.RequestScope = switch applyScope {
+        case .thisPlatform: .focus
+        case .visiblePeers: .visible
+        case .allTargets: .all
+        }
+        switch WorkbenchWorkflow.scope(requested, compare: activeLens == .compare) {
+        case .focus: return focusedTarget.map { [$0.id] } ?? []
+        case .compare: return compareTargetIds
+        case .peers: return filteredTargetsForActiveClass.map(\.id)
+        case .all: return targets.map(\.id)
+        case .none: return []
         }
     }
 
@@ -436,7 +423,8 @@ extension WorkbenchViewModel {
         // Capture one request before the first await. Switching focus or receiving an
         // inspection from column A must not change what is sent to column B.
         let route = selectedScreenId
-        guard !scopeIds.isEmpty, manifest.routes.isEmpty || orderedRouteIDs.contains(route) else {
+        guard WorkbenchWorkflow.scenario(populated: !scopeIds.isEmpty, declared: !manifest.routes.isEmpty,
+            bound: orderedRouteIDs.contains(route)) == .dispatch else {
             liveRuntimeGuidanceBanner = "Choose targets with a shared screen before applying this scenario."
             return
         }
@@ -468,15 +456,14 @@ extension WorkbenchViewModel {
             }
             let viewport = preview ? sharedViewport ?? targets[idx].viewport : nil
             if let viewport {
-                let problem: String?
-                if manifest.routes[route]?.targets[id] == nil {
-                    problem = "Choose a screen declared for this Linux client."
-                } else if appearance == .increaseContrast {
-                    problem = "Choose Light or Dark for this Linux preview."
-                } else if !WorkbenchMetrics.supportsLinuxViewport(viewport) {
-                    problem = "Choose a preview size from 320 × 240 to 1440 × 900."
-                } else {
-                    problem = nil
+                let decision = WorkbenchWorkflow.scenario(populated: true, declared: true,
+                    bound: manifest.routes[route]?.targets[id] != nil, viewport: viewport,
+                    contrast: appearance == .increaseContrast)
+                let problem: String? = switch decision {
+                case .unavailable: "Choose a screen declared for this Linux client."
+                case .contrast: "Choose Light or Dark for this Linux preview."
+                case .viewport: "Choose a preview size from 320 × 240 to 1440 × 900."
+                case .dispatch: nil
                 }
                 if let problem {
                     targets[idx].isApplying = false
@@ -574,7 +561,7 @@ extension WorkbenchViewModel {
 
     func startTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
-              !targets[idx].isBusy else { return }
+              WorkbenchWorkflow.allows(.start, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
         if WorkbenchMode.isAppStoreBuild {
             liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
             targets[idx].isApplying = false
@@ -664,7 +651,7 @@ extension WorkbenchViewModel {
     func stopTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               let sid = targets[idx].sessionId,
-              !targets[idx].isBusy else { return }
+              WorkbenchWorkflow.allows(.stop, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
         targets[idx].lifecycleOperation = .stopping
         targets[idx].statusWord = .stopping
         targets[idx].lastError = nil
@@ -698,12 +685,14 @@ extension WorkbenchViewModel {
         if targetState(id: targetId)?.sessionId != nil {
             await stopTarget(targetId)
         }
+        guard let target = targetState(id: targetId),
+              WorkbenchWorkflow.allows(.restart, busy: target.isBusy, session: target.sessionId != nil) else { return }
         await startTarget(targetId)
     }
 
     func provisionTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
-              !targets[idx].isBusy else { return }
+              WorkbenchWorkflow.allows(.provision, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
         let target = targets[idx]
         let manifestURL = sessionManifestURL
         targets[idx].lifecycleOperation = .provisioning
@@ -774,7 +763,7 @@ extension WorkbenchViewModel {
 
     func startAllReadyTargets() async {
         let readyIds = targets
-            .filter { $0.sessionId == nil && !$0.isBusy && $0.runtimeStatus == "VERIFIED" }
+            .filter { WorkbenchWorkflow.allows(.startAll, busy: $0.isBusy, session: $0.sessionId != nil, verified: $0.runtimeStatus == "VERIFIED") }
             .map(\.id)
         for id in readyIds {
             await startTarget(id)

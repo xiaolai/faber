@@ -28,19 +28,18 @@ extension WorkbenchViewModel {
     }
 
     func visiblePins(for target: WorkbenchTargetState) -> [PinRecord] {
-        guard !target.needsPreviewScene else { return [] }
         let screen = pinScreen(for: target)
-        return projectPins.filter { pin in
-            guard pin.targetId == target.id, pin.platform == target.platform, pin.screenId == screen else { return false }
-            guard target.desktop != nil else { return true }
-            return pin.scenario.viewport == target.viewport
-                && (target.appliedAppearance == nil || pin.scenario.appearance == target.appliedAppearance)
+        return projectPins.filter {
+            WorkbenchWorkflow.visible($0, sceneMissing: target.needsPreviewScene, target: target.id,
+                platform: target.platform, screen: screen, desktop: target.desktop != nil, size: target.viewport,
+                appearance: target.appliedAppearance)
         }
     }
 
     @discardableResult
     func beginSmartPin(targetId: String, normalizedX: Double, normalizedY: Double) -> PendingPinDraft? {
-        guard let target = targetState(id: targetId), !target.isApplying, !target.needsPreviewScene else { return nil }
+        guard let target = targetState(id: targetId), WorkbenchWorkflow.pinAllowed(
+            applying: target.isApplying, missingScene: target.needsPreviewScene) else { return nil }
         let candidates: [InspectNode]
         if let obs = target.latestObservation {
             candidates = Array(hitTestNodes(in: obs, normalizedX: normalizedX, normalizedY: normalizedY).prefix(WorkbenchMetrics.pinMaxCandidates))
@@ -68,8 +67,9 @@ extension WorkbenchViewModel {
               let target = targetState(id: draft.targetId) else {
             return nil
         }
-        guard draft.sessionId == target.sessionId, draft.epoch == target.epoch,
-              !target.isApplying, !target.needsPreviewScene, draft.screenID == pinScreen(for: target) else {
+        guard WorkbenchWorkflow.pinAllowed(applying: target.isApplying, missingScene: target.needsPreviewScene,
+            session: draft.sessionId == target.sessionId, epoch: draft.epoch == target.epoch,
+            screen: draft.screenID == pinScreen(for: target)) else {
             pendingPinDraft = nil
             lastPinFeedback = "The preview changed. Place the pin again."
             return nil

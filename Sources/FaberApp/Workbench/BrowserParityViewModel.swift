@@ -86,10 +86,12 @@ final class BrowserParityViewModel {
 
     var boardID: String? { evidence?.receipt.id }
     var isArchived: Bool { evidence?.receipt.archived == true }
-    var canPin: Bool {
-        !isArchived && boardID != nil && evidence?.receipt.revision != nil
-            && evidence?.frames.isEmpty == false && !isWorking
+    private var boardAccess: WorkbenchWorkflow.Access {
+        WorkbenchWorkflow.access(archived: isArchived, board: boardID, revision: evidence?.receipt.revision != nil,
+            frames: evidence?.frames.isEmpty == false, working: isWorking, pin: hasActivePin,
+            history: reviewedNoteID != nil, draft: pinDraft?.boardID)
     }
+    var canPin: Bool { boardAccess.contains(.pin) }
     var shownEvidence: Evidence? { reviewedNoteID == nil ? evidence : historicalEvidence }
     var focusedScroll: Double {
         if let pendingScroll, pendingScroll.target == scrollTarget, let fraction = pendingScroll.request.scroll {
@@ -99,7 +101,7 @@ final class BrowserParityViewModel {
     }
     var scrollTarget: ScrollTarget? {
         guard let receipt = evidence?.receipt, let boardID = receipt.id,
-              !receipt.archived, !hasActivePin, reviewedNoteID == nil else { return nil }
+              boardAccess.contains(.scroll) else { return nil }
         let browser = isSynced ? nil : focusedBrowser
         var urls: [ParityBrowser: String] = [:]
         for column in receipt.columns where browser == nil || browser == column.browser {
@@ -107,10 +109,7 @@ final class BrowserParityViewModel {
         }
         return ScrollTarget(boardID: boardID, browser: browser, urls: urls)
     }
-    var draftUnavailable: Bool {
-        guard let pinDraft else { return false }
-        return isArchived || boardID != pinDraft.boardID
-    }
+    var draftUnavailable: Bool { boardAccess.contains(.invalidDraft) }
     private var hasActivePin: Bool { isPinning || pinDraft != nil }
 
     init(send: @escaping @Sendable (ParityRequest) async throws -> ParityReceipt) {
@@ -342,11 +341,16 @@ final class BrowserParityViewModel {
                     return
                 }
                 let frames = await loadFrames(receipt)
-                guard current == generation else {
-                    if ownNewBoard { await close(newBoard) }
-                    return
-                }
                 let oldBoard = ownsBoard ? boardID : nil
+                let change = WorkbenchWorkflow.change(current: current == generation, ownsNew: ownNewBoard,
+                                                      prior: oldBoard, next: newBoard)
+                switch change {
+                case .ignore: return
+                case .dispose:
+                    await close(newBoard)
+                    return
+                case .install, .replace: break
+                }
                 ownsBoard = ownNewBoard
                 cancelDraft()
                 stopReviewing()
@@ -356,7 +360,7 @@ final class BrowserParityViewModel {
                 refreshIssue = receipt.ok ? nil : receipt.message
                 address = boardURL ?? request.url ?? address
                 displayedAddress = address
-                if let oldBoard, oldBoard != newBoard { await close(oldBoard) }
+                if change == .replace, let oldBoard { await close(oldBoard) }
             } catch {
                 if current == generation { issue = error.localizedDescription }
             }
@@ -416,32 +420,38 @@ final class BrowserParityViewModel {
     private func read(_ request: ParityRequest, generation current: UUID, isRefresh: Bool = false) async -> Bool {
         do {
             var receipt = try await send(request)
-            guard current == generation else { return false }
-            if request.op != .status, !receipt.ok, receipt.code == "conflict", receipt.id == nil,
-               let id = request.id, let status = try? await send(ParityRequest(op: .status, id: id)),
+            func disposition() -> WorkbenchWorkflow.Read {
+                WorkbenchWorkflow.read(request, receipt, current: current == generation, board: boardID,
+                    closed: request.id.map { Self.isClosed(receipt, id: $0) } ?? false,
+                    refreshing: isRefresh, pinned: hasActivePin)
+            }
+            if disposition() == .reconcile, let id = request.id,
+               let status = try? await send(ParityRequest(op: .status, id: id)),
                status.archived || Self.isClosed(status, id: id) {
                 receipt = status
             }
-            guard current == generation else { return false }
-            if let id = request.id, Self.isClosed(receipt, id: id) {
-                closeFailures[id] = nil
+            switch disposition() {
+            case .stale: return false
+            case .close:
+                if let id = request.id { closeFailures[id] = nil }
                 clearBoard(preservingDraft: true)
                 recordIssue(receipt.message, isRefresh: isRefresh)
                 return false
-            }
-            guard receipt.ok || receipt.archived || (request.op != .mark && !receipt.columns.isEmpty) else {
+            case .reject, .reconcile:
                 recordIssue(receipt.message, isRefresh: isRefresh)
                 return false
-            }
-            guard receipt.id == boardID else {
+            case .mismatch:
                 recordIssue("The daemon returned a different board. Rejoin the current board and try again.", isRefresh: isRefresh)
                 return false
+            case .preserve: return receipt.ok
+            case .install: break
             }
-            let preservesPin = isRefresh && request.op == .status && !receipt.archived
-            if preservesPin, hasActivePin { return receipt.ok }
             let frames = await loadFrames(receipt, reusing: evidence)
-            guard current == generation else { return false }
-            if preservesPin, hasActivePin { return receipt.ok }
+            switch disposition() {
+            case .install: break
+            case .preserve: return receipt.ok
+            default: return false
+            }
             apply(Evidence(receipt: receipt, frames: frames))
             recordIssue(receipt.ok ? nil : receipt.message, isRefresh: isRefresh)
             return receipt.ok && !receipt.archived
