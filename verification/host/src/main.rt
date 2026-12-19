@@ -535,6 +535,19 @@ pub fn portable_frame(valid:u64,fits:u64) -> u64
     if valid != 1 { 0 } else if fits != 1 { 1 } else { 2 }
 }
 
+#[total]
+pub fn portable_dispatch(design:u64,list:u64,describe:u64) -> u64
+    ensures { result ≡ 1 → (design ≡ 0) × (list ≡ 1) }
+    ensures { result ≡ 2 → (design ≡ 1) × (describe ≡ 1) }
+    ensures { design ≡ 1 → describe ≡ 1 → result ≡ 2 }
+    ensures { design ≡ 0 → list ≡ 1 → result ≡ 1 }
+    ensures { list ≡ 0 → describe ≡ 0 → result ≡ 0 }
+{
+    if design == 0 && list == 1 { 1 }
+    else if design == 1 && describe == 1 { 2 }
+    else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -549,9 +562,9 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let op:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
             action(a,b,c),receipt(a,b,c,d),snapshot(a,b,c,d),proof(a,b,c,d),
             remote(a,b,c,d,e,f),member(op,a,b,c,d,e,f),mobile(a,b,c,d,e,f),cursor(a,b,op),retry(a),
-            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b));
+            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b),portable_dispatch(a,b,c));
     }
 }

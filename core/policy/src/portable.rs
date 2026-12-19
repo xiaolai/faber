@@ -95,6 +95,9 @@ pub extern "C" fn faber_portable_catalog_v1(group: u8, index: usize) -> *const c
         .get(index)
         .copied(),
         6 | 7 => portable_key(group == 7, index),
+        8 => [c"hig", c"design"].get(index).copied(),
+        9 => [c"faber_hig", c"faber_design_read"].get(index).copied(),
+        10 => operations[2..].get(index).copied(),
         5 => [c"static", c"error", c"measured"].get(index).copied(),
         _ => None,
     }
@@ -274,5 +277,14 @@ pub extern "C" fn faber_portable_frame_v1(length: i64, available: usize) -> u8 {
         Err(_) => 0,
         Ok(n) if n > available => 1,
         Ok(_) => 2,
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_portable_dispatch_v1(design: bool, list: bool, describe: bool) -> u8 {
+    match (design, list, describe) {
+        (false, true, _) => 1,
+        (true, _, true) => 2,
+        _ => 0,
     }
 }

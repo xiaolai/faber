@@ -44,6 +44,18 @@ public struct PortableCLIErrorReceipt: Codable, Equatable, Sendable {
 
 // MARK: - Portable Offline Read-Only CLI
 
+private enum OfflineCommands {
+    static func names(_ group: UInt8) -> [String] {
+        (0..<2).map { String(cString: faber_portable_catalog_v1(group, $0)) }
+    }
+    static let cli = names(8)
+    static let tools = names(9)
+    static let verbs = names(10)
+    static func accepts(_ verb: String, design: Bool) -> Bool {
+        faber_portable_dispatch_v1(design, verb == verbs[0], verb == verbs[1]) != 0
+    }
+}
+
 public enum PortableProbeCLI {
     public static let toolName = "faber"
     public static let version = "0.4.1"
@@ -77,9 +89,9 @@ public enum PortableProbeCLI {
 
         let rest = Array(arguments.dropFirst())
         switch first {
-        case "hig":
+        case OfflineCommands.cli[0]:
             return runHIG(rest, store: store, wantsJSON: wantsJSON)
-        case "design":
+        case OfflineCommands.cli[1]:
             return runDesign(rest, store: store, environment: environment, wantsJSON: wantsJSON)
         default:
             return usageError(
@@ -101,7 +113,7 @@ public enum PortableProbeCLI {
         if verb == "-h" || verb == "--help" {
             return PortableCLIOutput(stdout: helpText, stderr: "", exitCode: 0)
         }
-        guard verb == "list" else {
+        guard OfflineCommands.accepts(verb, design: false) else {
             return usageError(
                 "Unsupported hig verb '\(verb)' in offline portable probe. Only 'hig list' is supported.",
                 code: "UNSUPPORTED_OPERATION",
@@ -191,7 +203,7 @@ public enum PortableProbeCLI {
         if verb == "-h" || verb == "--help" {
             return PortableCLIOutput(stdout: helpText, stderr: "", exitCode: 0)
         }
-        guard verb == "describe" else {
+        guard OfflineCommands.accepts(verb, design: true) else {
             return usageError(
                 "Unsupported design verb '\(verb)' in offline portable probe. Only 'design describe' is supported.",
                 code: "UNSUPPORTED_OPERATION",
@@ -318,7 +330,7 @@ public enum PortableProbeCLI {
 public struct PortableMCPServer: Sendable {
     public static let supportedProtocolVersions = ["2025-06-18", "2025-03-26"]
     public static let defaultProtocolVersion = "2025-06-18"
-    public static let exposedToolNames = ["faber_hig", "faber_design_read"]
+    public static let exposedToolNames = OfflineCommands.tools
 
     public struct ExtractedFrame: Equatable, Sendable {
         public let payload: Data
@@ -480,9 +492,9 @@ public struct PortableMCPServer: Sendable {
 
     public func callTool(name: String, arguments: [String: PortableJSONValue]) -> PortableJSONValue {
         switch name {
-        case "faber_hig":
+        case Self.exposedToolNames[0]:
             return handleHIGTool(arguments)
-        case "faber_design_read":
+        case Self.exposedToolNames[1]:
             return handleDesignReadTool(arguments)
         default:
             return toolError(
@@ -514,7 +526,7 @@ public struct PortableMCPServer: Sendable {
         guard let op = arguments["op"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !op.isEmpty else {
             return toolError("Missing hig op. Provide 'op': 'list'.", exitCode: 2)
         }
-        guard op == "list" else {
+        guard OfflineCommands.accepts(op, design: false) else {
             return toolError(
                 "Unsupported faber_hig op '\(op)' in offline portable probe. Only 'list' is supported.",
                 code: "UNSUPPORTED_OPERATION",
@@ -602,7 +614,7 @@ public struct PortableMCPServer: Sendable {
         guard let op = arguments["op"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !op.isEmpty else {
             return toolError("Missing design read op. Provide 'op': 'describe'.", exitCode: 2)
         }
-        guard op == "describe" else {
+        guard OfflineCommands.accepts(op, design: true) else {
             return toolError(
                 "Unsupported faber_design_read op '\(op)' in offline portable probe. Only 'describe' is supported.",
                 code: "UNSUPPORTED_OPERATION",
@@ -711,7 +723,7 @@ public struct PortableMCPServer: Sendable {
         let platforms: [PortableJSONValue] = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"].map { .string($0) }
 
         var higTool: [String: PortableJSONValue] = [
-            "name": .string("faber_hig"),
+            "name": .string(Self.exposedToolNames[0]),
             "description": .string("List verified offline HIG guidelines in-process without a host daemon."),
             "inputSchema": .object([
                 "type": .string("object"),
@@ -720,7 +732,7 @@ public struct PortableMCPServer: Sendable {
                 "properties": .object([
                     "op": .object([
                         "type": .string("string"),
-                        "enum": .array([.string("list")]),
+                        "enum": .array([.string(OfflineCommands.verbs[0])]),
                         "description": .string("Offline portable HIG operation ('list' only)."),
                     ]),
                     "platform": .object([
@@ -791,7 +803,7 @@ public struct PortableMCPServer: Sendable {
         }
 
         var designReadTool: [String: PortableJSONValue] = [
-            "name": .string("faber_design_read"),
+            "name": .string(Self.exposedToolNames[1]),
             "description": .string("Describe controller, executor, and target capabilities offline without launching host services."),
             "inputSchema": .object([
                 "type": .string("object"),
@@ -800,7 +812,7 @@ public struct PortableMCPServer: Sendable {
                 "properties": .object([
                     "op": .object([
                         "type": .string("string"),
-                        "enum": .array([.string("describe")]),
+                        "enum": .array([.string(OfflineCommands.verbs[1])]),
                         "description": .string("Offline read-only design operation ('describe' only)."),
                     ]),
                     "target": .object([

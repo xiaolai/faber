@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             faber_portable_full_v1(a, b, c, d) as u8,
             (!faber_portable_catalog_v1(6 + a as u8, op.parse()?).is_null()) as u8,
             faber_portable_frame_v1(if a { 1 } else { -1 }, b as usize),
+            faber_portable_dispatch_v1(a, b, c),
         ];
         println!("{out:?}");
     }

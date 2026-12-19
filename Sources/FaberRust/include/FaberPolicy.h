@@ -94,6 +94,7 @@ uint8_t faber_registry_archive_v1(bool valid,bool bundled,bool exists);
 uint8_t faber_registry_binding_v1(bool expected,bool release,bool digest,bool records);
 bool faber_registry_artifact_v1(bool stack,bool declared,bool present,bool matching);
 bool faber_registry_digest_v1(const uint8_t *,size_t);
+uint8_t faber_portable_dispatch_v1(bool design,bool list,bool describe);
 bool faber_portable_full_v1(bool cli,bool full,bool has,bool compact);
 uint8_t faber_portable_frame_v1(int64_t length,size_t available);
 uint8_t faber_portable_query_v1(bool target,bool product,bool operation);
