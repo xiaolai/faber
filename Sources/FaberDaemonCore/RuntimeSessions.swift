@@ -104,6 +104,13 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     func webCapture(session: String) -> WebObservedCapture? { webPool.capture(session: session) }
+    func unverifiedWebSettings(_ names: [String], fields: [String: JSONValue], observation: InspectObservation) -> [String] {
+        guard !names.isEmpty, let driver = webPool.previewDriver(for: observation.session) else { return names }
+        return (try? RuntimeSync.wait {
+            await driver.unverified(names, fields: fields, observation: observation)
+        }) ?? names
+    }
+
     func requestedWebURL(session: String) -> String? { webPool.savedState(for: session)?.url }
 
     /// Expose the underlying transport only when already initialized (useful for test fault injection).
@@ -905,6 +912,10 @@ private final class WebDriverPool: @unchecked Sendable {
             lastCaptures[daemonSessionId] = nil
             _ = contexts.removeValue(forKey: daemonSessionId)
         }
+    }
+
+    func previewDriver(for session: String) -> WebDriver? {
+        lock.withLock { w3cBindings[session] == nil ? driverInstance : nil }
     }
 
     func currentTransport() -> (any WebContextTransport)? {

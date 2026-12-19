@@ -66,6 +66,31 @@ struct WebObservationTests {
         func clean() { try? FileManager.default.removeItem(at: directory) }
     }
 
+    @Test func onlyStableCurrentSettingsSettle() async throws {
+        let fixture = try await Fixture()
+        defer { fixture.clean() }
+        let names = ["fixture", "locale", "contrast", "textScale"]
+        let fields: [String: JSONValue] = ["fixture": .string("typical"), "locale": .string("en-US"),
+                                          "contrast": .string("normal"), "textScale": .integer(1)]
+        func pending(_ observation: InspectObservation) async -> [String] {
+            await fixture.driver.unverified(names, fields: fields, observation: observation)
+        }
+        let absent = try await fixture.inspect()
+        #expect(await pending(absent) == names)
+        await fixture.page.change {
+            $0.observedSettings = ["fixture": "typical", "locale": "en-US", "contrast": "normal", "textScale": "1.0"]
+        }
+        let stable = try await fixture.inspect()
+        #expect(await pending(stable).isEmpty)
+        await fixture.page.change { $0.observedSettings["fixture"] = "empty" }
+        let changed = try await fixture.inspect()
+        #expect(await pending(changed) == ["fixture"])
+        #expect(await pending(stable) == names)
+        await fixture.page.change { $0.quietFrames = 0 }
+        let unsettled = try await fixture.inspect()
+        #expect(await pending(unsettled) == names)
+    }
+
     @Test("Exact observed URL is digest-only and opt-in")
     func observedURLDigest() async throws {
         let fixture = try await Fixture()

@@ -76,3 +76,9 @@ Use the MCP tool `faber_matrix` with a typed `parity` object as its only argumen
 - Scroll and note coordinates are normalized to 0–1. Identifiers support up to 128 bytes and notes support up to 4,096 bytes. `open` and `mark` require an operation ID in the request object.
 - The daemon supports up to three open preview boards, one open verification board and 128 notes per board. Each column returns up to 150 DOM elements and an 8 MiB PNG. Open boards retain their current revision. Marked frames remain available through `frame` after closing a board or restarting the daemon.
 - Browser columns can return partial evidence. Check `ok`, `code` and each column's `problem`, warnings and version. `frame` returns the requested revision's PNG as base64 in `data` when available. CLI exit codes are 2 for invalid requests, 3 for gaps, 4 for conflicts and 1 for other failures.
+
+### Workbench scenario evidence
+
+For a Playwright target, declare the Web platform baseline and WCAG version in the project manifest. The preview observes the browser language and contrast media queries while sampling the DOM before and after capture. An instrumented page can report its applied fixture and text multiplier on the root element with `data-faber-fixture` and `data-faber-text-scale`. Publish these values only after applying the state. Clear them while transitioning. The static example represents its typical dataset at normal text scale.
+
+Run `faber target smoke --id web --manifest faber.yaml --json` on the isolated QA host. Missing, mismatched or stale observations remain unverified. The report also requires working media, the declared URL, successful audits and a clean session stop. Page acknowledgements do not independently verify the contents of a database or the visual correctness of the page.

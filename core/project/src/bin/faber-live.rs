@@ -23,6 +23,7 @@ fn main() -> Result<(), &'static str> {
             faber_live_frame_v1(a == 1, b, c == 1, d == 1, e == 1) as u8,
             faber_live_finish_v1(b, f, c, d == 1) as u8,
             faber_live_step_v1(g as u8, a == 1, e == 1),
+            faber_live_confirmed_v1(a == 1, c == 1, d == 1, e == 1) as u8,
         ];
         println!("{result:?}");
     }

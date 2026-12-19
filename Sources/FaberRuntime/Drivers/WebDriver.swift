@@ -1,4 +1,5 @@
 import CryptoKit
+import FaberRust
 import FaberProtocol
 import Foundation
 import ImageIO
@@ -55,6 +56,24 @@ public actor WebDriver: SurfaceDriver {
         sessions[session]?.epoch
     }
 
+    package func unverified(_ names: [String], fields: [String: JSONValue], observation: InspectObservation) -> [String] {
+        guard let binding = sessions[observation.session]?.latest else { return names }
+        let identity = observation.platform == .web && binding.epoch == observation.epoch &&
+            binding.snapshot == observation.snapshot && binding.revision == observation.revision
+        return names.filter { name in
+            let observed = binding.settings[name]
+            let matches: Bool
+            if name == "textScale", let observed, let scale = Double(observed), scale.isFinite, scale > 0 {
+                matches = scale == (try? fields[name]?.decode(Double.self))
+            } else if ["locale", "contrast", "fixture"].contains(name), let observed, !observed.isEmpty {
+                matches = fields[name] == .string(observed)
+            } else {
+                matches = false
+            }
+            return !faber_live_confirmed_v1(identity, observation.isGradable, observed != nil, matches)
+        }
+    }
+
     public func cookies(session: String) async throws -> [String: String] {
         try await transport.cookies(session: session)
     }
@@ -109,7 +128,8 @@ public actor WebDriver: SurfaceDriver {
             identities: AXIdentityIndex(tree),
             px: px,
             scale: scale,
-            revision: revision
+            revision: revision,
+            settings: page.observedSettings
         )
         session.latest = binding
         let logs = try logPage(request.logs, session: session)
@@ -332,7 +352,7 @@ public actor WebDriver: SurfaceDriver {
         var px: [Int]
         var scale: Double
         var revision: UInt64
-
+        var settings: [String: String]
     }
 
     private enum Stored {

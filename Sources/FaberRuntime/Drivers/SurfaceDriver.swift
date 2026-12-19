@@ -25,6 +25,8 @@ public struct WebPageSnapshot: Sendable {
     /// Number of older lines evicted before this drained console batch.
     public var droppedConsoleLines: UInt64
     public var quietFrames: Int
+    /// Collected in the DOM stability loop that brackets the PNG.
+    package var observedSettings: [String: String] = [:]
     public var cookies: [String: String]
 
     public init(

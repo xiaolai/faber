@@ -28,6 +28,16 @@ pub extern "C" fn faber_live_step_v1(phase: u8, success: bool, first: bool) -> u
         _ => 0,
     }
 }
+/// Only measurements from the exact stable snapshot can settle a requested setting.
+#[no_mangle]
+pub extern "C" fn faber_live_confirmed_v1(
+    identity: bool,
+    stable: bool,
+    observed: bool,
+    matches: bool,
+) -> bool {
+    identity && stable && observed && matches
+}
 #[repr(C)]
 #[derive(Default)]
 pub struct Expression {

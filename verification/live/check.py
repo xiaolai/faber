@@ -15,7 +15,7 @@ def cases():
 
 def reference(a, b, c, d, e, f, g):
     transition = (1 if e else 2) if not g else (g + 1 if a and g <= 4 else 0)
-    return [int(all((a, b, c, d, e))), int(b > 0 and b == f and not c and d), transition]
+    return [int(all((a, b, c, d, e))), int(b > 0 and b == f and not c and d), transition, int(all((a, c, d, e)))]
 
 
 def compare(rows, model, rust):

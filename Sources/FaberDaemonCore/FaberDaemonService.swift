@@ -807,7 +807,11 @@ final class DaemonRouter: Sendable {
                 linux = try profile.evidence(sessions.nativeGuest(updated))
                 if rebuildLinux { linuxRefreshErrors.withLock { $0[id] = nil } }
             }
-            return (observation, try persist(observation, in: updated), update.unverifiedSettings, linux)
+            var pending = update.unverifiedSettings
+            if updated.platform == .web, let sessions = runtime as? RuntimeSessions {
+                pending = sessions.unverifiedWebSettings(pending, fields: fields, observation: observation)
+            }
+            return (observation, try persist(observation, in: updated), pending, linux)
         }
     }
 

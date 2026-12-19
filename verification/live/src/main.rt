@@ -30,6 +30,16 @@ pub fn step(phase:u64, success:u64, first:u64) -> u64
     else if phase == 3 { 4 } else if phase == 4 { 5 } else { 0 }
 }
 
+#[total]
+pub fn confirmed(identity:u64, stable:u64, observed:u64, matches:u64) -> u64
+    ensures { result ≡ 1 → (identity ≡ 1) × (stable ≡ 1) }
+    ensures { result ≡ 1 → (observed ≡ 1) × (matches ≡ 1) }
+    ensures { observed ≡ 0 → result ≡ 0 }
+    ensures { identity ≡ 1 → stable ≡ 1 → observed ≡ 1 → matches ≡ 1 → result ≡ 1 }
+{
+    if identity == 1 && stable == 1 && observed == 1 && matches == 1 { 1 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -44,6 +54,6 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let g:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e));
+        println!("{} {} {} {}",frame(a,b,c,d,e),finish(b,f,c,d),step(g,a,e),confirmed(a,c,d,e));
     }
 }

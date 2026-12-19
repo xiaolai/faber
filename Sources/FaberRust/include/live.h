@@ -10,3 +10,4 @@ uint8_t faber_live_step_v1(uint8_t phase, bool success, bool first);
 typedef struct { size_t start, length; uint8_t op, visual, accessibility; } FaberLiveExpression;
 FaberLiveExpression faber_live_expression_v1(const uint8_t *, size_t);
 uint8_t faber_live_compare_v1(uint8_t op, bool equal, bool contains, double actual, double expected);
+bool faber_live_confirmed_v1(bool identity, bool stable, bool observed, bool matches);

@@ -376,7 +376,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                 cookies[name] = value
             }
         }
-        return WebPageSnapshot(
+        var snapshot = WebPageSnapshot(
             nodes: nodes,
             png: png,
             href: object["href"] as? String ?? "",
@@ -386,6 +386,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
             quietFrames: object["quietFrames"] as? Int ?? 0,
             cookies: cookies
         )
+        snapshot.observedSettings = object["observedSettings"] as? [String: String] ?? [:]
+        return snapshot
     }
 
     private func failureDetail(_ prefix: String) -> String {
@@ -571,7 +573,16 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
           isUIComponent: interactive && text.length === 0
         });
       }
-      return { nodes, href: location.href, cssWidth: window.innerWidth, cssHeight: window.innerHeight, dpr: window.devicePixelRatio || 1 };
+      // Explicit app state belongs to the rendered document. URL parameters
+      // alone cannot show that a fixture was seeded or a text scale applied.
+      const observedSettings = {};
+      const root = document.documentElement?.dataset;
+      if (root?.faberFixture) observedSettings.fixture = root.faberFixture;
+      if (root?.faberTextScale) observedSettings.textScale = root.faberTextScale;
+      if (window.navigator?.language) observedSettings.locale = window.navigator.language;
+      if (window.matchMedia?.('(prefers-contrast: no-preference)').matches &&
+          window.matchMedia?.('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
+      return { nodes, observedSettings, href: location.href, cssWidth: window.innerWidth, cssHeight: window.innerHeight, dpr: window.devicePixelRatio || 1 };
     }
     async function sampleDOM(page, capture) {
       // Count consecutive matching observations, bracketing the actual PNG.
