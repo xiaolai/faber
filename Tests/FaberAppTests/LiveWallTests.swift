@@ -527,6 +527,12 @@ struct LiveWallTests {
                     if let last = spec.arguments.last, last.contains("-EncodedCommand ") {
                         let enc = String(last.split(separator: " ").last ?? "")
                         let decoded = WindowsLiveAdapter.decodePowerShellCommand(enc) ?? ""
+                        if let marker = decoded.range(of: "'start' '--session' '"),
+                           let end = decoded[marker.upperBound...].firstIndex(of: "'") {
+                            let session = decoded[marker.upperBound..<end]
+                            return RuntimeCommandOutput(exitCode: 0, stdoutString:
+                                #"{"ok":true,"action":"start","session":"\#(session)"}"#)
+                        }
                         if decoded.contains("'health'") {
                             return RuntimeCommandOutput(
                                 exitCode: 0,
