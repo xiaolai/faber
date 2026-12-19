@@ -339,13 +339,19 @@ public struct FaberDaemonClient: Sendable {
         return DaemonCallResult(data: encoded, exitCode: exitCode)
     }
 
+    // The first subscription may cold-start XCTest (45s), then open a WDA
+    // session, decode its first frame and collect the accessibility tree.
+    // Only the initial RPC needs this budget. Keep ordinary socket deadlines.
+    var mediaHandshakeTimeout: TimeInterval { max(timeout, 90) }
+
     public func subscribe(session: String, codecPref: String? = nil, maxFps: Int? = nil,
                           autoLaunch: Bool = true) throws -> MediaStream {
         var params: [String: JSONValue] = ["session": .string(session), "binding": .string("token")]
         params["codecPref"] = codecPref.map(JSONValue.string)
         params["maxFps"] = maxFps.map { .integer(Int64($0)) }
         struct Subscription: Decodable { let streamToken: String; let generation: UInt64 }
-        let ticket = try call("media.subscribe", params: .object(params), autoLaunch: autoLaunch).decode(Subscription.self)
+        let ticket = try call("media.subscribe", params: .object(params), autoLaunch: autoLaunch,
+                              timeout: mediaHandshakeTimeout).decode(Subscription.self)
         let socket = try UnixSocket.connect(to: paths.mediaURL, timeout: timeout)
         try socket.sendToken(ticket.streamToken)
         // A settled surface can legitimately be idle until its next interaction.

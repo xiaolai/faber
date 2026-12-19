@@ -8,6 +8,13 @@ import Testing
 
 @Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
+    @Test func firstFrameBudgetCoversColdStartupWithoutChangingControlDeadlines() {
+        let client = FaberDaemonClient()
+        #expect(client.mediaHandshakeTimeout >= 45 + 9 + 8 + 9)
+        #expect(client.timeout == 30)
+        #expect(FaberDaemonClient(timeout: 120).mediaHandshakeTimeout == 120)
+    }
+
     @Test(arguments: [false, true]) func delayedListenerEOFDoesNotRemoveReplacementStream(controlFirst: Bool) throws {
         func pair() throws -> (UnixSocket, UnixSocket) {
             var fds: [Int32] = [-1, -1]
