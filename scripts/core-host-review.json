@@ -895,9 +895,9 @@
     "sha256": "78fc6e5bed2c60050b717385d4c119f8c138e97850d5eea5e663212ee23142d3"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
-    "reason": "Delivers native pointer and keyboard input for guests admitted by Rust isolation checks.",
+    "reason": "Distinguishes refused unowned Windows endpoints from uncertain delivery after dispatch.",
     "role": "adapter",
-    "sha256": "b982ca885f4eab96afe754b45733806ab84ca070b53b20289f4e1d7f1b899e2a"
+    "sha256": "2d088dd57502784131abbea04527f66980bc9fea2a90be8f01ad99b7dc3200e3"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -1265,14 +1265,14 @@
     "sha256": "680070e07b1c0c181c6fdf2cf6b6e125e062980e5ebaac0cb11e101c73984ed3"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Binds AT-SPI filtering and bounded retry to the same managed guest process ID.",
+    "reason": "Reuses guest pointer initialization for live input on the isolated preview seat.",
     "role": "adapter",
-    "sha256": "36edbcaa637f5e0159af33b57c774c98eb289ed091f7fb151123c0a7cbb05e53"
+    "sha256": "4bbda32608c7b8421a71b9e7763a7c002d133a750b118ce7360d40ceb0472509"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
-    "reason": "Checks guest shell and monitor identity and dismisses an active GNOME overview only during a verified client launch.",
+    "reason": "Attaches a virtual pointer before GNOME launch, checks overview state via D-Bus and handles disappearing guest processes.",
     "role": "adapter",
-    "sha256": "1f15f7b3a6bd5fe56667eaae7d4c4505c7e2b00db7a0eab3cd10b742872e01a3"
+    "sha256": "4221cff7ec01c63651194f1b76ca6c90076817c9adcad95ec0013e4b966b5967"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
