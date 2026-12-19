@@ -301,19 +301,19 @@ def test_windows_and_harmony_extractors(tmp_path: Path) -> None:
 
     harmony = tmp_path / "sdk-pkg.json"
     harmony.write_text(json.dumps({
-        "apiVersion": 12, "version": "6.1.0", "interfaces": ["UIContext.setKeyboardAvoidMode"],
+        "apiVersion": 17, "version": "6.1.0", "interfaces": ["UIContext.setKeyboardAvoidMode"],
     }), encoding="utf-8")
     assert harvest.harvest_specs(harmony_paths=[harmony], platform="harmonyos")["status"] == "CLEAN"
-    bumped = tmp_path / "sdk-pkg-13.json"
-    bumped.write_text(json.dumps({"apiVersion": 13, "version": "6.2.0"}), encoding="utf-8")
+    bumped = tmp_path / "sdk-pkg-18.json"
+    bumped.write_text(json.dumps({"apiVersion": 18, "version": "6.2.0"}), encoding="utf-8")
     bumped_report = harvest.harvest_specs(harmony_paths=[bumped], platform="harmony")
     assert bumped_report["status"] == "DRIFT"
-    assert bumped_report["proposals"][0]["proposed"] == "api-13"
-    assert bumped_report["proposals"][0]["current"] == "api-12"
+    assert bumped_report["proposals"][0]["proposed"] == "api-18"
+    assert bumped_report["proposals"][0]["current"] == "api-17"
 
     dts = tmp_path / "ArkUI.d.ts"
     dts.write_text(
-        "/** @since 12 */\nexport declare class UIContext {\n  setKeyboardAvoidMode(mode: number): void;\n}\n",
+        "/** @since 17 */\nexport declare class UIContext {\n  setKeyboardAvoidMode(mode: number): void;\n}\n",
         encoding="utf-8",
     )
     parsed = harvest.harvest_specs(harmony_paths=[dts], platform="harmonyos")
