@@ -71,6 +71,8 @@ Runs, captures, inspects, diffs, and grades real native apps across local and re
 
 ## Build from source
 
+The [Rust Review pilot](verification/README.md) has an independent Cargo build and an optional verification workflow. The Mac app and CLI still use the Swift engine.
+
 ```bash
 # Run all Swift tests
 swift test
