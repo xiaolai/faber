@@ -1,0 +1,108 @@
+// Agent <-> Human control lease with Freeze, Thaw, Handback, and receipt safety.
+// owner: 0=None, 1=Agent, 2=Human
+// frozen: 0=Active, 1=Frozen
+// inflight: 0=Idle, 1=ReceiptInFlight
+// op: 1=AgentAcquire, 2=AgentAct, 3=AgentRelease, 4=HumanTakeover,
+//     5=HumanFreeze, 6=HumanThaw, 7=HumanHandback, 8=FinalizeReceipt
+
+#[total]
+pub fn can_step(owner: u64, frozen: u64, inflight: u64, op: u64) -> bool
+    ensures { op ≡ 4 → result ≡ true }
+    ensures { op ≡ 5 → result ≡ true }
+    ensures { frozen ≡ 1 → (op ≡ 1) ⊎ (op ≡ 2) → result ≡ false }
+    ensures { owner ≡ 2 → (op ≡ 1) ⊎ (op ≡ 2) ⊎ (op ≡ 3) → result ≡ false }
+    ensures { op ≡ 1 → result ≡ true → (owner ≡ 0) × (frozen ≡ 0) }
+    ensures { op ≡ 2 → result ≡ true → (owner ≡ 1) × (frozen ≡ 0) }
+    ensures { op ≡ 2 → result ≡ true → inflight ≡ 0 }
+    ensures { op ≡ 7 → result ≡ true → (owner ≡ 2) × (inflight ≡ 0) }
+    ensures { op ≡ 8 → result ≡ true → inflight ≡ 1 }
+{
+    if op == 1 { (owner == 0) & (frozen == 0) }
+    else if op == 2 { (owner == 1) & (frozen == 0) & (inflight == 0) }
+    else if op == 3 { (owner == 1) & (inflight == 0) }
+    else if (op == 4) | (op == 5) { true }
+    else if op == 6 { (owner == 2) & (frozen == 1) }
+    else if op == 7 { (owner == 2) & (inflight == 0) }
+    else if op == 8 { inflight == 1 }
+    else { false }
+}
+
+#[total]
+pub fn next_owner(owner: u64, op: u64, ok: bool) -> u64
+    ensures { ok ≡ false → result ≡ owner }
+    ensures { ok ≡ true → (op ≡ 4) ⊎ (op ≡ 5) → result ≡ 2 }
+    ensures { ok ≡ true → (op ≡ 1) ⊎ (op ≡ 7) → result ≡ 1 }
+    ensures { ok ≡ true → op ≡ 3 → result ≡ 0 }
+    ensures { (op ≡ 2) ⊎ (op ≡ 6) ⊎ (op ≡ 8) → result ≡ owner }
+{
+    if !ok { owner }
+    else if (op == 4) | (op == 5) { 2 }
+    else if (op == 1) | (op == 7) { 1 }
+    else if op == 3 { 0 }
+    else { owner }
+}
+
+#[total]
+pub fn next_frozen(frozen: u64, op: u64, ok: bool) -> u64
+    ensures { ok ≡ false → result ≡ frozen }
+    ensures { ok ≡ true → op ≡ 5 → result ≡ 1 }
+    ensures { ok ≡ true → (op ≡ 6) ⊎ (op ≡ 7) → result ≡ 0 }
+    ensures { (op ≡ 1) ⊎ (op ≡ 2) ⊎ (op ≡ 3) ⊎ (op ≡ 8) → result ≡ frozen }
+{
+    if !ok { frozen }
+    else if op == 5 { 1 }
+    else if (op == 6) | (op == 7) { 0 }
+    else { frozen }
+}
+
+#[total]
+pub fn next_inflight(inflight: u64, op: u64, ok: bool) -> u64
+    ensures { ok ≡ false → result ≡ inflight }
+    ensures { (op ≡ 4) ⊎ (op ≡ 5) → result ≡ inflight }
+    ensures { ok ≡ true → op ≡ 8 → result ≡ 0 }
+    ensures { ok ≡ true → op ≡ 2 → result ≡ 1 }
+{
+    if !ok { inflight }
+    else if op == 8 { 0 }
+    else if op == 2 { 1 }
+    else { inflight }
+}
+
+#[total]
+pub fn agent_paused(owner: u64, frozen: u64) -> bool
+    ensures { frozen ≡ 1 → result ≡ true }
+    ensures { owner ≡ 2 → result ≡ true }
+    ensures { result ≡ false → (owner < 2 ⊎ 2 < owner) × (frozen < 1 ⊎ 1 < frozen) }
+{
+    (frozen == 1) | (owner == 2)
+}
+
+#[total]
+pub fn next_epoch(epoch: u64, op: u64, ok: bool) -> u64
+    ensures { ok ≡ false → result ≡ epoch }
+    ensures { ok ≡ true → (op ≡ 1) ⊎ (op ≡ 4) ⊎ (op ≡ 7) → epoch + 1 < 2 ^ 64 → result ≡ epoch + 1 }
+{
+    if ok && ((op == 1) | (op == 4) | (op == 7)) && (epoch < u64::MAX) { epoch + 1 } else { epoch }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let owner: u64 = fields.next().unwrap().parse().unwrap();
+        let frozen: u64 = fields.next().unwrap().parse().unwrap();
+        let inflight: u64 = fields.next().unwrap().parse().unwrap();
+        let epoch: u64 = fields.next().unwrap().parse().unwrap();
+        let op: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let ok = can_step(owner, frozen, inflight, op);
+        let n_owner = next_owner(owner, op, ok);
+        let n_frozen = next_frozen(frozen, op, ok);
+        let n_inflight = next_inflight(inflight, op, ok);
+        let n_epoch = next_epoch(epoch, op, ok);
+        let paused = agent_paused(n_owner, n_frozen);
+        println!("{} {} {} {} {} {}", ok as u64, n_owner, n_frozen, n_inflight, n_epoch, paused as u64);
+    }
+}

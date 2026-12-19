@@ -36,6 +36,8 @@ jobs:
 
       - name: Check core boundaries
         run: python3 scripts/check-core-boundaries.py
+      - name: Check UX proof receipts and state graph
+        run: python3 verification/ux_atlas.py --check
 
       - name: Run Swift test suite
         run: swift test

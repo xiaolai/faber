@@ -1,0 +1,503 @@
+{
+  "schema": "faber-ux-atlas.v2",
+  "proof_inputs": {
+    "ux_atlas.py": "f3e10c1f635dde754094fa208d2accea6357cbe855fe9ac0582e220c27ceecf9",
+    "preflight.py": "6b18eab1d8a760b6b56e60acb347a1d107f973c1c95ef58e4f82e3010a3325a2",
+    "prove-model.sh": "82797061ceba71e2f22906e68d79973413d50aefe13b74ef4ea54ca3e50c22f4",
+    "control_lease/prove.sh": "0eb1b806d9c816cf16c2b30016d5abd8c7f7947006c623d42b613af6207d3b28",
+    "escalation_router/prove.sh": "4c8064ebf6eab0053e5e8d48101392576b8b4ffb5bfc8d624e7eb5504a62f396",
+    "action_route/prove.sh": "7d0a3223f27ed236e33a751e9f603aaaa69ef0338c817c17b338d133e9c9d585",
+    "observation_fence/prove.sh": "ec6389f46d3eb586bbe88e6662da8c4f7d1c4a826c3fcfac6ab5263321aad13a",
+    "ui_projection/prove.sh": "f4000330001be79885f82b69a26a7dae2a9bfa0796eb044d91f0093128d26711"
+  },
+  "generated_utc": "2026-12-19T10:51:29.469177+00:00",
+  "rattle_commit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "models": {
+    "control_lease": {
+      "total_functions": 6,
+      "ensures_clauses": 27,
+      "zero_proof_escapes": true,
+      "source_sha256": {
+        "BUILD.bazel": "d7c8ec269980d89dbb4319f19d1d087e793c2f5435434cab86f760cbc6c57597",
+        "src/main.rt": "1e9cbb9c57a1eeda8a03cf5177bf8231a1f5f985aa89080dfd981f8c828535f5",
+        "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+      },
+      "binary_sha256": "0bb091bb62dbd3267e4e94abf792265052915f92909a2380caf535a268a956ec"
+    },
+    "escalation_router": {
+      "total_functions": 3,
+      "ensures_clauses": 15,
+      "zero_proof_escapes": true,
+      "source_sha256": {
+        "BUILD.bazel": "af03ccfe94b6ddba8e4cfc227da9cd74622447b509a8b914f289b6f50b6cbcb7",
+        "src/main.rt": "e5cd0c796241c94b9becb133c36ca61ac9206b92efbdfe9fc13473cc55495f46",
+        "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+      },
+      "binary_sha256": "9b23183b4a1f9265a0719819f431e5c4908e75f6d521119d13ae4892785222ef"
+    },
+    "action_route": {
+      "total_functions": 7,
+      "ensures_clauses": 32,
+      "zero_proof_escapes": true,
+      "source_sha256": {
+        "BUILD.bazel": "6db263068a8fc589d0abe45fa8529e6d6272cfc921426dbbd842a748b228e8c6",
+        "src/main.rt": "bfcf6dded36f8f124fc5178b2d916c9c830ff82267e3198090849c51950072cc",
+        "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+      },
+      "binary_sha256": "57f3457ddaad61b5c6ae5ce0aecf38f90112763add8965697ec27a778b152fc0"
+    },
+    "observation_fence": {
+      "total_functions": 4,
+      "ensures_clauses": 16,
+      "zero_proof_escapes": true,
+      "source_sha256": {
+        "BUILD.bazel": "6ad5dd98ac26e713b8f486b94a600a4f99f9d8fcb85d2cfdafc14751b4c6e908",
+        "src/main.rt": "17a668cf427018e2733d567ab7c3f52712a27fa25270ea18551bb02e364be6da",
+        "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+      },
+      "binary_sha256": "ed70af23784e70a0987bf4027bf7e6c6cd56c64f3092780bba08e905b4f78088"
+    },
+    "ui_projection": {
+      "total_functions": 7,
+      "ensures_clauses": 39,
+      "zero_proof_escapes": true,
+      "source_sha256": {
+        "BUILD.bazel": "f322efd7481a96506a38741decd5eb6a18a426dde6a5cf38a9c0876f6c322b16",
+        "src/main.rt": "0e39a4482b3a71cb853e0362f4f8e1651bcadcf4f3e039eec43f442ca8bba87e",
+        "proofs/Lib.antt": "b510b8cf4edabe0bf22d3006b57470800382f56961590e5572493810c38efc7d"
+      },
+      "binary_sha256": "6e910468b5446823d364ac7f191a7d7f242fa0117ea3a79f345a93fe9799cfce"
+    }
+  },
+  "totals": {
+    "models": 5,
+    "total_functions": 27,
+    "ensures_clauses": 129,
+    "zero_proof_escapes": true
+  },
+  "negative_controls": [
+    {
+      "model": "control_lease",
+      "mutation": "(owner == 1) & (inflight == 0)",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `can_step` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-3, line 27 : \u27e6frozen \u2261 1 \u2192 (op \u2261 1) \u228e (op \u2261 2) \u2192 result \u2261 false\u27e7 where frozen = args.frozen, op = args.op, result = if-op-eq1.value",
+        "goal returns-clause-unnamed-6, line 27 : \u27e6op \u2261 2 \u2192 result \u2261 true \u2192 (owner \u2261 1) \u00d7 (frozen \u2261 0)\u27e7 where owner = args.owner, frozen = args.frozen, op = args.op, result = if-op-eq1.value"
+      ]
+    },
+    {
+      "model": "escalation_router",
+      "mutation": "(host_opt_in == 0) { 0 }",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `route_decision` has goals that its tactic doesn't prove",
+        "goal returns, line 37 : \u27e6blast_radius \u2261 2 \u2192 host_opt_in \u2261 0 \u2192 result \u2261 3\u27e7 where blast_radius = args.blast_radius, host_opt_in = args.host_opt_in, result = if-blast_radius-host_opt_in.value",
+        "goal returns-clause-unnamed-2, line 37 : \u27e6result \u2261 0 \u2192 blast_radius \u2261 2 \u2192 0 < host_opt_in\u27e7 where blast_radius = args.blast_radius, host_opt_in = args.host_opt_in, result = if-blast_radius-host_opt_in.value"
+      ]
+    },
+    {
+      "model": "action_route",
+      "mutation": "if stage == 8 { 0 }",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `recovery_action` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-9, line 96 : \u27e6stage \u2261 8 \u2192 result \u2261 2\u27e7 where stage = args.stage, result = if-stage-eq0.value"
+      ]
+    },
+    {
+      "model": "observation_fence",
+      "mutation": "if live_frame != req_frame { 0 }",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `fence_route` has goals that its tactic doesn't prove",
+        "goal returns, line 31 : \u27e6result \u2261 0 \u2192 (live_session \u2261 req_session) \u00d7 (live_frame \u2261 req_frame)\u27e7 where live_session = args.live_session, req_session = args.req_session, live_frame = args.live_frame, req_frame = args.req_frame, result = if-live_session-req_session.value",
+        "goal returns-clause-unnamed-2, line 31 : \u27e6op_kind \u2261 1 \u2192 result \u2261 0 \u2192 live_pin \u2261 req_pin\u27e7 where op_kind = args.op_kind, live_pin = args.live_pin, req_pin = args.req_pin, result = if-live_session-req_session.value"
+      ]
+    },
+    {
+      "model": "ui_projection",
+      "mutation": "if agent_running != 0 { 1 }",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `primary_cta` has goals that its tactic doesn't prove",
+        "goal returns, line 85 : \u27e60 < agent_running \u2192 result \u2261 11\u27e7 where agent_running = args.agent_running, result = if-stage-ge10.value",
+        "goal returns-clause-unnamed-4, line 85 : \u27e6stage \u2261 1 \u2192 (result \u2261 2) \u228e (result \u2261 11) \u228e ((result \u2261 12) \u00d7 (owner \u2261 2))\u27e7 where stage = args.stage, owner = args.owner, result = if-stage-ge10.value"
+      ]
+    }
+  ],
+  "sweeps": {
+    "control_lease": {
+      "reachable_states": 7,
+      "transitions": 24,
+      "tug_of_war_violations": 0,
+      "takeover_failures": 0,
+      "receipt_corruptions": 0,
+      "freeze_spins": 0
+    },
+    "escalation_router": {
+      "combinations_checked": 384,
+      "decision_counts": {
+        "AutoProceed": 20,
+        "AutoRetry": 20,
+        "AskHuman": 128,
+        "HardBlock": 216
+      },
+      "silent_host_hijacks": 0,
+      "unbounded_retries": 0,
+      "unnecessary_interruptions": 0
+    },
+    "action_route": {
+      "queries_checked": 400,
+      "stages": 10,
+      "canonical_edges": 25,
+      "elementary_cycles": 37,
+      "surface_mismatches": 0,
+      "dead_end_stages": 0,
+      "error_recovery_hops": 1,
+      "evicted_recovery_hops": 2
+    },
+    "observation_fence": {
+      "combinations_checked": 768,
+      "false_clears": 0,
+      "shifted_clicks": 0,
+      "silent_rejects": 0
+    },
+    "ui_projection": {
+      "states_checked": 960,
+      "unsound_projections": 0,
+      "missing_takeover_cta": 0,
+      "stage_samples": {
+        "0": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Launch",
+          "secondary_cta": "Takeover / Freeze",
+          "banner_kind": "None",
+          "sound": true
+        },
+        "1": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Takeover / Freeze",
+          "secondary_cta": "None",
+          "banner_kind": "AgentRunning",
+          "sound": true
+        },
+        "2": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Takeover / Freeze",
+          "secondary_cta": "None",
+          "banner_kind": "AgentRunning",
+          "sound": true
+        },
+        "3": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Takeover / Freeze",
+          "secondary_cta": "None",
+          "banner_kind": "AgentRunning",
+          "sound": true
+        },
+        "4": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Fix",
+          "secondary_cta": "Takeover / Freeze",
+          "banner_kind": "NeedsHumanGate",
+          "sound": true
+        },
+        "5": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Takeover / Freeze",
+          "secondary_cta": "None",
+          "banner_kind": "AgentRunning",
+          "sound": true
+        },
+        "6": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Takeover / Freeze",
+          "secondary_cta": "None",
+          "banner_kind": "AgentRunning",
+          "sound": true
+        },
+        "7": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Reset",
+          "secondary_cta": "Takeover / Freeze",
+          "banner_kind": "None",
+          "sound": true
+        },
+        "8": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Capture",
+          "secondary_cta": "Takeover / Freeze",
+          "banner_kind": "StaleObservation",
+          "sound": true
+        },
+        "9": {
+          "owner_badge": "AgentActive",
+          "primary_cta": "Launch",
+          "secondary_cta": "Takeover / Freeze",
+          "banner_kind": "None",
+          "sound": true
+        }
+      }
+    },
+    "coupled_ux_bfs": {
+      "reachable_states": 49,
+      "transitions": 171,
+      "stage_graph_edges": [
+        {
+          "from": 0,
+          "to": 1,
+          "action": "Launch",
+          "action_id": 1,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 1,
+          "to": 2,
+          "action": "Capture",
+          "action_id": 2,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 1,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 1,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 2,
+          "to": 3,
+          "action": "Inspect",
+          "action_id": 3,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 2,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 2,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 3,
+          "to": 4,
+          "action": "Pin",
+          "action_id": 4,
+          "category": "Human-gate"
+        },
+        {
+          "from": 3,
+          "to": 7,
+          "action": "Clear",
+          "action_id": 7,
+          "category": "Human-gate"
+        },
+        {
+          "from": 3,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 3,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 4,
+          "to": 5,
+          "action": "Fix",
+          "action_id": 5,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 4,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 4,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 5,
+          "to": 6,
+          "action": "Reverify",
+          "action_id": 6,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 5,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 5,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 6,
+          "to": 7,
+          "action": "Clear",
+          "action_id": 7,
+          "category": "Human-gate"
+        },
+        {
+          "from": 6,
+          "to": 8,
+          "action": "Fail",
+          "action_id": 8,
+          "category": "Recovery"
+        },
+        {
+          "from": 6,
+          "to": 9,
+          "action": "Evict",
+          "action_id": 9,
+          "category": "Recovery"
+        },
+        {
+          "from": 7,
+          "to": 0,
+          "action": "Reset",
+          "action_id": 10,
+          "category": "Agent-auto"
+        },
+        {
+          "from": 8,
+          "to": 2,
+          "action": "Capture",
+          "action_id": 2,
+          "category": "Recovery"
+        },
+        {
+          "from": 8,
+          "to": 0,
+          "action": "Reset",
+          "action_id": 10,
+          "category": "Recovery"
+        },
+        {
+          "from": 9,
+          "to": 1,
+          "action": "Launch",
+          "action_id": 1,
+          "category": "Recovery"
+        },
+        {
+          "from": 9,
+          "to": 0,
+          "action": "Reset",
+          "action_id": 10,
+          "category": "Recovery"
+        }
+      ],
+      "sample_cycles": [
+        [
+          "Idle",
+          "Launched",
+          "Evicted",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Evicted",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Inspected",
+          "Evicted",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Inspected",
+          "Cleared",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Inspected",
+          "Pinned",
+          "Evicted",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Inspected",
+          "Pinned",
+          "Fixed",
+          "Evicted",
+          "Idle"
+        ],
+        [
+          "Idle",
+          "Launched",
+          "ErrorRecoverable",
+          "Captured",
+          "Inspected",
+          "Pinned",
+          "Fixed",
+          "Reverified",
+          "Evicted",
+          "Idle"
+        ]
+      ]
+    }
+  }
+}

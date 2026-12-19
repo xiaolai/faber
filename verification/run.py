@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import preflight
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
@@ -41,6 +42,17 @@ def verify(upstream, artifacts):
         rust = target / "release/faber-review-core"
         subprocess.run(["bash", "verification/rattle/prove.sh", upstream, model],
                        cwd=ROOT, stdout=sys.stderr, check=True)
+        preflight.atlas.OUT_DIR = target / "atlas"
+        preflight.atlas.STATE_FILE = target / "atlas/ux_atlas_state.json"
+        state = preflight.prove(upstream, target)
+        for domain in DOMAINS:
+            directory = ROOT / "verification" / domain
+            binary = target / (domain + "-model")
+            subprocess.run(["bash", directory / "prove.sh", upstream, binary],
+                           cwd=ROOT, stdout=sys.stderr, check=True)
+            negative = directory / "negative.sh"
+            if negative.exists():
+                subprocess.run(["bash", negative, upstream], cwd=ROOT, stdout=sys.stderr, check=True)
         for command in ("test", "build"):
             subprocess.run(["cargo", command, "--release", "--frozen", "--target-dir", target],
                            cwd=ROOT / "core", stdout=sys.stderr, check=True)
@@ -49,13 +61,16 @@ def verify(upstream, artifacts):
         result = json.loads(run(sys.executable, "verification/differential/check.py",
                                 "--rust", rust, "--model", model, "--depth", str(DEPTH),
                                 "--counterexamples", artifacts))
+        interaction = target / "release/faber-interaction"
+        ux = dict(cases=preflight.compare(target, interaction), rustSha256=digest(interaction),
+                  rejected=[n["model"] for n in state["negative_controls"]],
+                  models=state["models"], sweeps=state["sweeps"])
+        preflight.validate(ux)
         domains = {}
         for domain in DOMAINS:
             directory = ROOT / "verification" / domain
             binary = target / (domain + "-model")
             cli = target / "release" / ("faber-" + domain)
-            subprocess.run(["bash", directory / "prove.sh", upstream, binary],
-                           cwd=ROOT, stdout=sys.stderr, check=True)
             report = json.loads(run(sys.executable, directory / "check.py", "--model", binary,
                                     "--rust", cli))
             if report.get("ok") is not True:
@@ -63,9 +78,9 @@ def verify(upstream, artifacts):
             domains[domain] = dict(report, modelSha256=digest(binary), rustSha256=digest(cli))
         if not result.get("ok") or not result.get("transitions") or inputs != sources():
             sys.exit("Incomplete comparison or changed inputs")
-        return dict(schema="faber-verification.v2", utc=datetime.now(timezone.utc).isoformat(),
+        return dict(schema="faber-verification.v3", utc=datetime.now(timezone.utc).isoformat(),
                     rattleCommit=pin, rustc=run("rustc", "--version"), depth=DEPTH,
-                    comparison=result, domains=domains, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
+                    comparison=result, uxAtlas=ux, domains=domains, sources=inputs, modelSha256=digest(model), rustSha256=digest(rust))
 
 
 def main():
@@ -76,8 +91,13 @@ def main():
     args = parser.parse_args()
     if args.check_inputs:
         report = json.loads(args.check_inputs.read_text())
-        if report.get("schema") != "faber-verification.v2" or report.get("sources") != sources():
+        if report.get("schema") != "faber-verification.v3" or report.get("sources") != sources():
             sys.exit("Verification inputs differ from the report")
+        preflight.validate(report.get("uxAtlas", {}))
+        domains = report.get("domains", {})
+        if (domains.keys() != set(DOMAINS) or any(d.get("ok") is not True for d in domains.values())
+                or report.get("comparison", {}).get("ok") is not True or not report["comparison"].get("transitions")):
+            sys.exit("Incomplete verification report")
         print("Verification inputs match")
     else:
         print(json.dumps(verify(args.upstream.resolve(strict=True), Path.cwd()), indent=2))

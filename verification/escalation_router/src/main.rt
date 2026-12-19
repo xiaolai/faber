@@ -1,0 +1,92 @@
+// Minimal-interruption escalation router for autonomous vs HITL decisions.
+// verdict_conf: 0=Low/Fail, 1=Borderline, 2=High/Clear
+// blast_radius: 0=IsolatedVM, 1=LocalWorkspace, 2=HostDesktop, 3=ExternalIrreversible
+// host_opt_in: 0=No, 1=ExplicitOptIn
+// retry_count: 0..N (bounded auto-retry budget = 2)
+// resource_pressure: 0=Normal, 1=High
+// pin_ambiguity: 0=Clear, 1=Ambiguous
+// decision: 0=AutoProceed, 1=AutoRetry, 2=AskHuman, 3=HardBlock
+// reason: 0=None, 1=HostDesktopDenied, 2=ResourcePressureHardStop,
+//         3=ExternalIrreversibleGate, 4=PinAmbiguity, 5=RetryBudgetExhausted, 6=BorderlineConfidence
+
+#[total]
+pub fn route_decision(
+    verdict_conf: u64,
+    blast_radius: u64,
+    host_opt_in: u64,
+    retry_count: u64,
+    resource_pressure: u64,
+    pin_ambiguity: u64,
+) -> u64
+    ensures { blast_radius ≡ 2 → host_opt_in ≡ 0 → result ≡ 3 }
+    ensures { result ≡ 0 → blast_radius ≡ 2 → 0 < host_opt_in }
+    ensures { 0 < resource_pressure → result ≡ 3 }
+    ensures { blast_radius ≡ 3 → (result ≡ 2) ⊎ (result ≡ 3) }
+    ensures { result ≡ 1 → retry_count < 2 }
+    ensures { 2 ≤ retry_count → (result ≡ 0) ⊎ (result ≡ 2) ⊎ (result ≡ 3) }
+    ensures { verdict_conf ≡ 2 → blast_radius < 2 → resource_pressure ≡ 0 → pin_ambiguity ≡ 0 → result ≡ 0 }
+    ensures { verdict_conf ≡ 2 → blast_radius ≡ 2 → host_opt_in ≡ 1 → resource_pressure ≡ 0 → pin_ambiguity ≡ 0 → result ≡ 0 }
+    ensures { result < 4 }
+{
+    if (blast_radius == 2) & (host_opt_in == 0) { 3 }
+    else if resource_pressure != 0 { 3 }
+    else if blast_radius >= 3 { 2 }
+    else if pin_ambiguity != 0 { 2 }
+    else if verdict_conf == 2 { 0 }
+    else if retry_count < 2 { 1 }
+    else { 2 }
+}
+
+#[total]
+pub fn route_reason(
+    verdict_conf: u64,
+    blast_radius: u64,
+    host_opt_in: u64,
+    retry_count: u64,
+    resource_pressure: u64,
+    pin_ambiguity: u64,
+) -> u64
+    ensures { blast_radius ≡ 2 → host_opt_in ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 0 → (blast_radius < 2 ⊎ (blast_radius ≡ 2 × 0 < host_opt_in)) × (resource_pressure ≡ 0) × (pin_ambiguity ≡ 0) }
+    ensures { result < 7 }
+{
+    if (blast_radius == 2) & (host_opt_in == 0) { 1 }
+    else if resource_pressure != 0 { 2 }
+    else if blast_radius >= 3 { 3 }
+    else if pin_ambiguity != 0 { 4 }
+    else if verdict_conf == 2 { 0 }
+    else if retry_count < 2 { 0 }
+    else if verdict_conf == 1 { 6 }
+    else { 5 }
+}
+
+#[total]
+pub fn next_retry(decision: u64, retry_count: u64) -> u64
+    ensures { decision ≡ 1 → retry_count < 2 → result ≡ retry_count + 1 }
+    ensures { decision ≡ 0 → result ≡ 0 }
+    ensures { retry_count ≤ 2 → result ≤ 2 }
+{
+    if (decision == 1) & (retry_count < 2) { retry_count + 1 }
+    else if decision == 0 { 0 }
+    else { retry_count }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let verdict_conf: u64 = fields.next().unwrap().parse().unwrap();
+        let blast_radius: u64 = fields.next().unwrap().parse().unwrap();
+        let host_opt_in: u64 = fields.next().unwrap().parse().unwrap();
+        let retry_count: u64 = fields.next().unwrap().parse().unwrap();
+        let resource_pressure: u64 = fields.next().unwrap().parse().unwrap();
+        let pin_ambiguity: u64 = fields.next().unwrap().parse().unwrap();
+        assert!(fields.next().is_none());
+        let dec = route_decision(verdict_conf, blast_radius, host_opt_in, retry_count, resource_pressure, pin_ambiguity);
+        let reason = route_reason(verdict_conf, blast_radius, host_opt_in, retry_count, resource_pressure, pin_ambiguity);
+        let n_retry = next_retry(dec, retry_count);
+        println!("{} {} {}", dec, reason, n_retry);
+    }
+}

@@ -10,3 +10,6 @@ uint8_t faber_evictable_v1(uint8_t pressure, uint8_t background, uint8_t suspend
 // Signed host priorities are encoded in ascending order with their sign bit flipped.
 uint8_t faber_evict_before_v1(uint8_t pressure, uint64_t priority, uint64_t last_use,
                               uint64_t other_priority, uint64_t other_last_use);
+
+uint8_t faber_observation_input_allowed_v1(uint8_t session, uint8_t frame, uint8_t input);
+uint8_t faber_host_allowed_v1(uint8_t opt_in);

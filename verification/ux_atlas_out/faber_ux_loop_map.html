@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Faber Agentic+HITL UX Loop Map (Rattle/AnTT Verified)</title>
+<style>
+  :root {
+    --bg: #0b1020; --panel: #131a2e; --border: #253050; --text: #e6ecf8; --muted: #93a3c4;
+    --agent: #10b981; --human: #f59e0b; --recovery: #f43f5e; --lease: #38bdf8;
+    --pill-bg: #11182c; --node-bg: #162038;
+  }
+  [data-theme="light"] {
+    --bg: #f6f8fc; --panel: #ffffff; --border: #d7dfef; --text: #141c2f; --muted: #556482;
+    --agent: #059669; --human: #d97706; --recovery: #e11d48; --lease: #0284c7;
+    --pill-bg: #ffffff; --node-bg: #ffffff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, sans-serif; background: var(--bg); color: var(--text); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  h1 { margin: 0; font-size: 18px; letter-spacing: -0.01em; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 12px; cursor: pointer; }
+  button.active { border-color: var(--lease); color: var(--lease); font-weight: 600; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; padding: 12px 24px; }
+  .metric { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .metric .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .metric .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 330px; gap: 16px; padding: 0 24px 24px; }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  .canvas-card, .inspector { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+  svg { width: 100%; height: auto; display: block; }
+  .edge-path { fill: none; stroke-width: 2.2; opacity: 0.9; }
+  .stroke-agent_auto { stroke: var(--agent); }
+  .stroke-human_gate { stroke: var(--human); }
+  .stroke-recovery { stroke: var(--recovery); stroke-dasharray: 6 4; }
+  .edge-pill { fill: var(--pill-bg); stroke: var(--border); stroke-width: 1; }
+  .edge-label { font-size: 10px; fill: var(--text); font-weight: 600; }
+  .node { cursor: pointer; }
+  .node-box { fill: var(--node-bg); stroke-width: 2.2; transition: transform 0.12s ease; }
+  .fill-agent_auto { stroke: var(--agent); }
+  .fill-human_gate { stroke: var(--human); }
+  .fill-recovery { stroke: var(--recovery); }
+  .node.selected .node-box { stroke-width: 4; filter: drop-shadow(0 0 8px rgba(56,189,248,0.45)); }
+  .node-title { font-size: 13px; font-weight: 700; fill: var(--text); }
+  .node-sub { font-size: 10px; fill: var(--muted); }
+  .dim { opacity: 0.16; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .inspector h2 { margin: 0 0 8px; font-size: 16px; }
+  .kv { margin: 10px 0; font-size: 12px; line-height: 1.5; }
+  .kv strong { color: var(--muted); display: block; font-size: 11px; text-transform: uppercase; }
+  ul { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.5; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Faber Agentic+HITL UX &amp; Action-Route Loop Map</h1>
+    <div class="subtitle">Rattle/AnTT Proven (27 #[total] functions, 129 ensures clauses, 0 proof escapes, 5/5 negative controls caught)</div>
+  </div>
+  <div class="controls">
+    <button class="active" onclick="setFilter('all', this)">All Loops</button>
+    <button onclick="setFilter('Agent-auto', this)">Agent-auto</button>
+    <button onclick="setFilter('Human-gate', this)">Human-gate</button>
+    <button onclick="setFilter('Recovery', this)">Recovery</button>
+    <button onclick="setFilter('cycles', this)">Cycles Only</button>
+    <button onclick="toggleTheme()">Light / Dark</button>
+  </div>
+</header>
+
+<section class="metrics">
+  <div class="metric"><div class="k">Coupled BFS States</div><div class="v">49</div></div>
+  <div class="metric"><div class="k">Coupled BFS Edges</div><div class="v">171</div></div>
+  <div class="metric"><div class="k">Workflow Cycles</div><div class="v">37</div></div>
+  <div class="metric"><div class="k">Error / Evict Recovery</div><div class="v">1 / 2 hops</div></div>
+  <div class="metric"><div class="k">Control Lease States</div><div class="v">7 (0 tug-of-war)</div></div>
+  <div class="metric"><div class="k">CLI = MCP = GUI</div><div class="v">100% (0 drift)</div></div>
+</section>
+
+<main class="layout">
+  <div class="canvas-card">
+    <div class="legend">
+      <span><i class="dot" style="background:var(--agent)"></i>Agent-auto</span>
+      <span><i class="dot" style="background:var(--human)"></i>Human-gate</span>
+      <span><i class="dot" style="background:var(--recovery)"></i>Recovery (≤2 hops)</span>
+      <span><i class="dot" style="background:var(--lease)"></i>Click any node to inspect UI Projection &amp; Guards</span>
+    </div>
+    <svg viewBox="0 0 920 530" role="img" aria-label="Faber Agentic+HITL UX Loop Map">
+      <defs>
+        <marker id="arrow-agent_auto" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--agent)"/></marker>
+        <marker id="arrow-human_gate" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--human)"/></marker>
+        <marker id="arrow-recovery" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="var(--recovery)"/></marker>
+      </defs>
+      <g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="false"><path d="M 164 140 L 206 140" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="141" y="116" width="88" height="18" rx="9" class="edge-pill" /><text x="185" y="129" text-anchor="middle" class="edge-label">Launch</text></g><g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="false"><path d="M 334 140 L 376 140" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="311" y="116" width="88" height="18" rx="9" class="edge-pill" /><text x="355" y="129" text-anchor="middle" class="edge-label">Capture</text></g><g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="false"><path d="M 504 140 L 546 140" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="481" y="116" width="88" height="18" rx="9" class="edge-pill" /><text x="525" y="129" text-anchor="middle" class="edge-label">Inspect</text></g><g class="edge edge-human_gate" data-cat="Human-gate" data-cycle="false"><path d="M 674 140 L 716 140" class="edge-path stroke-human_gate" marker-end="url(#arrow-human_gate)" /><rect x="651" y="116" width="88" height="18" rx="9" class="edge-pill" /><text x="695" y="129" text-anchor="middle" class="edge-label">Pin</text></g><g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="false"><path d="M 780 170 L 780 280" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="768" y="215" width="88" height="18" rx="9" class="edge-pill" /><text x="812" y="228" text-anchor="middle" class="edge-label">Fix</text></g><g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="false"><path d="M 716 310 L 674 310" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="651" y="286" width="88" height="18" rx="9" class="edge-pill" /><text x="695" y="299" text-anchor="middle" class="edge-label">Reverify</text></g><g class="edge edge-human_gate" data-cat="Human-gate" data-cycle="false"><path d="M 546 310 L 504 310" class="edge-path stroke-human_gate" marker-end="url(#arrow-human_gate)" /><rect x="481" y="286" width="88" height="18" rx="9" class="edge-pill" /><text x="525" y="299" text-anchor="middle" class="edge-label">Clear</text></g><g class="edge edge-human_gate" data-cat="Human-gate" data-cycle="false"><path d="M 580 170 Q 525 225 470 280" class="edge-path stroke-human_gate" marker-end="url(#arrow-human_gate)" /><rect x="472" y="208" width="88" height="18" rx="9" class="edge-pill" /><text x="516" y="221" text-anchor="middle" class="edge-label">Fast Clear</text></g><g class="edge edge-agent_auto" data-cat="Agent-auto" data-cycle="true"><path d="M 376 310 Q 170 300 116 170" class="edge-path stroke-agent_auto" marker-end="url(#arrow-agent_auto)" /><rect x="174" y="258" width="88" height="18" rx="9" class="edge-pill" /><text x="218" y="271" text-anchor="middle" class="edge-label">Reset</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 426 170 Q 345 315 292 430" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="318" y="352" width="88" height="18" rx="9" class="edge-pill" /><text x="362" y="365" text-anchor="middle" class="edge-label">Fail / Stale</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 284 430 Q 385 315 446 170" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="348" y="388" width="88" height="18" rx="9" class="edge-pill" /><text x="392" y="401" text-anchor="middle" class="edge-label">1-hop Capture</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 250 170 Q 175 315 112 430" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="118" y="345" width="88" height="18" rx="9" class="edge-pill" /><text x="162" y="358" text-anchor="middle" class="edge-label">VM Evict</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 122 430 Q 210 315 268 170" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="180" y="380" width="88" height="18" rx="9" class="edge-pill" /><text x="224" y="393" text-anchor="middle" class="edge-label">1-hop Launch</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 218 450 Q 140 360 96 170" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="98" y="414" width="88" height="18" rx="9" class="edge-pill" /><text x="142" y="427" text-anchor="middle" class="edge-label">Reset</text></g><g class="edge edge-recovery" data-cat="Recovery" data-cycle="true"><path d="M 82 430 Q 48 295 82 170" class="edge-path stroke-recovery" marker-end="url(#arrow-recovery)" /><rect x="8" y="290" width="88" height="18" rx="9" class="edge-pill" /><text x="52" y="303" text-anchor="middle" class="edge-label">Reset</text></g>
+      <g class="node node-agent_auto" data-id="0" data-cat="Agent-auto" onclick="selectNode(0)"><rect x="36" y="110" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="100" y="136" text-anchor="middle" class="node-title">Idle</text><text x="100" y="155" text-anchor="middle" class="node-sub">stage 0 · Agent-auto</text></g><g class="node node-agent_auto" data-id="1" data-cat="Agent-auto" onclick="selectNode(1)"><rect x="206" y="110" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="270" y="136" text-anchor="middle" class="node-title">Launched</text><text x="270" y="155" text-anchor="middle" class="node-sub">stage 1 · Agent-auto</text></g><g class="node node-agent_auto" data-id="2" data-cat="Agent-auto" onclick="selectNode(2)"><rect x="376" y="110" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="440" y="136" text-anchor="middle" class="node-title">Captured</text><text x="440" y="155" text-anchor="middle" class="node-sub">stage 2 · Agent-auto</text></g><g class="node node-agent_auto" data-id="3" data-cat="Agent-auto" onclick="selectNode(3)"><rect x="546" y="110" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="610" y="136" text-anchor="middle" class="node-title">Inspected</text><text x="610" y="155" text-anchor="middle" class="node-sub">stage 3 · Agent-auto</text></g><g class="node node-human_gate" data-id="4" data-cat="Human-gate" onclick="selectNode(4)"><rect x="716" y="110" width="128" height="60" rx="12" class="node-box fill-human_gate" /><text x="780" y="136" text-anchor="middle" class="node-title">Pinned</text><text x="780" y="155" text-anchor="middle" class="node-sub">stage 4 · Human-gate</text></g><g class="node node-agent_auto" data-id="5" data-cat="Agent-auto" onclick="selectNode(5)"><rect x="716" y="280" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="780" y="306" text-anchor="middle" class="node-title">Fixed</text><text x="780" y="325" text-anchor="middle" class="node-sub">stage 5 · Agent-auto</text></g><g class="node node-agent_auto" data-id="6" data-cat="Agent-auto" onclick="selectNode(6)"><rect x="546" y="280" width="128" height="60" rx="12" class="node-box fill-agent_auto" /><text x="610" y="306" text-anchor="middle" class="node-title">Reverified</text><text x="610" y="325" text-anchor="middle" class="node-sub">stage 6 · Agent-auto</text></g><g class="node node-human_gate" data-id="7" data-cat="Human-gate" onclick="selectNode(7)"><rect x="376" y="280" width="128" height="60" rx="12" class="node-box fill-human_gate" /><text x="440" y="306" text-anchor="middle" class="node-title">Cleared</text><text x="440" y="325" text-anchor="middle" class="node-sub">stage 7 · Human-gate</text></g><g class="node node-recovery" data-id="8" data-cat="Recovery" onclick="selectNode(8)"><rect x="206" y="430" width="128" height="60" rx="12" class="node-box fill-recovery" /><text x="270" y="456" text-anchor="middle" class="node-title">ErrorRecoverable</text><text x="270" y="475" text-anchor="middle" class="node-sub">stage 8 · Recovery</text></g><g class="node node-recovery" data-id="9" data-cat="Recovery" onclick="selectNode(9)"><rect x="36" y="430" width="128" height="60" rx="12" class="node-box fill-recovery" /><text x="100" y="456" text-anchor="middle" class="node-title">Evicted</text><text x="100" y="475" text-anchor="middle" class="node-sub">stage 9 · Recovery</text></g>
+    </svg>
+  </div>
+
+  <aside class="inspector" id="inspector">
+    <h2 id="ins-title">Idle (stage 0)</h2>
+    <div class="kv"><strong>Category</strong><span id="ins-cat">Agent-auto</span></div>
+    <div class="kv"><strong>Surface Equivalence</strong><span id="ins-surf">CLI = MCP = Daemon = GUI</span></div>
+    <div class="kv"><strong>UI Projection Preview</strong><div id="ins-ui"></div></div>
+    <div class="kv"><strong>Recovery Guarantee</strong><span id="ins-rec"></span></div>
+    <div class="kv"><strong>Legal Outgoing Routes</strong><ul id="ins-out"></ul></div>
+    <div class="kv"><strong>Detected Elementary Cycles</strong><ul><li><code>Idle → Launched → Evicted → Idle</code></li><li><code>Idle → Launched → ErrorRecoverable → Idle</code></li><li><code>Idle → Launched → ErrorRecoverable → Captured → Evicted → Idle</code></li><li><code>Idle → Launched → ErrorRecoverable → Captured → Inspected → Evicted → Idle</code></li><li><code>Idle → Launched → ErrorRecoverable → Captured → Inspected → Cleared → Idle</code></li></ul></div>
+  </aside>
+</main>
+
+<script>
+const DETAILS = {"0": {"id": 0, "name": "Idle", "category": "Agent-auto", "outgoing": ["Launch \u2192 Launched (Agent-auto)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Launch", "secondary_cta": "Takeover / Freeze", "banner_kind": "None", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "1": {"id": 1, "name": "Launched", "category": "Agent-auto", "outgoing": ["Capture \u2192 Captured (Agent-auto)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Takeover / Freeze", "secondary_cta": "None", "banner_kind": "AgentRunning", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "2": {"id": 2, "name": "Captured", "category": "Agent-auto", "outgoing": ["Inspect \u2192 Inspected (Agent-auto)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Takeover / Freeze", "secondary_cta": "None", "banner_kind": "AgentRunning", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "3": {"id": 3, "name": "Inspected", "category": "Agent-auto", "outgoing": ["Pin \u2192 Pinned (Human-gate)", "Clear \u2192 Cleared (Human-gate)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Takeover / Freeze", "secondary_cta": "None", "banner_kind": "AgentRunning", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "4": {"id": 4, "name": "Pinned", "category": "Human-gate", "outgoing": ["Fix \u2192 Fixed (Agent-auto)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Fix", "secondary_cta": "Takeover / Freeze", "banner_kind": "NeedsHumanGate", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "5": {"id": 5, "name": "Fixed", "category": "Agent-auto", "outgoing": ["Reverify \u2192 Reverified (Agent-auto)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Takeover / Freeze", "secondary_cta": "None", "banner_kind": "AgentRunning", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "6": {"id": 6, "name": "Reverified", "category": "Agent-auto", "outgoing": ["Clear \u2192 Cleared (Human-gate)", "Fail \u2192 ErrorRecoverable (Recovery)", "Evict \u2192 Evicted (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Takeover / Freeze", "secondary_cta": "None", "banner_kind": "AgentRunning", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "7": {"id": 7, "name": "Cleared", "category": "Human-gate", "outgoing": ["Reset \u2192 Idle (Agent-auto)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Reset", "secondary_cta": "Takeover / Freeze", "banner_kind": "None", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "Zero dead-ends (canonical next action always legal)"}, "8": {"id": 8, "name": "ErrorRecoverable", "category": "Recovery", "outgoing": ["Capture \u2192 Captured (Recovery)", "Reset \u2192 Idle (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Capture", "secondary_cta": "Takeover / Freeze", "banner_kind": "StaleObservation", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "1-hop Capture \u2192 Captured"}, "9": {"id": 9, "name": "Evicted", "category": "Recovery", "outgoing": ["Launch \u2192 Launched (Recovery)", "Reset \u2192 Idle (Recovery)"], "ui_projection": {"owner_badge": "AgentActive", "primary_cta": "Launch", "secondary_cta": "Takeover / Freeze", "banner_kind": "None", "sound": true}, "surfaces": "CLI = MCP = Daemon = GUI (proven identical)", "recovery": "2-hop Launch\u2192Capture \u2192 Captured"}};
+function selectNode(id) {
+  document.querySelectorAll('.node').forEach(n => n.classList.toggle('selected', Number(n.dataset.id) === id));
+  const d = DETAILS[String(id)];
+  document.getElementById('ins-title').textContent = d.name + ' (stage ' + d.id + ')';
+  document.getElementById('ins-cat').textContent = d.category;
+  document.getElementById('ins-surf').textContent = d.surfaces;
+  document.getElementById('ins-rec').textContent = d.recovery;
+  const ui = d.ui_projection || {};
+  document.getElementById('ins-ui').innerHTML =
+    'Badge: <code>' + (ui.owner_badge || 'AgentActive') + '</code><br/>' +
+    'Primary CTA: <code>' + (ui.primary_cta || 'Launch') + '</code><br/>' +
+    'Secondary CTA: <code>' + (ui.secondary_cta || 'None') + '</code><br/>' +
+    'Banner: <code>' + (ui.banner_kind || 'None') + '</code>';
+  const ul = document.getElementById('ins-out');
+  ul.innerHTML = d.outgoing.map(x => '<li>' + x + '</li>').join('');
+}
+function setFilter(mode, btn) {
+  document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  document.querySelectorAll('.edge').forEach(e => {
+    const keep = mode === 'all' || (mode === 'cycles' ? e.dataset.cycle === 'true' : e.dataset.cat === mode);
+    e.classList.toggle('dim', !keep);
+  });
+}
+function toggleTheme() {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+}
+selectNode(0);
+</script>
+</body>
+</html>

@@ -359,14 +359,12 @@ struct RunnerProfileRegistryTests {
 
     private static func cliExecutableURL() throws -> URL {
         let fm = FileManager.default
-        var candidates: [URL] = []
-        for bundle in Bundle.allBundles where bundle.bundlePath.hasSuffix(".xctest") {
-            candidates.append(bundle.bundleURL.deletingLastPathComponent().appendingPathComponent("faber"))
+        // Resolve the executable from this test build, including custom SwiftPM scratch paths.
+        final class BundleToken {}
+        let products = Bundle(for: BundleToken.self).bundleURL.deletingLastPathComponent()
+        let candidates = [products, products.deletingLastPathComponent()].map {
+            $0.appendingPathComponent("faber")
         }
-        let root = packageRootURL
-        candidates.append(root.appendingPathComponent(".build/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/arm64-apple-macosx/debug/faber"))
-        candidates.append(root.appendingPathComponent(".build/x86_64-apple-macosx/debug/faber"))
         for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
             return candidate
         }
