@@ -229,7 +229,7 @@ public struct GuidelinesRegistry: Sendable {
             if fm.fileExists(atPath: candidate.path, isDirectory: &isDir), isDir.boolValue {
                 let hasCrosswalk = fm.fileExists(atPath: candidate.appendingPathComponent("crosswalk.yaml").path)
                 let hasWeb = fm.fileExists(atPath: candidate.appendingPathComponent("web/rules.yaml").path)
-                if hasCrosswalk || hasWeb {
+                if faber_registry_directory_v1(isDir.boolValue, hasCrosswalk, hasWeb) {
                     return candidate
                 }
             }
@@ -241,7 +241,7 @@ public struct GuidelinesRegistry: Sendable {
     public func loadRules(platform: PlatformID? = nil) throws -> [GuidelineRule] {
         // Default path (no explicit filesystem override): lock strictly to the exact same
         // embedded `FaberSpecRegistry` bundle and version as `PortableGuidelinesStore`.
-        if guidelinesDirectory == nil {
+        if faber_registry_source_v1(guidelinesDirectory != nil, false, false) == 0 {
             let store = PortableGuidelinesStore(registry: specRegistry ?? .shared)
             return try store.loadRules(platform: platform)
         }
@@ -249,17 +249,17 @@ public struct GuidelinesRegistry: Sendable {
         let root = try resolveGuidelinesDirectory()
         let fm = FileManager.default
         let lockURL = root.appendingPathComponent("pins.lock.json")
-        if fm.fileExists(atPath: lockURL.path) {
-            let repoCandidate = root.deletingLastPathComponent()
-            if fm.fileExists(atPath: repoCandidate.appendingPathComponent("stacks").path) {
-                do {
-                    let store = try PortableGuidelinesStore.load(root: repoCandidate)
-                    return try store.loadRules(platform: platform)
-                } catch let error as GuidelinesRegistryError {
-                    throw error
-                } catch {
-                    throw GuidelinesRegistryError.corruptBundle(detail: error.localizedDescription)
-                }
+        let repoCandidate = root.deletingLastPathComponent()
+        let pin = fm.fileExists(atPath: lockURL.path)
+        let stacks = fm.fileExists(atPath: repoCandidate.appendingPathComponent("stacks").path)
+        if faber_registry_source_v1(true, pin, stacks) == 1 {
+            do {
+                let store = try PortableGuidelinesStore.load(root: repoCandidate)
+                return try store.loadRules(platform: platform)
+            } catch let error as GuidelinesRegistryError {
+                throw error
+            } catch {
+                throw GuidelinesRegistryError.corruptBundle(detail: error.localizedDescription)
             }
         }
 
@@ -290,14 +290,12 @@ public struct GuidelinesRegistry: Sendable {
 
     public func rule(idOrAlias: String, platform: PlatformID? = nil) throws -> GuidelineRule? {
         let all = try loadRules(platform: platform)
-        var candidate: GuidelineRule?
-        var best: UInt8 = 0
-        for rule in all {
-            let rank = faber_rule_rank_v1(rule.id == idOrAlias, rule.legacyAliases.contains(idOrAlias),
-                                          platform != nil, rule.engineID == idOrAlias)
-            if rank > best { candidate = rule; best = rank }
+        let ranks = all.map { rule in
+            faber_rule_rank_v1(rule.id == idOrAlias, rule.legacyAliases.contains(idOrAlias),
+                               platform != nil, rule.engineID == idOrAlias)
         }
-        return candidate
+        let index = faber_rule_selection_v1(ranks, ranks.count)
+        return all.indices.contains(index) ? all[index] : nil
     }
 
     public func searchRules(query: String, platform: PlatformID? = nil) throws -> [GuidelineRule] {

@@ -169,6 +169,15 @@ fn main() -> ExitCode {
                 u8::from(capture::capture_state(native, sdk, a, b)),
             ];
             println!("{capture:?}");
+            let project = [
+                faber_project_root_v1(native, sdk, a, b),
+                u8::from(faber_orphan_pin_v1(native, sdk)),
+                u8::from(faber_valid_pack_v1(native, sdk)),
+                faber_registry_source_v1(native, sdk, a),
+                u8::from(faber_registry_directory_v1(native, sdk, a)),
+                faber_contrast_plan_v1(native, sdk, a, b),
+            ];
+            println!("{project:?}");
         }
         return ExitCode::SUCCESS;
     }

@@ -268,7 +268,9 @@ public struct InspectObservation: Codable, Hashable, Sendable {
     public let skewBoundMs: UInt?
     public let logs: InspectLogs?
 
-    public var isGradable: Bool { settle == .stable && consistency != .unstable }
+    public var isGradable: Bool {
+        faber_contrast_plan_v1(settle == .stable, consistency == .unstable, false, false) == 1
+    }
 
     public init(session: String, epoch: UInt64, snapshot: String, revision: UInt64, expiresInMs: UInt = 30_000,
                 platform: FaberPlatform, routeObserved: String? = nil, observedURLSHA256: String? = nil,

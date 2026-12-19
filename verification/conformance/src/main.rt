@@ -727,6 +727,67 @@ pub fn capture_state(previous:u64,matched:u64,frame:u64,tree:u64) -> u64
     if (previous == 1) | ((matched == 1) & (frame == 1) & (tree == 1)) { 1 } else { 0 }
 }
 
+#[total]
+pub fn project_root(yaml:u64,lock:u64,git:u64,top:u64) -> u64
+    ensures { yaml ≡ 1 → result ≡ 1 }
+    ensures { lock ≡ 1 → result ≡ 1 }
+    ensures { yaml ≡ 0 → lock ≡ 0 → git ≡ 1 → result ≡ 2 }
+    ensures { yaml ≡ 0 → lock ≡ 0 → top ≡ 1 → result ≡ 2 }
+    ensures { yaml ≡ 0 → lock ≡ 0 → git ≡ 0 → top ≡ 0 → result ≡ 0 }
+{
+    if (yaml == 1) | (lock == 1) { 1 } else if (git == 1) | (top == 1) { 2 } else { 0 }
+}
+
+#[total]
+pub fn orphan_pin(release:u64,hash:u64) -> u64
+    ensures { release ≡ 1 → result ≡ 1 }
+    ensures { hash ≡ 1 → result ≡ 1 }
+    ensures { release ≡ 0 → hash ≡ 0 → result ≡ 0 }
+{
+    if (release == 1) | (hash == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn valid_pack(platform:u64,rules:u64) -> u64
+    ensures { platform ≡ 0 → result ≡ 0 }
+    ensures { rules ≡ 0 → result ≡ 0 }
+    ensures { platform ≡ 1 → rules ≡ 1 → result ≡ 1 }
+{
+    if (platform == 1) & (rules == 1) { 1 } else { 0 }
+}
+
+#[total]
+pub fn registry_source(explicit:u64,pin:u64,stacks:u64) -> u64
+    ensures { explicit ≡ 0 → result ≡ 0 }
+    ensures { explicit ≡ 1 → pin ≡ 1 → stacks ≡ 1 → result ≡ 1 }
+    ensures { explicit ≡ 1 → pin ≡ 0 → result ≡ 2 }
+    ensures { explicit ≡ 1 → stacks ≡ 0 → result ≡ 2 }
+{
+    if explicit == 0 { 0 } else if (pin == 1) & (stacks == 1) { 1 } else { 2 }
+}
+
+#[total]
+pub fn registry_directory(dir:u64,crosswalk:u64,web:u64) -> u64
+    ensures { dir ≡ 0 → result ≡ 0 }
+    ensures { dir ≡ 1 → crosswalk ≡ 1 → result ≡ 1 }
+    ensures { dir ≡ 1 → web ≡ 1 → result ≡ 1 }
+    ensures { crosswalk ≡ 0 → web ≡ 0 → result ≡ 0 }
+{
+    if (dir == 1) & ((crosswalk == 1) | (web == 1)) { 1 } else { 0 }
+}
+
+#[total]
+pub fn contrast_plan(stable:u64,unstable:u64,finished:u64,measured:u64) -> u64
+    ensures { stable ≡ 0 → result ≡ 0 }
+    ensures { unstable ≡ 1 → result ≡ 0 }
+    ensures { stable ≡ 1 → unstable ≡ 0 → finished ≡ 0 → result ≡ 1 }
+    ensures { stable ≡ 1 → unstable ≡ 0 → finished ≡ 1 → measured ≡ 1 → result ≡ 2 }
+    ensures { finished ≡ 1 → measured ≡ 0 → result ≡ 0 }
+{
+    if (stable == 0) | (unstable == 1) { 0 } else if finished == 0 { 1 }
+    else if measured == 1 { 2 } else { 0 }
+}
+
 #[unconfined]
 fn main() {
     loop {
@@ -792,6 +853,13 @@ fn main() {
                 capture_result(v0,v1,v2,v3,v4),
                 tree_valid(v0,v1,v2,v3),
                 capture_state(v0,v1,v2,v3));
+            println!("{} {} {} {} {} {}",
+                project_root(v0,v1,v2,v3),
+                orphan_pin(v0,v1),
+                valid_pack(v0,v1),
+                registry_source(v0,v1,v2),
+                registry_directory(v0,v1,v2),
+                contrast_plan(v0,v1,v2,v3));
             continue;
         }
         let mut fields = line.split_whitespace();

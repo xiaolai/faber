@@ -99,6 +99,95 @@ pub extern "C" fn faber_helper_plan_v1(
     }
 }
 
+#[no_mangle]
+pub extern "C" fn faber_project_root_v1(yaml: bool, lock: bool, git: bool, top: bool) -> u8 {
+    if yaml || lock {
+        1
+    } else if git || top {
+        2
+    } else {
+        0
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_orphan_pin_v1(release: bool, hash: bool) -> bool {
+    release || hash
+}
+#[no_mangle]
+pub extern "C" fn faber_valid_pack_v1(platform: bool, rules: bool) -> bool {
+    platform && rules
+}
+#[no_mangle]
+pub extern "C" fn faber_pack_binding_v1(present: bool, occupied: bool) -> bool {
+    crate::guidelines::binding(present, occupied) == 1
+}
+#[no_mangle]
+pub extern "C" fn faber_registry_source_v1(explicit: bool, pin: bool, stacks: bool) -> u8 {
+    if !explicit {
+        0
+    } else if pin && stacks {
+        1
+    } else {
+        2
+    }
+}
+#[no_mangle]
+pub extern "C" fn faber_registry_directory_v1(dir: bool, crosswalk: bool, web: bool) -> bool {
+    dir && (crosswalk || web)
+}
+#[no_mangle]
+pub extern "C" fn faber_contrast_plan_v1(
+    stable: bool,
+    unstable: bool,
+    finished: bool,
+    measured: bool,
+) -> u8 {
+    if !stable || unstable {
+        0
+    } else if !finished {
+        1
+    } else if measured {
+        2
+    } else {
+        0
+    }
+}
+
+/// Returns the first highest ranked match or count when there is no match.
+///
+/// # Safety
+/// The caller supplies count readable bytes for the duration of this call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_rule_selection_v1(ranks: *const u8, count: usize) -> usize {
+    if ranks.is_null() || count == 0 || count > isize::MAX as usize {
+        return count;
+    }
+    let ranks = unsafe { std::slice::from_raw_parts(ranks, count) };
+    let mut best = 0;
+    let mut selected = count;
+    for (index, &rank) in ranks.iter().enumerate() {
+        if rank > best {
+            best = rank;
+            selected = index
+        }
+    }
+    selected
+}
+
+#[test]
+fn first_best_match_wins() {
+    for (ranks, expected) in [
+        (vec![1, 2, 2], 1),
+        (vec![0, 0], 2),
+        (vec![], 0),
+        (vec![2, 1], 0),
+    ] {
+        assert_eq!(
+            unsafe { faber_rule_selection_v1(ranks.as_ptr(), ranks.len()) },
+            expected
+        );
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

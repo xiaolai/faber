@@ -19,3 +19,15 @@ uint8_t faber_rule_scope_v1(bool start, bool end, bool valid, bool applies);
 bool faber_rule_search_v1(const uint8_t *value, size_t n, const uint8_t *term, size_t m);
 // 0 keep, 1 add, 2 replace, 3 abort. Flags encode linked, needed, executable, exists, owned.
 uint8_t faber_helper_plan_v1(bool linked, bool needed, bool executable, bool exists, bool owned);
+
+// Project root traversal returns 0 ascend, 1 select, 2 stop at the boundary.
+uint8_t faber_project_root_v1(bool yaml, bool lock, bool git, bool top);
+bool faber_orphan_pin_v1(bool release, bool hash);
+bool faber_valid_pack_v1(bool platform, bool rules);
+bool faber_pack_binding_v1(bool present, bool occupied);
+// Registry source returns 0 embedded, 1 locked installation, 2 explicit files.
+uint8_t faber_registry_source_v1(bool explicit_path, bool pin, bool stacks);
+bool faber_registry_directory_v1(bool dir, bool crosswalk, bool web);
+size_t faber_rule_selection_v1(const uint8_t *ranks, size_t count);
+// Contrast returns 0 unmeasured, 1 run grader, 2 deliver receipt.
+uint8_t faber_contrast_plan_v1(bool stable, bool unstable, bool finished, bool measured);

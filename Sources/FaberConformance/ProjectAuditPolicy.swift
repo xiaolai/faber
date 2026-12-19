@@ -17,19 +17,19 @@ struct ProjectAuditPolicy: Encodable {
         let fm = FileManager.default
         var root = startDir
         var cursor = startDir
-        while true {
+        search: while true {
             let hasYaml = fm.fileExists(atPath: cursor.appending(path: FaberManifest.defaultRelativePath).path)
             let hasLock = fm.fileExists(atPath: cursor.appending(path: "faber.lock.json").path)
-            if hasYaml || hasLock {
-                root = cursor
-                break
-            }
-            if fm.fileExists(atPath: cursor.appending(path: ".git").path) {
-                break
-            }
+            let hasGit = fm.fileExists(atPath: cursor.appending(path: ".git").path)
             let parent = cursor.deletingLastPathComponent().standardizedFileURL
-            if parent.path == cursor.path { break }
-            cursor = parent
+            switch faber_project_root_v1(hasYaml, hasLock, hasGit, parent.path == cursor.path) {
+            case 0: cursor = parent
+            case 1:
+                root = cursor
+                break search
+            case 2: break search
+            default: throw GuidelinesLockError.invalid("project traversal")
+            }
         }
         let yaml = root.appending(path: FaberManifest.defaultRelativePath)
         let lock = root.appending(path: "faber.lock.json")
@@ -43,7 +43,7 @@ struct ProjectAuditPolicy: Encodable {
             do {
                 fields = try JSONDecoder().decode([String: JSONValue].self, from: Data(contentsOf: lock))
             } catch CocoaError.fileReadNoSuchFile { return nil }
-            if fields["guidelinesRelease"] != nil || fields["guidelinesSHA256"] != nil {
+            if faber_orphan_pin_v1(fields["guidelinesRelease"] != nil, fields["guidelinesSHA256"] != nil) {
                 throw GuidelinesLockError.invalid("faber.yaml (missing project eras)")
             }
             return nil
@@ -67,8 +67,9 @@ struct ProjectAuditPolicy: Encodable {
         let invalid = GuidelinesLockError.invalid("guidelines/\(platform.specPlatformID.guidelinesKey)/rules.yaml")
         guard let source = String(data: data, encoding: .utf8),
               case .object(let pack) = try YAMLParser.parse(source),
-              case .string(let name) = pack["platform"], name == platform.specPlatformID.guidelinesKey,
-              case .array(let rules) = pack["rules"], !rules.isEmpty else { throw invalid }
+              case .string(let name) = pack["platform"],
+              case .array(let rules) = pack["rules"],
+              faber_valid_pack_v1(name == platform.specPlatformID.guidelinesKey, !rules.isEmpty) else { throw invalid }
         var metadata = [String: JSONValue]()
         var excluded = Set<String>()
         for rule in rules {
@@ -88,7 +89,8 @@ struct ProjectAuditPolicy: Encodable {
             guard scope != 0 else { throw invalid }
             let engines = fields["engine_id"].map { [$0] } ?? []
             for key in [.string(id)] + aliases + engines {
-                guard case .string(let key) = key, !key.isEmpty, metadata[key] == nil else { throw invalid }
+                guard case .string(let key) = key,
+                      faber_pack_binding_v1(!key.isEmpty, metadata[key] != nil) else { throw invalid }
                 metadata[key] = rule
                 if scope == 2 { excluded.insert(key) }
             }
