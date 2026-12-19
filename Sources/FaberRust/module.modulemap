@@ -1,0 +1,4 @@
+module FaberRust {
+    header "include/FaberExports.h"
+    export *
+}

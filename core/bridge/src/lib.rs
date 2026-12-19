@@ -1,6 +1,14 @@
-//! Pointer-free ABI for review. All values are copied, with no allocation or lifetime sharing.
-pub use faber_policy::*;
-pub use faber_visual::*;
-
+//! One static archive for native hosts. Review uses value types. Image buffers
+//! are borrowed only for the duration of a comparison.
 mod review;
+mod visual;
+pub use faber_conformance::*;
+pub use faber_evidence::*;
+pub use faber_parity::*;
+pub use faber_policy::*;
+pub use faber_project::*;
+pub use faber_resources::*;
+pub use faber_visual::*;
+pub use faber_workbench::*;
 pub use review::*;
+pub use visual::*;

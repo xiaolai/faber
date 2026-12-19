@@ -40,7 +40,9 @@ impl FaberReviewFingerprint {
     fn bytes(self) -> [u8; 32] {
         let mut result = [0; 32];
         for (chunk, value) in result
-            .chunks_exact_mut(8)
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
             .zip([self.a, self.b, self.c, self.d])
         {
             chunk.copy_from_slice(&value.to_be_bytes());

@@ -37,8 +37,14 @@ jobs:
       - name: Run Swift test suite
         run: swift test
 
+      - name: Test the production Rust bridge
+        run: bash scripts/with-rust.sh test
+
+      - name: Exercise Rust-linked CLI and daemon in a disposable profile
+        run: python3 scripts/check-linked-core.py .build/debug
+
       - name: Verify legacy sandbox build (-DFABER_APP_STORE)
-        run: swift build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
+        run: bash scripts/with-rust.sh build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
 
       - name: Run legacy sandbox test suite (-DFABER_APP_STORE)
         env:

@@ -1,3 +1,6 @@
+#if FABER_RUST_CORE
+import FaberRust
+#endif
 import CoreGraphics
 import CoreText
 import Foundation
@@ -398,6 +401,22 @@ public enum VisualDiffEngine {
         let afterRGBA = try renderRGBA(image: afterImage, canvasWidth: canvasWidth, canvasHeight: canvasHeight)
 
         let totalPixels = canvasWidth * canvasHeight
+        #if FABER_RUST_CORE
+        var heatmapRGBA = [UInt8](repeating: 0, count: totalPixels * 4)
+        let metrics = heatmapRGBA.withUnsafeMutableBufferPointer { buffer in
+            compareRGBA(beforeRGBA, afterRGBA, canvasWidth, canvasHeight, ignoreRegions,
+                        channelTolerance, allowSparseCoverage, buffer.baseAddress)
+        }
+        guard let metrics else { throw VisualDiffError.contextCreationFailed }
+        switch metrics.status {
+        case 0: break
+        case 1: throw VisualDiffError.fullyMaskedImage
+        case 2: throw VisualDiffError.insufficientCoverage
+        default: throw VisualDiffError.contextCreationFailed
+        }
+        let pixelDiffRatio = Double(metrics.changed) / Double(metrics.evaluated)
+        let rawSSIM = metrics.ssim
+        #else
         var evaluatedPixels = 0
         var diffPixels = 0
         var heatmapRGBA = [UInt8](repeating: 0, count: totalPixels * 4)
@@ -453,9 +472,11 @@ public enum VisualDiffEngine {
             throw VisualDiffError.insufficientCoverage
         }
         let pixelDiffRatio = Double(diffPixels) / Double(evaluatedPixels)
+        #endif
         let roundedRatio = (pixelDiffRatio * 1_000_000.0).rounded() / 1_000_000.0
         let roundedPercent = (pixelDiffRatio * 10_000.0).rounded() / 100.0
 
+        #if !FABER_RUST_CORE
         guard let rawSSIM = measuredSSIM(
             beforeRGBA: beforeRGBA,
             afterRGBA: afterRGBA,
@@ -463,6 +484,7 @@ public enum VisualDiffEngine {
             height: canvasHeight,
             ignoreRegions: ignoreRegions
         ) else { throw VisualDiffError.fullyMaskedImage }
+        #endif
         let roundedSSIM = (rawSSIM * 1_000_000.0).rounded() / 1_000_000.0
 
         let hashBefore = try computeDHash64(image: beforeImage)
@@ -543,6 +565,35 @@ public enum VisualDiffEngine {
                      height: height, ignoreRegions: ignoreRegions) ?? 0
     }
 
+    #if FABER_RUST_CORE
+    private static func measuredSSIM(
+        beforeRGBA: [UInt8], afterRGBA: [UInt8], width: Int, height: Int, ignoreRegions: [IgnoreRegion]
+    ) -> Double? {
+        guard let metrics = compareRGBA(beforeRGBA, afterRGBA, width, height, ignoreRegions, 0, true, nil),
+              metrics.status == 0 else { return nil }
+        return metrics.ssim
+    }
+
+    private static func compareRGBA(
+        _ before: [UInt8], _ after: [UInt8], _ width: Int, _ height: Int,
+        _ regions: [IgnoreRegion], _ tolerance: UInt8, _ sparse: Bool, _ heatmap: UnsafeMutablePointer<UInt8>?
+    ) -> FaberVisualMetrics? {
+        guard width > 0, height > 0, width <= min(before.count, after.count) / 4 / height else { return nil }
+        var mask = [UInt8]()
+        if !regions.isEmpty {
+            mask = [UInt8](repeating: 0, count: width * height)
+            for y in 0..<height {
+                for x in 0..<width where regions.contains(where: { $0.contains(px: x, py: y) }) {
+                    mask[y * width + x] = 1
+                }
+            }
+        }
+        return mask.withUnsafeBufferPointer { bytes in
+            faber_visual_compare_v1(before, after, width, height, bytes.isEmpty ? nil : bytes.baseAddress,
+                                    heatmap, tolerance, sparse ? 1 : 0)
+        }
+    }
+    #else
     private static func measuredSSIM(
         beforeRGBA: [UInt8], afterRGBA: [UInt8], width: Int, height: Int, ignoreRegions: [IgnoreRegion]
     ) -> Double? {
@@ -639,6 +690,8 @@ public enum VisualDiffEngine {
         guard windowCount > 0 else { return nil }
         return max(0.0, min(1.0, ssimSum / Double(windowCount)))
     }
+
+    #endif
 
     /// Compares two audit run directories (or two direct image files) and emits an aggregate `AuditDiffReceipt`.
     public static func diffAuditRuns(

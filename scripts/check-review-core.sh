@@ -32,14 +32,19 @@ clean=(env -i "PATH=$scratch/bin:/usr/bin:/bin" "HOME=$scratch/home" "CARGO_HOME
 python3 - "$scratch/metadata.json" <<'PY'
 import json, sys
 with open(sys.argv[1]) as stream:
-    packages = json.load(stream)["packages"]
+    data = json.load(stream)
+    packages = data["packages"]
+from pathlib import Path
+roots = {str(Path(p["manifest_path"]).parent) for p in packages if p["id"] in data["workspace_members"]}
 for package in packages:
-    if package["dependencies"] or any("custom-build" in t["kind"] for t in package["targets"]):
-        sys.exit("Review pilot must have no dependencies or build scripts")
+    if any(dep.get("path") not in roots for dep in package["dependencies"]) or any("custom-build" in t["kind"] for t in package["targets"]):
+        sys.exit("Only workspace dependencies are allowed. Build scripts are forbidden.")
 PY
 "${clean[@]}" cargo test --frozen
 "${clean[@]}" cargo build --release --frozen
-"${clean[@]}" cargo package --allow-dirty --frozen
+"${clean[@]}" cargo package --workspace --exclude faber-bridge --allow-dirty --frozen
+# The private bridge links local crates directly and ships as a static archive.
+test -s target/release/libfaber_bridge.a
 
 # External compatibility check after packaging. No fixture enters the crate.
 python3 - "$root/examples/review-lease-trace.json" <<'PY'

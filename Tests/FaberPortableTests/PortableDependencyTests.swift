@@ -101,13 +101,30 @@ struct PortableDependencyTests {
         let probeClosure = Self.reachableTargets(from: "FaberPortableProbe", in: graph)
         let coreClosure = Self.reachableTargets(from: "FaberPortableCore", in: graph)
 
-        #expect(probeClosure == Set(["FaberPortableProbe", "FaberPortableCore", "FaberSpecRegistry"]))
-        #expect(coreClosure == Set(["FaberPortableCore", "FaberSpecRegistry"]))
+        #expect(probeClosure == Set(["FaberPortableProbe", "FaberPortableCore", "FaberSpecRegistry", "FaberRust"]))
+        #expect(coreClosure == Set(["FaberPortableCore", "FaberSpecRegistry", "FaberRust"]))
 
         let probeViolations = probeClosure.intersection(Self.forbiddenTargetsAndModules)
         let coreViolations = coreClosure.intersection(Self.forbiddenTargetsAndModules)
         #expect(probeViolations.isEmpty, "FaberPortableProbe transitively depends on forbidden targets: \(probeViolations.sorted())")
         #expect(coreViolations.isEmpty, "FaberPortableCore transitively depends on forbidden targets: \(coreViolations.sorted())")
+    }
+
+    @Test("Portable Rust ABI depends only on fixed-width C types and sibling headers")
+    func portableRustHeaders() throws {
+        let include = Self.repoRoot.appendingPathComponent("Sources/FaberRust/include")
+        let files = try FileManager.default.contentsOfDirectory(at: include, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "h" }
+        let allowed = Set(files.map { "\"" + $0.lastPathComponent + "\"" })
+            .union(["<stdint.h>", "<stdbool.h>", "<stddef.h>"])
+        #expect(!files.isEmpty)
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            for line in text.split(separator: "\n") where line.hasPrefix("#include") {
+                let imported = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
+                #expect(allowed.contains(imported), "Nonportable header in \(file.lastPathComponent)")
+            }
+        }
     }
 
     @Test("Every Swift source file reachable from FaberPortableProbe has zero Apple/Darwin/CryptoKit/Daemon imports")

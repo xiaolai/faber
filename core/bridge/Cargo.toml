@@ -14,3 +14,9 @@ crate-type = ["staticlib", "rlib"]
 faber-review-core = { path = "../review" }
 faber-policy = { path = "../policy" }
 faber-visual = { path = "../visual" }
+faber-resources = { path = "../resources" }
+faber-workbench = { path = "../workbench" }
+faber-parity = { path = "../parity" }
+faber-conformance = { path = "../conformance" }
+faber-project = { path = "../project" }
+faber-evidence = { path = "../evidence" }

@@ -26,6 +26,7 @@ let package = Package(
         .default(enabledTraits: ["DirectStudio"]),
     ],
     targets: [
+        .systemLibrary(name: "FaberRust", path: "Sources/FaberRust"),
         .binaryTarget(
             name: "Sparkle",
             url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip",
@@ -33,6 +34,7 @@ let package = Package(
         ),
         .target(
             name: "FaberSpecRegistry",
+            dependencies: ["FaberRust"],
             path: "Sources/FaberSpecRegistry",
             // Verified plain-file copies (zero symlinks) of immutable guidelines and stack pins.
             // Embed only immutable data, never stack scripts, into standalone tools and MAS.
@@ -50,27 +52,27 @@ let package = Package(
         ),
         .target(
             name: "FaberProtocol",
-            dependencies: ["FaberSpecRegistry"],
+            dependencies: ["FaberRust", "FaberSpecRegistry"],
             path: "Sources/FaberProtocol"
         ),
         .target(
             name: "FaberConformance",
-            dependencies: ["FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
+            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
             path: "Sources/FaberConformance"
         ),
         .target(
             name: "FaberRuntime",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
+            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
             path: "Sources/FaberRuntime"
         ),
         .target(
             name: "FaberCore",
-            dependencies: ["FaberProtocol"],
+            dependencies: ["FaberRust", "FaberProtocol"],
             path: "Sources/FaberCore"
         ),
         .target(
             name: "FaberDaemonCore",
-            dependencies: ["FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
+            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
             path: "Sources/FaberDaemonCore"
         ),
         .executableTarget(

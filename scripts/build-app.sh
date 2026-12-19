@@ -154,7 +154,7 @@ fi
 
 # SwiftPM otherwise reuses the pre-daemon package graph after switching tracks.
 build_faber_release() {
-    swift build "${SWIFT_BUILD_FLAGS[@]}" "$@"
+    bash scripts/with-rust.sh build "${SWIFT_BUILD_FLAGS[@]}" "$@"
 }
 
 echo "==> Building faber CLI (release, profile: ${PROFILE}, used for self-icon dogfooding)..."

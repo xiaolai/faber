@@ -3,5 +3,52 @@
 version = 4
 
 [[package]]
+name = "faber-bridge"
+version = "0.1.0"
+dependencies = [
+ "faber-conformance",
+ "faber-evidence",
+ "faber-parity",
+ "faber-policy",
+ "faber-project",
+ "faber-resources",
+ "faber-review-core",
+ "faber-visual",
+ "faber-workbench",
+]
+
+[[package]]
+name = "faber-conformance"
+version = "0.1.0"
+
+[[package]]
+name = "faber-evidence"
+version = "0.1.0"
+
+[[package]]
+name = "faber-parity"
+version = "0.1.0"
+
+[[package]]
+name = "faber-policy"
+version = "0.1.0"
+
+[[package]]
+name = "faber-project"
+version = "0.1.0"
+
+[[package]]
+name = "faber-resources"
+version = "0.1.0"
+
+[[package]]
 name = "faber-review-core"
+version = "0.1.0"
+
+[[package]]
+name = "faber-visual"
+version = "0.1.0"
+
+[[package]]
+name = "faber-workbench"
 version = "0.1.0"
