@@ -259,8 +259,16 @@ final class NativeObservations: Sendable {
             }
         }
 
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
-        let sampled = try sample(live, until: deadline, retry: false)
+        let start = ContinuousClock.now
+        let deadline = start.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
+        var sampled = try sample(live, until: deadline, retry: false)
+        // A route transition may overlap the first inspection. Take at most one
+        // more complete frame/tree bracket within the original time budget.
+        let now = ContinuousClock.now
+        if !faber_observe_sample_finish_v1(true, sampled.stable && sampled.bracketed,
+                                           now.advanced(by: start.duration(to: now)) >= deadline) {
+            sampled = try sample(live, until: deadline, retry: false)
+        }
         let observed = try observation(sampled, request: request, live: live)
         if let expectation {
             let report = evaluateSample(sampled, observed: observed, sessionId: live.sessionId, expectation: expectation)

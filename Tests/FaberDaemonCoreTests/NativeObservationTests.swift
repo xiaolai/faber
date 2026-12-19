@@ -21,6 +21,7 @@ struct NativeObservationTests {
             var offscreen = false
             var kind: CaptureKind = .sampledPreview
             var rotateNextFrame = false
+            var transientRotation = false
             var frames = 0
             var dropReply = false
             var tail: [WebConsoleLine] = []
@@ -41,7 +42,7 @@ struct NativeObservationTests {
         func frame(_ session: LiveSession) throws -> NativeFrame {
             update(session.sessionId) { $0.frames += 1 }
             let s = state(session.sessionId)
-            let rotated = s.rotateNextFrame && s.frames.isMultiple(of: 2)
+            let rotated = (s.rotateNextFrame && s.frames.isMultiple(of: 2)) || (s.transientRotation && s.frames == 1)
             return NativeFrame(png: rotated ? self.rotated : png, scale: s.scale, captureKind: s.kind)
         }
 
@@ -248,6 +249,18 @@ struct NativeObservationTests {
         }
     }
 
+    @Test("An inspection crossing a transient rotation acquires a complete new bracket without input")
+    func transientRotation() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.ios)
+        h.driver.update(session.session) { $0.transientRotation = true }
+        let observed = try h.inspect(session)
+        #expect(observed.isGradable && observed.frame.clean.px == [320, 240])
+        let state = h.driver.state(session.session)
+        #expect(state.frames == 4 && state.actions.isEmpty)
+    }
+
     @Test("Rotation within an AX bracket cannot qualify as stable evidence")
     func rotation() throws {
         defer { try? FileManager.default.removeItem(at: root) }
@@ -256,6 +269,7 @@ struct NativeObservationTests {
         h.driver.update(session.session) { $0.rotateNextFrame = true }
         let observed = try h.inspect(session)
         #expect(observed.frame.clean.px == [240, 320])
+        #expect(h.driver.state(session.session).frames == 4)
         #expect(observed.consistency == .unstable && observed.settle == .timeout && !observed.isGradable)
     }
 
