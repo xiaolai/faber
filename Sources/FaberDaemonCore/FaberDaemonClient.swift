@@ -48,10 +48,15 @@ public struct DaemonPaths: Sendable, Equatable {
     public static func fromEnvironment(
         _ environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> DaemonPaths {
-        let control = URL(fileURLWithPath: controlSocketPath(environment: environment))
+        let path = controlSocketPath(environment: environment)
+        // Don't re-standardize a default socket before it exists. Foundation
+        // may spell /tmp differently for the parent and its missing child.
+        let defaults = standard
+        if path == defaults.controlURL.path { return defaults }
+        let control = URL(fileURLWithPath: path)
         let media = control.deletingLastPathComponent().appendingPathComponent("media.sock")
-        if control.standardizedFileURL == standard.controlURL.standardizedFileURL {
-            return .standard
+        if control.standardizedFileURL == defaults.controlURL.standardizedFileURL {
+            return defaults
         }
         return DaemonPaths(controlURL: control, mediaURL: media)
     }

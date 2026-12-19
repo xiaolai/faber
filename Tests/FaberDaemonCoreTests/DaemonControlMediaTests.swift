@@ -203,7 +203,7 @@ struct DaemonControlMediaTests {
         #expect(received.count < 39)
         #expect(received.suffix(2) == [39, 40])
         fixture.server.stop()
-        #expect(start.duration(to: .now) < .seconds(10))
+        #expect(start.duration(to: .now) < .seconds(3))
         blocked.close()
     }
 

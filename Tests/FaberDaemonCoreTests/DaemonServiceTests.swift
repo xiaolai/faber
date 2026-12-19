@@ -110,6 +110,17 @@ struct DaemonServiceTests {
         #expect(count.withLock { $0 } == 1)
     }
 
+    @Test("Default socket keeps on-demand launch semantics and a custom socket stays isolated")
+    func daemonPaths() {
+        let defaults = DaemonPaths.standard
+        #expect(DaemonPaths.fromEnvironment([:]) == defaults)
+        #expect(DaemonPaths.fromEnvironment(["FABER_CONTROL_SOCK": defaults.controlURL.path]) == defaults)
+        let other = root.appendingPathComponent("other.sock")
+        let custom = DaemonPaths.fromEnvironment(["FABER_CONTROL_SOCK": other.path])
+        #expect(custom != defaults)
+        #expect(custom.controlURL == other.standardizedFileURL)
+    }
+
     @Test("Packaged LaunchAgent matches the on-demand job")
     func agentTemplate() throws {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
