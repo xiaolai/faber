@@ -59,16 +59,6 @@ struct HIGImmunityCLITests {
     func runsImmunityTools() throws {
         setenv("FABER_CONTROL_MODE", "local", 1)
         let briefArgs = ["hig", "brief", "--platform", "macos", "--surface", "dock-icon,tray-icon", "--json"]
-        #if FABER_APP_STORE
-        let brief = CLIRunner.run(arguments: briefArgs)
-        #expect(brief.exitCode == 3)
-        #expect(brief.stdout.contains("direct build"))
-        let assets = CLIRunner.run(arguments: ["audit", "--assets", "--path", "/tmp", "--json"])
-        #expect(assets.exitCode == 3)
-        #expect(assets.stdout.contains("direct build"))
-        let tool = try call("faber_hig", ["op": "brief", "platform": "macos", "surface": "tray-icon"])
-        #expect(tool.contains("direct build"))
-        #else
         let brief = CLIRunner.run(arguments: briefArgs)
         #expect(brief.exitCode == 0, "stderr: \(brief.stderr)")
         let card = try #require(JSONSerialization.jsonObject(with: Data(brief.stdout.utf8)) as? [String: Any])
@@ -104,7 +94,6 @@ struct HIGImmunityCLITests {
         #expect(refresh.exitCode == 0, "stderr: \(refresh.stderr) stdout: \(refresh.stdout)")
         #expect(refresh.stdout.contains("report-only"))
         #expect(refresh.stdout.contains("\"autoPromoted\": []"))
-        #endif
     }
 
     private func call(_ name: String, _ arguments: [String: Any]) throws -> String {

@@ -816,11 +816,7 @@ struct VirtualizationAndMailboxTests {
         let adapter = MacOSLiveAdapter(executor: hostSpyMock, activationSettleMilliseconds: 0)
         let cap = adapter.probe(host: nil)
         #expect(cap.available == false)
-        #if FABER_APP_STORE
-        #expect(cap.notes?.contains("Virtualization.framework") == true)
-        #else
         #expect(cap.notes?.contains("faber vm setup macos") == true)
-        #endif
 
         // 1. start without tart or allowHostWindow refuses cleanly
         do {

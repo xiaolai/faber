@@ -3,9 +3,7 @@ import Foundation
 import Testing
 import FaberProtocol
 @testable import FaberRuntime
-#if !FABER_APP_STORE
 @testable import FaberDaemonCore
-#endif
 
 @Suite("Runtime isolation and verified outcomes")
 struct RuntimeRegressionTests {
@@ -210,7 +208,6 @@ struct RuntimeRegressionTests {
         }
     }
 
-    #if !FABER_APP_STORE
     private struct ListenerProbe: RuntimeCommandExecutor {
         let owners: String
         func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
@@ -387,7 +384,6 @@ struct RuntimeRegressionTests {
         #expect(try manager.stop(platform: .windows).ok)
         #expect(!FileManager.default.fileExists(atPath: pidFile.path))
     }
-    #endif
 
     // Only this synchronous test owns the fake process. No real guest is started or signalled.
     private final class FakeQEMU: QEMUProcessControl, @unchecked Sendable {

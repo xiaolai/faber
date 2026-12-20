@@ -16,7 +16,7 @@ struct FaberWorkbenchSidebarView: View {
                 deviceSidebar
             }
         }
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         .sheet(item: $viewModel.sharingDestination) { destination in
             ScreenSharingSheet(destination: destination, viewModel: viewModel)
         }
@@ -59,17 +59,9 @@ struct FaberWorkbenchSidebarView: View {
                         .lineLimit(1)
                     HStack(spacing: WorkbenchMetrics.spaceXS) {
                         Circle()
-                            .fill(
-                                WorkbenchMode.isAppStoreBuild
-                                    ? Color.accentColor
-                                    : (viewModel.daemonConnected ? Color.green : Color.orange)
-                            )
+                            .fill(viewModel.daemonConnected ? Color.green : Color.orange)
                             .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                        Text(
-                            WorkbenchMode.isAppStoreBuild
-                                ? "Sandbox · Static & Artifact"
-                                : (viewModel.daemonConnected ? "Daemon Connected" : "Daemon Offline")
-                        )
+                        Text(viewModel.daemonConnected ? "Daemon Connected" : "Daemon Offline")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -87,7 +79,7 @@ struct FaberWorkbenchSidebarView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            #if DirectStudio && !FABER_APP_STORE
+            #if DirectStudio
             Button {
                 viewModel.sharingDestination = .machine
             } label: {
@@ -295,7 +287,7 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
-                    #if DirectStudio && !FABER_APP_STORE
+                    #if DirectStudio
                     if target.platform == .windows || target.desktop != nil {
                         Button("Open in Screen Sharing") {
                             viewModel.sharingDestination = SharingDestination(target, project: viewModel.projectContext)
@@ -503,11 +495,7 @@ struct FaberWorkbenchStageView: View {
 
     @ViewBuilder
     private var compareStage: some View {
-        if WorkbenchMode.isAppStoreBuild {
-            CompareStageView(viewModel: viewModel)
-        } else {
-            compareWorkspace
-        }
+        compareWorkspace
     }
 
     private var compareWorkspace: some View {
@@ -535,9 +523,7 @@ struct FaberWorkbenchStageView: View {
 
     @ViewBuilder
     private var inputModePicker: some View {
-        if !WorkbenchMode.isAppStoreBuild {
-            ConsoleOverlayButton(viewModel: viewModel)
-        }
+        ConsoleOverlayButton(viewModel: viewModel)
         Picker("Preview mode", selection: $viewModel.isPinModeEnabled) {
             Text("Interact").tag(false)
             Text("Pin").tag(true)

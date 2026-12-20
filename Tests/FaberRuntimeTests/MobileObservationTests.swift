@@ -5,7 +5,6 @@ import Testing
 
 @Suite("Qualified mobile observation")
 struct MobileObservationTests {
-    #if !FABER_APP_STORE
     @Test("Opt-in read-only scrcpy, UiAutomation and log proof on an idle emulator",
           .enabled(if: ProcessInfo.processInfo.environment["FABER_AVD_SMOKE_SERIAL"] != nil))
     func liveAVDObservation() throws {
@@ -32,7 +31,6 @@ struct MobileObservationTests {
         #expect(logs.count <= 2000)
         print("scrcpy PNG bytes \(first.png.count), \(second.png.count), scale \(first.scale), roots \(nodes.count), log lines \(logs.count)")
     }
-    #endif
 }
 
 extension MobileObservationTests {
@@ -46,7 +44,6 @@ extension MobileObservationTests {
               startedAt: "", metadata: ["target": device, "emulatorName": "TestHVD", "canary": "sampled"])
     }
 
-    #if !FABER_APP_STORE
     @Test("Android inspection uses the bound guest's lossless PNG and preserves exact bytes")
     func androidInspectionFrame() throws {
         let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
@@ -66,7 +63,6 @@ extension MobileObservationTests {
         #expect(mock.executedSpecs.allSatisfy { $0.arguments.prefix(2) == ["-s", "emulator-5554"] })
         #expect(mock.executedSpecs.filter { $0.arguments.contains("screencap") }.count == 1)
     }
-    #endif
 
     @Test("Android launch requires the declared package on the same emulator")
     func androidLaunch() throws {
@@ -492,7 +488,6 @@ extension MobileObservationTests {
         _ = try adapter.executeWDAInput(action: .key(name: "enter"), baseURL: base, sessionBase: base)
     }
 
-    #if !FABER_APP_STORE
     @Test("WDA uses dedicated ports and never attaches to a remote endpoint")
     func wdaRunner() throws {
         #expect(MobileVideo.isReadySimulator(Data(#"{"value":{"ready":true,"ios":{"simulatorVersion":"26.1"}}}"#.utf8)))
@@ -509,7 +504,6 @@ extension MobileObservationTests {
         let decoded = try #require(PropertyListSerialization.propertyList(from: configured, format: nil) as? [String: [String: Any]])
         #expect(decoded["WebDriverAgentRunner"]?["EnvironmentVariables"] as? [String: String] == vars)
     }
-    #endif
 }
 
 extension MobileObservationTests {

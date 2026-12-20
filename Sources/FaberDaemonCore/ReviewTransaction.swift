@@ -20,11 +20,7 @@ final class SQLStore {
     private var sqlError: Error { failure(String(cString: faber_sql_error_v1(handle))) }
 
     init(_ path: String, guest: Bool, failure: @escaping (String) -> Error) throws {
-        #if FABER_APP_STORE
-        let ledgerKind: UInt32 = 1
-        #else
         let ledgerKind: UInt32 = 0
-        #endif
         guard !path.utf8.contains(0), let db = faber_sql_open_v1(path, guest ? 2 : ledgerKind) else {
             throw failure("Cannot open or migrate the SQLite database in WAL mode")
         }

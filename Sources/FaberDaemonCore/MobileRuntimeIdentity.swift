@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRust
@@ -71,4 +70,3 @@ final class MobileRuntimeIdentity: Sendable {
         } catch { return false }
     }
 }
-#endif

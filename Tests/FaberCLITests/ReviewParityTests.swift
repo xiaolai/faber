@@ -119,7 +119,6 @@ struct ReviewParityTests {
         }
     }
 
-    #if !FABER_APP_STORE
     @Test("Review a real PNG, replay agent writes across transports, then revoke access")
     func daemonParity() throws {
         let root = Self.tempRoot
@@ -203,7 +202,6 @@ struct ReviewParityTests {
         #expect(try mcp(request) == expected)
         return first
     }
-    #endif
 
     private static var tempRoot: URL {
         URL(fileURLWithPath: "/private/tmp/f-review-\(UUID().uuidString.prefix(12))", isDirectory: true)

@@ -327,7 +327,7 @@ struct ProjectIconDiscoveryTests {
             #expect(app.applicationIconImage === sentinelIcon)
         }
 
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         var appliedBadges: [String?] = []
         let updateController = FaberUpdateController(
             checker: FaberUpdateChecker(

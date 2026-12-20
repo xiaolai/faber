@@ -1,6 +1,4 @@
-#if !FABER_APP_STORE
 import FaberDaemonCore
-#endif
 import FaberConformance
 import FaberProtocol
 import FaberRust
@@ -75,7 +73,6 @@ extension OrthogonalCommands {
             )
             return emit(receipt, exit: 0, json: json, plain: "\(receipt.targets.count) target(s), launches=\(launches)")
         case .up(let id, let url, let width, let height, let platform, let manifestPath, let device, let posture, let bundleId, let json):
-            #if !FABER_APP_STORE
             // Provisioning records and the LaunchAgent share the standard
             // store. A custom socket must never start an unrelated daemon.
             let env = ProcessInfo.processInfo.environment
@@ -87,7 +84,6 @@ extension OrthogonalCommands {
                 do { try FaberDaemonClient().ensureDaemonRunning() }
                 catch { throw CLIError.infra("Cannot reach faberd. Install the matching direct build and retry.") }
             }
-            #endif
             if FaberDaemonClient.controlMode() == "daemon" {
                 var params: [String: Any] = [
                     "targetId": id,
@@ -208,7 +204,6 @@ extension OrthogonalCommands {
     private static func provisioner(_ platform: String) -> TargetProvisioner {
         let mobile = TargetProvisioner.mobilePlatforms.contains(platform.lowercased())
         var result = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
-        #if !FABER_APP_STORE
         let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
             $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
         } ?? .standard
@@ -221,7 +216,6 @@ extension OrthogonalCommands {
             return (Int(report.exitCode), report.platforms.first?.fingerprint, report.remediation.first)
         }
         result.mobile.progress = { message in FileHandle.standardError.write(Data((message + "\n").utf8)) }
-        #endif
         return result
     }
 

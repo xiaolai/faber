@@ -37,19 +37,12 @@ struct LocalQEMUProcessControl: QEMUProcessControl {
     let executor: any RuntimeCommandExecutor
 
     func signal(_ pid: pid_t, _ value: Int32) -> Int32 {
-        #if FABER_APP_STORE
-        return EPERM
-        #else
         return kill(pid, value) == 0 ? 0 : errno
-        #endif
     }
 
     func pause() { Thread.sleep(forTimeInterval: 0.1) }
 
     func owns(_ pid: pid_t, pidFile: URL) -> Bool {
-        #if FABER_APP_STORE
-        return false
-        #else
         var path = [UInt8](repeating: 0, count: Int(MAXPATHLEN) * 4)
         let length = proc_pidpath(pid, &path, UInt32(path.count))
         guard length > 0,
@@ -60,13 +53,9 @@ struct LocalQEMUProcessControl: QEMUProcessControl {
         guard let out = try? executor.execute(spec), out.exitCode == 0 else { return false }
         let command = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
         return (command + " ").contains(" -pidfile " + pidFile.path + " ")
-        #endif
     }
 
     func quit(_ pid: pid_t, socketURL: URL) -> Bool {
-        #if FABER_APP_STORE
-        return false
-        #else
         var address = sockaddr_un()
         let bytes = Array(socketURL.path.utf8) + [0]
         guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return false }
@@ -89,7 +78,6 @@ struct LocalQEMUProcessControl: QEMUProcessControl {
         }
         let request = Data("{\"execute\":\"qmp_capabilities\"}\r\n{\"execute\":\"quit\"}\r\n".utf8)
         return request.withUnsafeBytes { send(fd, $0.baseAddress, $0.count, 0) == $0.count }
-        #endif
     }
 }
 
@@ -344,9 +332,6 @@ public struct QEMUBackend: Sendable {
     }
 
     private func launchTPM(state: URL, monitor: URL, prober: ToolProber) throws -> Process {
-        #if FABER_APP_STORE
-        throw LiveRuntimeError.invalidInput("A local TPM requires the direct build.")
-        #else
         let url = monitor.deletingPathExtension().appendingPathExtension("tpm")
         guard !state.path.contains(","), !FileManager.default.fileExists(atPath: url.path),
               let binary = prober.probeTool("swtpm", versionArgs: []).path else {
@@ -367,7 +352,6 @@ public struct QEMUBackend: Sendable {
         }
         if task.isRunning { task.terminate() }
         throw LiveRuntimeError.ioFailed("The private TPM socket did not become ready.")
-        #endif
     }
 
     // Foundation can strip /private from Darwin temporary paths. Only use

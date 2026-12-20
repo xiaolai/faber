@@ -91,9 +91,6 @@ final class MobileProvisioning {
                 step("canary", "Run the disposable \(platform.rawValue) canary and retain the verified pair.", "faber doctor --platform \(platform.rawValue) --deep")
                 return receipt(0)
             }
-            #if FABER_APP_STORE
-            throw Failure(3, "Mobile provisioning requires the direct build of faber.")
-            #else
             guard let verify = options.verify else { throw Failure(3, "Use faber target provision with the runtime doctor installed.") }
             try options.governor.checkDiskHeadroom(at: directory, additionalGrowth: ResourceGovernor.Reservation(platform: target).growthBytes)
             try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -118,7 +115,6 @@ final class MobileProvisioning {
             let record = directory.appending(path: "installation.json")
             try JSONEncoder().encode(installation).write(to: record, options: .atomic)
             return receipt(0, fingerprint: fingerprint)
-            #endif
         } catch let failure as Failure {
             return receipt(failure.code, failure.remedy)
         } catch let refusal as ResourceGovernor.Refusal {

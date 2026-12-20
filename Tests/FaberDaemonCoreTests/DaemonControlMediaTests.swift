@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRuntime
@@ -366,4 +365,3 @@ private struct Fixture {
         try? FileManager.default.removeItem(at: directory)
     }
 }
-#endif

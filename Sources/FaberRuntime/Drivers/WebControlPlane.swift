@@ -54,11 +54,7 @@ public actor WebControlPlane {
         let artifacts = artifactRoot()
         switch mode {
         case "playwright":
-            #if !FABER_APP_STORE
             return WebControlPlane(transport: try PlaywrightBridge(), artifacts: artifacts)
-            #else
-            throw ControlPlaneError.unavailable("Playwright is excluded from the App Store build")
-            #endif
         case "memory", "":
             return WebControlPlane(transport: InMemoryWebTransport(), artifacts: artifacts)
         default:

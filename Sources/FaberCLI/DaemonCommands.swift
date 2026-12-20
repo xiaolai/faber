@@ -1,7 +1,5 @@
 import FaberRust
-#if !FABER_APP_STORE
 import FaberDaemonCore
-#endif
 import FaberConformance
 import FaberProtocol
 import FaberRuntime
@@ -169,10 +167,6 @@ enum OrthogonalCommands {
             }
             return result
         }
-        #if FABER_APP_STORE
-        let receipt = CLIErrorReceipt.make(message: "Runtime canaries require the direct build.", exitCode: 3)
-        return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
-        #else
         let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
             $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
         } ?? .standard
@@ -183,7 +177,6 @@ enum OrthogonalCommands {
             }
             return emit(receipt, exit: receipt.exitCode, json: json, plain: lines.joined(separator: "\n"))
         } catch { throw CLIError.infra("Cannot verify runtime capabilities. \(error.localizedDescription)") }
-        #endif
     }
 
     static func cachedCapabilityExit(_ capabilities: [DaemonRuntimeCapability]) -> Int32 {
@@ -210,15 +203,10 @@ enum OrthogonalCommands {
             let decoded = try JSONDecoder().decode(CapabilitiesEnvelope.self, from: result.data)
             rawMap = decoded.capabilities
         } else {
-            #if FABER_APP_STORE
-            let receipt = CLIErrorReceipt.make(message: "Runtime capabilities require the direct build.", exitCode: 3)
-            return emit(receipt, exit: 3, json: json, plain: receipt.error.message)
-            #else
             let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
                 $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
             } ?? .standard
             rawMap = try SQLiteLedger.cachedRuntimeCapabilities(paths: paths)
-            #endif
         }
         let filtered: [String: DaemonRuntimeCapability]
         if let platform {
@@ -363,7 +351,6 @@ private final class LockedResult<T>: @unchecked Sendable {
     }
 }
 
-#if !FABER_APP_STORE
 func daemonCallResult(
     method: String,
     params: [String: Any],
@@ -421,7 +408,6 @@ func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummar
     }
     throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
 }
-#endif
 
 func resolvedManifestPathIfPresent(explicit: String?) -> String? {
     let cwdManifest = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -435,15 +421,11 @@ func resolvedManifestPathIfPresent(explicit: String?) -> String? {
 }
 
 func forward(method: String, params: [String: Any], timeoutMs: Int = 30_000) throws -> CLIOutput? {
-    #if FABER_APP_STORE
-    return nil
-    #else
     guard FaberDaemonClient.controlMode() == "daemon" else { return nil }
     let result = try daemonCallResult(method: method, params: params, timeoutMs: timeoutMs)
     let text = String(decoding: result.data, as: UTF8.self)
     let line = text.hasSuffix("\n") ? text : text + "\n"
     return CLIOutput(stdout: line, stderr: "", exitCode: result.exitCode)
-    #endif
 }
 
 func emit<T: Encodable>(_ value: T, exit: Int32, json: Bool, plain: String) -> CLIOutput {

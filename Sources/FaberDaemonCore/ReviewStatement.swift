@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 
 // IDs are stable across the SQLite adapter ABI. Bind parameters separately.
@@ -33,4 +32,3 @@ enum ReviewStatement: UInt32 {
         return String(cString: statement)
     }
 }
-#endif

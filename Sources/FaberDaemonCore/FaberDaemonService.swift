@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import Foundation
 import FaberProtocol
@@ -1122,4 +1121,3 @@ final class DaemonRouter: Sendable {
         return clean
     }
 }
-#endif

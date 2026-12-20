@@ -1,4 +1,4 @@
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol

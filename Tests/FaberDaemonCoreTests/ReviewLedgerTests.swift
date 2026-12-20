@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
 import FaberProtocol
@@ -432,4 +431,3 @@ struct ReviewLedgerTests {
         #expect(engine.run(.init(op: .revokeAccess, operationId: "revoke", outputId: id)).ok)
     }
 }
-#endif

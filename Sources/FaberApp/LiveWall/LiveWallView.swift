@@ -1,4 +1,4 @@
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 import AppKit
 import FaberRuntime
 import SwiftUI
@@ -22,7 +22,7 @@ struct LiveWallInspectorView: View {
     var body: some View { LiveWallView(viewModel: viewModel, pane: .inspector) }
 }
 
-/// Faber Studio Live Wall 3-column workspace (`#if !FABER_APP_STORE`):
+/// Faber Studio Live Wall 3-column workspace:
 /// - Left column: Repo & Route Flow Map (Open Repo, Appearance, Fixture, Posture, Grouped Routes, Flows stepper)
 /// - Center stage: Cross-Platform Live Wall Matrix (`MediaSocketFrameView`, `VZVirtualMachineView`, capture frames + Click-to-Pin Issue)
 /// - Right inspector: Live `faber live status` capability badges, active Route/Fixture JSON preview, and Export Pinned Issues.

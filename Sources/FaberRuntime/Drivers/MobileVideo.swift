@@ -74,7 +74,6 @@ struct MobileImageStream {
     }
 }
 
-#if !FABER_APP_STORE
 /// One reader per mobile session. Do not reuse a pre-action image when the
 /// transport has stalled, and do not block the daemon behind a backlog of frames.
 final class MobileVideo: @unchecked Sendable {
@@ -339,4 +338,3 @@ final class MobileVideo: @unchecked Sendable {
         return try PropertyListSerialization.data(fromPropertyList: changed, format: .xml, options: 0)
     }
 }
-#endif

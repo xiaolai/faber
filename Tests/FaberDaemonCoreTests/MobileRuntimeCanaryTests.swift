@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Synchronization
@@ -207,4 +206,3 @@ struct MobileRuntimeCanaryTests {
         #expect(absent.history.commands == [["-list-avds"]])
     }
 }
-#endif

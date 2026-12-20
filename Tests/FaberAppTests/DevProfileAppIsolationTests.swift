@@ -5,7 +5,7 @@ import Foundation
 import Testing
 @testable import FaberApp
 
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 @Suite("FaberApp Dev Profile Isolation — Update Guard, Title & Tray Indicator (Decision #279)")
 struct DevProfileAppIsolationTests {
     @Test("FaberUpdateController disables periodic checks and self-update in Dev profile and uses amber tray icon")

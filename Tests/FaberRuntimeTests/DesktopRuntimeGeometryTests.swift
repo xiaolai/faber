@@ -109,10 +109,8 @@ struct DesktopRuntimeGeometryTests {
 
     @Test("Web runtime (PlaywrightBridge, WebLiveAdapter, WebControlPlane) unifies to 1920x1080 16:9 HiDPI")
     func webDesktopDefaults() async throws {
-        #if !FABER_APP_STORE
         #expect(PlaywrightBridge.defaultDesktopViewport == (1920, 1080))
         #expect(PlaywrightBridge.defaultDeviceScaleFactor == 2)
-        #endif
 
         let adapter = WebLiveAdapter(executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) })
         let session = try adapter.start(options: LiveStartOptions(baseURL: "http://127.0.0.1:3000"))

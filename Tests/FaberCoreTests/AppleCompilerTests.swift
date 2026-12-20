@@ -177,16 +177,6 @@ struct AppleCompilerTests {
         #expect(FileManager.default.fileExists(atPath: bundleURL.appendingPathComponent("icon.json").path))
 
         let carOutDir = tmpDir.appendingPathComponent("compiled", isDirectory: true)
-        #if FABER_APP_STORE
-        #expect(throws: AppleIconCompilerError.self) {
-            _ = try AppleIconCompiler.compileAssetsCar(
-                iconBundleURL: bundleURL,
-                outputDir: carOutDir,
-                appIconName: "AppIcon",
-                minimumDeploymentTarget: "26.0"
-            )
-        }
-        #else
         let result = try AppleIconCompiler.compileAssetsCar(
             iconBundleURL: bundleURL,
             outputDir: carOutDir,
@@ -197,7 +187,6 @@ struct AppleCompilerTests {
         #expect(FileManager.default.fileExists(atPath: result.assetsCarURL.path))
         #expect(result.fileSize > 0)
         #expect(FileManager.default.fileExists(atPath: result.partialInfoPlistURL.path))
-        #endif
     }
 
     @Test("renderWithIctool renders valid PNG via ictool (when installed) and gracefully falls back when absent")
@@ -521,97 +510,5 @@ struct AppleCompilerTests {
         }
         #expect(offset == data.count)
         #expect(foundTypes == ["icp4", "icp5", "ic11", "ic12", "ic07", "ic13", "ic08", "ic14", "ic09", "ic10"])
-    }
-
-    @Test("Static App Sandbox audit: zero unguarded Process() calls under #if FABER_APP_STORE")
-    func appStoreSandboxAuditHasZeroUnguardedProcessSpawns() throws {
-        // Locate repository Sources/ relative to this test file.
-        let thisFileURL = URL(fileURLWithPath: #filePath)
-        let repoRoot = thisFileURL
-            .deletingLastPathComponent() // FaberCoreTests
-            .deletingLastPathComponent() // Tests
-            .deletingLastPathComponent() // repo root
-        let sourcesDir = repoRoot.appendingPathComponent("Sources", isDirectory: true)
-
-        let fm = FileManager.default
-        guard let enumerator = fm.enumerator(at: sourcesDir, includingPropertiesForKeys: nil) else {
-            Issue.record("Unable to enumerate Sources/ at \(sourcesDir.path)")
-            return
-        }
-
-        enum ConditionalBranch {
-            case appStoreOnly      // #if FABER_APP_STORE (active in App Store)
-            case nonAppStoreOnly   // #if !FABER_APP_STORE (excluded in App Store)
-            case other             // unrelated #if
-        }
-
-        var violations: [String] = []
-        for case let fileURL as URL in enumerator where fileURL.pathExtension == "swift" {
-            let content = try String(contentsOf: fileURL, encoding: .utf8)
-            let lines = content.components(separatedBy: .newlines)
-            var stack: [ConditionalBranch] = []
-
-            for (idx, rawLine) in lines.enumerated() {
-                let line = rawLine.trimmingCharacters(in: .whitespaces)
-                if line.hasPrefix("#if ") {
-                    let expr = line.dropFirst(4).trimmingCharacters(in: .whitespaces)
-                    if expr.contains("!FABER_APP_STORE") {
-                        stack.append(.nonAppStoreOnly)
-                    } else if expr.contains("FABER_APP_STORE") {
-                        stack.append(.appStoreOnly)
-                    } else {
-                        stack.append(.other)
-                    }
-                    continue
-                } else if line.hasPrefix("#elseif ") {
-                    if !stack.isEmpty {
-                        let expr = line.dropFirst(8).trimmingCharacters(in: .whitespaces)
-                        if expr.contains("!FABER_APP_STORE") {
-                            stack[stack.count - 1] = .nonAppStoreOnly
-                        } else if expr.contains("FABER_APP_STORE") {
-                            stack[stack.count - 1] = .appStoreOnly
-                        } else {
-                            stack[stack.count - 1] = .other
-                        }
-                    }
-                    continue
-                } else if line == "#else" || line.hasPrefix("#else ") {
-                    if let last = stack.last {
-                        switch last {
-                        case .appStoreOnly:
-                            stack[stack.count - 1] = .nonAppStoreOnly
-                        case .nonAppStoreOnly:
-                            stack[stack.count - 1] = .appStoreOnly
-                        case .other:
-                            break
-                        }
-                    }
-                    continue
-                } else if line == "#endif" || line.hasPrefix("#endif ") {
-                    if !stack.isEmpty {
-                        stack.removeLast()
-                    }
-                    continue
-                }
-
-                // Skip comments
-                if line.hasPrefix("//") || line.hasPrefix("///") {
-                    continue
-                }
-
-                if line.contains("Process()") {
-                    let excludedInAppStore = stack.contains(.nonAppStoreOnly)
-                    if !excludedInAppStore {
-                        let relPath = fileURL.path.replacingOccurrences(of: repoRoot.path + "/", with: "")
-                        violations.append("\(relPath):\(idx + 1): \(line)")
-                    }
-                }
-            }
-        }
-
-        #expect(
-            violations.isEmpty,
-            "Found unguarded Process() calls compiled under FABER_APP_STORE:\n\(violations.joined(separator: "\n"))"
-        )
     }
 }

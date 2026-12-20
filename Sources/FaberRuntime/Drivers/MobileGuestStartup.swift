@@ -7,7 +7,6 @@ protocol MobileGuestLaunching: RuntimeCommandExecutor {
     func launchMobileGuest(_ command: RuntimeCommandSpec) throws -> () -> Bool
 }
 
-#if !FABER_APP_STORE
 extension ProcessCommandExecutor: MobileGuestLaunching {
     func launchMobileGuest(_ command: RuntimeCommandSpec) throws -> () -> Bool {
         let child = Process()
@@ -34,7 +33,6 @@ extension ProcessCommandExecutor: MobileGuestLaunching {
         }
     }
 }
-#endif
 
 protocol MobileStartupAdapter {
     func start(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession

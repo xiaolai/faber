@@ -6,11 +6,8 @@ import Foundation
 // MARK: - Daemon Stream, In-Process Audits, Scenario Broadcast & Audit Orchestration
 
 extension WorkbenchViewModel {
-    static let appStoreLiveRuntimeGuidance =
-        "Live VM streaming (tart, limactl, qemu, adb, playwright) requires the companion Faber CLI runtime outside Mac App Store App Sandbox. Use Static & Asset Audit, Review artifacts, Compare, Design Atlas, and App Icon right here."
-
     /// Runs an in-process Static Design-System Audit + Asset-Binary Audit (`FaberConformance.InProcessStaticAuditor`)
-    /// directly inside the app process (zero subprocesses; works identically in App Store Sandbox and Direct builds).
+    /// directly inside the app process with zero subprocesses.
     @discardableResult
     func runInProcessStaticAndAssetAudit(for targetId: String? = nil) async -> InProcessAuditResult? {
         guard let repoURL = projectURL else {
@@ -55,11 +52,6 @@ extension WorkbenchViewModel {
     }
 
     func connectAndSyncWithDaemon() async {
-        if WorkbenchMode.isAppStoreBuild {
-            daemonConnected = false
-            daemonError = nil
-            return
-        }
         startMediaConsumerIfNeeded()
         let context = projectContext
         let ticket = UUID()
@@ -642,12 +634,6 @@ extension WorkbenchViewModel {
     func startTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               WorkbenchWorkflow.allows(.start, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
-        if WorkbenchMode.isAppStoreBuild {
-            liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
-            targets[idx].isApplying = false
-            targets[idx].statusWord = .offline
-            return
-        }
         let target = targets[idx]
         if target.isRunning, let session = target.sessionId {
             // Retry a lost subscription without requesting a second foreground lease.
@@ -892,11 +878,7 @@ extension WorkbenchViewModel {
     func runMatrixFromDaemon() async {
         let context = projectContext
         let path = context.url?.path
-        let start = WorkbenchWorkflow.matrix(sandbox: WorkbenchMode.isAppStoreBuild, path: path)
-        if start == .sandbox {
-            liveRuntimeGuidanceBanner = Self.appStoreLiveRuntimeGuidance
-            return
-        }
+        let start = WorkbenchWorkflow.matrix(sandbox: false, path: path)
         guard start != .unavailable, let manifestPath = path else { return }
         do {
             let result = try await daemonClient.runMatrix(manifestPath: manifestPath, targets: nil, scenarios: nil, routes: nil)

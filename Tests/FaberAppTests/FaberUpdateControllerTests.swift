@@ -4,7 +4,7 @@ import FaberCore
 import Testing
 @testable import FaberApp
 
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 @Suite("FaberApp Update Controller — Dock & Menu Bar Red-Dot Badges (Decision #272)")
 struct FaberUpdateControllerTests {
     @Test("Update controller transitions Dock badge and Menu Bar tray icon between template and red-dot composite")

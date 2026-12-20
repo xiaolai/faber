@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberCore
 import FaberProtocol
 import FaberRust
@@ -129,4 +128,3 @@ extension DaemonRouter {
         return response
     }
 }
-#endif

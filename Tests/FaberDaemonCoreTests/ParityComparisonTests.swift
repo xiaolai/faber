@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Testing
 @testable import FaberDaemonCore
@@ -172,4 +171,3 @@ struct ParityComparisonTests {
               digest: "available", elements: elements)
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import FaberRuntime
 
@@ -123,4 +122,3 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
         return .init(statusCode: code, body: data.prefix(upTo: separator))
     }
 }
-#endif

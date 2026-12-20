@@ -1,5 +1,4 @@
 import FaberRust
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import FaberRuntime
@@ -571,4 +570,3 @@ extension DaemonRouter {
         }
     }
 }
-#endif

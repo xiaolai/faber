@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 import FaberProtocol
 import Foundation
@@ -1524,5 +1523,4 @@ public final class FaberMacUpdateInstaller {
         return (process.terminationStatus, errText)
     }
 }
-#endif
 #endif

@@ -32,12 +32,6 @@ public struct HIGImmunityBridge: Sendable {
     }
 
     private func run(script: String, arguments: [String]) throws -> String {
-        #if FABER_APP_STORE
-        throw ConformanceBridgeError.launchFailed(
-            script: script,
-            underlying: "HIG immunity tools require the direct build."
-        )
-        #else
         let output = try runner.run(scriptName: script, arguments: arguments)
         guard !output.stdout.isEmpty else {
             throw ConformanceBridgeError.executionFailed(
@@ -48,6 +42,5 @@ public struct HIGImmunityBridge: Sendable {
             )
         }
         return output.stdoutString
-        #endif
     }
 }

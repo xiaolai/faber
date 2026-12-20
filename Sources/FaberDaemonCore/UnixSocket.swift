@@ -52,7 +52,6 @@ final class UnixSocket: Sendable {
         guard getpeereid(fd, &user, &group) == 0, user == uid else { throw POSIXError(.EACCES) }
     }
 
-    #if !FABER_APP_STORE
     /// Across two connections the kernel audit token identifies the same
     /// process lifetime, even if the OS later reuses its numeric PID.
     func peerIdentity() throws -> Data {
@@ -72,7 +71,6 @@ final class UnixSocket: Sendable {
             try write(frame.payload)
         }
     }
-    #endif
 
     func write(_ data: Data) throws {
         try data.withUnsafeBytes { bytes in

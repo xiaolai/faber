@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -473,4 +472,3 @@ struct ReservationRecoveryTests {
         #expect(gov.usage.reservedBytes == 11 * gib)
     }
 }
-#endif

@@ -55,7 +55,6 @@ struct AgenticHardeningTests {
             #expect(props[key] != nil, "Missing faber_hig schema property '\(key)'")
         }
 
-        #if !FABER_APP_STORE
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-hig-learn-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -77,7 +76,6 @@ struct AgenticHardeningTests {
             #expect(scarText.contains("Toolbar button clipped on compact width"))
             #expect(scarText.contains("macos.toolbar.clip"))
         }
-        #endif
     }
 
     @Test("P0-5: Exit-3 stubs removed from advertised help, CLI, and MCP schema")
@@ -121,7 +119,6 @@ struct AgenticHardeningTests {
         #expect((pagedJSON["count"] as? Int ?? 99) <= 3)
         #expect((pagedJSON["offset"] as? Int) == 1)
 
-        #if !FABER_APP_STORE
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-radar-compact-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -133,7 +130,6 @@ struct AgenticHardeningTests {
         #expect(refresh.stdout.utf8.count < 12_000, "spec refresh --due --json should be compact by default, got \(refresh.stdout.utf8.count) bytes")
         let refJSON = try #require(JSONSerialization.jsonObject(with: Data(refresh.stdout.utf8)) as? [String: Any])
         #expect(refJSON["compact"] as? Bool == true)
-        #endif
     }
 
     @Test("P1-2: Strict MCP JSON schemas with enums, bounds, additionalProperties: false, and annotations")

@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRust
@@ -144,4 +143,3 @@ extension DaemonRouter {
         return process.terminationStatus
     }
 }
-#endif

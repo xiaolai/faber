@@ -86,12 +86,8 @@ public struct FaberDaemonClient: Sendable {
 
     public init(paths: DaemonPaths = .standard, timeout: TimeInterval = 30) {
         self.init(paths: paths, timeout: timeout) {
-            #if !FABER_APP_STORE
             guard paths == .standard else { throw POSIXError(.ENOENT) }
             try DaemonLaunchAgent.start()
-            #else
-            throw POSIXError(.ENOTSUP)
-            #endif
         }
     }
 

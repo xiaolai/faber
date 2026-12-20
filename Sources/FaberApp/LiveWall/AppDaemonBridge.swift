@@ -1,4 +1,4 @@
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 import FaberDaemonCore
 import FaberRuntime
 #endif
@@ -294,7 +294,7 @@ extension AppDaemonBridgeProtocol {
 
 // MARK: - Thin App Bridge over FaberDaemonCore.FaberDaemonClient / FaberDaemonAsyncClient
 
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 /// Thin App-side bridge delegating control RPCs and FBM1 media streams directly to `FaberDaemonCore`.
 struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     let daemonPaths: DaemonPaths
@@ -700,7 +700,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     }
 }
 #else
-/// App-Sandbox-safe daemon bridge used in Mac App Store (`-DFABER_APP_STORE`) builds.
+/// Fallback offline daemon bridge when `DirectStudio` trait is disabled.
 /// Never touches Unix sockets, `launchctl`, or external VM/CLI processes; explains companion CLI / static review mode cleanly.
 struct SandboxedAppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     let mediaFrames: AsyncStream<MediaFrame>

@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Testing
@@ -262,4 +261,3 @@ struct ParityPreviewDriverTests {
     }]));
     """#
 }
-#endif

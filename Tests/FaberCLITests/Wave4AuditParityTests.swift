@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberDaemonCore
 import Foundation
 import Testing
@@ -182,4 +181,3 @@ struct Wave4AuditParityTests {
         #expect(advisory.exitCode == 0 && advisory.stdout.contains("PROJECT_RULES_UNAVAILABLE"))
     }
 }
-#endif

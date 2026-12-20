@@ -119,7 +119,6 @@ struct BrowserParityCLITests {
         }
     }
 
-    #if !FABER_APP_STORE
     @Test("The URL shortcut sends a typed open request and keeps partial daemon evidence")
     func fakeDaemon() throws {
         let root = temporaryRoot()
@@ -150,7 +149,6 @@ struct BrowserParityCLITests {
             #expect(mcpReceipt == partial)
         }
     }
-    #endif
 
     private func cli(_ argument: String, extra: [String] = []) -> CLIOutput {
         CLIRunner.run(arguments: ["matrix", "--parity", argument, "--json"] + extra)

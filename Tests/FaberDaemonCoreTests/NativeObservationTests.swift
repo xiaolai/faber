@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Synchronization
@@ -325,4 +324,3 @@ struct NativeObservationTests {
         #expect(!report.isPass)
     }
 }
-#endif

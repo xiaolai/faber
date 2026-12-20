@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberConformance
 import FaberCore
 import FaberProtocol
@@ -265,4 +264,3 @@ extension DaemonRouter {
         return try JSONValue(encoding: receipt)
     }
 }
-#endif

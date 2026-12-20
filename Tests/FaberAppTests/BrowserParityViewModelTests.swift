@@ -437,12 +437,12 @@ struct BrowserParityViewModelTests {
         #expect(BrowserParityStageView.markers(for: .chromium, in: capture, draft: draft).isEmpty)
     }
 
-    @Test func compareSwitchKeepsBrowserModeOutOfTheSandbox() {
+    @Test func compareSwitchTogglesBrowserMode() {
         let workbench = WorkbenchViewModel(manifest: WorkbenchManifestStore.makeStarterManifest())
         workbench.selectLens(.compare)
         #expect(!workbench.isBrowserCompareActive)
         workbench.compareKind = .browsers
-        #expect(workbench.isBrowserCompareActive == !WorkbenchMode.isAppStoreBuild)
+        #expect(workbench.isBrowserCompareActive)
         workbench.selectLens(.focus)
         #expect(!workbench.isBrowserCompareActive)
     }

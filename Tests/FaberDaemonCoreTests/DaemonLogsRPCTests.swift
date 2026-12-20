@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Testing
@@ -82,4 +81,3 @@ struct DaemonLogsRPCTests {
         #expect(devPlist["Label"] as? String == "review.faber.dev.daemon")
     }
 }
-#endif

@@ -126,9 +126,7 @@ struct FocusStageView: View {
                 observation: target.latestObservation,
                 hoveredNode: viewModel.hoveredNode,
                 pins: targetPins,
-                emptyMessage: WorkbenchMode.isAppStoreBuild
-                    ? "Sandbox Mode: Run Static & Asset Audit, review artifacts, or use companion Faber CLI for live \(target.displayTitle) streams"
-                    : "Start a live \(target.displayTitle) session via faberd.",
+                emptyMessage: "Start a live \(target.displayTitle) session via faberd.",
                 onWake: {
                     Task { await viewModel.startTarget(target.id) }
                 },

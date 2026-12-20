@@ -1,6 +1,6 @@
 import AppKit
 import CoreGraphics
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 import FaberDaemonCore
 #endif
 import FaberProtocol
@@ -48,7 +48,7 @@ struct DecodedMediaFrame: @unchecked Sendable {
 
 // MARK: - Actor-Isolated Media Stream Hub (Zero NSLock / Zero @unchecked Sendable)
 
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 actor MediaStreamHub {
     private struct ActivePump {
         let id: UUID

@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import FaberProtocol
 import FaberRuntime
@@ -239,4 +238,3 @@ private final class ParityGuest: RuntimeCommandExecutor {
         return .init(exitCode: 0, stdoutString: String(decoding: response, as: UTF8.self) + "\n200")
     }
 }
-#endif

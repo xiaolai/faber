@@ -183,7 +183,7 @@ extension WorkbenchViewModel {
     }
 
     func observeConsole(targetID: String, session: String?, epoch: UInt64, context: ProjectContext) async {
-        guard !WorkbenchMode.isAppStoreBuild, let session, !Task.isCancelled, context == projectContext,
+        guard let session, !Task.isCancelled, context == projectContext,
               let target = targetState(id: targetID), target.sessionId == session, target.epoch == epoch else { return }
         // Inline and overflow views can overlap. Share their frame and unsaved editor.
         let console = console(for: target) ?? ConsolePresentation(session: session, epoch: epoch, project: context) {

@@ -242,12 +242,8 @@ struct MCPParityTests {
         let doctor = CLIRunner.run(arguments: ["doctor", "--platform", "web", "--deep", "--json"])
         #expect(doctor.exitCode == 3)
         let doctorTool = try call("faber_doctor", ["platform": "web", "deep": true])
-        #if FABER_APP_STORE
-        #expect(doctorTool.contains("direct build"))
-        #else
         #expect(doctorTool.contains("UNKNOWN") && doctorTool.contains("transport"))
         #expect(doctor.stdout.contains("fingerprint") && doctor.stdout.contains("cache"))
-        #endif
         #expect(CLIRunner.run(arguments: ["doctor", "--platform", "wrong", "--json"]).exitCode == 2)
 
         let up = CLIRunner.run(arguments: ["target", "up", "--id", "webDesktop", "--url", "http://fixture.test/desktop", "--width", "200", "--height", "120", "--json"])

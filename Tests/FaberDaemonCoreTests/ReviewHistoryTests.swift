@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
 import FaberProtocol
@@ -60,4 +59,3 @@ struct ReviewHistoryTests {
         }
     }
 }
-#endif

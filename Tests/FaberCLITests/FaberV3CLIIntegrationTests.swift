@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRuntime
 import Foundation
 import Testing
@@ -710,4 +709,3 @@ struct FaberV3CLIIntegrationTests {
         #expect(combined.contains("faber vm setup macos") || combined.contains("--allow-host-window"))
     }
 }
-#endif

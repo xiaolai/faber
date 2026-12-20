@@ -5,8 +5,8 @@ import SwiftUI
 
 // MARK: - Top-Level Application Distribution Mode
 
-/// Distribution split between the sandboxed Mac App Store Icon Studio build (`-DFABER_APP_STORE`)
-/// and the Direct single-window Faber shell (Workbench + Icon Studio + Design Atlas).
+/// Top-level application workspaces for the single-window Faber shell
+/// (Workbench + Icon Studio + Design Atlas).
 enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case workbench
     case iconStudio
@@ -30,14 +30,6 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
         }
     }
 
-    static var isAppStoreBuild: Bool {
-        #if !DirectStudio || FABER_APP_STORE
-        true
-        #else
-        false
-        #endif
-    }
-
     static var availableModes: [WorkbenchMode] {
         [.workbench, .designAtlas]
     }
@@ -57,7 +49,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var applicationDisplayTitle: String {
-        #if !DirectStudio || FABER_APP_STORE
+        #if !DirectStudio
         "Faber Review"
         #else
         FaberRuntimeProfile.current.appName

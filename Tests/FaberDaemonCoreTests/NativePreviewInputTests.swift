@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 @testable import FaberRuntime
 import Foundation
@@ -164,4 +163,3 @@ struct NativePreviewInputTests {
         #expect(driver.actions.withLock { $0.count } == count)
     }
 }
-#endif

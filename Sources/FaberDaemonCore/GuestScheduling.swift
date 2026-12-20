@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 
 /// Translation at the durable lease boundary. A malformed linked decision fails closed.
@@ -86,4 +85,3 @@ enum GuestScheduling {
         return result
     }
 }
-#endif

@@ -1,6 +1,4 @@
-#if !FABER_APP_STORE
 import FaberDaemonCore
-#endif
 import FaberConformance
 import FaberProtocol
 import FaberRust

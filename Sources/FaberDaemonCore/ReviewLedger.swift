@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import FaberRust
@@ -162,4 +161,3 @@ extension SQLiteLedger {
     }
 
 }
-#endif

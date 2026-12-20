@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import AppKit
 import CoreGraphics
 import FaberProtocol
@@ -1531,4 +1530,3 @@ struct LiveWallTests {
         }
     }
 }
-#endif

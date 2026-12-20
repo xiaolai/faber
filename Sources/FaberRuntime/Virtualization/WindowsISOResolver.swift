@@ -108,7 +108,6 @@ public struct URLSessionWindowsISOTransport: WindowsISOHTTPTransport {
         try fm.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
         let partURL = destinationURL.appendingPathExtension("part")
-        #if !FABER_APP_STORE
         // Use curl with resume support (-C -) for reliable multi-GB ISO streaming when available;
         // fall back to URLSession downloadTask if /usr/bin/curl is absent.
         if fm.isExecutableFile(atPath: "/usr/bin/curl") {
@@ -147,7 +146,6 @@ public struct URLSessionWindowsISOTransport: WindowsISOHTTPTransport {
             try fm.moveItem(at: partURL, to: destinationURL)
             return
         }
-        #endif
 
         let semaphore = DispatchSemaphore(value: 0)
         final class DownloadBox: @unchecked Sendable {

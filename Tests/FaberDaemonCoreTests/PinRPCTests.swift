@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
 import FaberProtocol
@@ -286,4 +285,3 @@ struct PinRPCTests {
         #expect(resolved.resolvedSha == "abc1234def")
     }
 }
-#endif

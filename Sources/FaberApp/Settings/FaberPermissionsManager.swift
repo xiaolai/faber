@@ -49,13 +49,11 @@ enum FaberSystemPermissionID: String, CaseIterable, Identifiable, Sendable, Hash
 enum FaberPermissionStatus: String, Equatable, Sendable {
     case granted
     case notGranted
-    case notApplicableInSandbox
 
     var displayLabel: String {
         switch self {
         case .granted: "Granted"
         case .notGranted: "Not Granted"
-        case .notApplicableInSandbox: "N/A (App Sandbox)"
         }
     }
 
@@ -90,7 +88,6 @@ enum CompanionRuntimeStatus: Equatable, Sendable {
     case checking
     case connected(version: String?, activeSessions: Int)
     case offline(detail: String)
-    case sandboxedGuidance
 
     var badgeLabel: String {
         switch self {
@@ -98,7 +95,6 @@ enum CompanionRuntimeStatus: Equatable, Sendable {
         case .checking: "Checking…"
         case .connected: "Connected"
         case .offline: "Offline"
-        case .sandboxedGuidance: "Companion CLI"
         }
     }
 
@@ -119,7 +115,7 @@ final class FaberPermissionsManager {
     private(set) var systemPermissions: [FaberSystemPermissionID: FaberPermissionStatus] = [:]
     private(set) var isRefreshingPermissions: Bool = false
     private(set) var lastErrorMessage: String?
-    private(set) var companionStatus: CompanionRuntimeStatus = WorkbenchMode.isAppStoreBuild ? .sandboxedGuidance : .unknown
+    private(set) var companionStatus: CompanionRuntimeStatus = .unknown
 
     private let userDefaults: UserDefaults
     private var activeSecurityScopedURLs: [String: URL] = [:]
@@ -138,7 +134,7 @@ final class FaberPermissionsManager {
         self.screenRecordingStatusProvider = screenRecordingStatusProvider ?? { CGPreflightScreenCaptureAccess() }
 
         for perm in FaberSystemPermissionID.allCases {
-            systemPermissions[perm] = WorkbenchMode.isAppStoreBuild ? .notApplicableInSandbox : .notGranted
+            systemPermissions[perm] = .notGranted
         }
 
         restoreGrantedFolders()
@@ -338,22 +334,12 @@ final class FaberPermissionsManager {
     // MARK: - macOS System Permissions (Direct Host-Window Mode)
 
     func status(for id: FaberSystemPermissionID) -> FaberPermissionStatus {
-        if WorkbenchMode.isAppStoreBuild {
-            return .notApplicableInSandbox
-        }
-        return systemPermissions[id] ?? .notGranted
+        systemPermissions[id] ?? .notGranted
     }
 
     func refreshSystemPermissions() {
         isRefreshingPermissions = true
         defer { isRefreshingPermissions = false }
-
-        if WorkbenchMode.isAppStoreBuild {
-            for perm in FaberSystemPermissionID.allCases {
-                systemPermissions[perm] = .notApplicableInSandbox
-            }
-            return
-        }
 
         let axGranted = accessibilityStatusProvider()
         let screenGranted = screenRecordingStatusProvider()
@@ -362,7 +348,6 @@ final class FaberPermissionsManager {
     }
 
     func requestSystemPermission(_ id: FaberSystemPermissionID) {
-        #if DirectStudio && !FABER_APP_STORE
         switch id {
         case .accessibility:
             let promptKey = "AXTrustedCheckOptionPrompt" as CFString
@@ -372,10 +357,6 @@ final class FaberPermissionsManager {
             _ = CGRequestScreenCaptureAccess()
         }
         refreshSystemPermissions()
-        #else
-        // App Store sandbox builds never request host TCC permissions.
-        _ = id
-        #endif
     }
 
     func openSystemSettings(for id: FaberSystemPermissionID) {
@@ -395,10 +376,6 @@ final class FaberPermissionsManager {
     // MARK: - Companion Runtime (`review.faber.daemon`)
 
     func refreshCompanionStatus(using daemonClient: any AppDaemonBridgeProtocol) async {
-        if WorkbenchMode.isAppStoreBuild {
-            companionStatus = .sandboxedGuidance
-            return
-        }
         companionStatus = .checking
         do {
             let health = try await daemonClient.health()

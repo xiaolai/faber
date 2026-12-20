@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -162,4 +161,3 @@ actor ParityWebDriver {
                              scroll: page.scroll, elements: page.elements, warnings: warnings)
     }
 }
-#endif

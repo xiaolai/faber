@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 import Darwin
 import Dispatch
@@ -466,4 +465,3 @@ final class ReviewWatcher: @unchecked Sendable {
         }
     }
 }
-#endif

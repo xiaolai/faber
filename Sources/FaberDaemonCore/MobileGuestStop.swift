@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRuntime
@@ -163,4 +162,3 @@ extension RuntimeSessions {
         throw JSONRPCError.offline("The emulator process or ADB transport has not finished shutting down.")
     }
 }
-#endif

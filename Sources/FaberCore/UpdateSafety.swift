@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRust
 import Foundation
@@ -34,4 +33,3 @@ public enum UpdateSafety {
         var active: String { String(cString: faber_update_sql_v1(rawValue * 2 + 1)) }
     }
 }
-#endif

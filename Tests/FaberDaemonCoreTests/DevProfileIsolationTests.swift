@@ -5,7 +5,6 @@ import Foundation
 import Testing
 @testable import FaberDaemonCore
 
-#if !FABER_APP_STORE
 @Suite("Dev Profile Isolation — Paths, LaunchAgent, VM Names & Sessions (Decision #279)")
 struct DevProfileIsolationTests {
     @Test("Dev profile isolates DaemonPaths, FaberPaths, LaunchAgent, ExportSheetPilot, and VM names")
@@ -68,4 +67,3 @@ struct DevProfileIsolationTests {
         #expect(!stableSession.session.hasPrefix("dev-"))
     }
 }
-#endif
