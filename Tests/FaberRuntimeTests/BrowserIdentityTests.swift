@@ -386,6 +386,30 @@ struct BrowserIdentityTests {
         }
     }
 
+    @Test("Safari accumulates wheel offsets across balanced input and resets on session reuse")
+    func safariWheel() async throws {
+        let transport = MockW3CTransport(browserName: "safari", browserVersion: "27.3",
+            driverCapabilityKey: "safari:driverVersion", driverCapabilityValue: "27.3",
+            initialInnerWidth: 1024, initialInnerHeight: 720, calibratedInnerWidth: 1024, calibratedInnerHeight: 720)
+        let client = W3CWebDriverClient(transport: transport)
+        for _ in 0..<2 {
+            let live = try await client.createSession(product: .safari,
+                endpoint: URL(string: "http://127.0.0.1:4444")!,
+                guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari",
+                    driverAvailable: true, safariWebDriverEnabled: true))
+            for (delta, expected) in [(12, 6), (12, 12), (-30, -3)] {
+                let input = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
+                    action: .init(op: .scroll, norm: [0.5, 0.5], delta: [0, Double(delta)]))
+                _ = try await client.consoleInput(sessionId: live.sessionId, request: input)
+                #expect(await transport.lastMotion == [512, 360, 0, expected])
+                try await client.performPointerClick(sessionId: live.sessionId, x: 50, y: 65)
+                try await client.performKeyboardActions(sessionId: live.sessionId, keys: ["Escape"])
+                #expect(await transport.releases == 0)
+            }
+            try await client.deleteSession(sessionId: live.sessionId)
+        }
+    }
+
     @Test("Occluded Safari needs two equal, viewport-sized screenshots bracketed by unchanged page measurements")
     func occludedSafari() async throws {
         for mode in ["stable", "pixels", "geometry", "size"] {
@@ -695,8 +719,10 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
         self.remainingDeleteFailures = failDeleteCount
     }
 
+    private(set) var releases = 0
     private(set) var lastMotion: [Int] = []
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
+        if request.method == "DELETE" && request.url.lastPathComponent == "actions" { releases += 1 }
         if request.url.lastPathComponent == "actions", let body = request.body,
            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
            let sources = json["actions"] as? [[String: Any]],

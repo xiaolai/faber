@@ -306,7 +306,7 @@ struct FaberWorkbenchSidebarView: View {
 
     private var screensSection: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-            sectionHeader("Screens (\(viewModel.orderedRouteIDs.count))")
+            sectionHeader("Apply screen (\(viewModel.orderedRouteIDs.count))")
             ForEach(viewModel.orderedRouteIDs, id: \.self) { routeId in
                 let isSelected = viewModel.selectedScreenId == routeId
                 Button {

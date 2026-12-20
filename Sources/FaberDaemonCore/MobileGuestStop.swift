@@ -104,7 +104,7 @@ extension RuntimeSessions {
         guard let port = UInt16(serial.dropFirst("emulator-".count)), port > 0 else {
             throw JSONRPCError.offline("Invalid emulator console port.")
         }
-        let data = try mobileCommand("/usr/sbin/lsof", ["-nP", "-Fpc", "-iTCP:\(port)", "-sTCP:LISTEN"])
+        let data = try mobileCommand("/usr/sbin/lsof", ["-nP", "+c", "0", "-Fpc", "-iTCP:\(port)", "-sTCP:LISTEN"])
         let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
         let owners = lines.filter { $0.first == "p" }
         let commands = lines.filter { $0.first == "c" }

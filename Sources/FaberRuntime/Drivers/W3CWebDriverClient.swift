@@ -663,6 +663,10 @@ public actor W3CWebDriverClient {
     // lifetime (including reuse of a driver ID) should invalidate the reply.
     private var consoleLifetimes: [String: UUID] = [:]
     private var occludedSafari: Set<UUID> = []
+    // Safari uses the difference from the previous W3C wheel coordinates.
+    // Release Actions resets the source to zero and emits an inverse scroll.
+    private var safariWheels: [UUID: (Int32, Int32)] = [:]
+    private var uncertainWheels: Set<UUID> = []
 
     public init(transport: any WebDriverHTTPTransport = URLSessionWebDriverTransport()) {
         self.transport = transport
@@ -946,7 +950,7 @@ public actor W3CWebDriverClient {
                     ],
                 ]
             )
-            _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+            await finishBalancedActions(session)
             canInput = true
             sources["input"] = "webdriver-actions-probe"
         } catch {
@@ -1108,9 +1112,19 @@ public actor W3CWebDriverClient {
                 }
                 let duration = action.durationMs ?? 200
                 let input: [String: Any]
+                var nextWheel: (Int32, Int32)?
                 if action.op == .scroll {
+                    if session.proof.product == .safari {
+                        let prior = safariWheels[lifetime] ?? (0, 0)
+                        guard !uncertainWheels.contains(lifetime),
+                              let x = Int32(exactly: Int64(prior.0) + Int64(ex)),
+                              let y = Int32(exactly: Int64(prior.1) + Int64(ey)) else {
+                            throw AgentContractError.invalid("Safari wheel state unavailable. Restart the browser session.")
+                        }
+                        nextWheel = (x, y)
+                    }
                     input = ["type": "wheel", "id": "wheel", "actions": [
-                        ["type": "scroll", "x": x, "y": y, "deltaX": ex, "deltaY": ey, "duration": duration]
+                        ["type": "scroll", "x": x, "y": y, "deltaX": nextWheel?.0 ?? ex, "deltaY": nextWheel?.1 ?? ey, "duration": duration]
                     ]]
                 } else {
                     input = ["type": "pointer", "id": "mouse", "parameters": ["pointerType": "mouse"],
@@ -1124,10 +1138,22 @@ public actor W3CWebDriverClient {
                 let url = sessionURL(session, suffix: "actions")
                 do { _ = try await sendRaw(method: "POST", url: url, bodyObject: ["actions": [input]]) }
                 catch {
-                    _ = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                    guard consoleLifetimes[sessionId] == lifetime else { throw error }
+                    let released = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                    if session.proof.product == .safari, consoleLifetimes[sessionId] == lifetime {
+                        if released?["value"] is NSNull {
+                            safariWheels[lifetime] = nil
+                            uncertainWheels.remove(lifetime)
+                        } else {
+                            uncertainWheels.insert(lifetime)
+                        }
+                    }
                     throw error
                 }
-                _ = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                if let nextWheel, consoleLifetimes[sessionId] == lifetime {
+                    safariWheels[lifetime] = nextWheel
+                }
+                await finishBalancedActions(session)
             }
         default: throw AgentContractError.invalid("Unsupported browser input.")
         }
@@ -1450,6 +1476,12 @@ public actor W3CWebDriverClient {
         ), captured)
     }
 
+    private func finishBalancedActions(_ session: W3CWebDriverSession) async {
+        guard let lifetime = consoleLifetimes[session.sessionId],
+              safariWheels[lifetime] == nil, !uncertainWheels.contains(lifetime) else { return }
+        _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+    }
+
     public func performKeyboardActions(sessionId: String, keys: [String]) async throws {
         let session = try requireOwnedSession(sessionId)
         var actions: [[String: Any]] = []
@@ -1474,7 +1506,7 @@ public actor W3CWebDriverClient {
                 ],
             ]
         )
-        _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+        await finishBalancedActions(session)
         markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-keyboard")
     }
 
@@ -1498,7 +1530,7 @@ public actor W3CWebDriverClient {
                 ],
             ]
         )
-        _ = try? await sendRaw(method: "DELETE", url: sessionURL(session, suffix: "actions"), bodyObject: nil)
+        await finishBalancedActions(session)
         markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-pointer")
     }
 
@@ -1524,6 +1556,8 @@ public actor W3CWebDriverClient {
         }
         ownedSessions.removeValue(forKey: sessionId)
         occludedSafari.remove(lifetime)
+        safariWheels[lifetime] = nil
+        uncertainWheels.remove(lifetime)
         consoleLifetimes.removeValue(forKey: sessionId)
     }
 

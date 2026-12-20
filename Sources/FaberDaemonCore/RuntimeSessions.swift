@@ -495,7 +495,9 @@ struct RuntimeSessions: SessionRuntime {
         if live.metadata["w3cSessionId"] != nil || closePool.isW3CSession(live.sessionId) {
             try RuntimeSync.wait {
                 try await closePool.rehydrateW3CSessionIfNeeded(from: live)
-                _ = try await closePool.closeW3CSession(daemonSessionId: live.sessionId)
+                guard try await closePool.closeW3CSession(daemonSessionId: live.sessionId) else {
+                    throw JSONRPCError.offline("WebDriver session changed during shutdown. Refresh sessions before retrying.")
+                }
             }
         }
         try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
@@ -587,7 +589,9 @@ struct RuntimeSessions: SessionRuntime {
             }
             if closePool.isW3CSession(sessionId) {
                 try RuntimeSync.wait {
-                    _ = try await closePool.closeW3CSession(daemonSessionId: sessionId)
+                    guard try await closePool.closeW3CSession(daemonSessionId: sessionId) else {
+                        throw JSONRPCError.offline("WebDriver session changed during shutdown. Refresh sessions before retrying.")
+                    }
                 }
                 try manager.forgetStoppedSession(platform: .web, sessionId: sessionId)
                 return .stopped

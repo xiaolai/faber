@@ -270,9 +270,9 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
-    "reason": "Binds Annotate, Resume and keyboard shortcuts to the focused console.",
+    "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator.",
     "role": "presentation",
-    "sha256": "dad0f2eda1429bbdd21acebf11fd23a58aef871a0fe870704320bc9909acdbeb"
+    "sha256": "09b977df698f9ac62a0748c8d87596b4b76336e9acbbc8e751da98728e99b92c"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -285,9 +285,9 @@
     "sha256": "5370f9357d1ba52b1f1f5d97485cfdb670465bdc36f726348df9440a7bf55f8a"
   },
   "Sources/FaberApp/Workbench/HIGInspectorCard.swift": {
-    "reason": "Renders per-shell desktop requirements in the inspector.",
+    "reason": "Labels the selected scenario as the screen to apply, independent of observed guest navigation.",
     "role": "presentation",
-    "sha256": "5e3f0af7ae5489cdf31dc39974f96dbbea3c9009fed857252a0673a01c8294ee"
+    "sha256": "ddadc340c3acfb2947c06ae7df2c6971e1c87bceb1cdef8b46cfc8b8ad5bf363"
   },
   "Sources/FaberApp/Workbench/PNGReviewSession.swift": {
     "reason": "Adapts shared review state to ImageIO decoded pixels.",
@@ -897,7 +897,7 @@
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
     "reason": "Queries local emulator ownership and waits for both process exit and ADB removal after a confirmed stop.",
     "role": "adapter",
-    "sha256": "058c5d924e1d4f48306a08a93427f0f01cefc2fa05d76ffd5760a3a34850e7c5"
+    "sha256": "c494d53dacf54fa13f05002aa36d47c8600003ddcc913aa3989e0c531b205473"
   },
   "Sources/FaberDaemonCore/MobileRuntimeCanary.swift": {
     "reason": "Collects mobile driver startup, frame and shutdown observations for Rust evidence and identity checks.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds W3C observations to a live session and invalidates measurements on console input.",
     "role": "adapter",
-    "sha256": "1776ff099390cf2b8e507f50b01aee01277bb73f7cf7e151aae8a25670905ca6"
+    "sha256": "b40dee2afe434dcb450259771f1df9a046c897aebb3993f2be20c3ca18ea8efb"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
     "role": "adapter",
-    "sha256": "a067e96f873f0d8a74ae9f21c505b4b52643eaa2fcd932151a49f63b4954f50c"
+    "sha256": "d191ce8b5a5a9c96eb04c69d1a36f336e21c615072e8571e1e4cc187885914e5"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

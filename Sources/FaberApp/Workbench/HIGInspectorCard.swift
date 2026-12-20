@@ -38,8 +38,8 @@ struct HIGInspectorCard: View {
             sectionHeader("Scenario & Broadcast")
 
             VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
-                labeledRow("Screen") {
-                    Picker("Screen", selection: $viewModel.selectedScreenId) {
+                labeledRow("Apply screen") {
+                    Picker("Screen to apply", selection: $viewModel.selectedScreenId) {
                         if viewModel.selectedScreenId.isEmpty {
                             Text(viewModel.orderedRouteIDs.isEmpty ? "No shared screen" : "Select a screen").tag("")
                         }

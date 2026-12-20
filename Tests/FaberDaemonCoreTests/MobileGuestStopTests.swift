@@ -133,7 +133,7 @@ struct MobileGuestStopTests {
         let (runtime, session, manager) = try fixture(.android, serial, commands)
         #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
         #expect(try manager.loadSessions().count == 1)
-        #expect(commands.issued.withLock { $0.last } == ["/usr/sbin/lsof", "-nP", "-Fpc", "-iTCP:5554", "-sTCP:LISTEN"])
+        #expect(commands.issued.withLock { $0.last } == ["/usr/sbin/lsof", "-nP", "+c", "0", "-Fpc", "-iTCP:5554", "-sTCP:LISTEN"])
     }
 
     @Test func anExistingProcessOrInvalidPIDIsNotAnExitReceipt() {
