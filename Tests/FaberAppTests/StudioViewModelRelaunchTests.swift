@@ -72,6 +72,7 @@ struct StudioViewModelRelaunchTests {
         let vm = make(root)
         vm.resumeStandaloneIconMode()
         #expect(vm.errorMessage?.contains("autosave paused") == true)
+        #expect(vm.isStandaloneIconMode && vm.project.foregroundLayers.isEmpty)
         vm.editMetadata("Do not replace", bundle: false)
         vm.scheduleLiveRender()
         vm.scheduleSessionAutosave()
@@ -92,5 +93,58 @@ struct StudioViewModelRelaunchTests {
         #expect(!vm.project.foregroundLayers.isEmpty)
         vm.enterStandaloneIconMode()
         #expect(vm.project.foregroundLayers.isEmpty)
+    }
+
+    @Test func explicitNewBeforeFirstAppearanceProtectsDiskAndEdits() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("faber.json")
+        let bytes = Data("broken".utf8)
+        try bytes.write(to: file)
+        let vm = make(root)
+        vm.enterStandaloneIconMode()
+        vm.addStarterEmblem()
+        let edited = vm.project
+        vm.resumeStandaloneIconMode()
+        #expect(vm.project == edited)
+        #expect(vm.errorMessage?.contains("autosave paused") == true)
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    @Test func explicitNewCancelsEarlierSaveAndSurvivesAppearance() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let workspace = IconWorkspace(project: IconProject(name: "Old"), assets: [:], neutral: .crispWhiteBase)
+        workspace.scheduleAutosave(to: root, delay: 10_000_000) { _ in Issue.record("Unexpected autosave") }
+        workspace.enterStandaloneIconMode()
+        workspace.editMetadata("Unsaved", bundle: false)
+        #expect(!workspace.resumeStandalone(from: root))
+        #expect(workspace.project.name == "Unsaved")
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("faber.json").path))
+    }
+
+    @Test func danglingDirectoryBlocksWritesAndRecoveryUnlocks() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let directory = root.appendingPathComponent("studio", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: root.appendingPathComponent("missing"))
+        let workspace = IconWorkspace(project: IconProject(name: "Old"), assets: [:], neutral: .crispWhiteBase)
+        _ = workspace.resumeStandalone(from: directory)
+        #expect(workspace.sessionIssue != nil)
+        #expect(!workspace.sessionWritable(enabled: true, previewOnly: false))
+        let recovery = root.appendingPathComponent("backup")
+        let expected = try seed(root)
+        let snapshot = make(root)
+        snapshot.resumeStandaloneIconMode()
+        try IconSession.save(project: expected, assets: snapshot.assets, hidden: [], recovery: true,
+                             exporting: false, to: recovery)
+        #expect(try workspace.recover(from: recovery, allowSamePID: true))
+        #expect(workspace.sessionIssue == nil)
+        #expect(workspace.sessionWritable(enabled: true, previewOnly: false))
+        #expect(workspace.project == expected)
     }
 }

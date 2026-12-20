@@ -349,8 +349,9 @@ final class StudioViewModel {
     }
 
     func enterStandaloneIconMode() {
-        workspace.enterStandaloneIconMode()
+        workspace.enterStandaloneIconMode(sessionDirectory: sessionDirectoryURL)
         presentWorkspace()
+        if let issue = workspace.sessionIssue { errorMessage = issue }
     }
 
     @discardableResult

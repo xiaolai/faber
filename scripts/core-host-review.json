@@ -157,7 +157,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "42588f2858a3545ccc898dbfbeda785c4a583d0e0c900d7c0dbfc5a5c1407893"
+    "sha256": "9b652e8e011ffcf37c651a3f37d5f2b808ce8a23bc6292c426879c39e7e3bd44"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -707,12 +707,12 @@
   "Sources/FaberCore/IconSession.swift": {
     "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies.",
     "role": "adapter",
-    "sha256": "010a724c07c025968c0e17a45ca23af40bf4cc919b42b92cfb6600e7e0e00660"
+    "sha256": "310319b39de1754ecbca2bc3e4ee67e8a303761448cadc7dc898b664880cfbb8"
   },
   "Sources/FaberCore/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
     "role": "adapter",
-    "sha256": "18f3171ff9caa23a1b5da0283f15cb9bdb4737c68633e01c58318a1607f0ba24"
+    "sha256": "19f12fd011b8ee32a47deb268422a2b9d9dd348f20a71184b8f6af8f3a088df6"
   },
   "Sources/FaberCore/LayerNormalizer.swift": {
     "reason": "Raster and ImageIO adapter executing Rust placement, crop and normalization plans.",

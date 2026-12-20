@@ -11,6 +11,7 @@ package final class IconWorkspace {
     @ObservationIgnored private let writer = IconAutosave()
     @ObservationIgnored private var autosave: Task<Void, Never>?
     @ObservationIgnored private var standaloneOpened = false
+    @ObservationIgnored private var checkedForAutosave = false
     package private(set) var sessionIssue: String?
     @ObservationIgnored private let generations = WorkspaceGenerations()
     @ObservationIgnored private var refinementTask: Task<Void, Never>?
@@ -124,27 +125,34 @@ package final class IconWorkspace {
     package func resumeStandalone(from directory: URL) -> Bool {
         guard faber_icon_reopen_v1(standaloneOpened, false, true) != 0 else { return false }
         cancelAutosave()
-        let result = Result { try IconSession.liveDocument(from: directory) }
-        let snapshot = try? result.get()
-        let failure: Error?
-        if case .failure(let error) = result { failure = error } else { failure = nil }
-        switch faber_icon_reopen_v1(standaloneOpened, snapshot != nil, failure == nil) {
+        let snapshot = inspectSession(from: directory)
+        switch faber_icon_reopen_v1(standaloneOpened, snapshot != nil, sessionIssue == nil) {
         case 1:
-            sessionIssue = nil
-            enterStandaloneIconMode()
+            resetToBlankStandaloneCanvas()
         case 2:
             guard let snapshot else { return false }
-            sessionIssue = nil
             detachProject()
             install(project: snapshot.project, assets: snapshot.assets, hidden: [])
             statusMessage = "Restored Icon Studio session"
         default:
-            sessionIssue = "Studio autosave paused. Could not restore faber.json. " +
-                (failure?.localizedDescription ?? "Invalid document.")
-            return false
+            resetToBlankStandaloneCanvas()
+            return true // Render a neutral preview while keeping writes blocked.
         }
         standaloneOpened = true
         return true
+    }
+
+    @discardableResult
+    private func inspectSession(from directory: URL) -> (project: IconProject, assets: [String: Data])? {
+        checkedForAutosave = true
+        do {
+            let document = try IconSession.liveDocument(from: directory)
+            sessionIssue = nil
+            return document
+        } catch {
+            sessionIssue = "Studio autosave paused. Could not restore faber.json. " + error.localizedDescription
+            return nil
+        }
     }
 
     private func detachProject() {
@@ -156,7 +164,14 @@ package final class IconWorkspace {
         activeTrayProjectIconID = nil
     }
 
-    package func enterStandaloneIconMode() {
+    package func enterStandaloneIconMode(sessionDirectory: URL? = nil) {
+        cancelAutosave()
+        if let sessionDirectory { inspectSession(from: sessionDirectory) }
+        standaloneOpened = true
+        resetToBlankStandaloneCanvas()
+    }
+
+    private func resetToBlankStandaloneCanvas() {
         detachProject()
         loadNeutralStarterCanvas(projectName: "Untitled Icon", bundleIdentifier: nil)
     }
@@ -668,6 +683,8 @@ extension IconWorkspace {
         guard let snapshot = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePID)
             else { return false }
         install(project: snapshot.project, assets: snapshot.assets, hidden: snapshot.hidden)
+        sessionIssue = nil
+        checkedForAutosave = true
         standaloneOpened = true
         return true
     }
@@ -711,6 +728,8 @@ extension IconWorkspace {
     package func scheduleAutosave(to directory: URL, delay: UInt64,
                                   onError: @escaping @MainActor (Error) -> Void) {
         cancelAutosave()
+        // Linked-project launches can schedule a write before standalone startup.
+        if !checkedForAutosave { inspectSession(from: directory) }
         guard sessionWritable(enabled: true, previewOnly: false) else { return }
         autosave = Task { [project, assets, hiddenLayerIDs, writer] in
             do {

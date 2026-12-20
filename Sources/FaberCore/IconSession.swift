@@ -154,6 +154,12 @@ public enum IconSession {
     static func liveDocument(from directory: URL) throws -> (project: IconProject, assets: [String: Data])? {
         let url = directory.appendingPathComponent("faber.json")
         var info = stat()
+        if lstat(directory.path, &info) != 0 {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFDIR else { throw SafeFileIOError.unsafePath(directory.lastPathComponent) }
         if lstat(url.path, &info) != 0 {
             let code = errno
             if code == ENOENT { return nil }
