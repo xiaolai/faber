@@ -415,7 +415,7 @@ extension CLIRunner {
     ) throws -> CLIOutput {
         let stateURL = statePath.map { URL(fileURLWithPath: $0).standardizedFileURL }
             ?? IconComparisonBoard.defaultStateURL
-        var state = IconComparisonBoard.loadState(from: stateURL)
+        var state = try IconComparisonBoard.loadState(from: stateURL)
 
         switch action {
         case "list":
@@ -425,7 +425,48 @@ extension CLIRunner {
                 throw CLIError.usage("Expected 'faber icon-compare add <icon-path> [<icon-path> ...]'")
             }
             let urls = args.map { URL(fileURLWithPath: $0).standardizedFileURL }
-            _ = IconComparisonBoard.addFiles(urls, to: &state)
+            let added = IconComparisonBoard.addFiles(urls, to: &state)
+            guard !added.isEmpty else {
+                throw CLIError.validationFailed(["No readable icon files could be added from: \(args.joined(separator: ", "))"])
+            }
+            try IconComparisonBoard.saveState(state, to: stateURL)
+        case "snapshot":
+            guard let sourcePath = args.first else {
+                throw CLIError.usage("Expected 'faber icon-compare snapshot <icon-or-image-path> [<label>]'")
+            }
+            let sourceURL = URL(fileURLWithPath: sourcePath).standardizedFileURL
+            guard let image = IconComparisonBoard.decodeImage(from: sourceURL) else {
+                throw CLIError.validationFailed(["Could not decode snapshot source: \(sourcePath)"])
+            }
+            let id = UUID()
+            let pngURL = try IconComparisonBoard.writeSnapshotPNG(image, id: id, relativeTo: stateURL)
+            let label = args.count > 1 ? args[1] : sourceURL.deletingPathExtension().lastPathComponent
+            let record = IconCompareRecord(
+                id: id,
+                title: label,
+                subtitle: "Snapshot",
+                pixelWidth: image.width,
+                pixelHeight: image.height,
+                kind: .snapshot,
+                sourcePath: pngURL.path,
+                isPinned: false
+            )
+            state.items.append(record)
+            state.selectedItemID = id
+            try IconComparisonBoard.saveState(state, to: stateURL)
+        case "select":
+            guard let rawID = args.first else {
+                throw CLIError.usage("Expected 'faber icon-compare select <uuid|none>'")
+            }
+            if rawID.lowercased() == "none" {
+                _ = IconComparisonBoard.select(id: nil, in: &state)
+            } else if let id = UUID(uuidString: rawID) {
+                guard IconComparisonBoard.select(id: id, in: &state) else {
+                    throw CLIError.validationFailed(["Unknown comparison item ID: \(rawID)"])
+                }
+            } else {
+                throw CLIError.usage("Invalid UUID '\(rawID)' for 'icon-compare select'.")
+            }
             try IconComparisonBoard.saveState(state, to: stateURL)
         case "pin":
             guard let rawID = args.first, let id = UUID(uuidString: rawID) else {
@@ -447,7 +488,7 @@ extension CLIRunner {
             IconComparisonBoard.clearUnpinned(in: &state)
             try IconComparisonBoard.saveState(state, to: stateURL)
         default:
-            throw CLIError.usage("Unknown icon-compare action '\(action)'. Use list, add, pin, remove, or clear.")
+            throw CLIError.usage("Unknown icon-compare action '\(action)'. Use list, add, snapshot, select, pin, remove, or clear.")
         }
 
         if json {

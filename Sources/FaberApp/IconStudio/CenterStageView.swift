@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// multi-platform context previews, Optical Sizes Ladder, and clean status footer.
 struct CenterStageView: View {
     @Bindable var viewModel: StudioViewModel
+    @Environment(\.undoManager) private var undoManager
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -26,6 +27,12 @@ struct CenterStageView: View {
         .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
+        }
+        .onAppear {
+            viewModel.activeUndoManager = undoManager
+        }
+        .onChange(of: undoManager) { _, newValue in
+            viewModel.activeUndoManager = newValue
         }
         .overlay {
             if isDropTargeted {

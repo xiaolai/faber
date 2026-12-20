@@ -415,14 +415,27 @@ final class StudioViewModel {
     var compareBackdrop: IconCompareBackdrop = .checkerboard {
         didSet { persistComparisonBoardState() }
     }
-    var selectedCompareItemID: UUID?
+    var selectedCompareItemID: UUID? {
+        didSet {
+            if !isHydratingComparisonBoard {
+                persistComparisonBoardState()
+            }
+        }
+    }
     @ObservationIgnored
     weak var activeUndoManager: UndoManager?
     @ObservationIgnored
     private var comparisonSnapshotCounter: Int = 0
+    @ObservationIgnored
+    private var isHydratingComparisonBoard: Bool = false
 
+    /// Shared CLI-first comparison state path: defaults to `~/.faber/icon-compare-state.json`
+    /// in production (matching `faber icon-compare`), or isolated inside `sessionDirectoryURL` in tests.
     var comparisonBoardStateURL: URL {
-        sessionDirectoryURL.appendingPathComponent("icon-compare-state.json")
+        if sessionDirectoryURL == Self.defaultSessionDirectoryURL {
+            return IconComparisonBoard.defaultStateURL
+        }
+        return sessionDirectoryURL.appendingPathComponent("icon-compare-state.json")
     }
 
     /// Comparison items ordered with pinned items anchored at the front while preserving relative order.
@@ -914,11 +927,16 @@ final class StudioViewModel {
         let title = label?.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle = (title?.isEmpty == false) ? title! : "Snapshot #\(comparisonSnapshotCounter)"
         let subtitle = "\(selectedAppearance.displayName) · \(project.foregroundLayers.count) layer\(project.foregroundLayers.count == 1 ? "" : "s")"
+        let itemID = UUID()
+        let snapshotURL = enableSessionAutosave
+            ? (try? IconComparisonBoard.writeSnapshotPNG(image, id: itemID, relativeTo: comparisonBoardStateURL))
+            : nil
         let item = IconCompareItem(
+            id: itemID,
             title: resolvedTitle,
             subtitle: subtitle,
             pixelDimensions: "\(image.width)×\(image.height)",
-            source: .snapshot(image: image, capturedAt: Date()),
+            source: .snapshot(image: image, capturedAt: Date(), fileURL: snapshotURL),
             isPinned: false
         )
         comparisonItems.append(item)
@@ -1044,8 +1062,71 @@ final class StudioViewModel {
         persistComparisonBoardState()
     }
 
+    @discardableResult
+    func loadComparisonBoardState() -> Bool {
+        do {
+            let state = try IconComparisonBoard.loadState(from: comparisonBoardStateURL)
+            isHydratingComparisonBoard = true
+            defer { isHydratingComparisonBoard = false }
+
+            if let density = IconCompareLayoutDensity(rawValue: state.density) {
+                compareDensity = density
+            }
+            if let backdrop = IconCompareBackdrop(rawValue: state.backdrop) {
+                compareBackdrop = backdrop
+            }
+
+            var hydrated: [IconCompareItem] = []
+            for record in state.items {
+                switch record.kind {
+                case .liveStudio:
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .liveStudio,
+                        isPinned: record.isPinned
+                    ))
+                case .snapshot:
+                    guard let path = record.sourcePath else { continue }
+                    let url = URL(fileURLWithPath: path)
+                    guard let img = Self.decodeComparisonImage(from: url) else { continue }
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .snapshot(image: img, capturedAt: Date(), fileURL: url),
+                        isPinned: record.isPinned
+                    ))
+                case .projectIcon, .importedFile:
+                    guard let path = record.sourcePath else { continue }
+                    let url = URL(fileURLWithPath: path)
+                    guard let img = Self.decodeComparisonImage(from: url) else { continue }
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .importedFile(url: url, image: img),
+                        isPinned: record.isPinned
+                    ))
+                }
+            }
+
+            comparisonItems = hydrated
+            selectedCompareItemID = state.selectedItemID
+            ensureLiveComparisonItem()
+            return true
+        } catch {
+            errorMessage = "Could not load comparison board state: \(error.localizedDescription)"
+            return false
+        }
+    }
+
     func persistComparisonBoardState() {
-        guard enableSessionAutosave else { return }
+        guard enableSessionAutosave, !isHydratingComparisonBoard else { return }
         let records: [IconCompareRecord] = comparisonItems.map { item in
             let kind: IconCompareRecord.Kind
             switch item.source {
@@ -1068,6 +1149,7 @@ final class StudioViewModel {
         }
         let state = IconCompareBoardState(
             items: records,
+            selectedItemID: selectedCompareItemID,
             density: compareDensity.rawValue,
             backdrop: compareBackdrop.rawValue
         )
@@ -1092,7 +1174,27 @@ final class StudioViewModel {
             selectDiscoveredProjectIcon(icon)
             contextMode = .studio
         case .importedFile(let url, _):
-            importForeground(from: url)
+            if url.pathExtension.lowercased() == "icon" {
+                do {
+                    let bundle = try AppleIconBundleCodec.read(from: url)
+                    let reconstructed = AppleIconBundleCodec.reconstructProject(
+                        from: bundle,
+                        name: url.deletingPathExtension().lastPathComponent
+                    )
+                    workspace.project = reconstructed
+                    for (name, data) in bundle.assets {
+                        workspace.assets[name] = data
+                    }
+                    workspace.selectedLayerID = reconstructed.foregroundLayers.first?.id
+                    statusMessage = "Loaded Apple icon bundle: \(url.lastPathComponent)"
+                    errorMessage = nil
+                    scheduleLiveRender()
+                } catch {
+                    errorMessage = "Could not open icon bundle: \(error.localizedDescription)"
+                }
+            } else {
+                importForeground(from: url)
+            }
             contextMode = .studio
         case .snapshot:
             selectedCompareItemID = id
@@ -1103,7 +1205,7 @@ final class StudioViewModel {
         switch item.source {
         case .liveStudio:
             return fullBleedCanvasImage ?? studioPreviewImage
-        case .snapshot(let image, _),
+        case .snapshot(let image, _, _),
              .discoveredProjectIcon(_, let image),
              .importedFile(_, let image):
             return image

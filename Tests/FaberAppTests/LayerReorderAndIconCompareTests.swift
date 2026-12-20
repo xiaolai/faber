@@ -203,7 +203,8 @@ struct LayerReorderAndIconCompareTests {
         #expect(reloaded.foregroundLayers.first?.id == targetID)
     }
 
-    @Test("Shared IconComparisonBoard persists 8+ icons to JSON for CLI/GUI parity")
+    @Test("Shared IconComparisonBoard persists 8+ icons to JSON, hydrates into StudioViewModel, and fails closed on corrupt state")
+    @MainActor
     func sharedComparisonBoardPersistsUnlimitedIcons() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-board-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -220,12 +221,47 @@ struct LayerReorderAndIconCompareTests {
         var state = IconCompareBoardState()
         let added = IconComparisonBoard.addFiles(urls, to: &state)
         #expect(added.count == 8)
-        #expect(IconComparisonBoard.togglePin(id: state.items[5].id, in: &state))
+        let pinnedID = state.items[5].id
+        #expect(IconComparisonBoard.togglePin(id: pinnedID, in: &state))
+        #expect(IconComparisonBoard.select(id: pinnedID, in: &state))
         try IconComparisonBoard.saveState(state, to: stateFile)
 
-        let reloaded = IconComparisonBoard.loadState(from: stateFile)
-        #expect(reloaded.orderedItems.count == 8)
-        #expect(reloaded.orderedItems.first?.id == state.items[5].id)
+        // Hydrate CLI-written board directly into StudioViewModel and verify bidirectional parity
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: true,
+            sessionDirectoryURL: dir
+        )
+        #expect(vm.loadComparisonBoardState())
+        #expect(vm.orderedComparisonItems.count == 9) // 8 imported + 1 live studio
+        #expect(vm.selectedCompareItemID == pinnedID)
+        #expect(vm.orderedComparisonItems.contains(where: { $0.id == pinnedID && $0.isPinned }))
+
+        // Delegate dispatch end-to-end into StudioViewModel.moveLayer
+        vm.addStarterEmblem()
+        vm.addStarterEmblem()
+        let layers = vm.project.foregroundLayers.map(\.id)
+        let moved = LayerRowDropDelegate.dispatchMove(
+            payload: "faber-layer:\(layers[2].uuidString)",
+            expectedID: layers[2],
+            target: 0,
+            onPerformMove: { id, dest in vm.moveLayer(id: id, toDestination: dest) }
+        )
+        #expect(moved)
+        #expect(vm.project.foregroundLayers.first?.id == layers[2])
+        let rejected = LayerRowDropDelegate.dispatchMove(
+            payload: "unrelated text",
+            expectedID: layers[2],
+            target: 0,
+            onPerformMove: { id, dest in vm.moveLayer(id: id, toDestination: dest) }
+        )
+        #expect(!rejected)
+
+        // Corrupt state file fails closed instead of silently returning empty state
+        try Data("not valid json".utf8).write(to: stateFile, options: .atomic)
+        #expect(throws: (any Error).self) {
+            _ = try IconComparisonBoard.loadState(from: stateFile)
+        }
     }
 
     // MARK: - Multi-Icon Comparison Tests (>3 Icons)

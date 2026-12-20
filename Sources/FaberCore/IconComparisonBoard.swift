@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Serializable record for one tile on the shared CLI + GUI multi-icon comparison board.
 public struct IconCompareRecord: Codable, Identifiable, Equatable, Sendable {
@@ -50,17 +51,20 @@ public struct IconCompareRecord: Codable, Identifiable, Equatable, Sendable {
 public struct IconCompareBoardState: Codable, Equatable, Sendable {
     public var schemaVersion: Int
     public var items: [IconCompareRecord]
+    public var selectedItemID: UUID?
     public var density: String
     public var backdrop: String
 
     public init(
         schemaVersion: Int = 1,
         items: [IconCompareRecord] = [],
+        selectedItemID: UUID? = nil,
         density: String = "comfortable",
         backdrop: String = "checkerboard"
     ) {
         self.schemaVersion = schemaVersion
         self.items = items
+        self.selectedItemID = selectedItemID
         self.density = density
         self.backdrop = backdrop
     }
@@ -79,12 +83,14 @@ public enum IconComparisonBoard {
             .appendingPathComponent("icon-compare-state.json")
     }
 
-    public static func loadState(from url: URL = defaultStateURL) -> IconCompareBoardState {
-        guard let data = try? Data(contentsOf: url),
-              let state = try? JSONDecoder().decode(IconCompareBoardState.self, from: data) else {
+    /// Loads board state fail-closed: returns an empty board only when the file does not exist;
+    /// throws on I/O or JSON decoding errors so corrupt state is never silently overwritten.
+    public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             return IconCompareBoardState()
         }
-        return state
+        let data = try Data(contentsOf: url)
+        return try JSONDecoder().decode(IconCompareBoardState.self, from: data)
     }
 
     public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
@@ -94,6 +100,27 @@ public enum IconComparisonBoard {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(state)
         try data.write(to: url, options: .atomic)
+    }
+
+    /// Persists a snapshot `CGImage` as PNG alongside the board state file so both CLI and GUI can inspect it.
+    public static func writeSnapshotPNG(_ image: CGImage, id: UUID, relativeTo stateURL: URL) throws -> URL {
+        let dir = stateURL.deletingLastPathComponent()
+            .appendingPathComponent("compare-snapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent("\(id.uuidString).png")
+        guard let dest = CGImageDestinationCreateWithURL(
+            fileURL as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return fileURL
     }
 
     /// Decodes a candidate icon URL (PNG/JPG/WEBP/TIFF, multi-resolution `.icns`, or `.icon` bundle)
@@ -154,7 +181,7 @@ public enum IconComparisonBoard {
         return nil
     }
 
-    /// Adds file URLs to a board state (skipping duplicate paths), returning the number of newly added items.
+    /// Adds file URLs to a board state (skipping duplicate paths), returning newly added records and images.
     @discardableResult
     public static func addFiles(_ urls: [URL], to state: inout IconCompareBoardState) -> [(IconCompareRecord, CGImage)] {
         var existingPaths = Set(state.items.compactMap(\.sourcePath))
@@ -182,6 +209,15 @@ public enum IconComparisonBoard {
     }
 
     @discardableResult
+    public static func select(id: UUID?, in state: inout IconCompareBoardState) -> Bool {
+        if let id {
+            guard state.items.contains(where: { $0.id == id }) else { return false }
+        }
+        state.selectedItemID = id
+        return true
+    }
+
+    @discardableResult
     public static func togglePin(id: UUID, in state: inout IconCompareBoardState) -> Bool {
         guard let index = state.items.firstIndex(where: { $0.id == id }) else { return false }
         state.items[index].isPinned.toggle()
@@ -195,10 +231,17 @@ public enum IconComparisonBoard {
             return false
         }
         state.items.remove(at: index)
+        if state.selectedItemID == id {
+            state.selectedItemID = nil
+        }
         return true
     }
 
     public static func clearUnpinned(in state: inout IconCompareBoardState) {
         state.items.removeAll { !$0.isPinned }
+        if let selected = state.selectedItemID,
+           !state.items.contains(where: { $0.id == selected }) {
+            state.selectedItemID = nil
+        }
     }
 }

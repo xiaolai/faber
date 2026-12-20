@@ -658,7 +658,14 @@ struct SidebarView: View {
             }
         )
         .onTapGesture {
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
             viewModel.selectedLayerID = layer.id
+        }
+        .onHover { hovering in
+            if !hovering && layerDropInsertionIndex == nil && draggedLayerID == layer.id {
+                draggedLayerID = nil
+            }
         }
         .onDrag {
             draggedLayerID = layer.id
@@ -830,6 +837,22 @@ struct LayerRowDropDelegate: DropDelegate {
         }
     }
 
+    @discardableResult
+    @MainActor
+    static func dispatchMove(
+        payload: String,
+        expectedID: UUID?,
+        target: Int,
+        onPerformMove: @MainActor (UUID, Int) -> Void
+    ) -> Bool {
+        guard let parsedID = parseLayerID(from: payload),
+              expectedID == nil || expectedID == parsedID else {
+            return false
+        }
+        onPerformMove(parsedID, target)
+        return true
+    }
+
     func performDrop(info: DropInfo) -> Bool {
         let expectedID = draggedLayerID
         let target = Self.insertionIndex(
@@ -845,13 +868,14 @@ struct LayerRowDropDelegate: DropDelegate {
             return false
         }
         provider.loadObject(ofClass: NSString.self) { object, _ in
-            guard let raw = object as? String,
-                  let parsedID = Self.parseLayerID(from: raw),
-                  expectedID == nil || expectedID == parsedID else {
-                return
-            }
+            guard let raw = object as? String else { return }
             Task { @MainActor in
-                onPerformMove(parsedID, target)
+                _ = Self.dispatchMove(
+                    payload: raw,
+                    expectedID: expectedID,
+                    target: target,
+                    onPerformMove: onPerformMove
+                )
             }
         }
         return true

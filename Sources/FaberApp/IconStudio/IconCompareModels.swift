@@ -5,7 +5,7 @@ import Foundation
 /// Source backing a tile in the Icon Studio multi-icon Compare grid.
 enum IconCompareSource: Equatable {
     case liveStudio
-    case snapshot(image: CGImage, capturedAt: Date)
+    case snapshot(image: CGImage, capturedAt: Date, fileURL: URL? = nil)
     case discoveredProjectIcon(icon: DiscoveredProjectIcon, image: CGImage)
     case importedFile(url: URL, image: CGImage)
 
@@ -13,8 +13,8 @@ enum IconCompareSource: Equatable {
         switch (lhs, rhs) {
         case (.liveStudio, .liveStudio):
             return true
-        case (.snapshot(_, let lDate), .snapshot(_, let rDate)):
-            return lDate == rDate
+        case (.snapshot(_, let lDate, let lURL), .snapshot(_, let rDate, let rURL)):
+            return lDate == rDate && lURL == rURL
         case (.discoveredProjectIcon(let lIcon, _), .discoveredProjectIcon(let rIcon, _)):
             return lIcon.id == rIcon.id
         case (.importedFile(let lURL, _), .importedFile(let rURL, _)):
@@ -42,7 +42,7 @@ enum IconCompareSource: Equatable {
         switch self {
         case .liveStudio:
             return nil
-        case .snapshot(let image, _),
+        case .snapshot(let image, _, _),
              .discoveredProjectIcon(_, let image),
              .importedFile(_, let image):
             return image
@@ -51,8 +51,10 @@ enum IconCompareSource: Equatable {
 
     var sourceURL: URL? {
         switch self {
-        case .liveStudio, .snapshot:
+        case .liveStudio:
             return nil
+        case .snapshot(_, _, let url):
+            return url
         case .discoveredProjectIcon(let icon, _):
             return icon.url
         case .importedFile(let url, _):

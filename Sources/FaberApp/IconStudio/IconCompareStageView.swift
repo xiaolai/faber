@@ -50,7 +50,11 @@ struct IconCompareStageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
-            viewModel.ensureLiveComparisonItem()
+            if viewModel.comparisonItems.isEmpty {
+                _ = viewModel.loadComparisonBoardState()
+            } else {
+                viewModel.ensureLiveComparisonItem()
+            }
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedComparisonFiles(providers)
