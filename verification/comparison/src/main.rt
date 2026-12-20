@@ -1,0 +1,41 @@
+#[total]
+pub fn permit(op:u64, found:u64, guard_bit:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { op ≡ 0 → found ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 0 → found ≡ 0 → result ≡ 0 }
+    ensures { op ≡ 1 → guard_bit ≡ 1 → result ≡ 0 }
+    ensures { op ≡ 1 → found ≡ 1 → guard_bit ≡ 0 → result ≡ 1 }
+    ensures { op ≡ 2 → found ≡ 1 → result ≡ 0 }
+    ensures { op ≡ 2 → found ≡ 0 → result ≡ 1 }
+    ensures { op ≡ 3 → guard_bit ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 3 → found ≡ 1 → result ≡ 1 }
+    ensures { 3 < op → result ≡ 0 }
+{
+    if op == 0 && found == 1 {1}
+    else if op == 1 && found == 1 && guard_bit == 0 {1}
+    else if op == 2 && found == 0 {1}
+    else if op == 3 && (found == 1 || guard_bit == 1) {1}
+    else {0}
+}
+
+#[total]
+pub fn step(distance:u64, room:u64) -> u64
+    ensures { result ≤ room }
+    ensures { distance ≤ room → result ≡ distance }
+{
+    if distance < room {distance} else {room}
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let op:u64 = fields.next().unwrap().parse().unwrap();
+        let a:u64 = fields.next().unwrap().parse().unwrap();
+        let b:u64 = fields.next().unwrap().parse().unwrap();
+        if op == 256 {println!("{}",step(a,b));}
+        else {println!("{}",permit(op,a,b));}
+    }
+}

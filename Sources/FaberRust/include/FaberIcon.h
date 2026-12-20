@@ -10,6 +10,12 @@ uint64_t faber_icon_rank_v1(uint64_t count, uint64_t selected, uint64_t destinat
                             uint64_t before, uint8_t moving, uint64_t rank);
 
 #include <stddef.h>
+#include <stdbool.h>
+typedef struct { size_t count, selection, toggle; bool ok; } FaberIconComparePlan;
+FaberIconComparePlan faber_icon_compare_v1(uint8_t op, const uint8_t *flags, size_t n,
+                                       size_t target, size_t selected, int64_t delta, size_t *out);
+intptr_t faber_icon_layer_gap_v1(size_t index, size_t count, int64_t delta);
+bool faber_icon_restore_order_v1(const size_t *indices, size_t n, size_t count);
 // Operations: probe, backup, install, withdraw, restore. UINT8_MAX signals I/O failure.
 // Probe returns source-present + 2 * destination-kind (absent, file, directory).
 uint8_t faber_icon_commit_v1(const uint8_t *paths, size_t length, void *context,

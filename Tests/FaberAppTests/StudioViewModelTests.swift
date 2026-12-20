@@ -40,7 +40,7 @@ struct StudioViewModelTests {
         #expect(vm.trayPreviewDark != nil)
         #expect(vm.trayPreviewColor != nil)
         #expect(vm.contextMode == .studio)
-        #expect(ContextMode.allCases.count == 8)
+        #expect(ContextMode.allCases.count == 9)
 
         // Verify studioPreviewImage is pure edge-to-edge (no baked 100px Dock padding).
         if let studioImage = vm.studioPreviewImage {

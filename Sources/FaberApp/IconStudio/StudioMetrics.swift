@@ -151,10 +151,27 @@ enum StudioMetrics {
     static let fillSwatchStrokeOpacity: Double = 0.16
     static let fillSwatchInnerBorderWidth: CGFloat = 0.5
     static let layerThumbSize: CGFloat = 28
+    static let layerDragHandleWidth: CGFloat = 14
+    static let layerDragOpacity: Double = 0.45
+    static let layerDropIndicatorHeight: CGFloat = 2
+    static let layerDropIndicatorDotSize: CGFloat = 6
     static let controlIconWidth: CGFloat = 20
     static let statusDotSize: CGFloat = 8
     static let dropZoneMinHeight: CGFloat = 48
     static let toolbarPickerWidth: CGFloat = 340
+
+    // MARK: - Multi-Icon Comparison Grid
+    static let compareCompactIconSize: CGFloat = 72
+    static let compareCompactMinColumnWidth: CGFloat = 144
+    static let compareComfortableIconSize: CGFloat = 108
+    static let compareComfortableMinColumnWidth: CGFloat = 168
+    static let compareLargeIconSize: CGFloat = 152
+    static let compareLargeMinColumnWidth: CGFloat = 216
+    static let compareCardPadding: CGFloat = 12
+    static let compareCardFillOpacity: Double = 0.04
+    static let compareCardBorderOpacity: Double = 0.12
+    static let compareCardSelectedBorderWidth: CGFloat = 1.5
+    static let compareMatInset: CGFloat = 10
 
     // MARK: - Slider Ranges & Presets
     static let defaultLayerScale: Double = ForegroundLayer.studioScale

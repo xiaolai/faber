@@ -406,4 +406,125 @@ extension CLIRunner {
         guard issues.isEmpty else { throw CLIError.validationFailed(issues) }
         return CLIOutput(stdout: try encodeJSON(project) + "\n", stderr: "", exitCode: 0)
     }
+
+    static func runIconCompare(
+        action: String,
+        args: [String],
+        statePath: String?,
+        json: Bool
+    ) throws -> CLIOutput {
+        let stateURL = statePath.map { URL(fileURLWithPath: $0).standardizedFileURL }
+            ?? IconComparisonBoard.defaultStateURL
+        let state: IconCompareBoardState
+        if action == "list" {
+            state = try IconComparisonBoard.loadState(from: stateURL)
+        } else {
+            state = try IconComparisonBoard.update(at: stateURL) { state in
+                switch action {
+                case "add":
+                    guard !args.isEmpty else {
+                        throw CLIError.usage("Expected 'faber icon-compare add <icon-path> [<icon-path> ...]'")
+                    }
+                    let urls = args.map { URL(fileURLWithPath: $0).standardizedFileURL }
+                    let added = IconComparisonBoard.addFiles(urls, to: &state)
+                    guard !added.isEmpty else {
+                        throw CLIError.validationFailed(["No readable icon files could be added from: \(args.joined(separator: ", "))"])
+                    }
+                case "snapshot":
+                    guard let sourcePath = args.first else {
+                        throw CLIError.usage("Expected 'faber icon-compare snapshot <icon-or-image-path> [<label>]'")
+                    }
+                    let sourceURL = URL(fileURLWithPath: sourcePath).standardizedFileURL
+                    guard let image = IconComparisonBoard.decodeImage(from: sourceURL) else {
+                        throw CLIError.validationFailed(["Could not decode snapshot source: \(sourcePath)"])
+                    }
+                    let label = args.count > 1 ? args[1] : sourceURL.deletingPathExtension().lastPathComponent
+                    _ = try IconComparisonBoard.snapshot(image, title: label, at: stateURL, in: &state)
+                case "move":
+                    guard args.count == 2, let id = UUID(uuidString: args[0]), let delta = Int(args[1]),
+                          IconComparisonBoard.move(id, by: delta, in: &state) else {
+                        throw CLIError.usage("Expected 'faber icon-compare move <uuid> <delta>' with a known item")
+                    }
+                case "select":
+                    guard let rawID = args.first else {
+                        throw CLIError.usage("Expected 'faber icon-compare select <uuid|none>'")
+                    }
+                    if rawID.lowercased() == "none" {
+                        _ = IconComparisonBoard.select(id: nil, in: &state)
+                    } else if let id = UUID(uuidString: rawID) {
+                        guard IconComparisonBoard.select(id: id, in: &state) else {
+                            throw CLIError.validationFailed(["Unknown comparison item ID: \(rawID)"])
+                        }
+                    } else {
+                        throw CLIError.usage("Invalid UUID '\(rawID)' for 'icon-compare select'.")
+                    }
+                case "pin":
+                    guard let rawID = args.first, let id = UUID(uuidString: rawID) else {
+                        throw CLIError.usage("Expected 'faber icon-compare pin <uuid>'")
+                    }
+                    guard IconComparisonBoard.togglePin(id: id, in: &state) else {
+                        throw CLIError.validationFailed(["Unknown comparison item ID: \(rawID)"])
+                    }
+                case "remove":
+                    guard let rawID = args.first, let id = UUID(uuidString: rawID) else {
+                        throw CLIError.usage("Expected 'faber icon-compare remove <uuid>'")
+                    }
+                    guard IconComparisonBoard.remove(id: id, from: &state) else {
+                        throw CLIError.validationFailed(["Could not remove comparison item ID: \(rawID)"])
+                    }
+                case "layout":
+                    guard args.count == 2, let density = IconCompareLayoutDensity(rawValue: args[0]),
+                          let backdrop = IconCompareBackdrop(rawValue: args[1]) else {
+                        throw CLIError.usage("Expected 'faber icon-compare layout <density> <backdrop>'")
+                    }
+                    state.density = density.rawValue
+                    state.backdrop = backdrop.rawValue
+                case "clear":
+                    IconComparisonBoard.clearUnpinned(in: &state)
+                default:
+                    throw CLIError.usage("Unknown icon-compare action '\(action)'. Use list, add, snapshot, select, pin, move, remove, layout, or clear.")
+                }
+            }
+        }
+
+        if json {
+            return CLIOutput(stdout: try encodeJSON(state) + "\n", stderr: "", exitCode: 0)
+        }
+        let ordered = state.orderedItems
+        let summary = ordered.isEmpty
+            ? "0 icons on comparison board\n"
+            : ordered.map { "\($0.isPinned ? "[PIN] " : "")\($0.title) (\($0.pixelDimensions)) [\($0.id.uuidString)]" }.joined(separator: "\n") + "\n"
+        return CLIOutput(stdout: summary, stderr: "", exitCode: 0)
+    }
+}
+
+extension CLIParser {
+    static func parseIconCompare(_ args: [String]) throws -> CLICommand {
+        guard let first = args.first else {
+            return .iconCompare(action: "list", args: [], statePath: nil, json: false)
+        }
+        if first == "-h" || first == "--help" {
+            return .help(subcommand: "icon-compare")
+        }
+        let action = first
+        var positional: [String] = []
+        var statePath: String?
+        var json = false
+        var i = 1
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "icon-compare")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg), flag == "--state" {
+                statePath = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+            } else {
+                positional.append(arg)
+                i += 1
+            }
+        }
+        return .iconCompare(action: action, args: positional, statePath: statePath, json: json)
+    }
 }

@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 /// multi-platform context previews, Optical Sizes Ladder, and clean status footer.
 struct CenterStageView: View {
     @Bindable var viewModel: StudioViewModel
+    @Environment(\.undoManager) private var undoManager
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -26,6 +27,12 @@ struct CenterStageView: View {
         .background(Color(nsColor: .textBackgroundColor))
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleDroppedProviders(providers)
+        }
+        .onAppear {
+            viewModel.activeUndoManager = undoManager
+        }
+        .onChange(of: undoManager) { _, newValue in
+            viewModel.activeUndoManager = newValue
         }
         .overlay {
             if isDropTargeted {
@@ -62,6 +69,8 @@ struct CenterStageView: View {
             WebContextView(viewModel: viewModel)
         case .optical:
             opticalSizesStage
+        case .compare:
+            IconCompareStageView(viewModel: viewModel)
         }
     }
 
@@ -386,6 +395,7 @@ struct CenterStageView: View {
     // MARK: - Drop Helper
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        let isCompareMode = viewModel.contextMode == .compare
         var accepted = false
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
@@ -393,7 +403,11 @@ struct CenterStageView: View {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url else { return }
                     Task { @MainActor in
-                        viewModel.importForeground(from: url)
+                        if isCompareMode {
+                            _ = viewModel.addComparisonIcons(from: [url])
+                        } else {
+                            viewModel.importForeground(from: url)
+                        }
                     }
                 }
             }

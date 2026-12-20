@@ -344,8 +344,43 @@ package final class IconWorkspace {
         !hiddenLayerIDs.contains(id)
     }
 
-    package func moveLayers(from source: IndexSet, to destination: Int) {
-        _ = project.moveLayers(from: source, to: destination)
+    @discardableResult
+    package func moveLayers(from source: IndexSet, to destination: Int) -> Bool {
+        project.applyLayers(.move, index: destination, source: source, selection: &selectedLayerID, hidden: &hiddenLayerIDs)
+    }
+
+    @discardableResult
+    package func moveLayer(id: UUID, to destination: Int) -> Bool {
+        guard let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination)
+    }
+
+    @discardableResult
+    package func moveLayer(id: UUID, by delta: Int) -> Bool {
+        let layers = project.foregroundLayers
+        guard let source = layers.firstIndex(where: { $0.id == id }) else { return false }
+        let destination = faber_icon_layer_gap_v1(source, layers.count, Int64(delta))
+        return destination >= 0 && moveLayers(from: IndexSet(integer: source), to: destination)
+    }
+
+    package func restoreLayerOrder(_ ids: [UUID]) -> Bool {
+        let layers = project.foregroundLayers
+        let indices = ids.map { id in layers.firstIndex { $0.id == id } ?? layers.count }
+        guard faber_icon_restore_order_v1(indices, indices.count, layers.count) else { return false }
+        project.foregroundLayers = indices.map { layers[$0] }
+        return true
+    }
+
+    package func loadComparisonBundle(_ url: URL) throws {
+        let bundle = try AppleIconBundleCodec.read(from: url)
+        let restored = AppleIconBundleCodec.reconstructProject(from: bundle, name: url.deletingPathExtension().lastPathComponent)
+        beginDocument()
+        project = restored
+        assets = bundle.assets
+        selectedLayerID = restored.foregroundLayers.first?.id
+        hiddenLayerIDs = []
     }
 
     package func deleteLayer(_ id: UUID) {

@@ -5,12 +5,12 @@ import Testing
 
 @Suite("CenterStage Context Navigation & Titlebar Clearance Regression Tests")
 struct ContextNavigationRegressionTests {
-    @Test("All 8 context tabs switch cleanly to and from Web without locking state")
+    @Test("All 9 context tabs switch cleanly to and from Web without locking state")
     @MainActor
-    func allEightTabsSwitchRoundTripThroughWeb() {
+    func allNineTabsSwitchRoundTripThroughWeb() {
         let vm = StudioViewModel(enableDebouncedIctool: false)
         let allModes = ContextMode.allCases
-        #expect(allModes == [.studio, .macOS, .windows, .linux, .iOS, .android, .web, .optical])
+        #expect(allModes == [.studio, .macOS, .windows, .linux, .iOS, .android, .web, .optical, .compare])
 
         // Round-trip every tab -> Web -> Studio -> tab and instantiate CenterStageView at each step.
         for mode in allModes {

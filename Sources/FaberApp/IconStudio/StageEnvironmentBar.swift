@@ -250,6 +250,54 @@ struct StageEnvironmentBar: View {
 
         case .optical:
             EmptyView()
+
+        case .compare:
+            HStack(spacing: StudioMetrics.spaceSM) {
+                Picker("Grid Density", selection: $viewModel.compareDensity) {
+                    ForEach(IconCompareLayoutDensity.allCases) { density in
+                        Image(systemName: density.systemImage)
+                            .accessibilityLabel("\(density.displayName) Grid Density")
+                            .help("Grid Density: \(density.displayName)")
+                            .tag(density)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+
+                Picker("Compare OS Mask", selection: $viewModel.selectedMaskPlatform) {
+                    ForEach(FullBleedMaskPlatform.allCases) { platform in
+                        Text(platform.displayName).tag(platform)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+                .help("Synchronized OS mask applied across all comparison tiles")
+
+                Picker("Compare Backdrop", selection: $viewModel.compareBackdrop) {
+                    ForEach(IconCompareBackdrop.allCases) { backdrop in
+                        Image(systemName: backdrop.systemImage)
+                            .accessibilityLabel("\(backdrop.displayName) Backdrop")
+                            .help("Synchronized Backdrop: \(backdrop.displayName)")
+                            .tag(backdrop)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .fixedSize()
+
+                Toggle(isOn: $viewModel.showKeylineGrid) {
+                    Image(systemName: viewModel.showKeylineGrid ? "grid.circle.fill" : "grid.circle")
+                        .accessibilityLabel("Toggle Keylines")
+                }
+                .toggleStyle(.button)
+                .controlSize(.small)
+                .help("Toggle HIG Safe-Zone Keylines on all comparison tiles (⌘G)")
+            }
         }
     }
 

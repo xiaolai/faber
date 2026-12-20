@@ -81,6 +81,16 @@ extension CLIParser {
               --json                    Emit machine-readable JSON output
               -h, --help                Show this help text
             """
+        case "icon-compare":
+            return """
+            Usage: faber icon-compare <action> [arguments] [--state <path>] [--json]
+
+            list | add <files...> | snapshot <file> [label] | select <uuid|none>
+            pin <uuid> | move <uuid> <delta> | remove <uuid> | clear
+            layout <compact|comfortable|large> <checkerboard|light|dark|wallpaper>
+
+            Clear keeps pinned items and the live Studio tile.
+            """
         case "icon-edit":
             return """
             Usage: faber icon-edit <project.json> '<operation-json>' --json
@@ -289,6 +299,7 @@ extension CLIParser {
               faber init <dir> [--name <appName>] [--material editorial|glass|obsidian|emerald|white] [--app-id <id>] [--force] [--json]
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
+              faber icon-compare <action> [arguments] [--state <path>] [--json]
               faber icon-edit <project.json> <operation-json> --json
               faber validate <project.json|.icon> [--json]
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--appearance light|dark|clear|tinted|all] [--json]

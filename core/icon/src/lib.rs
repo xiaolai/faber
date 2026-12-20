@@ -2,6 +2,7 @@
 pub mod apple_slots;
 pub mod artwork;
 pub mod bundle;
+pub mod comparison;
 pub mod compositor;
 pub mod document;
 pub mod document_host;

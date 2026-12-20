@@ -1,0 +1,330 @@
+import Darwin
+import FaberRust
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Serializable record for one tile on the shared CLI + GUI multi-icon comparison board.
+public struct IconCompareRecord: Codable, Identifiable, Equatable, Sendable {
+    public enum Kind: String, Codable, Equatable, Sendable {
+        case liveStudio
+        case snapshot
+        case projectIcon
+        case importedFile
+    }
+
+    public let id: UUID
+    public var title: String
+    public var subtitle: String
+    public var pixelWidth: Int
+    public var pixelHeight: Int
+    public var kind: Kind
+    public var sourcePath: String?
+    public var isPinned: Bool
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        subtitle: String,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        kind: Kind,
+        sourcePath: String? = nil,
+        isPinned: Bool = false
+    ) {
+        self.id = id
+        self.title = title
+        self.subtitle = subtitle
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.kind = kind
+        self.sourcePath = sourcePath
+        self.isPinned = isPinned
+    }
+
+    public var pixelDimensions: String {
+        "\(pixelWidth)×\(pixelHeight)"
+    }
+}
+
+/// Persistent JSON snapshot of the shared multi-icon comparison board (no 3-icon cap).
+public struct IconCompareBoardState: Codable, Equatable, Sendable {
+    public var schemaVersion: Int
+    public var items: [IconCompareRecord]
+    public var selectedItemID: UUID?
+    public var density: String
+    public var backdrop: String
+
+    public init(
+        schemaVersion: Int = 1,
+        items: [IconCompareRecord] = [],
+        selectedItemID: UUID? = nil,
+        density: String = "comfortable",
+        backdrop: String = "checkerboard"
+    ) {
+        self.schemaVersion = schemaVersion
+        self.items = items
+        self.selectedItemID = selectedItemID
+        self.density = density
+        self.backdrop = backdrop
+    }
+
+    /// Items ordered with pinned entries anchored at the front while preserving relative order.
+    public var orderedItems: [IconCompareRecord] {
+        var view = self
+        _ = view.apply(.order)
+        return view.items
+    }
+
+    fileprivate enum Operation: UInt8 {
+        case order, select, pin, remove, clear, append, snapshot, live, move, deselect
+    }
+
+    /// Rust returns source indices, the selected output slot, and an optional pin edit.
+    @discardableResult
+    fileprivate mutating func apply(_ op: Operation, id: UUID? = nil, candidate: IconCompareRecord? = nil,
+                                    delta: Int = 0) -> Bool {
+        let n = items.count
+        let flags: [UInt8] = items.map { ($0.isPinned ? 1 : 0) | ($0.kind == .liveStudio ? 2 : 0) }
+        let target = items.firstIndex { row in
+            row.id == id || row.id == candidate?.id ||
+                (row.sourcePath != nil && row.sourcePath == candidate?.sourcePath)
+        } ?? n
+        let selected = items.firstIndex { $0.id == selectedItemID } ?? n
+        var order = [Int](repeating: 0, count: n + 1)
+        let result = faber_icon_compare_v1(op.rawValue, flags, n, target, selected, Int64(delta), &order)
+        guard result.ok, result.count <= order.count, result.selection <= result.count else { return false }
+        var source = items
+        if let candidate { source.append(candidate) }
+        let indices = order.prefix(result.count)
+        guard indices.allSatisfy(source.indices.contains) else { return false }
+        if source.indices.contains(result.toggle) { source[result.toggle].isPinned.toggle() }
+        items = indices.map { source[$0] }
+        selectedItemID = result.selection < items.count ? items[result.selection].id : nil
+        return true
+    }
+}
+
+/// Shared CLI-first engine for managing and persisting unlimited multi-icon comparison boards.
+public enum IconComparisonBoard {
+    public static var defaultStateURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".faber", isDirectory: true)
+            .appendingPathComponent("icon-compare-state.json")
+    }
+
+    /// Loads board state fail-closed: returns an empty board only when the file does not exist;
+    /// throws on I/O or JSON decoding errors so corrupt state is never silently overwritten.
+    public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return IconCompareBoardState() }
+        let state = try JSONDecoder().decode(IconCompareBoardState.self, from: data)
+        guard state.schemaVersion == 1, Set(state.items.map(\.id)).count == state.items.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return state
+    }
+
+    public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(state)
+        try data.write(to: url, options: .atomic)
+    }
+
+    /// Serialize CLI and Studio edits across processes. A nil URL is an in-memory preview.
+    package static func update(at url: URL?, initial: IconCompareBoardState = .init(),
+                               change: (inout IconCompareBoardState) throws -> Void) throws -> IconCompareBoardState {
+        guard let url else {
+            var state = initial
+            try change(&state)
+            return state
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lock = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        var state = try loadState(from: url)
+        let previous = state
+        try change(&state)
+        if previous != state { try saveState(state, to: url) }
+        return state
+    }
+
+    /// Persists a snapshot `CGImage` as PNG alongside the board state file so both CLI and GUI can inspect it.
+    public static func writeSnapshotPNG(_ image: CGImage, id: UUID, relativeTo stateURL: URL) throws -> URL {
+        let dir = stateURL.deletingLastPathComponent()
+            .appendingPathComponent("compare-snapshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fileURL = dir.appendingPathComponent("\(id.uuidString).png")
+        guard let dest = CGImageDestinationCreateWithURL(
+            fileURL as CFURL,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(dest, image, nil)
+        guard CGImageDestinationFinalize(dest) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return fileURL
+    }
+
+    /// Decodes a candidate icon URL (PNG/JPG/WEBP/TIFF, multi-resolution `.icns`, or `.icon` bundle)
+    /// while properly acquiring and releasing security-scoped file access for sandboxed builds.
+    public static func decodeImage(from url: URL) -> CGImage? {
+        let standardized = url.standardizedFileURL
+        let scoped = standardized.startAccessingSecurityScopedResource()
+        defer {
+            if scoped {
+                standardized.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        // Native Apple `.icon` bundle directory
+        if standardized.pathExtension.lowercased() == "icon" {
+            if let bundle = try? AppleIconBundleCodec.read(from: standardized) {
+                let project = AppleIconBundleCodec.reconstructProject(
+                    from: bundle,
+                    name: standardized.deletingPathExtension().lastPathComponent
+                )
+                if let composite = try? IconCompositor.renderFullBleed(
+                    project: project,
+                    assets: bundle.assets,
+                    appearance: .defaultLight,
+                    canvasSize: 512
+                ) {
+                    return composite
+                }
+            }
+        }
+
+        // Multi-representation ImageIO decoding (picks highest-resolution frame for `.icns` / multi-image files)
+        if let source = CGImageSourceCreateWithURL(standardized as CFURL, nil) {
+            let count = CGImageSourceGetCount(source)
+            if count > 0 {
+                var bestImage: CGImage?
+                var bestArea = -1
+                for idx in 0..<count {
+                    guard let candidate = CGImageSourceCreateImageAtIndex(source, idx, nil) else { continue }
+                    let area = candidate.width * candidate.height
+                    if area > bestArea {
+                        bestArea = area
+                        bestImage = candidate
+                    }
+                }
+                if let bestImage {
+                    return bestImage
+                }
+            }
+        }
+
+        if let nsImage = NSImage(contentsOf: standardized) {
+            var proposedRect = CGRect(origin: .zero, size: nsImage.size)
+            if let cgImage = nsImage.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) {
+                return cgImage
+            }
+        }
+        return nil
+    }
+
+    /// Adds file URLs to a board state (skipping duplicate paths), returning newly added records and images.
+    @discardableResult
+    public static func addFiles(_ urls: [URL], to state: inout IconCompareBoardState) -> [(IconCompareRecord, CGImage)] {
+        var added: [(IconCompareRecord, CGImage)] = []
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            let path = standardized.path
+            guard let image = decodeImage(from: standardized) else { continue }
+            let ext = standardized.pathExtension.uppercased()
+            let record = IconCompareRecord(
+                title: standardized.deletingPathExtension().lastPathComponent,
+                subtitle: ext.isEmpty ? "Image" : ext,
+                pixelWidth: image.width,
+                pixelHeight: image.height,
+                kind: .importedFile,
+                sourcePath: path,
+                isPinned: false
+            )
+            guard state.apply(.append, candidate: record) else { continue }
+            added.append((record, image))
+        }
+        return added
+    }
+
+    @discardableResult
+    public static func select(id: UUID?, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(id == nil ? .deselect : .select, id: id)
+    }
+
+    @discardableResult
+    public static func togglePin(id: UUID, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(.pin, id: id)
+    }
+
+    @discardableResult
+    public static func remove(id: UUID, from state: inout IconCompareBoardState) -> Bool {
+        state.apply(.remove, id: id)
+    }
+
+    public static func clearUnpinned(in state: inout IconCompareBoardState) {
+        state.apply(.clear)
+    }
+
+    package static func move(_ id: UUID, by delta: Int, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(.move, id: id, delta: delta)
+    }
+
+    package static func ensureLive(title: String, size: Int, in state: inout IconCompareBoardState) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = name.isEmpty ? "Current Icon" : name
+        let live = IconCompareRecord(title: label, subtitle: "Live Studio", pixelWidth: size,
+                                     pixelHeight: size, kind: .liveStudio, isPinned: true)
+        if !state.apply(.live, candidate: live), let i = state.items.firstIndex(where: { $0.kind == .liveStudio }) {
+            state.items[i].title = label
+            state.items[i].pixelWidth = size
+            state.items[i].pixelHeight = size
+        }
+    }
+
+    package static func append(_ record: IconCompareRecord, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(.append, candidate: record)
+    }
+
+    package static func snapshot(_ image: CGImage, title: String?, subtitle: String = "Snapshot", pinned: Bool = false,
+                                 at url: URL?, in state: inout IconCompareBoardState) throws -> IconCompareRecord {
+        let id = UUID()
+        let path = try url.map { try writeSnapshotPNG(image, id: id, relativeTo: $0) }
+        let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let number = state.items.lazy.filter { $0.kind == .snapshot }.count + 1
+        let record = IconCompareRecord(id: id, title: label.isEmpty ? "Snapshot #\(number)" : label, subtitle: subtitle,
+            pixelWidth: image.width, pixelHeight: image.height, kind: .snapshot, sourcePath: path?.path, isPinned: pinned)
+        guard state.apply(.snapshot, candidate: record) else { throw CocoaError(.fileWriteUnknown) }
+        return record
+    }
+}
+
+package enum IconCompareLayoutDensity: String, CaseIterable, Identifiable, Sendable {
+    case compact
+    case comfortable
+    case large
+
+    package var id: String { rawValue }
+}
+
+package enum IconCompareBackdrop: String, CaseIterable, Identifiable, Sendable {
+    case checkerboard
+    case light
+    case dark
+    case wallpaper
+
+    package var id: String { rawValue }
+}
