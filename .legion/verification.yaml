@@ -1,6 +1,24 @@
 version: "1"
-always_required: ["desktop", "editor", "host-review", "startup", "comparison", "reopen"]
+always_required:
+  - "cargo-core"
+  - "desktop"
+  - "editor"
+  - "console"
+  - "host-review"
+  - "startup"
+  - "comparison"
+  - "reopen"
+  - "resources"
+  - "workbench"
+  - "policy"
+  - "icon"
+  - "storage"
+  - "history"
+  - "evidence"
+  - "parity"
 verifiers:
+  cargo-core:
+    command: "cd core && cargo test --workspace"
   reopen:
     command: "python3 verification/reopen/check.py"
     replay_target: REAL_IMPL
@@ -15,6 +33,33 @@ verifiers:
     replay_target: REAL_IMPL
   editor:
     command: "python3 verification/editor/check.py"
+    replay_target: REAL_IMPL
+  console:
+    command: "python3 verification/console/check.py"
+    replay_target: REAL_IMPL
+  resources:
+    command: "python3 verification/resources/check.py"
+    replay_target: REAL_IMPL
+  workbench:
+    command: "python3 verification/workbench/check.py"
+    replay_target: REAL_IMPL
+  policy:
+    command: "python3 verification/policy/check.py"
+    replay_target: REAL_IMPL
+  icon:
+    command: "python3 verification/icon/check.py"
+    replay_target: REAL_IMPL
+  storage:
+    command: "python3 verification/storage/check.py"
+    replay_target: REAL_IMPL
+  history:
+    command: "python3 verification/history/check.py"
+    replay_target: REAL_IMPL
+  evidence:
+    command: "python3 verification/evidence/check.py"
+    replay_target: REAL_IMPL
+  parity:
+    command: "python3 verification/parity/check.py"
     replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"
