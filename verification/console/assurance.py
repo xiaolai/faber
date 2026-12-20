@@ -25,6 +25,7 @@ MUTATIONS = {
     "oversizedNote": ("1..=4096", "1..=4097"),
     "outside": ("inside && (point || area)", "(point || area)"),
     "oneDimensional": ("w > 0.0 && h > 0.0", "w > 0.0 || h > 0.0"),
+    "negativeOrigin": ("start >= 0.", "start + length >= 0."),
     "roundedEdge": ("(length == 0. || start < 1.)", "true"),
     "uncheckedY": ("axis(x, w) && axis(y, h)", "axis(x, w)"),
 }
@@ -47,7 +48,7 @@ def compare(model):
         raise ValueError("Console model diverges from frozen vectors")
     shapes = vectors["shapes"]
     # Concrete cases select the predicate bits and size rows independently.
-    indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29)
+    indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29,9,9,8,8)
     expected = [vectors["steps"], shapes, "".join(shapes[i] for i in indices)]
     source = SOURCE.read_bytes()
     mutants = {}
@@ -62,7 +63,7 @@ def compare(model):
                 raise ValueError("Mutation must match exactly once: " + name)
             changed = source.replace(before.encode(), after.encode())
             observed, built = compile_and_run(folder, changed)
-            if list(map(len, observed)) != [4096, 40, 16]:
+            if list(map(len, observed)) != [4096, 40, 20]:
                 raise ValueError("Malformed mutant output: " + name)
             differences = [i for i, (a,b) in enumerate(zip("".join(expected), "".join(observed))) if a != b]
             if not differences:
@@ -70,7 +71,7 @@ def compare(model):
             mutants[name] = dict(sourceSha256=digest(changed), binarySha256=built,
                                  firstDifference=differences[0], differences=len(differences))
     return dict(sourceSha256=digest(source), vectorsSha256=VECTOR_SHA, binarySha256=binary,
-                transitionCases=4096, regionCases=40, geometryCases=16, divergences=0, rejected=mutants)
+                transitionCases=4096, regionCases=40, geometryCases=20, divergences=0, rejected=mutants)
 
 
 def valid_sha(value):
@@ -80,20 +81,26 @@ def valid_sha(value):
 def validate(receipt):
     if not isinstance(receipt, dict) or not valid_sha(receipt.get("binarySha256")) or not isinstance(receipt.get("rejected"), dict):
         raise ValueError("Invalid console digest or mutation set")
-    if (receipt.get("sourceSha256") != digest(SOURCE.read_bytes())
-            or receipt.get("vectorsSha256") != VECTOR_SHA or digest(FROZEN.read_bytes()) != VECTOR_SHA
-            or [receipt.get(k) for k in ("transitionCases","regionCases","geometryCases","divergences")] != [4096,40,16,0]
-            or receipt.get("rejected", {}).keys() != MUTATIONS.keys()):
+    source = SOURCE.read_bytes()
+    frozen = FROZEN.read_bytes()
+    counts = dict(transitionCases=4096, regionCases=40, geometryCases=20, divergences=0)
+    if (receipt.keys() != counts.keys() | {"sourceSha256", "vectorsSha256", "binarySha256", "rejected"}
+            or receipt["sourceSha256"] != digest(source)
+            or receipt["vectorsSha256"] != VECTOR_SHA or digest(frozen) != VECTOR_SHA
+            or any(type(receipt[k]) is not int or receipt[k] != n for k, n in counts.items())
+            or receipt["rejected"].keys() != MUTATIONS.keys()):
         raise ValueError("Incomplete console assurance receipt")
     for name, (before, after) in MUTATIONS.items():
         result = receipt["rejected"][name]
         if not isinstance(result, dict) or not valid_sha(result.get("binarySha256")):
             raise ValueError("Invalid mutant digest for " + name)
         first, count = result.get("firstDifference"), result.get("differences")
-        changed = SOURCE.read_bytes().replace(before.encode(), after.encode())
-        if (result.get("sourceSha256") != digest(changed) or changed == SOURCE.read_bytes()
+        if result.keys() != {"sourceSha256", "binarySha256", "firstDifference", "differences"} or source.count(before.encode()) != 1:
+            raise ValueError("Invalid mutant record or source site: " + name)
+        changed = source.replace(before.encode(), after.encode())
+        if (result.get("sourceSha256") != digest(changed) or changed == source
                 or type(first) is not int or type(count) is not int
-                or first < 0 or count <= 0 or first + count > 4152
+                or first < 0 or count <= 0 or first + count > sum(counts.values())
                 or result.get("binarySha256") == receipt.get("binarySha256")):
             raise ValueError("Missing console counterexample for " + name)
 

@@ -1622,7 +1622,7 @@
   "Sources/FaberRust/include/FaberRFB.h": {
     "reason": "Declares the Rust console operations and Windows QEMU argument and ownership ABI.",
     "role": "contract",
-    "sha256": "2f6eb13f8a4dd8512dee2c795c750211887307de00481b18f2b5bda23eed7abc"
+    "sha256": "b080d97895eb29a7b200c2dfc0ed908b408d2fc832cecf8c33c6f13e8868fca3"
   },
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",

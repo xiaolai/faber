@@ -19,7 +19,7 @@ class CoverageTests(unittest.TestCase):
                            binarySha256="d"*64, differences=1, firstDifference=0)
                    for k,(a,b) in assurance.MUTATIONS.items()}
         console = dict(sourceSha256=assurance.digest(source), vectorsSha256=assurance.VECTOR_SHA,
-                       binarySha256="a"*64, transitionCases=4096, regionCases=40, geometryCases=16,
+                       binarySha256="a"*64, transitionCases=4096, regionCases=40, geometryCases=20,
                        divergences=0, rejected=mutants)
         report = dict(console=console, **hashes, uxAtlas=ux, rattleCommit=atlas["rattle_commit"], depth=8,
                       comparison=dict(ok=True, transitions=5031, searchStates=50, traceSha256="c"*64),
@@ -27,7 +27,9 @@ class CoverageTests(unittest.TestCase):
         run.check_coverage(report)
         for path, value in [
             ("console.binarySha256", ""), ("console.rejected.staleSave.binarySha256", "xyz"),
-            ("console.rejected.staleSave.firstDifference", 4152), ("console.rejected.staleSave.differences", True),
+            ("console.rejected.staleSave.firstDifference", 4156), ("console.rejected.staleSave.differences", True),
+            ("console.divergences", False), ("console.geometryCases", 20.0), ("console.extra", 1),
+            ("console.rejected.staleSave.extra", 1),
             ("console.divergences", 1), ("console.rejected", {}),
             ("console.rejected.staleSave.differences", 0), ("console.sourceSha256", "f"*64),
             ("comparison.transitions", 1), ("uxAtlas.models", {}), ("uxAtlas.sweeps", {}),
