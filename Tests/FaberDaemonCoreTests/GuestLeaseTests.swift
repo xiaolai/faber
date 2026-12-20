@@ -313,6 +313,10 @@ struct GuestLeaseTests {
             }
             #expect(viewer.reusedGuest && viewer.hostRAMReservedBytes == 0)
             #expect(app.governor.usage.reservedBytes == 6 * gib)
+            _ = app.recordStartFailure(leaseId: viewer.leaseId, error: JSONRPCError(code: -32602, message: "refused"))
+            #expect(try app.store.guestInstance(guest: name)?.state == .running)
+            #expect(try app.store.activeRecords().isEmpty)
+            #expect(app.governor.usage.reservedBytes == 6 * gib)
         }
     }
 

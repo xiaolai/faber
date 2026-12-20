@@ -88,7 +88,7 @@ uint8_t faber_startup_projection_v1(bool active,bool replacement,bool warm);
 bool faber_startup_prune_v1(bool cached,bool same,bool closed);
 bool faber_resource_restore_owner_v1(bool exclusive,bool running);
 bool faber_resource_settle_target_v1(bool present,bool unchanged);
-bool faber_resource_release_idle_v1(bool verified,bool browser,bool standalone);
+bool faber_resource_release_idle_v1(bool verified,bool job_only,bool owns_host);
 bool faber_resource_linux_preview_v1(bool managed,bool remote);
 bool faber_resource_stop_peer_v1(bool detached,bool native);
 bool faber_resource_launch_match_v1(bool platform,bool driver);

@@ -978,8 +978,10 @@ final class DaemonRouter: Sendable {
                     }
                 }
                 var remoteLinux = false
-                if current.platform == .linux, let sessions = runtime as? RuntimeSessions {
-                    let guest = try sessions.nativeGuest(current)
+                // Live registration is required for a fresh frame above. An existing
+                // epoch-matched frame remains subscribable during reattachment.
+                if current.platform == .linux, let sessions = runtime as? RuntimeSessions,
+                   let guest = try? sessions.nativeGuest(current) {
                     remoteLinux = !guest.host.isEmpty && guest.host != "local"
                 }
                 let peer = DaemonServer.requestPeer

@@ -558,7 +558,7 @@ public final class GuestReservationStore: @unchecked Sendable {
     /// lock. A crash cannot leave a released lease paired with an active VM
     /// solely because the process died between two independent commits.
     func settle(_ record: Record, verified: Bool, releaseHostIfIdle: Bool,
-                expectedLiveStop: Record?) throws -> GuestScheduling.Exit? {
+                expectedLiveStop: Record?, preLaunch: Bool = false) throws -> GuestScheduling.Exit? {
         try transaction {
             let existing = try fetchRecordUnlocked(leaseId: record.leaseId)
             guard faber_resource_settle_target_v1(existing != nil, existing?.bootGeneration == record.bootGeneration),
@@ -567,7 +567,11 @@ public final class GuestReservationStore: @unchecked Sendable {
                     current.processIdentity == record.processIdentity, current.processId == record.processId) else {
                 throw Failure.staleStopReceipt
             }
-            return try settleUnlocked(current, verified: verified, releaseHostIfIdle: releaseHostIfIdle,
+            // A refusal only proves this job never launched. Read ownership under the
+            // same SQLite write lock as settlement so another client cannot race it.
+            let cold = try preLaunch && fetchGuestInstanceUnlocked(host: current.host, guest: current.guest)?.state == .reserving
+            let release = faber_resource_release_idle_v1(releaseHostIfIdle, preLaunch, cold)
+            return try settleUnlocked(current, verified: verified, releaseHostIfIdle: release,
                                       expectedLiveStop: expectedLiveStop)
         }
     }

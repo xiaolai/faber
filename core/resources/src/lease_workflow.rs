@@ -189,15 +189,16 @@ pub extern "C" fn faber_resource_restore_owner_v1(exclusive: bool, running: bool
 pub extern "C" fn faber_resource_settle_target_v1(present: bool, unchanged: bool) -> bool {
     present && unchanged
 }
-/// Closing a browser proves only that its process exited. A VM-backed
-/// browser must leave its host reservation intact for the VM stop path.
+/// A job-only receipt can release a host only when the job owns it.
+/// Examples include a standalone browser and a refused cold reservation.
+/// A pre-existing VM needs a separate confirmed stop.
 #[no_mangle]
 pub extern "C" fn faber_resource_release_idle_v1(
     verified: bool,
-    browser: bool,
-    standalone: bool,
+    job_only: bool,
+    owns_host: bool,
 ) -> bool {
-    verified && (!browser || standalone)
+    verified && (!job_only || owns_host)
 }
 
 #[no_mangle]

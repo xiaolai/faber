@@ -8,6 +8,18 @@ import Testing
 
 @Suite("faberd Unix sockets", .serialized)
 struct DaemonControlMediaTests {
+    @Test func cachedLinuxSubscriptionDoesNotRequireLiveRegistration() throws {
+        let root = URL(fileURLWithPath: "/tmp/faber-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        defer { router.media.stop() }
+        let session = try router.ledger.startSession(targetId: "linux", platform: .linux, device: "unmanaged")
+        let params = JSONValue.object(["session": .string(session.session), "binding": .string("token")])
+        try router.media.publish(frame(1, session: session.session, generation: session.epoch))
+        _ = try router.handle("media.subscribe", params)
+    }
+
     @Test func managedDesktopSubscriptionsKeepPublishingAfterTheInitialFrame() {
         for desktop in LinuxDesktop.allCases {
             #expect(DaemonRouter.needsPreviewProducer(.linux, device: desktop.defaultDevice))
