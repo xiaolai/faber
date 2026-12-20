@@ -19,7 +19,7 @@ enum SharingDestination: Identifiable, Sendable {
         switch target.platform {
         case .windows:
             self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .windows,
-                          name: LocalVMManager.defaultVMName(for: .windows))
+                          name: target.sessionDevice ?? LocalVMManager.defaultVMName(for: .windows))
         case .linux:
             guard let desktop = target.desktop else { return nil }
             self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .linux,

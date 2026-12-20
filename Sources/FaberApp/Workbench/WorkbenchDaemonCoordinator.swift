@@ -210,6 +210,7 @@ extension WorkbenchViewModel {
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
                 guard action != .keep else { continue }
                 targets[idx].bindSession(session.session)
+                targets[idx].sessionDevice = session.device
                 targets[idx].autoInspection = session.autoInspection ?? true
                 if action == .desktop || action == .invalidate {
                     if action == .invalidate { invalidateLinuxScene(at: idx, epoch: session.epoch) }
@@ -681,6 +682,7 @@ extension WorkbenchViewModel {
             }
             let captureKind = summary.resolvedCaptureKind
             targets[updatedIdx].bindSession(summary.session)
+            targets[updatedIdx].sessionDevice = summary.device
             targets[updatedIdx].autoInspection = summary.autoInspection ?? true
             if target.desktop != nil {
                 targets[updatedIdx].viewport = summary.viewport ?? viewport

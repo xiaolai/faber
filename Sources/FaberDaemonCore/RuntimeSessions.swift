@@ -273,6 +273,10 @@ struct RuntimeSessions: SessionRuntime {
         guard try !externallyOwned(live, name: name) else {
             throw JSONRPCError.offline("An attach-only guest cannot be checkpointed by Faber.")
         }
+        guard LocalWindowsVMConfig.checkpointSupported(name: name, root: windows.vmRootDirectory,
+                secureSession: live.metadata["secureHardware"] == "1") else {
+            throw JSONRPCError.offline("Checkpoint requires a verified Windows VM without private TPM and EFI state.")
+        }
         let pidFile = windows.vmRootDirectory.appendingPathComponent("windows/\(name).pid")
         let endpoint = try windows.qmpSocket(for: pidFile)
         if op == .resume {

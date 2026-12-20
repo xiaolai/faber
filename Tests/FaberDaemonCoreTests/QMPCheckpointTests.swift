@@ -19,6 +19,18 @@ struct QMPCheckpointTests {
         }
     }
 
+    @Test func externalViewerAndFrozenOverlayAreExclusive() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let display = root.appendingPathComponent("one.qmp")
+        let first = try ScreenSharing.reserveDisplay(display)
+        #expect(throws: (any Error).self) { try ScreenSharing.reserveDisplay(display) }
+        try ScreenSharing.reserveDisplay(root.appendingPathComponent("two.qmp")).close()
+        try first.close()
+        try ScreenSharing.reserveDisplay(display).close()
+    }
+
     @Test func physicalMachineURL() throws {
         #expect(try ScreenSharing.destination(host: "Host.local", port: 5950) == "vnc://host.local:5950")
         #expect(try ScreenSharing.destination(host: "::1", port: 5900) == "vnc://[::1]:5900")

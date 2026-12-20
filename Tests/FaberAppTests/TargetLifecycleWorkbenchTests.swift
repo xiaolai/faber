@@ -478,6 +478,27 @@ struct TargetLifecycleWorkbenchTests {
     }
 
     #if DirectStudio
+    @Test func namedWindowsSharing() throws {
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: { id: named-windows, name: Windows }
+        targets:
+          win: { platform: windows }
+        """)
+        let model = WorkbenchViewModel(manifest: manifest, daemonClient: MockTargetLifecycleBridge(),
+                                       userDefaults: makeIsolatedDefaults())
+        var target = try #require(model.targetState(id: "win"))
+        target.bindSession("named")
+        target.sessionDevice = "test-arm64"
+        guard case .guest(_, _, _, .windows, let name) = SharingDestination(target) else {
+            Issue.record("Missing Windows guest")
+            return
+        }
+        #expect(name == "test-arm64")
+        target.bindSession(nil)
+        #expect(target.sessionDevice == nil)
+    }
+
     @Test("Screen Sharing binds only a running named desktop at the selected epoch")
     func sharingDestinations() throws {
         let model = try makeLinuxWorkbench(MockTargetLifecycleBridge())

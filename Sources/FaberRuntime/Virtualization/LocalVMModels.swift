@@ -1,4 +1,5 @@
 import Foundation
+import FaberRust
 
 // MARK: - Local VM Inventory & Lifecycle Models (Decision #254)
 
@@ -90,6 +91,12 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         let config = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
         guard config.vmName == validated else { throw LiveRuntimeError.invalidInput("Windows VM identity mismatch.") }
         return config
+    }
+
+    package static func checkpointSupported(name: String, root: URL, secureSession: Bool) -> Bool {
+        guard let config = try? load(name: name, root: root) else { return false }
+        return faber_provision_vm_checkpoint_v1(true, !secureSession && config.secureHardware != true,
+                                               config.vmName == name, config.attachOnlyPID == nil) == 1
     }
 
     package static func isAttachOnly(name: String, root: URL) throws -> Bool {

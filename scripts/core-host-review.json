@@ -312,12 +312,12 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "3f63a435aa90417a2ef726545ccf146c80127d1bd31ec00a52c93bc1ca6ab8ff"
+    "sha256": "e7dcb2f8181e37a63e5797a80cd1180887d9e57b112bb936445a536b849162bf"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "9abc67252f0e1114192ff8395c6f84c79df5d627b4a1c4cc1603427ee84e1ea1"
+    "sha256": "53a993177fde568f1a6b20bb9c075dc22ef3b162db03e6caef67cdce82c22395"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Drops visible annotation history when switching projects.",
@@ -332,7 +332,7 @@
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "Identifies multiple Web tiles by manifest target.",
     "role": "presentation",
-    "sha256": "ebf771355f991bee46cda84bf0f2689d87682c5d9cafdbf3299023385e30edd4"
+    "sha256": "4e66d371bae7b68555e046f50af06661551c4caab5be3155a8054c855467f2d2"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
@@ -822,7 +822,7 @@
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
     "role": "adapter",
-    "sha256": "c3713c40d8d797ca0f21a9606c4fe910a56cd31316716e026e11c9d19027edfe"
+    "sha256": "c4b9afadab81a9016f5a3b1b84244fa5a373176e7ac0f5fb137431319bc6d638"
   },
   "Sources/FaberDaemonCore/DaemonLaunchAgent.swift": {
     "reason": "Installs and starts launchd jobs and cleans up legacy macOS launch agents.",
@@ -1002,7 +1002,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "1a9b61febc98e29d84ac28907a5c3ab696fde8437a86bb00dfbafa9b4edcf990"
+    "sha256": "da36cb99e7bb0ee4c181d9e9f12ec69da4053ff0f110789d952d664cd498279e"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1012,7 +1012,7 @@
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
     "reason": "Collects local session, peer and overlay facts, serializes QMP access, opens a system viewer and owns the Rust relay handle.",
     "role": "transport",
-    "sha256": "59d06c711ccc00d3c65d0be88614d6d8707861c59bfd9fdd1082481a75da5d5c"
+    "sha256": "4f4972e3a87294ca9a54f18394594ac0f90664fe818fd3db64cbc8db2cef7f40"
   },
   "Sources/FaberDaemonCore/TartLimaCheckpoint.swift": {
     "reason": "Invokes Tart and Lima with Rust checkpoint transition guards and dispatch selection.",
@@ -1547,12 +1547,12 @@
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
     "reason": "Encodes host VM settings including optional external process binding.",
     "role": "contract",
-    "sha256": "03cfecbecd6627bbbece3650b5ae46f13ccac4ee82baace32cfc39d40b87c8dd"
+    "sha256": "c82629bf7faa82f95a661f4be281d2cd8efcdece2d9660ad4374ea13265c2333"
   },
   "Sources/FaberRuntime/Virtualization/QEMUBackend.swift": {
     "reason": "Discovers firmware and guest resources, invokes the Rust launch plan and controls child processes.",
     "role": "adapter",
-    "sha256": "4bce5a9ab5da02325ed41f4fd096ed422aa5796ef711b9d9743ceeb0ba264892"
+    "sha256": "88fc2a62c790b655a6392771c1ff3e2905120fc308e09100fa3078e4f1a576c3"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
@@ -1572,7 +1572,7 @@
   "Sources/FaberRuntime/Virtualization/WindowsConsole.swift": {
     "reason": "Reads registered guest process evidence and connects the selected private Unix framebuffer after Rust validation.",
     "role": "transport",
-    "sha256": "d2a4b67af621e4c887803a4fe84756c3317502f4fce631ec19a0cb4963a172d0"
+    "sha256": "b9be6addc421e8dd70a15febfd96283b353ce463f3d60d3c61bf138673a38f0f"
   },
   "Sources/FaberRuntime/Virtualization/WindowsISOResolver.swift": {
     "reason": "Native URLSession and cache effects under Rust origin, HTTP and cache decisions.",

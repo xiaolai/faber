@@ -27,9 +27,11 @@ struct WindowsInstallerMediaTests {
             _ = try backend.setup(vmName: "demo", isoPath: path, cpus: 4, memoryGiB: 8, diskGiB: 80)
             return try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: config))
         }
-        if legacy {
-            let old = LocalWindowsVMConfig(vmName: "demo", diskImagePath: disk.path)
+        do {
+            // Existing legacy and USB-controller profiles keep their original hardware.
+            let old = LocalWindowsVMConfig(vmName: "demo", diskImagePath: disk.path, usbInstaller: legacy ? nil : true)
             try JSONEncoder().encode(old).write(to: config)
+            try Data().write(to: disk)
         }
         let empty = try setup(nil)
         #expect(empty.isoPath == nil)
@@ -81,6 +83,14 @@ struct WindowsInstallerMediaTests {
             _ = try backend.setup(vmName: "custom", isoPath: dir.appending(path: "setup.iso").path,
                                   cpus: 4, memoryGiB: 8, diskGiB: 80)
         }
+        let template = dir.appending(path: "AAVMF_VARS.ms.fd")
+        try FileManager.default.removeItem(at: template)
+        #expect(throws: LiveRuntimeError.self) { try setup() }
+        for artifact in ["custom.json", "custom.hardware", "custom.qcow2"] {
+            #expect(!FileManager.default.fileExists(atPath: dir.appending(path: artifact).path))
+        }
+        #expect(!executor.executedSpecs.contains { $0.arguments.first == "create" })
+        try Data([1]).write(to: template)
         try setup()
         let vars = dir.appending(path: "custom.hardware/vars.fd")
         #expect(try LocalWindowsVMConfig.load(name: "custom", root: root).secureHardware == true)

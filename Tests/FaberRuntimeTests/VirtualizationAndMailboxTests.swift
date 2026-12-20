@@ -956,6 +956,10 @@ struct VirtualizationAndMailboxTests {
         #expect(macSetup.backend == "tart")
         #expect(macSetup.commands.contains(where: { $0.contains("tart clone") }))
 
+        // This fixture starts a pre-existing legacy disk and needs no native TPM process.
+        let existing = tmpRoot.appending(path: "windows/faber-windows.qcow2")
+        try FileManager.default.createDirectory(at: existing.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([1]).write(to: existing)
         let winSetup = try vmManager.setup(platform: .windows)
         #expect(winSetup.ok)
         #expect(winSetup.backend == "qemu-hvf")
@@ -1031,6 +1035,11 @@ struct VirtualizationAndMailboxTests {
         #expect(bundledLinuxYAML?.hasSuffix("stacks/linux/faber-linux.yaml") == true)
         let linuxSetup = try vmManager.setup(platform: .linux)
         #expect(linuxSetup.commands.contains { $0.contains("stacks/linux/faber-linux.yaml") })
+        let firmwareDir = tmpRoot.appending(path: "windows")
+        try FileManager.default.createDirectory(at: firmwareDir, withIntermediateDirectories: true)
+        for name in ["AAVMF_CODE.ms.fd", "AAVMF_VARS.ms.fd"] {
+            try Data([1]).write(to: firmwareDir.appending(path: name))
+        }
         _ = try vmManager.setup(platform: .windows)
         #expect(FileManager.default.fileExists(atPath: tmpRoot.appendingPathComponent("windows/Autounattend.xml").path))
 

@@ -27,27 +27,50 @@ package enum ScreenSharing {
         }
     }
 
-    package static func openGuest(platform: LivePlatform, name: String, sessionID: String? = nil,
-                                  epoch: UInt64? = nil) throws -> ScreenSharingLease {
-        let device = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
-        let manager = LocalVMManager()
-        let display: (pid: Int32, monitor: URL)
+    private static func managedDisplay(_ platform: LivePlatform, _ device: String,
+                                       _ manager: LocalVMManager) throws -> (pid: Int32, monitor: URL) {
         switch platform {
-        case .windows: display = try manager.managedWindowsDisplay(name: device)
-        case .linux: display = try manager.managedLinuxDisplay(name: device)
+        case .windows: return try manager.managedWindowsDisplay(name: device)
+        case .linux: return try manager.managedLinuxDisplay(name: device)
         default: throw LiveRuntimeError.invalidInput("Choose a local QEMU desktop.")
         }
-        let binding = SharingBinding(platform: platform, name: device, pid: display.pid, session: sessionID, epoch: epoch)
-        try binding.verify()
-        let url = display.monitor.deletingPathExtension().appendingPathExtension("share")
-        // Serialize the credential change across both CLI and GUI processes.
+    }
+
+    // The daemon holds the same per-display OS lock as CLI and GUI viewers.
+    // Freeze and external input therefore cannot overlap, even between polls.
+    static func reserveDisplay(_ monitor: URL) throws -> FileHandle {
+        let url = monitor.deletingPathExtension().appendingPathExtension("share")
         let file = url.appendingPathExtension("lock")
         let fd = Darwin.open(file.path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw LiveRuntimeError.ioFailed("Cannot reserve the sharing display.") }
         let reservation = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
-            throw LiveRuntimeError.invalidInput("This guest is already open in Screen Sharing.")
+            throw LiveRuntimeError.invalidInput("Disconnect Screen Sharing or dismiss the annotation layer before continuing.")
         }
+        return reservation
+    }
+
+    static func reserveOverlay(_ live: LiveSession, manager: LocalVMManager) throws -> FileHandle? {
+        guard live.metadata["transport"] == "qemu-rfb" else { return nil }
+        guard let device = live.metadata["vmName"], device == live.device else {
+            throw LiveRuntimeError.invalidInput("Missing console binding.")
+        }
+        let display = try managedDisplay(live.platform, device, manager)
+        guard live.metadata["vmPID"] == String(display.pid) else {
+            throw LiveRuntimeError.invalidInput("Console ownership changed.")
+        }
+        return try reserveDisplay(display.monitor)
+    }
+
+    package static func openGuest(platform: LivePlatform, name: String, sessionID: String? = nil,
+                                  epoch: UInt64? = nil) throws -> ScreenSharingLease {
+        let device = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
+        let manager = LocalVMManager()
+        let display = try managedDisplay(platform, device, manager)
+        let binding = SharingBinding(platform: platform, name: device, pid: display.pid, session: sessionID, epoch: epoch)
+        try binding.verify()
+        let url = display.monitor.deletingPathExtension().appendingPathExtension("share")
+        let reservation = try reserveDisplay(display.monitor)
         let password = String((0..<8).map { _ in "23456789abcdefghijkmnpqrstuvwxyz".randomElement()! })
         try QMPCheckpoint(url: display.monitor, expectedPID: display.pid, timeout: 4).armSharingDisplay(password: password)
         let socket = try UnixSocket.connect(to: url, timeout: 4)

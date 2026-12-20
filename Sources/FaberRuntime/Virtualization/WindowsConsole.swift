@@ -62,6 +62,7 @@ extension LocalVMManager {
             }
         }
         var metadata = ["transport": "qemu-rfb", "vmPID": String(owner.pid), "vmName": name, "port": String(config.sshPort)]
+        if config.secureHardware == true { metadata["secureHardware"] = "1" }
         if config.attachOnlyPID != nil { metadata["vmLifetime"] = "external" }
         let session = LiveSession(sessionId: "windows-\(UUID().uuidString.lowercased())", platform: .windows,
             device: name, posture: options.posture ?? .desktop, host: endpoint.canonicalHostString,

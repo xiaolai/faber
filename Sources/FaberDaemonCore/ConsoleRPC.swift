@@ -7,6 +7,7 @@ import Foundation
 struct FrozenConsole: Sendable {
     let token: String
     let frame: MediaFrame
+    let displayReservation: FileHandle?
 }
 
 extension SQLiteLedger {
@@ -98,7 +99,14 @@ extension DaemonRouter {
                   Int(size.width) == Int(frame.header.width), Int(size.height) == Int(frame.header.height) else {
                 throw JSONRPCError.invalid("A complete PNG or JPEG frame up to 8 MiB is required.")
             }
-            next = FrozenConsole(token: UUID().uuidString.lowercased(), frame: frame)
+            var reservation: FileHandle?
+            if current.platform == .windows || current.platform == .linux,
+               let sessions = runtime as? RuntimeSessions {
+                do {
+                    reservation = try ScreenSharing.reserveOverlay(sessions.nativeGuest(current), manager: sessions.windows)
+                } catch { throw JSONRPCError.invalid(error.localizedDescription) }
+            }
+            next = FrozenConsole(token: UUID().uuidString.lowercased(), frame: frame, displayReservation: reservation)
         case 3:
             guard let frozen, let x = request.x, let y = request.y,
                   let text = request.note?.trimmingCharacters(in: .whitespacesAndNewlines),

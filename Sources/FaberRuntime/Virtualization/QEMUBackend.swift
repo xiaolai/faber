@@ -166,16 +166,6 @@ public struct QEMUBackend: Sendable {
         if let cleanedISO, !FileManager.default.fileExists(atPath: cleanedISO) {
             throw LiveRuntimeError.ioFailed("Windows 11 ARM64 ISO not found at '\(cleanedISO)'.")
         }
-        if route == 4 {
-            let resolved = try windowsISOResolver.resolveOfficialARM64ISO()
-            isoResolution = resolved
-            let downloadedURL = try windowsISOResolver.downloadISO(resolved, into: dir)
-            cleanedISO = downloadedURL.path
-            commands.append("curl -fSL -C - -o \(downloadedURL.path) \(resolved.downloadURL)")
-        } else if cleanedISO == nil, let cachedISO = findCachedWindowsISO(in: dir) {
-            cleanedISO = cachedISO
-        }
-
         let existingDisk = FileManager.default.fileExists(atPath: diskURL.path)
         let previous = FileManager.default.fileExists(atPath: configURL.path)
             ? try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: configURL)) : nil
@@ -191,9 +181,31 @@ public struct QEMUBackend: Sendable {
         }
         let code = dir.appendingPathComponent("AAVMF_CODE.ms.fd")
         let template = dir.appendingPathComponent("AAVMF_VARS.ms.fd")
-        let secure = previous?.secureHardware ?? (previous == nil && !existingDisk &&
-            FileManager.default.fileExists(atPath: code.path) && FileManager.default.fileExists(atPath: template.path))
-        if secure && previous == nil {
+        let fresh = !existingDisk
+        let secure = fresh || previous?.secureHardware == true
+        if fresh {
+            guard [code, template].allSatisfy({ url in
+                let values = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                return values?.isRegularFile == true && (values?.fileSize ?? 0) > 0 && FileManager.default.isReadableFile(atPath: url.path)
+            }) else {
+                throw LiveRuntimeError.ioFailed("Before creating Windows 11, place trusted Secure Boot firmware AAVMF_CODE.ms.fd and AAVMF_VARS.ms.fd in \(dir.path) and retry setup.")
+            }
+            guard prober.probeTool("swtpm", versionArgs: []).available else {
+                throw LiveRuntimeError.missingTool(platform: .windows, tool: "swtpm",
+                    detail: "Windows 11 needs a private TPM 2.0. Run brew install swtpm and retry setup.")
+            }
+        }
+        if route == 4 {
+            let resolved = try windowsISOResolver.resolveOfficialARM64ISO()
+            isoResolution = resolved
+            let downloadedURL = try windowsISOResolver.downloadISO(resolved, into: dir)
+            cleanedISO = downloadedURL.path
+            commands.append("curl -fSL -C - -o \(downloadedURL.path) \(resolved.downloadURL)")
+        } else if cleanedISO == nil, let cachedISO = findCachedWindowsISO(in: dir) {
+            cleanedISO = cachedISO
+        }
+
+        if fresh {
             let state = dir.appendingPathComponent(vmName + ".hardware")
             try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
@@ -209,8 +221,8 @@ public struct QEMUBackend: Sendable {
 
         var config = LocalWindowsVMConfig(
             vmName: vmName, diskImagePath: diskURL.path, isoPath: cleanedISO,
-            usbInstaller: existingDisk || previous != nil ? previous?.usbInstaller : true,
-            firmwarePath: previous?.firmwarePath ?? (secure ? code.path : findAArch64UEFIFirmware()),
+            usbInstaller: fresh ? true : previous?.usbInstaller,
+            firmwarePath: fresh ? code.path : previous?.firmwarePath ?? findAArch64UEFIFirmware(),
             cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: previous?.sshPort ?? 2222
         )
         config.secureHardware = secure
@@ -234,7 +246,7 @@ public struct QEMUBackend: Sendable {
         } else {
             nextSteps = config.usbInstaller == true ? [
                 "Place a trusted VirtIO ISO with signed ARM64 storage and network drivers at \(dir.appendingPathComponent("virtio-win.iso").path).",
-                secure ? "Install swtpm for this guest's private TPM 2.0 state."
+                secure ? "Keep this VM’s private TPM and firmware state with its disk."
                     : "This legacy profile lacks TPM and Secure Boot. Supply AAVMF_CODE.ms.fd and AAVMF_VARS.ms.fd in the Windows VM directory before provisioning a fresh guest.",
                 "faber vm start windows"
             ] : ["faber vm start windows"]

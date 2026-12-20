@@ -221,6 +221,39 @@ struct RuntimeRegressionTests {
         }
     }
 
+    @Test("TPM and EFI guests reject all checkpoint operations before dispatch", arguments: [false, true])
+    func secureWindowsCheckpoints(registrationChanged: Bool) throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = DaemonPaths(rootURL: root)
+        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        let session = try ledger.startSession(targetId: "attached", platform: .windows)
+        let registry = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json")
+        let live = LiveSession(sessionId: session.session, platform: .windows, device: "guest", posture: .desktop,
+            host: "127.0.0.1:2222", status: "running", startedAt: "",
+            metadata: ["vmName": "guest", "vmPID": "23456", "secureHardware": registrationChanged ? "1" : "", "transport": "qemu-rfb"])
+        try JSONEncoder().encode([live]).write(to: registry)
+        let dir = root.appendingPathComponent("windows")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try "23456".write(to: dir.appendingPathComponent("guest.pid"), atomically: true, encoding: .utf8)
+        var config = LocalWindowsVMConfig(vmName: "guest", diskImagePath: "disk.qcow2")
+        config.secureHardware = !registrationChanged
+        try JSONEncoder().encode(config).write(to: dir.appendingPathComponent("guest.json"))
+        let process = FakeQEMU()
+        var vm = LocalVMManager(executor: ListenerProbe(owners: "p23456\n"), vmRootDirectory: root)
+        vm.qemu = process
+        let runtime = RuntimeSessions(paths: paths, windows: vm)
+        for operation in [CheckpointOperation.suspend, .resume, .snapshot, .restore] {
+            do {
+                try runtime.checkpoint(operation, session: session, tag: "guest")
+                Issue.record("Unexpected secure Windows checkpoint")
+            } catch let error as JSONRPCError {
+                #expect(error.message.contains("TPM"))
+            }
+        }
+        #expect(process.sent.isEmpty)
+        #expect(try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: registry)) == [live])
+    }
+
     @Test("External Windows consoles detach without checkpointing or terminating QEMU", arguments: [false, true])
     func externalWindowsConsole(legacy: Bool) throws {
         defer { try? FileManager.default.removeItem(at: root) }

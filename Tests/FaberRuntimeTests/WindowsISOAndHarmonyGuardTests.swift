@@ -153,7 +153,7 @@ struct WindowsISOAndHarmonyGuardTests {
             let bin = URL(fileURLWithPath: spec.executable).lastPathComponent
             if bin == "which" {
                 let tool = spec.arguments.first ?? ""
-                if ["qemu-system-aarch64", "qemu-img"].contains(tool) {
+                if ["qemu-system-aarch64", "qemu-img", "swtpm"].contains(tool) {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: "/opt/homebrew/bin/\(tool)\n")
                 }
                 return RuntimeCommandOutput(exitCode: 127)
@@ -181,6 +181,11 @@ struct WindowsISOAndHarmonyGuardTests {
         #expect(!FileManager.default.fileExists(atPath: tmpRoot.appendingPathComponent("windows/faber-windows.qcow2").path))
 
         // Auto-fetch downloads ISO, creates qcow2 disk, writes config with isoPath, and status reports provisioned=true
+        let firmwareDir = tmpRoot.appending(path: "windows")
+        try FileManager.default.createDirectory(at: firmwareDir, withIntermediateDirectories: true)
+        for name in ["AAVMF_CODE.ms.fd", "AAVMF_VARS.ms.fd"] {
+            try Data([1]).write(to: firmwareDir.appending(path: name))
+        }
         let fetchReceipt = try manager.setup(platform: .windows, fetchISO: true)
         #expect(fetchReceipt.ok)
         #expect(fetchReceipt.state == "provisioned")
