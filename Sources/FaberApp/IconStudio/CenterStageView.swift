@@ -62,6 +62,8 @@ struct CenterStageView: View {
             WebContextView(viewModel: viewModel)
         case .optical:
             opticalSizesStage
+        case .compare:
+            IconCompareStageView(viewModel: viewModel)
         }
     }
 
@@ -386,6 +388,7 @@ struct CenterStageView: View {
     // MARK: - Drop Helper
 
     private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+        let isCompareMode = viewModel.contextMode == .compare
         var accepted = false
         for provider in providers {
             if provider.canLoadObject(ofClass: URL.self) {
@@ -393,7 +396,11 @@ struct CenterStageView: View {
                 _ = provider.loadObject(ofClass: URL.self) { url, _ in
                     guard let url else { return }
                     Task { @MainActor in
-                        viewModel.importForeground(from: url)
+                        if isCompareMode {
+                            _ = viewModel.addComparisonIcons(from: [url])
+                        } else {
+                            viewModel.importForeground(from: url)
+                        }
                     }
                 }
             }

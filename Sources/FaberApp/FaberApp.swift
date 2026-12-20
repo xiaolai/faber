@@ -435,6 +435,20 @@ struct FaberApp: App {
 
                 Divider()
 
+                Button("Move Layer Up") {
+                    viewModel.moveSelectedLayer(by: -1)
+                }
+                .keyboardShortcut(.upArrow, modifiers: [.command, .option])
+                .disabled(viewModel.project.foregroundLayers.count < 2 || viewModel.selectedLayerID == nil)
+
+                Button("Move Layer Down") {
+                    viewModel.moveSelectedLayer(by: 1)
+                }
+                .keyboardShortcut(.downArrow, modifiers: [.command, .option])
+                .disabled(viewModel.project.foregroundLayers.count < 2 || viewModel.selectedLayerID == nil)
+
+                Divider()
+
                 Toggle("Show Apple Keyline Grid", isOn: $viewModel.showKeylineGrid)
                     .keyboardShortcut("g", modifiers: .command)
             }
@@ -1317,6 +1331,18 @@ private struct StudioDialogsModifier: ViewModifier {
                     viewModel.errorMessage = error.localizedDescription
                 }
             }
+            .fileImporter(
+                isPresented: $viewModel.isImportingComparisonIcons,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    _ = viewModel.addComparisonIcons(from: urls)
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
             .sheet(isPresented: $viewModel.isShowingExportSheet) {
                 ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)
             }
@@ -1355,6 +1381,7 @@ private extension ContextMode {
         case .android: "Android (⌘6)"
         case .web: "Web (⌘7)"
         case .optical: "Optical Sizes (⌘8)"
+        case .compare: "Compare Icons (⌘9)"
         }
     }
 }
