@@ -98,7 +98,7 @@ struct PinRPCTests {
             let decoded = try? JSONValue.object(legacy).decode(InspectObservation.self)
             #expect(decoded == observation)
             legacy["inputMode"] = .null
-            #expect(throws: AgentContractError.self) { try JSONValue.object(legacy).decode(InspectObservation.self) }
+            #expect(throws: DecodingError.self) { try JSONValue.object(legacy).decode(InspectObservation.self) }
         }
     }
 

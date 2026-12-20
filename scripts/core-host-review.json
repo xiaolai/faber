@@ -1137,7 +1137,7 @@
   "Sources/FaberProtocol/Inspect.swift": {
     "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "691dfbd174a77248eb5a6cec2e9f254cd524e0f277aa37e8e049cfcdb629d545"
+    "sha256": "900051ffbb3d46f77fde3b789e24c5f6b33cf650308f646590250bca1bd40b0c"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",

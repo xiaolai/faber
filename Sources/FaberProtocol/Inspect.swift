@@ -353,10 +353,8 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         )
         // Older artifacts omit the derived field. If supplied, it must be a
         // concrete mode backed by the observed marker.
-        if c.contains(.inputMode) {
-            guard try !c.decodeNil(forKey: .inputMode), try c.decode(InputMode.self, forKey: .inputMode) == inputMode else {
-                throw AgentContractError.invalid("Input mode differs from observed UIA evidence")
-            }
+        if c.contains(.inputMode), try c.decode(InputMode.self, forKey: .inputMode) != inputMode {
+            throw AgentContractError.invalid("Input mode differs from observed UIA evidence")
         }
     }
 }
