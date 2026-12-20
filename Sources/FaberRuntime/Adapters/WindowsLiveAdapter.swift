@@ -444,8 +444,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                    proxyJump: conn.proxyJump
                ) {
                 executedCommands.append(navSpec.displayString)
-                let navOut = try executor.execute(navSpec)
-                if navOut.exitCode == 0 {
+                if (try? executor.executeChecked(navSpec)) != nil {
                     if activationSettleMilliseconds > 0 {
                         Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
                     }
@@ -546,7 +545,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let trimmedCustom = agentScriptPath?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let exePath = trimmedCustom, exePath.lowercased().hasSuffix(".exe") {
             let local = RuntimeCommandSpec(executable: exePath, arguments: args)
-            return try SSHCommandBuilder.wrap(local, host: host, port: port, proxyJump: proxyJump)
+            return try SSHCommandBuilder.wrap(local, host: host, port: port, proxyJump: proxyJump).redactingFailures(as: "Windows guest agent")
         }
 
         let psScript = buildPowerShellScriptInvocation(args: args)
@@ -555,7 +554,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         if let rawHost = normalizedRemoteHost(host) {
             let target = try SSHConnectionSpec.parse(rawHost, explicitPort: port, explicitProxyJump: proxyJump)
             let remoteCommand = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
-            return SSHCommandBuilder.wrapRawCommand(remoteCommand, target: target)
+            return SSHCommandBuilder.wrapRawCommand(remoteCommand, target: target).redactingFailures(as: "Windows guest agent")
         }
 
         return RuntimeCommandSpec(
@@ -566,7 +565,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 "-ExecutionPolicy", "Bypass",
                 "-EncodedCommand", encoded,
             ]
-        )
+        ).redactingFailures(as: "Windows guest agent")
     }
 
     /// Builds a single SSH command that installs `faber-win-agent.ps1` at `%USERPROFILE%\.faber\faber-win-agent.ps1`.
@@ -581,7 +580,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let psInstall = "$dir = Join-Path $env:USERPROFILE '.faber'; New-Item -ItemType Directory -Path $dir -Force | Out-Null; $dst = Join-Path $dir 'faber-win-agent.ps1'; [System.IO.File]::WriteAllBytes($dst, [Convert]::FromBase64String('\(b64)')); Write-Output $dst"
         let encoded = Self.encodePowerShellCommand(psInstall)
         let remoteCommand = "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand \(encoded)"
-        return SSHCommandBuilder.wrapRawCommand(remoteCommand, target: target)
+        return SSHCommandBuilder.wrapRawCommand(remoteCommand, target: target).redactingFailures(as: "Windows guest agent")
     }
 
     /// Constructs the local FreeRDP (`xfreerdp`) viewer/stream invocation for a remote Windows 11 node.

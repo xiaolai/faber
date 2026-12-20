@@ -23,6 +23,16 @@ public struct RuntimeCommandSpec: Equatable, Hashable, Sendable {
         self.environment = environment
     }
 
+    // Keep execution arguments intact. Commands carrying private inputs must
+    // opt into a static diagnostic before entering the checked runner.
+    fileprivate var failureLabel: String?
+
+    func redactingFailures(as label: StaticString) -> Self {
+        var copy = self
+        copy.failureLabel = label.description
+        return copy
+    }
+
     /// Human-readable display string for audit receipts and diagnostics.
     public var displayString: String {
         ([executable] + arguments).map { arg in
@@ -65,8 +75,18 @@ public extension RuntimeCommandExecutor {
     /// Executes `spec` and throws `LiveRuntimeError.commandFailed` if `exitCode != 0`.
     @discardableResult
     func executeChecked(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
-        let out = try execute(spec)
+        let out: RuntimeCommandOutput
+        do {
+            out = try execute(spec)
+        } catch {
+            guard let label = spec.failureLabel else { throw error }
+            throw LiveRuntimeError.ioFailed("Could not execute \(label). Check the guest connection and agent.")
+        }
         if out.exitCode != 0 {
+            if let label = spec.failureLabel {
+                throw LiveRuntimeError.commandFailed(command: label, exitCode: out.exitCode,
+                    stderr: "Check the guest connection and agent.")
+            }
             throw LiveRuntimeError.commandFailed(
                 command: spec.displayString,
                 exitCode: out.exitCode,

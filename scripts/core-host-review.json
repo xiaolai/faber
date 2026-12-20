@@ -1325,9 +1325,9 @@
     "sha256": "4d55a017389919ec48a9ec1e16682ce27b932cc3e038bf5f6e449cafdf4169c0"
   },
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
-    "reason": "Transports Windows lifecycle replies through Rust driver context validation.",
+    "reason": "Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks.",
     "role": "adapter",
-    "sha256": "4c71a3e3388674cb8fc7a63a9083a2984010c4fbe984db041bbcd7901b279ab9"
+    "sha256": "93711b9e3c99a0fb6f156a36c27ffe71266f2ce6e295260aaab77690d5db29ba"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1525,9 +1525,9 @@
     "sha256": "810bdb9b7f926dad05f17e9b3f4a8ee03580c214c14694d0ca16d8c1141ab5d8"
   },
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
-    "reason": "execute, executeChecked, validateRemoteHost and wrapRawCommand handle native process execution, argument safety and SSH formatting.",
+    "reason": "Executes native processes and SSH commands and projects safe diagnostics for private invocations.",
     "role": "adapter",
-    "sha256": "79881c8e8b71acf0e82124e184f103498649c91166d6fc2ee50f0f17ede8a1f0"
+    "sha256": "7eb34e5c295a80aa52fde6c032c88877b411795b46d5ad6be58192e8bd4bf1ea"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions.",

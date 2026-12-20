@@ -16,6 +16,59 @@ func windowsLifecycleAck(_ invocation: String) -> RuntimeCommandOutput? {
 
 @Suite("WindowsLiveAdapter & faber-win-agent.ps1 Tests")
 struct WindowsLiveAdapterTests {
+    @Test("Windows inspection failures expose a safe command label and exit status only")
+    func privateInspectionFailure() throws {
+        let executor = MockCommandExecutor { spec in
+            RuntimeCommandOutput(exitCode: 255, stdoutString: "private body",
+                                 stderrString: "private stderr " + spec.displayString)
+        }
+        let adapter = WindowsLiveAdapter(executor: executor)
+        func expectSafeFailure(_ operation: () throws -> Void) {
+            do {
+                try operation()
+                Issue.record("Expected a guest error")
+            } catch LiveRuntimeError.commandFailed(let label, let status, let detail) {
+                let safeLabel = label == "Windows guest agent"
+                let safeDetail = detail == "Check the guest connection and agent."
+                #expect(safeLabel && safeDetail && status == 255)
+            } catch {
+                Issue.record("Unexpected error type")
+            }
+        }
+        expectSafeFailure { _ = try adapter.axTree(title: "private title", host: "guest.example", proxyJump: "hop.example") }
+        expectSafeFailure { _ = try adapter.health(host: "guest.example") }
+        let install = try adapter.buildInstallAgentCommand(scriptContent: "private script", host: "guest.example")
+        expectSafeFailure { _ = try executor.executeChecked(install) }
+        #expect(executor.executedSpecs.count == 3)
+        #expect(executor.executedSpecs.allSatisfy { $0.arguments.contains("guest.example") &&
+            $0.arguments.last?.contains("-EncodedCommand") == true })
+    }
+
+    @Test("Only private guest commands mask underlying launch errors")
+    func privateLaunchFailure() throws {
+        struct FailedLaunch: RuntimeCommandExecutor {
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                throw LiveRuntimeError.ioFailed(spec.displayString)
+            }
+        }
+        let executor = FailedLaunch()
+        let adapter = WindowsLiveAdapter(executor: executor, agentScriptPath: "agent.exe")
+        do {
+            _ = try adapter.health(host: "guest.example")
+            Issue.record("Expected a launch failure")
+        } catch LiveRuntimeError.ioFailed(let detail) {
+            let safe = detail == "Could not execute Windows guest agent. Check the guest connection and agent."
+            #expect(safe)
+        }
+        let plain = RuntimeCommandSpec(executable: "example", arguments: ["status"])
+        do {
+            try executor.executeChecked(plain)
+            Issue.record("Expected a launch failure")
+        } catch LiveRuntimeError.ioFailed(let detail) {
+            #expect(detail == plain.displayString)
+        }
+    }
+
     @Test func rejectedWindowsStopKeepsRegisteredSession() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
