@@ -255,14 +255,14 @@
     "sha256": "58f07281bf80009ede4aa87f60794c95207ad9b5b6c77fadf75a8f731a362ef8"
   },
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
-    "reason": "Caches server state by tile and decodes server frames for display.",
+    "reason": "Retains unsaved editor text for the current visible session without changing the daemon freeze state.",
     "role": "presentation",
-    "sha256": "9a6c6deddc1ca48f3c723acf6051a99fdd4eab2e3a8e4f3c395227d9292d4be2"
+    "sha256": "b232abd0c57a88f6efd96a68e41f12cace2acbdc3816ef48bd54b5dc606b6e95"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
-    "reason": "Draws the frozen raster, selection and saved regions using SwiftUI.",
+    "reason": "Renders the live or frozen tile and requires a new selection before reusing draft text.",
     "role": "presentation",
-    "sha256": "68746964f282898e190e27fcd5d5ecd20451f4b05a0d68007ea41574e6254eed"
+    "sha256": "8a2a980b088d66f2385839d94e9b9be40cde8cad68ab901c6fc8f42c1134f549"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",

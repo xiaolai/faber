@@ -14,6 +14,9 @@ final class ConsolePresentation: Identifiable {
     private(set) var image: NSImage?
     private(set) var notes: [ConsoleAnnotation] = []
     private(set) var busy = false
+    // Unsaved editor contents belong to this visible tile, never to a
+    // replacement frame. Only a new explicit selection can reuse the text.
+    var draftText = ""
     var warning: String?
     var blocksInput: Bool { busy || token != nil }
 
@@ -25,6 +28,7 @@ final class ConsolePresentation: Identifiable {
 
     func retire() {
         revision = UUID()
+        draftText = ""
         token = nil
         image = nil
     }
@@ -103,7 +107,12 @@ final class ConsolePresentation: Identifiable {
         } else {
             image = nil
         }
-        if token != state.token { token = state.token }
+        if token != state.token {
+            if token != nil && !draftText.isEmpty {
+                warning = "Draft retained. Select an area on a frozen frame to review it before saving."
+            }
+            token = state.token
+        }
         if notes != state.notes { notes = state.notes }
     }
 }

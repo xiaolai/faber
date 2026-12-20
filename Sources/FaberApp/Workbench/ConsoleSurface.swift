@@ -64,14 +64,13 @@ struct ConsoleOverlayButton: View {
 }
 
 struct FrozenConsole: View {
-    let console: ConsolePresentation
+    @Bindable var console: ConsolePresentation
     let token: String
     let image: NSImage
     let isFocused: Bool
     @FocusState private var surfaceFocused: Bool
     @State private var draft: CGRect?
     @State private var editing = false
-    @State private var text = ""
 
     static func region(from start: CGPoint, to end: CGPoint, size: CGSize) -> CGRect? {
         guard size.width > 0, size.height > 0, CGRect(origin: .zero, size: size).contains(start) else { return nil }
@@ -90,7 +89,7 @@ struct FrozenConsole: View {
             HStack {
                 Label("Frozen", systemImage: "pause.fill")
                 Spacer()
-                Text("Click or drag to annotate").foregroundStyle(.secondary)
+                Text(console.draftText.isEmpty ? "Click or drag to annotate" : "Unsaved note · select an area to edit").foregroundStyle(.secondary)
                 Button("Resume") { Task { await console.dismiss() } }
                     .keyboardShortcut(isFocused && !editing ? .cancelAction : nil)
             }
@@ -117,21 +116,26 @@ struct FrozenConsole: View {
                 }
                 .popover(isPresented: $editing) {
                     VStack(alignment: .leading) {
-                        TextField("Visual note", text: $text, axis: .vertical)
+                        TextField("Visual note", text: $console.draftText, axis: .vertical)
                             .lineLimit(WorkbenchMetrics.compactLineLimit...WorkbenchMetrics.consoleNoteLines)
                             .accessibilityLabel("Visual note")
                         HStack {
-                            Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+                            Button("Cancel") { console.draftText = ""; editing = false }.keyboardShortcut(.cancelAction)
                             Spacer()
                             Button("Save Note") {
-                                guard let draft else { return }
+                                guard let draft, console.token == token else { return }
+                                let submitted = console.draftText
                                 Task {
-                                    await console.save(region: draft, text: text, on: token)
-                                    if console.warning == nil { editing = false }
+                                    guard console.token == token, !console.busy else { return }
+                                    await console.save(region: draft, text: submitted, on: token)
+                                    if console.warning == nil, console.token == token, console.draftText == submitted {
+                                        console.draftText = ""
+                                        editing = false
+                                    }
                                 }
                             }
                             .keyboardShortcut(.defaultAction)
-                            .disabled(console.busy || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(console.busy || console.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         if let warning = console.warning { Text(warning).foregroundStyle(.red) }
                     }
@@ -139,7 +143,7 @@ struct FrozenConsole: View {
                     .frame(width: WorkbenchMetrics.pinPopoverWidth, height: WorkbenchMetrics.consoleEditorHeight)
                 }
                 .onChange(of: editing) { _, value in
-                    if !value { draft = nil; text = "" }
+                    if !value { draft = nil }
                 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

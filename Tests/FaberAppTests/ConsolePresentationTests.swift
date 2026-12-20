@@ -36,6 +36,28 @@ struct ConsolePresentationTests {
         #expect(!console.blocksInput && console.image == nil)
     }
 
+    @Test("Changing frozen frames retains editor text without submitting against the replacement")
+    func draftRecovery() async {
+        var methods: [ConsoleOperation] = []
+        var active: String? = "a"
+        let console = ConsolePresentation(session: "tile", epoch: 1) { method, _ in
+            methods.append(method)
+            return .init(session: "tile", epoch: 1, token: active, image: active == nil ? nil : png)
+        }
+        await console.refresh()
+        console.draftText = "unfinished"
+        active = nil
+        await console.refresh()
+        #expect(!console.blocksInput && console.draftText == "unfinished" && console.warning != nil)
+        active = "b"
+        await console.refresh()
+        await console.save(region: .zero, text: console.draftText, on: "a")
+        #expect(methods == [.status, .status, .status])
+        #expect(console.draftText == "unfinished")
+        console.retire()
+        #expect(console.draftText.isEmpty)
+    }
+
     @Test("Stopping a tile skips polls and ignores in-flight status")
     func stopRace() async {
         var visible = false
