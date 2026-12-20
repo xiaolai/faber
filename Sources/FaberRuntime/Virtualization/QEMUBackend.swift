@@ -259,6 +259,9 @@ public struct QEMUBackend: Sendable {
                 "No local Windows 11 ARM64 VM '\(vmName)' provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or configure optional SSH host in ~/.config/faber/runners.json)."
             )
         }
+        guard cfg.attachOnlyPID == nil else {
+            throw LiveRuntimeError.invalidInput("Start this attach-only VM with its external launcher.")
+        }
         guard prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil).available else {
             throw LiveRuntimeError.missingTool(
                 platform: .windows, tool: "qemu-system-aarch64",
@@ -302,7 +305,7 @@ public struct QEMUBackend: Sendable {
         }
         let pidURL = winDir.appendingPathComponent("\(vmName).pid", isDirectory: false)
         if let checkpoint { args += ["-loadvm", checkpoint] }
-        let monitor = try qmpSocket(for: pidURL)
+        let monitor = try monitorPath(for: pidURL)
         let console = monitor.deletingPathExtension().appendingPathExtension("rfb")
         args += ["-vnc", "unix:\(console.path)"]
         args.append(contentsOf: ["-pidfile", pidURL.path, "-qmp", "unix:\(monitor.path),server=on,wait=off"])
@@ -317,7 +320,27 @@ public struct QEMUBackend: Sendable {
         )
     }
 
+    // Foundation can strip /private from Darwin temporary paths. Only use
+    // the alternate spelling if the same PID file and QEMU argv agree.
+    private func launchFile(_ file: URL, pid: pid_t) -> URL? {
+        if qemu.owns(pid, pidFile: file) { return file }
+        guard file.path.hasPrefix("/tmp/") || file.path.hasPrefix("/var/") else { return nil }
+        let alternate = URL(fileURLWithPath: "/private" + file.path, isDirectory: false)
+        let identity = QEMUPIDFile.read(file)
+        guard case .guest(pid, _, _) = identity, identity == QEMUPIDFile.read(alternate),
+              qemu.owns(pid, pidFile: alternate) else { return nil }
+        return alternate
+    }
+
     public func qmpSocket(for pidFile: URL) throws -> URL {
+        if case let .guest(pid, _, _) = QEMUPIDFile.read(pidFile),
+           let launch = launchFile(pidFile, pid: pid) {
+            return try monitorPath(for: launch)
+        }
+        return try monitorPath(for: pidFile)
+    }
+
+    private func monitorPath(for pidFile: URL) throws -> URL {
         var bytes = [UInt8](repeating: 0, count: Int(MAXPATHLEN))
         let count = confstr(_CS_DARWIN_USER_TEMP_DIR, &bytes, bytes.count)
         guard count > 1, count <= bytes.count else {
@@ -369,7 +392,7 @@ public struct QEMUBackend: Sendable {
         let matches = files.filter { file in
             let original = dir.appendingPathComponent(file.lastPathComponent, isDirectory: false)
             guard original.pathExtension == "pid", case .guest(pid, _, _) = QEMUPIDFile.read(original) else { return false }
-            return qemu.owns(pid, pidFile: original)
+            return launchFile(original, pid: pid) != nil
         }
         guard matches.count == 1, let file = matches.first else { throw unknown }
         return (try RuntimeInputSanitizer.validateDeviceIdentifier(file.deletingPathExtension().lastPathComponent), pid)
@@ -385,6 +408,13 @@ public struct QEMUBackend: Sendable {
                 backend: PlatformVMBackend.qemuHVF.rawValue, state: ok ? "stopped" : "unknown",
                 commands: commands, detail: detail
             )
+        }
+        let config = pidURL.deletingPathExtension().appendingPathExtension("json")
+        if FileManager.default.fileExists(atPath: config.path) {
+            let settings = try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: config))
+            guard settings.attachOnlyPID == nil else {
+                return receipt(false, "The external launcher owns shutdown of this attach-only VM.")
+            }
         }
         let original = QEMUPIDFile.read(pidURL)
         guard case let .guest(pid, _, _) = original else {
@@ -407,7 +437,7 @@ public struct QEMUBackend: Sendable {
 
         for signal in [SIGTERM, SIGKILL] {
             let probe = qemu.signal(pid, 0)
-            let owned = probe == 0 && qemu.owns(pid, pidFile: pidURL)
+            let owned = probe == 0 && launchFile(pidURL, pid: pid) != nil
             let action = faber_provision_vm_signal_v1(probe == ESRCH, probe == 0, owned,
                                                        owned && QEMUPIDFile.read(pidURL) == original)
             if action == 1 { return verifiedExit() }
@@ -504,7 +534,7 @@ public struct QEMUBackend: Sendable {
             case let .guest(pid, _, _):
                 switch qemu.signal(pid, 0) {
                 case ESRCH: state = offline
-                case 0: state = qemu.owns(pid, pidFile: pidURL) ? "running" : "unknown"
+                case 0: state = launchFile(pidURL, pid: pid) != nil ? "running" : "unknown"
                 default: state = "unknown"
                 }
             }

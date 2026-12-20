@@ -78,6 +78,8 @@ public struct LocalVMListReport: Codable, Equatable, Hashable, Sendable {
 
 /// Persisted declarative configuration for a local QEMU+HVF Windows 11 ARM64 VM under `~/.faber/vms/windows/`.
 public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
+    /// An externally booted guest may be displayed only while this PID owns its endpoints.
+    public var attachOnlyPID: Int32?
     public let vmName: String
     public let diskImagePath: String
     public let isoPath: String?

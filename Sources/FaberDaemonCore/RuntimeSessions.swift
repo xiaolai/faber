@@ -246,6 +246,9 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     private func windowsCheckpoint(_ op: CheckpointOperation, live: LiveSession, name: String, tag: String) throws -> pid_t? {
+        guard live.metadata["vmLifetime"] != "external" else {
+            throw JSONRPCError.offline("An attach-only guest cannot be checkpointed by Faber.")
+        }
         let pidFile = windows.vmRootDirectory.appendingPathComponent("windows/\(name).pid")
         let endpoint = try windows.qmpSocket(for: pidFile)
         if op == .resume {
@@ -568,7 +571,10 @@ struct RuntimeSessions: SessionRuntime {
                     $0.sessionId != live.sessionId && $0.platform == platform &&
                         ($0.metadata["vmName"] == name || $0.host == live.host)
                 }
-                if !shared {
+                let external = live.metadata["vmLifetime"] == "external"
+                let plan = AdapterWorkflow.guestShutdown(remote: false, managed: true, shared: shared || external)
+                guard plan == .stop || plan == .detach else { throw JSONRPCError.offline("Invalid Windows shutdown plan.") }
+                if plan == .stop {
                     let owner = try windows.windowsGuest(forwardedHost: live.host)
                     guard owner.name == name, owner.pid == pid else {
                         throw JSONRPCError.offline("The Windows guest identity changed.")
@@ -577,7 +583,8 @@ struct RuntimeSessions: SessionRuntime {
                     guard vm.ok, vm.state == "stopped" else { throw JSONRPCError.offline("Guest still running") }
                 }
                 try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
-                return shared ? .detached : .stopped
+                if external { return .externalDetached }
+                return plan == .detach ? .detached : .stopped
             }
         case .web:
             let closePool = webPool

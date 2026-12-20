@@ -27,6 +27,9 @@ extension LocalVMManager {
         let endpoint = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
         let started = guest.state == "stopped"
         if started {
+            guard config.attachOnlyPID == nil else {
+                throw LiveRuntimeError.ioFailed("The external Windows guest is stopped.")
+            }
             let result = try start(platform: .windows, name: name)
             guard result.ok, result.backend == PlatformVMBackend.qemuHVF.rawValue else {
                 throw LiveRuntimeError.ioFailed("Managed Windows console requires QEMU.")
@@ -35,16 +38,18 @@ extension LocalVMManager {
             throw LiveRuntimeError.ioFailed("Cannot confirm Windows guest state.")
         }
         let owner = try windowsGuest(forwardedHost: endpoint.canonicalHostString)
-        guard owner.name == name else { throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.") }
+        guard owner.name == name, config.attachOnlyPID == nil || config.attachOnlyPID == owner.pid else { throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.") }
         if started {
             startup.simulatorBooted {
                 (try? stopWindowsQEMU(vmName: name, expectedPID: owner.pid).state) == "stopped"
             }
         }
+        var metadata = ["transport": "qemu-rfb", "vmPID": String(owner.pid), "vmName": name, "port": String(config.sshPort)]
+        if config.attachOnlyPID != nil { metadata["vmLifetime"] = "external" }
         let session = LiveSession(sessionId: "windows-\(UUID().uuidString.lowercased())", platform: .windows,
             device: name, posture: options.posture ?? .desktop, host: endpoint.canonicalHostString,
             status: "running", startedAt: ISO8601DateFormatter().string(from: Date()),
-            metadata: ["transport": "qemu-rfb", "vmPID": String(owner.pid), "vmName": name, "port": String(config.sshPort)])
+            metadata: metadata)
         // A pre-console guest must first be restarted via Faber to add the socket.
         _ = try consoleFrame(session)
         return session

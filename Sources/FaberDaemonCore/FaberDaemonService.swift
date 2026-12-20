@@ -122,6 +122,8 @@ enum StopOutcome {
     case stopped, detached
     /// The SSH session ended. Its external host remains outside our VM ownership.
     case remoteDetached
+    /// The local guest remains charged to its host after the console detaches.
+    case externalDetached
 }
 
 /// Resolve a request without mutating the surface. Only an update that is
