@@ -248,6 +248,18 @@ final class DaemonRouter: Sendable {
         designCoordinator = DesignJobCoordinator(ledger: ledger)
     }
 
+    /// Console availability does not prove the guest inspection agent is installed.
+    /// The hint only controls unsolicited requests. Explicit inspection still runs.
+    func withInspectionPolicy(_ result: JSONValue, session: Session, started: LiveSession? = nil) -> JSONValue {
+        guard session.platform == .linux || session.platform == .windows,
+              case .object(var row) = result,
+              let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session)) else { return result }
+        row["autoInspection"] = .bool(faber_auto_inspect_v1(live.metadata["transport"] == "qemu-rfb",
+            live.metadata["vmPID"] != nil, session.platform == .windows,
+            session.platform == .linux && live.metadata["linuxConsoleOnly"] == "1"))
+        return .object(row)
+    }
+
     func handle(_ method: String, _ params: JSONValue?) throws -> JSONValue {
         let value = params ?? .object([:])
         guard case .object(let fields) = value else {
@@ -308,7 +320,7 @@ final class DaemonRouter: Sendable {
                             $0[session.session]
                         }).map(JSONValue.string)
                     }
-                    return .object(row)
+                    return withInspectionPolicy(.object(row), session: session)
                 }
                 return .object(["sessions": .array(rows)])
             case "app.run": return try app(value)

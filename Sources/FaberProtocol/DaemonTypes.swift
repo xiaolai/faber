@@ -41,6 +41,7 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
     public let snapshot: String?
     public let device: String?
     public let routeId, theme, linuxRefreshError: String?
+    public let autoInspection: Bool?
     public let manifestPath: String?
     public let viewport: [Int]?
 
@@ -56,7 +57,8 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         device: String? = nil,
         routeId: String? = nil, theme: String? = nil, linuxRefreshError: String? = nil,
         manifestPath: String? = nil,
-        viewport: [Int]? = nil
+        viewport: [Int]? = nil,
+        autoInspection: Bool? = nil
     ) {
         self.session = session
         self.targetId = targetId
@@ -70,6 +72,7 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         self.routeId = routeId
         self.theme = theme
         self.linuxRefreshError = linuxRefreshError
+        self.autoInspection = autoInspection
         self.manifestPath = manifestPath
         self.viewport = viewport
     }

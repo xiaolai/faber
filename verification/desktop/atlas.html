@@ -7,6 +7,6 @@
 <tr><td>0 Guest launch<td>Supported guest<td>HVF available<td>Isolated console<td>1 Launch
 <tr><td>1 Guest handoff<td>Verified process<td>Private display available<td>Protected transport<td>2 Share
 <tr><td>2 Own computer<td>Explicit request<td>Valid address<td>Valid port, no secrets<td>3 Open
-<tr><td>3 Console relay<td>Authorized peer<td>Listener active<td>Within deadline<td>4 Forward</table>
+<tr><td>3 Console relay<td>Authorized peer<td>Listener active<td>Within deadline<td>4 Forward</table><p>Automatic inspection is skipped for bound QEMU Windows consoles and bare Linux desktops. Explicit inspection remains available.</p>
 <h2>Storyboards</h2>
 <p>Unknown event or failed check → reject (0). No automatic TCG fallback. A user changes the destination to a URL containing credentials → reject before opening. A guest exits between selection and handoff → reject the old binding. A relay expires before connection → close the listener.</p></html>

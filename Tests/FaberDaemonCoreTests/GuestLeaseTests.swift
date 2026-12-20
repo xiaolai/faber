@@ -32,6 +32,66 @@ struct GuestLeaseTests {
         return (GuestScheduler(governor: governor, store: store), dir)
     }
 
+    @Test func launchReleasesOnlyTheDisplay() throws {
+        let (scheduler, dir) = try makeScheduler(physicalRAMGiB: 16)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let guest = "vm:linux:faber-linux-gnome"
+        let baseline = scheduler.governor.usage.reservedBytes
+        let launch = try scheduler.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        #expect(scheduler.activeForegroundLeaseId(on: guest) == launch)
+        let charged = scheduler.governor.usage.reservedBytes
+        #expect(charged > baseline)
+        try scheduler.confirmVMStarted(leaseId: launch, guestId: guest, configuredRAMBytes: gib,
+            processId: nil, processIdentity: "managed-guest")
+        #expect(try scheduler.store.guestInstance(guest: guest)?.state == .running)
+        #expect(scheduler.governor.usage.reservedBytes == charged)
+        #expect(scheduler.activeForegroundLeaseId(on: guest) == nil)
+        #expect(try scheduler.store.activeForegroundRecord(host: "local", guest: guest) == nil)
+        let job = GuestJobRequest(guest: guest, platform: .linux, workloadKind: .vmGuest,
+                                  jobId: "workbench", hostGuestRAMBytes: gib, requiresExclusiveForeground: true)
+        guard case .admitted(let viewer) = try scheduler.submit(job, at: dir) else {
+            Issue.record("The already running VM must accept its first real viewer.")
+            return
+        }
+        #expect(viewer.reusedGuest)
+        #expect(scheduler.activeForegroundLeaseId(on: guest) == viewer.leaseId)
+        #expect(scheduler.governor.usage.reservedBytes == charged)
+        _ = try scheduler.confirmExit(leaseId: viewer.leaseId, verified: true, releaseHostIfIdle: false)
+        #expect(scheduler.governor.usage.reservedBytes == charged)
+        try scheduler.confirmVMStopped(platform: .linux, guestId: guest, verified: true)
+        #expect(scheduler.governor.usage.reservedBytes == baseline)
+    }
+
+    @Test func independentWorkbenchCanReuseBothCLIGuests() throws {
+        let (cli, dir) = try makeScheduler(physicalRAMGiB: 16)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pair = ["vm:linux:faber-linux-gnome", "vm:linux:faber-linux-kde"]
+        for name in pair {
+            let id = try cli.reserveVMStart(platform: .linux, guestId: name, hostGuestRAMBytes: gib, at: dir)
+            #expect(throws: (any Error).self) {
+                try cli.confirmVMStarted(leaseId: id, guestId: "wrong", configuredRAMBytes: gib,
+                                         processId: nil, processIdentity: name)
+            }
+            #expect(cli.activeForegroundLeaseId(on: name) == id)
+            try cli.confirmVMStarted(leaseId: id, guestId: name, configuredRAMBytes: gib,
+                                     processId: nil, processIdentity: name)
+        }
+        let app = GuestScheduler(governor: ResourceGovernor(physicalRAM: 16 * gib, capacity: { _ in .max }),
+            store: try GuestReservationStore(url: dir.appendingPathComponent("guest-reservations.sqlite")))
+        _ = try app.recover(probe: { _ in .alive })
+        #expect(app.governor.usage.reservedBytes == 6 * gib)
+        for name in pair {
+            let req = GuestJobRequest(guest: name, platform: .linux, workloadKind: .vmGuest, jobId: name,
+                                      hostGuestRAMBytes: gib, requiresExclusiveForeground: true)
+            guard case .admitted(let viewer) = try app.submit(req, at: dir) else {
+                Issue.record("No foreground owner should survive a completed vm start")
+                return
+            }
+            #expect(viewer.reusedGuest && viewer.hostRAMReservedBytes == 0)
+            #expect(app.governor.usage.reservedBytes == 6 * gib)
+        }
+    }
+
     @Test func concurrentColdGuestsCompeteForOneSharedHostSlot() async throws {
         let (first, dir) = try makeScheduler()
         defer { try? FileManager.default.removeItem(at: dir) }

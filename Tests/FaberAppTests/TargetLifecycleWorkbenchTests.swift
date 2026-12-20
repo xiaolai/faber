@@ -12,6 +12,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private let lock = NSLock()
 
     var sessions: [DaemonSessionSummary] = []
+    var autoInspection: Bool?
     var failCapabilities = false
     var capabilities: [FaberPlatform: DaemonRuntimeCapability] = [:]
     var rejectStop = false
@@ -86,7 +87,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
                 snapshot: nil,
                 device: device,
                 manifestPath: manifestPath,
-                viewport: viewport
+                viewport: viewport, autoInspection: autoInspection
             )
             sessions.removeAll { $0.targetId == targetId }
             sessions.append(summary)
@@ -349,6 +350,22 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.selectedPinId == "permanent")
         #expect(vm.resolvedPins.first?.pinId == "permanent")
         #expect(vm.resolvedPins.first?.resolvedAt == "confirmed")
+    }
+
+    @Test("Console subscribers keep live media while explicit inspection remains available")
+    func consoleInspection() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        bridge.autoInspection = false
+        bridge.suppliesLinuxInspection = true
+        let vm = try makeLinuxWorkbench(bridge)
+        await vm.startTarget("gtk")
+        let target = try #require(vm.targetState(id: "gtk"))
+        let session = try #require(target.sessionId)
+        #expect(target.autoInspection == false)
+        #expect(!bridge.subscriptions.isEmpty)
+        #expect(bridge.inspectedEpochs.isEmpty)
+        await vm.refreshInspectionAndAudit(targetId: "gtk", sessionId: session, epoch: target.epoch)
+        #expect(bridge.inspectedEpochs == [target.epoch])
     }
 
     @Test("Starting a route change invalidates startup inspection before target.set returns")

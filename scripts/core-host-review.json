@@ -317,7 +317,7 @@
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "86aff997f302a377caf9ea27582baa66a19a90f0d2c6c7f109b9515ee5323c1f"
+    "sha256": "9abc67252f0e1114192ff8395c6f84c79df5d627b4a1c4cc1603427ee84e1ea1"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Drops visible annotation history when switching projects.",
@@ -332,7 +332,7 @@
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "Identifies multiple Web tiles by manifest target.",
     "role": "presentation",
-    "sha256": "a3455a6151b85e0d83069c785bcf852d9ddb5b56d6a7c93cc24730646afd2302"
+    "sha256": "ebf771355f991bee46cda84bf0f2689d87682c5d9cafdbf3299023385e30edd4"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
@@ -857,7 +857,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "transport",
-    "sha256": "9665816262e0c6600ffd8b8db4e47c5221714eb98e6d93f9a2579c4aae2cecd3"
+    "sha256": "0737f6daf7c1fc36a7ec8f7032e726b57927f06c60d4dfbb5923a4867cf62b1e"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -967,7 +967,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "57f8ef59b896be8fa0010b6fd7706dbeb2428cb04250839a742e46974a8d0d1d"
+    "sha256": "8015c7458956ee1ae280ca94e619092b57b71959d73cc9fb4bb8d971d57e614a"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1102,7 +1102,7 @@
   "Sources/FaberProtocol/DaemonTypes.swift": {
     "reason": "Shared daemon status and session DTOs.",
     "role": "contract",
-    "sha256": "33c9f3d99d5806786a0c04c51d0977a2474d369abe10ec53d813a290995dcd1a"
+    "sha256": "9139a53486fa0ab702f00082586c3e47fa85f776c5e288778adae52ac3347d5a"
   },
   "Sources/FaberProtocol/DesignContract.swift": {
     "reason": "Typed protocol DTOs, JSON decoding and normalized digests. Rust accepts value ranges, suite, failure, dry-run, metadata and verification flags.",
@@ -1652,7 +1652,7 @@
   "Sources/FaberRust/include/FaberWorkbench.h": {
     "reason": "Declares the workbench bridge including Linux QEMU plans and display identity checks.",
     "role": "contract",
-    "sha256": "b9714aef7072b5d6cce648944e6a9cfb80f9228d61c8f0481e15b598d44bd2fc"
+    "sha256": "008bab09fc23adbab4e8512b09a6bf3c223092fc0800cfb82027ec3baea3dce4"
   },
   "Sources/FaberRust/include/document.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

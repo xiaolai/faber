@@ -172,4 +172,5 @@ bool faber_web_grid_v1(bool selected, bool scenario, bool filtered, bool target)
 
 bool faber_linux_qemu_plan_v1(const char *base, bool supported, bool hvf, char *buffer, size_t capacity);
 bool faber_linux_qemu_owned_v1(const char *base, const char *command);
+bool faber_auto_inspect_v1(bool qemuRFB, bool boundPID, bool windows, bool linuxConsoleOnly);
 bool faber_linux_console_only_v1(bool managed, bool project, bool bundle);

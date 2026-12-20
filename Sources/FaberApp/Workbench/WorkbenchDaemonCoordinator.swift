@@ -71,7 +71,7 @@ extension WorkbenchViewModel {
             let focus = index == sessions.count ? focusedTarget : nil
             let ready = focus.flatMap { target in
                 sessions.first { $0.targetId == target.id && $0.session == target.sessionId && $0.epoch == target.epoch &&
-                    target.linuxRefreshError == nil && target.mediaError == nil }
+                    target.autoInspection && target.linuxRefreshError == nil && target.mediaError == nil }
             }
             let current = context == projectContext && ticket == syncTicket
             switch WorkbenchEffects.next(stage, current: current, more: index < sessions.count, ready: ready != nil) {
@@ -210,6 +210,7 @@ extension WorkbenchViewModel {
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
                 guard action != .keep else { continue }
                 targets[idx].bindSession(session.session)
+                targets[idx].autoInspection = session.autoInspection ?? true
                 if action == .desktop || action == .invalidate {
                     if action == .invalidate { invalidateLinuxScene(at: idx, epoch: session.epoch) }
                     applyLinuxMetadata(session, at: idx)
@@ -402,7 +403,7 @@ extension WorkbenchViewModel {
                 guard let row else { return }
                 self.applyLinuxMetadata(row, at: index)
             }
-            guard effect == .inspect else { return }
+            guard effect == .inspect, self.targets[index].autoInspection else { return }
             await self.refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: epoch)
         }
     }
@@ -601,7 +602,7 @@ extension WorkbenchViewModel {
                         guard context == projectContext, let current = targetState(id: id), current.sessionId == sid, current.mediaError == nil else { continue }
                     }
                     guard context == projectContext, let current = targetState(id: id), current.sessionId == sid else { continue }
-                    await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: current.epoch)
+                    if current.autoInspection { await refreshInspectionAndAudit(targetId: id, sessionId: sid, epoch: current.epoch) }
                 }
             } catch {
                 guard context == projectContext, let idx = targets.firstIndex(where: { $0.id == id && $0.sessionId == sid }) else { continue }
@@ -628,7 +629,9 @@ extension WorkbenchViewModel {
             daemonError = nil
             startMediaConsumerIfNeeded()
         }
-        await refreshInspectionAndAudit(targetId: id, sessionId: session, epoch: epoch)
+        if current?.autoInspection == true {
+            await refreshInspectionAndAudit(targetId: id, sessionId: session, epoch: epoch)
+        }
     }
 
     func startTarget(_ targetId: String) async {
@@ -678,6 +681,7 @@ extension WorkbenchViewModel {
             }
             let captureKind = summary.resolvedCaptureKind
             targets[updatedIdx].bindSession(summary.session)
+            targets[updatedIdx].autoInspection = summary.autoInspection ?? true
             if target.desktop != nil {
                 targets[updatedIdx].viewport = summary.viewport ?? viewport
                 targets[updatedIdx].appliedRouteID = WorkbenchWorkflow.scene(

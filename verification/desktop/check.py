@@ -15,7 +15,7 @@ def check():
     if hashlib.sha256(raw).hexdigest() != pin:
         raise ValueError('Desktop vector checksum mismatch')
     expected = json.loads(raw)
-    if len(expected) != 2048:
+    if len(expected) != 2064:
         raise ValueError('Incomplete desktop vector coverage')
     original = SOURCE.read_text()
     variants = {'production': original}
@@ -30,6 +30,11 @@ def check():
     if original.count('_ => 0,') != 1:
         raise ValueError('Expected one reserved-event arm')
     variants['reserved'] = original.replace('_ => 0,', '_ => 1,')
+    expr = '!(qemu_rfb && bound_pid && (windows || linux_console_only))'
+    if original.count(expr) != 1:
+        raise ValueError('Expected one automatic inspection predicate')
+    for field in ('qemu_rfb', 'bound_pid', 'windows', 'linux_console_only'):
+        variants[field] = original.replace(expr, expr.replace(field, '!' + field))
     killed = {}
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)

@@ -282,7 +282,7 @@ extension DaemonRouter {
             linuxRefreshErrors.withLock { $0[record.session] = message }
             throw JSONRPCError.offline(message + " Release the running VM with faber target down --id \(record.session) before retrying.")
         }
-        return try JSONValue(encoding: record)
+        return try withInspectionPolicy(JSONValue(encoding: record), session: record, started: live)
     }
 
     func recoverReservations() throws {
@@ -1828,8 +1828,13 @@ extension GuestScheduler: VMReservationCoordinator {
         processId: Int32?,
         processIdentity: String?
     ) throws {
+        guard let launch = try store.record(leaseId: leaseId), launch.host == "local",
+              launch.guest == guestId, launch.jobId == "vm-start-\(guestId)",
+              launch.workloadKind == .vmGuest, launch.state == .reserving else {
+            throw GuestReservationStore.Failure.invalidRecord("Expected the guest's pending VM start reservation.")
+        }
         _ = try confirmLaunched(leaseId: leaseId, processId: processId, processIdentity: processIdentity)
-        let res = ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: configuredRAMBytes)
+        let res = ResourceGovernor.Reservation(platform: launch.platform, guestRAMBytes: configuredRAMBytes)
         _ = try store.updateGuestInstanceState(
             host: "local",
             guest: guestId,
@@ -1839,6 +1844,9 @@ extension GuestScheduler: VMReservationCoordinator {
             processId: processId,
             processIdentity: processIdentity
         )
+        // The startup operation is complete. Settle that workload through
+        // Rust's warm-instance path, keeping the running VM charged.
+        _ = try confirmExit(leaseId: leaseId, verified: true, releaseHostIfIdle: false)
     }
 
     public func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {
@@ -1852,6 +1860,7 @@ extension GuestScheduler: VMReservationCoordinator {
         }
         if verified {
             _ = try store.updateGuestInstanceState(host: "local", guest: guestId, state: .released)
+            if records.isEmpty { governor.release(guestId) }
         }
     }
 }

@@ -274,6 +274,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var appliedRouteID: String?
     var appliedAppearance: String?
     var linuxRefreshError: String?
+    var autoInspection = true
     var inspectionTicket = UUID()
     var awaitingInputInspection = false
     var mediaTicket: UUID?
@@ -298,6 +299,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
             lastGoodFrame = nil
         }
         if reset.contains(.observations) {
+            autoInspection = true
             inspectionTicket = UUID()
             awaitingInputInspection = false
             latestObservation = nil

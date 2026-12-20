@@ -10,3 +10,14 @@ pub extern "C" fn faber_desktop_v1(event: u8, bound: bool, ready: bool, safe: bo
         _ => 0,
     }
 }
+
+/// Automatic inspection is separate from the explicit inspection RPC.
+#[no_mangle]
+pub extern "C" fn faber_auto_inspect_v1(
+    qemu_rfb: bool,
+    bound_pid: bool,
+    windows: bool,
+    linux_console_only: bool,
+) -> bool {
+    !(qemu_rfb && bound_pid && (windows || linux_console_only))
+}
