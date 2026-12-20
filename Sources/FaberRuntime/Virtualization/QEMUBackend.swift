@@ -176,8 +176,18 @@ public struct QEMUBackend: Sendable {
             throw LiveRuntimeError.missingTool(platform: .windows, tool: "qemu-img",
                 detail: "Install QEMU before creating a Windows disk.")
         }
-        guard previous?.secureHardware != true || existingDisk else {
-            throw LiveRuntimeError.ioFailed("Restore the original Windows disk before reusing its private TPM.")
+        // The private directory is created before qemu-img and the registration
+        // is committed last. An interrupted setup must never become a legacy VM.
+        let state = dir.appendingPathComponent(vmName + ".hardware")
+        let variables = state.appendingPathComponent("vars.fd")
+        let privateState = FileManager.default.fileExists(atPath: state.path)
+        guard privateState == (previous?.secureHardware == true),
+              !privateState || (existingDisk && FileManager.default.isReadableFile(atPath: variables.path)),
+              previous == nil || existingDisk else {
+            throw LiveRuntimeError.ioFailed(
+                "Incomplete Windows guest '\(vmName)'. Keep the disk and hardware directory together. " +
+                "Restore the matching registration, disk and hardware from backup, or use --name with a new guest name."
+            )
         }
         let code = dir.appendingPathComponent("AAVMF_CODE.ms.fd")
         let template = dir.appendingPathComponent("AAVMF_VARS.ms.fd")
@@ -206,14 +216,10 @@ public struct QEMUBackend: Sendable {
         }
 
         if fresh {
-            let state = dir.appendingPathComponent(vmName + ".hardware")
             try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
-            let vars = state.appendingPathComponent("vars.fd")
-            try Data(contentsOf: template).write(to: vars, options: .withoutOverwriting)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: vars.path)
-        }
-        if !existingDisk {
+            try Data(contentsOf: template).write(to: variables, options: .withoutOverwriting)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: variables.path)
             let imgSpec = RuntimeCommandSpec(executable: "qemu-img", arguments: ["create", "-f", "qcow2", diskURL.path, "\(diskGiB)G"])
             commands.append(imgSpec.displayString)
             try executor.executeChecked(imgSpec)

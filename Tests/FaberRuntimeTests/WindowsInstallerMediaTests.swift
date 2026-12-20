@@ -106,4 +106,41 @@ struct WindowsInstallerMediaTests {
         try FileManager.default.removeItem(at: vars)
         #expect(throws: LiveRuntimeError.self) { try backend.start(vmName: "custom") }
     }
+
+    @Test("Interrupted secure setup never reclassifies the disk as legacy", arguments: [false, true])
+    func interruptedSecureSetup(partialDisk: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appending(path: "windows")
+        let disk = dir.appending(path: "demo.qcow2")
+        let vars = dir.appending(path: "demo.hardware/vars.fd")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for name in ["AAVMF_CODE.ms.fd", "AAVMF_VARS.ms.fd"] {
+            try Data([1]).write(to: dir.appending(path: name))
+        }
+        let executor = MockCommandExecutor { spec in
+            if spec.arguments.first == "create" {
+                if partialDisk { try? Data([2]).write(to: disk) }
+                return .init(exitCode: 1, stdoutString: "", stderrString: "Interrupted disk creation")
+            }
+            return .init(exitCode: 0, stdoutString: "/bin/qemu")
+        }
+        let backend = LocalVMManager(executor: executor, vmRootDirectory: root).qemuBackend
+        func setup() throws {
+            _ = try backend.setup(vmName: "demo", isoPath: nil, cpus: 4, memoryGiB: 8, diskGiB: 80)
+        }
+        #expect(throws: (any Error).self) { try setup() }
+        #expect(try Data(contentsOf: vars) == Data([1]))
+        try Data([3]).write(to: vars)
+        do {
+            try setup()
+            Issue.record("An interrupted Windows guest must not be adopted.")
+        } catch let LiveRuntimeError.ioFailed(message) {
+            #expect(message.contains("Restore") && message.contains("--name"))
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir.appending(path: "demo.json").path))
+        #expect(try Data(contentsOf: vars) == Data([3]))
+        #expect((try? Data(contentsOf: disk)) == (partialDisk ? Data([2]) : nil))
+        #expect(executor.executedSpecs.filter { $0.arguments.first == "create" }.count == 1)
+    }
 }

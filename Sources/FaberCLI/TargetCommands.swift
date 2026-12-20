@@ -28,10 +28,9 @@ extension OrthogonalCommands {
     static func target(_ verb: TargetVerb) throws -> CLIOutput {
         switch verb {
         case .overlay(let op, let request):
-            let reply = try FaberDaemonClient.forEnvironment().call(op.rawValue,
-                params: JSONValue(encoding: request), autoLaunch: false)
-            return CLIOutput(stdout: try CLIRunner.encodeJSON(reply.decode(ConsoleOverlayState.self)) + "\n",
-                             stderr: "", exitCode: 0)
+            return try ConsoleCommand.dispatch(op, request) { method, params in
+                try FaberDaemonClient.forEnvironment().call(method, params: params, autoLaunch: false)
+            }
         case .input(let request):
             return try PreviewInputCommand.dispatch(request) { method, params in
                 try FaberDaemonClient.forEnvironment().call(method, params: params, autoLaunch: false)

@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberCLI
@@ -21,6 +22,17 @@ struct ScreenSharingCommandTests {
                         ["--host", "x", "--port", "65536"], ["--host", "x", "--host", "y"]] {
             #expect(throws: CLIError.self) { try CLIParser.parse(["screen-sharing"] + options) }
         }
+    }
+
+    @Test func overlayRefusal() throws {
+        let output = try ConsoleCommand.dispatch(.activate, .init(session: "demo", epoch: 1)) { _, _ in
+            throw JSONRPCError(code: -32602, message: "private-detail")
+        }
+        #expect(output.exitCode != 0)
+        let result = try JSONDecoder().decode([String: JSONValue].self, from: Data(output.stdout.utf8))
+        #expect(result["ok"] == .bool(false))
+        #expect(output.stdout.contains("-32602") && output.stdout.contains("Disconnect Screen Sharing"))
+        #expect(!output.stdout.contains("private-detail") && output.stderr.isEmpty)
     }
 
     @Test func noSecretInDiagnostics() {

@@ -367,7 +367,7 @@
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
     "role": "transport",
-    "sha256": "df027a954cd00fe0ccc51662298522085001e34ff936b60ee61ca3644b671be7"
+    "sha256": "b8e48e8f0bf33d042eb6a7891d7dfe2384227f0c8f1cbf1da9522e0c4cc62580"
   },
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and maps Rust identity, liveness, cached evidence, exit status, session and drift decisions.",
@@ -522,7 +522,7 @@
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Routes the target subcommands to daemon RPC.",
     "role": "transport",
-    "sha256": "d011b9539f129ee2b7be8ebaf69e7a47667ae6aa0284f133ac887d3cea7e2165"
+    "sha256": "d450b3b866969edf038638ae3b458f316241de8f27bfe04d0b02fdd2d7d77167"
   },
   "Sources/FaberCLI/VMCommands.swift": {
     "reason": "Executes VM commands with Rust image selection, memory accounting and ISO decisions.",
@@ -1552,7 +1552,7 @@
   "Sources/FaberRuntime/Virtualization/QEMUBackend.swift": {
     "reason": "Discovers firmware and guest resources, invokes the Rust launch plan and controls child processes.",
     "role": "adapter",
-    "sha256": "88fc2a62c790b655a6392771c1ff3e2905120fc308e09100fa3078e4f1a576c3"
+    "sha256": "049a2c45284d071b929fc7fceba7def2b6b0fd62a3706283289ce005387887b0"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
