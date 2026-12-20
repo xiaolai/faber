@@ -178,18 +178,27 @@ struct GuestLeaseTests {
         #expect(app.activeForegroundLeaseId(on: guest) == (active ? id : nil))
     }
 
-    @Test func staleDisplayIsReplacedThenRefundedOnExternalFailure() throws {
+    @Test(arguments: [true, false])
+    func staleDisplayIsReplacedThenRefundedOnExternalFailure(increasing: Bool) throws {
         let (cli, dir) = try makeScheduler()
         defer { try? FileManager.default.removeItem(at: dir) }
         let guest = "vm:linux:kde"
-        _ = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        _ = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? gib : 3 * gib, at: dir)
         let app = try peer(dir)
         _ = try app.recover(probe: { _ in .alive })
+        let previous = app.governor.usage.reservedBytes
         try cli.confirmVMStopped(platform: .linux, guestId: guest, verified: true)
-        let next = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: 2 * gib, at: dir)
+        let next = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? 2 * gib : gib, at: dir)
         #expect(app.activeForegroundLeaseId(on: guest) == next)
         #expect(app.governor.guestInternalUsage(for: guest).activeWorkloadIds == [next])
         #expect(app.governor.usage.reservedBytes == cli.governor.usage.reservedBytes)
+        let (fresh, scratch) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        _ = try fresh.reserveVMStart(platform: .linux, guestId: guest,
+                                     hostGuestRAMBytes: increasing ? 2 * gib : gib, at: scratch)
+        let expected = fresh.governor.usage.reservedBytes
+        #expect(increasing ? previous < expected : previous > expected)
+        #expect(app.governor.usage.reservedBytes == expected)
         try cli.failVMStart(leaseId: next, confirmedNotRunning: true)
         #expect(app.activeForegroundLeaseId(on: guest) == nil)
         #expect(!app.governor.hasHostGuest(guest))
