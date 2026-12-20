@@ -52,6 +52,61 @@ final class WorkbenchViewModel {
     var pngReview: PNGReviewSession?
     var canReplaceReview: Bool { pngReview?.canLeave ?? true }
     var targets: [WorkbenchTargetState] = []
+    var iPhoneDuoBinding: IPhoneDuoBinding?
+
+    /// Canonical 13-surface matrix backed by Rust `faber_surface_profile_v1`.
+    var allSurfaceProfiles: [FaberSurfaceDescriptor] {
+        FaberSurfaceDescriptor.allProfiles
+    }
+
+    /// Resolves the canonical 13-surface profile for a given target (promoting `iPad`, `Apple Watch`, `Apple TV`, and `iPhone Duo` to first-class surfaces).
+    func surfaceProfile(for target: WorkbenchTargetState) -> FaberSurfaceDescriptor {
+        let lowerID = target.id.lowercased()
+        if lowerID.contains("duo") {
+            return FaberSurfaceID.iphoneDuo.profile
+        }
+        if lowerID.contains("watch") {
+            return FaberSurfaceID.appleWatch.profile
+        }
+        if lowerID.contains("tv") {
+            return FaberSurfaceID.appleTV.profile
+        }
+        if lowerID.contains("real-machine") || lowerID.contains("rfb") {
+            return FaberSurfaceID.realMachine.profile
+        }
+        switch target.platform {
+        case .macos: return FaberSurfaceID.macos.profile
+        case .windows: return FaberSurfaceID.windows.profile
+        case .linux: return target.desktop == .kde ? FaberSurfaceID.linuxKDE.profile : FaberSurfaceID.linuxGNOME.profile
+        case .web: return FaberSurfaceID.web.profile
+        case .ios: return target.posture == .tablet || lowerID.contains("ipad") ? FaberSurfaceID.ipad.profile : FaberSurfaceID.iphone.profile
+        case .android: return FaberSurfaceID.android.profile
+        case .harmony: return FaberSurfaceID.harmony.profile
+        }
+    }
+
+    /// Binds two distinct iOS simulator targets as a paired `iPhone Duo` side-by-side session.
+    @discardableResult
+    func bindIPhoneDuo(primaryTargetId: String, secondaryTargetId: String) -> IPhoneDuoBinding? {
+        guard let primary = targetState(id: primaryTargetId),
+              let secondary = targetState(id: secondaryTargetId),
+              primary.platform == .ios, secondary.platform == .ios else {
+            return nil
+        }
+        let primaryUDID = primary.sessionDevice ?? primary.id
+        let secondaryUDID = secondary.sessionDevice ?? secondary.id
+        let binding = IPhoneDuoBinding(
+            primaryUDID: primaryUDID,
+            secondaryUDID: secondaryUDID,
+            primaryTargetID: primary.id,
+            secondaryTargetID: secondary.id,
+            bothRunning: primary.isRunning && secondary.isRunning
+        )
+        guard binding.isValid else { return nil }
+        iPhoneDuoBinding = binding
+        compareTargetIds = [primary.id, secondary.id]
+        return binding
+    }
 
     // MARK: - Stage Lenses & Selection
     var activeLens: WorkbenchLens = .focus

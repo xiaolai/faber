@@ -13,6 +13,30 @@ extension RuntimeSessions {
         }
         let live = try nativeGuest(session)
         try validateInputGuest(live, session: session)
+        if live.metadata["transport"] == RealMachineRFBClient.transportTag {
+            guard try nativeGuest(session) == live else {
+                throw JSONRPCError.offline("The real-machine RFB session changed before input.")
+            }
+            let endpoint = try RealMachineRFBClient.endpoint(from: live)
+            let client = RealMachineRFBClient()
+            if request.action.op == .scroll {
+                _ = try client.exchange(
+                    endpoint: endpoint,
+                    width: request.width,
+                    height: request.height,
+                    wheel: request.action
+                )
+            } else {
+                let action = try request.nativeAction(platform: live.platform, scale: 1)
+                _ = try client.exchange(
+                    endpoint: endpoint,
+                    width: request.width,
+                    height: request.height,
+                    action: action
+                )
+            }
+            return
+        }
         if live.metadata["transport"] == "qemu-rfb", request.action.op == .scroll {
             guard try nativeGuest(session) == live else {
                 throw JSONRPCError.offline("The guest changed before scrolling.")
@@ -36,6 +60,10 @@ extension RuntimeSessions {
               faber_native_guest_v1(live.sessionId == session.session, live.status == "running",
                   live.platform.rawValue == session.platform.rawValue && info["targetId"] == session.targetId,
                   !device.isEmpty, info["allowHostWindow"] == "1", info["mode"] == "local-window") else { throw invalid }
+        if info["transport"] == RealMachineRFBClient.transportTag {
+            _ = try RealMachineRFBClient.endpoint(from: live)
+            return
+        }
         switch live.platform {
         case .ios:
             guard faber_observe_device_bound_v1(live.host == "local", UUID(uuidString: device) != nil, info["simulator"] == device, true) else { throw invalid }

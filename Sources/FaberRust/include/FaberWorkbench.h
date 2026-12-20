@@ -229,3 +229,23 @@ bool faber_workbench_needs_preview_producer_v1(uint8_t platform_id, bool managed
 uint8_t faber_runtime_discard_start_v1(bool is_web, bool has_w3c_session);
 uint8_t faber_runtime_linux_console_owner_v1(bool is_linux, bool is_qemu_rfb,
                                              bool pid_matches, bool instance_matches);
+
+// 13-Surface Matrix & Multi-Simulator Orchestration (`surface.rs`).
+typedef struct {
+    bool valid;
+    uint8_t surface_id;
+    uint8_t platform_id;
+    uint8_t sim_family;
+    uint32_t default_width;
+    uint32_t default_height;
+    bool is_paired;
+    bool supports_crown;
+    bool supports_remote_focus;
+    bool supports_rfb_direct;
+} FaberSurfaceProfile;
+
+uint64_t faber_surface_count_v1(void);
+FaberSurfaceProfile faber_surface_profile_v1(uint8_t surface_id);
+uint8_t faber_surface_duo_bind_v1(bool primary_valid, bool secondary_valid,
+                                  bool distinct, bool both_running);
+bool faber_surface_input_kind_v1(uint8_t surface_id, uint8_t op);
