@@ -33,6 +33,8 @@ public struct DoctorReport: Codable, Sendable {
     public let ok: Bool
     public let exitCode: Int32
     public let status: String
+    public let scope: String
+    public let workbenchVerified: Bool
     public let checkedAt: String
     public let platforms: [DoctorPlatformReport]
     public let transport: String
@@ -40,6 +42,53 @@ public struct DoctorReport: Codable, Sendable {
     public let sourceDigests: [String: String]
     public let remediation: [String]
     public let findings: [String]
+
+    public init(
+        schemaVersion: Int,
+        ok: Bool,
+        exitCode: Int32,
+        status: String,
+        scope: String = "runtimeCapabilities",
+        workbenchVerified: Bool = false,
+        checkedAt: String,
+        platforms: [DoctorPlatformReport],
+        transport: String,
+        coverage: [String: Int],
+        sourceDigests: [String: String],
+        remediation: [String],
+        findings: [String]
+    ) {
+        self.schemaVersion = schemaVersion
+        self.ok = ok
+        self.exitCode = exitCode
+        self.status = status
+        self.scope = scope
+        self.workbenchVerified = workbenchVerified
+        self.checkedAt = checkedAt
+        self.platforms = platforms
+        self.transport = transport
+        self.coverage = coverage
+        self.sourceDigests = sourceDigests
+        self.remediation = remediation
+        self.findings = findings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
+        ok = try c.decode(Bool.self, forKey: .ok)
+        exitCode = try c.decode(Int32.self, forKey: .exitCode)
+        status = try c.decode(String.self, forKey: .status)
+        scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "runtimeCapabilities"
+        workbenchVerified = try c.decodeIfPresent(Bool.self, forKey: .workbenchVerified) ?? false
+        checkedAt = try c.decode(String.self, forKey: .checkedAt)
+        platforms = try c.decode([DoctorPlatformReport].self, forKey: .platforms)
+        transport = try c.decode(String.self, forKey: .transport)
+        coverage = try c.decode([String: Int].self, forKey: .coverage)
+        sourceDigests = try c.decode([String: String].self, forKey: .sourceDigests)
+        remediation = try c.decode([String].self, forKey: .remediation)
+        findings = try c.decode([String].self, forKey: .findings)
+    }
 }
 
 struct CanaryRequirements {

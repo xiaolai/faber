@@ -223,6 +223,8 @@ enum CLIParser {
             return try parseAudit(auditArgs)
         case "doctor":
             return try parseDoctor(Array(arguments.dropFirst()))
+        case "smoke":
+            return try parseSmoke(Array(arguments.dropFirst()))
         case "target":
             return try parseTarget(Array(arguments.dropFirst()))
         case "app":

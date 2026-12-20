@@ -5,10 +5,10 @@ import Foundation
 /// A connected stream has a single reader and a single writer. Anyone may
 /// interrupt them with shutdown, but the descriptor cannot be recycled until
 /// the last in-flight operation releases this object.
-final class UnixSocket: Sendable {
-    let fd: Int32
+package final class UnixSocket: Sendable {
+    package let fd: Int32
 
-    init(descriptor: Int32, timeout: TimeInterval) throws {
+    package init(descriptor: Int32, timeout: TimeInterval) throws {
         guard descriptor >= 0 else { throw Self.failure() }
         fd = descriptor
         var enabled: Int32 = 1
@@ -27,7 +27,7 @@ final class UnixSocket: Sendable {
         return result == 0 || (result < 0 && (errno == ECONNRESET || errno == ENOTCONN))
     }
 
-    func close() { Darwin.shutdown(fd, SHUT_RDWR) }
+    package func close() { Darwin.shutdown(fd, SHUT_RDWR) }
 
     func setTimeout(_ seconds: TimeInterval) throws {
         guard seconds.isFinite, (0...86_400).contains(seconds) else { throw POSIXError(.EINVAL) }

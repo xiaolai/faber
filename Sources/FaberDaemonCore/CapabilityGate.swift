@@ -42,7 +42,7 @@ extension LinuxPreview {
         try Self.inventoryState(name: desktop.defaultDevice, executor: executor)
     }
 
-    static func inventoryState(name: String, executor: any RuntimeCommandExecutor, console: Bool = false) throws -> String {
+    package static func inventoryState(name: String, executor: any RuntimeCommandExecutor, console: Bool = false) throws -> String {
         struct Guest: Decodable { let name, status: String; let vmType: String? }
         let command = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json", name])
         guard let output = try? executor.execute(command), output.exitCode == 0,

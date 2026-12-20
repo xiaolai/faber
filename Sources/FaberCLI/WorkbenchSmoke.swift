@@ -61,28 +61,145 @@ private final class PreviewReader: SmokePreview, @unchecked Sendable {
     }
 }
 
+enum SmokeVerdict: String, Codable, Equatable, Sendable {
+    case pass = "PASS"
+    case fail = "FAIL"
+    case blocked = "BLOCKED"
+    case inconclusive = "INCONCLUSIVE"
+    case needsReview = "NEEDS_REVIEW"
+}
+
+enum SmokeCheckScope: String, Codable, Equatable, Sendable {
+    case fullParity = "full_parity"
+    case targetSmoke = "target_smoke"
+    case partial = "partial"
+    case doctorOnly = "doctor_only"
+    case singleInspect = "single_inspect"
+}
+
 struct WorkbenchSmoke {
-    struct Step: Codable {
+    struct Step: Codable, Equatable, Sendable {
         let method: String
         let routeId: String?
         let ok: Bool
         let detail: String
         let nextAction: String?
+        let errorCode: String?
+
+        init(method: String, routeId: String?, ok: Bool, detail: String, nextAction: String?, errorCode: String? = nil) {
+            self.method = method
+            self.routeId = routeId
+            self.ok = ok
+            self.detail = detail
+            self.nextAction = nextAction
+            self.errorCode = errorCode
+        }
     }
 
-    struct Report: Codable {
+    struct Report: Codable, Equatable, Sendable {
         let targetId: String
         let ok: Bool
+        let verdict: SmokeVerdict
+        let scope: SmokeCheckScope
+        let errorCodes: [String]
+        let guiErrorCount: Int
+        let runtimeErrors: [String]
+        let leakedResources: [String]
         let steps: [Step]
+
+        init(
+            targetId: String,
+            ok: Bool,
+            verdict: SmokeVerdict,
+            scope: SmokeCheckScope = .targetSmoke,
+            errorCodes: [String] = [],
+            guiErrorCount: Int = 0,
+            runtimeErrors: [String] = [],
+            leakedResources: [String] = [],
+            steps: [Step]
+        ) {
+            self.targetId = targetId
+            self.ok = ok
+            self.verdict = verdict
+            self.scope = scope
+            self.errorCodes = errorCodes
+            self.guiErrorCount = guiErrorCount
+            self.runtimeErrors = runtimeErrors
+            self.leakedResources = leakedResources
+            self.steps = steps
+        }
+    }
+
+    /// Honest status taxonomy: NEVER emit `PASS` on partial, doctor-only,
+    /// single-inspect-only, blocked, leaked-resource, or GUI/daemon-error states.
+    static func classifyVerdict(
+        traceOK: Bool,
+        scope: SmokeCheckScope,
+        steps: [Step],
+        guiErrorCount: Int = 0,
+        runtimeErrors: [String] = [],
+        leakedResources: [String] = [],
+        needsReview: Bool = false
+    ) -> SmokeVerdict {
+        switch scope {
+        case .partial, .doctorOnly, .singleInspect:
+            return .inconclusive
+        case .targetSmoke, .fullParity:
+            break
+        }
+        if guiErrorCount > 0 || !runtimeErrors.isEmpty || !leakedResources.isEmpty {
+            return .fail
+        }
+        let failedSteps = steps.filter { !$0.ok }
+        if !failedSteps.isEmpty {
+            let blockedCodes: Set<String> = ["TARGET_BUSY", "CAPABILITY_BLOCKED", "UNAVAILABLE", "DAEMON_UNREACHABLE"]
+            let allBlocked = failedSteps.allSatisfy { step in
+                if let code = step.errorCode, blockedCodes.contains(code) { return true }
+                let lower = step.detail.lowercased()
+                return lower.contains("already in use") || lower.contains("unavailable") || lower.contains("not provisioned")
+            }
+            if allBlocked && !steps.contains(where: { $0.method == "session.start" && $0.ok }) {
+                return .blocked
+            }
+            return .fail
+        }
+        if !traceOK {
+            return .inconclusive
+        }
+        if needsReview {
+            return .needsReview
+        }
+        return .pass
     }
 
     let rpc: (String, JSONValue, TimeInterval) throws -> JSONValue
     let subscribe: (String) throws -> any SmokePreview
+    let observeRuntimeErrors: () -> (guiErrorCount: Int, runtimeErrors: [String])
+
+    init(
+        rpc: @escaping (String, JSONValue, TimeInterval) throws -> JSONValue,
+        subscribe: @escaping (String) throws -> any SmokePreview,
+        observeRuntimeErrors: @escaping () -> (guiErrorCount: Int, runtimeErrors: [String]) = { (0, []) }
+    ) {
+        self.rpc = rpc
+        self.subscribe = subscribe
+        self.observeRuntimeErrors = observeRuntimeErrors
+    }
 
     static var live: Self {
         let client = FaberDaemonClient.forEnvironment()
-        return Self(rpc: { try client.call($0, params: $1, autoLaunch: false, timeout: $2) },
-                    subscribe: { PreviewReader(try client.subscribe(session: $0, codecPref: "jpeg", maxFps: 30)) })
+        return Self(
+            rpc: { try client.call($0, params: $1, autoLaunch: false, timeout: $2) },
+            subscribe: { PreviewReader(try client.subscribe(session: $0, codecPref: "jpeg", maxFps: 30)) },
+            observeRuntimeErrors: {
+                let wall = (try? LiveWallStateStore().errorsReport(limit: 10)) ?? .empty()
+                var errors: [String] = []
+                if let readError = wall.readError, !readError.isEmpty { errors.append("gui.state: \(readError)") }
+                if let last = wall.lastErrorMessage, !last.isEmpty { errors.append("gui.banner: \(last)") }
+                for err in wall.platformErrors { errors.append("gui.\(err.platform.rawValue): \(err.message)") }
+                return (wall.activeErrorCount + (wall.workbench?.errorCount ?? 0), errors)
+            }
+        )
     }
 
     func output(id: String, path: String) throws -> CLIOutput {
@@ -95,9 +212,313 @@ struct WorkbenchSmoke {
             let route = step.routeId.map { planned?.routes[$0] ?? Int.max } ?? 0
             return FaberSmokeEvidence(method: methods[step.method] ?? 0, ok: step.ok, route: route)
         }
-        let ok = faber_smoke_trace_v1(evidence, evidence.count, planned?.routes.count ?? 0, planned?.web ?? false)
-        let report = Report(targetId: id, ok: ok, steps: steps)
+        let traceOK = faber_smoke_trace_v1(evidence, evidence.count, planned?.routes.count ?? 0, planned?.web ?? false)
+        let observed = observeRuntimeErrors()
+        let verdict = Self.classifyVerdict(
+            traceOK: traceOK,
+            scope: .targetSmoke,
+            steps: steps,
+            guiErrorCount: observed.guiErrorCount,
+            runtimeErrors: observed.runtimeErrors
+        )
+        let ok = verdict == .pass
+        var codes = steps.compactMap { $0.ok ? nil : ($0.errorCode ?? "SMOKE_\($0.method.uppercased().replacingOccurrences(of: ".", with: "_"))_FAILED") }
+        if observed.guiErrorCount > 0 { codes.append("GUI_RUNTIME_ERROR_ACTIVE") }
+        if !observed.runtimeErrors.isEmpty { codes.append("DAEMON_RUNTIME_ERROR_ACTIVE") }
+        let report = Report(
+            targetId: id,
+            ok: ok,
+            verdict: verdict,
+            scope: .targetSmoke,
+            errorCodes: Array(Set(codes)).sorted(),
+            guiErrorCount: observed.guiErrorCount,
+            runtimeErrors: observed.runtimeErrors,
+            leakedResources: [],
+            steps: steps
+        )
         return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: ok ? 0 : 3)
+    }
+
+    /// Full 16-stage parity happy-path smoke chain:
+    /// session.start -> media.subscribe -> media.preview -> preview.input (mouse + key) ->
+    /// target.set across declared routes -> inspect -> audit.run -> overlay.activate (⇧⌘A) ->
+    /// annotation.create (structured Pin + save) -> overlay.dismiss -> mutate target ->
+    /// re-inspect -> disconnect -> reconnect & restore history (annotation.list/replay) ->
+    /// session.stop -> resource.verify (zero leaked sessions/resources).
+    func runParityChain(id: String, path: String) throws -> Report {
+        var steps: [Step] = []
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        var leaked: [String] = []
+        var ownedSession: String?
+        var currentEpoch: UInt64 = 0
+        var activePreview: (any SmokePreview)?
+
+        func record(_ method: String, route: String? = nil, _ ok: Bool, _ detail: String, code: String? = nil) {
+            steps.append(Step(method: method, routeId: route, ok: ok, detail: detail, nextAction: nil, errorCode: ok ? nil : code))
+        }
+
+        do {
+            let manifest = try FaberManifest.load(from: url)
+            let requests = try WorkbenchRequests(manifest: manifest, id: id, path: url.path)
+            guard !requests.routes.isEmpty else {
+                record("manifest", false, "No declared routes for \(id)", code: "NO_DECLARED_ROUTES")
+                throw SmokeFailure("No declared routes")
+            }
+            record("manifest", true, "\(requests.routes.count) routes")
+
+            struct Existing: Decodable { let session, targetId: String }
+            struct Sessions: Decodable { let sessions: [Existing] }
+            let initialList = try rpc("session.list", .object([:]), 15).decode(Sessions.self).sessions
+            guard !initialList.contains(where: { $0.targetId == id }) else {
+                record("session.list", false, "Target \(id) already in use", code: "TARGET_BUSY")
+                throw SmokeFailure("Target already in use")
+            }
+            record("session.list", true, "Target idle")
+
+            // 1. session.start
+            struct StartReply: Decodable { let session, targetId, status: String; let epoch: UInt64; let platform: FaberPlatform }
+            let started = try rpc("session.start", requests.start.params, requests.start.timeout).decode(StartReply.self)
+            guard started.targetId == id, !started.session.isEmpty, started.status == "running" else {
+                record("session.start", false, "Unexpected session state", code: "SESSION_START_FAILED")
+                throw SmokeFailure("Session start failed")
+            }
+            ownedSession = started.session
+            currentEpoch = started.epoch
+            record("session.start", true, "\(started.session) epoch=\(currentEpoch)")
+
+            // 2. media.subscribe & 3. media.preview (real decoded frame)
+            let preview = try subscribe(started.session)
+            activePreview = preview
+            record("media.subscribe", true, started.session)
+            let firstFrame = try preview.frame(epoch: currentEpoch)
+            guard let src = CGImageSourceCreateWithData(firstFrame.payload as CFData, nil),
+                  let img = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                  faber_media_frame_v1(
+                    firstFrame.header.generation == currentEpoch,
+                    firstFrame.header.sessionHash == MediaFrameHeader.sessionHash(started.session),
+                    CGImageSourceGetStatusAtIndex(src, 0) == .statusComplete,
+                    img.width == firstFrame.header.width,
+                    img.height == firstFrame.header.height
+                  ) else {
+                record("media.preview", false, "Invalid or stale initial preview frame", code: "STALE_OR_INVALID_FRAME")
+                throw SmokeFailure("Invalid initial frame")
+            }
+            record("media.preview", true, "\(firstFrame.header.captureKind.rawValue) epoch=\(currentEpoch) \(img.width)x\(img.height)")
+
+            // 4. Direct mouse & keyboard input
+            let mouseReq = try PreviewInputRequest(
+                session: started.session, epoch: currentEpoch,
+                width: Int(firstFrame.header.width), height: Int(firstFrame.header.height),
+                action: ActRequest.Action(op: .tap, norm: [0.5, 0.5])
+            )
+            let mouseAck = try rpc("preview.input", JSONValue(encoding: mouseReq), 15).decode(PreviewInputAck.self)
+            guard mouseAck.accepts(mouseReq) else {
+                record("preview.input.mouse", false, "Mouse input rejected", code: "INPUT_REJECTED")
+                throw SmokeFailure("Mouse input rejected")
+            }
+            record("preview.input.mouse", true, "epoch=\(currentEpoch) click dispatched")
+
+            let keyReq = try PreviewInputRequest(
+                session: started.session, epoch: currentEpoch,
+                width: Int(firstFrame.header.width), height: Int(firstFrame.header.height),
+                action: ActRequest.Action(op: .key, key: "Tab")
+            )
+            let keyAck = try rpc("preview.input", JSONValue(encoding: keyReq), 15).decode(PreviewInputAck.self)
+            guard keyAck.accepts(keyReq) else {
+                record("preview.input.keyboard", false, "Keyboard input rejected", code: "INPUT_REJECTED")
+                throw SmokeFailure("Keyboard input rejected")
+            }
+            record("preview.input.keyboard", true, "epoch=\(currentEpoch) key=Tab dispatched")
+
+            // 5. target.set across declared routes + 6. inspect + 7. audit.run
+            struct SetResult: Decodable { let status, frameSha256: String; let epoch: UInt64 }
+            struct SetEnvelope: Decodable { let resultsBySession: [String: SetResult] }
+            var lastSnapshot = ""
+            let sortedRoutes = requests.routes.keys.sorted()
+            for routeKey in sortedRoutes {
+                let change = try requests.change(session: started.session, route: routeKey)
+                let setReply = try rpc("target.set", change.params, change.timeout).decode(SetEnvelope.self)
+                guard let result = setReply.resultsBySession[started.session], result.epoch > currentEpoch, result.status == "settled" else {
+                    record("target.set", route: routeKey, false, "Missing or unsettled route change", code: "TARGET_SET_FAILED")
+                    throw SmokeFailure("target.set failed")
+                }
+                currentEpoch = result.epoch
+                record("target.set", route: routeKey, true, "settled epoch=\(currentEpoch)")
+
+                let frame = try preview.frame(epoch: currentEpoch)
+                guard frame.header.generation >= currentEpoch else {
+                    record("media.preview", route: routeKey, false, "Stale frame after target.set", code: "STALE_FRAME")
+                    throw SmokeFailure("Stale frame")
+                }
+                record("media.preview", route: routeKey, true, "epoch=\(currentEpoch) seq=\(frame.header.seq)")
+
+                let inspectReq = try InspectRequest(session: started.session, epoch: currentEpoch, interactive: false, som: false,
+                                                    timeoutMs: WorkbenchWorkflow.inspectionTimeoutMs,
+                                                    includeURLDigest: requests.target.platform == .web ? true : nil)
+                let obs = try rpc("inspect", JSONValue(encoding: inspectReq), 30).decode(InspectObservation.self)
+                guard obs.session == started.session, obs.epoch == currentEpoch, obs.isGradable else {
+                    record("inspect", route: routeKey, false, "Ungradable or mismatched inspect", code: "INSPECT_FAILED")
+                    throw SmokeFailure("Inspect failed")
+                }
+                lastSnapshot = obs.snapshot
+                record("inspect", route: routeKey, true, "epoch=\(currentEpoch) snapshot=\(obs.snapshot)")
+
+                let audit = try rpc("audit.run", .object([
+                    "platform": .string(requests.target.platform.rawValue), "live": .bool(true), "static": .bool(false),
+                    "session": .string(started.session), "snapshot": .string(obs.snapshot)
+                ]), 90).decode(FaberProtocol.AuditReceipt.self)
+                guard audit.platform == requests.target.platform, audit.status == .pass, audit.exitCode == 0 else {
+                    record("audit.run", route: routeKey, false, "Audit status=\(audit.status.rawValue)", code: "AUDIT_FAILED")
+                    throw SmokeFailure("Audit failed")
+                }
+                record("audit.run", route: routeKey, true, "pass findings=\(audit.findings.count)")
+            }
+
+            // 8. Activate annotation layer (⇧⌘A)
+            let activateReq = ConsoleOverlayRequest(session: started.session, epoch: currentEpoch)
+            let activated = try rpc("overlay.activate", JSONValue(encoding: activateReq), 15).decode(ConsoleOverlayState.self)
+            guard let token = activated.token, !token.isEmpty else {
+                record("overlay.activate", false, "Annotation overlay did not return a freeze token", code: "OVERLAY_ACTIVATE_FAILED")
+                throw SmokeFailure("Overlay activate failed")
+            }
+            record("overlay.activate", true, "frozen token=\(token) shortcut=⇧⌘A")
+
+            // 9. Create structured Pin + save
+            let createReq = ConsoleOverlayRequest(
+                session: started.session,
+                epoch: currentEpoch,
+                token: token,
+                x: 0.25,
+                y: 0.30,
+                width: 0.40,
+                height: 0.20,
+                note: "Parity smoke structured pin verification"
+            )
+            let created = try rpc("annotation.create", JSONValue(encoding: createReq), 15).decode(ConsoleOverlayState.self)
+            guard !created.notes.isEmpty else {
+                record("annotation.create", false, "Structured pin was not saved", code: "ANNOTATION_SAVE_FAILED")
+                throw SmokeFailure("Annotation save failed")
+            }
+            record("annotation.create", true, "saved structured pin count=\(created.notes.count)")
+
+            // 10. Exit annotation (overlay.dismiss)
+            let dismissReq = ConsoleOverlayRequest(session: started.session, epoch: currentEpoch, token: token)
+            let dismissed = try rpc("overlay.dismiss", JSONValue(encoding: dismissReq), 15).decode(ConsoleOverlayState.self)
+            guard dismissed.token == nil else {
+                record("overlay.dismiss", false, "Overlay remained frozen after dismiss", code: "OVERLAY_DISMISS_FAILED")
+                throw SmokeFailure("Overlay dismiss failed")
+            }
+            record("overlay.dismiss", true, "thawed")
+
+            // 11. Mutate target & 12. Re-inspect
+            if let mutateRoute = sortedRoutes.first {
+                let mutateChange = try requests.change(session: started.session, route: mutateRoute)
+                let mutated = try rpc("target.set", mutateChange.params, mutateChange.timeout).decode(SetEnvelope.self)
+                guard let result = mutated.resultsBySession[started.session], result.epoch > currentEpoch else {
+                    record("target.mutate", route: mutateRoute, false, "Target mutation failed", code: "TARGET_MUTATE_FAILED")
+                    throw SmokeFailure("Target mutate failed")
+                }
+                currentEpoch = result.epoch
+                record("target.mutate", route: mutateRoute, true, "epoch=\(currentEpoch)")
+
+                let reinspectReq = try InspectRequest(session: started.session, epoch: currentEpoch, interactive: false, som: false,
+                                                      timeoutMs: WorkbenchWorkflow.inspectionTimeoutMs,
+                                                      includeURLDigest: requests.target.platform == .web ? true : nil)
+                let reinspect = try rpc("re-inspect", JSONValue(encoding: reinspectReq), 30).decode(InspectObservation.self)
+                guard reinspect.epoch == currentEpoch, reinspect.snapshot != lastSnapshot, reinspect.isGradable else {
+                    record("re-inspect", route: mutateRoute, false, "Re-inspection did not confirm fresh state", code: "REINSPECT_FAILED")
+                    throw SmokeFailure("Re-inspect failed")
+                }
+                record("re-inspect", route: mutateRoute, true, "epoch=\(currentEpoch) fresh snapshot=\(reinspect.snapshot)")
+            }
+
+            // 13. Disconnect preview stream
+            try preview.close()
+            activePreview = nil
+            record("disconnect", true, "media stream closed cleanly")
+
+            // 14. Reconnect & restore annotation history
+            let reconnected = try subscribe(started.session)
+            activePreview = reconnected
+            let reconnectedFrame = try reconnected.frame(epoch: currentEpoch)
+            guard reconnectedFrame.header.generation >= currentEpoch else {
+                record("reconnect", false, "Reconnected stream delivered stale frame", code: "RECONNECT_STALE_FRAME")
+                throw SmokeFailure("Reconnect stale frame")
+            }
+            let historyReq = ConsoleOverlayRequest(session: started.session, epoch: currentEpoch)
+            let history = try rpc("annotation.list", JSONValue(encoding: historyReq), 15).decode(ConsoleOverlayState.self)
+            guard !history.notes.isEmpty else {
+                record("reconnect", false, "Annotation history missing after reconnect", code: "HISTORY_RESTORE_FAILED")
+                throw SmokeFailure("History missing")
+            }
+            record("reconnect", true, "reconnected epoch=\(currentEpoch) restoredAnnotations=\(history.notes.count)")
+
+            try reconnected.close()
+            activePreview = nil
+
+            // 15. session.stop
+            struct StopReply: Decodable { let ok: Bool }
+            let stopped = try rpc("session.stop", .object(["session": .string(started.session)]), 180).decode(StopReply.self)
+            guard stopped.ok else {
+                record("session.stop", false, "Session stop returned ok=false", code: "SESSION_STOP_FAILED")
+                throw SmokeFailure("Session stop failed")
+            }
+            ownedSession = nil
+            record("session.stop", true, started.session)
+
+            // 16. Verify zero leaked sessions/resources
+            let finalList = try rpc("session.list", .object([:]), 15).decode(Sessions.self).sessions
+            let remaining = finalList.filter { $0.session == started.session || $0.targetId == id }
+            if !remaining.isEmpty {
+                leaked = remaining.map { "session:\($0.session)(target:\($0.targetId))" }
+                record("resource.verify", false, "Leaked sessions: \(leaked.joined(separator: ", "))", code: "RESOURCE_LEAK")
+            } else {
+                record("resource.verify", true, "0 leaked sessions/resources")
+            }
+        } catch {
+            if let preview = activePreview { try? preview.close() }
+            if let session = ownedSession {
+                _ = try? rpc("session.stop", .object(["session": .string(session)]), 60)
+            }
+            if steps.allSatisfy(\.ok) {
+                record("parity.chain", false, error.localizedDescription, code: "PARITY_CHAIN_ERROR")
+            }
+        }
+
+        let observed = observeRuntimeErrors()
+        let requiredMethods = [
+            "session.start", "media.subscribe", "media.preview",
+            "preview.input.mouse", "preview.input.keyboard",
+            "target.set", "inspect", "audit.run",
+            "overlay.activate", "annotation.create", "overlay.dismiss",
+            "target.mutate", "re-inspect", "disconnect", "reconnect",
+            "session.stop", "resource.verify",
+        ]
+        let passedMethods = Set(steps.filter(\.ok).map(\.method))
+        let traceOK = requiredMethods.allSatisfy { passedMethods.contains($0) } && steps.allSatisfy(\.ok)
+        let verdict = Self.classifyVerdict(
+            traceOK: traceOK,
+            scope: .fullParity,
+            steps: steps,
+            guiErrorCount: observed.guiErrorCount,
+            runtimeErrors: observed.runtimeErrors,
+            leakedResources: leaked
+        )
+        let codes = Array(Set(steps.compactMap(\.errorCode)
+            + (observed.guiErrorCount > 0 ? ["GUI_RUNTIME_ERROR_ACTIVE"] : [])
+            + (!observed.runtimeErrors.isEmpty ? ["DAEMON_RUNTIME_ERROR_ACTIVE"] : [])
+            + (!leaked.isEmpty ? ["RESOURCE_LEAK"] : []))).sorted()
+        return Report(
+            targetId: id,
+            ok: verdict == .pass,
+            verdict: verdict,
+            scope: .fullParity,
+            errorCodes: codes,
+            guiErrorCount: observed.guiErrorCount,
+            runtimeErrors: observed.runtimeErrors,
+            leakedResources: leaked,
+            steps: steps
+        )
     }
 
     private func run(id: String, url: URL, steps: inout [Step]) throws -> (routes: [String: Int], web: Bool) {

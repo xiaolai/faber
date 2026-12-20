@@ -5,7 +5,7 @@ import Foundation
 
 /// Bind a project to one local client VM before admission. A manifest is data,
 /// never a source of commands for the host.
-struct LinuxPreview {
+package struct LinuxPreview {
     let desktop: LinuxDesktop
     let buildDev: Bool
     let root: URL

@@ -4,12 +4,12 @@ import Foundation
 
 /// The monitor socket is bound to the PID established by the VM owner's
 /// listener and pidfile checks. HMP command names and tags are never user input.
-final class QMPCheckpoint {
+package final class QMPCheckpoint {
     private let socket: UnixSocket
     private var input = Data()
     private let deadline: ContinuousClock.Instant
 
-    convenience init(url: URL, expectedPID: pid_t, timeout: Int = 120) throws {
+    package convenience init(url: URL, expectedPID: pid_t, timeout: Int = 120) throws {
         let socket = try UnixSocket.connect(to: url, timeout: Double(timeout))
         var pid: pid_t = 0
         var length = socklen_t(MemoryLayout.size(ofValue: pid))
@@ -18,7 +18,7 @@ final class QMPCheckpoint {
         try self.init(socket: socket, timeout: timeout)
     }
 
-    init(socket: UnixSocket, timeout: Int = 120) throws {
+    package init(socket: UnixSocket, timeout: Int = 120) throws {
         deadline = .now + .seconds(timeout)
         self.socket = socket
         guard try read()["QMP"] is [String: Any] else { throw Self.unverified }
@@ -63,7 +63,7 @@ final class QMPCheckpoint {
         }
     }
 
-    func armSharingDisplay(password: String) throws {
+    package func armSharingDisplay(password: String) throws {
         try requireRunning()
         let display = ["protocol": "vnc", "display": "share"]
         // Revoke first. A failed rotation must never extend a prior code.

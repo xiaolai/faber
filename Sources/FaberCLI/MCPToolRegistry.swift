@@ -63,6 +63,7 @@ enum MCPToolRegistry {
     static let cliToMCPToolMap: [String: String] = [
         "status": "faber_status",
         "doctor": "faber_doctor",
+        "smoke": "faber_target",
         "target": "faber_target",
         "app": "faber_app",
         "inspect": "faber_inspect",
@@ -390,6 +391,8 @@ enum MCPToolRegistry {
                     "bundleId": stringProp("Native application identifier for up."),
                     "posture": enumProp(postures, "Device posture for up or set."),
                     "manifest": stringProp("Path to faber.yaml for up or smoke. Linux desktop targets infer the matching guest."),
+                    "parity": boolProp("Run full GUI/CLI/MCP parity happy-path smoke chain.", defaultValue: false),
+                    "faultMatrix": boolProp("Run 18-path fault-injection and runtime fault matrix.", defaultValue: false),
                     "route": stringProp("Route id for set."),
                     "routeId": stringProp("Alias for route id."),
                     "background": boolProp("Allow pressure eviction while idle."),
