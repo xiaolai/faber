@@ -10,6 +10,8 @@ package final class IconWorkspace {
     private let neutral: SRGBColor
     @ObservationIgnored private let writer = IconAutosave()
     @ObservationIgnored private var autosave: Task<Void, Never>?
+    @ObservationIgnored private var standaloneOpened = false
+    package private(set) var sessionIssue: String?
     @ObservationIgnored private let generations = WorkspaceGenerations()
     @ObservationIgnored private var refinementTask: Task<Void, Never>?
     package var generation: UInt64 { faber_icon_generation_v1(generations.handle, 0) }
@@ -118,13 +120,44 @@ package final class IconWorkspace {
         }
     }
 
-    package func enterStandaloneIconMode() {
+    /// Idempotent window startup. New Standalone Icon is a separate command.
+    package func resumeStandalone(from directory: URL) -> Bool {
+        guard faber_icon_reopen_v1(standaloneOpened, false, true) != 0 else { return false }
+        cancelAutosave()
+        let result = Result { try IconSession.liveDocument(from: directory) }
+        let snapshot = try? result.get()
+        let failure: Error?
+        if case .failure(let error) = result { failure = error } else { failure = nil }
+        switch faber_icon_reopen_v1(standaloneOpened, snapshot != nil, failure == nil) {
+        case 1:
+            sessionIssue = nil
+            enterStandaloneIconMode()
+        case 2:
+            guard let snapshot else { return false }
+            sessionIssue = nil
+            detachProject()
+            install(project: snapshot.project, assets: snapshot.assets, hidden: [])
+            statusMessage = "Restored Icon Studio session"
+        default:
+            sessionIssue = "Studio autosave paused. Could not restore faber.json. " +
+                (failure?.localizedDescription ?? "Invalid document.")
+            return false
+        }
+        standaloneOpened = true
+        return true
+    }
+
+    private func detachProject() {
         statusMessage = nil
         linkedProjectURL = nil
         switchMode(reset: true, standalone: true)
         discoveredProjectIcons = []
         activeProjectIconID = nil
         activeTrayProjectIconID = nil
+    }
+
+    package func enterStandaloneIconMode() {
+        detachProject()
         loadNeutralStarterCanvas(projectName: "Untitled Icon", bundleIdentifier: nil)
     }
 
@@ -634,10 +667,17 @@ extension IconWorkspace {
     package func recover(from directory: URL, allowSamePID: Bool) throws -> Bool {
         guard let snapshot = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePID)
             else { return false }
+        install(project: snapshot.project, assets: snapshot.assets, hidden: snapshot.hidden)
+        standaloneOpened = true
+        return true
+    }
+
+    private func install(project: IconProject, assets: [String: Data], hidden: Set<UUID>) {
+        cancelAutosave()
         beginDocument()
-        project = snapshot.project
-        assets = snapshot.assets
-        hiddenLayerIDs = snapshot.hidden
+        self.project = project
+        self.assets = assets
+        hiddenLayerIDs = hidden
         let slot = faber_icon_document_slot_v1(2, !project.foregroundLayers.isEmpty, false)
         selectedLayerID = slot == 2 ? project.foregroundLayers.first?.id : nil
         activeProjectIconID = nil
@@ -650,7 +690,6 @@ extension IconWorkspace {
         lastSampledTextureAssetPath = restore & 1 != 0 ? texture : nil
         sampledTextureName = lastSampledTextureAssetPath
         customTrayAssetName = restore & 2 != 0 ? tray : nil
-        return true
     }
 }
 
@@ -665,9 +704,14 @@ extension IconWorkspace {
         autosave = nil
     }
 
+    package func sessionWritable(enabled: Bool, previewOnly: Bool) -> Bool {
+        faber_icon_writable_v1(enabled, previewOnly, sessionIssue != nil)
+    }
+
     package func scheduleAutosave(to directory: URL, delay: UInt64,
                                   onError: @escaping @MainActor (Error) -> Void) {
         cancelAutosave()
+        guard sessionWritable(enabled: true, previewOnly: false) else { return }
         autosave = Task { [project, assets, hiddenLayerIDs, writer] in
             do {
                 if delay > 0 { try await Task.sleep(nanoseconds: delay) }

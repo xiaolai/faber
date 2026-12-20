@@ -33,6 +33,8 @@ FaberIconLaunch faber_icon_launch_v1(const char *scene, const char *appearance, 
 
 typedef struct { uint64_t code, state, target; } FaberIconManifestIssue;
 FaberIconManifestIssue faber_icon_manifest_v1(const uint8_t *bytes, size_t length);
+uint8_t faber_icon_reopen_v1(bool started, bool exists, bool valid);
+bool faber_icon_writable_v1(bool enabled, bool preview, bool blocked);
 uint8_t faber_icon_startup_v1(bool project, bool restored);
 uint8_t faber_icon_asset_v1(const uint8_t*, size_t, bool safe, bool valid);
 typedef void (*FaberIconFieldSink)(void*, uint8_t, const uint8_t*, size_t);

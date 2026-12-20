@@ -338,6 +338,16 @@ final class StudioViewModel {
         }
     }
 
+    func resumeStandaloneIconMode() {
+        guard !isolatedExportFixture else { return }
+        if workspace.resumeStandalone(from: sessionDirectoryURL) {
+            syncFillMode(for: project.background)
+            scheduleLiveRender(previewOnly: true)
+            statusMessage = workspace.statusMessage
+        }
+        if let issue = workspace.sessionIssue { errorMessage = issue }
+    }
+
     func enterStandaloneIconMode() {
         workspace.enterStandaloneIconMode()
         presentWorkspace()
@@ -566,7 +576,7 @@ final class StudioViewModel {
         )
         self.workspace = IconWorkspace(project: starter, assets: starterArt.assets, neutral: BackgroundFillPalette.defaultSolidSwatch.srgb)
 
-        scheduleLiveRender()
+        scheduleLiveRender(previewOnly: true)
     }
 
     // MARK: - Derived Properties
@@ -1116,7 +1126,7 @@ final class StudioViewModel {
 
     // MARK: - Always-Synced Live Preview + Debounced ictool Pipeline
 
-    func scheduleLiveRender() {
+    func scheduleLiveRender(previewOnly: Bool = false) {
         isIctoolSynced = false
         usedNativeIctool = false
         isSyncingIctool = false
@@ -1126,7 +1136,8 @@ final class StudioViewModel {
                 dockSize: StudioMetrics.dockIconCanvasSize, faviconSize: StudioMetrics.favicon16PixelSize,
                 traySize: StudioMetrics.trayRenderPixels, trayPlacementSize: Int(StudioMetrics.trayPreview18Size),
                 renderSize: StudioMetrics.ictoolRenderSize, debounce: ictoolDebounceNanoseconds,
-                autosave: enableSessionAutosave, fixture: isolatedExportFixture, enabled: enableDebouncedIctool,
+                autosave: workspace.sessionWritable(enabled: enableSessionAutosave, previewOnly: previewOnly),
+                fixture: isolatedExportFixture, enabled: enableDebouncedIctool,
                 currentAppearance: { [weak self] in self?.selectedAppearance }
             ) { [weak self] images in
                 guard let self else { return }
@@ -1158,7 +1169,7 @@ final class StudioViewModel {
             androidNotifyPreviewImage = preview.androidNotifyPreviewImage
             trayOpticalPlacement = preview.trayOpticalPlacement
             craftAuditReport = preview.craftAuditReport
-            errorMessage = nil
+            errorMessage = workspace.sessionIssue
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
         }

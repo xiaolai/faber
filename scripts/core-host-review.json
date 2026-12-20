@@ -72,7 +72,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "e59b0cca602d2017a3a0f689cf74079f86d082d717483b1ec29367017365c794"
+    "sha256": "110f5acd577780763510499b8bcc8310a419c7d0e2e87088bac76f1f009cfd47"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -157,7 +157,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "f9c4432a03c0287c792d3dc61800654df07524e4c37fb2836b77cf4dbd9ac78a"
+    "sha256": "2cd8939c024e0797661be9650043197a7022cee46a56839164b00f353e9d9d59"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -705,14 +705,14 @@
     "sha256": "0abcfb0612ad61c6fadd0512f81025dfec9c6c8282e7c9929c10a550d94bd5ef"
   },
   "Sources/FaberCore/IconSession.swift": {
-    "reason": "Translates project references to Rust snapshot plans and performs filesystem publication and native JSON coding.",
+    "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies.",
     "role": "adapter",
-    "sha256": "33cf633ebb8e1240219f24f5b1da8663ccfbbeffee05a5aa631c229c02c96e56"
+    "sha256": "010a724c07c025968c0e17a45ca23af40bf4cc919b42b92cfb6600e7e0e00660"
   },
   "Sources/FaberCore/IconWorkspace.swift": {
-    "reason": "Native document, asset and task handles. Bridges layer gaps and undo permutations to Rust and applies approved edits.",
+    "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
     "role": "adapter",
-    "sha256": "58bbdae50284ae78c0f8be7791ddeac3923364ad571995618ba3ae75d171c645"
+    "sha256": "18f3171ff9caa23a1b5da0283f15cb9bdb4737c68633e01c58318a1607f0ba24"
   },
   "Sources/FaberCore/LayerNormalizer.swift": {
     "reason": "Raster and ImageIO adapter executing Rust placement, crop and normalization plans.",
@@ -1612,7 +1612,7 @@
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
     "role": "contract",
-    "sha256": "0d6ef2913da5fe846460ef62c59c1323e49e6351ce015c7effa83b6f8be773c8"
+    "sha256": "b96f393f4061312776601245891887993f458810e89b11c61622bd027a2cdfb3"
   },
   "Sources/FaberRust/include/FaberInteraction.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

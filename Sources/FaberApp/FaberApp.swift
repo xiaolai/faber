@@ -280,7 +280,7 @@ struct FaberApp: App {
                             forceReloadIcons: startup == .reload
                         )
                     case .standalone:
-                        viewModel.enterStandaloneIconMode()
+                        viewModel.resumeStandaloneIconMode()
                     case .keep: break
                     }
                     #if DirectStudio && !FABER_APP_STORE

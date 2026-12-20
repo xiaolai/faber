@@ -1,0 +1,37 @@
+#[total]
+pub fn reopen(started:u64, exists:u64, valid:u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { started ≡ 1 → result ≡ 0 }
+    ensures { started ≡ 0 → valid ≡ 0 → result ≡ 3 }
+    ensures { started ≡ 0 → valid ≡ 1 → exists ≡ 0 → result ≡ 1 }
+    ensures { started ≡ 0 → valid ≡ 1 → exists ≡ 1 → result ≡ 2 }
+    ensures { result ≡ 1 → (valid ≡ 1) × (exists ≡ 0) }
+{
+    if started == 1 {0}
+    else if valid != 1 {3}
+    else if exists == 0 {1}
+    else {2}
+}
+
+#[total]
+pub fn writable(enabled:u64, preview:u64, blocked:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { preview ≡ 1 → result ≡ 0 }
+    ensures { blocked ≡ 1 → result ≡ 0 }
+    ensures { enabled ≡ 1 → preview ≡ 0 → blocked ≡ 0 → result ≡ 1 }
+{
+    if enabled == 1 && preview == 0 && blocked == 0 {1} else {0}
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let a:u64 = fields.next().unwrap().parse().unwrap();
+        let b:u64 = fields.next().unwrap().parse().unwrap();
+        let c:u64 = fields.next().unwrap().parse().unwrap();
+        println!("{} {}",reopen(a,b,c),writable(a,b,c));
+    }
+}

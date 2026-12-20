@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ImageIO
 import FaberRust
@@ -144,8 +145,34 @@ public enum IconSession {
         let snapshot = try JSONDecoder().decode(PendingUpdateStudioSnapshot.self, from: data)
         let same = snapshot.savedByPID == ProcessInfo.processInfo.processIdentifier
         guard faber_icon_restore_v1(same ? 1 : 0, allowSamePIDForTesting ? 1 : 0) == 5 else { return nil }
+        return (snapshot.project, Set(snapshot.hiddenLayerIDs), try readAssets(snapshot.project, from: directory))
+    }
+
+    /// Live autosave is a plain project, unlike the wrapped pre-update backup.
+    /// Only ENOENT means a first launch. A dangling link or failed read must
+    /// never grant permission to replace an existing document.
+    static func liveDocument(from directory: URL) throws -> (project: IconProject, assets: [String: Data])? {
+        let url = directory.appendingPathComponent("faber.json")
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            let code = errno
+            if code == ENOENT { return nil }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        guard info.st_mode & S_IFMT == S_IFREG else { throw SafeFileIOError.notRegularFile(url.lastPathComponent) }
+        let bytes = try SafeFileIO.readRegularFile(relativePath: "faber.json", under: directory)
+        let project = try JSONDecoder().decode(IconProject.self, from: bytes)
+        guard project.schemaVersion == IconProject.currentSchemaVersion,
+              project.validate().isEmpty,
+              Set(project.foregroundLayers.map(\.id)).count == project.foregroundLayers.count else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return (project, try readAssets(project, from: directory))
+    }
+
+    private static func readAssets(_ project: IconProject, from directory: URL) throws -> [String: Data] {
         var assets: [String: Data] = [:]
-        for name in referencedAssetNames(in: snapshot.project) {
+        for name in referencedAssetNames(in: project) {
             let plan = IconFixturePolicy.assetPlan(name)
             guard plan != 0 else { throw SafeFileIOError.unsafePath(name) }
             let path = AppleIconBundleCodec.assetsDirectoryName + "/" + name
@@ -159,7 +186,7 @@ public enum IconSession {
             }
             assets[name] = bytes
         }
-        return (snapshot.project, Set(snapshot.hiddenLayerIDs), assets)
+        return assets
     }
 }
 

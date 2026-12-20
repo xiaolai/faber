@@ -18,6 +18,7 @@ pub mod optics;
 pub mod project_checks;
 pub mod publication;
 pub mod rendition;
+pub mod reopen;
 pub mod session;
 pub mod studio;
 pub mod svg;

@@ -1,6 +1,9 @@
 version: "1"
-always_required: ["desktop", "editor", "host-review", "startup", "comparison"]
+always_required: ["desktop", "editor", "host-review", "startup", "comparison", "reopen"]
 verifiers:
+  reopen:
+    command: "python3 verification/reopen/check.py"
+    replay_target: REAL_IMPL
   comparison:
     command: "python3 verification/comparison/check.py"
     replay_target: REAL_IMPL
