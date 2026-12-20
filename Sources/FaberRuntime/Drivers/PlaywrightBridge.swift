@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import ImageIO
@@ -827,4 +826,3 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     """#
 
 }
-#endif

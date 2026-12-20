@@ -14,12 +14,10 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
     private let harmony: HarmonyOSLiveAdapter
     private let harmonyDeployedDirectory: URL
-    #if !FABER_APP_STORE
     private let streams = Mutex<[String: MobileVideo]>([:])
     // A declined permission or revoked stream must not open another dialog on
     // every preview tick. Starting a new session allows a fresh consent attempt.
     private let sampled = Mutex<Set<String>>([])
-    #endif
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -32,11 +30,9 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
 
     public func close(_ session: LiveSession) {
-        #if !FABER_APP_STORE
         _ = sampled.withLock { $0.remove(session.sessionId) }
         let removed = streams.withLock { $0.removeValue(forKey: session.sessionId) }
         withExtendedLifetime(removed) {}
-        #endif
     }
 
     /// Never echo a failed input command, process output or application text.
@@ -143,7 +139,6 @@ public final class MobileObservationDriver: NativeObservationDriver {
         return nil
     }
 
-    #if !FABER_APP_STORE
     private func video(_ session: LiveSession, _ device: String) throws -> MobileVideo {
         if let saved = streams.withLock({ $0[session.sessionId] }) { return saved }
         let stream: MobileVideo
@@ -185,7 +180,6 @@ public final class MobileObservationDriver: NativeObservationDriver {
             return stream
         }
     }
-    #endif
 
     static func scrcpyPin(_ output: String) -> String? {
         let fields = output.split(whereSeparator: \.isWhitespace)
@@ -194,7 +188,6 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
 
     public func inspectionFrame(_ session: LiveSession) throws -> NativeFrame {
-        #if !FABER_APP_STORE
         // H.264 can change decoded pixels on an idle gradient. Keep scrcpy
         // for preview and bracket the two AX reads with lossless guest PNGs.
         if session.platform == .android {
@@ -207,14 +200,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
             _ = try MobileImageStream.decoded(png)
             return NativeFrame(png: png, scale: factor, captureKind: .settledStill)
         }
-        #endif
         return try frame(session)
     }
 
     public func frame(_ session: LiveSession) throws -> NativeFrame {
         let device = try bound(session)
         let factor = try scale(session, device: device)
-        #if !FABER_APP_STORE
         if faber_observe_video_live_v1(session.platform == .harmony, session.metadata["canary"] == "sampled",
             ProcessInfo.processInfo.environment["FABER_HARMONY_AV_CAPTURE"] == "1",
             sampled.withLock({ $0.contains(session.sessionId) })) {
@@ -250,9 +241,6 @@ public final class MobileObservationDriver: NativeObservationDriver {
                 _ = sampled.withLock { $0.insert(session.sessionId) }
             }
         }
-        #else
-        guard session.platform == .harmony else { throw LiveRuntimeError.sandboxRestricted("Mobile video is disabled.") }
-        #endif
         let file = "/data/local/tmp/faber-\(UUID().uuidString).png"
         let local = FileManager.default.temporaryDirectory.appending(path: "faber-\(UUID().uuidString).png")
         defer {
@@ -283,13 +271,11 @@ public final class MobileObservationDriver: NativeObservationDriver {
         var feature: RawAccessibilityNode?
         switch session.platform {
         case .ios:
-            #if !FABER_APP_STORE
             if let base = streams.withLock({ $0[session.sessionId]?.sessionBase }) {
                 let source = try ios.performWDARequest(method: "GET", url: base.appending(path: "source"), query: "format=json")
                 root = try IOSLiveAdapter.parseWDASourceJSON(source, maxDepth: 64)
                 break
             }
-            #endif
             root = try IOSLiveAdapter.parseIDBAXJSON(run(ios.buildIDBAXTreeCommand(device: device, host: nil)), maxDepth: 64)
         case .android:
             // Android can reap the one-shot UiAutomator process during a route
@@ -401,12 +387,10 @@ public final class MobileObservationDriver: NativeObservationDriver {
             return
         }
         if session.platform == .ios {
-            #if !FABER_APP_STORE
             if let feed = streams.withLock({ $0[session.sessionId] }), let endpoint = feed.wda, let base = feed.sessionBase {
                 _ = try ios.executeWDAInput(action: action, baseURL: endpoint, sessionBase: base)
                 return
             }
-            #endif
             _ = try run(ios.buildIDBInputCommand(device: device, action: action, host: nil))
             return
         }

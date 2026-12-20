@@ -268,7 +268,6 @@ struct WebObservationTests {
         #expect(node.isInline == nil && node.decorative == nil && node.rowGroup == nil)
     }
 
-    #if !FABER_APP_STORE
     @Test("Playwright helper dispatches through a recording page and caps its pending console")
     func bridgeOperations() throws {
         guard let node = PlaywrightBridge.resolveNodeExecutable() else { return }
@@ -469,5 +468,4 @@ struct WebObservationTests {
         let payload = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         return try PlaywrightBridge.decode(payload)
     }
-    #endif
 }

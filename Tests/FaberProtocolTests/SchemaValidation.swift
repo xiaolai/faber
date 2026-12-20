@@ -7,7 +7,6 @@ func validateSchema(_ fixture: Data, named name: String, valid: Bool = true) thr
     let root = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let schema = root.appendingPathComponent("schemas/\(name).schema.json")
-    #if !FABER_APP_STORE
     let validator = Process()
     validator.executableURL = URL(fileURLWithPath: "/Applications/Xcode.app/Contents/Developer/usr/bin/python3")
     validator.arguments = ["-c", """
@@ -37,9 +36,4 @@ func validateSchema(_ fixture: Data, named name: String, valid: Bool = true) thr
     validator.waitUntilExit()
     #expect(validator.terminationStatus == (valid ? 0 : 10),
             "\(name): expected \(valid ? "valid" : "invalid") fixture. \(diagnostic)")
-    #else
-    // The sandbox gate checks JSON readability without spawning the external validator.
-    _ = try JSONSerialization.jsonObject(with: Data(contentsOf: schema))
-    _ = try JSONSerialization.jsonObject(with: fixture, options: .fragmentsAllowed)
-    #endif
 }

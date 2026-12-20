@@ -99,17 +99,12 @@ public extension RuntimeCommandExecutor {
     }
 }
 
-// MARK: - Real Subprocess Executor (#if !FABER_APP_STORE)
+// MARK: - Real Subprocess Executor
 
 public struct ProcessCommandExecutor: RuntimeCommandExecutor {
     public init() {}
 
     public func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
-        #if FABER_APP_STORE
-        throw LiveRuntimeError.sandboxRestricted(
-            "External runtime process execution ('\(spec.executable)') is disabled in the Mac App Store sandbox build."
-        )
-        #else
         let process = Process()
         if spec.executable.hasPrefix("/") {
             process.executableURL = URL(fileURLWithPath: spec.executable)
@@ -174,10 +169,8 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
             stdout: outBox.data,
             stderr: errBox.data
         )
-        #endif
     }
 
-    #if !FABER_APP_STORE
     package static func launchTart(_ spec: RuntimeCommandSpec) throws -> @Sendable () -> Bool {
         // 'tart run' stays attached for the guest's lifetime. Do not block the
         // daemon lane or retain unbounded stdout/stderr in a command runner.
@@ -197,7 +190,6 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         try process.run()
         return { process.isRunning }
     }
-    #endif
 
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
     /// and Android platform-tools identically to interactive terminal shells.
@@ -572,14 +564,6 @@ public struct ToolProber: Sendable {
 
     /// Probes Apple `Virtualization.framework` hypervisor availability (`kern.hv_support=1`).
     public func probeVirtualizationFramework(host: String? = nil) -> LiveToolProbe {
-        #if FABER_APP_STORE
-        return LiveToolProbe(
-            tool: "Virtualization.framework",
-            available: false,
-            path: nil,
-            version: "disabled-in-app-store-sandbox"
-        )
-        #else
         do {
             let spec = try SSHCommandBuilder.wrap(
                 RuntimeCommandSpec(executable: "sysctl", arguments: ["-n", "kern.hv_support"]),
@@ -597,7 +581,6 @@ public struct ToolProber: Sendable {
         } catch {
             return LiveToolProbe(tool: "Virtualization.framework", available: false)
         }
-        #endif
     }
 
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,

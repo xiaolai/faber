@@ -100,9 +100,8 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 }
 
 /// Pure declarative SwiftUI macOS 26+ Faber Review application shell.
-/// Both Direct and Mac App Store (`-DFABER_APP_STORE`) builds ship the full single-window 3-column 2-mode shell:
-/// Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) + Design Atlas (`⇧⌘H`) + Permissions Settings (`⌘,`).
-/// Only self-update (`FaberUpdateController`) and unsandboxed host daemon/VM helpers remain gated behind `#if DirectStudio && !FABER_APP_STORE`.
+/// Ships the full single-window 3-column 2-mode shell:
+/// Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) + Design Atlas (`⇧⌘H`) + Settings (`⌘,`).
 @main
 struct FaberApp: App {
     private let fixtureLaunchConfig: FaberDesignFixtureLaunchConfig
@@ -113,7 +112,7 @@ struct FaberApp: App {
     @State private var permissionsManager: FaberPermissionsManager
     @State private var workbenchViewModel: WorkbenchViewModel
     @State private var atlasViewModel = HIGAtlasViewModel()
-    #if DirectStudio && !FABER_APP_STORE
+    #if DirectStudio
     @State private var updateController = FaberUpdateController()
     #endif
     @AppStorage private var activeWorkspaceRaw: String
@@ -257,7 +256,7 @@ struct FaberApp: App {
             )
             .onAppear {
                 if fixtureLaunchConfig.isExportSheetFixture {
-                    #if DirectStudio && !FABER_APP_STORE
+                    #if DirectStudio
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
                     #endif
                     activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
@@ -265,7 +264,7 @@ struct FaberApp: App {
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
                     var restoredStudio = false
-                    #if DirectStudio && !FABER_APP_STORE
+                    #if DirectStudio
                     restoredStudio = viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
                     workbenchViewModel.restorePendingUpdatePinsIfPresent()
                     #endif
@@ -283,7 +282,7 @@ struct FaberApp: App {
                         viewModel.resumeStandaloneIconMode()
                     case .keep: break
                     }
-                    #if DirectStudio && !FABER_APP_STORE
+                    #if DirectStudio
                     let snapshots: @MainActor (Bool) throws -> Void = { [viewModel, workbenchViewModel] cancel in
                         try IconFixturePolicy.prepare(cancel: cancel,
                             savePins: { try workbenchViewModel.savePendingUpdatePinsSnapshot() },
@@ -319,7 +318,7 @@ struct FaberApp: App {
             height: workbenchDefaultSize.height
         )
         .commands {
-            #if DirectStudio && !FABER_APP_STORE
+            #if DirectStudio
             CommandGroup(after: .appInfo) {
                 if !fixtureLaunchConfig.isExportSheetFixture, updateController.selfUpdateEnabled {
                     if let update = updateController.availableUpdate {
@@ -481,7 +480,7 @@ struct FaberApp: App {
             height: WorkbenchMetrics.compareOverflowHeight
         )
 
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         MenuBarExtra {
             if !fixtureLaunchConfig.isExportSheetFixture,
                updateController.selfUpdateEnabled,
@@ -531,7 +530,7 @@ struct FaberApp: App {
         #endif
 
         Settings {
-            #if DirectStudio && !FABER_APP_STORE
+            #if DirectStudio
             FaberSettingsView(
                 permissionsManager: permissionsManager,
                 workbenchViewModel: workbenchViewModel,

@@ -1,6 +1,6 @@
 import FaberProtocol
 import Foundation
-#if !FABER_APP_STORE && canImport(Virtualization)
+#if canImport(Virtualization)
 import Virtualization
 #endif
 
@@ -68,7 +68,7 @@ public struct LinuxVMConfigurationSpec: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    #if !FABER_APP_STORE && canImport(Virtualization)
+    #if canImport(Virtualization)
     /// Builds a validated `VZVirtualMachineConfiguration` backed by `VZLinuxBootLoader`,
     /// `VZVirtioGraphicsDeviceConfiguration`, optional `VZVirtioBlockDeviceConfiguration`,
     /// optional `VirtioFSMailbox` shared directory, and NAT networking.

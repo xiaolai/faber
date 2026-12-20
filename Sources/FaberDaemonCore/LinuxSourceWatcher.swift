@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberCore
 import FaberProtocol
 import FaberRuntime
@@ -88,4 +87,3 @@ final class LinuxSourceWatcher: @unchecked Sendable {
         }
     }
 }
-#endif

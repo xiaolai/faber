@@ -7,7 +7,7 @@ typealias PNGReviewSession = ReviewSession<CGImage>
 
 extension ReviewSession where Image == CGImage {
     convenience init(file: URL, daemon: any PNGReviewClient,
-                     enableReview: Bool, canConnect: Bool = !WorkbenchMode.isAppStoreBuild) {
+                     enableReview: Bool, canConnect: Bool = true) {
         self.init(file: file, daemon: daemon, enableReview: enableReview, canConnect: canConnect,
                   decode: { try await Self.decodePixels($0, revision: $1) })
     }

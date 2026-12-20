@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import Foundation
 import Testing
@@ -62,4 +61,3 @@ struct MobileSettingEvidenceTests {
         #expect(try pending(.android, bundleID: "") == names)
     }
 }
-#endif

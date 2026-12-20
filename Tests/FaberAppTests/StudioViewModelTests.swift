@@ -204,9 +204,7 @@ struct StudioViewModelTests {
         #expect(StudioMetrics.windowMinHeight == 640)
         #expect(StudioMetrics.sidebarWidth == 304)
         #expect(WorkbenchMetrics.sidebarWidth == 304)
-        #if !FABER_APP_STORE
         #expect(LiveWallMetrics.sidebarWidth == 304)
-        #endif
         #expect(StudioMetrics.inspectorTopPadding == 16)
 
         let vm = makeIsolatedStudioViewModel()
@@ -221,7 +219,6 @@ struct StudioViewModelTests {
         #expect(MacWallpaperMode.desktop.displayName == "Wallpaper")
     }
 
-    #if !FABER_APP_STORE
     @Test("Switching appearance to Dark, Clear, and Tinted preserves distinct non-light imagery after async ictool sync completes")
     @MainActor
     func asyncIctoolPreservesDarkClearTintedAppearances() async throws {
@@ -279,7 +276,6 @@ struct StudioViewModelTests {
         let tintedLuma = meanOpaqueLuminance(of: tintedStudio)
         #expect(lightLuma - tintedLuma > 60.0, "Expected Tinted appearance (luma=\(tintedLuma)) to be substantially distinct from Light (luma=\(lightLuma)) after async ictool sync")
     }
-    #endif
 
     @Test("SystemIconProvider loads all 12 real Apple system icons and produces 256x256 full-bleed iOS crops")
     @MainActor

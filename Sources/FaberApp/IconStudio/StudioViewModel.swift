@@ -1073,7 +1073,7 @@ final class StudioViewModel {
         }
     }
 
-    #if DirectStudio && !FABER_APP_STORE
+    #if DirectStudio
     typealias UpdateRestartPreconditionError = IconSession.UpdateRestartPreconditionError
 
     static var pendingUpdateRecoveryDirectoryURL: URL {

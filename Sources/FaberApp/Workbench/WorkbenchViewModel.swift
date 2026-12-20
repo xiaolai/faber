@@ -34,7 +34,7 @@ final class WorkbenchViewModel {
     var isShowingProjectImporter = false {
         didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
     }
-    #if DirectStudio && !FABER_APP_STORE
+    #if DirectStudio
     var sharingDestination: SharingDestination? {
         didSet { if sharingDestination != nil { focusedGuestKeys = nil } }
     }
@@ -42,7 +42,7 @@ final class WorkbenchViewModel {
 
     // The window's onKeyPress can see keystrokes while its sheet is editing text.
     var stageInputSuspended: Bool {
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         if sharingDestination != nil { return true }
         #endif
         return isShowingProjectImporter
@@ -56,7 +56,7 @@ final class WorkbenchViewModel {
     var activeLens: WorkbenchLens = .focus
     var compareKind: WorkbenchCompareKind = .devices
     var isBrowserCompareActive: Bool {
-        !WorkbenchMode.isAppStoreBuild && activeLens == .compare && compareKind == .browsers
+        activeLens == .compare && compareKind == .browsers
     }
     let browserParity: BrowserParityViewModel
 
@@ -202,7 +202,7 @@ final class WorkbenchViewModel {
     ) {
         let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
         self.manifest = initialManifest
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         let resolvedDaemon = daemonClient ?? AppDaemonBridge()
         #else
         let resolvedDaemon = daemonClient ?? SandboxedAppDaemonBridge()

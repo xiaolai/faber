@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberCore
 import FaberProtocol
 import Foundation
@@ -402,4 +401,3 @@ struct ParityEngineTests {
         }
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
@@ -1257,4 +1256,3 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.pinInspections[targetId] == nil)
     }
 }
-#endif

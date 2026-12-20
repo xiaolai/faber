@@ -2,13 +2,11 @@ import AppKit
 import FaberCore
 import SwiftUI
 
-/// Native macOS Settings (`⌘,`) for Faber Review.
-/// - Direct builds: `Permissions` + `Updates` tabs.
-/// - Mac App Store builds (`-DFABER_APP_STORE`): `Permissions` only (no self-updater).
+/// Native macOS Settings (`⌘,`) for Faber Review (`Permissions` + `Updates` tabs).
 struct FaberSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
     @Bindable var workbenchViewModel: WorkbenchViewModel
-    #if DirectStudio && !FABER_APP_STORE
+    #if DirectStudio
     @Bindable var updateController: FaberUpdateController
     #endif
 
@@ -20,7 +18,7 @@ struct FaberSettingsView: View {
     }
 
     var body: some View {
-        #if DirectStudio && !FABER_APP_STORE
+        #if DirectStudio
         TabView(selection: $selectedTab) {
             FaberPermissionsSettingsView(
                 permissionsManager: permissionsManager,
@@ -197,30 +195,24 @@ struct FaberPermissionsSettingsView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(WorkbenchMode.isAppStoreBuild ? "macOS System Permissions · N/A in App Sandbox" : "macOS System Permissions · Optional (Host-Window Mode)")
+                    Text("macOS System Permissions · Optional (Host-Window Mode)")
                         .font(.subheadline.weight(.semibold))
-                    Text(
-                        WorkbenchMode.isAppStoreBuild
-                            ? "The Mac App Store edition runs inside App Sandbox for Static Design-System Audits, Asset-Binary Audits, Review artifacts, Design Atlas, and App Icon without host TCC permissions."
-                            : "Only needed when inspecting live macOS windows on this Mac. Static audits, Review artifacts, Design Atlas, and App Icon work without these permissions."
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    Text("Only needed when inspecting live macOS windows on this Mac. Static audits, Review artifacts, Design Atlas, and App Icon work without these permissions.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Spacer(minLength: WorkbenchMetrics.spaceSM)
 
-                if !WorkbenchMode.isAppStoreBuild {
-                    Button {
-                        permissionsManager.refreshSystemPermissions()
-                    } label: {
-                        Label("Re-check", systemImage: "arrow.clockwise")
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(permissionsManager.isRefreshingPermissions)
+                Button {
+                    permissionsManager.refreshSystemPermissions()
+                } label: {
+                    Label("Re-check", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(permissionsManager.isRefreshingPermissions)
             }
             .padding(.vertical, 2)
 
@@ -238,7 +230,7 @@ struct FaberPermissionsSettingsView: View {
                                 .font(.callout.weight(.medium))
                             statusPill(
                                 label: status.displayLabel,
-                                color: status.isGranted ? .green : (status == .notApplicableInSandbox ? .secondary : .orange)
+                                color: status.isGranted ? .green : .orange
                             )
                         }
                         Text(perm.benefitCopy)
@@ -249,39 +241,35 @@ struct FaberPermissionsSettingsView: View {
 
                     Spacer(minLength: WorkbenchMetrics.spaceSM)
 
-                    if !WorkbenchMode.isAppStoreBuild {
-                        if !status.isGranted {
-                            Button("Request") {
-                                permissionsManager.requestSystemPermission(perm)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
+                    if !status.isGranted {
+                        Button("Request") {
+                            permissionsManager.requestSystemPermission(perm)
                         }
-
-                        Button("System Settings…") {
-                            permissionsManager.openSystemSettings(for: perm)
-                        }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                         .controlSize(.small)
                     }
-                }
-                .padding(.vertical, 2)
-            }
 
-            if !WorkbenchMode.isAppStoreBuild {
-                HStack {
-                    Text("If macOS asks you to add the app manually, drag Faber Review into the System Settings list.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: WorkbenchMetrics.spaceSM)
-                    Button {
-                        permissionsManager.revealAppInFinder()
-                    } label: {
-                        Label("Reveal App in Finder", systemImage: "app.badge")
+                    Button("System Settings…") {
+                        permissionsManager.openSystemSettings(for: perm)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
+                .padding(.vertical, 2)
+            }
+
+            HStack {
+                Text("If macOS asks you to add the app manually, drag Faber Review into the System Settings list.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: WorkbenchMetrics.spaceSM)
+                Button {
+                    permissionsManager.revealAppInFinder()
+                } label: {
+                    Label("Reveal App in Finder", systemImage: "app.badge")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         } header: {
             Text("macOS System Permissions")
@@ -319,28 +307,22 @@ struct FaberPermissionsSettingsView: View {
 
                 Spacer(minLength: WorkbenchMetrics.spaceSM)
 
-                if !WorkbenchMode.isAppStoreBuild {
-                    Button {
-                        Task {
-                            await workbenchViewModel.connectAndSyncWithDaemon()
-                            await permissionsManager.refreshCompanionStatus(using: workbenchViewModel.daemonClient)
-                        }
-                    } label: {
-                        Label("Re-check", systemImage: "arrow.clockwise")
+                Button {
+                    Task {
+                        await workbenchViewModel.connectAndSyncWithDaemon()
+                        await permissionsManager.refreshCompanionStatus(using: workbenchViewModel.daemonClient)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                } label: {
+                    Label("Re-check", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
             .padding(.vertical, 2)
         } header: {
             Text("Companion Runtime")
         } footer: {
-            if WorkbenchMode.isAppStoreBuild {
-                Text("Live VM streaming (tart, limactl, qemu, adb, playwright) is managed outside App Sandbox via the companion Faber CLI (`faber` / `faberd`). All static audits, asset checks, artifact diffs, Design Atlas, and App Icon tools run directly inside Faber Review.")
-            } else {
-                Text("Faber Review connects to `review.faber.daemon` over its local control and media sockets for live multi-OS streaming and automated matrix captures.")
-            }
+            Text("Faber Review connects to `review.faber.daemon` over its local control and media sockets for live multi-OS streaming and automated matrix captures.")
         }
     }
 
@@ -351,7 +333,6 @@ struct FaberPermissionsSettingsView: View {
         case .connected: .green
         case .checking, .unknown: .secondary
         case .offline: .orange
-        case .sandboxedGuidance: .accentColor
         }
     }
 
@@ -366,8 +347,6 @@ struct FaberPermissionsSettingsView: View {
             return "Connected (\(versionLabel)) · \(activeSessions) active live session\(activeSessions == 1 ? "" : "s")."
         case .offline(let detail):
             return "Daemon offline (\(detail)). Start `faberd` or install via `faber daemon install` for live VM streaming."
-        case .sandboxedGuidance:
-            return "App Store sandbox mode active. Use the companion Faber CLI for live VM captures, then review artifacts and run static/asset audits right here."
         }
     }
 

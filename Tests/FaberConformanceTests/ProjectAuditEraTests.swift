@@ -41,7 +41,6 @@ struct ProjectAuditEraTests {
         #expect(try bridge.run(options: options).exitCode == 3)
     }
 
-    #if !FABER_APP_STORE
     @Test func archivedWebRuleChecksTargetBeforeBaseline() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let objects = root.appending(path: "objects")
@@ -118,5 +117,4 @@ struct ProjectAuditEraTests {
         try FileManager.default.removeItem(at: objects.appending(path: digest))
         #expect(try bridge.run(options: options).exitCode == 3)
     }
-    #endif
 }

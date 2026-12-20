@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import FaberProtocol
 import SQLite3
@@ -1197,4 +1196,3 @@ private struct SwapScriptTestFixture {
         try? FileManager.default.removeItem(at: rootURL)
     }
 }
-#endif

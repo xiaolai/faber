@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 @testable import FaberRuntime
@@ -293,4 +292,3 @@ struct ResourceControlTests {
         #expect(router.governor.usage.reservedBytes == 4 * gib + gib / 2)
     }
 }
-#endif

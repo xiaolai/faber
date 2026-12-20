@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -90,4 +89,3 @@ struct GuestSchedulingTests {
         #expect(try reopened.guestInstance(guest: "isolated")?.state == .released)
     }
 }
-#endif

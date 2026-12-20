@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 import FaberProtocol
 import Foundation
@@ -156,4 +155,3 @@ enum ParityComparison {
         return faber_parity_control_v1(tag, tag.count)
     }
 }
-#endif

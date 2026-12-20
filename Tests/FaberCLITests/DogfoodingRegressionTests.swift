@@ -1,6 +1,4 @@
-#if !FABER_APP_STORE
 import FaberDaemonCore
-#endif
 import FaberProtocol
 import Foundation
 import Testing
@@ -51,7 +49,6 @@ struct DogfoodingRegressionTests {
         #expect((obj["warning"] as? String)?.contains("launchctl kickstart") == true)
     }
 
-    #if !FABER_APP_STORE
     @Test("Repo-wide static audit without --platform fans out across all declared platforms")
     func repoWideStaticAuditMultiPlatform() throws {
         try FaberDaemonClient.$controlModeOverride.withValue("local") {
@@ -297,5 +294,4 @@ struct DogfoodingRegressionTests {
         let t2Tiers = try #require(t2SecondObj["tiers"] as? [String: String])
         #expect(t2Tiers["tier2"] == "PASS")
     }
-    #endif
 }

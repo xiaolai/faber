@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import Testing
 
@@ -309,4 +308,3 @@ struct FaberCLIv2Tests {
         #expect(auditRes.exitCode == 0, "stderr: \(auditRes.stderr)")
     }
 }
-#endif

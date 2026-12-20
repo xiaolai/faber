@@ -1,5 +1,4 @@
 import FaberRust
-#if !FABER_APP_STORE
 import Darwin
 import FaberCore
 import FaberProtocol
@@ -304,4 +303,3 @@ struct MobileRuntimeCanary {
         return .init(passed: ["hdcEmulator", "uiTestScreenCap", "dumpLayout", "verifiedStop"])
     }
 }
-#endif

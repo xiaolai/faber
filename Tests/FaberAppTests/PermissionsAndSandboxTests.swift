@@ -47,7 +47,7 @@ struct PermissionsAndSandboxTests {
         #expect(afterRevoke.grantedFolders.isEmpty)
     }
 
-    @Test("macOS System Permissions report live status in Direct builds and N/A in App Store Sandbox, with valid System Settings URLs")
+    @Test("macOS System Permissions report live status with valid System Settings URLs")
     @MainActor
     func systemPermissionsStateAndDeepLinks() {
         let (suite, defaults) = Self.makeIsolatedDefaults()
@@ -62,14 +62,8 @@ struct PermissionsAndSandboxTests {
             screenRecordingStatusProvider: { false }
         )
 
-        #if !DirectStudio || FABER_APP_STORE
-        #expect(manager.status(for: .accessibility) == .notApplicableInSandbox)
-        #expect(manager.status(for: .screenRecording) == .notApplicableInSandbox)
-        #expect(manager.companionStatus == .sandboxedGuidance)
-        #else
         #expect(manager.status(for: .accessibility) == .granted)
         #expect(manager.status(for: .screenRecording) == .notGranted)
-        #endif
     }
 
     @Test("In-process Static Design-System Audit + Asset-Binary Audit runs cleanly without subprocesses and updates Workbench state")
@@ -140,7 +134,7 @@ struct PermissionsAndSandboxTests {
         #expect(vm.runLedger.first?.kind == "audit.run")
         #expect(vm.lastStaticAuditSummary != nil)
 
-        #if !DirectStudio || FABER_APP_STORE
+        #if !DirectStudio
         await vm.wakeTarget("macosMain")
         #expect(vm.liveRuntimeGuidanceBanner != nil)
         #expect(vm.liveRuntimeGuidanceBanner?.contains("App Sandbox") == true)

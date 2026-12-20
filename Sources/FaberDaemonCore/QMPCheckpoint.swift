@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import Foundation
@@ -96,4 +95,3 @@ final class QMPCheckpoint {
         try requireRunning()
     }
 }
-#endif

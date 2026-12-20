@@ -8,9 +8,6 @@ public actor ParityPreviewDriver {
     public init() {}
 
     public func perform(_ command: ParityCommand) async throws -> ParitySurface? {
-        #if FABER_APP_STORE
-        throw WebTransportFault.unavailable("Playwright preview is excluded from the App Store build.")
-        #else
         if command.action == .scroll {
             guard let fraction = command.scroll, faber_parity_position_v1(0, 0, fraction) else {
                 throw WebTransportFault.unavailable("Use a normalized preview scroll position.")
@@ -94,10 +91,8 @@ public actor ParityPreviewDriver {
             }
             throw error
         }
-        #endif
     }
 
-    #if !FABER_APP_STORE
     private struct Reply: Decodable {
         let surface: ParitySurface?
         let engine: ParityBrowser?
@@ -294,5 +289,4 @@ public actor ParityPreviewDriver {
     rl.once('close', shutdown);
     process.once('SIGTERM', shutdown);
     """#
-    #endif
 }

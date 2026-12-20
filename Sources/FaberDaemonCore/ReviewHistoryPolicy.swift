@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberRust
 import FaberProtocol
 
@@ -75,4 +74,3 @@ struct ReviewReceiptPlan {
         saveOperation = plan.save_operation == 1
     }
 }
-#endif

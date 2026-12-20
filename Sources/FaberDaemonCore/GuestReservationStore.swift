@@ -553,7 +553,6 @@ public final class GuestReservationStore: @unchecked Sendable {
         guard faber_resource_stop_owner_v1(!identity.isEmpty, matches.count == 1) else { throw Failure.staleStopReceipt }
     }
 
-    #if !FABER_APP_STORE
     /// Inspect sibling charges and commit both tiers under one SQLite writer
     /// lock. A crash cannot leave a released lease paired with an active VM
     /// solely because the process died between two independent commits.
@@ -660,7 +659,6 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
         return plan
     }
-    #endif
 
     @discardableResult
     public func markCancelRequested(leaseId: String) throws -> Record {

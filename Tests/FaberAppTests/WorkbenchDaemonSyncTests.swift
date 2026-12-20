@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import AppKit
 import Darwin
 import FaberConformance
@@ -957,4 +956,3 @@ struct WorkbenchDaemonSyncTests {
         #expect(vm.pins.first(where: { $0.pinId == confirmedPin.pinId })?.status == .resolved)
     }
 }
-#endif

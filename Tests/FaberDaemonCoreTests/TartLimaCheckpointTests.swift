@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 @testable import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
@@ -212,4 +211,3 @@ struct TartLimaCheckpointTests {
         #expect(mock.commands.isEmpty)
     }
 }
-#endif

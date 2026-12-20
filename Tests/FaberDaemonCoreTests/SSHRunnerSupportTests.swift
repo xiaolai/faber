@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -361,4 +360,3 @@ struct SSHRunnerSupportTests {
         }
     }
 }
-#endif

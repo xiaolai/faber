@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRuntime
@@ -161,4 +160,3 @@ package final class ScreenSharingLease: @unchecked Sendable {
     }
     deinit { close() }
 }
-#endif

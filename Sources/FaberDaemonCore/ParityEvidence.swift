@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRust
 import Foundation
@@ -130,4 +129,3 @@ struct ParityEvidence {
         return reply
     }
 }
-#endif

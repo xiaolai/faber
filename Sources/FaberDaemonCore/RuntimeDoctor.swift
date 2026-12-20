@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRuntime
@@ -247,4 +246,3 @@ public struct RuntimeDoctor: Sendable {
         return DoctorPlatformReport(record, steps: steps)
     }
 }
-#endif

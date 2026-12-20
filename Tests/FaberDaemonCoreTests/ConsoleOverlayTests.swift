@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 @testable import FaberRuntime
 import Foundation
@@ -77,4 +76,3 @@ struct ConsoleOverlayTests {
         #expect(try restarted.handle("annotation.list", query).decode(ConsoleOverlayState.self).notes == saved.notes)
     }
 }
-#endif

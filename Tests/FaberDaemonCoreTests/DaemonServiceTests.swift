@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import FaberProtocol
 import Synchronization
@@ -165,4 +164,3 @@ struct DaemonServiceTests {
         #expect(fm.fileExists(atPath: currentDaemonPlist.path))
     }
 }
-#endif

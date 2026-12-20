@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 @testable import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
@@ -77,4 +76,3 @@ struct TargetLifecycleCLITests {
         #expect(receipt.platform == "web")
     }
 }
-#endif

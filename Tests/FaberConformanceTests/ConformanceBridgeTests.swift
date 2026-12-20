@@ -17,7 +17,6 @@ struct ConformanceBridgeTests {
         repoRootURL.appendingPathComponent("conformance")
     }
 
-    #if !FABER_APP_STORE
     @Test("GateBridge executes conformance/gate.py --strict and decodes PASS receipt")
     func gateBridgeDecodesPassReceipt() throws {
         let spikeDir = FileManager.default.temporaryDirectory
@@ -406,7 +405,6 @@ struct ConformanceBridgeTests {
         #expect(receipt.verdict == .skipped)
         #expect(receipt.reason == "REMOTE_HOST_REQUIRED")
     }
-    #endif
 
     @Test("Direct bundle builds the CLI and daemon without a Store variant")
     func directBundleConfiguration() throws {

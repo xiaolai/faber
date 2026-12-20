@@ -3,7 +3,6 @@ import Foundation
 import FaberDaemonCore
 import FaberProtocol
 
-#if !FABER_APP_STORE
 // Use private modes even before a newly created file has been chmod'ed.
 umask(0o077)
 do {
@@ -48,7 +47,3 @@ do {
     FileHandle.standardError.write(Data("\(FaberRuntimeProfile.current.daemonName): \(error.localizedDescription)\n".utf8))
     exit(3)
 }
-#else
-FileHandle.standardError.write(Data("faberd is unavailable in App Store builds.\n".utf8))
-exit(3)
-#endif

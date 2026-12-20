@@ -6,7 +6,6 @@ import FaberProtocol
 
 @Suite("WebDriver single-path inspect and act")
 struct WebDriverTests {
-    #if !FABER_APP_STORE
     @Test("CDP frame dimensions determine the input transform independently of display DPR")
     func downsampledCapture() throws {
         var payload: [String: Any] = [
@@ -19,7 +18,6 @@ struct WebDriverTests {
         payload["cssHeight"] = 140
         #expect(throws: (any Error).self) { try PlaywrightBridge.decode(payload) }
     }
-    #endif
 
     @Test("Two contexts share one browser and keep separate cookies")
     func isolatesContexts() async throws {
@@ -183,9 +181,6 @@ struct WebDriverTests {
 
     @Test("BUG-02: a failed daemon exec is OUTCOME_UNKNOWN and does not launch a second browser")
     func failedDaemonExecIsNotReplayed() throws {
-        #if FABER_APP_STORE
-        return
-        #else
         let node = Self.nodeExecutable()
         guard let node else { return }
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("faber-bug02-\(UUID().uuidString)", isDirectory: true)
@@ -241,7 +236,6 @@ struct WebDriverTests {
         #expect(hitLog.components(separatedBy: "/exec").count - 1 == 1)
         let launchLog = (try? String(contentsOf: launches, encoding: .utf8)) ?? ""
         #expect(!launchLog.contains("launch"))
-        #endif
     }
 
     private static func nodeExecutable() -> String? {

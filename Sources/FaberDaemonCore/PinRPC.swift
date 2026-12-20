@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import FaberCore
 import FaberRust
@@ -283,4 +282,3 @@ private struct PinEvidence {
         return try store.put(LayerNormalizer.pngData(from: crop))
     }
 }
-#endif

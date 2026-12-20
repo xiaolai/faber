@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberProtocol
 import FaberRust
 import FaberRuntime
@@ -257,4 +256,3 @@ extension ParityReceipt {
         .init(ok: false, code: "conflict", message: message)
     }
 }
-#endif

@@ -1,4 +1,4 @@
-#if DirectStudio && !FABER_APP_STORE
+#if DirectStudio
 import Foundation
 import Testing
 @testable import FaberApp

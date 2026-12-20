@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRuntime
@@ -399,4 +398,3 @@ struct LocalRuntimeCanary: RuntimeCanary {
     })().catch(() => { process.exitCode = 3 })
     """#
 }
-#endif

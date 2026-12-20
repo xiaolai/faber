@@ -634,7 +634,6 @@ struct LiveAdaptersAndManagerTests {
         #expect(swipeCmd.arguments[1].contains("act.durationMs ?? 250"))
         #expect(swipeCmd.arguments[1].contains("const startTime = Date.now()"))
 
-        #if !FABER_APP_STORE
         // Behavioral Node execution using an in-memory mock playwright module (gated on local node availability)
         let realExec = ProcessCommandExecutor()
         if ToolProber(executor: realExec).probeTool("node", versionArgs: ["--version"]).available {
@@ -703,7 +702,6 @@ struct LiveAdaptersAndManagerTests {
             try #require(hugeEvents.count >= 4)
             #expect((hugeEvents.last?["now"] as? Double) == 31000.0)
         }
-        #endif
     }
 
     // MARK: - iOS Boot-Before-Capture & HarmonyOS Empty-Target Guards (#1902)
@@ -1079,7 +1077,6 @@ struct LiveAdaptersAndManagerTests {
         )
 
         // 1. Valid observable assertions + textured PNG pass GraderBridge verification
-        #if !FABER_APP_STORE
         selector.useBlank = false
         let passReport = try manager.runFlow(
             manifest: manifest,
@@ -1092,7 +1089,6 @@ struct LiveAdaptersAndManagerTests {
         #expect(passReport.ok == true)
         #expect(passReport.steps.first?.assertionResults?.allSatisfy(\.passed) == true)
         #expect(passReport.steps.first?.visualGrade?.verdict == "PASS")
-        #endif
 
         // 2. Contradicted posture layout assertion MUST fail cleanly
         let mismatchReport = try manager.runFlow(
@@ -1116,7 +1112,6 @@ struct LiveAdaptersAndManagerTests {
         #expect(unverifiedReport.steps.first?.ok == false)
 
         // 4. Blank white PNG MUST fail verifyVisual (Shannon entropy < 0.5)
-        #if !FABER_APP_STORE
         selector.useBlank = true
         let blankReport = try manager.runFlow(
             manifest: manifest,
@@ -1128,7 +1123,6 @@ struct LiveAdaptersAndManagerTests {
         )
         #expect(blankReport.ok == false)
         #expect(blankReport.steps.first?.visualGrade?.verdict == "FAIL")
-        #endif
     }
 
     @Test("AndroidLiveAdapter auto-boots avd:<name> or idle AVD headlessly, waits for boot_completed, and resolves real ADB serial")
@@ -1560,7 +1554,6 @@ struct LiveAdaptersAndManagerTests {
         #expect(stopReceipt.ok)
         #expect(!FileManager.default.fileExists(atPath: stateFile.path))
 
-        #if !FABER_APP_STORE
         // Behavioral persistent daemon lifecycle test using an isolated fake playwright module via NODE_PATH
         let realExec = ProcessCommandExecutor()
         if let nodeProbe = try? realExec.execute(RuntimeCommandSpec(executable: "which", arguments: ["node"])),
@@ -1659,7 +1652,6 @@ struct LiveAdaptersAndManagerTests {
             _ = try liveAdapter.stop(sessionId: "web-live-ipc", host: nil)
             #expect(!FileManager.default.fileExists(atPath: liveStateURL.path))
         }
-        #endif
     }
 
     @Test("Wave 3: IOSLiveAdapter tablet iPad selection, zero-idb WDA HTTP transport fallback, and IDB/WDA parsers")

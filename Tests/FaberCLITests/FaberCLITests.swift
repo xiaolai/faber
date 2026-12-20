@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CoreGraphics
 import Foundation
 import FaberCore
@@ -435,4 +434,3 @@ struct FaberCLITests {
         #expect(bigSize.exitCode == 2)
     }
 }
-#endif

@@ -356,13 +356,6 @@ enum HIGImmunityCommands {
 
     /// App Store builds cannot spawn the conformance scripts. The direct build runs them.
     private static func runScript(scriptName: String, arguments: [String], json: Bool) -> CLIOutput {
-        #if FABER_APP_STORE
-        let message = "HIG immunity tools require the direct build."
-        if json, let encoded = try? CLIRunner.encodeJSON(CLIErrorReceipt.make(message: message, exitCode: 3)) {
-            return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: 3)
-        }
-        return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(message)\n", exitCode: 3)
-        #else
         do {
             let output = try ConformanceProcessRunner().run(scriptName: scriptName, arguments: arguments)
             let stdout = String(data: output.stdout, encoding: .utf8) ?? ""
@@ -375,6 +368,5 @@ enum HIGImmunityCommands {
             }
             return CLIOutput(stdout: "", stderr: "\(CLIConstants.toolName): \(message)\n", exitCode: 3)
         }
-        #endif
     }
 }

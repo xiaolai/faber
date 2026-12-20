@@ -92,7 +92,6 @@ struct UnifiedAuditBridgeTests {
         #expect(cwHit?.platforms["web"]?.keyRules.contains("web.target.hit-area") == true)
     }
 
-    #if !FABER_APP_STORE
     @Test("GraderBridge decodes live inspect GeometryNode failures and nil unmeasured contrast")
     func graderBridgeLiveInspectAndUnmeasuredContrast() throws {
         let tempDir = FileManager.default.temporaryDirectory
@@ -318,5 +317,4 @@ struct UnifiedAuditBridgeTests {
         #expect(unsettledReceipt.exitCode == 3)
         #expect(unsettledReceipt.reason == "UNSETTLED_FRAME")
     }
-    #endif
 }

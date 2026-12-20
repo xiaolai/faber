@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import Dispatch
 import FaberProtocol
@@ -281,4 +280,3 @@ private final class Listener {
         }
     }
 }
-#endif

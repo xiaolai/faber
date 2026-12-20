@@ -8,7 +8,7 @@ import CoreGraphics
 import Darwin
 import FaberProtocol
 import Foundation
-#if !FABER_APP_STORE && canImport(Virtualization)
+#if canImport(Virtualization)
 import Virtualization
 #endif
 
@@ -138,7 +138,7 @@ public struct MacOSVMConfigurationSpec: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    #if !FABER_APP_STORE && canImport(Virtualization) && arch(arm64)
+    #if canImport(Virtualization) && arch(arm64)
     /// Constructs a validated `VZVirtualMachineConfiguration` backed by `VZMacOSBootLoader`,
     /// `VZMacPlatformConfiguration`, `VZMacGraphicsDeviceConfiguration`, `VirtioFSMailbox`, and NAT networking.
     public func makeVZConfiguration() throws -> VZVirtualMachineConfiguration {
@@ -415,7 +415,6 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         let isAlreadyRunning = isTartVMRunning(vmName: vmName, host: nil)
         if !isAlreadyRunning {
             let startSpec = try buildStartCommand(vmName: vmName, host: nil)
-            #if !FABER_APP_STORE
             if executor is ProcessCommandExecutor {
                 // Tart stays attached for the VM lifetime. Return only when
                 // the named headless guest is observed running.
@@ -430,9 +429,6 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             } else {
                 try executor.executeChecked(startSpec)
             }
-            #else
-            try executor.executeChecked(startSpec)
-            #endif
         }
 
         var localMeta: [String: String] = [

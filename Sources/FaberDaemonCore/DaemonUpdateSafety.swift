@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import FaberCore
 import Foundation
 
@@ -14,4 +13,3 @@ public enum DaemonUpdateSafety {
         }.value
     }
 }
-#endif

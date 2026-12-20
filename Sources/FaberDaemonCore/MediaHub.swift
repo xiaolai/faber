@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Dispatch
 import FaberProtocol
 import FaberRust
@@ -338,4 +337,3 @@ private final class Subscriber: Sendable {
         }
     }
 }
-#endif

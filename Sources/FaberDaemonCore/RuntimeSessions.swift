@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import FaberProtocol
 import FaberCore
@@ -1476,4 +1475,3 @@ private struct W3CSessionRegistrationAdapter: LiveSurfaceAdapter {
         throw LiveRuntimeError.invalidInput("Formal W3C WebDriver sessions capture through WebDriverPool.")
     }
 }
-#endif

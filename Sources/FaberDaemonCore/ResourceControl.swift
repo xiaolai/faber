@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import FaberRust
@@ -1933,4 +1932,3 @@ private extension UInt64 {
         return overflow ? .max : result
     }
 }
-#endif

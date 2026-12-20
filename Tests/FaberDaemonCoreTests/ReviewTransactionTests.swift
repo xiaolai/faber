@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Foundation
 import Testing
 import FaberRust
@@ -74,4 +73,3 @@ struct ReviewTransactionTests {
         #expect(try reserve("two", 1, profile: "stable"))
     }
 }
-#endif

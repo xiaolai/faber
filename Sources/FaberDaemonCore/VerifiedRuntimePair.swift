@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import CryptoKit
 import Darwin
 import FaberProtocol
@@ -165,4 +164,3 @@ struct VerifiedRuntimePair {
         try fm.moveItem(at: stage, to: current)
     }
 }
-#endif

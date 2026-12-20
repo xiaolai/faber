@@ -97,7 +97,6 @@ struct MobileProvisioningTests {
         #expect(Set(HarmonyDownloads.scan(f.downloads).map(\.lastPathComponent)) == Set(keep))
     }
 
-    #if !FABER_APP_STORE
     @Test("The native FSEvents watcher resumes on a completed download in an isolated directory")
     func watchDownloads() throws {
         let f = Fixture()
@@ -490,5 +489,4 @@ struct MobileProvisioningTests {
         #expect(config.importImage(platform: "android", path: archive.path, execute: true).exitCode == 5)
         #expect(f.commands.calls.isEmpty)
     }
-    #endif
 }

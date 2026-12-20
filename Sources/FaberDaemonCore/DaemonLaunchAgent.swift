@@ -1,4 +1,3 @@
-#if !FABER_APP_STORE
 import Darwin
 import FaberProtocol
 import Foundation
@@ -103,4 +102,3 @@ enum DaemonLaunchAgent {
         return process.terminationStatus == 0
     }
 }
-#endif

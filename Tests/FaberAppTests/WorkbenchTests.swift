@@ -9,19 +9,12 @@ import Testing
 
 @Suite("Faber 1.0 Operate Workbench Tests (Wave 1, #2072)")
 struct WorkbenchTests {
-    @Test("App Store and Direct builds both ship full 2-mode shell with zero daemon/runtime/process coupling in MAS")
+    @Test("Direct build ships full 2-mode shell with zero Process() or WebKit coupling in FaberApp")
     func distributionGatingAndZeroLegacyOrProcessCoupling() throws {
-        #if FABER_APP_STORE
-        #expect(WorkbenchMode.isAppStoreBuild == true)
-        #expect(WorkbenchMode.availableModes == [.workbench, .designAtlas])
-        #expect(WorkbenchMode.applicationDisplayTitle == "Faber Review")
-        #else
-        #expect(WorkbenchMode.isAppStoreBuild == false)
         #expect(WorkbenchMode.availableModes == [.workbench, .designAtlas])
         #expect(WorkbenchMode.workbench.displayName == "Workbench")
         #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
-        #endif
         #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon])
         #expect(WorkbenchMode.applicationSubtitle == "A workbench for Producers")
         #expect(WorkbenchMode.websiteURL.absoluteString == "https://faber.review")
@@ -31,8 +24,6 @@ struct WorkbenchTests {
         // Static hygiene invariant across Sources/FaberApp/:
         // 1. Zero Process() calls
         // 2. Zero WKWebView / import WebKit
-        // 3. Zero unguarded FaberDaemonCore / FaberRuntime imports outside #if !FABER_APP_STORE
-        //    (FaberConformance is linked into both Direct and MAS for Design Atlas + in-process static/asset audits)
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -50,32 +41,9 @@ struct WorkbenchTests {
             #expect(!codeOnly.contains("Process("), "Process() forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("WKWebView"), "WKWebView forbidden in Sources/FaberApp (\(name))")
             #expect(!codeOnly.contains("import WebKit"), "WebKit forbidden in Sources/FaberApp (\(name))")
-
-            var depth = 0
-            var nonAppStoreDepth = 0
-            for raw in lines {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                if line.hasPrefix("//") { continue }
-                if line.hasPrefix("#if ") {
-                    depth += 1
-                    if line.contains("!FABER_APP_STORE") && nonAppStoreDepth == 0 {
-                        nonAppStoreDepth = depth
-                    }
-                    continue
-                } else if line.hasPrefix("#endif") {
-                    if nonAppStoreDepth == depth { nonAppStoreDepth = 0 }
-                    depth = max(0, depth - 1)
-                    continue
-                }
-                if line.hasPrefix("import FaberDaemonCore")
-                    || line.hasPrefix("import FaberRuntime") {
-                    #expect(nonAppStoreDepth > 0, "Direct-studio import '\(line)' in \(name) must be inside #if !FABER_APP_STORE")
-                }
-            }
         }
     }
 
-    #if !FABER_APP_STORE
     @Test("Direct build exposes WorkbenchLens (Cmd+1/2/3), device-class filtering, Fit vs 1:1, radio overlays 0..3, Space hold, and Esc clear")
     @MainActor
     func workbenchLensesDeviceFilteringScaleOverlaysAndShortcuts() throws {
@@ -876,5 +844,4 @@ struct WorkbenchTests {
         )
         _ = mainView.body
     }
-    #endif
 }
