@@ -5,12 +5,15 @@ import Foundation
 /// Source backing a tile in the Icon Studio multi-icon Compare grid.
 enum IconCompareSource: Equatable {
     case liveStudio
+    case unavailable(URL?)
     case snapshot(image: CGImage, capturedAt: Date, fileURL: URL? = nil)
     case discoveredProjectIcon(icon: DiscoveredProjectIcon, image: CGImage)
     case importedFile(url: URL, image: CGImage)
 
     static func == (lhs: IconCompareSource, rhs: IconCompareSource) -> Bool {
         switch (lhs, rhs) {
+        case (.unavailable(let lhs), .unavailable(let rhs)):
+            return lhs == rhs
         case (.liveStudio, .liveStudio):
             return true
         case (.snapshot(_, let lDate, let lURL), .snapshot(_, let rDate, let rURL)):
@@ -33,14 +36,14 @@ enum IconCompareSource: Equatable {
         switch self {
         case .discoveredProjectIcon, .importedFile:
             return true
-        case .liveStudio, .snapshot:
+        case .liveStudio, .snapshot, .unavailable:
             return false
         }
     }
 
     var staticImage: CGImage? {
         switch self {
-        case .liveStudio:
+        case .liveStudio, .unavailable:
             return nil
         case .snapshot(let image, _, _),
              .discoveredProjectIcon(_, let image),
@@ -53,6 +56,8 @@ enum IconCompareSource: Equatable {
         switch self {
         case .liveStudio:
             return nil
+        case .unavailable(let url):
+            return url
         case .snapshot(_, _, let url):
             return url
         case .discoveredProjectIcon(let icon, _):

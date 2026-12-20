@@ -304,8 +304,13 @@ public enum IconComparisonBoard {
         let id = UUID()
         let path = try url.map { try writeSnapshotPNG(image, id: id, relativeTo: $0) }
         let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let number = state.items.lazy.filter { $0.kind == .snapshot }.count + 1
-        let record = IconCompareRecord(id: id, title: label.isEmpty ? "Snapshot #\(number)" : label, subtitle: subtitle,
+        let prefix = "Snapshot #"
+        let maximum = state.items.lazy.compactMap { row -> UInt64? in
+            guard row.kind == .snapshot, row.title.hasPrefix(prefix) else { return nil }
+            return UInt64(row.title.dropFirst(prefix.count))
+        }.max() ?? 0
+        let next = maximum == UInt64.max ? id.uuidString : String(maximum + 1)
+        let record = IconCompareRecord(id: id, title: label.isEmpty ? prefix + next : label, subtitle: subtitle,
             pixelWidth: image.width, pixelHeight: image.height, kind: .snapshot, sourcePath: path?.path, isPinned: pinned)
         guard state.apply(.snapshot, candidate: record) else { throw CocoaError(.fileWriteUnknown) }
         return record
