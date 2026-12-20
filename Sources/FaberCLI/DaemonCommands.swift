@@ -82,21 +82,45 @@ enum OrthogonalCommands {
                 listed = true
             }
             let errors = try LiveWallStateStore().errorsReport(limit: 10)
-            let healthy = faber_cmd_health_v1(
+            let evictionError = (healthObj["evictionError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            var runtimeErrors = (healthObj["runtimeErrors"] as? [String]) ?? []
+            if let evictionError, !runtimeErrors.contains(where: { $0.contains(evictionError) }) {
+                runtimeErrors.insert("eviction: \(evictionError)", at: 0)
+            }
+            if let readError = errors.readError, !readError.isEmpty,
+               !runtimeErrors.contains(where: { $0.contains(readError) }) {
+                runtimeErrors.append("gui.state: \(readError)")
+            }
+            if let lastError = errors.lastErrorMessage, !lastError.isEmpty,
+               !runtimeErrors.contains(where: { $0.contains(lastError) }) {
+                runtimeErrors.append("gui.banner: \(lastError)")
+            }
+            for platformError in errors.platformErrors {
+                let entry = "gui.\(platformError.platform.rawValue): \(platformError.message)"
+                if !runtimeErrors.contains(entry) { runtimeErrors.append(entry) }
+            }
+            let daemonHealthy = faber_cmd_health_v1(
                 (healthObj["pid"] as? Int ?? 0) > 0, healthObj["ok"] as? Bool != false,
                 daemonVersion?.isEmpty == false
             )
+            let hasRuntimeErrors = evictionError != nil || !runtimeErrors.isEmpty
+            let healthy = daemonHealthy && !hasRuntimeErrors
             let inventory = inventoryResult(
                 listed: listed, active: states.contains(1), errors: errors, current: !drift.mismatch,
                 healthy: healthy, valid: !states.contains(2)
             )
+            let verdict = !inventory.ok ? "FAIL" : (!listed ? "INCONCLUSIVE" : "INVENTORY")
+            let totalActiveErrors = max(errors.activeErrorCount, (healthObj["activeErrorCount"] as? Int) ?? 0)
+                + (evictionError != nil && (healthObj["activeErrorCount"] as? Int ?? 0) == 0 ? 1 : 0)
             var payload: [String: Any] = [
                 "ok": inventory.ok,
                 "status": inventory.status,
+                "verdict": verdict,
                 "verified": false,
                 "scope": "daemonAndDiagnostics",
                 "sessionListAvailable": listed,
-                "activeErrorCount": errors.activeErrorCount,
+                "activeErrorCount": totalActiveErrors,
+                "runtimeErrors": runtimeErrors,
                 "workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(errors.workbench)),
                 "mode": "daemon",
                 "profile": FaberRuntimeProfile.current.kind.rawValue,
@@ -129,15 +153,28 @@ enum OrthogonalCommands {
         }
         let encodedRows = try JSONSerialization.jsonObject(with: JSONEncoder().encode(rows))
         let errors = try LiveWallStateStore().errorsReport(limit: 10)
-        let inventory = inventoryResult(listed: true, active: !rows.isEmpty, errors: errors, current: true, healthy: true)
+        var localRuntimeErrors: [String] = []
+        if let readError = errors.readError, !readError.isEmpty {
+            localRuntimeErrors.append("gui.state: \(readError)")
+        }
+        if let lastError = errors.lastErrorMessage, !lastError.isEmpty {
+            localRuntimeErrors.append("gui.banner: \(lastError)")
+        }
+        for platformError in errors.platformErrors {
+            localRuntimeErrors.append("gui.\(platformError.platform.rawValue): \(platformError.message)")
+        }
+        let inventory = inventoryResult(listed: true, active: !rows.isEmpty, errors: errors, current: true,
+                                        healthy: localRuntimeErrors.isEmpty)
         let payload: [String: Any] = [
             "ok": inventory.ok,
             "status": inventory.status,
+            "verdict": inventory.ok ? "INVENTORY" : "FAIL",
             "verified": false,
             "inventoryAvailable": true,
             "mode": "local",
             "scope": "localInventory",
             "activeErrorCount": errors.activeErrorCount,
+            "runtimeErrors": localRuntimeErrors,
             "workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(errors.workbench)),
             "profile": FaberRuntimeProfile.current.kind.rawValue,
             "version": CLIConstants.version,

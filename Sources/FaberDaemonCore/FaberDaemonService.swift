@@ -730,6 +730,30 @@ final class DaemonRouter: Sendable {
     private func health() throws -> JSONValue {
         let all = try ledger.sessions(includeSuspended: true)
         let usage = governor.usage
+        let eviction = evictionError.withLock { $0 }
+        let refreshErrors = linuxRefreshErrors.withLock { $0 }
+        let wall = LiveWallStateStore(fileURL: paths == .standard ? nil :
+            paths.rootURL.appendingPathComponent("live-wall-state.json"))
+        let guiErrors = (try? wall.errorsReport(limit: 10)) ?? .empty(stateFilePath: wall.fileURL.path)
+        var runtimeErrors: [String] = []
+        if let eviction, !eviction.isEmpty {
+            runtimeErrors.append("eviction: \(eviction)")
+        }
+        for (session, message) in refreshErrors.sorted(by: { $0.key < $1.key }) where !message.isEmpty {
+            runtimeErrors.append("session(\(session)): \(message)")
+        }
+        if let readError = guiErrors.readError, !readError.isEmpty {
+            runtimeErrors.append("gui.state: \(readError)")
+        }
+        if let lastError = guiErrors.lastErrorMessage, !lastError.isEmpty {
+            runtimeErrors.append("gui.banner: \(lastError)")
+        }
+        for platformError in guiErrors.platformErrors {
+            runtimeErrors.append("gui.\(platformError.platform.rawValue): \(platformError.message)")
+        }
+        let workbenchErrorCount = guiErrors.workbench?.errorCount ?? 0
+        let totalActiveErrors = guiErrors.activeErrorCount + (eviction?.isEmpty == false ? 1 : 0) + refreshErrors.values.filter { !$0.isEmpty }.count
+        let hasErrors = totalActiveErrors > 0 || workbenchErrorCount > 0 || !runtimeErrors.isEmpty
         return .object([
             "pid": .integer(Int64(getpid())), "version": .string("0.4.1"),
             "profile": .string(FaberRuntimeProfile.current.kind.rawValue),
@@ -738,7 +762,13 @@ final class DaemonRouter: Sendable {
             "usedMemoryBytes": .unsigned(usage.reservedBytes),
             "activeHeavyVMs": .integer(Int64(usage.activeHeavyVMs)),
             "resources": try JSONValue(encoding: usage), "sessionsCount": .integer(Int64(all.count)),
-            "evictionError": evictionError.withLock { $0.map(JSONValue.string) ?? .null }
+            "evictionError": eviction.map(JSONValue.string) ?? .null,
+            "activeErrorCount": .integer(Int64(totalActiveErrors)),
+            "guiActiveErrorCount": .integer(Int64(guiErrors.activeErrorCount)),
+            "workbenchErrorCount": .integer(Int64(workbenchErrorCount)),
+            "runtimeErrors": .array(runtimeErrors.map(JSONValue.string)),
+            "healthStatus": .string(hasErrors ? "FAIL" : "INVENTORY"),
+            "verified": .bool(false)
         ])
     }
 

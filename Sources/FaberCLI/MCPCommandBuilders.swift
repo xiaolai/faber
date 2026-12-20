@@ -17,7 +17,7 @@ extension MCPServer {
             guard arguments.allSatisfy({ key, value in
                 key == "op" || key == "request" || (value is NSNull && [
                     "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
-                    "action", "url", "platform", "device", "bundleId", "posture", "manifest", "route",
+                    "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "route",
                     "routeId", "background", "priority", "width", "height", "theme"
                 ].contains(key))
             }) else {
@@ -32,9 +32,14 @@ extension MCPServer {
         case "input", "console.input":
             return try PreviewInputCommand.build(arguments)
         case "smoke":
+            let parity = (arguments["parity"] as? Bool) == true
+            let faultMatrix = (arguments["faultMatrix"] as? Bool) == true
+            if parity || faultMatrix {
+                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix))
+            }
             guard let target = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]),
                   let path = MCPTransport.nonEmptyString(arguments["manifest"]) else {
-                throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest.")
+                throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest, or set parity/faultMatrix to true.")
             }
             return .target(.smoke(id: target, manifest: path))
         case "list":
