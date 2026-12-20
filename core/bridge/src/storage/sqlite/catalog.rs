@@ -170,6 +170,11 @@ catalog! {
     // GuestReservationStore
     ("bootGeneration", 0) => c"SELECT value FROM reservation_meta WHERE key='boot_generation'",
     ("setBootGeneration", 1) => c"UPDATE reservation_meta SET value=? WHERE key='boot_generation'",
+    ("carryPendingStarts", 2) => c"UPDATE guest_reservations SET boot_generation=? WHERE boot_generation=?
+        AND host='local' AND workload_kind='vmGuest' AND state='reserving' AND job_id='vm-start-' || guest",
+    ("carryStartingInstances", 2) => c"UPDATE guest_instances SET boot_generation=?1 WHERE boot_generation=?2
+        AND host='local' AND guest IN (SELECT guest FROM guest_reservations WHERE host='local'
+        AND workload_kind='vmGuest' AND state='reserving' AND job_id='vm-start-' || guest AND boot_generation=?1)",
     ("hostTotals", 2) => c"SELECT
           (SELECT COALESCE(SUM(host_ram_reserved_bytes),0) FROM guest_instances
             WHERE host=?1 AND guest<>?2 AND state IN ('reserving','running','paused','unverified','reprobeRequired')),

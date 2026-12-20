@@ -862,7 +862,7 @@
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
     "role": "adapter",
-    "sha256": "5df9f4affc1934356ffce87712068d4bb53f4a37035f1f55293efa0615b188ed"
+    "sha256": "278966ba5a85f3bbd8f1d5f7e2932bbe00f451f2a88815e1baf747cad1f37041"
   },
   "Sources/FaberDaemonCore/GuestScheduling.swift": {
     "reason": "Adapts checkpoint and queue states to Rust, validates wire tags and decodes selected effects.",
@@ -877,7 +877,7 @@
   "Sources/FaberDaemonCore/LedgerStatement.swift": {
     "reason": "Maps journal operations to the Rust SQL catalog.",
     "role": "contract",
-    "sha256": "a82901e023094b38931c68d0b6dac56ebad0a27a622019615abd03b3031417fe"
+    "sha256": "bdfb78819de12112e23be02e661a7a22feda7b7460b0e7f43c379b594b0cb244"
   },
   "Sources/FaberDaemonCore/LinuxPreview.swift": {
     "reason": "Binds console identity independently of visible accessibility nodes.",
@@ -967,7 +967,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "8015c7458956ee1ae280ca94e619092b57b71959d73cc9fb4bb8d971d57e614a"
+    "sha256": "4ecf38ba42c9bd619bf39bd9693c9113f4a3abcc805439a6dc8fff5b1c976008"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1627,7 +1627,7 @@
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
     "role": "contract",
-    "sha256": "f00f1307a1e931bafb487527344bedbd0fb06910c65aa37532b21343561d1fb8"
+    "sha256": "c523a1d84d66d174192812f6fc2dcc5a3b078b47b17822e3954f41d3e936c353"
   },
   "Sources/FaberRust/include/FaberRust.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

@@ -62,6 +62,8 @@ enum LedgerStatement: String, CaseIterable {
     // GuestReservationStore
     case bootGeneration
     case setBootGeneration
+    case carryPendingStarts
+    case carryStartingInstances
     case hostTotals
     case markReservationUnverified
     case insertReservation

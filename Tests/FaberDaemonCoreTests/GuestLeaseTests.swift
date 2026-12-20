@@ -62,6 +62,93 @@ struct GuestLeaseTests {
         #expect(scheduler.governor.usage.reservedBytes == baseline)
     }
 
+    private func peer(_ dir: URL) throws -> GuestScheduler {
+        GuestScheduler(governor: ResourceGovernor(physicalRAM: 32 * gib, capacity: { _ in .max }),
+            store: try GuestReservationStore(url: dir.appendingPathComponent("guest-reservations.sqlite")))
+    }
+
+    @Test(arguments: [true, false])
+    func daemonRecoveryPreservesPendingCLIStart(alive: Bool) throws {
+        let (cli, dir) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let guest = "vm:linux:gnome"
+        let id = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        let app = try peer(dir)
+        _ = try app.recover(probe: { _ in alive ? .alive : .unknown })
+        #expect(try cli.store.record(leaseId: id)?.state == .reserving)
+        #expect(app.activeForegroundLeaseId(on: guest) == id)
+        let request = GuestJobRequest(guest: guest, platform: .linux, workloadKind: .vmGuest,
+            jobId: "viewer", hostGuestRAMBytes: gib, requiresExclusiveForeground: true)
+        #expect(app.dryRun(request, at: dir).availability == .queued)
+        try cli.confirmVMStarted(leaseId: id, guestId: guest, configuredRAMBytes: gib,
+                                 processId: nil, processIdentity: guest)
+        #expect(app.dryRun(request, at: dir).availability == .available)
+        #expect(app.activeForegroundLeaseId(on: guest) == nil)
+        guard case .admitted(let viewer) = try app.submit(request, at: dir) else {
+            Issue.record("Warm guest was blocked by a finished CLI launch")
+            return
+        }
+        #expect(viewer.reusedGuest && viewer.hostRAMReservedBytes == 0)
+        #expect(app.governor.guestInternalUsage(for: guest).activeWorkloadIds == [viewer.leaseId])
+        #expect(app.governor.usage.reservedBytes == cli.governor.usage.reservedBytes)
+    }
+
+    @Test func externalStopAndReplacementRefreshCachedOwner() throws {
+        let (cli, dir) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let guest = "vm:linux:kde"
+        let first = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        let app = try peer(dir)
+        _ = try app.recover(probe: { _ in .alive })
+        #expect(app.activeForegroundLeaseId(on: guest) == first)
+        try cli.confirmVMStopped(platform: .linux, guestId: guest, verified: true)
+        let second = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        #expect(app.activeForegroundLeaseId(on: guest) == second)
+        try cli.confirmVMStarted(leaseId: second, guestId: guest, configuredRAMBytes: gib,
+                                 processId: nil, processIdentity: guest)
+        #expect(app.activeForegroundLeaseId(on: guest) == nil)
+        let request = GuestJobRequest(guest: guest, jobId: "viewer", hostGuestRAMBytes: gib)
+        #expect(app.dryRun(request, at: dir).availability == .available)
+    }
+
+    @Test func staleProbeCannotUndoConcurrentCLIConfirmation() throws {
+        let (cli, dir) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let guest = "vm:linux:gnome"
+        let id = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        let app = try peer(dir)
+        let ram = gib
+        _ = try app.recover(probe: { row in
+            if row.leaseId == id {
+                do {
+                    try cli.confirmVMStarted(leaseId: id, guestId: guest, configuredRAMBytes: ram,
+                                             processId: nil, processIdentity: guest)
+                } catch { Issue.record(error) }
+            }
+            return .exited
+        })
+        #expect(try cli.store.record(leaseId: id)?.state == .released)
+        #expect(try cli.store.guestInstance(guest: guest)?.state == .running)
+        #expect(app.activeForegroundLeaseId(on: guest) == nil)
+        #expect(app.governor.usage.reservedBytes == cli.governor.usage.reservedBytes)
+    }
+
+    @Test func confirmedDeadStartCannotBeResurrected() throws {
+        let (cli, dir) = try makeScheduler()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let guest = "vm:linux:kde"
+        let id = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: gib, at: dir)
+        let app = try peer(dir)
+        let report = try app.recover(probe: { _ in .exited })
+        #expect(report.releasedConfirmedDead == [id])
+        #expect(throws: GuestReservationStore.Failure.self) {
+            try cli.confirmVMStarted(leaseId: id, guestId: guest, configuredRAMBytes: gib,
+                                     processId: nil, processIdentity: guest)
+        }
+        #expect(try cli.store.guestInstance(guest: guest)?.state == .released)
+        #expect(app.activeForegroundLeaseId(on: guest) == nil)
+    }
+
     @Test func independentWorkbenchCanReuseBothCLIGuests() throws {
         let (cli, dir) = try makeScheduler(physicalRAMGiB: 16)
         defer { try? FileManager.default.removeItem(at: dir) }

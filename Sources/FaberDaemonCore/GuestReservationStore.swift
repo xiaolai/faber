@@ -42,6 +42,9 @@ public final class GuestReservationStore: @unchecked Sendable {
         public let platform: FaberPlatform
         public let workloadKind: ResourceGovernor.WorkloadKind
         public let bootGeneration: UInt64
+        var pendingVMStart: Bool {
+            host == "local" && workloadKind == .vmGuest && jobId == "vm-start-\(guest)" && state == .reserving
+        }
         public let jobId: String
         public let leaseId: String
         public var ramReservedBytes: UInt64
@@ -209,6 +212,11 @@ public final class GuestReservationStore: @unchecked Sendable {
             }
             let next = current &+ 1
             try query(.setBootGeneration, [String(next)])
+            // A CLI launch can straddle daemon boot. Move both rows together so
+            // the launcher can acknowledge the same lease without a fencing gap.
+            let generation = [String(next), String(current)]
+            try query(.carryPendingStarts, generation)
+            try query(.carryStartingInstances, generation)
             return next
         }
     }
@@ -559,33 +567,78 @@ public final class GuestReservationStore: @unchecked Sendable {
                     current.processIdentity == record.processIdentity, current.processId == record.processId) else {
                 throw Failure.staleStopReceipt
             }
-            guard current.state.holdsResources else { return nil }
-            let siblings = try query(.siblingStates, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
-                    guard let raw = row[0], let state = ReservationState(rawValue: raw) else {
-                        throw Failure.invalidRecord("Invalid guest reservation state")
-                    }
-                    return state
-                }
-            let plan = try GuestScheduling.exit(verified: verified, cancelled: current.cancelRequested,
-                release: releaseHostIfIdle, queued: siblings.contains(.queued),
-                occupied: siblings.contains(where: \.holdsResources))
-            if let expectedLiveStop {
-                try validateLiveStopUnlocked(expectedLiveStop, current: current, next: plan.state)
-            }
-            let now = String(nowMs())
-            if plan == .retain {
-                try query(.flagUnverified,
-                          [now, current.leaseId])
-            } else {
-                try query(.clearReservationResources, [plan.state.rawValue, now, current.leaseId])
-            }
-            let update = faber_resource_sync_instance_v1(plan == .retain, plan.releaseHostIfIdle)
-            if update != 0 {
-                try query(.setInstanceState,
-                          [update == 1 ? "unverified" : "released", now, current.host, current.guest])
-            }
-            return plan
+            return try settleUnlocked(current, verified: verified, releaseHostIfIdle: releaseHostIfIdle,
+                                      expectedLiveStop: expectedLiveStop)
         }
+    }
+
+    enum StartupRecovery: UInt8 { case ordinary, pending, dead, superseded }
+
+    func reconcileStartup(_ snapshot: Record, exited: Bool) throws -> StartupRecovery {
+        guard snapshot.pendingVMStart else { return .ordinary }
+        return try transaction {
+            let current = try fetchRecordUnlocked(leaseId: snapshot.leaseId)
+            let action = faber_startup_recover_v1(snapshot.pendingVMStart, current == snapshot, exited)
+            guard let result = StartupRecovery(rawValue: action) else {
+                throw Failure.invalidRecord("Invalid startup recovery decision")
+            }
+            if result == .dead {
+                _ = try settleUnlocked(snapshot, verified: true, releaseHostIfIdle: true, expectedLiveStop: nil)
+            }
+            return result
+        }
+    }
+
+    /// Make guest readiness and the release of the launch display one commit.
+    func completeStartup(leaseId: String, guest: String, ram: UInt64, pid: Int32?, identity: String?) throws -> Record {
+        try transaction {
+            guard let launch = try fetchRecordUnlocked(leaseId: leaseId), launch.pendingVMStart,
+                  launch.guest == guest, !launch.cancelRequested,
+                  launch.bootGeneration == (try bootGenerationUnlocked()),
+                  var instance = try fetchGuestInstanceUnlocked(host: launch.host, guest: guest),
+                  instance.bootGeneration == launch.bootGeneration, instance.state.holdsResources else {
+                throw Failure.invalidRecord("Expected the guest's pending VM start reservation.")
+            }
+            instance.state = .running
+            instance.configuredRAMBytes = ram
+            instance.hostRAMReservedBytes = ResourceGovernor.Reservation(platform: launch.platform, guestRAMBytes: ram).ramBytes
+            instance.processId = pid
+            instance.processIdentity = identity
+            instance.updatedAtMs = nowMs()
+            _ = try upsertGuestInstanceUnlocked(instance)
+            _ = try settleUnlocked(launch, verified: true, releaseHostIfIdle: false, expectedLiveStop: nil)
+            return launch
+        }
+    }
+
+    private func settleUnlocked(_ current: Record, verified: Bool, releaseHostIfIdle: Bool,
+                                expectedLiveStop: Record?) throws -> GuestScheduling.Exit? {
+        guard current.state.holdsResources else { return nil }
+        let siblings = try query(.siblingStates, [current.host, current.guest, current.leaseId]).map { row -> ReservationState in
+                guard let raw = row[0], let state = ReservationState(rawValue: raw) else {
+                    throw Failure.invalidRecord("Invalid guest reservation state")
+                }
+                return state
+            }
+        let plan = try GuestScheduling.exit(verified: verified, cancelled: current.cancelRequested,
+            release: releaseHostIfIdle, queued: siblings.contains(.queued),
+            occupied: siblings.contains(where: \.holdsResources))
+        if let expectedLiveStop {
+            try validateLiveStopUnlocked(expectedLiveStop, current: current, next: plan.state)
+        }
+        let now = String(nowMs())
+        if plan == .retain {
+            try query(.flagUnverified,
+                      [now, current.leaseId])
+        } else {
+            try query(.clearReservationResources, [plan.state.rawValue, now, current.leaseId])
+        }
+        let update = faber_resource_sync_instance_v1(plan == .retain, plan.releaseHostIfIdle)
+        if update != 0 {
+            try query(.setInstanceState,
+                      [update == 1 ? "unverified" : "released", now, current.host, current.guest])
+        }
+        return plan
     }
     #endif
 

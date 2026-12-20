@@ -910,17 +910,18 @@ public final class GuestScheduler: Sendable {
         )
     }
 
-    /// Zero-side-effect preflight. Never writes to SQLite, mutates queues, or holds any reservation.
+    /// Refresh closed cache entries only. Never writes to SQLite, mutates queues, or takes a reservation.
     public func dryRun(_ request: GuestJobRequest, at url: URL? = nil) -> ResourceGovernor.PreflightResult {
         stateLock.withLock {
             let key = Self.guestKey(host: request.host, guest: request.guest)
-            let activeFG = resolveActiveForegroundJob(
-                host: request.host,
-                guest: request.guest,
-                key: key,
-                bootGeneration: try? store.currentBootGeneration()
-            )
             let budget = request.workloadBudget(leaseId: "dryrun-\(request.jobId)")
+            let activeFG: String?
+            do {
+                activeFG = try foregroundOwner(host: request.host, guest: request.guest, key: key)?.jobId
+            } catch {
+                return governor.dryRun(budget, at: url ?? volumeURL)
+                    .denied("Cannot verify shared guest ownership", unavailable: true)
+            }
             let result = governor.dryRun(budget, at: url ?? volumeURL, activeForegroundJob: activeFG)
             guard result.availability == .available else { return result }
             do {
@@ -947,12 +948,7 @@ public final class GuestScheduler: Sendable {
             let leaseId = UUID().uuidString
             let bootGen = try store.currentBootGeneration()
             let key = Self.guestKey(host: request.host, guest: request.guest)
-            let activeFG = resolveActiveForegroundJob(
-                host: request.host,
-                guest: request.guest,
-                key: key,
-                bootGeneration: bootGen
-            )
+            let activeFG = try foregroundOwner(host: request.host, guest: request.guest, key: key)?.jobId
             let budget = request.workloadBudget(leaseId: leaseId)
             let preflight = governor.dryRun(budget, at: targetURL, activeForegroundJob: activeFG)
 
@@ -1257,10 +1253,11 @@ public final class GuestScheduler: Sendable {
     public func activeForegroundLeaseId(on guest: String, host: String = "local") -> String? {
         stateLock.withLock {
             let key = Self.guestKey(host: host, guest: guest)
-            if let local = state.withLock({ $0.foregroundHolderByGuest[key] }) {
-                return local
+            do {
+                return try foregroundOwner(host: host, guest: guest, key: key)?.leaseId
+            } catch {
+                return state.withLock { $0.foregroundHolderByGuest[key] }
             }
-            return try? store.activeForegroundRecord(host: host, guest: guest)?.leaseId
         }
     }
 
@@ -1345,6 +1342,31 @@ public final class GuestScheduler: Sendable {
                     zero: record.ramReservedBytes == 0 && record.guestInternalRAMBytes == 0,
                     cancelled: record.cancelRequested
                 ) { probe(record) }
+
+                switch try store.reconcileStartup(record, exited: next == .released || next == .cancelled) {
+                case .ordinary: break
+                case .pending:
+                    recoverIntoGovernor(record, state: .running, instance: guestInstance)
+                    seenInstanceKeys.insert(key)
+                    if next == .running { keptRunning.append(record.leaseId) }
+                    else { markedUnverified.append(record.leaseId) }
+                    if record.cancelRequested { cancelRequestedIds.append(record.leaseId) }
+                    continue
+                case .dead:
+                    releasedConfirmedDead.append(record.leaseId)
+                    forgetWorkload(record.leaseId, key: key,
+                                   releaseHostIfIdle: try store.guestInstance(host: record.host, guest: record.guest)?.state == .released)
+                    continue
+                case .superseded:
+                    // The probe raced CLI completion. Reuse the committed state,
+                    // never reapply its stale observation to the physical guest.
+                    seenInstanceKeys.insert(key)
+                    if let warm = try store.guestInstance(host: record.host, guest: record.guest), warm.state.holdsResources {
+                        governor.recoverHostGuest(key, reservation: .init(platform: warm.platform,
+                            guestRAMBytes: warm.configuredRAMBytes), state: .running)
+                    }
+                    continue
+                }
 
                 switch next {
                 case .queued:
@@ -1500,22 +1522,27 @@ public final class GuestScheduler: Sendable {
         faber_guest_memory_v1(ProjectTargetPolicy.platformID(platform), 0, true)
     }
 
-    private func resolveActiveForegroundJob(
-        host: String,
-        guest: String,
-        key: String,
-        bootGeneration: UInt64?
-    ) -> String? {
-        if let local = state.withLock({ s -> String? in
-            guard let holderLease = s.foregroundHolderByGuest[key] else { return nil }
-            return s.activeLeases[holderLease]?.jobId ?? holderLease
-        }) {
-            return local
+    // SQLite owns the display across processes. A cached holder is only a
+    // handle for removing the workload once another process closes its lease.
+    private func foregroundOwner(host: String, guest: String, key: String) throws -> GuestReservationStore.Record? {
+        let owner = try store.activeForegroundRecord(host: host, guest: guest)
+        if let cached = state.withLock({ $0.foregroundHolderByGuest[key] }), cached != owner?.leaseId {
+            let old = try store.record(leaseId: cached)
+            if faber_startup_prune_v1(true, cached == owner?.leaseId, old?.state.isActive == false) {
+                let instance = try store.guestInstance(host: host, guest: guest)
+                forgetWorkload(cached, key: key, releaseHostIfIdle: instance?.state == .released)
+            }
         }
-        if let dbHolder = try? store.activeForegroundRecord(host: host, guest: guest, bootGeneration: bootGeneration) {
-            return dbHolder.jobId
+        return owner
+    }
+
+    private func forgetWorkload(_ id: String, key: String, releaseHostIfIdle: Bool) {
+        governor.releaseWorkload(id, on: key, releaseHostIfIdle: releaseHostIfIdle)
+        state.withLock { s in
+            s.activeLeases[id] = nil
+            s.requestsByLease[id] = nil
+            if s.foregroundHolderByGuest[key] == id { s.foregroundHolderByGuest[key] = nil }
         }
-        return nil
     }
 
     private func enqueueUnlocked(
@@ -1626,14 +1653,7 @@ public final class GuestScheduler: Sendable {
             }
             return []
         }
-        governor.releaseWorkload(record.leaseId, on: key, releaseHostIfIdle: plan.releaseHostIfIdle)
-        state.withLock { s in
-            s.activeLeases[record.leaseId] = nil
-            s.requestsByLease[record.leaseId] = nil
-            if s.foregroundHolderByGuest[key] == record.leaseId {
-                s.foregroundHolderByGuest[key] = nil
-            }
-        }
+        forgetWorkload(record.leaseId, key: key, releaseHostIfIdle: plan.releaseHostIfIdle)
 
         // Re-scan ALL capacity-waiting guest queues (not just `record.guest`) in global FIFO order!
         return try promoteEligibleQueuedWorkloadsUnlocked()
@@ -1679,12 +1699,7 @@ public final class GuestScheduler: Sendable {
                 requiresExclusiveForeground: queuedRecord.requiresForeground,
                 measured: queuedRecord.measured
             )
-            let activeFG = resolveActiveForegroundJob(
-                host: nextRequest.host,
-                guest: nextRequest.guest,
-                key: key,
-                bootGeneration: bootGen
-            )
+            let activeFG = try foregroundOwner(host: nextRequest.host, guest: nextRequest.guest, key: key)?.jobId
             let budget = nextRequest.workloadBudget(leaseId: nextLeaseId)
             let preflight = governor.dryRun(budget, at: volumeURL, activeForegroundJob: activeFG)
             guard preflight.availability == .available else {
@@ -1828,25 +1843,12 @@ extension GuestScheduler: VMReservationCoordinator {
         processId: Int32?,
         processIdentity: String?
     ) throws {
-        guard let launch = try store.record(leaseId: leaseId), launch.host == "local",
-              launch.guest == guestId, launch.jobId == "vm-start-\(guestId)",
-              launch.workloadKind == .vmGuest, launch.state == .reserving else {
-            throw GuestReservationStore.Failure.invalidRecord("Expected the guest's pending VM start reservation.")
+        try stateLock.withLock {
+            let launch = try store.completeStartup(leaseId: leaseId, guest: guestId, ram: configuredRAMBytes,
+                                                    pid: processId, identity: processIdentity)
+            forgetWorkload(leaseId, key: Self.guestKey(host: launch.host, guest: guestId), releaseHostIfIdle: false)
+            _ = try promoteEligibleQueuedWorkloadsUnlocked()
         }
-        _ = try confirmLaunched(leaseId: leaseId, processId: processId, processIdentity: processIdentity)
-        let res = ResourceGovernor.Reservation(platform: launch.platform, guestRAMBytes: configuredRAMBytes)
-        _ = try store.updateGuestInstanceState(
-            host: "local",
-            guest: guestId,
-            state: .running,
-            configuredRAMBytes: configuredRAMBytes,
-            hostRAMReservedBytes: res.ramBytes,
-            processId: processId,
-            processIdentity: processIdentity
-        )
-        // The startup operation is complete. Settle that workload through
-        // Rust's warm-instance path, keeping the running VM charged.
-        _ = try confirmExit(leaseId: leaseId, verified: true, releaseHostIfIdle: false)
     }
 
     public func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {

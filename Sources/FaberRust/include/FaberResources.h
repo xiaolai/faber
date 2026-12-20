@@ -83,6 +83,8 @@ bool faber_resource_canary_match_v1(bool platform,bool instance,bool isolated);
 bool faber_resource_canary_memory_v1(bool browser,bool memory);
 bool faber_resource_preflight_queue_v1(bool temporary,bool enqueue);
 bool faber_resource_queue_owner_v1(bool requested,bool active);
+uint8_t faber_startup_recover_v1(bool pending,bool unchanged,bool exited);
+bool faber_startup_prune_v1(bool cached,bool same,bool closed);
 bool faber_resource_restore_owner_v1(bool exclusive,bool running);
 bool faber_resource_settle_target_v1(bool present,bool unchanged);
 bool faber_resource_stop_peer_v1(bool detached,bool native);

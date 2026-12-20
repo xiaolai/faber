@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>VM launch recovery</title>
+<style>body{font:18px system-ui;margin:4em auto;max-width:42em;color:#173551}th,td{border-bottom:1px solid #889eaa;padding:.6em;text-align:left}</style>
+<h1>VM launch recovery</h1>
+<h2>Loop map</h2>
+<p>CLI reserves → daemon recovers → CLI confirms → viewer rechecks SQLite → admit or queue</p>
+<h2>Escalation matrix</h2>
+<table><tr><th>Pending start</th><th>Recovery decision</th></tr>
+<tr><td>Already changed</td><td>3 · Preserve newer receipt</td></tr>
+<tr><td>Still alive or uncertain</td><td>1 · Keep ownership pending</td></tr>
+<tr><td>Confirmed dead and unchanged</td><td>2 · Settle against snapshot</td></tr>
+<tr><td>Other work</td><td>0 · Ordinary recovery</td></tr></table>
+<h2>Storyboards</h2>
+<p>A warm start hands off only the foreground. The VM stays charged. A replaced owner loses its cached workload only when the old lease is closed. A live replacement keeps the lock.</p>
