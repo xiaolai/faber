@@ -74,6 +74,16 @@ struct RFBConsoleTests {
         let backend = QEMUBackend(executor: executor, vmRootDirectory: root, windowsISOResolver: .init(),
                                   qemu: AliasProcess(expected: launch.path))
         #expect(try backend.qmpSocket(for: file) == backend.qmpSocket(for: launch))
+        var config = LocalWindowsVMConfig(vmName: "demo", diskImagePath: file.path, isoPath: "installer", accelerator: "tcg")
+        let settings = directory.appendingPathComponent("demo.json")
+        config.attachOnlyPID = 424242
+        try JSONEncoder().encode(config).write(to: settings)
+        let info = try #require(backend.discoverAll(hvAvailable: true).first { $0.vmName == "demo" })
+        #expect(info.state == "running")
+        #expect(info.details?.contains("accelerator=tcg") == true)
+        config.attachOnlyPID = 424243
+        try JSONEncoder().encode(config).write(to: settings)
+        #expect(backend.discoverAll(hvAvailable: true).first { $0.vmName == "demo" }?.state == "unknown")
         let owner = try backend.windowsGuest(forwardedHost: "127.0.0.1:32830")
         #expect(owner.name == "demo" && owner.pid == 424242)
         try "424243".write(to: file, atomically: true, encoding: .utf8)

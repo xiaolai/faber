@@ -80,6 +80,21 @@ public struct LocalVMListReport: Codable, Equatable, Hashable, Sendable {
 public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
     /// An externally booted guest may be displayed only while this PID owns its endpoints.
     public var attachOnlyPID: Int32?
+
+    package static func isAttachOnly(name: String, root: URL) throws -> Bool {
+        let validated = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
+        let file = FaberPaths.vmPlatformDirectory(.windows, vmRoot: root)
+            .appendingPathComponent("\(validated).json")
+        do {
+            let config = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
+            guard config.vmName == validated else { throw LiveRuntimeError.invalidInput("Windows VM identity mismatch.") }
+            return config.attachOnlyPID != nil
+        } catch CocoaError.fileReadNoSuchFile {
+            // Legacy registrations can consist of a PID file alone.
+            return false
+        }
+    }
+
     public let vmName: String
     public let diskImagePath: String
     public let isoPath: String?

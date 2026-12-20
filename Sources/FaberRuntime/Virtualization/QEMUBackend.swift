@@ -412,14 +412,10 @@ public struct QEMUBackend: Sendable {
                 commands: commands, detail: detail
             )
         }
-        let config = pidURL.deletingPathExtension().appendingPathExtension("json")
         do {
-            let settings = try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: config))
-            guard settings.attachOnlyPID == nil else {
+            guard try !LocalWindowsVMConfig.isAttachOnly(name: vmName, root: vmRootDirectory) else {
                 return receipt(false, "The external launcher owns shutdown of this attach-only VM.")
             }
-        } catch CocoaError.fileReadNoSuchFile {
-            // Legacy registrations can consist of a PID file alone.
         } catch {
             return receipt(false, "Cannot verify Windows VM configuration. No signals sent.")
         }
@@ -541,7 +537,7 @@ public struct QEMUBackend: Sendable {
             case let .guest(pid, _, _):
                 switch qemu.signal(pid, 0) {
                 case ESRCH: state = offline
-                case 0: state = launchFile(pidURL, pid: pid) != nil ? "running" : "unknown"
+                case 0: state = (cfg.attachOnlyPID == nil || cfg.attachOnlyPID == pid) && launchFile(pidURL, pid: pid) != nil ? "running" : "unknown"
                 default: state = "unknown"
                 }
             }
@@ -549,8 +545,9 @@ public struct QEMUBackend: Sendable {
             items.append(LocalVMInfo(
                 platform: .windows, vmName: cfg.vmName, backend: PlatformVMBackend.qemuHVF.rawValue,
                 hypervisorInstalled: qemuAvailable && hvAvailable, provisioned: provisioned, state: state,
-                details: "QEMU disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
-                nextStep: state != offline ? nil : (provisioned ? "faber vm start windows --name \(cfg.vmName)" : "faber vm setup windows")
+                details: "QEMU accelerator=\(cfg.accelerator), disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
+                nextStep: state != offline ? nil : (cfg.attachOnlyPID != nil ? "Use the external launcher and update attachOnlyPID."
+                    : provisioned ? "faber vm start windows --name \(cfg.vmName)" : "faber vm setup windows")
             ))
         }
         return items

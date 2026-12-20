@@ -245,8 +245,14 @@ struct RuntimeSessions: SessionRuntime {
         }
     }
 
+    private func externallyOwned(_ live: LiveSession, name: String) throws -> Bool {
+        // Preserve ownership across config changes and pre-existing registrations.
+        try live.metadata["vmLifetime"] == "external" ||
+            LocalWindowsVMConfig.isAttachOnly(name: name, root: windows.vmRootDirectory)
+    }
+
     private func windowsCheckpoint(_ op: CheckpointOperation, live: LiveSession, name: String, tag: String) throws -> pid_t? {
-        guard live.metadata["vmLifetime"] != "external" else {
+        guard try !externallyOwned(live, name: name) else {
             throw JSONRPCError.offline("An attach-only guest cannot be checkpointed by Faber.")
         }
         let pidFile = windows.vmRootDirectory.appendingPathComponent("windows/\(name).pid")
@@ -571,7 +577,7 @@ struct RuntimeSessions: SessionRuntime {
                     $0.sessionId != live.sessionId && $0.platform == platform &&
                         ($0.metadata["vmName"] == name || $0.host == live.host)
                 }
-                let external = live.metadata["vmLifetime"] == "external"
+                let external = try externallyOwned(live, name: name)
                 // The external launcher remains a peer even after the last console detaches.
                 let plan = AdapterWorkflow.guestShutdown(remote: false, managed: true, shared: shared || external)
                 guard plan == .stop || plan == .detach else { throw JSONRPCError.offline("Invalid Windows shutdown plan.") }

@@ -221,8 +221,8 @@ struct RuntimeRegressionTests {
         }
     }
 
-    @Test("External Windows consoles detach without checkpointing or terminating QEMU")
-    func externalWindowsConsole() throws {
+    @Test("External Windows consoles detach without checkpointing or terminating QEMU", arguments: [false, true])
+    func externalWindowsConsole(legacy: Bool) throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let paths = DaemonPaths(rootURL: root)
         let ledger = try SQLiteLedger(url: paths.databaseURL)
@@ -230,7 +230,7 @@ struct RuntimeRegressionTests {
         let registry = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json")
         let live = LiveSession(sessionId: session.session, platform: .windows, device: "guest", posture: .desktop,
             host: "127.0.0.1:2222", status: "running", startedAt: "",
-            metadata: ["vmName": "guest", "vmPID": "23456", "vmLifetime": "external", "transport": "qemu-rfb"])
+            metadata: ["vmName": "guest", "vmPID": "23456", "vmLifetime": legacy ? "" : "external", "transport": "qemu-rfb"])
         try JSONEncoder().encode([live]).write(to: registry)
         let dir = root.appendingPathComponent("windows")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

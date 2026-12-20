@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "48ab0532c151bf7a96984b930b6cb62402a5cd1732797fa96caaa4dbccb573d5"
+    "sha256": "f6dc187e09fb0fc0f599b95d6792a6635b06380a062c2ec94b314af86821053d"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1527,12 +1527,12 @@
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
     "reason": "Encodes host VM settings including optional external process binding.",
     "role": "contract",
-    "sha256": "d1c4dd412c92f145eca46bd72eb186b2ee10713e48ebba6e8cb2f09962b6c688"
+    "sha256": "aaf61ae6e7c6e94f924fc0202954690acb3deb25a81a0f04373773b73b96961f"
   },
   "Sources/FaberRuntime/Virtualization/QEMUBackend.swift": {
     "reason": "Validates Darwin process and monitor bindings and performs QEMU I/O. Rust authorizes signal escalation.",
     "role": "adapter",
-    "sha256": "c0c49608b61109c2d3de711ff41bfbeaf97e23ad758c2ba46d0880e668c5c286"
+    "sha256": "c34c410afe28b6e5b2d3d16ae4a556bb00c519e759de9eb01bdf1529c4228213"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
