@@ -822,9 +822,41 @@ final class DaemonRouter: Sendable {
             var pending = update.unverifiedSettings
             if updated.platform == .web, let sessions = runtime as? RuntimeSessions {
                 pending = sessions.unverifiedWebSettings(pending, fields: fields, observation: observation)
+            } else if let sessions = runtime as? RuntimeSessions, [.ios, .android].contains(updated.platform) {
+                let guest = try sessions.nativeGuest(updated)
+                if fields["theme"] != nil && !pending.contains("theme") { pending.append("theme") }
+                pending = Self.unverifiedMobileSettings(pending, fields: fields, observation: observation,
+                    session: updated, bundleID: guest.metadata["bundleId"])
             }
             return (observation, try persist(observation, in: updated), pending, linux)
         }
+    }
+
+    /// Use only applied values in the unfiltered AX tree bracketed by this target.set.
+    /// Metadata scopes Android resource IDs but never supplies a setting value.
+    static func unverifiedMobileSettings(_ names: [String], fields: [String: JSONValue],
+                                         observation: InspectObservation, session: SQLiteLedger.Session,
+                                         bundleID: String?) -> [String] {
+        guard session.platform == .ios || session.platform == .android else { return names }
+        let identity = observation.session == session.session && observation.epoch == session.epoch &&
+            observation.platform == session.platform && observation.consistency == .bracketed
+        var settings = [String: String]()
+        for key in names {
+            // Android Views expose package-qualified resource IDs. Compose can
+            // expose the same exact marker as XCTest via testTagsAsResourceId.
+            var identifiers = ["faber." + key]
+            if session.platform == .android, let bundleID, !bundleID.isEmpty {
+                identifiers.append(bundleID + ":id/faber_" + (key == "textScale" ? "text_scale" : key))
+            }
+            let candidates = observation.nodes.filter { node in
+                guard let id = node.nativeId else { return false }
+                return identifiers.contains(id)
+            }
+            guard candidates.count == 1, let node = candidates.first, node.visible == true else { continue }
+            settings[key] = node.name
+        }
+        return InteractionPolicy.unverified(names, fields: fields, observation: observation,
+                                    identity: identity, settings: settings)
     }
 
     private func withSession(_ id: String, method: String, value: JSONValue) throws -> JSONValue {

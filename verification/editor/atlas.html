@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Editor contract</title>
+<style>body{margin:6vh auto;max-width:50em;font:17px/1.5 system-ui;color:#17364a}td,th{padding:.6em;text-align:left;border-bottom:1px solid #bbc}</style>
+<h1>Console editor</h1><h2>Loop map</h2>
+Live → Freeze → Select → Edit → Submit → Acknowledge → Select ↻<br>
+Agent dismissal → Keep text → Freeze → Select again → Edit
+<h2>Escalation matrix</h2>
+<table><tr><th>Event<th>Current<th>Available<th>Valid<th>Decision
+<tr><td>0 Submit<td>Frame token<td>Idle<td>Region and note<td>1 Send
+<tr><td>1 Complete<td>Frame token<td>Save succeeded<td>Draft unchanged<td>2 Clear
+<tr><td>2 Refresh<td>Revision<td>Visible<td>Not cancelled<td>3 Present</table>
+<p>Unknown events and any failed predicate return 0. No action.</p>
+<h2>Counterexample storyboards</h2>
+<ul><li>A late refresh after retirement cannot reopen the editor.
+<li>Typing while saving keeps the replacement draft.
+<li>A changed token prevents submitting a selection from a prior frame.</ul>

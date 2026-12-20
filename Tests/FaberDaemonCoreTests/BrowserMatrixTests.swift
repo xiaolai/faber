@@ -632,6 +632,41 @@ struct BrowserMatrixTests {
         }
     }
 
+    @Test("W3C binds applied settings to one bracketed shot and keeps drifting previews sampled")
+    func measuredConsoleSettings() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transport = PoolMockW3CTransport()
+        let daemon = try router(root, transport: transport)
+        let runtime = try #require(daemon.runtime as? RuntimeSessions)
+        let live = try daemon.handle("session.start", .object(["targetId": .string("web-chrome"),
+            "platform": .string("web"), "baseURL": .string("http://127.0.0.1:4173"),
+            "viewport": .array([.integer(1024), .integer(720)])])).decode(Session.self)
+        defer { _ = try? daemon.handle("session.stop", .object(["session": .string(live.session)])) }
+        let request = try InspectRequest(session: live.session, epoch: live.epoch, timeoutMs: 5000)
+        let fields: [String: JSONValue] = ["contrast": .string("normal"), "textScale": .integer(1),
+            "locale": .string("en-US"), "fixture": .string("demo-200"), "theme": .string("light")]
+        let names = fields.keys.sorted()
+        let first = try runtime.inspect(request, session: live)
+        #expect(try runtime.consoleWebFrame(live).captureKind == .settledStill)
+        #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: first).isEmpty)
+        var mismatch = fields
+        mismatch["fixture"] = .string("typical")
+        #expect(runtime.unverifiedWebSettings(names, fields: mismatch, observation: first) == ["fixture"])
+        let second = try runtime.inspect(request, session: live)
+        #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: first) == names)
+        let input = try PreviewInputRequest(session: live.session, epoch: live.epoch, width: 2048,
+            height: 1440, action: .init(op: .tap, norm: [0.1, 0.1]))
+        let (_, kind) = try runtime.sendPreviewInput(input, session: live)
+        #expect(kind == .sampledPreview)
+        #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: second) == names)
+        await transport.beginSettingsDrift()
+        #expect(try runtime.consoleWebFrame(live).captureKind == .sampledPreview)
+        let drifting = try runtime.inspect(request, session: live)
+        #expect(!drifting.isGradable)
+        #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: drifting) == names)
+    }
+
     @Test("WebDriver daemon start, route, inspect, stale ref, act, restart and stop")
     func coldStartThroughRouter() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -747,6 +782,9 @@ private struct MatrixGuest: RuntimeCommandExecutor {
 
 private actor PoolMockW3CTransport: WebDriverHTTPTransport {
     private var sessionCounter = 0
+    private var drifting = false
+    private var dark = false
+    func beginSettingsDrift() { drifting = true }
     private let fault: String
     var clicks: Int { clickCountBySession.values.reduce(0, +) }
     private static let image = makeValidTestPNG(width: 2048, height: 1440).base64EncodedString()
@@ -845,6 +883,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             ])
         }
         if request.method == "POST" && path.hasSuffix("/execute/async") {
+            if drifting { dark.toggle() }
             var selectors: [String] = []
             if let body = request.body,
                let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
@@ -872,6 +911,8 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
                     "readyState": "complete",
                     "fontsStatus": "loaded",
                     "stableAcrossTwoFrames": true,
+                    "observedSettings": ["contrast": "normal", "textScale": "1", "locale": "en-US",
+                                         "fixture": "demo-200", "theme": dark ? "dark" : "light"],
                     "viewport": [
                         "innerWidth": 1024,
                         "innerHeight": 720,

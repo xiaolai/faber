@@ -11,6 +11,7 @@ uint8_t faber_posture_broadcast_v1(uint8_t scope, uint8_t selected, uint8_t curr
 // Input, activate, annotate, dismiss, status (0..4). Results: reject,
 // send, freeze, save without thawing, thaw, live status, frozen status.
 uint8_t faber_console_transition_v1(uint8_t operation, bool bound, bool frozen, bool frame_matches, bool token_matches);
+uint8_t faber_editor_v1(uint8_t event, bool current, bool available, bool valid);
 bool faber_console_region_v1(double x, double y, double w, double h, uint64_t trimmedNoteBytes);
 bool faber_frame_accept_v1(bool held, uint64_t minimum, uint64_t old, uint64_t seq, uint64_t generation, uint64_t next);
 uint8_t faber_input_queue_v1(bool current, bool merge, uint64_t count);

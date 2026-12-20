@@ -80,18 +80,7 @@ public actor WebDriver: SurfaceDriver {
         guard let binding = sessions[observation.session]?.latest else { return names }
         let identity = observation.platform == .web && binding.epoch == observation.epoch &&
             binding.snapshot == observation.snapshot && binding.revision == observation.revision
-        return names.filter { name in
-            let observed = binding.settings[name]
-            let matches: Bool
-            if name == "textScale", let observed, let scale = Double(observed), scale.isFinite, scale > 0 {
-                matches = scale == (try? fields[name]?.decode(Double.self))
-            } else if ["locale", "contrast", "fixture"].contains(name), let observed, !observed.isEmpty {
-                matches = fields[name] == .string(observed)
-            } else {
-                matches = false
-            }
-            return !faber_live_confirmed_v1(identity, observation.isGradable, observed != nil, matches)
-        }
+        return InteractionPolicy.unverified(names, fields: fields, observation: observation, identity: identity, settings: binding.settings)
     }
 
     public func cookies(session: String) async throws -> [String: String] {

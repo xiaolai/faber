@@ -106,7 +106,16 @@ struct RuntimeSessions: SessionRuntime {
 
     func webCapture(session: String) -> WebObservedCapture? { webPool.capture(session: session) }
     func unverifiedWebSettings(_ names: [String], fields: [String: JSONValue], observation: InspectObservation) -> [String] {
-        guard !names.isEmpty, let driver = webPool.previewDriver(for: observation.session) else { return names }
+        guard !names.isEmpty else { return names }
+        if let capture = webPool.capture(session: observation.session) {
+            let identity = observation.platform == .web && capture.identity.verified &&
+                capture.epoch == observation.epoch && capture.epoch == observation.revision &&
+                capture.shot.captureId == observation.snapshot && capture.shot.freshCapture &&
+                capture.shot.stableBeforeAndAfter
+            return InteractionPolicy.unverified(names, fields: fields, observation: observation, identity: identity,
+                                        settings: capture.shot.measurement?.observedSettings ?? [:])
+        }
+        guard let driver = webPool.previewDriver(for: observation.session) else { return names }
         return (try? RuntimeSync.wait {
             await driver.unverified(names, fields: fields, observation: observation)
         }) ?? names
@@ -794,20 +803,18 @@ struct RuntimeSessions: SessionRuntime {
             throw JSONRPCError.offline("Missing live browser.")
         }
         let pool = webPool
-        let bytes = try RuntimeSync.wait {
+        return try RuntimeSync.wait {
             if live.metadata["w3cSessionId"] != nil {
                 try await pool.rehydrateW3CSessionIfNeeded(from: live)
             }
             return try await pool.consoleFrame(live, epoch: session.epoch)
         }
-        return NativeFrame(png: bytes, scale: 1, captureKind: .sampledPreview)
     }
 
     func sendPreviewInput(_ request: PreviewInputRequest, session: Session) throws -> (Data, CaptureKind) {
         if session.platform == .web {
             let pool = webPool
-            let bytes = try RuntimeSync.wait { try await pool.previewInput(request) }
-            return (bytes, .settledStill)
+            return try RuntimeSync.wait { try await pool.previewInput(request) }
         }
         try sendNativeInput(request, session: session)
         let frame = try native.preview(nativeGuest(session))
@@ -843,7 +850,10 @@ struct WebObservedCapture: Sendable {
     let identity: WebProductIdentityProof
     let shot: W3CScreenshotCapture
 
-    fileprivate init(session: String, identity: WebProductIdentityProof, shot: W3CScreenshotCapture) {
+    let epoch: UInt64
+
+    fileprivate init(session: String, identity: WebProductIdentityProof, shot: W3CScreenshotCapture, epoch: UInt64) {
+        self.epoch = epoch
         self.session = session
         self.identity = identity
         self.shot = shot
@@ -880,7 +890,11 @@ private final class WebDriverPool: @unchecked Sendable {
     private var lastCaptures: [String: WebObservedCapture] = [:]
 
     func capture(session: String) -> WebObservedCapture? {
-        lock.withLock { lastCaptures[session] }
+        lock.withLock {
+            guard let binding = w3cBindings[session], let capture = lastCaptures[session],
+                  binding.w3cSessionId == capture.session, binding.proof == capture.identity else { return nil }
+            return capture
+        }
     }
 
     init(
@@ -1133,7 +1147,7 @@ private final class WebDriverPool: @unchecked Sendable {
                 let w = dom.viewport.innerWidth, h = dom.viewport.innerHeight
                 let dpr = dom.viewport.devicePixelRatio
                 lock.withLock {
-                    lastCaptures[request.session] = WebObservedCapture(session: binding.w3cSessionId, identity: binding.proof, shot: shot)
+                    lastCaptures[request.session] = WebObservedCapture(session: binding.w3cSessionId, identity: binding.proof, shot: shot, epoch: sessionEpoch)
                 }
                 let frame = try InspectFrame(
                     clean: .init(image: imgURL.path, px: [size.width, size.height]),
@@ -1195,13 +1209,18 @@ private final class WebDriverPool: @unchecked Sendable {
         }
     }
 
-    func consoleFrame(_ live: LiveSession, epoch: UInt64) async throws -> Data {
+    func consoleFrame(_ live: LiveSession, epoch: UInt64) async throws -> NativeFrame {
         let id = live.sessionId
         if let binding = lock.withLock({ w3cBindings[id] }) {
             guard binding.proof.verified, binding.w3cSessionId == live.metadata["w3cSessionId"] else {
                 throw JSONRPCError.invalid("Browser identity changed.")
             }
-            return try await w3cClient.consoleFrame(sessionId: binding.w3cSessionId)
+            let frame = try await w3cClient.measuredConsoleFrame(sessionId: binding.w3cSessionId)
+            guard lock.withLock({ w3cBindings[id]?.w3cSessionId == binding.w3cSessionId &&
+                w3cBindings[id]?.proof == binding.proof }) else {
+                throw JSONRPCError.invalid("Browser identity changed during capture.")
+            }
+            return frame
         }
         let driver = try ensureDriver()
         if await driver.epoch(of: id) == nil {
@@ -1214,18 +1233,22 @@ private final class WebDriverPool: @unchecked Sendable {
                 height: state?.height ?? Int(live.metadata["viewportHeight"] ?? "") ?? DevicePosture.desktop.defaultViewport.height,
                 theme: state?.theme ?? live.metadata["theme"], epoch: epoch)
         }
-        return try await driver.consoleFrame(session: id, epoch: epoch)
+        let bytes = try await driver.consoleFrame(session: id, epoch: epoch)
+        return NativeFrame(png: bytes, scale: 1, captureKind: .sampledPreview)
     }
 
-    func previewInput(_ request: PreviewInputRequest) async throws -> Data {
+    func previewInput(_ request: PreviewInputRequest) async throws -> (Data, CaptureKind) {
         if let binding = lock.withLock({ w3cBindings[request.session] }) {
             guard binding.proof.verified else { throw JSONRPCError.invalid("Browser identity is unverified.") }
-            return try await w3cClient.consoleInput(sessionId: binding.w3cSessionId, request: request)
+            // Input invalidates the previous measurement even if its reply is lost.
+            lock.withLock { lastCaptures[request.session] = nil }
+            let png = try await w3cClient.consoleInput(sessionId: binding.w3cSessionId, request: request)
+            return (png, .sampledPreview)
         }
         guard let driver = lock.withLock({ w3cBindings[request.session] == nil ? driverInstance : nil }) else {
             throw JSONRPCError.invalid("Direct control requires an active isolated browser context")
         }
-        return try await driver.previewInput(request)
+        return (try await driver.previewInput(request), .settledStill)
     }
 
     func act(request: ActRequest, previous: InspectObservation) async throws -> ActReceipt {

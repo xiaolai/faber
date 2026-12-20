@@ -637,6 +637,7 @@ public struct W3CDOMMeasurement: Codable, Equatable, Sendable {
     public let build: String?
     public let scene: String?
     public let fixture: String?
+    public let observedSettings: [String: String]?
     public let accessibilitySource: WebAccessibilitySource
 }
 
@@ -1041,6 +1042,29 @@ public actor W3CWebDriverClient {
         return data
     }
 
+    /// A page may block script execution while the pixel console is still usable.
+    /// Only a successful bracket can supply a settled preview.
+    package func measuredConsoleFrame(sessionId: String) async throws -> NativeFrame {
+        let lifetime = consoleLifetimes[sessionId]
+        let shot: W3CScreenshotCapture
+        do {
+            shot = try await screenshot(sessionId: sessionId, includeIdentifiedElements: true)
+        } catch {
+            try Task.checkCancellation()
+            guard let lifetime, consoleLifetimes[sessionId] == lifetime else { throw error }
+            let png = try await consoleFrame(sessionId: sessionId)
+            return NativeFrame(png: png, scale: 1, captureKind: .sampledPreview)
+        }
+        guard let viewport = shot.measurement?.viewport,
+              let size = ReviewEvidenceAvailability.validateDecodablePNG(shot.pngData),
+              ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
+                  viewport: viewport.cssViewport, dpr: viewport.devicePixelRatio) else {
+            throw WebBrowserIdentityError.protocolError("WebDriver preview does not match the measured viewport.")
+        }
+        return NativeFrame(png: shot.pngData, scale: viewport.devicePixelRatio,
+                           captureKind: shot.freshCapture && shot.stableBeforeAndAfter ? .settledStill : .sampledPreview)
+    }
+
     package func consoleInput(sessionId: String, request: PreviewInputRequest) async throws -> Data {
         let session = try requireOwnedSession(sessionId)
         let lifetime = consoleLifetimes[sessionId]
@@ -1133,10 +1157,11 @@ public actor W3CWebDriverClient {
     /// A page which moved during capture cannot provide a reliable link or style overlay.
     package func parityCapture(sessionId: String) async throws -> (Data, W3CParityMeasurement) {
         let session = try requireOwnedSession(sessionId)
-        let before = try await parityMeasurement(session)
+        let (before, captured) = try await parityMeasurement(session)
+        if let captured { return (captured, before) }
         let png = try await screenshotPNG(session)
-        let after = try await parityMeasurement(session)
-        guard before == after else {
+        let (after, hiddenCapture) = try await parityMeasurement(session)
+        guard hiddenCapture == nil, before == after else {
             throw WebBrowserIdentityError.protocolError("The page changed during capture. Wait for it to settle and retry.")
         }
         return (png, after)
@@ -1146,6 +1171,7 @@ public actor W3CWebDriverClient {
     // Release the session lane without inventing a settled observation.
     private static let measuredCallback = """
     const reply = arguments[arguments.length - 1];
+    const useScreenshots = arguments[arguments.length - 2] === true && document.hidden;
     let finished = false;
     function done(value) {
       if (finished) return;
@@ -1156,34 +1182,71 @@ public actor W3CWebDriverClient {
     const deadline = setTimeout(() => done({faberFrameTimeout: true, hidden: document.hidden}), 2000);
     """
 
-    private func measuredPage(_ session: W3CWebDriverSession, script: String, args: [Any]) async throws -> [String: Any] {
-        let raw = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "execute/async"),
-                                        bodyObject: ["script": script, "args": args])
+    // Safari suspends animation frames under occlusion. Two actual WebDriver
+    // screenshots can still establish stability, with matching DOM on both sides.
+    private func measuredPage(_ session: W3CWebDriverSession, script: String, args: [Any]) async throws -> ([String: Any], Data?) {
+        let lifetime = consoleLifetimes[session.sessionId]
+        let body: [String: Any] = ["script": script, "args": args + [session.proof.product == .safari]]
+        let endpoint = sessionURL(session, suffix: "execute/async")
+        let raw = try await requestJSON(method: "POST", url: endpoint, bodyObject: body)
+        guard let lifetime, consoleLifetimes[session.sessionId] == lifetime else {
+            throw WebBrowserIdentityError.protocolError("Browser session changed during measurement.")
+        }
         guard raw["faberFrameTimeout"] as? Bool != true else {
             let hint = raw["hidden"] as? Bool == true
                 ? "Make the browser tab visible on the test desktop."
                 : "Wait for fonts and rendering to finish."
             throw WebBrowserIdentityError.protocolError("No two rendered frames for inspection. " + hint)
         }
-        return raw
+        guard raw["faberOccluded"] as? Bool == true else { return (raw, nil) }
+        guard session.proof.product == .safari, raw["readyState"] as? String == "complete",
+              raw["fontsStatus"] as? String == "loaded",
+              let url = raw["url"] as? String, !url.isEmpty,
+              let viewport = raw["viewport"] as? [String: Any],
+              let width = viewport["innerWidth"] as? Int, let height = viewport["innerHeight"] as? Int,
+              let dpr = viewport["devicePixelRatio"] as? Double else {
+            throw WebBrowserIdentityError.protocolError("Incomplete occluded Safari measurement.")
+        }
+        let first = try await screenshotPNG(session)
+        try await Task.sleep(for: .milliseconds(40))
+        guard consoleLifetimes[session.sessionId] == lifetime,
+              let size = ReviewEvidenceAvailability.validateDecodablePNG(first),
+              ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
+                  viewport: [width, height], dpr: dpr),
+              try await screenshotPNG(session) == first,
+              consoleLifetimes[session.sessionId] == lifetime else {
+            throw WebBrowserIdentityError.protocolError("Occluded Safari screenshot changed or did not match its viewport.")
+        }
+        let post = try await requestJSON(method: "POST", url: endpoint, bodyObject: body)
+        guard consoleLifetimes[session.sessionId] == lifetime,
+              NSDictionary(dictionary: raw).isEqual(to: post) else {
+            throw WebBrowserIdentityError.protocolError("Occluded Safari pixels or page geometry changed during capture.")
+        }
+        return (raw, first)
     }
 
-    private func parityMeasurement(_ session: W3CWebDriverSession) async throws -> W3CParityMeasurement {
+    private func parityMeasurement(_ session: W3CWebDriverSession) async throws -> (W3CParityMeasurement, Data?) {
         let script = """
         \(Self.measuredCallback)
-        Promise.resolve(document.fonts?.ready).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const measure = () => {
           if (document.readyState !== 'complete') return done(null);
           const page = \(ParityDOM.measure);
-          done({...page, dpr: window.devicePixelRatio, locale: navigator.language,
+          done({...page, faberOccluded: useScreenshots, readyState: document.readyState,
+                fontsStatus: document.fonts?.status, viewport: {innerWidth, innerHeight, devicePixelRatio},
+                dpr: window.devicePixelRatio, locale: navigator.language,
                 theme: matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'});
-        })));
+        };
+        Promise.resolve(document.fonts?.ready).then(() => {
+          if (useScreenshots) measure();
+          else requestAnimationFrame(() => requestAnimationFrame(measure));
+        });
         """
-        let raw = try await measuredPage(session, script: script, args: [])
+        let (raw, captured) = try await measuredPage(session, script: script, args: [])
         guard let page = try? JSONDecoder().decode(W3CParityMeasurement.self, from: JSONSerialization.data(withJSONObject: raw)),
               !page.url.isEmpty, faber_parity_position_v1(0, 0, page.scroll) else {
             throw WebBrowserIdentityError.protocolError("WebDriver returned an incomplete page measurement.")
         }
-        return page
+        return (page, captured)
     }
 
     public func screenshot(
@@ -1192,15 +1255,31 @@ public actor W3CWebDriverClient {
         includeIdentifiedElements: Bool = false
     ) async throws -> W3CScreenshotCapture {
         let session = try requireOwnedSession(sessionId)
+        let lifetime = consoleLifetimes[sessionId]
         // Pre-screenshot fonts + two-RAF geometry stability check.
-        let pre = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
-        let pngData = try await screenshotPNG(session)
-        // Post-screenshot stability re-check to prove geometry & viewport did not shift during capture.
-        let post = try await measureDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
+        let (pre, captured) = try await sampleDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
+        let pngData: Data
+        let post: W3CDOMMeasurement
+        if let captured {
+            // The raw DOM samples bracketing both screenshots were identical.
+            pngData = captured
+            post = pre
+        } else {
+            pngData = try await screenshotPNG(session)
+            let (after, occluded) = try await sampleDOM(sessionId: sessionId, selectors: stabilitySelectors, includeIdentifiedElements: includeIdentifiedElements)
+            guard occluded == nil else {
+                throw WebBrowserIdentityError.protocolError("Page visibility changed during capture.")
+            }
+            post = after
+        }
+        guard let lifetime, consoleLifetimes[sessionId] == lifetime else {
+            throw WebBrowserIdentityError.protocolError("Browser session changed during capture.")
+        }
         let stableBeforeAndAfter = BrowserRuntime.snapshot(
             stable: pre.stableAcrossTwoFrames && post.stableAcrossTwoFrames,
             location: pre.url == post.url && pre.viewport == post.viewport,
-            identity: pre.build == post.build && pre.scene == post.scene && pre.fixture == post.fixture,
+            identity: pre.build == post.build && pre.scene == post.scene && pre.fixture == post.fixture
+                && pre.observedSettings == post.observedSettings,
             ready: pre.readyState == "complete" && post.readyState == "complete"
                 && pre.fontsStatus == post.fontsStatus && post.fontsStatus != "loading",
             geometry: Self.elementsGeometricallyStable(pre.elements, post.elements))
@@ -1217,6 +1296,10 @@ public actor W3CWebDriverClient {
     }
 
     public func measureDOM(sessionId: String, selectors: [String], includeIdentifiedElements: Bool = false) async throws -> W3CDOMMeasurement {
+        try await sampleDOM(sessionId: sessionId, selectors: selectors, includeIdentifiedElements: includeIdentifiedElements).0
+    }
+
+    private func sampleDOM(sessionId: String, selectors: [String], includeIdentifiedElements: Bool) async throws -> (W3CDOMMeasurement, Data?) {
         let session = try requireOwnedSession(sessionId)
         // Await document.fonts.ready and compare bounding rects across two real requestAnimationFrame ticks.
         let script = """
@@ -1237,11 +1320,25 @@ public actor W3CWebDriverClient {
                      enabled: !el.matches(':disabled,[aria-disabled="true"]'),
                      interactive: el.matches('button,a[href],input,textarea,select,[role=button],[tabindex],[contenteditable]') };
           });
+          const applied = document.documentElement?.dataset;
+          const fixture = document.querySelector('meta[name="faber-fixture"]')?.content;
+          const observedSettings = {};
+          if (applied?.faberFixture && (!fixture || fixture === applied.faberFixture)) {
+            observedSettings.fixture = applied.faberFixture;
+          } else if (fixture && !applied?.faberFixture) observedSettings.fixture = fixture;
+          if (applied?.faberTextScale) observedSettings.textScale = applied.faberTextScale;
+          if (navigator.language) observedSettings.locale = navigator.language;
+          if (matchMedia('(prefers-contrast: no-preference)').matches &&
+              matchMedia('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
+          if (applied?.faberTheme) observedSettings.theme = applied.faberTheme;
+          else if (matchMedia('(prefers-color-scheme: light)').matches) observedSettings.theme = 'light';
+          else if (matchMedia('(prefers-color-scheme: dark)').matches) observedSettings.theme = 'dark';
           return {
+            observedSettings,
             url: window.location.href,
             build: document.querySelector('meta[name="faber-build"]')?.content,
             scene: document.querySelector('meta[name="faber-scene"]')?.content,
-            fixture: document.querySelector('meta[name="faber-fixture"]')?.content,
+            fixture,
             readyState: document.readyState,
             fontsStatus: (document.fonts && document.fonts.status) ? document.fonts.status : 'unknown',
             viewport: {
@@ -1257,6 +1354,8 @@ public actor W3CWebDriverClient {
         const closeEnough = (a, b) => Math.abs(a - b) <= 0.5;
         const framesStable = (f1, f2) => {
           if (f1.url !== f2.url || f1.readyState !== 'complete' || f2.readyState !== 'complete') return false;
+          if (f1.build !== f2.build || f1.scene !== f2.scene || f1.fixture !== f2.fixture ||
+              JSON.stringify(f1.observedSettings) !== JSON.stringify(f2.observedSettings)) return false;
           if (f1.viewport.innerWidth !== f2.viewport.innerWidth || f1.viewport.innerHeight !== f2.viewport.innerHeight) return false;
           if (f1.elements.length !== f2.elements.length) return false;
           for (let i = 0; i < f1.elements.length; i++) {
@@ -1268,12 +1367,14 @@ public actor W3CWebDriverClient {
         };
         const fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(() => {}) : Promise.resolve();
         fontsReady.then(() => {
+          if (useScreenshots) return done({...sample(), faberOccluded: true});
           requestAnimationFrame(() => {
             const frame1 = sample();
             requestAnimationFrame(() => {
               const frame2 = sample();
               done({
                 url: frame2.url, build: frame2.build, scene: frame2.scene, fixture: frame2.fixture,
+                observedSettings: frame2.observedSettings,
                 readyState: frame2.readyState,
                 fontsStatus: frame2.fontsStatus,
                 stableAcrossTwoFrames: framesStable(frame1, frame2),
@@ -1284,7 +1385,7 @@ public actor W3CWebDriverClient {
           });
         });
         """
-        let raw = try await measuredPage(session, script: script, args: [selectors, includeIdentifiedElements])
+        let (raw, captured) = try await measuredPage(session, script: script, args: [selectors, includeIdentifiedElements])
         let vp = raw["viewport"] as? [String: Any] ?? [:]
         let metrics = W3CViewportMetrics(
             innerWidth: (vp["innerWidth"] as? NSNumber)?.intValue ?? 0,
@@ -1309,19 +1410,20 @@ public actor W3CWebDriverClient {
                 enabled: item["enabled"] as? Bool
             )
         }
-        markCapabilityProven(sessionId: sessionId, key: "measureDOM", source: "webdriver-live-execute-async")
-        return W3CDOMMeasurement(
+        markCapabilityProven(sessionId: sessionId, key: "measureDOM", source: captured == nil ? "webdriver-live-execute-async" : "webdriver-bracketed-screenshots")
+        return (W3CDOMMeasurement(
             url: raw["url"] as? String ?? "",
             readyState: raw["readyState"] as? String ?? "unknown",
             fontsStatus: raw["fontsStatus"] as? String ?? "unknown",
-            stableAcrossTwoFrames: raw["stableAcrossTwoFrames"] as? Bool ?? false,
+            stableAcrossTwoFrames: captured != nil || (raw["stableAcrossTwoFrames"] as? Bool ?? false),
             viewport: metrics,
             elements: elements,
             build: raw["build"] as? String,
             scene: raw["scene"] as? String,
             fixture: raw["fixture"] as? String,
+            observedSettings: raw["observedSettings"] as? [String: String],
             accessibilitySource: .domInferred
-        )
+        ), captured)
     }
 
     public func performKeyboardActions(sessionId: String, keys: [String]) async throws {

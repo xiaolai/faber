@@ -36,6 +36,26 @@ struct ConsolePresentationTests {
         #expect(!console.blocksInput && console.image == nil)
     }
 
+    @Test("Only acknowledgement of unchanged bytes clears a submitted editor draft")
+    func submitRace() async {
+        var edited = true
+        weak var tile: ConsolePresentation?
+        let console = ConsolePresentation(session: "tile", epoch: 1) { method, _ in
+            if method == .create && edited { tile?.draftText = "e\u{301}" }
+            return .init(session: "tile", epoch: 1, token: "frame", image: png)
+        }
+        tile = console
+        await console.refresh()
+        console.draftText = "é"
+        #expect(!console.canSave(.zero, text: String(repeating: "é", count: 2049), on: "frame"))
+        #expect(!console.canSave(.zero, text: "  ", on: "frame"))
+        let cleared = await console.save(region: .zero, text: console.draftText, on: "frame")
+        #expect(!cleared && console.draftText.utf8.count == 3)
+        edited = false
+        let saved = await console.save(region: .zero, text: console.draftText, on: "frame")
+        #expect(saved && console.draftText.isEmpty)
+    }
+
     @Test("Changing frozen frames retains editor text without submitting against the replacement")
     func draftRecovery() async {
         var methods: [ConsoleOperation] = []

@@ -123,19 +123,16 @@ struct FrozenConsole: View {
                             Button("Cancel") { console.draftText = ""; editing = false }.keyboardShortcut(.cancelAction)
                             Spacer()
                             Button("Save Note") {
-                                guard let draft, console.token == token else { return }
+                                guard let draft else { return }
                                 let submitted = console.draftText
                                 Task {
-                                    guard console.token == token, !console.busy else { return }
-                                    await console.save(region: draft, text: submitted, on: token)
-                                    if console.warning == nil, console.token == token, console.draftText == submitted {
-                                        console.draftText = ""
+                                    if await console.save(region: draft, text: submitted, on: token) {
                                         editing = false
                                     }
                                 }
                             }
                             .keyboardShortcut(.defaultAction)
-                            .disabled(console.busy || console.draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(!console.canSave(draft, text: console.draftText, on: token))
                         }
                         if let warning = console.warning { Text(warning).foregroundStyle(.red) }
                     }

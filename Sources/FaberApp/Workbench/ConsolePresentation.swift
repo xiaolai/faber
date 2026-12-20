@@ -1,3 +1,4 @@
+import FaberRust
 import FaberProtocol
 import SwiftUI
 
@@ -38,10 +39,10 @@ final class ConsolePresentation: Identifiable {
         let ticket = revision
         do {
             let state = try await call(.status, .init(session: session, epoch: epoch, token: token))
-            guard ticket == revision, !Task.isCancelled, visible() else { return }
+            guard faber_editor_v1(2, ticket == revision, visible(), !Task.isCancelled) == 3 else { return }
             try present(state)
         } catch {
-            if ticket == revision, !Task.isCancelled, visible(), token != nil {
+            if faber_editor_v1(2, ticket == revision, visible(), !Task.isCancelled) == 3, token != nil {
                 warning = "Cannot refresh the frozen frame. " + error.localizedDescription
             }
         }
@@ -57,10 +58,23 @@ final class ConsolePresentation: Identifiable {
         await update(.dismiss, .init(session: session, epoch: epoch, token: token))
     }
 
-    func save(region: CGRect, text: String, on frameToken: String) async {
-        guard frameToken == token else { return }
-        await update(.create, .init(session: session, epoch: epoch, token: frameToken,
+    func canSave(_ region: CGRect?, text: String, on frameToken: String) -> Bool {
+        guard let region else { return false }
+        let count = text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
+        let valid = faber_console_region_v1(region.minX, region.minY, region.width, region.height, UInt64(count))
+        return faber_editor_v1(0, frameToken == token, !busy, valid) == 1
+    }
+
+    @discardableResult
+    func save(region: CGRect, text: String, on frameToken: String) async -> Bool {
+        guard canSave(region, text: text, on: frameToken) else { return false }
+        let saved = await update(.create, .init(session: session, epoch: epoch, token: frameToken,
             x: region.minX, y: region.minY, width: region.width, height: region.height, note: text))
+        guard faber_editor_v1(1, frameToken == token, saved, draftText.utf8.elementsEqual(text.utf8)) == 2 else {
+            return false
+        }
+        draftText = ""
+        return true
     }
 
     func replay(_ note: ConsoleAnnotation) async -> NSImage? {
@@ -77,8 +91,9 @@ final class ConsolePresentation: Identifiable {
         }
     }
 
-    private func update(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async {
-        guard !busy else { return }
+    @discardableResult
+    private func update(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async -> Bool {
+        guard !busy else { return false }
         revision = UUID()
         let ticket = revision
         busy = true
@@ -86,10 +101,12 @@ final class ConsolePresentation: Identifiable {
         defer { busy = false }
         do {
             let state = try await call(method, request)
-            guard ticket == revision else { return }
+            guard ticket == revision else { return false }
             try present(state)
+            return true
         } catch {
-            warning = error.localizedDescription
+            if ticket == revision { warning = error.localizedDescription }
+            return false
         }
     }
 

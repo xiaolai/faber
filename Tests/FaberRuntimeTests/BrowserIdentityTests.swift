@@ -386,6 +386,33 @@ struct BrowserIdentityTests {
         }
     }
 
+    @Test("Occluded Safari needs two equal, viewport-sized screenshots bracketed by unchanged page measurements")
+    func occludedSafari() async throws {
+        for mode in ["stable", "pixels", "geometry", "size"] {
+            let transport = MockW3CTransport(
+                browserName: "safari", browserVersion: "18.3",
+                driverCapabilityKey: "safari:driverVersion", driverCapabilityValue: "18.3",
+                initialInnerWidth: mode == "size" ? 40 : 8, initialInnerHeight: 8,
+                calibratedInnerWidth: 8, calibratedInnerHeight: 8, driftOnPostScreenshot: mode == "geometry")
+            let client = W3CWebDriverClient(transport: transport)
+            let session = try await client.createSession(product: .safari,
+                endpoint: URL(string: "http://127.0.0.1:4444")!,
+                guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari",
+                    driverAvailable: true, safariWebDriverEnabled: true))
+            await transport.hidePage(changePixels: mode == "pixels")
+            if mode == "stable" {
+                let shot = try await client.screenshot(sessionId: session.sessionId)
+                #expect(shot.stableBeforeAndAfter)
+                #expect(shot.measurement?.stableAcrossTwoFrames == true)
+                #expect(await transport.hiddenScreenshots == 2)
+            } else {
+                await #expect(throws: WebBrowserIdentityError.self) {
+                    try await client.screenshot(sessionId: session.sessionId)
+                }
+            }
+        }
+    }
+
     @Test("W3CWebDriverClient marks unreachable CSS viewport as INCOMPARABLE")
     func unreachableViewportReturnsIncomparable() async throws {
         let transport = MockW3CTransport(
@@ -635,7 +662,12 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
     private(set) var executeAsyncCount = 0
     private(set) var seenFontsReadyAndRAF = false
     private var hidden = false
-    func hidePage() { hidden = true }
+    private(set) var hiddenScreenshots = 0
+    private var changePixels = false
+    func hidePage(changePixels: Bool = false) {
+        hidden = true
+        self.changePixels = changePixels
+    }
 
     init(
         browserName: String,
@@ -712,7 +744,8 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
             if bodyText.contains("document.fonts") && bodyText.contains("requestAnimationFrame") {
                 seenFontsReadyAndRAF = true
             }
-            if hidden && bodyText.contains("faberFrameTimeout") && bodyText.contains("clearTimeout") {
+            let occluded = hidden && browserName == "safari" && bodyText.contains("faberOccluded")
+            if hidden && !occluded && bodyText.contains("faberFrameTimeout") && bodyText.contains("clearTimeout") {
                 return try jsonResponse(["value": ["faberFrameTimeout": true, "hidden": true]])
             }
             let shiftedX = (driftOnPostScreenshot && executeAsyncCount >= 2) ? 48.0 : 16.0
@@ -721,7 +754,8 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
                     "url": "http://127.0.0.1:4173/list",
                     "readyState": "complete",
                     "fontsStatus": "loaded",
-                    "stableAcrossTwoFrames": true,
+                    "stableAcrossTwoFrames": !occluded,
+                    "faberOccluded": occluded,
                     "viewport": [
                         "innerWidth": w,
                         "innerHeight": h,
@@ -762,6 +796,13 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
                 return try jsonResponse([
                     "value": ["error": "unable to capture screen", "message": "screenshot disabled"],
                 ], status: 500)
+            }
+            if hidden && browserName == "safari" {
+                hiddenScreenshots += 1
+                let pixelData = changePixels && hiddenScreenshots > 1
+                    ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAD0lEQVR4nGP4jwYYRrYAAID5/wEokJxdAAAAAElFTkSuQmCC"
+                    : "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAADUlEQVR4nGNgGAXIAAABEAABoJMRpQAAAABJRU5ErkJggg=="
+                return try jsonResponse(["value": pixelData])
             }
             let minimalPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00])
             return try jsonResponse(["value": minimalPNG.base64EncodedString()])

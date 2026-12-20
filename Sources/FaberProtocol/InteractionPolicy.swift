@@ -38,4 +38,20 @@ extension InteractionPolicy {
     package static func confirmed(identity: Bool, stable: Bool, observed: Bool, matches: Bool) -> Bool {
         faber_live_confirmed_v1(identity, stable, observed, matches)
     }
+
+    package static func unverified(_ names: [String], fields: [String: JSONValue],
+                                   observation: InspectObservation, identity: Bool, settings: [String: String]) -> [String] {
+        return names.filter { name in
+            let observed = settings[name]
+            let matches: Bool
+            if name == "textScale", let observed, let scale = Double(observed), scale.isFinite, scale > 0 {
+                matches = scale == (try? fields[name]?.decode(Double.self))
+            } else if ["locale", "contrast", "fixture", "theme"].contains(name), let observed, !observed.isEmpty {
+                matches = fields[name] == .string(observed)
+            } else {
+                matches = false
+            }
+            return !confirmed(identity: identity, stable: observation.isGradable, observed: observed != nil, matches: matches)
+        }
+    }
 }
