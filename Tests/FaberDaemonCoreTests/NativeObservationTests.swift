@@ -227,7 +227,7 @@ struct NativeObservationTests {
         #expect(try h.inspect(folded, after: 1).logs?.lines.isEmpty == true)
     }
 
-    @Test("Linux stills need two matching captures and inspections also require a stable tree")
+    @Test("Linux stills need matching captures and a rotated frame cannot be graded")
     func linuxStills() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let h = try Harness(root: root)

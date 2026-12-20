@@ -1,8 +1,8 @@
+//! Review console, guest display and comparison policies. The host supplies identity and UI.
 pub mod desktop;
 mod sharing;
 pub use desktop::*;
 pub use sharing::*;
-// Compare column admission and posture disclosure. The host owns target identity and UI.
 mod browser;
 mod console;
 mod editor;

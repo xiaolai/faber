@@ -104,7 +104,12 @@ struct WindowsInstallerMediaTests {
         #expect(!owner.probeWindowsVM(name: "absent").provisioned)
         #expect(!owner.probeWindowsVM(name: nil).provisioned)
         try FileManager.default.removeItem(at: vars)
-        #expect(throws: LiveRuntimeError.self) { try backend.start(vmName: "custom") }
+        do {
+            _ = try backend.start(vmName: "custom")
+            Issue.record("Unexpected boot without per-guest firmware")
+        } catch LiveRuntimeError.ioFailed(let message) {
+            #expect(message.contains("Missing private Windows firmware"))
+        }
     }
 
     @Test("Interrupted secure setup never reclassifies the disk as legacy", arguments: [false, true])

@@ -817,7 +817,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
     private let fault: String
     var clicks: Int { clickCountBySession.values.reduce(0, +) }
     private static let image = makeValidTestPNG(width: 2048, height: 1440).base64EncodedString()
-    var openedURLs: [String] { Array(currentURLBySession.values) }
+    private(set) var openedURLs: [String] = []
     private var currentURLBySession: [String: String] = [:]
     private var keyCountBySession: [String: Int] = [:]
     private var clickCountBySession: [String: Int] = [:]
@@ -873,6 +873,7 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             if let body = request.body,
                let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
                let url = obj["url"] as? String {
+                openedURLs.append(url)
                 currentURLBySession[sessionId] = fault == "url" ? url.replacingOccurrences(of: "?build=", with: "?wrong=") : url
             }
             return try jsonResponse(["value": NSNull()])

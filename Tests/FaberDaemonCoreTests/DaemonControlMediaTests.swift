@@ -16,6 +16,9 @@ struct DaemonControlMediaTests {
         #expect(!DaemonRouter.needsPreviewProducer(.web, device: LinuxDesktop.kde.defaultDevice))
         #expect(DaemonRouter.needsPreviewProducer(.ios, device: nil))
         #expect(DaemonRouter.needsPreviewProducer(.android, device: nil))
+        for platform in [FaberPlatform.macos, .windows, .harmony] {
+            #expect(DaemonRouter.needsPreviewProducer(platform, device: nil))
+        }
     }
 
     @Test func mobilePreviewSeedIsBoundAndNeverClaimsSettledEvidence() throws {

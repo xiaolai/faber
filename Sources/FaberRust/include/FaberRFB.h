@@ -8,7 +8,10 @@ typedef struct {
     const uint8_t *text;
     size_t length;
 } FaberRFBAction;
-typedef bool (*FaberRFBPixels)(void *, uint32_t, uint32_t, const uint8_t *);
+// Borrowed RGBX pixels in row-major order. The stride is width * 4 bytes.
+// Copy width * height * 4 bytes before returning if the frame must be retained.
+typedef bool (*FaberRFBPixels)(void *context, uint32_t width, uint32_t height, const uint8_t *pixels);
+// Consumes a verified socket. On Darwin callers must set F_SETNOSIGPIPE first.
 bool faber_rfb_exchange_v1(int32_t fd, FaberRFBAction action, void *context, FaberRFBPixels pixels);
 size_t faber_windows_qemu_v1(const uint8_t *src, size_t len, bool hvf, uint8_t *dst, size_t capacity);
 bool faber_windows_qemu_owned_v1(const char *base, const char *command);

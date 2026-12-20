@@ -84,6 +84,26 @@ struct WindowsLiveAdapterTests {
         #expect(manager.activeSession(for: .windows, sessionId: "s")?.host == live.host)
     }
 
+    @Test(arguments: ["success", "action"])
+    func rejectsMismatchedStartEvenWithExactSession(_ field: String) throws {
+        let executor = MockCommandExecutor { spec in
+            let encoded = spec.arguments.last?.components(separatedBy: "-EncodedCommand ").last ?? ""
+            let decoded = WindowsLiveAdapter.decodePowerShellCommand(encoded) ?? ""
+            guard let valid = windowsLifecycleAck(decoded)?.stdoutString else {
+                Issue.record("Expected a session-bound lifecycle request")
+                return RuntimeCommandOutput(exitCode: 1)
+            }
+            let invalid = field == "success" ? valid.replacingOccurrences(of: "true", with: "false")
+                : valid.replacingOccurrences(of: "start", with: "stop")
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: invalid)
+        }
+        let adapter = WindowsLiveAdapter(executor: executor)
+        #expect(throws: LiveRuntimeError.self) {
+            try adapter.start(options: .init(host: "desktop.example.invalid"))
+        }
+        #expect(executor.executedSpecs.count == 1)
+    }
+
     @Test func rejectsUnboundLifecycleReplies() throws {
         for body in ["", "not-json", #"{"ok":true}"#,
                      #"{"ok":false,"session":"s","action":"stop"}"#,

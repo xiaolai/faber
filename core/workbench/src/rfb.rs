@@ -346,6 +346,7 @@ type Pixels = extern "C" fn(*mut c_void, u32, u32, *const u8) -> bool;
 
 /// # Safety
 /// fd is an exclusively transferred, connected and peer-verified Unix socket.
+/// On Darwin, the caller sets F_SETNOSIGPIPE before transferring ownership.
 /// text spans length readable bytes. pixels copies RGBX synchronously.
 #[no_mangle]
 pub unsafe extern "C" fn faber_rfb_exchange_v1(

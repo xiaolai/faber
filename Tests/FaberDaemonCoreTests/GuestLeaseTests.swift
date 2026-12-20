@@ -178,16 +178,25 @@ struct GuestLeaseTests {
         #expect(app.activeForegroundLeaseId(on: guest) == (active ? id : nil))
     }
 
-    @Test(arguments: [true, false])
-    func staleDisplayIsReplacedThenRefundedOnExternalFailure(increasing: Bool) throws {
+    @Test(arguments: [true, false], [true, false])
+    func staleDisplayIsReplacedThenRefundedOnExternalFailure(increasing: Bool, stopped: Bool) throws {
         let (cli, dir) = try makeScheduler()
         defer { try? FileManager.default.removeItem(at: dir) }
         let guest = "vm:linux:kde"
-        _ = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? gib : 3 * gib, at: dir)
+        let first = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? gib : 3 * gib, at: dir)
         let app = try peer(dir)
         _ = try app.recover(probe: { _ in .alive })
         let previous = app.governor.usage.reservedBytes
-        try cli.confirmVMStopped(platform: .linux, guestId: guest, verified: true)
+        #expect(throws: (any Error).self) {
+            try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? 2 * gib : gib, at: dir)
+        }
+        #expect(app.activeForegroundLeaseId(on: guest) == first)
+        #expect(app.governor.usage.reservedBytes == previous)
+        if stopped {
+            try cli.confirmVMStopped(platform: .linux, guestId: guest, verified: true)
+        } else {
+            try cli.failVMStart(leaseId: first, confirmedNotRunning: true)
+        }
         let next = try cli.reserveVMStart(platform: .linux, guestId: guest, hostGuestRAMBytes: increasing ? 2 * gib : gib, at: dir)
         #expect(app.activeForegroundLeaseId(on: guest) == next)
         #expect(app.governor.guestInternalUsage(for: guest).activeWorkloadIds == [next])
