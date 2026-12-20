@@ -22,7 +22,7 @@ jobs:
         run: bash scripts/check-review-core.sh
 
   swift-and-conformance:
-    name: Swift Test, Legacy Sandbox Build & Conformance Tests
+    name: Faber Review Direct and Conformance Tests
     runs-on: macos-26
 
     steps:
@@ -57,14 +57,6 @@ jobs:
 
       - name: Exercise Rust-linked CLI and daemon in a disposable profile
         run: python3 scripts/check-linked-core.py .build/debug
-
-      - name: Verify legacy sandbox build (-DFABER_APP_STORE)
-        run: bash scripts/with-rust.sh build --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
-
-      - name: Run legacy sandbox test suite (-DFABER_APP_STORE)
-        env:
-          FABER_APP_STORE_TESTS: "1"
-        run: bash scripts/with-rust.sh test --disable-default-traits -Xswiftc -DFABER_APP_STORE --scratch-path .build/app-store
 
       - name: Set up Python
         uses: actions/setup-python@v5
