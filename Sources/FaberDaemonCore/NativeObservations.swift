@@ -384,6 +384,16 @@ final class NativeObservations: Sendable {
 
     func sendPreviewInput(_ live: LiveSession, width: Int, height: Int,
                           command: (Double) throws -> LiveInputAction) throws {
+        if live.metadata["transport"] == RealMachineRFBClient.transportTag {
+            let endpoint = try RealMachineRFBClient.endpoint(from: live)
+            _ = try RealMachineRFBClient().exchange(
+                endpoint: endpoint,
+                width: width,
+                height: height,
+                action: command(1)
+            )
+            return
+        }
         let source = driver(live)
         if live.metadata["transport"] == "qemu-rfb" {
             guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }
@@ -399,6 +409,10 @@ final class NativeObservations: Sendable {
     }
 
     func preview(_ live: LiveSession) throws -> NativeFrame {
+        if live.metadata["transport"] == RealMachineRFBClient.transportTag {
+            let endpoint = try RealMachineRFBClient.endpoint(from: live)
+            return try RealMachineRFBClient().exchange(endpoint: endpoint).frame
+        }
         if live.metadata["transport"] == "qemu-rfb" {
             guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }
             return try windows.consoleFrame(live)

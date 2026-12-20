@@ -38,7 +38,11 @@ struct ScreenSharingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var host = ""
     @State private var port = "5900"
+    @State private var vncPassword = ""
+    @State private var savePasswordInKeychain = false
     @State private var busy = false
+    @State private var connectingDirect = false
+    @State private var suggestExternalFallback = false
     @State private var failure: String?
     @State private var lease: ScreenSharingLease?
     @State private var codeExpired = false
@@ -63,11 +67,13 @@ struct ScreenSharingSheet: View {
                 Form {
                     TextField("Host", text: $host, prompt: Text("Computer name or IP address"))
                     TextField("Port", text: $port)
+                    SecureField("VNC Password (optional)", text: $vncPassword)
+                    Toggle("Save password in macOS Keychain", isOn: $savePasswordInKeychain)
                 }
-                .disabled(busy)
-                Text("Use a trusted VNC server. Enter credentials in Screen Sharing when prompted.")
+                .disabled(busy || connectingDirect)
+                Text("Direct-operate in Faber Workbench (supports RFB 3.3/3.8 + VncAuth + ⇧⌘A annotation) or open in macOS Screen Sharing.")
                     .foregroundStyle(.secondary)
-                actions
+                machineActions
             case .guest(_, _, _, _, let name, _, _):
                 Text("Open in Screen Sharing").font(.headline)
                 Text(name).foregroundStyle(.secondary)
@@ -93,6 +99,7 @@ struct ScreenSharingSheet: View {
         .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
         .interactiveDismissDisabled(lease != nil)
         .onDisappear {
+            vncPassword = ""
             lease?.close()
             if viewModel.sharingDestination == destination { viewModel.sharingDestination = nil }
         }
@@ -110,6 +117,79 @@ struct ScreenSharingSheet: View {
                 }
                 if lease.authenticated { codeExpired = true }
                 try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private var machineActions: some View {
+        HStack {
+            Button("Open in Screen Sharing") {
+                busy = true
+                failure = nil
+            }
+            .disabled(busy || connectingDirect)
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(connectingDirect ? "Connecting…" : "Connect in Workbench") {
+                connectingDirect = true
+                failure = nil
+                suggestExternalFallback = false
+            }
+            .keyboardShortcut(.defaultAction)
+            .disabled(busy || connectingDirect)
+        }
+        .task(id: connectingDirect) {
+            guard connectingDirect else { return }
+            defer {
+                connectingDirect = false
+                vncPassword = ""
+            }
+            let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsedPort = Self.parsePort(port)
+            let enteredPassword = vncPassword
+            let shouldSave = savePasswordInKeychain
+            do {
+                let frame = try await Task.detached { () throws -> NativeFrame in
+                    guard let parsedPort else {
+                        throw RealMachineRFBError.invalidInput("Enter a port from 1 to 65535.")
+                    }
+                    let endpoint = try RealMachineRFBEndpoint(host: address, port: parsedPort)
+                    let keychain = VNCKeychainStore()
+                    if shouldSave && !enteredPassword.isEmpty {
+                        try keychain.savePassword(enteredPassword, host: endpoint.host, port: endpoint.port)
+                    }
+                    let client = RealMachineRFBClient(keychain: keychain)
+                    return try client.exchange(
+                        endpoint: endpoint,
+                        ephemeralPassword: enteredPassword.isEmpty ? nil : enteredPassword
+                    ).frame
+                }.value
+                guard !Task.isCancelled else { return }
+                _ = frame
+                dismiss()
+            } catch let rfbError as RealMachineRFBError {
+                suggestExternalFallback = rfbError.suggestScreenSharingFallback
+                failure = rfbError.localizedDescription
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+        .task(id: busy) {
+            guard busy else { return }
+            defer { busy = false }
+            let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsedPort = Self.parsePort(port)
+            do {
+                try await Task.detached { () throws in
+                    guard let parsedPort else {
+                        throw LiveRuntimeError.invalidInput("Enter a port from 1 to 65535.")
+                    }
+                    try ScreenSharing.openMachine(host: address, port: parsedPort)
+                }.value
+                guard !Task.isCancelled else { return }
+                dismiss()
+            } catch {
+                failure = error.localizedDescription
             }
         }
     }

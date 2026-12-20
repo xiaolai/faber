@@ -116,3 +116,5 @@ pub mod windows_account;
 pub mod windows_qemu;
 pub mod workbench_sm;
 pub use workbench_sm::*;
+pub mod surface;
+pub use surface::*;

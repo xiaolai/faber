@@ -320,9 +320,9 @@
     "sha256": "e26404404b40bf7b84df08e853b3aab637ffb4825f17a407e9648b509617601f"
   },
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
-    "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "744a827aaa92ecc96a8678c276df92a23bb0b730699c7e29d865655e19fedc3e"
+    "reason": "Presents machine direct-operate RFB (with optional macOS Keychain password) and guest Screen Sharing fallback, delegating protocol logic to Rust.",
+    "sha256": "746be7238174832e02aac2c428ffe99b0cc920a9c7da23cedafacb1bb3246cf8"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
@@ -355,9 +355,9 @@
     "sha256": "aa6e37835a12e75fc7783e8d63af36712d1d9212e75806ac00aad373c242c7af"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
-    "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "df5f5c207ac091edfb00462675f8d76635594a2c20478370242cf75d4a8424dc"
+    "reason": "Holds visible tile presentation caches and exposes Rust-backed 13-surface matrix profiles and iPhone Duo target bindings.",
+    "sha256": "3754edf4af1bc4b5bce0ceaf88c9b1a7878765946f139bb068859af3803ead38"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
@@ -935,14 +935,14 @@
     "sha256": "997f99ba8c71f67bef4270eee3e5e8c6ac984e61cad8c60484303e467b8c7549"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Brackets Linux stills with separate captures and supplies semantic stability and exact pixels to Rust.",
     "role": "adapter",
-    "sha256": "572383996736685205391071abda4648eb1482d875fb78ff458a47f477a86746"
+    "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames.",
+    "sha256": "c42bfd1525fb1a0af539573aefd6773344f2fb17ab246f5a5f28034671b7896b"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
-    "reason": "Passes the managed RFB transport to guest ownership validation.",
     "role": "adapter",
-    "sha256": "4b05dfbebe8328a72aabd99b83079b3e502d85727d392ea74a7bde8b40987208"
+    "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
+    "sha256": "12dc5fcdb8caabf2cb574a4a3eecb11f3473ca8b4eecf6b42a1f9e905bd55a62"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -978,6 +978,11 @@
     "reason": "Implements QMP handshake, tagged monitor requests, peer checks and snapshot response validation. Exchanges ID-bound monitor messages for snapshots, running state and expiring sharing-display credentials.",
     "role": "adapter",
     "sha256": "b8c8cd4b2cf37691b767e337d3be5a668668543c609876aacbecc9b6470b7ebb"
+  },
+  "Sources/FaberDaemonCore/RealMachineRFB.swift": {
+    "role": "transport",
+    "reason": "External TCP/SSH-tunneled VNC/RFB transport bridging Rust faber_rfb_tcp_exchange_v1, PNG encoding, and MediaHub live frame publishing.",
+    "sha256": "855d9db3d8633a7673826669c675f4d7a27d9279e395223023211121177c86b7"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
@@ -1038,6 +1043,11 @@
     "reason": "Provides Unix socket addressing, peer identity, deadlines, exact reads and RPC frame I/O.",
     "role": "transport",
     "sha256": "80d9d30801d3733294048ce29e1a9362fd9fcd28adda3e5d228e71c9434d1ce4"
+  },
+  "Sources/FaberDaemonCore/VNCKeychainStore.swift": {
+    "role": "adapter",
+    "reason": "macOS Security.framework Keychain adapter for VNC/RFB credentials with volatile memory zeroization and zero plaintext persistence.",
+    "sha256": "212f785d6689ecd17d328a3a0dbc7c558c425739234d8957448feb2ae0ccdfd9"
   },
   "Sources/FaberDaemonCore/VerifiedRuntimePair.swift": {
     "reason": "Native identity hashing, locking, clonefile and atomic rename effects using Rust component admission, retention and copy decisions.",
@@ -1269,6 +1279,11 @@
     "role": "contract",
     "sha256": "cd84b3846b6712bfab3f9266aaabce7bbcfba52591285e7bd8fde25dddab53d5"
   },
+  "Sources/FaberProtocol/SurfaceMatrix.swift": {
+    "role": "contract",
+    "reason": "Swift contract types for the Rust-owned 13-surface matrix and iPhone Duo paired simulator binding.",
+    "sha256": "1759aefad4ca11533c3887961980522c4780d6e9dde5afb2200bbc33424ca060"
+  },
   "Sources/FaberProtocol/WireCodec.swift": {
     "reason": "Message framing and exact decode.",
     "role": "transport",
@@ -1310,9 +1325,9 @@
     "sha256": "5741a4a1aad7a4891d180efcbfc0e0064c9c345069a458fddc836add6327f843"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "Allows a cold XCTest attachment and retries one stale viewport GET without replaying session creation or input.",
     "role": "adapter",
-    "sha256": "ac898617f14eeb66dddf5f090a3fe9dd98cbe24899101663a80b9819268cf98a"
+    "reason": "CoreSimulator adapter for iPhone, iPad, Apple Watch (watchOS), Apple TV (tvOS), and paired iPhone Duo simulators.",
+    "sha256": "45f5c50fcb9474ee7fe57591fdac64626aa33fcf7a2700ad6e7958e7ecf7943d"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures.",
@@ -1635,9 +1650,9 @@
     "sha256": "adb014aa7cb0a48c380916cfeb9b79333e4c9cab2c59438f865f9a02866e4eb0"
   },
   "Sources/FaberRust/include/FaberRFB.h": {
-    "reason": "Declares the Rust console operations and Windows QEMU argument and ownership ABI.",
     "role": "contract",
-    "sha256": "b080d97895eb29a7b200c2dfc0ed908b408d2fc832cecf8c33c6f13e8868fca3"
+    "reason": "Declares the Rust RFB Unix/TCP exchange, Windows QEMU argument, and ownership C-ABI.",
+    "sha256": "ce1e6c1e1c06a9c1fd8fa88ea87d90aeb186bed09fbfbbc37098f1e5eba774a2"
   },
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
@@ -1665,9 +1680,9 @@
     "sha256": "cdd44b663c183edc0e706a8e3c915d18d8d465f4fba6abf7eea90dcbf86a694b"
   },
   "Sources/FaberRust/include/FaberWorkbench.h": {
-    "reason": "Declares the workbench bridge including Linux QEMU plans and display identity checks.",
     "role": "contract",
-    "sha256": "a0566d056dfd90aed2d2cf1a6f6f015d62172d1f80155b47d124bc5fe1e67530"
+    "reason": "Declares the Rust workbench state machine, Linux QEMU, and 13-surface matrix C-ABI.",
+    "sha256": "d004408c23166e068ca28dd95ffbb06a2f7ab23affedc3835ced100b3ef5c711"
   },
   "Sources/FaberRust/include/document.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

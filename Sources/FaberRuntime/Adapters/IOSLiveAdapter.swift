@@ -425,7 +425,31 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             args += ["text", clean]
         case .key(let name):
             let clean = try RuntimeInputSanitizer.validateTextInput(name)
-            args += ["key", clean]
+            // Support Apple Watch (crownUp/crownDown/sideButton) & Apple TV Siri Remote focus keys.
+            switch clean.lowercased() {
+            case "crownup", "crown-up":
+                args += ["swipe", "100", "160", "100", "60"]
+            case "crowndown", "crown-down":
+                args += ["swipe", "100", "60", "100", "160"]
+            case "sidebutton", "side-button":
+                args += ["button", "SIDE_BUTTON"]
+            case "select", "remote-select":
+                args += ["key", "return"]
+            case "menu", "remote-menu":
+                args += ["button", "HOME"]
+            case "playpause", "play-pause":
+                args += ["key", "space"]
+            case "remote-up":
+                args += ["key", "up"]
+            case "remote-down":
+                args += ["key", "down"]
+            case "remote-left":
+                args += ["key", "left"]
+            case "remote-right":
+                args += ["key", "right"]
+            default:
+                args += ["key", clean]
+            }
         case .swipe(let x1, let y1, let x2, let y2, _):
             args += [
                 "swipe",
@@ -570,9 +594,19 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         public let name: String
         public let state: String
         public let isIPhone: Bool
+        public let family: AppleSimulatorFamily
+
+        public init(udid: String, name: String, state: String, isIPhone: Bool, family: AppleSimulatorFamily = .iphone) {
+            self.udid = udid
+            self.name = name
+            self.state = state
+            self.isIPhone = isIPhone
+            self.family = family
+        }
     }
 
     /// Parses `xcrun simctl list devices booted -j` output into structured booted simulator records.
+    /// Includes iPhone, iPad, Apple Watch (`watchOS`), and Apple TV (`tvOS`) simulators.
     public static func parseBootedSimulators(from data: Data) -> [BootedSimulatorDevice] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let devicesMap = obj["devices"] as? [String: [[String: Any]]] else {
@@ -581,18 +615,29 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         var found: [BootedSimulatorDevice] = []
         for (runtimeKey, runtimeDevices) in devicesMap {
             let lowerRuntime = runtimeKey.lowercased()
-            let isWatchOrTVOrXR = lowerRuntime.contains("watchos") || lowerRuntime.contains("tvos") || lowerRuntime.contains("xros")
+            let isWatchOS = lowerRuntime.contains("watchos")
+            let isTVOS = lowerRuntime.contains("tvos")
+            let isXROS = lowerRuntime.contains("xros")
             for dev in runtimeDevices {
                 guard let udid = dev["udid"] as? String, !udid.isEmpty else { continue }
                 let state = (dev["state"] as? String) ?? "Booted"
                 guard state.caseInsensitiveCompare("Shutdown") != .orderedSame else { continue }
                 let name = (dev["name"] as? String) ?? udid
                 let deviceType = (dev["deviceTypeIdentifier"] as? String) ?? ""
-                let isIPhone = !isWatchOrTVOrXR && (
-                    deviceType.localizedCaseInsensitiveContains("iPhone") ||
-                    name.localizedCaseInsensitiveContains("iPhone")
-                )
-                found.append(BootedSimulatorDevice(udid: udid, name: name, state: state, isIPhone: isIPhone))
+                let family: AppleSimulatorFamily
+                if isWatchOS {
+                    family = .watchos
+                } else if isTVOS {
+                    family = .tvos
+                } else if !isXROS && (deviceType.localizedCaseInsensitiveContains("iPad") || name.localizedCaseInsensitiveContains("iPad")) {
+                    family = .ipad
+                } else if !isXROS && (deviceType.localizedCaseInsensitiveContains("iPhone") || name.localizedCaseInsensitiveContains("iPhone")) {
+                    family = .iphone
+                } else {
+                    family = .none
+                }
+                let isIPhone = family == .iphone
+                found.append(BootedSimulatorDevice(udid: udid, name: name, state: state, isIPhone: isIPhone, family: family))
             }
         }
         return found.sorted { lhs, rhs in
@@ -603,11 +648,20 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
     /// Selects the newest available iPhone simulator UDID from `xcrun simctl list devices available -j`.
     public static func selectNewestAvailableIPhoneUDID(from data: Data) -> String? {
-        selectNewestAvailableSimulatorUDID(from: data, preferIPad: false)
+        selectNewestAvailableSimulatorUDID(from: data, family: .iphone)
     }
 
     /// Selects the newest available iPhone or iPad simulator UDID from `xcrun simctl list devices available -j`.
     public static func selectNewestAvailableSimulatorUDID(from data: Data, preferIPad: Bool = false) -> String? {
+        selectNewestAvailableSimulatorUDID(from: data, family: preferIPad ? .ipad : .iphone)
+    }
+
+    /// Selects the newest available Apple simulator UDID for iPhone, iPad, Apple Watch (`watchOS`), or Apple TV (`tvOS`).
+    public static func selectNewestAvailableSimulatorUDID(
+        from data: Data,
+        family: AppleSimulatorFamily,
+        excluding excludedUDIDs: Set<String> = []
+    ) -> String? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let devicesMap = obj["devices"] as? [String: [[String: Any]]] else {
             return nil
@@ -623,20 +677,38 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let index: Int
         }
 
+        let effectiveFamily: AppleSimulatorFamily = (family == .iphoneDuo) ? .iphone : family
         var candidates: [Candidate] = []
         for (runtimeKey, runtimeDevices) in devicesMap {
-            guard let parsedRuntime = parseIOSRuntimeVersion(runtimeKey) else { continue }
+            guard let parsedRuntime = parseAppleRuntimeVersion(runtimeKey, family: effectiveFamily) else { continue }
             for (idx, dev) in runtimeDevices.enumerated() {
                 if let available = dev["isAvailable"] as? Bool, !available { continue }
-                guard let udid = dev["udid"] as? String, !udid.isEmpty else { continue }
+                guard let udid = dev["udid"] as? String, !udid.isEmpty,
+                      !excludedUDIDs.contains(udid) else { continue }
                 let name = (dev["name"] as? String) ?? ""
                 let deviceType = (dev["deviceTypeIdentifier"] as? String) ?? ""
                 let state = (dev["state"] as? String) ?? ""
-                let isIPad = deviceType.localizedCaseInsensitiveContains("iPad")
-                    || name.localizedCaseInsensitiveContains("iPad")
-                let isIPhone = deviceType.localizedCaseInsensitiveContains("iPhone")
-                    || name.localizedCaseInsensitiveContains("iPhone")
-                let matchesTargetFamily = preferIPad ? isIPad : isIPhone
+                let matchesTargetFamily: Bool
+                let isStandardName: Bool
+                switch effectiveFamily {
+                case .ipad:
+                    matchesTargetFamily = deviceType.localizedCaseInsensitiveContains("iPad")
+                        || name.localizedCaseInsensitiveContains("iPad")
+                    isStandardName = name.hasPrefix("iPad")
+                case .watchos:
+                    matchesTargetFamily = deviceType.localizedCaseInsensitiveContains("Watch")
+                        || name.localizedCaseInsensitiveContains("Watch")
+                    isStandardName = name.hasPrefix("Apple Watch")
+                case .tvos:
+                    matchesTargetFamily = deviceType.localizedCaseInsensitiveContains("Apple-TV")
+                        || deviceType.localizedCaseInsensitiveContains("AppleTV")
+                        || name.localizedCaseInsensitiveContains("Apple TV")
+                    isStandardName = name.hasPrefix("Apple TV")
+                case .iphone, .iphoneDuo, .none:
+                    matchesTargetFamily = deviceType.localizedCaseInsensitiveContains("iPhone")
+                        || name.localizedCaseInsensitiveContains("iPhone")
+                    isStandardName = name.hasPrefix("iPhone")
+                }
                 candidates.append(Candidate(
                     udid: udid,
                     runtimeVersion: parsedRuntime.version,
@@ -644,7 +716,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                     rank: AdapterWorkflow.simulatorRank(
                         family: matchesTargetFamily, booted: state.caseInsensitiveCompare("Booted") == .orderedSame
                     ),
-                    isStandardName: preferIPad ? name.hasPrefix("iPad") : name.hasPrefix("iPhone"),
+                    isStandardName: isStandardName,
                     name: name,
                     index: idx
                 ))
@@ -665,8 +737,108 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return sorted.first?.udid
     }
 
-    private static func parseIOSRuntimeVersion(_ runtimeKey: String) -> (version: [Int], isSpecialty: Bool)? {
-        guard let range = runtimeKey.range(of: "SimRuntime.iOS-", options: .caseInsensitive) else {
+    /// Selects two distinct available iPhone simulator UDIDs for `iPhone Duo` paired orchestration.
+    public static func selectIPhoneDuoUDIDs(from data: Data) -> (primary: String, secondary: String)? {
+        guard let primary = selectNewestAvailableSimulatorUDID(from: data, family: .iphone),
+              let secondary = selectNewestAvailableSimulatorUDID(from: data, family: .iphone, excluding: [primary]),
+              primary.caseInsensitiveCompare(secondary) != .orderedSame else {
+            return nil
+        }
+        return (primary, secondary)
+    }
+
+    /// Boots/reuses a paired 2-simulator `iPhone Duo` session and returns the paired `LiveSession` + `IPhoneDuoBinding`.
+    public func startIPhoneDuo(options: LiveStartOptions) throws -> (session: LiveSession, binding: IPhoneDuoBinding) {
+        let host = normalizedRemoteHost(options.host)
+        let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
+        let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        var commands: [String] = []
+        let listAvailSpec = try buildListAvailableDevicesCommand(host: host)
+        commands.append(listAvailSpec.displayString)
+        let availOut = try executor.executeChecked(listAvailSpec)
+        guard let pair = Self.selectIPhoneDuoUDIDs(from: availOut.stdout) else {
+            throw LiveRuntimeError.invalidInput(
+                "iPhone Duo requires at least two distinct available iPhone simulators on host '\(hostLabel)'."
+            )
+        }
+        let primary = try ensureBootedSimulator(
+            requestedDevice: pair.primary,
+            posture: .phone,
+            family: .iphone,
+            host: host,
+            commands: &commands
+        )
+        let secondary = try ensureBootedSimulator(
+            requestedDevice: pair.secondary,
+            posture: .phone,
+            family: .iphone,
+            host: host,
+            commands: &commands
+        )
+        let binding = IPhoneDuoBinding(primaryUDID: primary, secondaryUDID: secondary, bothRunning: true)
+        guard binding.isReady else {
+            throw LiveRuntimeError.invalidInput("Unable to bind two distinct iPhone simulators for iPhone Duo.")
+        }
+        var metadata: [String: String] = [
+            "simulator": primary,
+            "secondarySimulator": secondary,
+            "surfaceProfile": FaberSurfaceID.iphoneDuo.wireKey,
+            "duoViewport": binding.viewport.map(String.init).joined(separator: "x"),
+        ]
+        metadata["bundleId"] = bundle
+        let session = LiveSession(
+            sessionId: "ios-duo-\(UUID().uuidString.prefix(8).lowercased())",
+            platform: .ios,
+            device: primary,
+            posture: .phone,
+            host: hostLabel,
+            status: "running",
+            startedAt: ISO8601DateFormatter().string(from: Date()),
+            metadata: metadata
+        )
+        return (session, binding)
+    }
+
+    /// Starts an Apple Watch (`watchOS`) or Apple TV (`tvOS`) or `iPad` simulator session directly.
+    public func startSurface(_ surface: FaberSurfaceID, options: LiveStartOptions) throws -> LiveSession {
+        if surface == .iphoneDuo {
+            return try startIPhoneDuo(options: options).session
+        }
+        let family = surface.profile.simulatorFamily
+        guard family != .none else {
+            throw LiveRuntimeError.invalidInput("Surface '\(surface.wireKey)' is not a CoreSimulator surface.")
+        }
+        let host = normalizedRemoteHost(options.host)
+        let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
+        let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        var commands: [String] = []
+        let device = try ensureBootedSimulator(
+            requestedDevice: options.device,
+            posture: surface == .ipad ? .tablet : (options.posture ?? .phone),
+            family: family,
+            host: host,
+            commands: &commands
+        )
+        var metadata: [String: String] = [
+            "simulator": device,
+            "surfaceProfile": surface.wireKey,
+        ]
+        metadata["bundleId"] = bundle
+        return LiveSession(
+            sessionId: "\(surface.wireKey)-\(UUID().uuidString.prefix(8).lowercased())",
+            platform: .ios,
+            device: device,
+            posture: surface == .ipad ? .tablet : (options.posture ?? .phone),
+            host: hostLabel,
+            status: "running",
+            startedAt: ISO8601DateFormatter().string(from: Date()),
+            metadata: metadata
+        )
+    }
+
+    private static func parseAppleRuntimeVersion(_ runtimeKey: String, family: AppleSimulatorFamily) -> (version: [Int], isSpecialty: Bool)? {
+        guard let prefix = family.runtimePrefix,
+              let range = runtimeKey.range(of: prefix, options: .caseInsensitive) else {
             return nil
         }
         let suffix = String(runtimeKey[range.upperBound...])
@@ -700,11 +872,12 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     private func ensureBootedSimulator(
         requestedDevice: String?,
         posture: DevicePosture? = nil,
+        family: AppleSimulatorFamily? = nil,
         host: String?,
         commands: inout [String],
         startup: MobileGuestStartup? = nil
     ) throws -> String {
-        let preferIPad = (posture == .tablet)
+        let targetFamily: AppleSimulatorFamily = family ?? (posture == .tablet ? .ipad : .iphone)
         let trimmedRequested = requestedDevice?.trimmingCharacters(in: .whitespacesAndNewlines)
         let explicitDevice: String? = try {
             guard let trimmedRequested, !trimmedRequested.isEmpty, trimmedRequested != "booted" else {
@@ -721,10 +894,17 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let candidate: BootedSimulatorDevice?
         if let explicitDevice {
             candidate = bootedDevices.first { $0.udid.caseInsensitiveCompare(explicitDevice) == .orderedSame }
-        } else if preferIPad {
-            candidate = bootedDevices.first { $0.name.localizedCaseInsensitiveContains("iPad") }
         } else {
-            candidate = bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first
+            switch targetFamily {
+            case .ipad:
+                candidate = bootedDevices.first { $0.family == .ipad || $0.name.localizedCaseInsensitiveContains("iPad") }
+            case .watchos:
+                candidate = bootedDevices.first { $0.family == .watchos }
+            case .tvos:
+                candidate = bootedDevices.first { $0.family == .tvos }
+            case .iphone, .iphoneDuo, .none:
+                candidate = bootedDevices.first(where: { $0.isIPhone }) ?? bootedDevices.first
+            }
         }
         let plan = AdapterWorkflow.simulatorStart(
             specified: explicitDevice != nil, known: candidate != nil,
@@ -746,13 +926,19 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         case .discover: break
         }
 
-        // No matching simulator booted: discover newest available iPad (for .tablet) or iPhone UDID and boot headlessly.
+        // No matching simulator booted: discover newest available simulator for targetFamily and boot headlessly.
         let listAvailSpec = try buildListAvailableDevicesCommand(host: host)
         commands.append(listAvailSpec.displayString)
         let availOut = try executor.executeChecked(listAvailSpec)
-        guard let targetUDID = Self.selectNewestAvailableSimulatorUDID(from: availOut.stdout, preferIPad: preferIPad) else {
+        guard let targetUDID = Self.selectNewestAvailableSimulatorUDID(from: availOut.stdout, family: targetFamily) else {
+            let label: String = switch targetFamily {
+            case .ipad: "iPad"
+            case .watchos: "Apple Watch (watchOS)"
+            case .tvos: "Apple TV (tvOS)"
+            case .iphone, .iphoneDuo, .none: "iPhone"
+            }
             throw LiveRuntimeError.invalidInput(
-                "No booted or available \(preferIPad ? "iPad" : "iPhone") simulator found via 'xcrun simctl list devices available -j' on host '\(host ?? "local")'."
+                "No booted or available \(label) simulator found via 'xcrun simctl list devices available -j' on host '\(host ?? "local")'."
             )
         }
         try bootAndAwait(device: targetUDID, host: host, commands: &commands, startup: startup)
