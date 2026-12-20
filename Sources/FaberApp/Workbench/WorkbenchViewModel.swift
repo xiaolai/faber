@@ -32,6 +32,20 @@ final class WorkbenchViewModel {
     var manifest: FaberManifest
     var projectLoadError: String?
     var isShowingProjectImporter: Bool = false
+    #if DirectStudio && !FABER_APP_STORE
+    var sharingDestination: SharingDestination? {
+        didSet { if sharingDestination != nil { focusedGuestKeys = nil } }
+    }
+    #endif
+
+    // The window's onKeyPress can see keystrokes while its sheet is editing text.
+    var stageInputSuspended: Bool {
+        #if DirectStudio && !FABER_APP_STORE
+        if sharingDestination != nil { return true }
+        #endif
+        return isShowingProjectImporter
+    }
+
     var pngReview: PNGReviewSession?
     var canReplaceReview: Bool { pngReview?.canLeave ?? true }
     var targets: [WorkbenchTargetState] = []

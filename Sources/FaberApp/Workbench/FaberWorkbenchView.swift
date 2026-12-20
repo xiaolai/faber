@@ -7,9 +7,6 @@ struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
     var studioViewModel: StudioViewModel? = nil
     @State private var hoveredTargetId: String?
-    #if DirectStudio && !FABER_APP_STORE
-    @State private var sharing: SharingDestination?
-    #endif
 
     var body: some View {
         if viewModel.isBrowserCompareActive {
@@ -17,7 +14,7 @@ struct FaberWorkbenchSidebarView: View {
         } else {
             deviceSidebar
                 #if DirectStudio && !FABER_APP_STORE
-                .sheet(item: $sharing) { destination in
+                .sheet(item: $viewModel.sharingDestination) { destination in
                     ScreenSharingSheet(destination: destination, viewModel: viewModel)
                 }
                 #endif
@@ -90,7 +87,7 @@ struct FaberWorkbenchSidebarView: View {
 
             #if DirectStudio && !FABER_APP_STORE
             Button {
-                sharing = .machine
+                viewModel.sharingDestination = .machine
             } label: {
                 Label("Connect to Machine…", systemImage: "display.2")
                     .frame(maxWidth: .infinity)
@@ -299,7 +296,7 @@ struct FaberWorkbenchSidebarView: View {
                     #if DirectStudio && !FABER_APP_STORE
                     if target.platform == .windows || target.desktop != nil {
                         Button("Open in Screen Sharing") {
-                            sharing = SharingDestination(target)
+                            viewModel.sharingDestination = SharingDestination(target)
                         }
                         .disabled(!target.isRunning || target.isBusy || target.sessionId == nil ||
                                   viewModel.console(for: target)?.blocksInput == true)
@@ -631,7 +628,7 @@ struct FaberWorkbenchStageView: View {
     }
 
     static func handleStageKeyPress(_ press: KeyPress, viewModel: WorkbenchViewModel) -> KeyPress.Result {
-        guard !viewModel.isBrowserCompareActive else { return .ignored }
+        guard !viewModel.stageInputSuspended, !viewModel.isBrowserCompareActive else { return .ignored }
         // Keep shortcut handling local to the popover or focused frozen surface.
         if viewModel.focusedConsole?.blocksInput == true { return .ignored }
         if let source = viewModel.focusedGuestKeys, source.targetID == viewModel.focusedTargetId,

@@ -697,6 +697,17 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
         #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
         let source = try #require(vm.previewInputSource(for: "gtk"))
+        #if DirectStudio
+        vm.guestKeyFocus(source, active: true)
+        vm.sharingDestination = .machine
+        #expect(vm.stageInputSuspended)
+        #expect(vm.focusedGuestKeys == nil)
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        vm.sharingDestination = nil
+        #expect(!vm.stageInputSuspended)
+        #expect(vm.previewInputSource(for: "gtk") == source)
+        #expect(vm.focusedGuestKeys == nil)
+        #endif
         let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.25])
         let key = try #require(PreviewInputSource.keyboard(.return, characters: "", modifiers: []))
         let letter = try #require(PreviewInputSource.keyboard("p", characters: "p", modifiers: []))

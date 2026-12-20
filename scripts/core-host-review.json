@@ -272,7 +272,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator.",
     "role": "presentation",
-    "sha256": "eee96082d444458c7f08e73cae769077d3674abf6be30b7caf36d099e57c3fa9"
+    "sha256": "cd4a2675ba3cd84c6932eb103a0f19be4972e7aa8045f4426351a74a85187b04"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -342,12 +342,12 @@
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "91d871f7327cdfd9b8b0224c678fd362751478574c571f2e44a171a27450d2b4"
+    "sha256": "b17f8b5e861f370ae0de1d3e92ba8f30995b8e4f36aa033f1450a4faecd1be20"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "84a9f876008da0ae8356e9342ff7099eb15a21dd50a6b978d00a7448bc2fd352"
+    "sha256": "cff63c2aed73d6c6afa5961412529627c07677139f1f66bc605cfa33182e7855"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Describes CLI flags for console and annotation operations.",
