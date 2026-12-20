@@ -538,15 +538,42 @@ public final class ResourceGovernor: Sendable {
         }
     }
 
+    package static func resolveAvailableCapacity(
+        important: Int64?,
+        available: Int?,
+        fileSystemFree: UInt64?
+    ) -> UInt64? {
+        if let important, important > 0 { return UInt64(important) }
+        if let available, available > 0 { return UInt64(available) }
+        if let fileSystemFree { return fileSystemFree }
+        if important == 0 || available == 0 { return 0 }
+        return nil
+    }
+
     public static func availableCapacity(at url: URL) -> UInt64? {
-        var parent = url.standardizedFileURL
+        var parent = url.standardizedFileURL.resolvingSymlinksInPath()
         while !FileManager.default.fileExists(atPath: parent.path) {
-            guard parent.path != "/" else { return nil }
-            parent.deleteLastPathComponent()
+            let next = parent.deletingLastPathComponent()
+            guard next.path != parent.path else { return nil }
+            parent = next
         }
-        guard let value = try? parent.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
-            .volumeAvailableCapacityForImportantUsage, value >= 0 else { return nil }
-        return UInt64(value)
+        parent = parent.resolvingSymlinksInPath()
+        let values = try? parent.resourceValues(forKeys: [
+            .volumeAvailableCapacityForImportantUsageKey,
+            .volumeAvailableCapacityKey,
+        ])
+        let important = values?.volumeAvailableCapacityForImportantUsage
+        let available = values?.volumeAvailableCapacity
+        if let resolved = resolveAvailableCapacity(important: important, available: available, fileSystemFree: nil),
+           resolved > 0 {
+            return resolved
+        }
+        let fileSystemFree = (try? FileManager.default.attributesOfFileSystem(forPath: parent.path))?[.systemFreeSize] as? NSNumber
+        return resolveAvailableCapacity(
+            important: important,
+            available: available,
+            fileSystemFree: fileSystemFree?.uint64Value
+        )
     }
 
     private func usage(_ state: Inventory) -> Usage {

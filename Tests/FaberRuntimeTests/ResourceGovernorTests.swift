@@ -350,4 +350,48 @@ struct ResourceGovernorTests {
         try manager.admittingVM(.windows, name: "temporary", ram: nil, temporary: true) {}
         #expect(spy.events.withLock { $0 } == ["reserve:windows", "fail:lease-spy-1:true"])
     }
+
+    @Test func availableCapacityResolvesSymlinksMissingAncestorsAndFallbacks() throws {
+        // 1. /tmp symlink and non-existent nested --root paths under /tmp must report real volume headroom.
+        let tmpRoot = URL(fileURLWithPath: "/tmp")
+        let tmpCapacity = try #require(ResourceGovernor.availableCapacity(at: tmpRoot))
+        #expect(tmpCapacity > 0)
+
+        let nonexistentNested = URL(fileURLWithPath: "/tmp/faber-missing-\(UUID().uuidString)/nested/daemon-root")
+        let nestedCapacity = try #require(ResourceGovernor.availableCapacity(at: nonexistentNested))
+        #expect(nestedCapacity > 0)
+
+        // 2. Custom symlink to a temporary directory + non-existent child beneath the symlink.
+        let baseDir = FileManager.default.temporaryDirectory
+            .appending(path: "faber-cap-test-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let realTarget = baseDir.appending(path: "real-root", directoryHint: .isDirectory)
+        let symlinkDir = baseDir.appending(path: "link-root", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: realTarget, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: baseDir) }
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: realTarget)
+
+        let symlinkCapacity = try #require(ResourceGovernor.availableCapacity(at: symlinkDir))
+        #expect(symlinkCapacity > 0)
+        let symlinkNestedCapacity = try #require(
+            ResourceGovernor.availableCapacity(at: symlinkDir.appending(path: "future/vms/root"))
+        )
+        #expect(symlinkNestedCapacity > 0)
+
+        // 3. Fallback chain must never spuriously return 0 when a fallback probe reports real free space.
+        #expect(ResourceGovernor.resolveAvailableCapacity(
+            important: 0, available: Int(50 * gib), fileSystemFree: 60 * gib
+        ) == 50 * gib)
+        #expect(ResourceGovernor.resolveAvailableCapacity(
+            important: nil, available: 0, fileSystemFree: 60 * gib
+        ) == 60 * gib)
+        #expect(ResourceGovernor.resolveAvailableCapacity(
+            important: 0, available: 0, fileSystemFree: 60 * gib
+        ) == 60 * gib)
+        #expect(ResourceGovernor.resolveAvailableCapacity(
+            important: 0, available: 0, fileSystemFree: 0
+        ) == 0)
+        #expect(ResourceGovernor.resolveAvailableCapacity(
+            important: nil, available: nil, fileSystemFree: nil
+        ) == nil)
+    }
 }

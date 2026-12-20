@@ -1592,7 +1592,7 @@
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
     "role": "adapter",
-    "sha256": "8eb0df199dafc8ce5625adfbda25751ad6d969e62c3d22e716304d09babde500"
+    "sha256": "4c319c8ab7bca950d4eeaebf0eacdac1729bbeb8de70164fdcc184798a2a86d8"
   },
   "Sources/FaberRuntime/Virtualization/TartBackend.swift": {
     "reason": "Reads Tart inventory and executes native VM setup from Rust decisions.",
