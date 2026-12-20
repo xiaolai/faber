@@ -261,6 +261,9 @@ enum CLIRunner {
             case .live(let subcommand):
                 return try LiveCommands.run(subcommand)
 
+            case .screenSharing(let request):
+                return try request.run()
+
             case .vm(let subcommand):
                 return try VMCommands.run(subcommand)
 

@@ -460,6 +460,32 @@ struct TargetLifecycleWorkbenchTests {
         return vm
     }
 
+    #if DirectStudio
+    @Test("Screen Sharing binds only a running named desktop at the selected epoch")
+    func sharingDestinations() throws {
+        let model = try makeLinuxWorkbench(MockTargetLifecycleBridge())
+        for id in ["gtk", "qt", "legacy"] {
+            var target = try #require(model.targetState(id: id))
+            #expect(SharingDestination(target) == nil)
+            target.bindSession("active")
+            target.epoch = 42
+            if let desktop = target.desktop {
+                let destination = try #require(SharingDestination(target))
+                guard case .guest(let selected, let session, let epoch, let platform, let name) = destination else {
+                    Issue.record("Expected a local desktop")
+                    continue
+                }
+                #expect(selected == id && session == "active" && epoch == 42)
+                #expect(platform == .linux && name == desktop.defaultDevice)
+            } else {
+                #expect(SharingDestination(target) == nil)
+            }
+            target.isAsleep = true
+            #expect(SharingDestination(target) == nil)
+        }
+    }
+    #endif
+
     @Test("Static checks scan only the selected Linux client and its declared assets")
     func linuxClientAudit() async throws {
         let vm = try makeLinuxWorkbench(MockTargetLifecycleBridge())

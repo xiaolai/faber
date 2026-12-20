@@ -14,6 +14,8 @@ struct LinuxPreview {
     let manifest: FaberManifest
 
     init?(path: String?, targetId: String, device: String?, bundle: String? = nil) throws {
+        let explicit = LinuxDesktop.allCases.contains { $0.defaultDevice == device }
+        if faber_linux_console_only_v1(explicit, path != nil, bundle != nil) { return nil }
         let reserved = device.map { !$0.utf8.contains(0) && faber_provision_desktop_v1($0, FaberRuntimeProfile.dev.vmNamePrefix) != 0 } ?? false
         let url = path.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() }
         let parsed = try url.map { try FaberManifest.load(from: $0) }
@@ -21,6 +23,10 @@ struct LinuxPreview {
             if reserved { throw JSONRPCError.invalid("The selected VM requires a matching Linux desktop target.") }
             return nil
         }
+        let hasRecipe = target.app != nil || target.build != nil || target.install != nil ||
+            !(target.launchArgs ?? []).isEmpty || !(target.sourcePaths ?? []).isEmpty
+        if faber_linux_console_only_v1(target.platform == .linux && (device == nil || device == profile.defaultDevice),
+                                       hasRecipe, bundle != nil) { return nil }
         let directory = "linux/\(profile.rawValue)"
         guard faber_observe_linux_recipe_v1(target.platform == .linux, device == nil || profile.defaultDevice == device,
                   bundle == nil && target.app == "\(directory)/build/mochie-\(profile.rawValue)", target.build?.on == .target),

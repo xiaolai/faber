@@ -7,6 +7,33 @@ import Testing
 
 @Suite("Linux preview project boundaries")
 struct LinuxPreviewTests {
+    @Test("Desktop-only targets resolve without a client and reject partial recipes", arguments: LinuxDesktop.allCases)
+    func console(_ desktop: LinuxDesktop) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("faber.yaml")
+        let text = """
+        version: 1
+        project: {id: linux-desktops, name: Linux Desktops}
+        routes: {}
+        targets:
+          desktop:
+            platform: linux
+            desktop: \(desktop.rawValue)
+            posture: desktop
+            viewport: [1440, 900]
+        """
+        try text.write(to: file, atomically: true, encoding: .utf8)
+        let runtime = RuntimeSessions(paths: .init(rootURL: root))
+        let request = SessionStart(targetId: "desktop", platform: .linux, device: nil, posture: .desktop,
+                                   viewport: nil, baseURL: nil, bundleId: nil, manifestPath: file.path)
+        #expect(try runtime.resolvedGuestDevice(for: request) == desktop.defaultDevice)
+        #expect(try LinuxPreview(path: file.path, targetId: "desktop", device: desktop.defaultDevice) == nil)
+        try (text + "\n    app: incomplete").write(to: file, atomically: true, encoding: .utf8)
+        #expect(throws: JSONRPCError.self) { try runtime.resolvedGuestDevice(for: request) }
+    }
+
     @Test(arguments: LinuxDesktop.allCases)
     func bind(_ desktop: LinuxDesktop) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -39,7 +66,10 @@ struct LinuxPreviewTests {
         #expect(try preview.scene("settings") == "prefs")
         #expect(throws: JSONRPCError.self) { try preview.scene("external") }
         #expect(throws: JSONRPCError.self) { try LinuxPreview(path: file.path, targetId: "custom", device: other.defaultDevice) }
-        #expect(throws: JSONRPCError.self) { try LinuxPreview(path: nil, targetId: "custom", device: desktop.defaultDevice) }
+        #expect(try LinuxPreview(path: nil, targetId: "custom", device: desktop.defaultDevice) == nil)
+        #expect(throws: JSONRPCError.self) {
+            try LinuxPreview(path: nil, targetId: "custom", device: desktop.defaultDevice, bundle: "missing")
+        }
         let runtime = RuntimeSessions(paths: .init(rootURL: root))
         let start = SessionStart(targetId: "custom", platform: .linux, device: nil, posture: .desktop,
                                  viewport: nil, baseURL: nil, bundleId: nil, manifestPath: file.path)

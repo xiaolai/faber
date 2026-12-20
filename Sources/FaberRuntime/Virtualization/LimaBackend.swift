@@ -217,7 +217,7 @@ public struct LimaBackend: Sendable {
                 arguments: [
                     "create",
                     "--name=\(vmName)",
-                    checkpointable ? "--vm-type=qemu" : "--vm-type=vz",
+                    (checkpointable || desktop != nil) ? "--vm-type=qemu" : "--vm-type=vz",
                     "--cpus=\(cpus)",
                     "--memory=\(memoryGiB)",
                     "--disk=\(diskGiB)",
@@ -229,8 +229,8 @@ public struct LimaBackend: Sendable {
         }
 
         if existing == nil {
-            let created = try inventoryGuest(name: vmName, requireBackend: checkpointable)
-            let check = faber_provision_guest_setup_v1(checkpointable, created?.vmType == "qemu",
+            let created = try inventoryGuest(name: vmName, requireBackend: checkpointable || desktop != nil)
+            let check = faber_provision_guest_setup_v1(checkpointable || desktop != nil, created?.vmType == "qemu",
                                                         created?.memoryBytes != nil, created?.memoryBytes == reservedRAM)
             if check == 1 {
                 throw LiveRuntimeError.ioFailed("Lima did not confirm the requested QEMU guest and memory. Guest was not started.")

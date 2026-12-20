@@ -8,6 +8,7 @@ uint8_t faber_posture_broadcast_v1(uint8_t scope, uint8_t selected, uint8_t curr
 
 #include <stdbool.h>
 #include "FaberRFB.h"
+#include "FaberSharing.h"
 // Input, activate, annotate, dismiss, status (0..4). Results: reject,
 // send, freeze, save without thawing, thaw, live status, frozen status.
 uint8_t faber_console_transition_v1(uint8_t operation, bool bound, bool frozen, bool frame_matches, bool token_matches);
@@ -168,3 +169,7 @@ bool faber_web_settle_v1(uint64_t frames);
 uint8_t faber_web_epoch_v1(uint64_t current, bool supplied);
 bool faber_web_epoch_binding_v1(bool present, bool snapshot, bool epoch, bool fresh, bool ready);
 bool faber_web_grid_v1(bool selected, bool scenario, bool filtered, bool target);
+
+bool faber_linux_qemu_plan_v1(const char *base, bool supported, bool hvf, char *buffer, size_t capacity);
+bool faber_linux_qemu_owned_v1(const char *base, const char *command);
+bool faber_linux_console_only_v1(bool managed, bool project, bool bundle);

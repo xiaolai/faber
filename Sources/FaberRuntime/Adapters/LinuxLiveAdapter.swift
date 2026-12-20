@@ -185,7 +185,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let instance = try options.device.map(LinuxDesktopTemplate.validatedName)
             ?? Self.defaultInstanceName
 
-        let state = lookupLimaInstanceStatus(instance: instance, host: host)
+        let guest = lookupLimaInstance(instance: instance, host: host)
+        let state = guest?.status
         switch AdapterWorkflow.guestStart(
             provisioned: state != nil,
             running: state?.caseInsensitiveCompare("running") == .orderedSame,
@@ -211,6 +212,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
         let vp = (options.posture ?? .desktop).defaultViewport
         let profile = LinuxDesktopTemplate.profile(instance)
+        let display = host == nil && profile != nil && guest?.backend == "qemu"
+            ? try LocalVMManager(executor: executor).linuxDisplayMetadata(name: instance) : [:]
         let prefix = profile.map { "linux-\($0.rawValue)" } ?? "linux"
         return LiveSession(
             sessionId: "\(prefix)-\(UUID().uuidString.prefix(8).lowercased())",
@@ -225,7 +228,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 "backend": "lima",
                 "viewportWidth": "\(options.viewportWidth ?? vp.width)",
                 "viewportHeight": "\(options.viewportHeight ?? vp.height)",
-            ]
+            ].merging(display) { _, new in new }
         )
     }
 
@@ -397,7 +400,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let explicitWaylandDisplay = session?.metadata["waylandDisplay"]
         let forceHeadless = (session?.metadata["headlessWayland"] == "1") || (explicitWaylandDisplay?.isEmpty == false)
 
-        if let knownState = lookupLimaInstanceStatus(instance: instance, host: host),
+        if let knownState = lookupLimaInstance(instance: instance, host: host)?.status,
            knownState.localizedCaseInsensitiveContains("stopped") {
             let startSpec = try buildStartCommand(instance: instance, host: host)
             let startOut = try executor.execute(startSpec)
@@ -486,7 +489,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         let timeout = LinuxDesktopTemplate.profile(cleanInstance) == nil ? [] : ["--timeout=20m"]
         let local = RuntimeCommandSpec(
             executable: "limactl",
-            arguments: ["start", "--tty=false"] + timeout + [cleanInstance]
+            arguments: ["start", "--tty=false"] + timeout + [cleanInstance],
+            environment: host == nil ? try LocalVMManager(executor: executor).linuxDisplayEnvironment(name: cleanInstance) : [:]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }
@@ -895,18 +899,18 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - Private Helpers
 
-    private func lookupLimaInstanceStatus(instance: String, host: String?) -> String? {
+    private func lookupLimaInstance(instance: String, host: String?) -> (status: String, backend: String?)? {
         do {
             let spec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--format", "{{.Name}}\t{{.Status}}"]),
+                RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--format", "{{.Name}}\t{{.Status}}\t{{.VMType}}"]),
                 host: host
             )
             let out = try executor.execute(spec)
             guard out.exitCode == 0 else { return nil }
             for line in out.stdoutString.split(whereSeparator: \.isNewline) {
-                let parts = line.split(separator: "\t", maxSplits: 1).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-                if parts.count == 2, parts[0] == instance {
-                    return parts[1]
+                let parts = line.split(separator: "\t", maxSplits: 2).map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+                if parts.count >= 2, parts[0] == instance {
+                    return (parts[1], parts.count == 3 ? parts[2] : nil)
                 }
             }
             return nil

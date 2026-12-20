@@ -5,7 +5,7 @@ import Foundation
 
 // Re-check the file's identity as well as its contents before escalation or
 // cleanup. A new guest may replace the old file while shutdown is in progress.
-private enum QEMUPIDFile: Equatable {
+enum QEMUPIDFile: Equatable {
     case missing, invalid
     case guest(pid_t, dev_t, ino_t)
 
@@ -93,7 +93,7 @@ struct LocalQEMUProcessControl: QEMUProcessControl {
     }
 }
 
-/// Windows 11 ARM64 isolated VM backend powered by QEMU+HVF (with optional UTM detection).
+/// Windows 11 ARM64 isolated VM backend powered by QEMU+HVF.
 public struct QEMUBackend: Sendable {
     public let executor: any RuntimeCommandExecutor
     public let vmRootDirectory: URL
@@ -145,16 +145,13 @@ public struct QEMUBackend: Sendable {
         let prober = ToolProber(executor: executor)
         let qemuProbe = prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil)
         let qemuImg = prober.probeTool("qemu-img", versionArgs: ["--version"], host: nil)
-        let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-
-        let installed = utm.available && discoverUTMVMs().contains(where: { $0.vmName == vmName })
-        let qualification = faber_provision_vm_qualification_v1(qemuProbe.available || utm.available, installed,
+        let qualification = faber_provision_vm_qualification_v1(qemuProbe.available, false,
                                                                cleanedOverrideISO != nil, false)
         guard qualification != 0 else {
             throw LiveRuntimeError.missingTool(
                 platform: .windows,
                 tool: "qemu-system-aarch64",
-                detail: "Install QEMU + HVF (`brew install qemu`) or UTM (`brew install --cask utm`) for local Windows 11 ARM64 VMs."
+                detail: "Install QEMU (`brew install qemu swtpm`) on an HVF-capable Mac for local Windows 11 ARM64 VMs."
             )
         }
 
@@ -163,15 +160,6 @@ public struct QEMUBackend: Sendable {
         let diskURL = dir.appendingPathComponent("\(vmName).qcow2", isDirectory: false)
         let configURL = dir.appendingPathComponent("\(vmName).json", isDirectory: false)
         var commands: [String] = []
-
-        if qualification == 1 {
-            return LocalVMSetupReceipt(
-                ok: true, platform: .windows, vmName: vmName, backend: "utm",
-                vmRootPath: vmRootDirectory.path, artifactPath: configURL.path, state: "provisioned",
-                commands: commands, nextSteps: ["faber vm start windows"],
-                detail: "Detected existing UTM Windows 11 ARM64 VM '\(vmName)'."
-            )
-        }
 
         var cleanedISO = cleanedOverrideISO
         var isoResolution: WindowsISOResolution?
@@ -189,20 +177,43 @@ public struct QEMUBackend: Sendable {
         }
 
         let existingDisk = FileManager.default.fileExists(atPath: diskURL.path)
-        let previous = (try? Data(contentsOf: configURL)).flatMap {
-            try? JSONDecoder().decode(LocalWindowsVMConfig.self, from: $0)
+        let previous = FileManager.default.fileExists(atPath: configURL.path)
+            ? try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: configURL)) : nil
+        guard previous?.attachOnlyPID == nil, previous == nil || previous?.vmName == vmName else {
+            throw LiveRuntimeError.invalidInput("An external or mismatched VM cannot be reprovisioned.")
         }
-        if qemuImg.available, !existingDisk {
+        guard existingDisk || qemuImg.available else {
+            throw LiveRuntimeError.missingTool(platform: .windows, tool: "qemu-img",
+                detail: "Install QEMU before creating a Windows disk.")
+        }
+        guard previous?.secureHardware != true || existingDisk else {
+            throw LiveRuntimeError.ioFailed("Restore the original Windows disk before reusing its private TPM.")
+        }
+        let code = dir.appendingPathComponent("AAVMF_CODE.ms.fd")
+        let template = dir.appendingPathComponent("AAVMF_VARS.ms.fd")
+        let secure = previous?.secureHardware ?? (previous == nil && !existingDisk &&
+            FileManager.default.fileExists(atPath: code.path) && FileManager.default.fileExists(atPath: template.path))
+        if secure && previous == nil {
+            let state = dir.appendingPathComponent(vmName + ".hardware")
+            try FileManager.default.createDirectory(at: state, withIntermediateDirectories: false,
+                                                    attributes: [.posixPermissions: 0o700])
+            let vars = state.appendingPathComponent("vars.fd")
+            try Data(contentsOf: template).write(to: vars, options: .withoutOverwriting)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: vars.path)
+        }
+        if !existingDisk {
             let imgSpec = RuntimeCommandSpec(executable: "qemu-img", arguments: ["create", "-f", "qcow2", diskURL.path, "\(diskGiB)G"])
             commands.append(imgSpec.displayString)
             try executor.executeChecked(imgSpec)
         }
 
-        let config = LocalWindowsVMConfig(
+        var config = LocalWindowsVMConfig(
             vmName: vmName, diskImagePath: diskURL.path, isoPath: cleanedISO,
             usbInstaller: existingDisk || previous != nil ? previous?.usbInstaller : true,
-            firmwarePath: findAArch64UEFIFirmware(), cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: 2222
+            firmwarePath: previous?.firmwarePath ?? (secure ? code.path : findAArch64UEFIFirmware()),
+            cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: previous?.sshPort ?? 2222
         )
+        config.secureHardware = secure
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try encoder.encode(config).write(to: configURL, options: .atomic)
@@ -218,13 +229,13 @@ public struct QEMUBackend: Sendable {
         if cleanedISO == nil {
             nextSteps = [
                 "Run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO, or pass --iso /path/to/Win11_ARM64.iso",
-                "Or create VM '\(vmName)' in UTM and install OpenSSH + faber-win-agent.ps1",
             ]
             detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO or pass '--iso'."
         } else {
             nextSteps = config.usbInstaller == true ? [
                 "Place a trusted VirtIO ISO with signed ARM64 storage and network drivers at \(dir.appendingPathComponent("virtio-win.iso").path).",
-                "Windows 11 requires TPM 2.0 and Secure Boot support. Verify guest firmware before installation.",
+                secure ? "Install swtpm for this guest's private TPM 2.0 state."
+                    : "This legacy profile lacks TPM and Secure Boot. Supply AAVMF_CODE.ms.fd and AAVMF_VARS.ms.fd in the Windows VM directory before provisioning a fresh guest.",
                 "faber vm start windows"
             ] : ["faber vm start windows"]
             detail = "Configured local QEMU+HVF Windows 11 ARM64 VM '\(vmName)' with disk '\(diskURL.path)' and ISO '\(cleanedISO!)'."
@@ -239,17 +250,6 @@ public struct QEMUBackend: Sendable {
 
     public func start(vmName: String, checkpoint: String? = nil) throws -> LocalVMActionReceipt {
         let prober = ToolProber(executor: executor)
-        let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-        if checkpoint == nil, utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
-            let startSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["start", vmName])
-            try executor.executeChecked(startSpec)
-            return LocalVMActionReceipt(
-                ok: true, action: "start", platform: .windows, vmName: vmName, backend: "utm",
-                state: "running", commands: [startSpec.displayString],
-                detail: "Started local UTM Windows 11 ARM64 VM '\(vmName)'."
-            )
-        }
-
         let winDir = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
         let cfgURL = winDir.appendingPathComponent("\(vmName).json", isDirectory: false)
         guard FileManager.default.fileExists(atPath: cfgURL.path),
@@ -265,59 +265,89 @@ public struct QEMUBackend: Sendable {
         guard prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil).available else {
             throw LiveRuntimeError.missingTool(
                 platform: .windows, tool: "qemu-system-aarch64",
-                detail: "Install QEMU (`brew install qemu`) or UTM (`brew install --cask utm`)."
+                detail: "Install QEMU (`brew install qemu swtpm`)."
             )
         }
         guard FileManager.default.fileExists(atPath: cfg.diskImagePath) else {
             throw LiveRuntimeError.ioFailed("Missing QEMU disk image at '\(cfg.diskImagePath)'; re-run 'faber vm setup windows'.")
         }
 
-        var args: [String] = [
-            "-M", "virt", "-accel", cfg.accelerator, "-cpu", "host",
-            "-smp", "\(cfg.cpus)", "-m", "\(cfg.memoryMiB)",
-            "-device", "qemu-xhci", "-device", "usb-kbd", "-device", "usb-tablet", "-device", "ramfb",
-            "-drive", "if=virtio,file=\(cfg.diskImagePath),format=qcow2",
-            "-netdev", "user,id=net0,hostfwd=tcp:127.0.0.1:\(cfg.sshPort)-:22",
-            "-device", "virtio-net-pci,netdev=net0", "-display", "none", "-daemonize",
-        ]
-        if let fw = cfg.firmwarePath, FileManager.default.fileExists(atPath: fw) {
-            args.insert(contentsOf: ["-bios", fw], at: 0)
-        }
-        if let iso = cfg.isoPath, FileManager.default.fileExists(atPath: iso) {
-            if cfg.usbInstaller == true {
-                // WinPE can boot a VirtIO optical drive but cannot read its media
-                // until a driver loads. Give each disc its own USB mass-storage device.
-                let drivers = winDir.appendingPathComponent("virtio-win.iso")
-                var media = [iso]
-                if let info = try? drivers.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
-                   info.isRegularFile == true, info.isSymbolicLink != true {
-                    media.append(drivers.path)
-                }
-                for (index, path) in media.enumerated() {
-                    let id = "install\(index)"
-                    let file = path.replacingOccurrences(of: ",", with: ",,")
-                    args += ["-drive", "if=none,id=\(id),file=\(file),format=raw,media=cdrom,readonly=on",
-                             "-device", "usb-storage,drive=\(id)"]
-                }
-            } else {
-                args += ["-cdrom", iso]
-            }
-        }
+        guard cfg.vmName == vmName else { throw LiveRuntimeError.invalidInput("Windows VM name mismatch.") }
         let pidURL = winDir.appendingPathComponent("\(vmName).pid", isDirectory: false)
-        if let checkpoint { args += ["-loadvm", checkpoint] }
+        switch QEMUPIDFile.read(pidURL) {
+        case .missing: break
+        case let .guest(pid, _, _) where qemu.signal(pid, 0) == ESRCH: break
+        default:
+            throw LiveRuntimeError.invalidInput("Windows VM is already running or its PID cannot be verified.")
+        }
         let monitor = try monitorPath(for: pidURL)
-        let console = monitor.deletingPathExtension().appendingPathExtension("rfb")
-        args += ["-vnc", "unix:\(console.path)"]
-        args.append(contentsOf: ["-pidfile", pidURL.path, "-qmp", "unix:\(monitor.path),server=on,wait=off"])
-
+        let state = winDir.appendingPathComponent(vmName + ".hardware")
+        let variables = state.appendingPathComponent("vars.fd")
+        func existing(_ path: String?) -> String {
+            guard let path, FileManager.default.fileExists(atPath: path) else { return "" }
+            return path
+        }
+        let secure = cfg.secureHardware == true
+        guard !secure || (!existing(variables.path).isEmpty && (!diskHasGuestData(at: cfg.diskImagePath)
+             || !existing(state.appendingPathComponent("tpm2-00.permall").path).isEmpty)) else {
+            throw LiveRuntimeError.ioFailed("Missing private Windows firmware or TPM state. Restore the guest hardware state.")
+        }
+        let drivers = winDir.appendingPathComponent("virtio-win.iso")
+        let info = try? drivers.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        let driverPath = info?.isRegularFile == true && info?.isSymbolicLink == false ? drivers.path : ""
+        let fields = [cfg.arch, cfg.accelerator, String(cfg.cpus), String(cfg.memoryMiB), String(cfg.sshPort),
+                      cfg.diskImagePath, existing(cfg.firmwarePath), secure ? variables.path : "",
+                      existing(cfg.isoPath), driverPath, cfg.usbInstaller == true ? "usb" : "legacy",
+                      pidURL.path, monitor.path, checkpoint ?? ""]
+        guard !fields.contains(where: { $0.contains("\n") }) else { throw LiveRuntimeError.invalidInput("Invalid guest field.") }
+        let input = Array(fields.joined(separator: "\n").utf8)
+        var output = [UInt8](repeating: 0, count: 65536)
+        let hvf = prober.probeVirtualizationFramework().available
+        let count = faber_windows_qemu_v1(input, input.count, hvf, &output, output.count)
+        guard count > 0 else {
+            throw LiveRuntimeError.invalidInput("Windows requires ARM64 QEMU, HVF, isolated displays and matching firmware. TPM checkpoints are unsupported.")
+        }
+        let args = String(decoding: output.prefix(count), as: UTF8.self).components(separatedBy: "\n")
         let spec = RuntimeCommandSpec(executable: "qemu-system-aarch64", arguments: args)
-        try executor.executeChecked(spec)
+        let tpm = secure ? try launchTPM(state: state, monitor: monitor, prober: prober) : nil
+        do { try executor.executeChecked(spec) }
+        catch {
+            if let tpm, tpm.isRunning { tpm.terminate() }
+            throw error
+        }
         return LocalVMActionReceipt(
             ok: true, action: "start", platform: .windows, vmName: vmName,
             backend: PlatformVMBackend.qemuHVF.rawValue, state: "running",
             commands: [spec.displayString],
             detail: "Started local QEMU+HVF Windows 11 ARM64 VM '\(vmName)' (forwarded SSH 127.0.0.1:\(cfg.sshPort))."
         )
+    }
+
+    private func launchTPM(state: URL, monitor: URL, prober: ToolProber) throws -> Process {
+        #if FABER_APP_STORE
+        throw LiveRuntimeError.invalidInput("A local TPM requires the direct build.")
+        #else
+        let url = monitor.deletingPathExtension().appendingPathExtension("tpm")
+        guard !state.path.contains(","), !FileManager.default.fileExists(atPath: url.path),
+              let binary = prober.probeTool("swtpm", versionArgs: []).path else {
+            throw LiveRuntimeError.ioFailed("Windows requires swtpm, an unused private socket and a comma-free TPM path.")
+        }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: binary)
+        task.arguments = ["socket", "--tpm2", "--tpmstate", "dir=" + state.path,
+                          "--ctrl", "type=unixio,path=" + url.path + ",mode=0600,terminate", "--terminate"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try task.run()
+        for _ in 0..<200 {
+            if !task.isRunning { break }
+            if FileManager.default.fileExists(atPath: url.path) { return task }
+            Thread.sleep(forTimeInterval: 0.025)
+        }
+        if task.isRunning { task.terminate() }
+        throw LiveRuntimeError.ioFailed("The private TPM socket did not become ready.")
+        #endif
     }
 
     // Foundation can strip /private from Darwin temporary paths. Only use
@@ -359,20 +389,6 @@ public struct QEMUBackend: Sendable {
     }
 
     public func stop(vmName: String) throws -> LocalVMActionReceipt {
-        let prober = ToolProber(executor: executor)
-        let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-        if utm.available, discoverUTMVMs().contains(where: { $0.vmName == vmName }) {
-            let stopSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["stop", vmName])
-            try executor.executeChecked(stopSpec)
-            let statusSpec = RuntimeCommandSpec(executable: "utmctl", arguments: ["status", vmName])
-            let status = try executor.executeChecked(statusSpec)
-            let stopped = status.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "stopped"
-            return LocalVMActionReceipt(
-                ok: stopped, action: "stop", platform: .windows, vmName: vmName, backend: "utm",
-                state: stopped ? "stopped" : "unknown", commands: [stopSpec.displayString, statusSpec.displayString],
-                detail: stopped ? "Stopped local UTM Windows VM '\(vmName)'." : "UTM did not confirm shutdown of '\(vmName)'."
-            )
-        }
         return try stopQEMU(vmName: vmName, expectedPID: nil)
     }
 
@@ -468,15 +484,14 @@ public struct QEMUBackend: Sendable {
         return receipt(false, "QEMU PID \(pid) is still alive after SIGKILL. Retained the PID file.")
     }
 
-    public func probeDefaultVM(hvAvailable: Bool? = nil) -> LocalVMInfo {
+    public func probeDefaultVM(hvAvailable: Bool? = nil, name: String? = nil) -> LocalVMInfo {
         let prober = ToolProber(executor: executor)
         let hvOK = hvAvailable ?? prober.probeVirtualizationFramework(host: nil).available
         let qemuProbe = prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil)
-        let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-        let hypervisorReady = (qemuProbe.available && hvOK) || utm.available
-        let defaultName = PlatformCapabilityMetadata.descriptor(for: LivePlatform.windows).defaultVMName
+        let hypervisorReady = qemuProbe.available && hvOK
+        let defaultName = name ?? LocalVMManager.defaultVMName(for: .windows)
         let all = discoverAll(hvAvailable: hvOK)
-        if let match = all.first(where: { $0.vmName == defaultName }) ?? all.first {
+        if let match = all.first(where: { $0.vmName == defaultName }) {
             return match
         }
         let winDir = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
@@ -484,12 +499,12 @@ public struct QEMUBackend: Sendable {
         let isoNote = cachedISO.map { " Cached ISO: \(URL(fileURLWithPath: $0).lastPathComponent)." } ?? " Official Microsoft Windows 11 ARM64 ISO auto-fetch ready."
         return LocalVMInfo(
             platform: .windows, vmName: defaultName,
-            backend: utm.available && !qemuProbe.available ? "utm" : PlatformVMBackend.qemuHVF.rawValue,
+            backend: PlatformVMBackend.qemuHVF.rawValue,
             hypervisorInstalled: hypervisorReady, provisioned: false,
             state: hypervisorReady ? "not-provisioned" : "missing-hypervisor",
-            details: qemuProbe.available
+            details: hypervisorReady
                 ? "QEMU+HVF installed; local Windows 11 ARM64 VM image not provisioned yet.\(isoNote)"
-                : "QEMU/UTM not installed.\(isoNote)",
+                : "QEMU or HVF unavailable.\(isoNote)",
             nextStep: hypervisorReady ? "faber vm setup windows" : "brew install qemu && faber vm setup windows"
         )
     }
@@ -517,7 +532,7 @@ public struct QEMUBackend: Sendable {
     }
 
     public func discoverAll(hvAvailable: Bool) -> [LocalVMInfo] {
-        var items = discoverUTMVMs()
+        var items = [LocalVMInfo]()
         let qemuAvailable = ToolProber(executor: executor).probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil).available
         let winDir = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
         guard let files = try? FileManager.default.contentsOfDirectory(at: winDir, includingPropertiesForKeys: nil) else {
@@ -543,8 +558,8 @@ public struct QEMUBackend: Sendable {
             }
             let isoSummary = cfg.isoPath.map { ", iso=\(URL(fileURLWithPath: $0).lastPathComponent)" } ?? ""
             items.append(LocalVMInfo(
-                platform: .windows, vmName: cfg.vmName, backend: PlatformVMBackend.qemuHVF.rawValue,
-                hypervisorInstalled: qemuAvailable && hvAvailable, provisioned: provisioned, state: state,
+                platform: .windows, vmName: cfg.vmName, backend: cfg.accelerator == "hvf" ? PlatformVMBackend.qemuHVF.rawValue : "qemu-external",
+                hypervisorInstalled: qemuAvailable && hvAvailable && cfg.accelerator == "hvf", provisioned: provisioned, state: state,
                 details: "QEMU accelerator=\(cfg.accelerator), disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
                 nextStep: state != offline ? nil : (cfg.attachOnlyPID != nil ? "Use the external launcher and update attachOnlyPID."
                     : provisioned ? "faber vm start windows --name \(cfg.vmName)" : "faber vm setup windows")

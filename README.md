@@ -24,6 +24,21 @@ Starting with 0.4.0 build 11, use **Check for Updates** in Faber. Sparkle checks
 
 ## Unified Engine
 
+### Remote desktops
+
+Faber Review uses QEMU with Apple Hypervisor Framework (HVF) for new managed Windows 11 ARM64, GNOME Shell and KDE Plasma desktops. Lima manages Linux guest disks and startup. The embedded display and macOS Screen Sharing use separate private QEMU VNC endpoints. Keep older VZ guest disks intact. They need a separate QEMU guest for this handoff.
+
+Use the embedded view for direct input and annotations. To open a running local guest in a separate window, choose **Open in Screen Sharing** from its context menu. Enter the temporary code in Screen Sharing with **Remember password** unchecked. Keep the sheet open during the connection. Disconnect before annotating.
+
+Choose **Connect to Machine…** to open an existing VNC server on a computer you own. Enter its computer name or IP address and VNC port. Authentication stays in macOS Screen Sharing. This opens an external viewer and does not enroll the computer as a managed VM or an inspection target. Use a trusted network or a protected tunnel.
+
+```sh
+faber screen-sharing --host workstation.local --port 5900 --json
+faber screen-sharing --guest windows --name faber-windows --json
+```
+
+Guest sharing requires a foreground terminal. For a guest already running in a Review session, also pass its current `--session` and `--epoch`. The one-time code appears only on the terminal. JSON for a physical machine reports application launch only.
+
 ### Compare GNOME and KDE
 
 The Direct build can run Mochie’s GTK and Kirigami clients side by side in separate local Linux guests. [Set up both previews](examples/linux-desktops.md), apply the same scene, and pin feedback to one client. New guests run GNOME Shell and Plasma on virtual displays. Check the observed desktop to distinguish them from legacy Sway sessions.
@@ -50,7 +65,7 @@ Enforces native platform fidelity across 7 target OS families (macOS, iOS/iPadOS
 
 ### CLI-First Multi-OS Live Verifier & Operate Workbench (`FaberRuntime`, `FaberDaemonCore`, `FaberCLI`, `tools/`)
 Runs, captures, inspects, diffs, and grades real native apps across local and remote OS targets:
-- **Live Adapters & Guest Agents:** macOS (`Virtualization.framework` + `tools/faber-macos-guest`), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux (`Virtualization.framework` / Wayland), Windows 11 (`tools/faber-win-agent`, `tools/faber-win-agent-ps`), HarmonyOS (`tools/faber-oh-capture`), and Web (`playwright` / headless)
+- **Live Adapters & Guest Agents:** macOS (`Virtualization.framework` + `tools/faber-macos-guest`), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux desktops (Lima / QEMU + HVF / Wayland), Windows 11 (`tools/faber-win-agent`, `tools/faber-win-agent-ps`), HarmonyOS (`tools/faber-oh-capture`), and Web (`playwright` / headless)
 - **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
 
 ---

@@ -173,6 +173,17 @@ extension CLIParser {
             Manages and strictly validates the declarative route & fixture graph at
             <repo>/contracts/faber.routes.json.
             """
+        case "screen-sharing":
+            return """
+            Usage:
+              faber screen-sharing --host <hostname-or-address> [--port <1-65535>] [--json]
+              faber screen-sharing --guest <windows|linux> --name <local-vm> [--session <id> --epoch <n>] [--json]
+
+            Opens macOS Screen Sharing. Enter credentials only in Screen Sharing.
+            A guest requires a controlling terminal to display its temporary code.
+            Keep the command running while sharing. Press Return to disconnect.
+            JSON records handoff and lease closure, never the code or authentication status.
+            """
         case "vm":
             return """
             Usage:
@@ -184,7 +195,7 @@ extension CLIParser {
               faber vm stop <macos|linux|windows> [--name <vm>] [--json]
 
             Manages local-first isolated VMs on the current Mac (Tart/VZ for macOS,
-            Lima/VZ for Linux, QEMU+HVF/UTM for Windows 11 ARM64 with official
+            QEMU+HVF for GNOME, KDE and Windows 11 ARM64 with official
             Microsoft Windows 11 ARM64 ISO auto-fetch).
             """
         case "live":
@@ -313,6 +324,7 @@ extension CLIParser {
 
             Legacy Live & VM Commands (v3):
               faber routes init | list | validate --repo <path> [--json]
+              faber screen-sharing --host <host> [--port <port>] | --guest <windows|linux> --name <vm> [--json]
               faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
               faber live <open|status|state|errors|pins|runners|start|stop|install|route|tap|type|key|swipe|wait|posture|capture|snapshot|ax-tree|flow|diff|grid> [--json]
 

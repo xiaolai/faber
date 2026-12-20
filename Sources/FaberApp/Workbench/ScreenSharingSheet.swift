@@ -1,0 +1,144 @@
+#if DirectStudio && !FABER_APP_STORE
+import FaberDaemonCore
+import FaberRuntime
+import SwiftUI
+
+enum SharingDestination: Identifiable, Sendable {
+    case machine
+    case guest(id: String, session: String, epoch: UInt64, platform: LivePlatform, name: String)
+
+    var id: String {
+        switch self {
+        case .machine: "machine"
+        case .guest(_, let session, _, _, _): session
+        }
+    }
+
+    init?(_ target: WorkbenchTargetState) {
+        guard let session = target.sessionId, target.isRunning, !target.isBusy else { return nil }
+        switch target.platform {
+        case .windows:
+            self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .windows,
+                          name: LocalVMManager.defaultVMName(for: .windows))
+        case .linux:
+            guard let desktop = target.desktop else { return nil }
+            self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .linux,
+                          name: desktop.defaultDevice)
+        default: return nil
+        }
+    }
+}
+
+struct ScreenSharingSheet: View {
+    let destination: SharingDestination
+    let viewModel: WorkbenchViewModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var host = ""
+    @State private var port = "5900"
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var lease: ScreenSharingLease?
+    @State private var codeExpired = false
+
+    private var available: Bool {
+        guard case .guest(let id, let session, let epoch, _, _) = destination else { return true }
+        guard let target = viewModel.targets.first(where: { $0.id == id }) else { return false }
+        return target.sessionId == session && target.epoch == epoch && target.isRunning &&
+            !target.isBusy && viewModel.console(for: target)?.blocksInput != true
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
+            switch destination {
+            case .machine:
+                Text("Connect to Machine").font(.headline)
+                Form {
+                    TextField("Host", text: $host, prompt: Text("Computer name or IP address"))
+                    TextField("Port", text: $port)
+                }
+                Text("Use a trusted VNC server. Enter credentials in Screen Sharing when prompted.")
+                    .foregroundStyle(.secondary)
+                actions
+            case .guest(_, _, _, _, let name):
+                Text("Open in Screen Sharing").font(.headline)
+                Text(name).foregroundStyle(.secondary)
+                if let lease {
+                    if !codeExpired {
+                        Text("Enter this code in Screen Sharing within 60 seconds.")
+                        Text(verbatim: lease.password).font(.title.monospaced()).privacySensitive()
+                            .task {
+                                try? await Task.sleep(for: .seconds(60))
+                                if !Task.isCancelled { codeExpired = true }
+                            }
+                    }
+                    Text("Keep this sheet open while connected.")
+                    Button("Disconnect") { disconnect() }.keyboardShortcut(.cancelAction)
+                } else {
+                    Text("Open this local virtual machine in a separate Screen Sharing window.")
+                    actions
+                }
+            }
+            if let failure { Text(failure).foregroundStyle(.red) }
+        }
+        .padding(WorkbenchMetrics.spaceXL)
+        .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
+        .interactiveDismissDisabled(busy || lease != nil)
+        .onDisappear { lease?.close() }
+        .onChange(of: available) { _, valid in if !valid { disconnect() } }
+        .task(id: lease != nil) {
+            while let lease, !Task.isCancelled {
+                if !lease.isActive {
+                    if lease.authenticated { disconnect() }
+                    else {
+                        lease.close()
+                        self.lease = nil
+                        failure = "Screen Sharing ended before authentication. Open it again to get a new code."
+                    }
+                    return
+                }
+                if lease.authenticated { codeExpired = true }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private var actions: some View {
+        HStack {
+            Spacer()
+            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(busy ? "Opening…" : "Open in Screen Sharing") {
+                busy = true
+                failure = nil
+            }
+            .keyboardShortcut(.defaultAction)
+        }
+        .disabled(busy || !available)
+        .task(id: busy) {
+            guard busy else { return }
+            defer { busy = false }
+            let address = host, rawPort = port, selected = destination
+            do {
+                let result = try await Task.detached { () throws -> ScreenSharingLease? in
+                    switch selected {
+                    case .machine:
+                        try ScreenSharing.openMachine(host: address, port: Int(rawPort) ?? 0)
+                        return nil
+                    case .guest(_, let session, let epoch, let platform, let name):
+                        return try ScreenSharing.openGuest(platform: platform, name: name, sessionID: session, epoch: epoch)
+                    }
+                }.value
+                guard !Task.isCancelled, available else { result?.close(); return }
+                if let result { codeExpired = false; lease = result } else { dismiss() }
+            } catch {
+                failure = error.localizedDescription
+            }
+        }
+    }
+
+    private func disconnect() {
+        lease?.close()
+        lease = nil
+        dismiss()
+    }
+}
+#endif

@@ -1,6 +1,6 @@
 # Rendered by TargetProvisioner for a dedicated GNOME or KDE client preview.
 # Each native Wayland shell runs on a virtual monitor provided by Sway.
-vmType: vz
+vmType: qemu
 os: Linux
 arch: default
 images:
@@ -39,13 +39,16 @@ provision:
       fi
       if [ -f /etc/faber-desktop ]; then
         test "$(cat /etc/faber-desktop)" = "$desktop"
-        if [ -f /etc/faber-native-shell ]; then exit 0; fi
+        if [ -f /etc/faber-native-shell ]; then
+          if ! grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null || [ -x /usr/sbin/seatd ]; then exit 0; fi
+        fi
       fi
       export DEBIAN_FRONTEND=noninteractive
       apt-get update
       packages=(sway grim slurp ydotool wtype xdg-utils dbus-user-session dbus-bin
                 libglib2.0-bin python3-gi gir1.2-atspi-2.0 at-spi2-core fonts-noto-cjk
                 ca-certificates git make rsync libgl1-mesa-dri libegl-mesa0 xwayland pipewire wireplumber)
+      if grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null; then packages+=(seatd); fi
       go_version=""
       for version in 1.26 1.25; do
         if LC_ALL=C apt-cache policy "golang-$version-go" | grep -E 'Candidate: [0-9]'; then
@@ -93,7 +96,7 @@ provision:
       SWAYCFG
       cat > "$HOME/.config/systemd/user/faber-sway.service" <<'UNIT'
       [Unit]
-      Description=Faber headless Wayland preview
+      Description=Faber Wayland monitor
       After=dbus.service
 
       [Service]
@@ -108,12 +111,25 @@ provision:
       [Install]
       WantedBy=default.target
       UNIT
+      # Only QEMU owns a virtio display. Keep the off-screen path for existing VZ disks.
+      if grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null; then
+        override=/etc/systemd/system/seatd.service.d/faber.conf
+        sudo -n mkdir -p "$(dirname "$override")"
+        if [ ! -f "$override" ]; then
+          printf '[Service]\nEnvironment=SEATD_VTBOUND=0\nExecStart=\nExecStart=/usr/sbin/seatd -g %s\n' "$(id -gn)" | sudo -n tee "$override" >/dev/null
+          sudo -n systemctl daemon-reload
+          sudo -n systemctl enable seatd
+          sudo -n systemctl restart seatd
+        fi
+        sed -i 's/WLR_BACKENDS=headless/WLR_BACKENDS=drm,libinput\nEnvironment=LIBSEAT_BACKEND=seatd/' "$HOME/.config/systemd/user/faber-sway.service"
+        sed -i 's/output HEADLESS-1 resolution/output * mode/' "$HOME/.config/sway/config"
+      fi
       systemctl --user daemon-reload
       systemctl --user enable --now faber-sway.service
       if [ ! -e "$HOME/.config/systemd/user/faber-shell.service" ]; then
         systemctl --user restart faber-sway.service
       fi
-      # Sway provides an off-screen monitor and a deterministic capture path.
+      # Sway provides the outer monitor and a deterministic capture path.
       # Only the nested compositor owns client windows.
       cat > "$HOME/.config/systemd/user/faber-shell.service" <<'UNIT'
       [Unit]

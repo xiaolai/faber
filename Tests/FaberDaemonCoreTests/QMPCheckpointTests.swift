@@ -8,6 +8,24 @@ import Testing
 
 @Suite("QEMU checkpoint monitor protocol", .serialized)
 struct QMPCheckpointTests {
+    @Test func armOnlyDedicatedDisplayWithDeadline() throws {
+        let expiry = Exchange(command: "expire_password", reply: .result(.object([:])))
+        let login = Exchange(command: "set_password", reply: .result(.object([:])))
+        try exchange([.handshake, .running, expiry, login], shouldPass: true) {
+            try $0.armSharingDisplay(password: "testonly")
+        }
+        try exchange([.handshake, .running, Exchange(command: "expire_password", reply: .error)], shouldPass: false) {
+            try $0.armSharingDisplay(password: "testonly")
+        }
+    }
+
+    @Test func physicalMachineURL() throws {
+        #expect(try ScreenSharing.destination(host: "Host.local", port: 5950) == "vnc://host.local:5950")
+        #expect(try ScreenSharing.destination(host: "::1", port: 5900) == "vnc://[::1]:5900")
+        #expect(throws: (any Error).self) { try ScreenSharing.destination(host: "user@machine", port: 5900) }
+        #expect(throws: (any Error).self) { try ScreenSharing.destination(host: "machine", port: Int.max) }
+    }
+
     private static let snapshot = "faber-0123456789abcdef01234567-snapshot"
     private static let sleep = "faber-0123456789abcdef01234567-sleep"
 
@@ -42,6 +60,12 @@ struct QMPCheckpointTests {
                 guard request["execute"] == .string(step.command), request["arguments"] == nil else {
                     throw POSIXError(.EPROTO)
                 }
+            } else if ["expire_password", "set_password"].contains(step.command) {
+                var arguments: [String: JSONValue] = ["protocol": .string("vnc"), "display": .string("share")]
+                if step.command == "expire_password" { arguments["time"] = .string("+60") }
+                else { arguments["password"] = .string("testonly") }
+                guard request["execute"] == .string(step.command), request["arguments"] == .object(arguments)
+                else { throw POSIXError(.EPROTO) }
             } else {
                 guard request["execute"] == .string("human-monitor-command"),
                       request["arguments"] == .object(["command-line": .string(step.command)]) else {

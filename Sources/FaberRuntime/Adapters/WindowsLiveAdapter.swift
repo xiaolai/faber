@@ -86,11 +86,13 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         if normalizedHost == nil {
             let prober = ToolProber(executor: executor)
             let qemu = prober.probeTool("qemu-system-aarch64", versionArgs: ["--version"], host: nil)
-            let utm = prober.probeTool("utmctl", versionArgs: ["--version"], host: nil)
-            let vmInfo = LocalVMManager(executor: executor).probeWindowsDefaultVM()
+            let owner = LocalVMManager(executor: executor)
+            let vmInfo = owner.probeWindowsDefaultVM()
 
             if AdapterWorkflow.guestStart(provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false) == .reuse,
-               let status = try? health(host: "127.0.0.1", port: port ?? 2222, proxyJump: nil) {
+               let config = try? LocalWindowsVMConfig.load(name: vmInfo.vmName, root: owner.vmRootDirectory),
+               config.accelerator == "hvf", port == nil || port == config.sshPort,
+               let status = try? health(host: "127.0.0.1", port: config.sshPort, proxyJump: nil) {
                 let agentProbe = LiveToolProbe(
                     tool: Self.agentExecutable,
                     available: status.ok,
@@ -103,7 +105,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                     available: status.ok,
                     implemented: true,
                     host: hostLabel,
-                    tools: [qemu, utm, agentProbe],
+                    tools: [qemu, agentProbe],
                     devices: [vmInfo.vmName],
                     notes: "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) ready (\(status.osVersion))."
                 )
@@ -117,9 +119,9 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                     return "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) \(vmInfo.state). Run 'faber vm start windows' (or pass --host <ssh>)."
                 }
                 if vmInfo.hypervisorInstalled {
-                    return "QEMU/UTM ready; run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                    return "QEMU+HVF ready; run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
                 }
-                return "Install QEMU (`brew install qemu`) or UTM and run 'faber vm setup windows', or pass --host <ssh>."
+                return "Install QEMU (`brew install qemu`) and run 'faber vm setup windows', or pass --host <ssh>."
             }()
 
             return LiveCapabilityStatus(
@@ -128,7 +130,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 available: false,
                 implemented: true,
                 host: hostLabel,
-                tools: [qemu, utm],
+                tools: [qemu],
                 devices: vmInfo.provisioned ? [vmInfo.vmName] : [],
                 notes: note
             )
@@ -245,8 +247,12 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             sshSpec = try SSHConnectionSpec.parse(rawHost, explicitPort: options.port, explicitProxyJump: options.proxyJump)
         } else {
             let vmManager = LocalVMManager(executor: executor)
-            let vmName = options.device ?? "faber-windows"
-            let vmInfo = vmManager.probeWindowsDefaultVM()
+            let vmName = options.device ?? LocalVMManager.defaultVMName(for: .windows)
+            let vmInfo = vmManager.probeWindowsVM(name: vmName)
+            guard let config = try? LocalWindowsVMConfig.load(name: vmName, root: vmManager.vmRootDirectory),
+                  config.accelerator == "hvf", options.port == nil || options.port == config.sshPort else {
+                throw LiveRuntimeError.invalidInput("The selected Windows guest must use HVF and its configured port.")
+            }
             switch AdapterWorkflow.guestStart(
                 provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
             ) {
@@ -258,7 +264,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 _ = try vmManager.start(platform: .windows, name: vmName)
             case .reuse: break
             }
-            sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: options.port ?? 2222, explicitProxyJump: nil)
+            sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
         }
         let hostLabel = sshSpec?.canonicalHostString ?? "local"
         let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)

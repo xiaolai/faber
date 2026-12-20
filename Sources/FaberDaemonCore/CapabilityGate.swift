@@ -40,12 +40,15 @@ enum CapabilityOperation: String, Sendable {
 extension LinuxPreview {
     /// Never infer ownership from the generic Linux guest or from a failed lookup.
     func inventoryState(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) throws -> String {
-        struct Guest: Decodable { let name, status: String }
-        let name = desktop.defaultDevice
+        try Self.inventoryState(name: desktop.defaultDevice, executor: executor)
+    }
+
+    static func inventoryState(name: String, executor: any RuntimeCommandExecutor, console: Bool = false) throws -> String {
+        struct Guest: Decodable { let name, status: String; let vmType: String? }
         let command = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json", name])
         guard let output = try? executor.execute(command), output.exitCode == 0,
               let guest = try? JSONDecoder().decode(Guest.self, from: output.stdout),
-              guest.name == name, ["running", "stopped"].contains(guest.status.lowercased()) else {
+              guest.name == name, !console || guest.vmType == "qemu", ["running", "stopped"].contains(guest.status.lowercased()) else {
             let cli = FaberRuntimeProfile.current.cliName
             throw JSONRPCError.offline("Cannot verify \(name). Check \(cli) vm list or run \(cli) vm setup linux --name \(name).")
         }
@@ -83,13 +86,17 @@ extension LinuxPreview {
 extension DaemonRouter {
     func requireStartCapability(_ request: SessionStart, pinned: RuntimeSessions? = nil) throws {
         let runtime: any SessionRuntime = pinned ?? self.runtime
-        // A dedicated desktop boots only after normal scheduler admission. Its launcher
-        // checks the guest marker, mount isolation and client identity before registration.
         if request.platform == .linux, let sessions = runtime as? RuntimeSessions,
-           LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device),
-           let preview = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
-                                          device: request.device, bundle: request.bundleId) {
-            _ = try preview.inventoryState(executor: sessions.windows.executor)
+           let name = request.device, LocalVMManager.isManagedLinuxDesktop(.linux, name: name) {
+            if let preview = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
+                                              device: name, bundle: request.bundleId) {
+                _ = try preview.inventoryState(executor: sessions.windows.executor)
+            } else {
+                guard sessions.remoteSSHHost(for: .linux) == nil else {
+                    throw JSONRPCError.invalid("A managed Linux console requires a local guest.")
+                }
+                _ = try LinuxPreview.inventoryState(name: name, executor: sessions.windows.executor, console: true)
+            }
             return
         }
         if let sessions = runtime as? RuntimeSessions,
@@ -111,8 +118,8 @@ extension DaemonRouter {
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
         // A managed display is supplied by the hypervisor. The console driver
         // checks socket peer PID and VM ownership on connect, independently of SSH.
-        if operation == .capture, session.platform == .windows,
-           let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
+        if operation == .capture, let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
+           session.platform == .windows || (session.platform == .linux && !thenInspect && live.metadata["linuxConsoleOnly"] == "1"),
            live.metadata["transport"] == "qemu-rfb", live.metadata["vmPID"] != nil { return }
         let path = faber_proof_path_v1(operation.wireCode, session.platform == .linux)
         if path == 1,

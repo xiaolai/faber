@@ -95,8 +95,11 @@ struct TartLimaCheckpoint: Sendable {
 
     @discardableResult
     private func run(_ executable: String, _ args: [String]) throws -> Data {
-        let spec = RuntimeCommandSpec(executable: executable, arguments: args,
-                                      environment: executable == "tart" ? ["TART_NO_AUTO_PRUNE": "1"] : [:])
+        var environment = executable == "tart" ? ["TART_NO_AUTO_PRUNE": "1"] : [:]
+        if executable == "limactl", args.first == "start", let name = args.last {
+            environment = try LocalVMManager().linuxDisplayEnvironment(name: name)
+        }
+        let spec = RuntimeCommandSpec(executable: executable, arguments: args, environment: environment)
         let result = try executor.execute(spec)
         guard result.exitCode == 0 else {
             throw JSONRPCError.offline("\(executable) \(args[0]) failed. Check guest state and snapshot support.")

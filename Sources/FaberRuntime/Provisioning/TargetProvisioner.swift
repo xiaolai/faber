@@ -298,7 +298,7 @@ public struct TargetProvisioner: Sendable {
         }
         let spec = RuntimeCommandSpec(
             executable: "limactl",
-            arguments: ["create", "--name=\(name)", "--vm-type=vz", "--cpus=4", "--memory=\(memoryGiB)", "--disk=30", "--tty=false", (execute || desktop != nil) ? dest.path : template.path]
+            arguments: ["create", "--name=\(name)", desktop == nil ? "--vm-type=vz" : "--vm-type=qemu", "--cpus=4", "--memory=\(memoryGiB)", "--disk=30", "--tty=false", (execute || desktop != nil) ? dest.path : template.path]
         )
         let ok = perform(spec, id: "limactl-create", detail: "Create the Lima guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
         return make(

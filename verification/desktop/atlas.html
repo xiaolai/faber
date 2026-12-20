@@ -1,0 +1,12 @@
+<!doctype html><html lang=en><meta charset=utf-8><title>Desktop console decisions</title>
+<style>body{font:18px system-ui;max-width:54rem;margin:4rem auto;color:#18304b}td,th{padding:.7rem;text-align:left;border-bottom:1px solid #bbc}p{line-height:1.6}</style>
+<h1>Desktop console decisions</h1>
+<h2>Loop map</h2><p>Choose a destination → verify binding → check availability → check safety → dispatch once → check again on reconnect.</p>
+<h2>Escalation matrix</h2>
+<table><tr><th>Event<th>Bound<th>Ready<th>Safe<th>Decision
+<tr><td>0 Guest launch<td>Supported guest<td>HVF available<td>Isolated console<td>1 Launch
+<tr><td>1 Guest handoff<td>Verified process<td>Private display available<td>Protected transport<td>2 Share
+<tr><td>2 Own computer<td>Explicit request<td>Valid address<td>Valid port, no secrets<td>3 Open
+<tr><td>3 Console relay<td>Authorized peer<td>Listener active<td>Within deadline<td>4 Forward</table>
+<h2>Storyboards</h2>
+<p>Unknown event or failed check → reject (0). No automatic TCG fallback. A user changes the destination to a URL containing credentials → reject before opening. A guest exits between selection and handoff → reject the old binding. A relay expires before connection → close the listener.</p></html>

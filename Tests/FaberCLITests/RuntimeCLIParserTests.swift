@@ -93,7 +93,7 @@ struct RuntimeCLIParserTests {
                     let name = prefix + "faber-linux-" + profile
                     if spec.arguments.contains("--name=" + name) { created.insert(name) }
                     if spec.arguments == ["list", "--json", name], created.contains(name) {
-                        let output = #"{"name":"\#(name)","status":"Stopped","memory":1073741824,"vmType":"vz"}"#
+                        let output = #"{"name":"\#(name)","status":"Stopped","memory":1073741824,"vmType":"qemu"}"#
                         return .init(exitCode: 0, stdoutString: output)
                     }
                     if spec.arguments.first == "shell", spec.arguments.contains(name) {
@@ -119,6 +119,7 @@ struct RuntimeCLIParserTests {
         }
         let creates = mock.executedSpecs.filter { $0.arguments.first == "create" }
         #expect(creates.count == 2)
+        #expect(creates.allSatisfy { $0.arguments.contains("--vm-type=qemu") })
         #expect(creates.allSatisfy { $0.arguments.contains("--memory=1") })
         #expect(created == [prefix + "faber-linux-gnome", prefix + "faber-linux-kde"])
         #expect(governor.usage.reservedBytes == 6 * gib)

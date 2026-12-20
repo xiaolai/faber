@@ -125,6 +125,7 @@ enum CLICommand: Equatable, Sendable {
     // v3 commands
     case routes(RoutesSubcommand)
     case live(LiveSubcommand)
+    case screenSharing(ScreenSharingCommand)
     case vm(VMSubcommand)
     // v4 commands (Wave 4: SSIM diff, canonical baselines, grid contact sheets, MCP server)
     case diff(
@@ -248,6 +249,8 @@ enum CLIParser {
             return try parseRoutes(Array(arguments.dropFirst()))
         case "live":
             return try parseLive(Array(arguments.dropFirst()))
+        case "screen-sharing":
+            return try ScreenSharingCommand.parse(Array(arguments.dropFirst()))
         case "vm":
             return try parseVM(Array(arguments.dropFirst()))
         // v4 commands

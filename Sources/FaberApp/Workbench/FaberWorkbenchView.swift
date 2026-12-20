@@ -7,12 +7,20 @@ struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
     var studioViewModel: StudioViewModel? = nil
     @State private var hoveredTargetId: String?
+    #if DirectStudio && !FABER_APP_STORE
+    @State private var sharing: SharingDestination?
+    #endif
 
     var body: some View {
         if viewModel.isBrowserCompareActive {
             BrowserParitySidebar(model: viewModel.browserParity)
         } else {
             deviceSidebar
+                #if DirectStudio && !FABER_APP_STORE
+                .sheet(item: $sharing) { destination in
+                    ScreenSharingSheet(destination: destination, viewModel: viewModel)
+                }
+                #endif
         }
     }
 
@@ -79,6 +87,17 @@ struct FaberWorkbenchSidebarView: View {
             .disabled(!viewModel.canReplaceReview)
             .buttonStyle(.bordered)
             .controlSize(.small)
+
+            #if DirectStudio && !FABER_APP_STORE
+            Button {
+                sharing = .machine
+            } label: {
+                Label("Connect to Machine…", systemImage: "display.2")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            #endif
 
             Button {
                 Task { _ = await viewModel.runInProcessStaticAndAssetAudit() }
@@ -277,6 +296,16 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
+                    #if DirectStudio && !FABER_APP_STORE
+                    if target.platform == .windows || target.desktop != nil {
+                        Button("Open in Screen Sharing") {
+                            sharing = SharingDestination(target)
+                        }
+                        .disabled(!target.isRunning || target.isBusy || target.sessionId == nil ||
+                                  viewModel.console(for: target)?.blocksInput == true)
+                        Divider()
+                    }
+                    #endif
                     Button("Start \(target.displayTitle)") {
                         Task { await viewModel.startTarget(target.id) }
                     }

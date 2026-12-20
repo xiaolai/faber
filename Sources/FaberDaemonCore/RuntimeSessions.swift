@@ -176,7 +176,12 @@ struct RuntimeSessions: SessionRuntime {
                 _ = try LinuxDesktopEvidence.sources(for: profile.root, desktop: profile.desktop)
                 return profile.desktop.defaultDevice
             }
-            if LinuxDesktop.allCases.contains(where: { $0.defaultDevice == selected }) {
+            // LinuxPreview has rejected incomplete recipes and mismatched device names.
+            if let path = request.manifestPath,
+               let desktop = try FaberManifest.load(from: URL(fileURLWithPath: path)).targets[request.targetId]?.desktop {
+                return desktop.defaultDevice
+            }
+            if LinuxDesktop.allCases.contains(where: { $0.defaultDevice == selected }), request.device == nil {
                 throw JSONRPCError.invalid("A Linux preview VM requires a matching manifest.")
             }
         }
@@ -233,7 +238,12 @@ struct RuntimeSessions: SessionRuntime {
             } else {
                 guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
                       opted: live.metadata["allowHostWindow"] == "1", matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
+                if operation != .resume { try verifyLinuxConsole(live, name: name) }
                 try desktop.perform(operation, platform: session.platform, name: name, tag: tag)
+                if operation == .resume, platform == .linux, live.metadata["transport"] == "qemu-rfb" {
+                    do { newPID = try windows.managedLinuxDisplay(name: name).pid }
+                    catch { throw CheckpointFailure.resumeUnverified }
+                }
             }
             if operation == .resume || operation == .suspend {
                 do { try manager.recordCheckpoint(live, suspended: operation == .suspend, pid: newPID) }
@@ -249,6 +259,14 @@ struct RuntimeSessions: SessionRuntime {
         // Preserve ownership across config changes and pre-existing registrations.
         try live.metadata["vmLifetime"] == "external" ||
             LocalWindowsVMConfig.isAttachOnly(name: name, root: windows.vmRootDirectory)
+    }
+
+    private func verifyLinuxConsole(_ live: LiveSession, name: String) throws {
+        guard live.platform == .linux, live.metadata["transport"] == "qemu-rfb" else { return }
+        let owner = try windows.managedLinuxDisplay(name: name)
+        guard live.metadata["vmPID"] == String(owner.pid), live.metadata["instance"] == name else {
+            throw JSONRPCError.offline("Linux console ownership changed.")
+        }
     }
 
     private func windowsCheckpoint(_ op: CheckpointOperation, live: LiveSession, name: String, tag: String) throws -> pid_t? {
@@ -472,10 +490,18 @@ struct RuntimeSessions: SessionRuntime {
                     return [:]
                 }
             }
-            if let preview {
+            if LocalVMManager.isManagedLinuxDesktop(platform, name: options.device) {
                 guard !((try manager.loadSessions()).contains {
-                    $0.platform == .linux && $0.device == preview.desktop.defaultDevice
+                    $0.platform == .linux && $0.device == options.device
                 }) else { throw JSONRPCError.offline("Close the active Linux preview before reusing its VM.") }
+                if preview == nil {
+                    prepare = { live in
+                        _ = try self.windows.consoleFrame(live)
+                        return ["linuxConsoleOnly": "1"]
+                    }
+                }
+            }
+            if let preview {
                 let size = try LinuxPreview.size(viewport)
                 let wasStopped = try preview.inventoryState(executor: windows.executor) == "stopped"
                 prepare = { live in
@@ -551,6 +577,7 @@ struct RuntimeSessions: SessionRuntime {
                 case .detach: break
                 case .stop:
                     guard let name else { throw JSONRPCError.offline("Missing guest name.") }
+                    if live.status != "suspended" { try verifyLinuxConsole(live, name: name) }
                     try desktop.stop(platform: session.platform, name: name)
                 }
                 try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)

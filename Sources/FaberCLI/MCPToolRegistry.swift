@@ -91,6 +91,7 @@ enum MCPToolRegistry {
         "gate",           // Legacy v2 gate wrapper (superseded by faber_audit)
         "routes",         // Legacy v3 routes.json helper (superseded by faber.yaml)
         "live",           // Legacy v3 live wall wrapper (superseded by faber_target/inspect/act)
+        "screen-sharing", // Opens a native window and requires a human for authentication.
         "vm",             // Host VM bootstrap/lifecycle (superseded by faber_target provision/up)
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper

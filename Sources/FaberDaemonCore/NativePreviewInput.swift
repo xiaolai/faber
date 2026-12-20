@@ -51,7 +51,9 @@ extension RuntimeSessions {
             // Never stretch an app crop to fit that monitor or guess its origin.
             guard faber_observe_input_linux_v1(live.host == "local", info["instance"] == device, info["backend"] == "lima",
                   info["linuxLaunchError"] == nil) else { throw invalid }
-            if LocalVMManager.isManagedLinuxDesktop(.linux, name: device) {
+            if info["linuxConsoleOnly"] == "1" {
+                guard info["transport"] == "qemu-rfb", info["vmName"] == device, info["vmPID"] != nil else { throw invalid }
+            } else if LocalVMManager.isManagedLinuxDesktop(.linux, name: device) {
                 guard let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: device),
                       let pid = info["linuxPID"].flatMap(Int.init),
                       faber_observe_input_managed_v1(info["linuxDesktop"] == preview.desktop.rawValue,

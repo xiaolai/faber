@@ -15,6 +15,7 @@ struct WindowsInstallerMediaTests {
         let config = dir.appending(path: "demo.json")
         try Data().write(to: drivers)
         let executor = MockCommandExecutor { spec in
+            if spec.executable == "sysctl" { return .init(exitCode: 0, stdoutString: "1\n") }
             if spec.executable.hasSuffix("which"), let tool = spec.arguments.first {
                 return .init(exitCode: tool.hasPrefix("qemu") ? 0 : 1, stdoutString: "/bin/\(tool)\n")
             }
@@ -41,8 +42,13 @@ struct WindowsInstallerMediaTests {
         let monitor = try backend.qmpSocket(for: dir.appendingPathComponent("demo.pid"))
         let console = monitor.deletingPathExtension().appendingPathExtension("rfb")
         let index = try #require(args.firstIndex(of: "-vnc"))
-        #expect(args[index + 1] == "unix:\(console.path)")
-        #expect(args.filter { $0 == "-vnc" }.count == 1)
+        #expect(args[index + 1] == "unix:\(console.path),id=console")
+        #expect(args.filter { $0 == "-vnc" }.count == 2)
+        let shared = monitor.deletingPathExtension().appendingPathExtension("share")
+        #expect(args.contains("unix:\(shared.path),id=share,password=on"))
+        #expect(args.contains("hvf") && !args.contains("tcg"))
+        try Data("invalid".utf8).write(to: dir.appending(path: "demo.pid"))
+        #expect(throws: LiveRuntimeError.self) { try backend.start(vmName: "demo") }
         if legacy {
             #expect(args.contains("-cdrom"))
             #expect(!args.contains(where: { $0.contains("virtio-win.iso") }))
@@ -54,5 +60,40 @@ struct WindowsInstallerMediaTests {
             #expect(args.contains(where: { $0.contains("Windows,,ARM.iso") }))
             #expect(args.contains(where: { $0.contains("virtio-win.iso") }))
         }
+    }
+
+    @Test
+    func namedGuestKeepsPrivateFirmwareAndRejectsMissingState() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dir = root.appending(path: "windows")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for path in ["AAVMF_CODE.ms.fd", "AAVMF_VARS.ms.fd", "setup.iso"] {
+            try Data([1]).write(to: dir.appending(path: path))
+        }
+        let executor = MockCommandExecutor { spec in
+            if spec.executable == "sysctl" { return .init(exitCode: 0, stdoutString: "1") }
+            return .init(exitCode: 0, stdoutString: "/bin/qemu")
+        }
+        let owner = LocalVMManager(executor: executor, vmRootDirectory: root)
+        let backend = owner.qemuBackend
+        func setup() throws {
+            _ = try backend.setup(vmName: "custom", isoPath: dir.appending(path: "setup.iso").path,
+                                  cpus: 4, memoryGiB: 8, diskGiB: 80)
+        }
+        try setup()
+        let vars = dir.appending(path: "custom.hardware/vars.fd")
+        #expect(try LocalWindowsVMConfig.load(name: "custom", root: root).secureHardware == true)
+        #expect(try Data(contentsOf: vars) == Data([1]))
+        try Data([2]).write(to: vars)
+        try Data().write(to: dir.appending(path: "custom.qcow2"))
+        try setup()
+        #expect(try Data(contentsOf: vars) == Data([2]))
+        #expect(try Data(contentsOf: dir.appending(path: "AAVMF_VARS.ms.fd")) == Data([1]))
+        #expect(owner.probeWindowsVM(name: "custom").provisioned)
+        #expect(!owner.probeWindowsVM(name: "absent").provisioned)
+        #expect(!owner.probeWindowsVM(name: nil).provisioned)
+        try FileManager.default.removeItem(at: vars)
+        #expect(throws: LiveRuntimeError.self) { try backend.start(vmName: "custom") }
     }
 }

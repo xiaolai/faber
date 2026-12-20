@@ -283,7 +283,7 @@ public final class LiveSessionManager: Sendable {
             let owner = AdapterWorkflow.manageWindows(windows: platform == .windows,
                 remote: resolvedHost != nil, owner: windowsOwner != nil) ? windowsOwner : nil
             if let owner {
-                let guest = owner.probeWindowsDefaultVM()
+                let guest = owner.probeWindowsVM(name: resolvedDevice)
                 guard guest.provisioned, guest.backend == PlatformVMBackend.qemuHVF.rawValue,
                       guest.vmName == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
                     throw LiveRuntimeError.invalidInput("A matching managed Windows VM is required. Run faber vm setup windows.")

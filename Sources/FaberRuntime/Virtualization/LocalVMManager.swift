@@ -7,7 +7,7 @@ import Synchronization
 // MARK: - LocalVMManager
 
 /// Orchestrates local-first isolated VMs on the current Mac across `macos` (`tart` / VZ),
-/// `linux` (`limactl` / VZ), and `windows` (QEMU+HVF / UTM) per Decision #254.
+/// `linux` (`limactl` / VZ), and `windows` (QEMU+HVF) per Decision #254.
 public struct LocalVMManager: Sendable {
     public static let supportedPlatforms: [LivePlatform] = PlatformCapabilityMetadata.localVMPlatforms
     package static var checkpointableLinuxName: String {
@@ -68,7 +68,7 @@ public struct LocalVMManager: Sendable {
         return backend
     }
 
-    private var qemuBackend: QEMUBackend {
+    var qemuBackend: QEMUBackend {
         QEMUBackend(
             executor: executor,
             vmRootDirectory: vmRootDirectory,
@@ -139,6 +139,7 @@ public struct LocalVMManager: Sendable {
 
     private static func resolvedName(_ name: String?, for platform: LivePlatform) throws -> String? {
         if platform == .linux { return try name.map(LinuxDesktopTemplate.validatedName) }
+        if platform == .windows, name == nil { return defaultVMName(for: platform) }
         return try name.map(RuntimeInputSanitizer.validateDeviceIdentifier)
     }
 

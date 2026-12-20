@@ -8,18 +8,19 @@ import Foundation
 final class QMPCheckpoint {
     private let socket: UnixSocket
     private var input = Data()
-    private let deadline = ContinuousClock.now + .seconds(120)
+    private let deadline: ContinuousClock.Instant
 
-    convenience init(url: URL, expectedPID: pid_t) throws {
-        let socket = try UnixSocket.connect(to: url, timeout: 120)
+    convenience init(url: URL, expectedPID: pid_t, timeout: Int = 120) throws {
+        let socket = try UnixSocket.connect(to: url, timeout: Double(timeout))
         var pid: pid_t = 0
         var length = socklen_t(MemoryLayout.size(ofValue: pid))
         guard getsockopt(socket.fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
               pid == expectedPID else { throw JSONRPCError.offline("QEMU monitor identity changed.") }
-        try self.init(socket: socket)
+        try self.init(socket: socket, timeout: timeout)
     }
 
-    init(socket: UnixSocket) throws {
+    init(socket: UnixSocket, timeout: Int = 120) throws {
+        deadline = .now + .seconds(timeout)
         self.socket = socket
         guard try read()["QMP"] is [String: Any] else { throw Self.unverified }
         _ = try command("qmp_capabilities")
@@ -48,9 +49,10 @@ final class QMPCheckpoint {
         throw Self.unverified
     }
 
-    private func command(_ op: String, hmp: String? = nil) throws -> Any {
+    private func command(_ op: String, hmp: String? = nil, arguments: [String: String]? = nil) throws -> Any {
         let id = UUID().uuidString
         var request: [String: Any] = ["execute": op, "id": id]
+        if let arguments { request["arguments"] = arguments }
         if let hmp { request["arguments"] = ["command-line": hmp] }
         try socket.write(JSONSerialization.data(withJSONObject: request) + Data([13, 10]))
         while true {
@@ -60,6 +62,18 @@ final class QMPCheckpoint {
             else { throw Self.unverified }
             return value
         }
+    }
+
+    func armSharingDisplay(password: String) throws {
+        try requireRunning()
+        let display = ["protocol": "vnc", "display": "share"]
+        // Set the deadline before changing the credential. The internal display is never modified.
+        var expiry = display
+        expiry["time"] = "+60"
+        _ = try command("expire_password", arguments: expiry)
+        var login = display
+        login["password"] = password
+        _ = try command("set_password", arguments: login)
     }
 
     func requireRunning() throws {

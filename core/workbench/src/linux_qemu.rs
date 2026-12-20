@@ -1,0 +1,127 @@
+//! Lima owns the disk and lifecycle. Faber owns the two isolated displays.
+use std::ffi::{c_char, CStr};
+fn plan(base: &str, supported: bool, hvf: bool) -> Option<String> {
+    let display = crate::qemu_display::display_args(base);
+    if crate::desktop::faber_desktop_v1(0, supported, hvf, display.is_some()) != 1 {
+        return None;
+    }
+    Some(format!(
+        "qemu-system-aarch64 -device virtio-gpu-pci,xres=1440,yres=900 -device virtio-keyboard-pci -device virtio-tablet-pci {}",
+        display?.join(" ")
+    ))
+}
+
+/// # Safety
+/// base is a C string, buffer is writable for capacity bytes.
+#[no_mangle]
+pub unsafe extern "C" fn faber_linux_qemu_plan_v1(
+    base: *const c_char,
+    supported: bool,
+    hvf: bool,
+    buffer: *mut c_char,
+    capacity: usize,
+) -> bool {
+    if base.is_null() || buffer.is_null() {
+        return false;
+    }
+    let Ok(base) = CStr::from_ptr(base).to_str() else {
+        return false;
+    };
+    let Some(args) = plan(base, supported, hvf) else {
+        return false;
+    };
+    if args.len() >= capacity {
+        return false;
+    }
+    std::ptr::copy_nonoverlapping(args.as_ptr().cast(), buffer, args.len());
+    *buffer.add(args.len()) = 0;
+    true
+}
+
+fn owned(base: &str, command: &str) -> bool {
+    let Some(args) = plan(base, true, true) else {
+        return false;
+    };
+    let Some((prefix, tail)) = command.split_once(&format!("{args} ")) else {
+        return false;
+    };
+    if !prefix.is_empty() && (!prefix.ends_with('/') || prefix.contains(" -")) {
+        return false;
+    }
+    let words: Vec<_> = tail.split_ascii_whitespace().collect();
+    words
+        .windows(2)
+        .any(|pair| pair == ["-machine", "virt,accel=hvf"])
+        && words.iter().filter(|word| **word == "-machine").count() == 1
+        && !words.iter().any(|w| matches!(*w, "-vnc" | "-accel"))
+}
+
+/// # Safety
+/// Both arguments must point to valid C strings.
+#[no_mangle]
+pub unsafe extern "C" fn faber_linux_qemu_owned_v1(
+    base: *const c_char,
+    command: *const c_char,
+) -> bool {
+    if base.is_null() || command.is_null() {
+        return false;
+    }
+    match (
+        CStr::from_ptr(base).to_str(),
+        CStr::from_ptr(command).to_str(),
+    ) {
+        (Ok(base), Ok(command)) => owned(base, command),
+        _ => false,
+    }
+}
+
+/// An explicit console may have no project. A partial project may never fall
+/// back to a console after validation failed.
+#[no_mangle]
+pub extern "C" fn faber_linux_console_only_v1(managed: bool, project: bool, bundle: bool) -> bool {
+    managed && !project && !bundle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn plain_console_must_be_explicit() {
+        for mask in 0..8 {
+            assert_eq!(
+                faber_linux_console_only_v1(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0),
+                mask == 1
+            );
+        }
+    }
+    #[test]
+    fn isolated_hvf_only() {
+        for base in [
+            "/tmp/foo,bar",
+            "relative",
+            "/tmp/a b",
+            "/tmp/../x",
+            "/x;ls",
+            &format!("/{}", "a".repeat(98)),
+        ] {
+            assert!(plan(base, true, true).is_none())
+        }
+        let b = "/tmp/guest";
+        assert!(plan(b, false, true).is_none() && plan(b, true, false).is_none());
+        let cmd = format!(
+            "/bin/{} -machine virt,accel=hvf",
+            plan(b, true, true).unwrap()
+        );
+        assert!(owned(b, &cmd));
+        assert!(!owned("/tmp/other", &cmd));
+        for bad in [
+            cmd.replace("hvf", "tcg"),
+            cmd.replace("password=on", "password=off"),
+            format!("{cmd} -vnc :1"),
+            format!("{cmd} -machine virt,accel=tcg"),
+            format!("fake -name {cmd}"),
+        ] {
+            assert!(!owned(b, &bad));
+        }
+    }
+}

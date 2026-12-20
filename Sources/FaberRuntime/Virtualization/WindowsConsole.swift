@@ -8,19 +8,36 @@ import CoreGraphics
 /// Only the managed QEMU path uses a native console. A forwarded SSH port is
 /// still reserved for optional guest tools, but no SSH login gates the display.
 extension LocalVMManager {
-    func consoleSocket(name: String) throws -> URL {
-        let file = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
-            .appendingPathComponent("\(name).pid")
-        return try qmpSocket(for: file).deletingPathExtension().appendingPathExtension("rfb")
+    func probeWindowsVM(name: String?) -> LocalVMInfo {
+        qemuBackend.probeDefaultVM(name: name)
+    }
+
+    package func managedWindowsDisplay(name: String, host: String? = nil) throws -> (pid: Int32, monitor: URL) {
+        let validated = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
+        let dir = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
+        guard let config = try? LocalWindowsVMConfig.load(name: validated, root: vmRootDirectory) else {
+            throw LiveRuntimeError.invalidInput("No matching Windows VM registration.")
+        }
+        let endpoint = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
+        let owner = try windowsGuest(forwardedHost: endpoint.canonicalHostString)
+        let monitor = try qmpSocket(for: dir.appendingPathComponent(validated + ".pid"))
+        let argv = try executor.execute(RuntimeCommandSpec(executable: "/bin/ps",
+            arguments: ["-ww", "-p", String(owner.pid), "-o", "command="]))
+        guard host == nil || host == endpoint.canonicalHostString,
+              owner.name == validated, config.arch == "aarch64", config.accelerator == "hvf",
+              config.attachOnlyPID == nil || config.attachOnlyPID == owner.pid,
+              argv.exitCode == 0,
+              faber_windows_qemu_owned_v1(monitor.deletingPathExtension().path, argv.stdoutString) else {
+            throw LiveRuntimeError.invalidInput("The Windows console requires a verified HVF guest and a separate authenticated display.")
+        }
+        return (owner.pid, monitor)
     }
 
     func startWindowsConsole(options: LiveStartOptions, startup: MobileGuestStartup) throws -> LiveSession {
-        let guest = probeWindowsDefaultVM()
+        let guest = probeWindowsVM(name: options.device)
         let name = try RuntimeInputSanitizer.validateDeviceIdentifier(guest.vmName)
-        let directory = FaberPaths.vmPlatformDirectory(.windows, vmRoot: vmRootDirectory)
-        let config = try JSONDecoder().decode(LocalWindowsVMConfig.self,
-            from: Data(contentsOf: directory.appendingPathComponent("\(name).json")))
-        guard config.vmName == name, options.port == nil || options.port == config.sshPort,
+        let config = try LocalWindowsVMConfig.load(name: name, root: vmRootDirectory)
+        guard config.accelerator == "hvf", options.port == nil || options.port == config.sshPort,
               options.proxyJump == nil else {
             throw LiveRuntimeError.invalidInput("Managed Windows console requires the configured guest endpoint.")
         }
@@ -57,16 +74,22 @@ extension LocalVMManager {
 
     package func consoleFrame(_ session: LiveSession, width: Int = 0, height: Int = 0,
                               action: LiveInputAction? = nil, wheel: ActRequest.Action? = nil) throws -> NativeFrame {
-        guard session.platform == .windows, session.status == "running", session.metadata["transport"] == "qemu-rfb",
+        guard session.status == "running", session.metadata["transport"] == "qemu-rfb",
               let name = session.metadata["vmName"], name == session.device,
               let pid = session.metadata["vmPID"].flatMap(pid_t.init), pid > 1 else {
             throw LiveRuntimeError.invalidInput("Missing managed console binding.")
         }
-        let owner = try windowsGuest(forwardedHost: session.host)
-        guard owner.name == name, owner.pid == pid else {
-            throw LiveRuntimeError.invalidInput("Windows console ownership changed.")
+        let owner: (pid: Int32, monitor: URL)
+        switch session.platform {
+        case .linux where session.host == "local" && session.metadata["instance"] == name:
+            owner = try managedLinuxDisplay(name: name)
+        case .windows:
+            owner = try managedWindowsDisplay(name: name, host: session.host)
+        default:
+            throw LiveRuntimeError.invalidInput("Invalid managed console platform.")
         }
-        let endpoint = try consoleSocket(name: name)
+        guard owner.pid == pid else { throw LiveRuntimeError.invalidInput("Console ownership changed.") }
+        let endpoint = owner.monitor.deletingPathExtension().appendingPathExtension("rfb")
         var command = FaberRFBAction()
         guard let w = UInt32(exactly: width), let h = UInt32(exactly: height) else {
             throw LiveRuntimeError.invalidInput("Invalid console size.")
