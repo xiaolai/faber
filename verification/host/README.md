@@ -21,3 +21,15 @@ without the expected proof diagnostic does not count as a rejection.
 The model reasons about flags. Native signature verification, pixel decoding,
 string classification, geometry and numeric bounds require separate tests.
 The Swift bridge tests exercise the actual linked archive.
+
+## Windows hit-area pins
+
+The Windows profile is explicit evidence. Expose a single visible UIA element
+with AutomationId `faber.inputMode` and name `pointer` or `touch`, plus an
+independently observed route. Missing, conflicting or changed profiles cannot
+clear a pin. The audit still supports its historical pointer default.
+
+The model checks eligibility and selection of the appropriate size predicate.
+Rust tests cover numerical thresholds (28 and 40 DIP) and invalid rectangles.
+The daemon tests exercise immutable captures, real audit findings, replay after
+reopening SQLite, node identity and skipped measurements.

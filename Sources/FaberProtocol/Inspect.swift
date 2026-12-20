@@ -258,6 +258,17 @@ public struct InspectObservation: Codable, Hashable, Sendable {
     public let expiresInMs: UInt
     public let platform: FaberPlatform
     public let routeObserved: String?
+    /// Only the guest's explicit UIA marker provides the Windows input profile.
+    /// A missing or ambiguous marker cannot be inferred from the device class.
+    public enum InputMode: String, Codable, Sendable { case pointer, touch }
+    public let inputMode: InputMode?
+
+    private static func observedMode(_ platform: FaberPlatform, _ nodes: [InspectNode]) -> InputMode? {
+        guard platform == .windows else { return nil }
+        let markers = nodes.filter { $0.nativeId == "faber.inputMode" }
+        guard markers.count == 1, let marker = markers.first, marker.visible == true, !marker.interactive else { return nil }
+        return InputMode(rawValue: marker.text ?? marker.name)
+    }
     /// SHA-256 of the exact observed page href, including query and fragment.
     public let observedURLSHA256: String?
     public let frame: InspectFrame
@@ -298,6 +309,7 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         self.expiresInMs = expiresInMs
         self.platform = platform
         self.routeObserved = routeObserved
+        self.inputMode = Self.observedMode(platform, nodes)
         if let observedURLSHA256 {
             let bytes = Array(observedURLSHA256.utf8)
             guard faber_inspect_token_v1(bytes, bytes.count, true, platform == .web) else {
@@ -327,5 +339,8 @@ public struct InspectObservation: Codable, Hashable, Sendable {
             settle: c.decode(ActReceipt.Settle.self, forKey: .settle), viewport: c.decodeIfPresent(AgentRect.self, forKey: .viewport),
             skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs)
         )
+        guard try c.decodeIfPresent(InputMode.self, forKey: .inputMode) == inputMode else {
+            throw AgentContractError.invalid("Input mode differs from observed UIA evidence")
+        }
     }
 }

@@ -950,9 +950,9 @@
     "sha256": "d66a0c389f34e72e67aeb79d427f4bcd268bc3fd47ed3da2ac8d55335c2f1eac"
   },
   "Sources/FaberDaemonCore/PinRPC.swift": {
-    "reason": "Checks guest capture and client dimensions against separate desktop evidence before persisting a pin.",
+    "reason": "Binds immutable UIA identity, route, DIP frame and profile evidence to the Rust pin and hit-area predicates. Persists verified artifacts.",
     "role": "adapter",
-    "sha256": "e674285a01ecc065345aefc2265e362d6a26ea4f3af7fb2e920980a821f9be66"
+    "sha256": "13a3eb5e7d9f9647eaf95726330c469b6e6b6059106b8067368b4f63f2c4dd92"
   },
   "Sources/FaberDaemonCore/PinRecordStore.swift": {
     "reason": "Loads and saves local pin JSON and applies caller-supplied record edits.",
@@ -1135,9 +1135,9 @@
     "sha256": "54bc330942c06e6d0ff7f7efd3ccb3fbb07581167fb167142af4f7ed461fe5e2"
   },
   "Sources/FaberProtocol/Inspect.swift": {
-    "reason": "Codable records and UTF-8 packing. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
+    "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "9d596870ace29c568a5d4349a5fa19d120b34457b1c3b3a1692ff2102223e5e1"
+    "sha256": "5c1ed07c58e06f82891673f6a88e4574e9781bd44f7612489118802c2c92aa18"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",
@@ -1610,9 +1610,9 @@
     "sha256": "0d24ccc5ddc8dcc54287e355872c599793a991fbb1998997e680d7b525b83c72"
   },
   "Sources/FaberRust/include/FaberPolicy.h": {
-    "reason": "C declarations for the FaberPolicy Rust ABI.",
+    "reason": "C declarations for the FaberPolicy Rust ABI and the Windows measurement predicate.",
     "role": "contract",
-    "sha256": "17b56d65524fb491ea1aacd99478a37c79cdd51e204384cf921d20fcdaa894b6"
+    "sha256": "28774d4f7c13063ea5fca14a778cfc7ed449329a323460e517664a8cfebb0550"
   },
   "Sources/FaberRust/include/FaberProject.h": {
     "reason": "C declarations and ABI layouts for the shared project and review engines.",

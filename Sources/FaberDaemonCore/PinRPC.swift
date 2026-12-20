@@ -190,11 +190,18 @@ extension DaemonRouter {
         // Element refs are ephemeral. Only a unique, stable native identity in
         // a comparable view can turn a measured issue into a verified result.
         let node = pin.matchingNode(in: after)
-        let route = before.routeObserved != nil && before.routeObserved == after.routeObserved
+        let route = before.routeObserved?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            && before.routeObserved == after.routeObserved
         let frame = before.frame.clean.px == after.frame.clean.px && before.frame.toPx == after.frame.toPx
-        let eligible: Bool
-        eligible = faber_pin_gate_v1(node != nil, node?.visible != false, node?.enabled == true,
-                                     after.isGradable, !pin.measuredRuleIds.isEmpty, route, frame)
+        let windowsHit = "windows.target.hit-area"
+        let dip = before.frame.unit == .dip && after.frame.unit == .dip
+        let comparable = before.platform == .windows && after.platform == .windows
+            && before.inputMode != nil && before.inputMode == after.inputMode
+            && pin.matchingNode(in: before) == pin.node && node?.visible == true
+        // The grader's fallback pointer profile is insufficient for either pin verdict.
+        let profile = !pin.measuredRuleIds.contains(windowsHit) || (comparable && dip)
+        let eligible = faber_pin_gate_v1(node != nil, node?.visible != false, node?.enabled == true,
+                                         after.isGradable, !pin.measuredRuleIds.isEmpty, route, frame && profile)
         var failed = false
         var complete = false
         if eligible, let node {
@@ -202,6 +209,15 @@ extension DaemonRouter {
             failed = !failures.isDisjoint(with: pin.measuredRuleIds)
             complete = pin.measuredRuleIds.allSatisfy { rule in
                 // Absence from the findings alone may indicate a skipped check.
+                if rule == windowsHit {
+                    let mode: UInt8 = switch after.inputMode {
+                    case .pointer: 1
+                    case .touch: 2
+                    case nil: 0
+                    }
+                    return faber_windows_pin_v1(mode, comparable, dip,
+                        node.interactive, node.isInline == true, node.hit?.width ?? 0, node.hit?.height ?? 0)
+                }
                 let hit = node.hit ?? node.bounds
                 return !rule.utf8.contains(0) && faber_pin_measure_v1(rule, after.frame.unit == .csspx,
                     node.interactive, hit.width, hit.height, !node.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

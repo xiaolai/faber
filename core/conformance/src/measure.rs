@@ -191,9 +191,16 @@ fn pair(f: &[&str]) -> Option<String> {
     let (w, a) = if flags & 4 != 0 { (wu, au) } else { (wt, at) };
     Some(format!("[{flags},{ratio},{lc},{w},{a}]"))
 }
+const POINTER_DIP: f64 = 28.;
+const TOUCH_DIP: f64 = 40.;
+
+fn undersized(width: f64, height: f64, floor: f64) -> bool {
+    width.min(height) < floor - 1e-6
+}
+
 const FLOORS: [(&str, f64, &str); 6] = [
     ("macos", 28., "pt"),
-    ("windows", 28., "DIP"),
+    ("windows", POINTER_DIP, "DIP"),
     ("ios", 44., "pt"),
     ("android", 48., "dp"),
     ("harmony", 48., "vp"),
@@ -209,7 +216,7 @@ fn target(f: &[&str]) -> Option<String> {
     let unit = known.map_or("", |v| v.2);
     match *os {
         "web" => floor = number(min_web)?,
-        "windows" if touch => floor = 40.,
+        "windows" if touch => floor = TOUCH_DIP,
         "linux" if gtk => floor = if custom { 24f64.max(number(def)?) } else { 24. },
         _ => {}
     }
@@ -224,7 +231,7 @@ fn target(f: &[&str]) -> Option<String> {
         height.is_some_and(|v| v < floor),
         hit,
         known.is_some(),
-        number(w)?.min(number(h)?) < floor - 1e-6,
+        undersized(number(w)?, number(h)?, floor),
     );
     Some(format!(r#"[{mode},{floor},"{unit}"]"#))
 }
@@ -272,4 +279,61 @@ fn sample_evidence() {
     assert_eq!(pixels(&["1", "35", "010305"]).as_deref(), Some("[]"));
     assert_eq!(pixels(&["0", "35", "0103"]), None);
     assert_eq!(decide("below", &["none", "0.5"]).as_deref(), Some("false"));
+}
+
+/// Positive evidence requires the same observed input profile on both captures.
+/// Unknown modes cannot inherit the audit's legacy pointer default.
+pub fn windows_pin(
+    mode: u8,
+    comparable: bool,
+    dip: bool,
+    action: bool,
+    hit: bool,
+    pointer: bool,
+    touch: bool,
+) -> bool {
+    comparable
+        && dip
+        && action
+        && hit
+        && match mode {
+            1 => pointer,
+            2 => touch,
+            _ => false,
+        }
+}
+
+#[no_mangle]
+pub extern "C" fn faber_windows_pin_v1(
+    mode: u8,
+    comparable: bool,
+    dip: bool,
+    interactive: bool,
+    inline: bool,
+    width: f64,
+    height: f64,
+) -> bool {
+    let hit = width.is_finite() && height.is_finite() && width > 0. && height > 0.;
+    let action = geometry_target(true, interactive, inline, false, hit, false) == 1;
+    windows_pin(
+        mode,
+        comparable,
+        dip,
+        action,
+        hit,
+        !undersized(width, height, POINTER_DIP),
+        !undersized(width, height, TOUCH_DIP),
+    )
+}
+
+#[test]
+fn windows_pin_requires_positive_measured_evidence() {
+    for (mode, floor) in [(1, 28.), (2, 40.)] {
+        let check = |w, h| faber_windows_pin_v1(mode, true, true, true, false, w, h);
+        assert!(check(floor, floor));
+        for value in [0., floor - 0.01, f64::NAN, f64::INFINITY] {
+            assert!(!check(value, floor));
+            assert!(!check(floor, value));
+        }
+    }
 }

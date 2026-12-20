@@ -16,21 +16,43 @@ struct PinRPCTests {
     }
 
     private func capture(_ daemon: DaemonRouter, _ session: SQLiteLedger.Session, ref: String,
-                         width: Double = 18, id: String = "save", route: String = "/home") throws -> InspectNode {
+                         width: Double = 18, id: String = "save", route: String? = "/home",
+                         mode: String? = nil, unit: InspectFrame.Unit = .csspx,
+                         hit: Bool = true, inline: Bool = false, duplicate: Bool = false) throws -> InspectNode {
         let ctx = try #require(CGContext(data: nil, width: 400, height: 320, bitsPerComponent: 8, bytesPerRow: 1600,
                                          space: CGColorSpaceCreateDeviceRGB(),
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(gray: 1, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 320))
         let png = try LayerNormalizer.pngData(from: #require(ctx.makeImage()))
-        let frame = try InspectFrame(clean: .init(image: "already-removed.png", px: [400, 320]), unit: .csspx,
+        let frame = try InspectFrame(clean: .init(image: "already-removed.png", px: [400, 320]), unit: unit,
                                      toPx: [2, 0, 0, 2, 0, 0], captureKind: .settledStill)
         let rect = try AgentRect(x: 2, y: 2, width: width, height: width)
-        let node = InspectNode(ref: "@e1", role: "button", name: "Save", nativeId: id,
-                               bounds: rect, hit: rect, interactive: true, enabled: true)
+        var node = InspectNode(ref: "@e1", role: "button", name: "Save", nativeId: id,
+                               bounds: rect, hit: hit ? rect : nil, interactive: true, enabled: true)
+        node.isInline = inline
+        node.visible = true
+        var nodes = [node]
+        if let mode {
+            var marker = InspectNode(ref: "@e2", role: "text", name: mode, nativeId: "faber.inputMode",
+                bounds: try AgentRect(x: 150, y: 90, width: 12, height: 10), interactive: false, enabled: true)
+            marker.visible = true
+            nodes.append(marker)
+        }
+        if duplicate {
+            nodes.append(InspectNode(ref: "@e3", role: "button", name: "Other", nativeId: id,
+                bounds: rect, hit: rect, interactive: true, enabled: true))
+        }
         let observation = try InspectObservation(session: session.session, epoch: session.epoch, snapshot: ref,
-            revision: 1, platform: .web, routeObserved: route, frame: frame, nodes: [node],
+            revision: 1, platform: session.platform, routeObserved: route, frame: frame, nodes: nodes,
             consistency: .instrumented, settle: .stable)
+        if mode == "touch" || mode == "pointer" {
+            guard case .object(var forged) = try JSONValue(encoding: observation) else {
+                throw AgentContractError.invalid("Malformed fixture")
+            }
+            forged["inputMode"] = .string(mode == "touch" ? "pointer" : "touch")
+            #expect(throws: AgentContractError.self) { try JSONValue.object(forged).decode(InspectObservation.self) }
+        }
         try daemon.ledger.saveSnapshot(observation, cleanSHA256: daemon.artifacts.put(png),
                                        treeSHA256: daemon.artifacts.put(JSONEncoder().encode(observation)))
         return node
@@ -48,6 +70,44 @@ struct PinRPCTests {
     private func pin(_ daemon: DaemonRouter, _ fields: [String: JSONValue]) throws -> PinRecord {
         struct Reply: Decodable { let pin: PinRecord }
         return try daemon.handle("pins.op", .object(fields)).decode(Reply.self).pin
+    }
+
+    @Test(arguments: ["pointer", "touch"])
+    func windowsMeasuredPinRequiresComparableDIPAndObservedProfile(_ mode: String) throws {
+        let suite = PinRPCTests()
+        defer { try? FileManager.default.removeItem(at: suite.root) }
+        let daemon = try suite.router()
+        let session = try daemon.ledger.startSession(targetId: "windows", platform: .windows)
+        let floor: Double = mode == "touch" ? 40 : 28
+        let node = try suite.capture(daemon, session, ref: "w1", width: floor - 1, mode: mode, unit: .dip)
+        var fields = try suite.add(session)
+        fields["platform"] = .string("windows")
+        fields["node"] = try JSONValue(encoding: node)
+        fields["measuredRuleIds"] = .array([.string("windows.target.hit-area")])
+        let saved = try suite.pin(daemon, fields)
+        let reopened = try suite.router()
+        let verify: [String: JSONValue] = ["op": .string("verify"), "pinId": .string(saved.pinId)]
+        func check(_ ref: String, _ expected: PinRecord.Verification, width: Double,
+                   profile: String?, unit: InspectFrame.Unit = .dip, route: String? = "/home",
+                   hit: Bool = true, inline: Bool = false, duplicate: Bool = false) throws {
+            _ = try suite.capture(reopened, session, ref: ref, width: width, route: route, mode: profile,
+                                  unit: unit, hit: hit, inline: inline, duplicate: duplicate)
+            let result = try suite.pin(reopened, verify)
+            #expect(result.verifyState == expected, "snapshot \(ref)")
+            #expect(result.beforeSha256 == saved.beforeSha256 && result.status == .open)
+        }
+        try check("w2", .stillFailing, width: floor - 1, profile: mode)
+        try check("w3", .cleared, width: floor, profile: mode)
+        try check("w4", .needsALook, width: 50, profile: nil)
+        try check("w5", .needsALook, width: 50, profile: mode == "touch" ? "pointer" : "touch")
+        try check("w6", .needsALook, width: 50, profile: mode, unit: .dp)
+        try check("w7", .needsALook, width: 50, profile: mode, route: nil)
+        try check("w8", .needsALook, width: 50, profile: mode, hit: false)
+        try check("w9", .needsALook, width: 50, profile: mode, inline: true)
+        try check("w10", .needsALook, width: 50, profile: mode, duplicate: true)
+        try check("w11", .needsALook, width: 20, profile: nil)
+        try check("w12", .needsALook, width: 50, profile: "unknown")
+        try check("w13", .needsALook, width: 50, profile: mode, route: "/other")
     }
 
     @Test func measuredPinUsesImmutableHiDPICropsAndRequiresExplicitResolution() throws {

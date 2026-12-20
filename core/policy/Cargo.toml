@@ -5,3 +5,6 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Portable optical craft decisions for Faber icons"
+
+[dependencies]
+faber-conformance = { path = "../conformance" }

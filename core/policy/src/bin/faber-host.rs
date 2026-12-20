@@ -167,6 +167,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             default_vm(op.parse()?),
             faber_capture_identity_v1(a, b, c, d, e) as u8,
             pin_measure(a, b, c, d, e, f) as u8,
+            faber_conformance::measure::windows_pin(op.parse()?, a, b, c, d, e, f) as u8,
             faber_pin_refresh_v1(a, b, c, d) as u8,
             faber_audit_choice_v1(a, b, c, d) as u8,
             faber_audit_capture_v1(c, d, e, f),

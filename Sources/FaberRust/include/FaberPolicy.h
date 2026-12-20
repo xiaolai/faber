@@ -173,6 +173,7 @@ uint8_t faber_runner_source_v1(bool,bool,bool,bool,bool);
 bool faber_runner_enabled_v1(bool,bool,bool,bool);
 const char *faber_runner_vm_v1(uint8_t);
 bool faber_capture_identity_v1(bool,bool,bool,bool,bool);
+bool faber_windows_pin_v1(uint8_t,bool,bool,bool,bool,double,double);
 bool faber_pin_measure_v1(const char*,bool,bool,double,double,bool);
 bool faber_pin_refresh_v1(bool,bool,bool,bool);
 bool faber_audit_choice_v1(bool,bool,bool,bool);

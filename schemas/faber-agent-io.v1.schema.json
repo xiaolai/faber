@@ -103,6 +103,7 @@
         "snapshot": { "$ref": "#/$defs/id" }, "revision": { "$ref": "#/$defs/uint" },
         "expiresInMs": { "$ref": "#/$defs/positive", "default": 30000 },
         "platform": { "$ref": "#/$defs/platform" }, "routeObserved": { "type": "string" },
+        "inputMode": { "enum": ["pointer", "touch"], "description": "Windows UIA exposes a unique visible faber.inputMode marker with this exact value. An absent profile cannot clear a hit-area pin." },
         "frame": { "$ref": "#/$defs/InspectFrame" },
         "nodes": { "type": "array", "items": { "$ref": "#/$defs/InspectNode", "required": ["ref"] } },
         "consistency": { "enum": ["instrumented", "bracketed", "unstable"] },

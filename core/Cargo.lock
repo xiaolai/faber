@@ -37,6 +37,9 @@ version = "0.1.0"
 [[package]]
 name = "faber-policy"
 version = "0.1.0"
+dependencies = [
+ "faber-conformance",
+]
 
 [[package]]
 name = "faber-project"
