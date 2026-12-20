@@ -72,6 +72,7 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case iconEdit(path: String, operation: String)
+    case iconCompare(action: String, args: [String], statePath: String?, json: Bool)
     case validate(
         inputPath: String,
         json: Bool
@@ -197,6 +198,8 @@ enum CLIParser {
             let values = arguments.dropFirst().filter { $0 != "--json" }
             guard values.count == 2 else { throw CLIError.usage("Expected icon-edit <project.json> <operation-json> --json") }
             return .iconEdit(path: values[0], operation: values[1])
+        case "icon-compare":
+            return try parseIconCompare(Array(arguments.dropFirst()))
         case "validate":
             return try parseValidate(Array(arguments.dropFirst()))
         case "build":

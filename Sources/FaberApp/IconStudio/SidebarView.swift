@@ -8,6 +8,9 @@ struct SidebarView: View {
     @Bindable var viewModel: StudioViewModel
     @Environment(\.undoManager) private var undoManager
     @State private var isDropTargeted = false
+    @State private var draggedLayerID: UUID?
+    @State private var layerDropInsertionIndex: Int?
+    @State private var rowHeights: [UUID: CGFloat] = [:]
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -27,7 +30,19 @@ struct SidebarView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
+            return handleDroppedProviders(providers)
+        }
+        .onAppear {
+            viewModel.activeUndoManager = undoManager
+        }
+        .onChange(of: undoManager) { _, newValue in
+            viewModel.activeUndoManager = newValue
+        }
+        .onDisappear {
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
         }
     }
 
@@ -47,6 +62,18 @@ struct SidebarView: View {
             HStack(spacing: StudioMetrics.spaceXS) {
                 sectionHeader("Project Icons (\(viewModel.discoveredProjectIcons.count))")
                 Spacer(minLength: 0)
+                Button {
+                    _ = viewModel.addAllDiscoveredProjectIconsToCompare()
+                    viewModel.contextMode = .compare
+                } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .frame(width: StudioMetrics.controlIconWidth)
+                        .contentShape(Rectangle())
+                        .accessibilityLabel("Compare All Project Icons")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help("Compare All \(viewModel.discoveredProjectIcons.count) Project Icons Side-by-Side (⌘9)")
                 if let repoURL = viewModel.linkedProjectURL {
                     Button {
                         viewModel.importDiscoveredIcons(from: repoURL)
@@ -410,10 +437,24 @@ struct SidebarView: View {
                 }
                 .padding(.vertical, StudioMetrics.spaceXS)
             } else {
+                let layers = viewModel.project.foregroundLayers
                 VStack(alignment: .leading, spacing: StudioMetrics.spaceXS) {
-                    ForEach(viewModel.project.foregroundLayers) { layer in
-                        layerRow(layer)
+                    ForEach(Array(layers.enumerated()), id: \.element.id) { index, layer in
+                        VStack(alignment: .leading, spacing: 0) {
+                            if layerDropInsertionIndex == index {
+                                layerDropIndicator
+                            }
+                            layerRow(layer, index: index, totalCount: layers.count)
+                        }
                     }
+                    if layerDropInsertionIndex == layers.count {
+                        layerDropIndicator
+                    }
+                }
+                if layers.count > 1 {
+                    Text("Drag grip to reorder (top = frontmost)")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
             }
 
@@ -477,11 +518,40 @@ struct SidebarView: View {
         return false
     }
 
-    private func layerRow(_ layer: ForegroundLayer) -> some View {
+    private var layerDropIndicator: some View {
+        HStack(spacing: 0) {
+            Circle()
+                .fill(Color.accentColor)
+                .frame(
+                    width: StudioMetrics.layerDropIndicatorDotSize,
+                    height: StudioMetrics.layerDropIndicatorDotSize
+                )
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: StudioMetrics.layerDropIndicatorHeight)
+        }
+        .padding(.vertical, StudioMetrics.spaceXXS)
+        .accessibilityHidden(true)
+    }
+
+    private func layerRow(_ layer: ForegroundLayer, index: Int, totalCount: Int) -> some View {
         let isSelected = viewModel.selectedLayerID == layer.id
         let isVisible = viewModel.isLayerVisible(layer.id)
+        let isDragging = draggedLayerID == layer.id
+        let canMoveUp = index > 0
+        let canMoveDown = index < totalCount - 1
 
         return HStack(spacing: StudioMetrics.spaceSM) {
+            if totalCount > 1 {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .frame(width: StudioMetrics.layerDragHandleWidth)
+                    .contentShape(Rectangle())
+                    .help("Drag to reorder layer (top = frontmost)")
+                    .accessibilityLabel("Reorder \(layer.name)")
+            }
+
             Button {
                 viewModel.toggleLayerVisibility(layer.id)
             } label: {
@@ -524,6 +594,38 @@ struct SidebarView: View {
 
             Spacer(minLength: StudioMetrics.spaceXS)
 
+            if totalCount > 1 && isSelected {
+                HStack(spacing: StudioMetrics.spaceXXS) {
+                    Button {
+                        viewModel.moveLayer(id: layer.id, by: -1, undoManager: undoManager)
+                    } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(canMoveUp ? .secondary : .quaternary)
+                            .frame(width: StudioMetrics.layerDragHandleWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Move \(layer.name) Up")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveUp)
+                    .help("Move Layer Up / Bring Forward (⌥⌘↑)")
+
+                    Button {
+                        viewModel.moveLayer(id: layer.id, by: 1, undoManager: undoManager)
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(canMoveDown ? .secondary : .quaternary)
+                            .frame(width: StudioMetrics.layerDragHandleWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Move \(layer.name) Down")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canMoveDown)
+                    .help("Move Layer Down / Send Backward (⌥⌘↓)")
+                }
+            }
+
             Button(role: .destructive) {
                 viewModel.deleteLayer(layer.id)
             } label: {
@@ -544,9 +646,76 @@ struct SidebarView: View {
                 : Color.clear,
             in: RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
         )
+        .opacity(isDragging ? StudioMetrics.layerDragOpacity : 1.0)
         .contentShape(Rectangle())
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { rowHeights[layer.id] = geo.size.height }
+                    .onChange(of: geo.size.height) { _, newHeight in
+                        rowHeights[layer.id] = newHeight
+                    }
+            }
+        )
         .onTapGesture {
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
             viewModel.selectedLayerID = layer.id
+        }
+        .onHover { hovering in
+            if !hovering && layerDropInsertionIndex == nil && draggedLayerID == layer.id {
+                draggedLayerID = nil
+            }
+        }
+        .onDrag {
+            draggedLayerID = layer.id
+            viewModel.selectedLayerID = layer.id
+            return NSItemProvider(object: "faber-layer:\(layer.id.uuidString)" as NSString)
+        }
+        .onDrop(
+            of: [.plainText],
+            delegate: LayerRowDropDelegate(
+                rowIndex: index,
+                rowHeight: rowHeights[layer.id] ?? 40,
+                draggedLayerID: $draggedLayerID,
+                dropInsertionIndex: $layerDropInsertionIndex,
+                onPerformMove: { sourceID, destination in
+                    viewModel.moveLayer(id: sourceID, toDestination: destination, undoManager: undoManager)
+                }
+            )
+        )
+        .contextMenu {
+            if totalCount > 1 {
+                Button("Move Up (Bring Forward)") {
+                    viewModel.moveLayer(id: layer.id, by: -1, undoManager: undoManager)
+                }
+                .disabled(!canMoveUp)
+
+                Button("Move Down (Send Backward)") {
+                    viewModel.moveLayer(id: layer.id, by: 1, undoManager: undoManager)
+                }
+                .disabled(!canMoveDown)
+
+                Button("Bring to Front") {
+                    viewModel.bringLayerToFront(layer.id, undoManager: undoManager)
+                }
+                .disabled(!canMoveUp)
+
+                Button("Send to Back") {
+                    viewModel.sendLayerToBack(layer.id, undoManager: undoManager)
+                }
+                .disabled(!canMoveDown)
+
+                Divider()
+            }
+
+            Button(isVisible ? "Hide Layer" : "Show Layer") {
+                viewModel.toggleLayerVisibility(layer.id)
+            }
+
+            Button("Remove Layer", role: .destructive) {
+                viewModel.deleteLayer(layer.id)
+            }
         }
     }
 
@@ -612,5 +781,103 @@ struct SidebarView: View {
             }
         }
         return accepted
+    }
+}
+
+/// Drop delegate powering live insertion-bar feedback and deterministic layer reordering in `SidebarView`.
+struct LayerRowDropDelegate: DropDelegate {
+    let rowIndex: Int
+    let rowHeight: CGFloat
+    @Binding var draggedLayerID: UUID?
+    @Binding var dropInsertionIndex: Int?
+    let onPerformMove: @MainActor (UUID, Int) -> Void
+
+    nonisolated static let dragPayloadPrefix = "faber-layer:"
+
+    nonisolated static func parseLayerID(from payload: String) -> UUID? {
+        guard payload.hasPrefix(dragPayloadPrefix) else { return nil }
+        let raw = String(payload.dropFirst(dragPayloadPrefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return UUID(uuidString: raw)
+    }
+
+    nonisolated static func insertionIndex(rowIndex: Int, locationY: CGFloat, rowHeight: CGFloat) -> Int {
+        let midpoint = max(rowHeight, 1) * 0.5
+        return locationY < midpoint ? rowIndex : rowIndex + 1
+    }
+
+    func validateDrop(info: DropInfo) -> Bool {
+        draggedLayerID != nil && info.hasItemsConforming(to: [.plainText])
+    }
+
+    func dropEntered(info: DropInfo) {
+        guard draggedLayerID != nil else { return }
+        dropInsertionIndex = Self.insertionIndex(
+            rowIndex: rowIndex,
+            locationY: info.location.y,
+            rowHeight: rowHeight
+        )
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard draggedLayerID != nil, info.hasItemsConforming(to: [.plainText]) else {
+            return DropProposal(operation: .forbidden)
+        }
+        dropInsertionIndex = Self.insertionIndex(
+            rowIndex: rowIndex,
+            locationY: info.location.y,
+            rowHeight: rowHeight
+        )
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if dropInsertionIndex == rowIndex || dropInsertionIndex == rowIndex + 1 {
+            dropInsertionIndex = nil
+        }
+    }
+
+    @discardableResult
+    @MainActor
+    static func dispatchMove(
+        payload: String,
+        expectedID: UUID?,
+        target: Int,
+        onPerformMove: @MainActor (UUID, Int) -> Void
+    ) -> Bool {
+        guard let parsedID = parseLayerID(from: payload),
+              expectedID == nil || expectedID == parsedID else {
+            return false
+        }
+        onPerformMove(parsedID, target)
+        return true
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let expectedID = draggedLayerID
+        let target = Self.insertionIndex(
+            rowIndex: rowIndex,
+            locationY: info.location.y,
+            rowHeight: rowHeight
+        )
+        dropInsertionIndex = nil
+        draggedLayerID = nil
+
+        let providers = info.itemProviders(for: [.plainText])
+        guard let provider = providers.first else {
+            return false
+        }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String else { return }
+            Task { @MainActor in
+                _ = Self.dispatchMove(
+                    payload: raw,
+                    expectedID: expectedID,
+                    target: target,
+                    onPerformMove: onPerformMove
+                )
+            }
+        }
+        return true
     }
 }

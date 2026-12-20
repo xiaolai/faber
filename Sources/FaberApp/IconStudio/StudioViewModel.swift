@@ -6,7 +6,7 @@ import FaberProtocol
 import Observation
 import SwiftUI
 
-/// Context Wall display modes in the center stage (`⌘1`–`⌘8`).
+/// Context Wall display modes in the center stage (`⌘1`–`⌘9`).
 enum ContextMode: String, CaseIterable, Identifiable, Sendable {
     case studio
     case macOS
@@ -16,6 +16,7 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
     case android
     case web
     case optical
+    case compare
 
     var id: String { rawValue }
 
@@ -29,6 +30,7 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
         case .android: return "Android"
         case .web: return "Web"
         case .optical: return "Optical"
+        case .compare: return "Compare"
         }
     }
 
@@ -42,6 +44,7 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
         case .android: return "iphone.gen3"
         case .web: return "globe"
         case .optical: return "square.grid.3x3"
+        case .compare: return "square.grid.2x2"
         }
     }
 
@@ -55,6 +58,7 @@ enum ContextMode: String, CaseIterable, Identifiable, Sendable {
         case .android: return "6"
         case .web: return "7"
         case .optical: return "8"
+        case .compare: return "9"
         }
     }
 }
@@ -403,6 +407,44 @@ final class StudioViewModel {
     var webBrowserStyle: WebBrowserStyle = .safari
     var webBrowserTheme: WebBrowserTheme = .light
 
+    // MARK: - Multi-Icon Comparison State (Shared CLI-First Engine, No 3-Icon Cap)
+    var comparisonItems: [IconCompareItem] = []
+    var compareDensity: IconCompareLayoutDensity = .comfortable {
+        didSet { persistComparisonBoardState() }
+    }
+    var compareBackdrop: IconCompareBackdrop = .checkerboard {
+        didSet { persistComparisonBoardState() }
+    }
+    var selectedCompareItemID: UUID? {
+        didSet {
+            if !isHydratingComparisonBoard {
+                persistComparisonBoardState()
+            }
+        }
+    }
+    @ObservationIgnored
+    weak var activeUndoManager: UndoManager?
+    @ObservationIgnored
+    private var comparisonSnapshotCounter: Int = 0
+    @ObservationIgnored
+    private var isHydratingComparisonBoard: Bool = false
+
+    /// Shared CLI-first comparison state path: defaults to `~/.faber/icon-compare-state.json`
+    /// in production (matching `faber icon-compare`), or isolated inside `sessionDirectoryURL` in tests.
+    var comparisonBoardStateURL: URL {
+        if sessionDirectoryURL == Self.defaultSessionDirectoryURL {
+            return IconComparisonBoard.defaultStateURL
+        }
+        return sessionDirectoryURL.appendingPathComponent("icon-compare-state.json")
+    }
+
+    /// Comparison items ordered with pinned items anchored at the front while preserving relative order.
+    var orderedComparisonItems: [IconCompareItem] {
+        let pinned = comparisonItems.filter(\.isPinned)
+        let unpinned = comparisonItems.filter { !$0.isPinned }
+        return pinned + unpinned
+    }
+
     // MARK: - Background & Tray UI State
     var backgroundFillMode: BackgroundFillMode = .solid
     var customBackgroundColor: Color = BackgroundFillPalette.defaultSolidSwatch.color
@@ -453,6 +495,7 @@ final class StudioViewModel {
     var isImportingForeground: Bool = false
     var isSamplingBackground: Bool = false
     var isImportingCustomTray: Bool = false
+    var isImportingComparisonIcons: Bool = false
     var isShowingExportSheet: Bool = false
     private var isolatedExportFixture = false
     var isExporting: Bool = false
@@ -763,9 +806,414 @@ final class StudioViewModel {
 
     func isLayerVisible(_ id: UUID) -> Bool { workspace.isLayerVisible(id) }
 
-    func moveLayers(from source: IndexSet, to destination: Int) {
-        workspace.moveLayers(from: source, to: destination)
+    @discardableResult
+    func moveLayers(from source: IndexSet, to destination: Int, undoManager: UndoManager? = nil) -> Bool {
+        let previousOrder = project.foregroundLayers.map(\.id)
+        guard workspace.moveLayers(from: source, to: destination) else { return false }
+        if let undoManager {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.restoreLayerOrder(previousOrder, undoManager: undoManager)
+            }
+            undoManager.setActionName("Reorder Layers")
+        }
+        statusMessage = "Reordered foreground layers"
+        errorMessage = nil
         scheduleLiveRender()
+        return true
+    }
+
+    @discardableResult
+    func moveLayer(id: UUID, toDestination destination: Int, undoManager: UndoManager? = nil) -> Bool {
+        guard let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination, undoManager: undoManager)
+    }
+
+    @discardableResult
+    func moveLayer(id: UUID, by delta: Int, undoManager: UndoManager? = nil) -> Bool {
+        guard delta != 0,
+              let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        let count = project.foregroundLayers.count
+        let destination: Int
+        if delta < 0 {
+            let step = delta == Int.min ? sourceIndex : min(sourceIndex, -delta)
+            destination = sourceIndex - step
+        } else {
+            let maxDown = max(0, count - 1 - sourceIndex)
+            let step = min(maxDown, delta)
+            destination = min(count, sourceIndex + step + 1)
+        }
+        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination, undoManager: undoManager)
+    }
+
+    @discardableResult
+    func moveSelectedLayer(by delta: Int, undoManager: UndoManager? = nil) -> Bool {
+        guard let id = selectedLayerID else { return false }
+        return moveLayer(id: id, by: delta, undoManager: undoManager ?? activeUndoManager)
+    }
+
+    @discardableResult
+    func bringLayerToFront(_ id: UUID, undoManager: UndoManager? = nil) -> Bool {
+        moveLayer(id: id, toDestination: 0, undoManager: undoManager)
+    }
+
+    @discardableResult
+    func sendLayerToBack(_ id: UUID, undoManager: UndoManager? = nil) -> Bool {
+        moveLayer(id: id, toDestination: project.foregroundLayers.count, undoManager: undoManager)
+    }
+
+    @discardableResult
+    func restoreLayerOrder(_ targetOrder: [UUID], undoManager: UndoManager? = nil) -> Bool {
+        let previousOrder = project.foregroundLayers.map(\.id)
+        guard previousOrder != targetOrder,
+              previousOrder.count == targetOrder.count,
+              Set(previousOrder) == Set(targetOrder) else {
+            return false
+        }
+        var changed = false
+        for (targetIndex, layerID) in targetOrder.enumerated() {
+            guard let currentIndex = project.foregroundLayers.firstIndex(where: { $0.id == layerID }),
+                  currentIndex != targetIndex else { continue }
+            if workspace.moveLayers(from: IndexSet(integer: currentIndex), to: targetIndex) {
+                changed = true
+            }
+        }
+        guard changed else { return false }
+        if let undoManager {
+            undoManager.registerUndo(withTarget: self) { target in
+                target.restoreLayerOrder(previousOrder, undoManager: undoManager)
+            }
+            undoManager.setActionName("Reorder Layers")
+        }
+        statusMessage = "Reordered foreground layers"
+        errorMessage = nil
+        scheduleLiveRender()
+        return true
+    }
+
+    // MARK: - Multi-Icon Comparison Actions (Unlimited Tiles)
+
+    func ensureLiveComparisonItem() {
+        let projectTitle = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let liveTitle = projectTitle.isEmpty ? "Current Icon" : projectTitle
+        if let index = comparisonItems.firstIndex(where: { $0.source.isLiveStudio }) {
+            if comparisonItems[index].title != liveTitle {
+                comparisonItems[index].title = liveTitle
+            }
+            return
+        }
+        let item = IconCompareItem(
+            title: liveTitle,
+            subtitle: "Live Studio",
+            pixelDimensions: "\(project.canvasSize)×\(project.canvasSize)",
+            source: .liveStudio,
+            isPinned: true
+        )
+        comparisonItems.insert(item, at: 0)
+        persistComparisonBoardState()
+    }
+
+    @discardableResult
+    func captureComparisonSnapshot(label: String? = nil) -> IconCompareItem? {
+        ensureLiveComparisonItem()
+        guard let image = fullBleedCanvasImage ?? studioPreviewImage else {
+            errorMessage = "No rendered icon available to snapshot."
+            return nil
+        }
+        comparisonSnapshotCounter += 1
+        let title = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (title?.isEmpty == false) ? title! : "Snapshot #\(comparisonSnapshotCounter)"
+        let subtitle = "\(selectedAppearance.displayName) · \(project.foregroundLayers.count) layer\(project.foregroundLayers.count == 1 ? "" : "s")"
+        let itemID = UUID()
+        let snapshotURL = enableSessionAutosave
+            ? (try? IconComparisonBoard.writeSnapshotPNG(image, id: itemID, relativeTo: comparisonBoardStateURL))
+            : nil
+        let item = IconCompareItem(
+            id: itemID,
+            title: resolvedTitle,
+            subtitle: subtitle,
+            pixelDimensions: "\(image.width)×\(image.height)",
+            source: .snapshot(image: image, capturedAt: Date(), fileURL: snapshotURL),
+            isPinned: false
+        )
+        comparisonItems.append(item)
+        selectedCompareItemID = item.id
+        statusMessage = "Captured \(resolvedTitle) to Compare (\(comparisonItems.count) icons)"
+        errorMessage = nil
+        persistComparisonBoardState()
+        return item
+    }
+
+    @discardableResult
+    func addComparisonImage(
+        _ image: CGImage,
+        title: String,
+        subtitle: String = "Comparison",
+        pinned: Bool = false
+    ) -> IconCompareItem {
+        ensureLiveComparisonItem()
+        let item = IconCompareItem(
+            title: title,
+            subtitle: subtitle,
+            pixelDimensions: "\(image.width)×\(image.height)",
+            source: .snapshot(image: image, capturedAt: Date()),
+            isPinned: pinned
+        )
+        comparisonItems.append(item)
+        return item
+    }
+
+    @discardableResult
+    func addComparisonIcons(from urls: [URL]) -> Int {
+        ensureLiveComparisonItem()
+        var added = 0
+        var existingPaths = Set(comparisonItems.compactMap { $0.source.sourceURL?.standardizedFileURL })
+        for url in urls {
+            let standardized = url.standardizedFileURL
+            guard !existingPaths.contains(standardized) else { continue }
+            guard let image = Self.decodeComparisonImage(from: standardized) else { continue }
+            let item = IconCompareItem(
+                title: standardized.deletingPathExtension().lastPathComponent,
+                subtitle: standardized.pathExtension.uppercased().isEmpty ? "Image" : standardized.pathExtension.uppercased(),
+                pixelDimensions: "\(image.width)×\(image.height)",
+                source: .importedFile(url: standardized, image: image),
+                isPinned: false
+            )
+            comparisonItems.append(item)
+            existingPaths.insert(standardized)
+            added += 1
+        }
+        if added > 0 {
+            statusMessage = "Added \(added) icon\(added == 1 ? "" : "s") to Compare (\(comparisonItems.count) total)"
+            errorMessage = nil
+            persistComparisonBoardState()
+        } else if !urls.isEmpty {
+            errorMessage = "No new readable icons found in selection."
+        }
+        return added
+    }
+
+    @discardableResult
+    func addDiscoveredProjectIconToCompare(_ icon: DiscoveredProjectIcon) -> Bool {
+        ensureLiveComparisonItem()
+        let standardized = icon.url.standardizedFileURL
+        if comparisonItems.contains(where: { $0.source.sourceURL?.standardizedFileURL == standardized }) {
+            return false
+        }
+        guard let image = Self.decodeComparisonImage(from: standardized) else { return false }
+        let item = IconCompareItem(
+            title: icon.displayName,
+            subtitle: "\(icon.platform.displayName) · \(icon.detailSubtitle)",
+            pixelDimensions: "\(image.width)×\(image.height)",
+            source: .discoveredProjectIcon(icon: icon, image: image),
+            isPinned: false
+        )
+        comparisonItems.append(item)
+        persistComparisonBoardState()
+        return true
+    }
+
+    @discardableResult
+    func addAllDiscoveredProjectIconsToCompare() -> Int {
+        ensureLiveComparisonItem()
+        var added = 0
+        for icon in discoveredProjectIcons {
+            if addDiscoveredProjectIconToCompare(icon) {
+                added += 1
+            }
+        }
+        if added > 0 {
+            statusMessage = "Loaded \(added) project icon\(added == 1 ? "" : "s") into Compare (\(comparisonItems.count) total)"
+            errorMessage = nil
+        } else if !discoveredProjectIcons.isEmpty {
+            errorMessage = "Could not load any additional project icons into Compare."
+        }
+        return added
+    }
+
+    func togglePinComparisonItem(_ id: UUID) {
+        guard let index = comparisonItems.firstIndex(where: { $0.id == id }) else { return }
+        comparisonItems[index].isPinned.toggle()
+        persistComparisonBoardState()
+    }
+
+    func removeComparisonItem(_ id: UUID) {
+        guard let index = comparisonItems.firstIndex(where: { $0.id == id }) else { return }
+        if comparisonItems[index].source.isLiveStudio && comparisonItems.count == 1 {
+            return
+        }
+        comparisonItems.remove(at: index)
+        if selectedCompareItemID == id {
+            selectedCompareItemID = nil
+        }
+        persistComparisonBoardState()
+    }
+
+    func clearUnpinnedComparisonItems() {
+        comparisonItems.removeAll { !$0.isPinned }
+        ensureLiveComparisonItem()
+        if let selected = selectedCompareItemID,
+           !comparisonItems.contains(where: { $0.id == selected }) {
+            selectedCompareItemID = nil
+        }
+        persistComparisonBoardState()
+    }
+
+    @discardableResult
+    func loadComparisonBoardState() -> Bool {
+        do {
+            let state = try IconComparisonBoard.loadState(from: comparisonBoardStateURL)
+            isHydratingComparisonBoard = true
+            defer { isHydratingComparisonBoard = false }
+
+            if let density = IconCompareLayoutDensity(rawValue: state.density) {
+                compareDensity = density
+            }
+            if let backdrop = IconCompareBackdrop(rawValue: state.backdrop) {
+                compareBackdrop = backdrop
+            }
+
+            var hydrated: [IconCompareItem] = []
+            for record in state.items {
+                switch record.kind {
+                case .liveStudio:
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .liveStudio,
+                        isPinned: record.isPinned
+                    ))
+                case .snapshot:
+                    guard let path = record.sourcePath else { continue }
+                    let url = URL(fileURLWithPath: path)
+                    guard let img = Self.decodeComparisonImage(from: url) else { continue }
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .snapshot(image: img, capturedAt: Date(), fileURL: url),
+                        isPinned: record.isPinned
+                    ))
+                case .projectIcon, .importedFile:
+                    guard let path = record.sourcePath else { continue }
+                    let url = URL(fileURLWithPath: path)
+                    guard let img = Self.decodeComparisonImage(from: url) else { continue }
+                    hydrated.append(IconCompareItem(
+                        id: record.id,
+                        title: record.title,
+                        subtitle: record.subtitle,
+                        pixelDimensions: record.pixelDimensions,
+                        source: .importedFile(url: url, image: img),
+                        isPinned: record.isPinned
+                    ))
+                }
+            }
+
+            comparisonItems = hydrated
+            selectedCompareItemID = state.selectedItemID
+            ensureLiveComparisonItem()
+            return true
+        } catch {
+            errorMessage = "Could not load comparison board state: \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    func persistComparisonBoardState() {
+        guard enableSessionAutosave, !isHydratingComparisonBoard else { return }
+        let records: [IconCompareRecord] = comparisonItems.map { item in
+            let kind: IconCompareRecord.Kind
+            switch item.source {
+            case .liveStudio: kind = .liveStudio
+            case .snapshot: kind = .snapshot
+            case .discoveredProjectIcon: kind = .projectIcon
+            case .importedFile: kind = .importedFile
+            }
+            let image = comparisonImage(for: item)
+            return IconCompareRecord(
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                pixelWidth: image?.width ?? project.canvasSize,
+                pixelHeight: image?.height ?? project.canvasSize,
+                kind: kind,
+                sourcePath: item.source.sourceURL?.standardizedFileURL.path,
+                isPinned: item.isPinned
+            )
+        }
+        let state = IconCompareBoardState(
+            items: records,
+            selectedItemID: selectedCompareItemID,
+            density: compareDensity.rawValue,
+            backdrop: compareBackdrop.rawValue
+        )
+        try? IconComparisonBoard.saveState(state, to: comparisonBoardStateURL)
+    }
+
+    func moveComparisonItem(_ id: UUID, by delta: Int) {
+        guard delta != 0,
+              let index = comparisonItems.firstIndex(where: { $0.id == id }) else { return }
+        let target = max(0, min(comparisonItems.count - 1, index + delta))
+        guard target != index else { return }
+        let item = comparisonItems.remove(at: index)
+        comparisonItems.insert(item, at: target)
+    }
+
+    func loadComparisonItemIntoStudio(_ id: UUID) {
+        guard let item = comparisonItems.first(where: { $0.id == id }) else { return }
+        switch item.source {
+        case .liveStudio:
+            contextMode = .studio
+        case .discoveredProjectIcon(let icon, _):
+            selectDiscoveredProjectIcon(icon)
+            contextMode = .studio
+        case .importedFile(let url, _):
+            if url.pathExtension.lowercased() == "icon" {
+                do {
+                    let bundle = try AppleIconBundleCodec.read(from: url)
+                    let reconstructed = AppleIconBundleCodec.reconstructProject(
+                        from: bundle,
+                        name: url.deletingPathExtension().lastPathComponent
+                    )
+                    workspace.project = reconstructed
+                    for (name, data) in bundle.assets {
+                        workspace.assets[name] = data
+                    }
+                    workspace.selectedLayerID = reconstructed.foregroundLayers.first?.id
+                    statusMessage = "Loaded Apple icon bundle: \(url.lastPathComponent)"
+                    errorMessage = nil
+                    scheduleLiveRender()
+                } catch {
+                    errorMessage = "Could not open icon bundle: \(error.localizedDescription)"
+                }
+            } else {
+                importForeground(from: url)
+            }
+            contextMode = .studio
+        case .snapshot:
+            selectedCompareItemID = id
+        }
+    }
+
+    func comparisonImage(for item: IconCompareItem) -> CGImage? {
+        switch item.source {
+        case .liveStudio:
+            return fullBleedCanvasImage ?? studioPreviewImage
+        case .snapshot(let image, _, _),
+             .discoveredProjectIcon(_, let image),
+             .importedFile(_, let image):
+            return image
+        }
+    }
+
+    private static func decodeComparisonImage(from url: URL) -> CGImage? {
+        IconComparisonBoard.decodeImage(from: url)
     }
 
     func deleteLayer(_ id: UUID) {

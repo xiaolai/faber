@@ -344,8 +344,37 @@ package final class IconWorkspace {
         !hiddenLayerIDs.contains(id)
     }
 
-    package func moveLayers(from source: IndexSet, to destination: Int) {
-        _ = project.moveLayers(from: source, to: destination)
+    @discardableResult
+    package func moveLayers(from source: IndexSet, to destination: Int) -> Bool {
+        project.applyLayers(.move, index: destination, source: source, selection: &selectedLayerID, hidden: &hiddenLayerIDs)
+    }
+
+    @discardableResult
+    package func moveLayer(id: UUID, to destination: Int) -> Bool {
+        guard let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination)
+    }
+
+    @discardableResult
+    package func moveLayer(id: UUID, by delta: Int) -> Bool {
+        guard delta != 0,
+              let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
+            return false
+        }
+        let count = project.foregroundLayers.count
+        let destination: Int
+        if delta < 0 {
+            let maxUp = sourceIndex
+            let step = delta == Int.min ? maxUp : min(maxUp, -delta)
+            destination = sourceIndex - step
+        } else {
+            let maxDown = max(0, count - 1 - sourceIndex)
+            let step = min(maxDown, delta)
+            destination = min(count, sourceIndex + step + 1)
+        }
+        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination)
     }
 
     package func deleteLayer(_ id: UUID) {
