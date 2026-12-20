@@ -67,7 +67,7 @@ struct ScreenSharingSheet: View {
                 Text("Use a trusted VNC server. Enter credentials in Screen Sharing when prompted.")
                     .foregroundStyle(.secondary)
                 actions
-            case .guest(_, _, _, _, let name):
+            case .guest(_, _, _, _, let name, _, _):
                 Text("Open in Screen Sharing").font(.headline)
                 Text(name).foregroundStyle(.secondary)
                 if let lease {

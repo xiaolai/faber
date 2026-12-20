@@ -312,7 +312,7 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "1332e27df065eb506bcb7239bd5f32187fb591f86358bc29a8231c628762abc2"
+    "sha256": "e5fd43cd7302469b3258e0ba8f9cb32491f2395705a387ba1708490878c736bc"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
