@@ -11,6 +11,7 @@ struct MobileGuestStopTests {
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private let udid = UUID().uuidString
     private let serial = "emulator-5554"
+    private let exitedOwner = "p2147483647\ncqemu-system-aarch64-headless\nf39\nf40\n"
     private let header = "List of devices attached\n"
     private func cleanup() { try? FileManager.default.removeItem(at: root) }
 
@@ -95,14 +96,14 @@ struct MobileGuestStopTests {
 
     @Test func successfulConsoleAcknowledgementStillNeedsRemovalFromInventory() throws {
         defer { cleanup() }
-        let commands = Commands([header + "other device usb:1\n\(serial) device\n", "OK: killing emulator, bye bye\nOK\n",
+        let commands = Commands([header + "other device usb:1\n\(serial) device\n", exitedOwner, "OK: killing emulator, bye bye\nOK\n",
                                  header + "\(serial) offline\n", header + "other device usb:1\n"])
         let (runtime, session, manager) = try fixture(.android, serial, commands)
         let outcome = try runtime.stopMobile(session, manager: manager, platform: .android)
         #expect(outcome == .stopped)
         #expect(try manager.loadSessions().isEmpty)
-        #expect(commands.issued.withLock { $0.count } == 4)
-        #expect(commands.issued.withLock { $0[1] } == ["adb", "-s", serial, "emu", "kill"])
+        #expect(commands.issued.withLock { $0.count } == 5)
+        #expect(commands.issued.withLock { $0[2] } == ["adb", "-s", serial, "emu", "kill"])
     }
 
     @Test(arguments: ["booted", "usb-phone", "emulator-x", "harmony", "remote"])
@@ -119,10 +120,26 @@ struct MobileGuestStopTests {
 
     @Test func failedShutdownProofRetainsRegistration() throws {
         defer { cleanup() }
-        let commands = Commands([header + "\(serial) device\n", "OK\n", ""])
+        let commands = Commands([header + "\(serial) device\n", exitedOwner, "OK\n", ""])
         let (runtime, session, manager) = try fixture(.android, serial, commands)
         #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
         #expect(try manager.loadSessions().count == 1)
+    }
+
+    @Test(arguments: ["", "p42\ncother\n", "p42\ncqemu-system-x86_64\np43\ncqemu-system-x86_64\n"])
+    func unconfirmedConsoleNeverReceivesKill(_ owner: String) throws {
+        defer { cleanup() }
+        let commands = Commands([header + "\(serial) device\n", owner])
+        let (runtime, session, manager) = try fixture(.android, serial, commands)
+        #expect(throws: JSONRPCError.self) { try runtime.stopMobile(session, manager: manager, platform: .android) }
+        #expect(try manager.loadSessions().count == 1)
+        #expect(commands.issued.withLock { $0.last } == ["/usr/sbin/lsof", "-nP", "-Fpc", "-iTCP:5554", "-sTCP:LISTEN"])
+    }
+
+    @Test func anExistingProcessOrInvalidPIDIsNotAnExitReceipt() {
+        #expect(!RuntimeSessions.emulatorExited(ProcessInfo.processInfo.processIdentifier))
+        #expect(!RuntimeSessions.emulatorExited(-1))
+        #expect(!RuntimeSessions.emulatorExited(0))
     }
 
     @Test func reusedSerialNeverReceivesKill() throws {

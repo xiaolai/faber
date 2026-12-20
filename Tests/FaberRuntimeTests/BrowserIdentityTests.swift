@@ -791,13 +791,16 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
                 ],
             ])
         }
+        if request.method == "POST" && path.hasSuffix("/element") && hidden && browserName == "safari" {
+            return try jsonResponse(["value": ["element-6066-11e4-a52e-4f735466cecf": "root-1"]])
+        }
         if request.method == "GET" && path.hasSuffix("/screenshot") {
             if failScreenshot {
                 return try jsonResponse([
                     "value": ["error": "unable to capture screen", "message": "screenshot disabled"],
                 ], status: 500)
             }
-            if hidden && browserName == "safari" {
+            if hidden && browserName == "safari" && path.hasSuffix("/element/root-1/screenshot") {
                 hiddenScreenshots += 1
                 let pixelData = changePixels && hiddenScreenshots > 1
                     ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAAAAAA6mKC9AAAAD0lEQVR4nGP4jwYYRrYAAID5/wEokJxdAAAAAElFTkSuQmCC"

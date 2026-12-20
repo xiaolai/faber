@@ -662,6 +662,7 @@ public actor W3CWebDriverClient {
     // Capability evidence changes after successful input. Only a new ownership
     // lifetime (including reuse of a driver ID) should invalidate the reply.
     private var consoleLifetimes: [String: UUID] = [:]
+    private var occludedSafari: Set<UUID> = []
 
     public init(transport: any WebDriverHTTPTransport = URLSessionWebDriverTransport()) {
         self.transport = transport
@@ -1137,11 +1138,21 @@ public actor W3CWebDriverClient {
     }
 
     private func screenshotPNG(_ session: W3CWebDriverSession) async throws -> Data {
-        let response = try await sendRaw(
-            method: "GET",
-            url: sessionURL(session, suffix: "screenshot"),
-            bodyObject: nil
-        )
+        var path = "screenshot"
+        // Safari discards the occluded window backing after a few seconds.
+        // The root element screenshot still paints the visible document region.
+        // Resolve it on every capture because clicks can replace the document.
+        if let lifetime = consoleLifetimes[session.sessionId], occludedSafari.contains(lifetime) {
+            let element = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "element"),
+                bodyObject: ["using": "css selector", "value": "html"])
+            guard consoleLifetimes[session.sessionId] == lifetime,
+                  let id = element["element-6066-11e4-a52e-4f735466cecf"] as? String,
+                  id.wholeMatch(of: /[a-zA-Z0-9_-]+/) != nil else {
+                throw WebBrowserIdentityError.protocolError("Invalid Safari document element.")
+            }
+            path = "element/\(id)/screenshot"
+        }
+        let response = try await sendRaw(method: "GET", url: sessionURL(session, suffix: path), bodyObject: nil)
         guard let base64 = response["value"] as? String,
               let pngData = Data(base64Encoded: base64)
         else {
@@ -1178,6 +1189,10 @@ public actor W3CWebDriverClient {
       if (finished) return;
       finished = true;
       clearTimeout(deadline);
+      if (useScreenshots && value) {
+        value.faberScrollX = window.scrollX;
+        value.faberScrollY = window.scrollY;
+      }
       reply(value);
     }
     const deadline = setTimeout(() => done({faberFrameTimeout: true, hidden: document.hidden}), 2000);
@@ -1199,7 +1214,10 @@ public actor W3CWebDriverClient {
                 : "Wait for fonts and rendering to finish."
             throw WebBrowserIdentityError.protocolError("No two rendered frames for inspection. " + hint)
         }
-        guard raw["faberOccluded"] as? Bool == true else { return (raw, nil) }
+        guard raw["faberOccluded"] as? Bool == true else {
+            occludedSafari.remove(lifetime)
+            return (raw, nil)
+        }
         guard session.proof.product == .safari, raw["readyState"] as? String == "complete",
               raw["fontsStatus"] as? String == "loaded",
               let url = raw["url"] as? String, !url.isEmpty,
@@ -1208,6 +1226,7 @@ public actor W3CWebDriverClient {
               let dpr = (viewport["devicePixelRatio"] as? NSNumber)?.doubleValue, dpr.isFinite, dpr > 0 else {
             throw WebBrowserIdentityError.protocolError("Incomplete occluded Safari measurement.")
         }
+        occludedSafari.insert(lifetime)
         let first = try await screenshotPNG(session)
         try await Task.sleep(for: .milliseconds(40))
         guard consoleLifetimes[session.sessionId] == lifetime,
@@ -1504,6 +1523,7 @@ public actor W3CWebDriverClient {
             throw WebBrowserIdentityError.protocolError("Session changed during DELETE.")
         }
         ownedSessions.removeValue(forKey: sessionId)
+        occludedSafari.remove(lifetime)
         consoleLifetimes.removeValue(forKey: sessionId)
     }
 

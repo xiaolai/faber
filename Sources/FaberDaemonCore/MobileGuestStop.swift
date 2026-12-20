@@ -1,4 +1,5 @@
 #if !FABER_APP_STORE
+import Darwin
 import FaberProtocol
 import FaberRuntime
 import FaberRust
@@ -97,6 +98,27 @@ extension RuntimeSessions {
         throw JSONRPCError.offline("simctl did not confirm Shutdown for this UDID.")
     }
 
+    /// Android's local console port is the decimal suffix of emulator-N.
+    /// Only observe this PID. Never send a termination signal to the host process.
+    private func emulatorOwner(_ serial: String) throws -> pid_t {
+        guard let port = UInt16(serial.dropFirst("emulator-".count)), port > 0 else {
+            throw JSONRPCError.offline("Invalid emulator console port.")
+        }
+        let data = try mobileCommand("/usr/sbin/lsof", ["-nP", "-Fpc", "-iTCP:\(port)", "-sTCP:LISTEN"])
+        let lines = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
+        let owners = lines.filter { $0.first == "p" }
+        let commands = lines.filter { $0.first == "c" }
+        guard owners.count == 1, let owner = pid_t(owners[0].dropFirst()), owner > 1,
+              commands.count == 1, commands[0].hasPrefix("cqemu-system-") else {
+            throw JSONRPCError.offline("Cannot establish a unique Android emulator console process.")
+        }
+        return owner
+    }
+
+    static func emulatorExited(_ pid: pid_t) -> Bool {
+        pid > 1 && Darwin.kill(pid, 0) == -1 && errno == ESRCH
+    }
+
     private func stopEmulator(_ serial: String, live: LiveSession) throws {
         let adb = live.metadata["adb"] ?? "adb"
         func state() throws -> String? {
@@ -124,6 +146,7 @@ extension RuntimeSessions {
                 throw JSONRPCError.offline("The registered serial now belongs to a different AVD.")
             }
         }
+        let owner = try emulatorOwner(serial)
         let data = try mobileCommand(adb, ["-s", serial, "emu", "kill"])
         guard String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline)
             .contains(where: { $0 == "OK" || $0.hasPrefix("OK: killing emulator") }) else {
@@ -131,12 +154,13 @@ extension RuntimeSessions {
         }
         // An offline transport is not a stopped emulator. Require a positive
         // console acknowledgement and removal from the full ADB inventory.
-        // Saving a large foldable's Quick Boot snapshot can take several seconds.
+        // ADB can drop the transport before QEMU saves its Quick Boot snapshot.
+        // Do not allow the next start to race the old console or its disk lock.
         for _ in 0..<150 {
-            if try state() == nil { return }
+            if Self.emulatorExited(owner), try state() == nil { return }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        throw JSONRPCError.offline("The emulator is still registered with ADB.")
+        throw JSONRPCError.offline("The emulator process or ADB transport has not finished shutting down.")
     }
 }
 #endif

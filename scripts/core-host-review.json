@@ -895,9 +895,9 @@
     "sha256": "0a9a3e62816b4d6026dc36366017944e303223b5682f6dd73da71784650c7ad4"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
-    "reason": "Native process shutdown, tool invocation and polling from Rust guest identity, ownership, peer and stop decisions.",
+    "reason": "Queries local emulator ownership and waits for both process exit and ADB removal after a confirmed stop.",
     "role": "adapter",
-    "sha256": "63868422b250a6f287b0e4ee3a23f36f3410fb5c5ef1a9a419bfb3b85ef463ad"
+    "sha256": "058c5d924e1d4f48306a08a93427f0f01cefc2fa05d76ffd5760a3a34850e7c5"
   },
   "Sources/FaberDaemonCore/MobileRuntimeCanary.swift": {
     "reason": "Collects mobile driver startup, frame and shutdown observations for Rust evidence and identity checks.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
     "role": "adapter",
-    "sha256": "77a1aba072c791efa3135b7e895658ba322db17bddd64a0ddd6a481d6299b0b4"
+    "sha256": "a067e96f873f0d8a74ae9f21c505b4b52643eaa2fcd932151a49f63b4954f50c"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
