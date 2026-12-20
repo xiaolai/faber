@@ -119,6 +119,8 @@ def reference(p, heavy, active, slots, used, adding, limit, disk, free, required
             (1 if occupied and fg else 0),
             (1 if fg and blocked else 0),
             (1 if blocked and lease_web else 0),
+            int(verified and (not blocked or lease_web)),
+            int(blocked or lease_web),
             (1 if lease_web and zero else 0),
             (1 if zero else (2 if cancel else 0)),
             (1 if cancel or verified else (2 if release else 0)),

@@ -114,7 +114,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
             let note: String = {
                 if vmInfo.provisioned && vmInfo.state == "running" {
-                    return "Windows VM is running but the Windows agent health check failed."
+                    return "Windows VM is running. Check HVF, its configured SSH port, direct connection and guest agent health."
                 }
                 if vmInfo.provisioned {
                     return "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) \(vmInfo.state). Run 'faber vm start windows' (or pass --host <ssh>)."
@@ -252,21 +252,19 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             let vmManager = LocalVMManager(executor: executor)
             let vmName = options.device ?? LocalVMManager.defaultVMName(for: .windows)
             let vmInfo = vmManager.probeWindowsVM(name: vmName)
+            let plan = AdapterWorkflow.guestStart(
+                provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
+            )
+            guard plan != .unavailable else {
+                throw LiveRuntimeError.invalidInput(
+                    "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                )
+            }
             guard let config = try? LocalWindowsVMConfig.load(name: vmName, root: vmManager.vmRootDirectory),
                   config.accelerator == "hvf", options.proxyJump == nil, options.port == nil || options.port == config.sshPort else {
                 throw LiveRuntimeError.invalidInput("The selected Windows guest must use HVF and its configured port.")
             }
-            switch AdapterWorkflow.guestStart(
-                provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
-            ) {
-            case .unavailable:
-                throw LiveRuntimeError.invalidInput(
-                    "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
-                )
-            case .start:
-                _ = try vmManager.start(platform: .windows, name: vmName)
-            case .reuse: break
-            }
+            if plan == .start { _ = try vmManager.start(platform: .windows, name: vmName) }
             managedPID = try config.verifiedToolsOwner(vmManager)
             managed = config
             sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)

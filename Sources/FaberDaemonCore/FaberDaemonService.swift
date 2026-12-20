@@ -840,7 +840,6 @@ final class DaemonRouter: Sendable {
                 pending = sessions.unverifiedWebSettings(pending, fields: fields, observation: observation)
             } else if let sessions = runtime as? RuntimeSessions, [.ios, .android].contains(updated.platform) {
                 let guest = try sessions.nativeGuest(updated)
-                if fields["theme"] != nil && !pending.contains("theme") { pending.append("theme") }
                 pending = Self.unverifiedMobileSettings(pending, fields: fields, observation: observation,
                     session: updated, bundleID: guest.metadata["bundleId"])
             }
@@ -854,6 +853,8 @@ final class DaemonRouter: Sendable {
                                          observation: InspectObservation, session: SQLiteLedger.Session,
                                          bundleID: String?) -> [String] {
         guard session.platform == .ios || session.platform == .android else { return names }
+        var names = names
+        if case .string = fields["theme"], !names.contains("theme") { names.append("theme") }
         let identity = observation.session == session.session && observation.epoch == session.epoch &&
             observation.platform == session.platform && observation.consistency == .bracketed
         var settings = [String: String]()
@@ -976,10 +977,15 @@ final class DaemonRouter: Sendable {
                         try persist(preview, in: current, previewOnly: true)
                     }
                 }
+                var remoteLinux = false
+                if current.platform == .linux, let sessions = runtime as? RuntimeSessions {
+                    let guest = try sessions.nativeGuest(current)
+                    remoteLinux = !guest.host.isEmpty && guest.host != "local"
+                }
                 let peer = DaemonServer.requestPeer
                 let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
                                                        peer: peer, dedicated: peer == nil || preference.binding == .token)
-                if Self.needsPreviewProducer(current.platform, device: current.device), runtime is RuntimeSessions {
+                if Self.needsPreviewProducer(current.platform, device: current.device, remote: remoteLinux), runtime is RuntimeSessions {
                     startPreview(id)
                 }
                 return subscription
@@ -997,8 +1003,10 @@ final class DaemonRouter: Sendable {
 
     // Managed Linux clients also change independently of daemon input (dialogs,
     // notifications and shell animations). Keep the sampled stream running.
-    static func needsPreviewProducer(_ platform: FaberPlatform, device: String?) -> Bool {
-        if platform == .linux { return LocalVMManager.isManagedLinuxDesktop(.linux, name: device) }
+    static func needsPreviewProducer(_ platform: FaberPlatform, device: String?, remote: Bool = false) -> Bool {
+        if platform == .linux {
+            return faber_resource_linux_preview_v1(LocalVMManager.isManagedLinuxDesktop(.linux, name: device), remote)
+        }
         if platform == .web { return WebBrowserProduct.allCases.contains { $0.productName == device } }
         return platform == .windows || platform == .macos || isMobilePreview(platform)
     }

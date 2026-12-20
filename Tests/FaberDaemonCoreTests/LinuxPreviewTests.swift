@@ -7,6 +7,17 @@ import Testing
 
 @Suite("Linux preview project boundaries")
 struct LinuxPreviewTests {
+    @Test(arguments: LinuxDesktop.allCases)
+    func explicitConsoleUsesCurrentRuntimePrefix(_ desktop: LinuxDesktop) throws {
+        let dev = "dev-faber-linux-" + desktop.rawValue
+        try FaberRuntimeProfile.$currentOverride.withValue(.dev) { () throws -> Void in
+            #expect(try LinuxPreview(path: nil, targetId: "console", device: dev) == nil)
+        }
+        FaberRuntimeProfile.$currentOverride.withValue(.stable) { () -> Void in
+            #expect(throws: JSONRPCError.self) { try LinuxPreview(path: nil, targetId: "console", device: dev) }
+        }
+    }
+
     @Test("Desktop-only targets resolve without a client and reject partial recipes", arguments: LinuxDesktop.allCases)
     func console(_ desktop: LinuxDesktop) throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

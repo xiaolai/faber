@@ -13,6 +13,7 @@ struct DaemonControlMediaTests {
             #expect(DaemonRouter.needsPreviewProducer(.linux, device: desktop.defaultDevice))
         }
         #expect(!DaemonRouter.needsPreviewProducer(.linux, device: "unmanaged"))
+        #expect(DaemonRouter.needsPreviewProducer(.linux, device: "external", remote: true))
         #expect(!DaemonRouter.needsPreviewProducer(.web, device: LinuxDesktop.kde.defaultDevice))
         #expect(DaemonRouter.needsPreviewProducer(.ios, device: nil))
         #expect(DaemonRouter.needsPreviewProducer(.android, device: nil))

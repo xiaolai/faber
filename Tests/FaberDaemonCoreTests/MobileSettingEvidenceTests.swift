@@ -37,6 +37,8 @@ struct MobileSettingEvidenceTests {
                                      toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
         let observation = try InspectObservation(session: id, epoch: epoch, snapshot: "p42", revision: 42,
             platform: platform, frame: frame, nodes: nodes, consistency: consistency, settle: settle, skewBoundMs: 30)
+        #expect(DaemonRouter.unverifiedMobileSettings([], fields: ["theme": .null], observation: observation,
+            session: session, bundleID: bundleID).isEmpty)
         return DaemonRouter.unverifiedMobileSettings(names, fields: fields, observation: observation,
                                                      session: session, bundleID: bundleID)
     }

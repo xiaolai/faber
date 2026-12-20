@@ -721,6 +721,23 @@ pub fn settle_target(present: u64, unchanged: u64) -> u64
 }
 
 #[total]
+pub fn release_idle(verified:u64,browser:u64,standalone:u64) -> u64
+    ensures { verified ≡ 0 → result ≡ 0 }
+    ensures { browser ≡ 1 → standalone ≡ 0 → result ≡ 0 }
+    ensures { verified ≡ 1 → standalone ≡ 1 → result ≡ 1 }
+    ensures { verified ≡ 1 → browser ≡ 0 → result ≡ 1 }
+{
+    if verified == 1 && (browser == 0 || standalone == 1) { 1 } else { 0 }
+}
+#[total]
+pub fn linux_preview(managed:u64,remote:u64) -> u64
+    ensures { managed ≡ 0 → remote ≡ 0 → result ≡ 0 }
+    ensures { managed ≡ 1 → result ≡ 1 }
+    ensures { remote ≡ 1 → result ≡ 1 }
+{
+    if managed == 1 || remote == 1 { 1 } else { 0 }
+}
+#[total]
 pub fn stop_peer(detached: u64, native: u64) -> u64
     ensures { detached ≡ 0 → native ≡ 0 → result ≡ 0 }
     ensures { detached ≡ 0 → native ≡ 1 → result ≡ 0 }
@@ -966,9 +983,9 @@ fn main() {
         let flag: u64 = fields.next().unwrap().parse().unwrap();
         let kind: u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(p,h,a,s,r,q,l,d,f,n), eligible(p,b,u,w), before(p,i,t,j,v), recover(state,web,zero,probe,cancel), cancellation(state), refund(verified,cancel,release,queued,occupied), schedule(stage,fg,blocked,cancel), checkpoint(op,status,step,outcome), occupancy(state), reservation(phase,durable,flag,kind),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}", admission(p,h,a,s,r,q,l,d,f,n), eligible(p,b,u,w), before(p,i,t,j,v), recover(state,web,zero,probe,cancel), cancellation(state), refund(verified,cancel,release,queued,occupied), schedule(stage,fg,blocked,cancel), checkpoint(op,status,step,outcome), occupancy(state), reservation(phase,durable,flag,kind),
             charge(state,web),reuse(web,zero),budget(web,zero,cancel,verified,release),
             queue(d,cancel,verified,release,queued,occupied,fg),fits(l,r,q,a,s),capacity(web,zero,blocked,state,cancel,verified,release),retained(web,r,q),placement(state,web,zero),recovery(web,zero,verified),memory(r,q),
-            resume_claim(web,zero,cancel), lease_fields(zero,cancel,verified,release), foreground_claim(cancel,verified), synchronize(verified,release), stop_claim(release,queued,occupied,fg), stop_owner(queued,occupied), settle_claim(occupied,fg,blocked,web), promote_claim(fg,blocked,web), instance_fields(blocked,web,zero,cancel), release_fenced(web,zero), repair_match(zero,cancel,verified), repair_unique(cancel,verified), guest_orphan(verified,release), stop_receipt(release,queued,occupied), checkpoint_tag(queued,occupied), checkpoint_name(occupied,fg), tart_state(fg,blocked), tart_ready(blocked,web), tart_discard(web,zero), lima_state(zero,cancel), lima_snapshot(cancel,verified), canary_ios(verified,release,queued), canary_pair(release,queued,occupied,fg), canary_frame(queued,occupied,fg,blocked), canary_idle(occupied,fg), canary_browser(fg,blocked,web), canary_boot(blocked,web), canary_bound(web,zero), canary_child(zero,cancel), canary_match(cancel,verified,release), canary_memory(verified,release), preflight_queue(release,queued), queue_owner(queued,occupied), restore_owner(occupied,fg), settle_target(fg,blocked), stop_peer(blocked,web), launch_match(web,zero), sync_instance(zero,cancel), os_probe(cancel,verified,release), vm_probe(verified,release,queued,occupied), host_probe(release,queued,occupied,fg), checkpoint_backend(queued,occupied), lima_action(occupied,fg,blocked,web), checkpoint_verb(fg,blocked,web,zero), canary_source(blocked,web,zero,cancel), canary_status(web,zero), tart_resume(zero,cancel,verified), canary_driver(cancel,verified,release));
+            resume_claim(web,zero,cancel), lease_fields(zero,cancel,verified,release), foreground_claim(cancel,verified), synchronize(verified,release), stop_claim(release,queued,occupied,fg), stop_owner(queued,occupied), settle_claim(occupied,fg,blocked,web), promote_claim(fg,blocked,web), instance_fields(blocked,web,zero,cancel), release_fenced(web,zero), repair_match(zero,cancel,verified), repair_unique(cancel,verified), guest_orphan(verified,release), stop_receipt(release,queued,occupied), checkpoint_tag(queued,occupied), checkpoint_name(occupied,fg), tart_state(fg,blocked), tart_ready(blocked,web), tart_discard(web,zero), lima_state(zero,cancel), lima_snapshot(cancel,verified), canary_ios(verified,release,queued), canary_pair(release,queued,occupied,fg), canary_frame(queued,occupied,fg,blocked), canary_idle(occupied,fg), canary_browser(fg,blocked,web), canary_boot(blocked,web), canary_bound(web,zero), canary_child(zero,cancel), canary_match(cancel,verified,release), canary_memory(verified,release), preflight_queue(release,queued), queue_owner(queued,occupied), restore_owner(occupied,fg), settle_target(fg,blocked), stop_peer(blocked,web), release_idle(verified,blocked,web), linux_preview(blocked,web), launch_match(web,zero), sync_instance(zero,cancel), os_probe(cancel,verified,release), vm_probe(verified,release,queued,occupied), host_probe(release,queued,occupied,fg), checkpoint_backend(queued,occupied), lima_action(occupied,fg,blocked,web), checkpoint_verb(fg,blocked,web,zero), canary_source(blocked,web,zero,cancel), canary_status(web,zero), tart_resume(zero,cancel,verified), canary_driver(cancel,verified,release));
     }
 }

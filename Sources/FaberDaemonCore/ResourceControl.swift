@@ -257,11 +257,7 @@ extension DaemonRouter {
         } catch {
             do {
                 try runtime.discardStart(live)
-                _ = try? scheduler.failLaunch(
-                    leaseId: lease.leaseId,
-                    confirmedNotRunning: true,
-                    releaseHostIfIdle: true
-                )
+                try scheduler.confirmSessionExit(leaseId: lease.leaseId, releaseHost: true)
             } catch {
                 // Compensation failed: keep reservation active as `.unverified`!
                 _ = try? scheduler.failLaunch(
@@ -502,12 +498,9 @@ extension DaemonRouter {
         guard matches.count <= 1 else { throw JSONRPCError.offline("Ambiguous guest reservation") }
         try ledger.stopSession(current.session)
         if let record = matches.first {
-            let releaseIdleHost = record.platform == .web
-                ? record.workloadKind == .browserPreview
-                : outcome == .stopped || (outcome == .remoteDetached && record.host != "local")
-            _ = try entry.scheduler.confirmExit(
-                leaseId: record.leaseId, verified: true, releaseHostIfIdle: releaseIdleHost
-            )
+            let exited = record.platform == .web || outcome == .stopped ||
+                (outcome == .remoteDetached && record.host != "local")
+            try entry.scheduler.confirmSessionExit(leaseId: record.leaseId, releaseHost: exited)
         } else {
             // Old sessions predating the lease store were charged by adapter ID.
             governor.release(current.session)
@@ -821,13 +814,29 @@ public final class GuestScheduler: Sendable {
         }
     }
 
+    /// A browser close is a verified process exit, but only a standalone
+    /// browser owns its host charge. Use the persisted placement across restart.
+    func confirmSessionExit(leaseId: String, releaseHost: Bool) throws {
+        guard let record = try store.record(leaseId: leaseId) else {
+            throw GuestReservationStore.Failure.notFound(leaseId)
+        }
+        let browser = record.platform == .web
+        let standalone = try browser && store.guestInstance(host: record.host, guest: record.guest)?.platform == .web
+        let release = faber_resource_release_idle_v1(releaseHost, browser, standalone)
+        _ = try confirmExit(leaseId: leaseId, verified: true, releaseHostIfIdle: release)
+    }
+
     /// A failed launch may have spawned a guest. Never infer a successful
     /// teardown from an empty session list or a disconnected transport.
     package func recordStartFailure(leaseId: String, error: any Error) -> any Error {
         let rollback = (error as? VerifiedGuestRollback)?.failure ?? (error as? VerifiedBrowserRollback)?.failure
         let confirmed = rollback != nil || Self.isPreLaunchRefusal(error)
         do {
-            _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
+            if error is VerifiedBrowserRollback {
+                try confirmSessionExit(leaseId: leaseId, releaseHost: true)
+            } else {
+                _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
+            }
         } catch let persistenceError {
             return LiveRuntimeError.ioFailed("Could not settle failed launch: \(persistenceError.localizedDescription). \(error.localizedDescription)")
         }

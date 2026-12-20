@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
-exec bash "$here/../prove-model.sh" "$here" resources 68 459 "$@"
+exec bash "$here/../prove-model.sh" "$here" resources 70 466 "$@"

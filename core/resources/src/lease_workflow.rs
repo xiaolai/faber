@@ -189,6 +189,22 @@ pub extern "C" fn faber_resource_restore_owner_v1(exclusive: bool, running: bool
 pub extern "C" fn faber_resource_settle_target_v1(present: bool, unchanged: bool) -> bool {
     present && unchanged
 }
+/// Closing a browser proves only that its process exited. A VM-backed
+/// browser must leave its host reservation intact for the VM stop path.
+#[no_mangle]
+pub extern "C" fn faber_resource_release_idle_v1(
+    verified: bool,
+    browser: bool,
+    standalone: bool,
+) -> bool {
+    verified && (!browser || standalone)
+}
+
+#[no_mangle]
+pub extern "C" fn faber_resource_linux_preview_v1(managed: bool, remote: bool) -> bool {
+    managed || remote
+}
+
 #[no_mangle]
 pub extern "C" fn faber_resource_stop_peer_v1(detached: bool, native: bool) -> bool {
     detached && native

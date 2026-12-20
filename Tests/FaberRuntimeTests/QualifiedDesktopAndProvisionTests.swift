@@ -273,6 +273,8 @@ struct QualifiedDesktopAndProvisionTests {
         let agent = root.appendingPathComponent("vms/windows/faber-windows/unattend/faber-win-agent/faber-win-agent.ps1")
         #expect(try Data(contentsOf: agent) == Data(contentsOf: packageRoot().appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")))
         #expect(accepted.artifact?.hasSuffix("faber-unattend.iso") == true)
+        let medium = try #require(accepted.artifact)
+        #expect(try accepted.sha256 == TargetProvisioner.sha256File(URL(fileURLWithPath: medium)))
         #expect(accepted.remediation?.contains("OpenSSH") == true)
     }
 

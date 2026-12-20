@@ -119,7 +119,8 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
     }
 
     package static func checkpointSupported(name: String, root: URL, secureSession: Bool) -> Bool {
-        guard let config = try? load(name: name, root: root) else { return false }
+        guard let name = try? RuntimeInputSanitizer.validateDeviceIdentifier(name),
+              let config = try? load(name: name, root: root) else { return false }
         return faber_provision_vm_checkpoint_v1(true, !secureSession && config.secureHardware != true,
                                                config.vmName == name, config.attachOnlyPID == nil) == 1
     }

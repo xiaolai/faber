@@ -93,7 +93,9 @@ struct LinuxDesktopPreviewTests {
             let provisioner = TargetProvisioner(executor: executor, vmRoot: root, sourceRoot: source, availableBytes: { .max })
             let receipt = provisioner.provision(platform: "linux", name: desktop.defaultDevice, execute: true)
             let matching = shell == (desktop == .gnome ? "gnome-shell" : "plasma")
-            #expect(receipt.ok == matching)
+            // A shell by itself cannot attest to the managed QEMU process.
+            #expect(!receipt.ok)
+            if matching { #expect(receipt.remediation?.contains("QEMU") == true) }
             #expect(executor.executedSpecs.contains { $0.arguments.first == "create" } == !matching)
         }
     }
@@ -107,6 +109,40 @@ struct LinuxDesktopPreviewTests {
         #expect(ready.contains(#"displays != ["wayland-1"]"#))
         #expect(ready.contains(#"not (runtime / "wayland-faber").is_socket()"#))
         #expect(ready.contains("not socket.is_socket()"))
+    }
+
+    @Test func probesFailClosedWhenShellOrClientExits() throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        let code = #"""
+        import ast, pathlib, subprocess, sys
+        for source in sys.argv[1:]:
+            tree = ast.parse(source)
+            body = [f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name in {"require_shell", "evidence"}]
+            start = source.rindex("if not native:")
+            calls = []
+            def gone():
+                calls.append("verified")
+                raise ProcessLookupError()
+            env = dict(native=True, verify_shell=gone, subprocess=subprocess)
+            exec(compile(ast.Module(body=body, type_ignores=[]), "<guest>", "exec"), env)
+            try: exec(source[start:], env)
+            except SystemExit as e: assert "Native desktop unavailable" in str(e)
+            else: raise AssertionError("accepted dead shell")
+            assert calls == ["verified"]
+            if "result = evidence(console=True)" in source:
+                def vanished(console=False):
+                    assert console
+                    raise FileNotFoundError()
+                env.update(verify_shell=lambda: None, client_evidence=vanished)
+                try: exec(source[start:], env)
+                except SystemExit as e: assert "registered client" in str(e)
+                else: raise AssertionError("accepted exited client")
+        """#
+        process.arguments = ["python3", "-c", code, LinuxPreviewGuest.readiness, LinuxPreviewGuest.console]
+        try process.run()
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0)
     }
 
     @Test("Managed AT-SPI snapshots bind to the current client and retry disappearing objects", arguments: LinuxDesktop.allCases)
@@ -209,6 +245,8 @@ struct LinuxDesktopPreviewTests {
                 #expect(plan.name == devName)
                 let stop = try adapter.buildStopCommand(instance: name, host: nil)
                 #expect(stop.arguments.last == devName)
+                let tap = try adapter.buildInputCommand(instance: " " + name + " ", action: .tap(x: 2, y: 2, target: nil), host: nil)
+                #expect(tap.arguments.prefix(2) == ["shell", devName])
             }
             let custom = provisioner.provision(platform: "linux", name: "linux-lab")
             #expect(custom.name == "linux-lab")
@@ -429,13 +467,16 @@ struct LinuxDesktopPreviewTests {
         for script in [tap, drag] {
             #expect(script.contains("zwlr_virtual_pointer_manager_v1"))
             #expect(script.contains("BindsTo=faber-sway.service"))
-            #expect(script.contains("until has_pointer"))
+            #expect(script.contains("until active_pointer && has_pointer"))
+            #expect(script.contains("After=faber-sway.service"))
         }
         #expect(!capture.contains("faber-pointer"))
         #expect(tap.contains("cursor set 34 52"))
         #expect(tap.contains("swaymsg -q seat seat0 cursor"))
         #expect(drag.contains("trap 'cursor release button1' EXIT"))
         #expect(drag.contains("cursor set 16 42"))
+        #expect(throws: LiveRuntimeError.self) { try input(.tap(x: -0.2, y: 25, target: nil)) }
+        #expect(throws: LiveRuntimeError.self) { try input(.swipe(x1: 1, y1: 1, x2: 5, y2: -0.1, durationMs: 100)) }
         #expect(throws: LiveRuntimeError.self) { try input(.tap(x: .infinity, y: 25, target: nil)) }
     }
 
@@ -560,7 +601,7 @@ struct LinuxDesktopPreviewTests {
     func consoleDoesNotRequireAX() throws {
         let console = LinuxPreviewGuest.console
         let start = try #require(console.range(of: "def native_window("))
-        let end = try #require(console.range(of: "def evidence():"))
+        let end = try #require(console.range(of: "def evidence(console=False):"))
         let code = #"""
         import sys
         sys.modules["gi"] = None
@@ -589,7 +630,7 @@ struct LinuxDesktopPreviewTests {
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
-        #expect(console.contains("result = client_evidence(console=True)"))
+        #expect(console.contains("result = evidence(console=True)"))
         #expect(!LinuxPreviewGuest.probe.contains("console=True"))
         #expect(!LinuxPreviewGuest.launch.contains("console=True"))
     }
@@ -619,9 +660,11 @@ struct LinuxDesktopPreviewTests {
             os.environ.pop("SWAYSOCK", None)
             os.environ.update(XDG_RUNTIME_DIR=temp, PATH=temp + ":/usr/bin:/bin")
             expected = f"{temp}/sway-ipc.{os.getuid()}.42.sock"
-            stub("systemctl", 'if [ "$2" = show ]; then echo 42; else exit 1; fi')
+            stub("systemctl", 'if [ "$2" = show ]; then echo 42; else test -e active; fi')
             stub("systemd-run", r'''printf '%s\0' "$SWAYSOCK" "$@" > launch
-            echo start >> actions''')
+            echo start >> actions
+            touch active
+            exit 1''')
             stub("swaymsg", '''if [ "$1" = -r ]; then
                 echo '[{"name":"seat0","capabilities":1}]'
             else
@@ -642,7 +685,8 @@ struct LinuxDesktopPreviewTests {
                 exec(setup)
                 args = launch.read_bytes().decode().split("\0")
                 assert args == [expected, "--user", "--quiet", "--collect", "--unit=faber-pointer",
-                                "--property=BindsTo=faber-sway.service", "/usr/bin/python3", "-c", sys.argv[2], ""]
+                                "--property=BindsTo=faber-sway.service", "--property=After=faber-sway.service",
+                                "/usr/bin/python3", "-c", sys.argv[2], ""]
                 launch.unlink()
                 assert actions.read_text().splitlines() == ["start", "-q seat seat0 cursor set 720 450"]
                 actions.unlink()
@@ -707,7 +751,7 @@ struct LinuxDesktopPreviewTests {
     func overviewEvidence() throws {
         let probe = LinuxPreviewGuest.probe
         let start = try #require(probe.range(of: "def overview_active():"))
-        let end = try #require(probe.range(of: "def evidence():"))
+        let end = try #require(probe.range(of: "def evidence(console=False):"))
         let code = """
         import subprocess
         desktop = "gnome"

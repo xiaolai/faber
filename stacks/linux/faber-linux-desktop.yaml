@@ -87,30 +87,8 @@ provision:
       sudo -n loginctl enable-linger "$(id -un)"
       export XDG_RUNTIME_DIR="/run/user/$(id -u)"
       mkdir -p "$HOME/.config/systemd/user" "$HOME/.config/sway"
-      cat > "$HOME/.config/sway/config" <<'SWAYCFG'
-      output HEADLESS-1 resolution 1440x900 scale 1
-      for_window [app_id="org.gnome.Mutter.Mdk"] fullscreen enable
-      default_border none
-      default_floating_border none
-      exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_RUNTIME_DIR
-      SWAYCFG
-      cat > "$HOME/.config/systemd/user/faber-sway.service" <<'UNIT'
-      [Unit]
-      Description=Faber Wayland monitor
-      After=dbus.service
-
-      [Service]
-      UnsetEnvironment=SWAYSOCK WAYLAND_DISPLAY
-      Environment=WLR_BACKENDS=headless
-      Environment=WLR_LIBINPUT_NO_DEVICES=1
-      Environment=WLR_RENDERER=pixman
-      ExecStart=/usr/bin/sway --unsupported-gpu
-      Restart=on-failure
-      RestartSec=2
-
-      [Install]
-      WantedBy=default.target
-      UNIT
+      output="HEADLESS-1 resolution"
+      backend="Environment=WLR_BACKENDS=headless"
       # Only QEMU owns a virtio display. Keep the off-screen path for existing VZ disks.
       if grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null; then
         override=/etc/systemd/system/seatd.service.d/faber.conf
@@ -121,13 +99,53 @@ provision:
           sudo -n systemctl enable seatd
           sudo -n systemctl restart seatd
         fi
-        sed -i 's/WLR_BACKENDS=headless/WLR_BACKENDS=drm,libinput\nEnvironment=LIBSEAT_BACKEND=seatd/' "$HOME/.config/systemd/user/faber-sway.service"
-        sed -i 's/output HEADLESS-1 resolution/output * mode/' "$HOME/.config/sway/config"
+        output="* mode"
+        backend=$'Environment=WLR_BACKENDS=drm,libinput\nEnvironment=LIBSEAT_BACKEND=seatd'
       fi
+      config="$HOME/.config/sway/config"
+      unit="$HOME/.config/systemd/user/faber-sway.service"
+      cat > "$config.new" <<SWAYCFG
+      output $output 1440x900 scale 1
+      for_window [app_id="org.gnome.Mutter.Mdk"] fullscreen enable
+      default_border none
+      default_floating_border none
+      exec dbus-update-activation-environment --systemd WAYLAND_DISPLAY SWAYSOCK XDG_RUNTIME_DIR
+      SWAYCFG
+      cat > "$unit.new" <<UNIT
+      [Unit]
+      Description=Faber Wayland monitor
+      After=dbus.service
+
+      [Service]
+      UnsetEnvironment=SWAYSOCK WAYLAND_DISPLAY
+      $backend
+      Environment=WLR_LIBINPUT_NO_DEVICES=1
+      Environment=WLR_RENDERER=pixman
+      ExecStart=/usr/bin/sway --unsupported-gpu
+      Restart=on-failure
+      RestartSec=2
+
+      [Install]
+      WantedBy=default.target
+      UNIT
+      restart=0
+      if ! cmp -s "$unit.new" "$unit" || ! cmp -s "$config.new" "$config"; then
+        restart=1
+      fi
+      mv -f "$config.new" "$config"
+      mv -f "$unit.new" "$unit"
       systemctl --user daemon-reload
-      systemctl --user enable --now faber-sway.service
-      if [ ! -e "$HOME/.config/systemd/user/faber-shell.service" ]; then
-        systemctl --user restart faber-sway.service
+      systemctl --user enable faber-sway.service
+      if systemctl --user is-active --quiet faber-sway.service; then
+        # Older provisioning runs may already have rewritten the unit without
+        # restarting the process. Check the active backend as well as the file.
+        pid=$(systemctl --user show faber-sway.service -p MainPID --value)
+        expected=$(sed -n 's/^Environment=WLR_BACKENDS=/WLR_BACKENDS=/p' "$unit")
+        if [ "$restart" -eq 1 ] || ! grep -Fzxq "$expected" "/proc/$pid/environ"; then
+          systemctl --user restart faber-sway.service
+        fi
+      else
+        systemctl --user start faber-sway.service
       fi
       # Sway provides the outer monitor and a deterministic capture path.
       # Only the nested compositor owns client windows.

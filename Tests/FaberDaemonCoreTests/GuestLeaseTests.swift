@@ -19,6 +19,36 @@ struct GuestLeaseTests {
         #expect(isolated.requiresExclusiveForeground)
     }
 
+    @Test(arguments: [true, false])
+    func browserExitPreservesOnlyTheBackingVM(_ dedicated: Bool) throws {
+        for launched in [true, false] {
+            let (scheduler, dir) = try makeScheduler()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let key = GuestScheduler.canonicalGuestDescriptor(platform: .web, targetId: "web-chrome",
+                                                               dedicatedBrowser: dedicated)
+            let baseline = scheduler.governor.usage.reservedBytes
+            if !dedicated {
+                let launch = try scheduler.reserveVMStart(platform: .macos, guestId: key.guest, hostGuestRAMBytes: 4 * gib, at: dir)
+                try scheduler.confirmVMStarted(leaseId: launch, guestId: key.guest, configuredRAMBytes: 4 * gib,
+                    processId: nil, processIdentity: "warm")
+            }
+            let expected = scheduler.governor.usage.reservedBytes
+            let job = GuestJobRequest(guest: key.guest, platform: .web, workloadKind: key.workloadKind, jobId: "chrome",
+                hostGuestRAMBytes: dedicated ? nil : 4 * gib, requiresExclusiveForeground: true,
+                standaloneHostPlatform: key.standaloneHostPlatform)
+            guard case .admitted(let lease) = try scheduler.submit(job, at: dir) else {
+                Issue.record("Expected an admitted browser lease")
+                return
+            }
+            if launched { _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: "web-session") }
+            try scheduler.confirmSessionExit(leaseId: lease.leaseId, releaseHost: true)
+            #expect(scheduler.governor.usage.reservedBytes == expected)
+            #expect((expected == baseline) == dedicated)
+            #expect(try scheduler.store.guestInstance(guest: key.guest)?.state == (dedicated ? .released : .running))
+            #expect(scheduler.activeForegroundLeaseId(on: key.guest) == nil)
+        }
+    }
+
     private let gib = ResourceGovernor.gib
     private let mib = ResourceGovernor.mib
 

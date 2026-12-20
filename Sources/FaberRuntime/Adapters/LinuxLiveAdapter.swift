@@ -572,16 +572,16 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         """
     }
 
-    private func desktopInput(_ desktop: LinuxDesktop, action: LiveInputAction, host: String?) throws -> RuntimeCommandSpec {
+    private func desktopInput(_ desktop: LinuxDesktop, instance: String, action: LiveInputAction, host: String?) throws -> RuntimeCommandSpec {
         let script = try desktopDisplay(desktop) + "\n" + desktopGesture(action)
         return try SSHCommandBuilder.wrap(RuntimeCommandSpec(
-            executable: "limactl", arguments: ["shell", desktop.defaultDevice, "--", "sh", "-lc", script]
+            executable: "limactl", arguments: ["shell", instance, "--", "sh", "-lc", script]
         ), host: host)
     }
 
     private func desktopGesture(_ action: LiveInputAction) throws -> String {
         func move(_ x: Double?, _ y: Double?) throws -> String {
-            guard let x, let y, let ix = UInt32(exactly: x.rounded()), let iy = UInt32(exactly: y.rounded()) else {
+            guard let x, let y, x >= 0, y >= 0, let ix = UInt32(exactly: x.rounded()), let iy = UInt32(exactly: y.rounded()) else {
                 throw LiveRuntimeError.invalidInput("Desktop input requires finite, nonnegative coordinates.")
             }
             return "cursor set \(ix) \(iy)"
@@ -607,8 +607,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         action: LiveInputAction,
         host: String?
     ) throws -> RuntimeCommandSpec {
-        if let desktop = LinuxDesktopTemplate.profile(try LinuxDesktopTemplate.validatedName(instance)) {
-            return try desktopInput(desktop, action: action, host: host)
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
+        if let desktop = LinuxDesktopTemplate.profile(cleanInstance) {
+            return try desktopInput(desktop, instance: cleanInstance, action: action, host: host)
         }
         let body: String
         switch action {
@@ -635,7 +636,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             throw LiveRuntimeError.invalidInput("'\(action.actionName)' is handled directly by LinuxLiveAdapter.")
         }
 
-        return try buildGuestWaylandShellCommand(instance: instance, body: body, host: host)
+        return try buildGuestWaylandShellCommand(instance: cleanInstance, body: body, host: host)
     }
 
     public func buildCaptureCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {

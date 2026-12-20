@@ -254,6 +254,12 @@ public struct TargetProvisioner: Sendable {
         let desktop = LinuxDesktopTemplate.profile(name)
         if execute, let desktop, name == desktop.defaultDevice,
            LinuxLiveAdapter(executor: executor).runningDesktop(desktop) {
+            let manager = LocalVMManager(executor: executor, vmRootDirectory: vmRoot)
+            guard (try? manager.managedLinuxDisplay(name: name)) != nil else {
+                return make(status: "failed", platform: "linux", name: name, channel: channel,
+                            source: "lima", steps: [], remediation: "The existing shell has no verified Faber QEMU + HVF display. Stop and restart the QEMU guest with Faber. Preserve legacy VZ disks and use a separate managed guest.",
+                            exitCode: 1)
+            }
             let step = TargetProvisionStep(id: "limactl-existing",
                 detail: "Verified the running \(desktop.title) shell in its isolated guest.",
                 command: "limactl shell \(name) (desktop probe)", state: "done")
@@ -305,7 +311,7 @@ public struct TargetProvisioner: Sendable {
             status: ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,
             artifact: execute ? dest.path : template.path,
-            remediation: ok ? nil : "Could not create \(name). For an existing guest, start it and check its shell before retrying.", exitCode: ok ? 0 : 1
+            remediation: ok ? nil : "Could not create \(name). Check limactl list. Start an existing managed QEMU guest through Faber and verify the native shell and display before retrying.", exitCode: ok ? 0 : 1
         )
     }
 
@@ -625,8 +631,12 @@ public struct TargetProvisioner: Sendable {
             ))
             if execute {
                 // The installation media alone cannot attest to an installed OS or a live agent.
+                guard let digest = try? Self.sha256File(iso) else {
+                    return make(status: "failed", platform: "windows", name: name, channel: channel, source: pick.source,
+                                steps: steps, rejections: rejections, remediation: "Could not verify the staged installation medium.", exitCode: 1)
+                }
                 return make(status: "staged", platform: "windows", name: name, channel: channel, source: pick.source,
-                            steps: steps, rejections: rejections, artifact: iso.path, sha256: pick.sha256,
+                            steps: steps, rejections: rejections, artifact: iso.path, sha256: digest,
                             remediation: "Windows installation media staged. Complete Windows setup, enable OpenSSH, install faber-win-agent.ps1 and verify guest health before starting a session.",
                             exitCode: 3)
             }

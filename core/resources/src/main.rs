@@ -203,6 +203,8 @@ fn main() -> Result<(), &'static str> {
             lease_workflow::faber_resource_restore_owner_v1(occupied == 1, fg == 1) as u8,
             lease_workflow::faber_resource_settle_target_v1(fg == 1, blocked == 1) as u8,
             lease_workflow::faber_resource_stop_peer_v1(blocked == 1, web == 1) as u8,
+            lease_workflow::faber_resource_release_idle_v1(verified == 1, blocked == 1, web == 1) as u8,
+            lease_workflow::faber_resource_linux_preview_v1(blocked == 1, web == 1) as u8,
             lease_workflow::faber_resource_launch_match_v1(web == 1, zero == 1) as u8,
             lease_workflow::faber_resource_sync_instance_v1(zero == 1, cancel == 1),
             lease_workflow::faber_resource_os_probe_v1(cancel == 1, verified == 1, release == 1),

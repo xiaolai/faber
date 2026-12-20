@@ -194,21 +194,26 @@ enum LinuxPreviewGuest {
     """
 
     static let pointerSetup = """
+    set -eu
     pid=$(systemctl --user show faber-sway.service -p MainPID --value)
     export SWAYSOCK="$XDG_RUNTIME_DIR/sway-ipc.$(id -u).$pid.sock"
     test -S "$SWAYSOCK"
-    if ! systemctl --user is-active --quiet faber-pointer.service; then
-        systemd-run --user --quiet --collect --unit=faber-pointer --property=BindsTo=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.virtualPointer))
-    fi
+    active_pointer() { systemctl --user is-active --quiet faber-pointer.service; }
     has_pointer() {
         swaymsg -r -t get_seats | python3 -c 'import json,sys; sys.exit(not any(s["name"]=="seat0" and s["capabilities"] & 1 for s in json.load(sys.stdin)))'
     }
     tries=0
-    until has_pointer; do
+    until active_pointer && has_pointer; do
         tries=$((tries+1))
         if [ "$tries" -ge 20 ]; then echo "No virtual pointer on the preview seat" >&2; exit 1; fi
+        if ! active_pointer; then
+            systemd-run --user --quiet --collect --unit=faber-pointer --property=BindsTo=faber-sway.service --property=After=faber-sway.service /usr/bin/python3 -c \(SSHCommandBuilder.shellQuote(LinuxPreviewGuest.virtualPointer)) || :
+        fi
         sleep 0.05
     done
+    test "$(systemctl --user show faber-sway.service -p MainPID --value)" = "$pid"
+    active_pointer
+    has_pointer
     cursor() { swaymsg -q seat seat0 cursor "$@"; }
     """
 
@@ -222,32 +227,34 @@ enum LinuxPreviewGuest {
     print(marker.read_text().strip())
     """#
 
-    /// The existing-guest path may not launch a project merely to test readiness.
-    static let readiness = common + "\n" + #"""
+    /// Both probes require the native shell before reading any client evidence.
+    private static let verifiedDesktop = common + "\n" + #"""
     if not native:
         raise SystemExit("Faber: A native Wayland shell is required.")
-    print(shell)
+    require_shell()
     """#
+
+    static let readiness = verifiedDesktop + "\nprint(shell)"
 
     /// The full monitor can show the shell or another window of this guest.
     /// A console frame never authorizes an accessibility action.
-    static let console = common + "\n" + #"""
-    if not native:
-        raise SystemExit("Faber: The console requires a verified native shell.")
-    result = client_evidence(console=True)
+    static let console = verifiedDesktop + "\n" + #"""
+    result = evidence(console=True)
     if not result:
         raise SystemExit("Faber: The registered client no longer owns this desktop session.")
     print(json.dumps(result))
     """#
 
-    static let probe = common + "\n" + #"""
+    private static let verifiedGuest = common + "\nif native: require_shell()"
+
+    static let probe = verifiedGuest + "\n" + #"""
     result = evidence()
     if not result:
         raise SystemExit("Faber: No visible preview window matching the running client.")
     print(json.dumps(result))
     """#
 
-    static let launch = common + "\n" + #"""
+    static let launch = verifiedGuest + "\n" + #"""
     import fcntl, shutil
     key, scene, theme, width, height, build_target, staging = sys.argv[2:]
     if build_target not in ("\#(buildTarget(development: false))", "\#(buildTarget(development: true))"):
@@ -452,7 +459,7 @@ enum LinuxPreviewGuest {
         if peer != owner or uid != os.getuid() or owner != main_pid("faber-shell.service"):
             raise SystemExit("Faber: Desktop shell and Wayland display ownership disagree.")
 
-    if native:
+    def require_shell():
         try:
             verify_shell()
         except (OSError, subprocess.SubprocessError, ValueError):
@@ -494,9 +501,9 @@ enum LinuxPreviewGuest {
                     return True
         return False
 
-    def evidence():
+    def evidence(console=False):
         try:
-            return client_evidence()
+            return client_evidence(console=console)
         except OSError:
             # A process may exit between MainPID and any /proc read.
             return None

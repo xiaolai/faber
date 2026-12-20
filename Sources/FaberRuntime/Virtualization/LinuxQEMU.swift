@@ -13,7 +13,8 @@ extension LocalVMManager {
     }
 
     package func managedLinuxDisplay(name: String) throws -> (pid: Int32, monitor: URL) {
-        let file = Self.linuxPID(try LinuxDesktopTemplate.validatedName(name))
+        let name = try LinuxDesktopTemplate.validatedName(name)
+        let file = Self.linuxPID(name)
         let failure = LiveRuntimeError.ioFailed("Restart the managed Linux desktop with Faber and QEMU + HVF.")
         guard LinuxDesktopTemplate.profile(name) != nil, case let .guest(pid, _, _) = QEMUPIDFile.read(file) else { throw failure }
         let monitor = try qmpSocket(for: file)
@@ -28,8 +29,9 @@ extension LocalVMManager {
     }
 
     package func linuxDisplayEnvironment(name: String) throws -> [String: String] {
+        let name = try LinuxDesktopTemplate.validatedName(name)
         guard LinuxDesktopTemplate.profile(name) != nil else { return [:] }
-        let pid = Self.linuxPID(try LinuxDesktopTemplate.validatedName(name))
+        let pid = Self.linuxPID(name)
         let monitor = try qmpSocket(for: pid)
         var hvf: Int32 = 0
         var size = MemoryLayout.size(ofValue: hvf)
