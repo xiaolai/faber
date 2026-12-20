@@ -432,30 +432,27 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let out: RuntimeCommandOutput
         do {
             out = try executor.executeChecked(spec)
-        } catch let initialError {
-            // If the target app window isn't open/visible yet and we have a deep link,
-            // launch & foreground the app via `faber-win-agent.ps1 open <url>` and retry capture once.
-            if let currentURL,
-               let navSpec = try? buildNavigateCommand(
-                   url: currentURL,
-                   fixture: session?.metadata["fixture"],
-                   host: conn.host,
-                   port: conn.port,
-                   proxyJump: conn.proxyJump
-               ) {
-                executedCommands.append(navSpec.displayString)
-                if (try? executor.executeChecked(navSpec)) != nil {
-                    if activationSettleMilliseconds > 0 {
-                        Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
-                    }
-                    executedCommands.append(spec.displayString)
-                    out = try executor.executeChecked(spec)
-                } else {
-                    throw initialError
-                }
-            } else {
+        } catch let initialError as LiveRuntimeError {
+            // A guest exit can mean a missing app window. Launch failures and
+            // cancellation must not trigger another command.
+            guard case .commandFailed = initialError, let currentURL,
+                  let navSpec = try? buildNavigateCommand(
+                    url: currentURL, fixture: session?.metadata["fixture"],
+                    host: conn.host, port: conn.port, proxyJump: conn.proxyJump
+                  ) else { throw initialError }
+            try Task.checkCancellation()
+            executedCommands.append(navSpec.displayString)
+            do {
+                try executor.executeChecked(navSpec)
+            } catch LiveRuntimeError.commandFailed {
                 throw initialError
             }
+            if activationSettleMilliseconds > 0 {
+                Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
+            }
+            try Task.checkCancellation()
+            executedCommands.append(spec.displayString)
+            out = try executor.executeChecked(spec)
         }
         let pngData = try Self.decodeCapturedPNG(out.stdout)
 

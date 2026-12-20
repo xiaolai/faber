@@ -468,11 +468,11 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     /// Guest failures must not echo input text, host addresses, log contents
     /// or even the encoded command back into daemon error receipts.
     private func run(_ command: RuntimeCommandSpec) throws -> Data {
-        let output = try executor.execute(command)
-        guard output.exitCode == 0 else {
-            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)). Check its agent and permissions.")
+        do {
+            return try executor.executeChecked(command.redactingFailures(as: "desktop guest command")).stdout
+        } catch LiveRuntimeError.commandFailed(_, let code, _) {
+            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(code)). Check its agent and permissions.")
         }
-        return output.stdout
     }
 
     private func mac(_ session: LiveSession, _ args: [String]) throws -> RuntimeCommandSpec {

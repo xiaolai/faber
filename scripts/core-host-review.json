@@ -1327,7 +1327,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks.",
     "role": "adapter",
-    "sha256": "93711b9e3c99a0fb6f156a36c27ffe71266f2ce6e295260aaab77690d5db29ba"
+    "sha256": "ce57c7c84cadd539323bf04c304e6740fa52d22557bced1b70d13c1c87cac908"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1337,7 +1337,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Runs native desktop commands with Rust isolation, scene identity and foreground checks.",
     "role": "adapter",
-    "sha256": "80654ecfbe9396d423638ec76fc03bccfff1eb5aa4db292f8842fc8ea414a340"
+    "sha256": "4cf382a829f9e3259d215e06b6c165da52b40888d6410c5afa15b9a42115c348"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1527,7 +1527,7 @@
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
     "reason": "Executes native processes and SSH commands and projects safe diagnostics for private invocations.",
     "role": "adapter",
-    "sha256": "7eb34e5c295a80aa52fde6c032c88877b411795b46d5ad6be58192e8bd4bf1ea"
+    "sha256": "a913f37e101d68ba1b838c7221000e65b60857e51376c70a79a539f07d126776"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions.",

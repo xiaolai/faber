@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import FaberRuntime
 
@@ -7,6 +8,7 @@ struct ManagedWindowsAccountTests {
     private func session(_ user: String?, host: String = "127.0.0.1:2255", port: String = "2255",
                          pid: String = "321", proxy: String? = nil) -> LiveSession {
         var metadata = ["transport": "qemu-rfb", "vmName": "test-vm", "vmPID": pid, "port": port]
+        metadata["currentURL"] = "demo://home"
         metadata["sshUser"] = user
         metadata["proxyJump"] = proxy
         return LiveSession(sessionId: "win", platform: .windows, device: "test-vm", posture: .desktop,
@@ -67,5 +69,76 @@ struct ManagedWindowsAccountTests {
             #expect(throws: LiveRuntimeError.self) { try DesktopObservationDriver(executor: executor).logs(live) }
         }
         #expect(executor.executedSpecs.isEmpty)
+    }
+
+    private final class FailingGuest: RuntimeCommandExecutor, Sendable {
+        let calls = Mutex(0)
+        let throwAt: Int
+        let cancel: Bool
+        init(throwAt: Int, cancel: Bool) {
+            self.throwAt = throwAt
+            self.cancel = cancel
+        }
+
+        func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            let index = calls.withLock { $0 += 1; return $0 }
+            if index == throwAt {
+                if cancel { throw CancellationError() }
+                throw LiveRuntimeError.ioFailed("private " + spec.displayString)
+            }
+            return .init(exitCode: Int32(index + 2), stdoutString: "", stderrString: "private " + spec.displayString)
+        }
+    }
+
+    @Test func desktopFailuresNeverEchoLaunchDetails() throws {
+        for throwAt in [0, 1] {
+            let guest = FailingGuest(throwAt: throwAt, cancel: false)
+            do {
+                _ = try DesktopObservationDriver(executor: guest).logs(session("guest.qa"))
+                Issue.record("Expected inspection failure")
+            } catch LiveRuntimeError.ioFailed(let detail) {
+                let safe = !detail.contains("private") && !detail.contains("guest.qa")
+                #expect(safe)
+                if throwAt == 0 { #expect(detail.contains("exit 3")) }
+            }
+        }
+        let cancelled = FailingGuest(throwAt: 1, cancel: true)
+        #expect(throws: CancellationError.self) {
+            try DesktopObservationDriver(executor: cancelled).logs(session("guest.qa"))
+        }
+    }
+
+    @Test func captureRetriesOnlyGuestExits() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        for (index, cancel) in [(0, false), (1, false), (2, false), (1, true), (2, true)] {
+            let guest = FailingGuest(throwAt: index, cancel: cancel)
+            do {
+                _ = try WindowsLiveAdapter(executor: guest, activationSettleMilliseconds: 0)
+                    .capture(outputPath: path, session: session("guest.qa"))
+                Issue.record("Expected capture failure")
+            } catch is CancellationError {
+                #expect(cancel)
+            } catch LiveRuntimeError.ioFailed(let detail) {
+                #expect(!cancel && index > 0)
+                #expect(detail == "Could not execute Windows guest agent. Check the guest connection and agent.")
+            } catch LiveRuntimeError.commandFailed(let command, let code, _) {
+                #expect(index == 0 && code == 3 && command == "Windows guest agent")
+            }
+            #expect(guest.calls.withLock { $0 } == (index == 1 ? 1 : 2))
+        }
+    }
+
+    @Test func managedSessionRejectsIdentityOverrides() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LiveSessionStore(sessionsFileURL: root.appendingPathComponent("sessions.json"), runnerRegistry: .init())
+        let live = session("guest.qa")
+        try store.mutateSessions { _ in [live] }
+        for (host, device, port) in [(nil, "other", nil), ("127.0.0.1", nil, 2255), (nil, nil, 2222)] as [(String?, String?, Int?)] {
+            #expect(throws: LiveRuntimeError.self) {
+                try store.effectiveSession(for: .windows, sessionId: live.sessionId, host: host, device: device, port: port)
+            }
+        }
+        #expect(try store.readActiveSessions() == [live])
     }
 }

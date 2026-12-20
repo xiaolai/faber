@@ -78,6 +78,8 @@ public extension RuntimeCommandExecutor {
         let out: RuntimeCommandOutput
         do {
             out = try execute(spec)
+        } catch let cancellation as CancellationError {
+            throw cancellation
         } catch {
             guard let label = spec.failureLabel else { throw error }
             throw LiveRuntimeError.ioFailed("Could not execute \(label). Check the guest connection and agent.")
