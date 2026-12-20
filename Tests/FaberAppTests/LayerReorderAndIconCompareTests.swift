@@ -115,10 +115,14 @@ struct LayerReorderAndIconCompareTests {
         #expect(vm.bringLayerToFront(ids[1]))
         #expect(vm.project.foregroundLayers.map(\.id) == [ids[1], ids[0], ids[2]])
 
-        // Unknown ID & out-of-bounds destination rejected cleanly
+        // Unknown ID & out-of-bounds destination rejected cleanly; extreme deltas clamp without overflow
         #expect(!vm.moveLayer(id: UUID(), toDestination: 0))
         #expect(!vm.moveLayer(id: ids[0], toDestination: -1))
         #expect(!vm.moveLayer(id: ids[0], toDestination: 99))
+        #expect(vm.moveLayer(id: ids[1], by: Int.max))
+        #expect(vm.project.foregroundLayers.last?.id == ids[1])
+        #expect(vm.moveLayer(id: ids[1], by: Int.min))
+        #expect(vm.project.foregroundLayers.first?.id == ids[1])
     }
 
     @Test("Layer reorder registers UndoManager undo and redo cleanly")
@@ -146,31 +150,82 @@ struct LayerReorderAndIconCompareTests {
         #expect(vm.project.foregroundLayers.map(\.id) == [ids[2], ids[0], ids[1]])
     }
 
-    @Test("LayerRowDropDelegate computes top-half vs bottom-half insertion indices deterministically")
+    @Test("LayerRowDropDelegate computes insertion indices and validates faber-layer drag payloads")
     func dropDelegateInsertionIndexMath() {
         #expect(LayerRowDropDelegate.insertionIndex(rowIndex: 0, locationY: 5, rowHeight: 40) == 0)
         #expect(LayerRowDropDelegate.insertionIndex(rowIndex: 0, locationY: 19.9, rowHeight: 40) == 0)
         #expect(LayerRowDropDelegate.insertionIndex(rowIndex: 0, locationY: 20.0, rowHeight: 40) == 1)
         #expect(LayerRowDropDelegate.insertionIndex(rowIndex: 2, locationY: 35, rowHeight: 40) == 3)
         #expect(LayerRowDropDelegate.insertionIndex(rowIndex: 1, locationY: 0, rowHeight: 0) == 1)
+
+        let id = UUID()
+        #expect(LayerRowDropDelegate.parseLayerID(from: "faber-layer:\(id.uuidString)") == id)
+        #expect(LayerRowDropDelegate.parseLayerID(from: "unrelated clipboard text") == nil)
+        #expect(LayerRowDropDelegate.parseLayerID(from: "faber-layer:not-a-uuid") == nil)
     }
 
-    @Test("Reordered layer order persists to session faber.json")
+    @Test("Reordered layer order persists automatically via debounced session autosave to faber.json")
     @MainActor
-    func reorderedLayersPersistToDisk() throws {
+    func reorderedLayersPersistToDisk() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-persist-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let vm = Self.makeViewModelWithLayers(count: 3, sessionDir: dir)
-        let ids = vm.project.foregroundLayers.map(\.id)
-        #expect(vm.moveLayer(id: ids[2], toDestination: 0))
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: true,
+            sessionAutosaveDebounceNanoseconds: 20_000_000,
+            sessionDirectoryURL: dir
+        )
+        vm.addStarterEmblem()
+        vm.addStarterEmblem()
+        #expect(vm.project.foregroundLayers.count >= 3)
+        let original = vm.project.foregroundLayers.map(\.id)
+        let targetID = original[2]
+        let undoManager = UndoManager()
+        undoManager.groupsByEvent = false
+        vm.activeUndoManager = undoManager
+        vm.selectedLayerID = targetID
 
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // Move via keyboard helper (uses activeUndoManager) and verify autosave writes faber.json
+        undoManager.beginUndoGrouping()
+        #expect(vm.moveSelectedLayer(by: -2))
+        undoManager.endUndoGrouping()
+        #expect(undoManager.canUndo)
+
         let sessionFile = dir.appendingPathComponent("faber.json")
-        let encoded = try JSONEncoder().encode(vm.project)
-        try encoded.write(to: sessionFile, options: .atomic)
+        for _ in 0..<40 {
+            if FileManager.default.fileExists(atPath: sessionFile.path) {
+                break
+            }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
         let reloaded = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: sessionFile))
-        #expect(reloaded.foregroundLayers.map(\.id) == [ids[2], ids[0], ids[1]])
+        #expect(reloaded.foregroundLayers.first?.id == targetID)
+    }
+
+    @Test("Shared IconComparisonBoard persists 8+ icons to JSON for CLI/GUI parity")
+    func sharedComparisonBoardPersistsUnlimitedIcons() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-board-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var urls: [URL] = []
+        for idx in 0..<8 {
+            let url = dir.appendingPathComponent("icon-\(idx + 1).png")
+            try Self.writePNG(Self.makeSolidCGImage(size: 64, r: 0.2, g: 0.4, b: 0.8), to: url)
+            urls.append(url)
+        }
+
+        let stateFile = dir.appendingPathComponent("icon-compare-state.json")
+        var state = IconCompareBoardState()
+        let added = IconComparisonBoard.addFiles(urls, to: &state)
+        #expect(added.count == 8)
+        #expect(IconComparisonBoard.togglePin(id: state.items[5].id, in: &state))
+        try IconComparisonBoard.saveState(state, to: stateFile)
+
+        let reloaded = IconComparisonBoard.loadState(from: stateFile)
+        #expect(reloaded.orderedItems.count == 8)
+        #expect(reloaded.orderedItems.first?.id == state.items[5].id)
     }
 
     // MARK: - Multi-Icon Comparison Tests (>3 Icons)

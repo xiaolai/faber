@@ -366,9 +366,13 @@ package final class IconWorkspace {
         let count = project.foregroundLayers.count
         let destination: Int
         if delta < 0 {
-            destination = max(0, sourceIndex + delta)
+            let maxUp = sourceIndex
+            let step = delta == Int.min ? maxUp : min(maxUp, -delta)
+            destination = sourceIndex - step
         } else {
-            destination = min(count, sourceIndex + delta + 1)
+            let maxDown = max(0, count - 1 - sourceIndex)
+            let step = min(maxDown, delta)
+            destination = min(count, sourceIndex + step + 1)
         }
         return moveLayers(from: IndexSet(integer: sourceIndex), to: destination)
     }

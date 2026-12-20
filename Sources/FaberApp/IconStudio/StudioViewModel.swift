@@ -407,13 +407,23 @@ final class StudioViewModel {
     var webBrowserStyle: WebBrowserStyle = .safari
     var webBrowserTheme: WebBrowserTheme = .light
 
-    // MARK: - Multi-Icon Comparison State (No 3-Icon Cap)
+    // MARK: - Multi-Icon Comparison State (Shared CLI-First Engine, No 3-Icon Cap)
     var comparisonItems: [IconCompareItem] = []
-    var compareDensity: IconCompareLayoutDensity = .comfortable
-    var compareBackdrop: IconCompareBackdrop = .checkerboard
+    var compareDensity: IconCompareLayoutDensity = .comfortable {
+        didSet { persistComparisonBoardState() }
+    }
+    var compareBackdrop: IconCompareBackdrop = .checkerboard {
+        didSet { persistComparisonBoardState() }
+    }
     var selectedCompareItemID: UUID?
     @ObservationIgnored
+    weak var activeUndoManager: UndoManager?
+    @ObservationIgnored
     private var comparisonSnapshotCounter: Int = 0
+
+    var comparisonBoardStateURL: URL {
+        sessionDirectoryURL.appendingPathComponent("icon-compare-state.json")
+    }
 
     /// Comparison items ordered with pinned items anchored at the front while preserving relative order.
     var orderedComparisonItems: [IconCompareItem] {
@@ -814,16 +824,22 @@ final class StudioViewModel {
             return false
         }
         let count = project.foregroundLayers.count
-        let destination = delta < 0
-            ? max(0, sourceIndex + delta)
-            : min(count, sourceIndex + delta + 1)
+        let destination: Int
+        if delta < 0 {
+            let step = delta == Int.min ? sourceIndex : min(sourceIndex, -delta)
+            destination = sourceIndex - step
+        } else {
+            let maxDown = max(0, count - 1 - sourceIndex)
+            let step = min(maxDown, delta)
+            destination = min(count, sourceIndex + step + 1)
+        }
         return moveLayers(from: IndexSet(integer: sourceIndex), to: destination, undoManager: undoManager)
     }
 
     @discardableResult
     func moveSelectedLayer(by delta: Int, undoManager: UndoManager? = nil) -> Bool {
         guard let id = selectedLayerID else { return false }
-        return moveLayer(id: id, by: delta, undoManager: undoManager)
+        return moveLayer(id: id, by: delta, undoManager: undoManager ?? activeUndoManager)
     }
 
     @discardableResult
@@ -884,6 +900,7 @@ final class StudioViewModel {
             isPinned: true
         )
         comparisonItems.insert(item, at: 0)
+        persistComparisonBoardState()
     }
 
     @discardableResult
@@ -908,6 +925,7 @@ final class StudioViewModel {
         selectedCompareItemID = item.id
         statusMessage = "Captured \(resolvedTitle) to Compare (\(comparisonItems.count) icons)"
         errorMessage = nil
+        persistComparisonBoardState()
         return item
     }
 
@@ -953,6 +971,7 @@ final class StudioViewModel {
         if added > 0 {
             statusMessage = "Added \(added) icon\(added == 1 ? "" : "s") to Compare (\(comparisonItems.count) total)"
             errorMessage = nil
+            persistComparisonBoardState()
         } else if !urls.isEmpty {
             errorMessage = "No new readable icons found in selection."
         }
@@ -975,6 +994,7 @@ final class StudioViewModel {
             isPinned: false
         )
         comparisonItems.append(item)
+        persistComparisonBoardState()
         return true
     }
 
@@ -990,6 +1010,8 @@ final class StudioViewModel {
         if added > 0 {
             statusMessage = "Loaded \(added) project icon\(added == 1 ? "" : "s") into Compare (\(comparisonItems.count) total)"
             errorMessage = nil
+        } else if !discoveredProjectIcons.isEmpty {
+            errorMessage = "Could not load any additional project icons into Compare."
         }
         return added
     }
@@ -997,6 +1019,7 @@ final class StudioViewModel {
     func togglePinComparisonItem(_ id: UUID) {
         guard let index = comparisonItems.firstIndex(where: { $0.id == id }) else { return }
         comparisonItems[index].isPinned.toggle()
+        persistComparisonBoardState()
     }
 
     func removeComparisonItem(_ id: UUID) {
@@ -1008,6 +1031,7 @@ final class StudioViewModel {
         if selectedCompareItemID == id {
             selectedCompareItemID = nil
         }
+        persistComparisonBoardState()
     }
 
     func clearUnpinnedComparisonItems() {
@@ -1017,6 +1041,37 @@ final class StudioViewModel {
            !comparisonItems.contains(where: { $0.id == selected }) {
             selectedCompareItemID = nil
         }
+        persistComparisonBoardState()
+    }
+
+    func persistComparisonBoardState() {
+        guard enableSessionAutosave else { return }
+        let records: [IconCompareRecord] = comparisonItems.map { item in
+            let kind: IconCompareRecord.Kind
+            switch item.source {
+            case .liveStudio: kind = .liveStudio
+            case .snapshot: kind = .snapshot
+            case .discoveredProjectIcon: kind = .projectIcon
+            case .importedFile: kind = .importedFile
+            }
+            let image = comparisonImage(for: item)
+            return IconCompareRecord(
+                id: item.id,
+                title: item.title,
+                subtitle: item.subtitle,
+                pixelWidth: image?.width ?? project.canvasSize,
+                pixelHeight: image?.height ?? project.canvasSize,
+                kind: kind,
+                sourcePath: item.source.sourceURL?.standardizedFileURL.path,
+                isPinned: item.isPinned
+            )
+        }
+        let state = IconCompareBoardState(
+            items: records,
+            density: compareDensity.rawValue,
+            backdrop: compareBackdrop.rawValue
+        )
+        try? IconComparisonBoard.saveState(state, to: comparisonBoardStateURL)
     }
 
     func moveComparisonItem(_ id: UUID, by delta: Int) {
@@ -1056,17 +1111,7 @@ final class StudioViewModel {
     }
 
     private static func decodeComparisonImage(from url: URL) -> CGImage? {
-        if let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-           let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) {
-            return cgImage
-        }
-        if let nsImage = NSImage(contentsOf: url) {
-            var proposedRect = CGRect(origin: .zero, size: nsImage.size)
-            if let cgImage = nsImage.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) {
-                return cgImage
-            }
-        }
-        return nil
+        IconComparisonBoard.decodeImage(from: url)
     }
 
     func deleteLayer(_ id: UUID) {

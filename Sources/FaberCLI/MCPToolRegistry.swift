@@ -76,6 +76,7 @@ enum MCPToolRegistry {
         "targets": "faber_icon",
         "init": "faber_icon",
         "icon-edit": "faber_icon",
+        "icon-compare": "faber_icon",
         "validate": "faber_icon",
         "build": "faber_icon",
         "import-foreground": "faber_icon",

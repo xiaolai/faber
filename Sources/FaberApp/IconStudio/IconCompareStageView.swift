@@ -287,11 +287,13 @@ struct IconCompareStageView: View {
                 viewModel.togglePinComparisonItem(item.id)
             }
 
-            if !item.source.isLiveStudio {
+            if item.source.canOpenInStudio {
                 Button("Open in Studio") {
                     viewModel.loadComparisonItemIntoStudio(item.id)
                 }
+            }
 
+            if !item.source.isLiveStudio {
                 Divider()
 
                 Button("Remove", role: .destructive) {
@@ -307,7 +309,7 @@ struct IconCompareStageView: View {
         case .checkerboard:
             TransparencyCheckerboardView()
         case .light:
-            Color(nsColor: .windowBackgroundColor)
+            Color(red: 0.96, green: 0.96, blue: 0.97)
         case .dark:
             Color.black.opacity(StudioMetrics.stageSwatchDarkOpacity)
         case .wallpaper:

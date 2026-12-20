@@ -435,14 +435,21 @@ struct FaberApp: App {
 
                 Divider()
 
+                Button("Compare Icons") {
+                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    workbenchViewModel.selectLens(.icon)
+                    viewModel.contextMode = .compare
+                }
+                .keyboardShortcut("9", modifiers: .command)
+
                 Button("Move Layer Up") {
-                    viewModel.moveSelectedLayer(by: -1)
+                    viewModel.moveSelectedLayer(by: -1, undoManager: viewModel.activeUndoManager)
                 }
                 .keyboardShortcut(.upArrow, modifiers: [.command, .option])
                 .disabled(viewModel.project.foregroundLayers.count < 2 || viewModel.selectedLayerID == nil)
 
                 Button("Move Layer Down") {
-                    viewModel.moveSelectedLayer(by: 1)
+                    viewModel.moveSelectedLayer(by: 1, undoManager: viewModel.activeUndoManager)
                 }
                 .keyboardShortcut(.downArrow, modifiers: [.command, .option])
                 .disabled(viewModel.project.foregroundLayers.count < 2 || viewModel.selectedLayerID == nil)

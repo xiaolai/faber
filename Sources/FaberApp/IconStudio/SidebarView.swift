@@ -30,7 +30,19 @@ struct SidebarView: View {
         .scrollEdgeEffectStyle(.soft, for: .top)
         .scrollEdgeEffectStyle(.none, for: .bottom)
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
+            return handleDroppedProviders(providers)
+        }
+        .onAppear {
+            viewModel.activeUndoManager = undoManager
+        }
+        .onChange(of: undoManager) { _, newValue in
+            viewModel.activeUndoManager = newValue
+        }
+        .onDisappear {
+            draggedLayerID = nil
+            layerDropInsertionIndex = nil
         }
     }
 
@@ -773,13 +785,22 @@ struct LayerRowDropDelegate: DropDelegate {
     @Binding var dropInsertionIndex: Int?
     let onPerformMove: @MainActor (UUID, Int) -> Void
 
+    nonisolated static let dragPayloadPrefix = "faber-layer:"
+
+    nonisolated static func parseLayerID(from payload: String) -> UUID? {
+        guard payload.hasPrefix(dragPayloadPrefix) else { return nil }
+        let raw = String(payload.dropFirst(dragPayloadPrefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return UUID(uuidString: raw)
+    }
+
     nonisolated static func insertionIndex(rowIndex: Int, locationY: CGFloat, rowHeight: CGFloat) -> Int {
         let midpoint = max(rowHeight, 1) * 0.5
         return locationY < midpoint ? rowIndex : rowIndex + 1
     }
 
     func validateDrop(info: DropInfo) -> Bool {
-        draggedLayerID != nil
+        draggedLayerID != nil && info.hasItemsConforming(to: [.plainText])
     }
 
     func dropEntered(info: DropInfo) {
@@ -792,7 +813,9 @@ struct LayerRowDropDelegate: DropDelegate {
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        guard draggedLayerID != nil else { return DropProposal(operation: .forbidden) }
+        guard draggedLayerID != nil, info.hasItemsConforming(to: [.plainText]) else {
+            return DropProposal(operation: .forbidden)
+        }
         dropInsertionIndex = Self.insertionIndex(
             rowIndex: rowIndex,
             locationY: info.location.y,
@@ -808,10 +831,7 @@ struct LayerRowDropDelegate: DropDelegate {
     }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard let sourceID = draggedLayerID else {
-            dropInsertionIndex = nil
-            return false
-        }
+        let expectedID = draggedLayerID
         let target = Self.insertionIndex(
             rowIndex: rowIndex,
             locationY: info.location.y,
@@ -819,8 +839,20 @@ struct LayerRowDropDelegate: DropDelegate {
         )
         dropInsertionIndex = nil
         draggedLayerID = nil
-        Task { @MainActor in
-            onPerformMove(sourceID, target)
+
+        let providers = info.itemProviders(for: [.plainText])
+        guard let provider = providers.first else {
+            return false
+        }
+        provider.loadObject(ofClass: NSString.self) { object, _ in
+            guard let raw = object as? String,
+                  let parsedID = Self.parseLayerID(from: raw),
+                  expectedID == nil || expectedID == parsedID else {
+                return
+            }
+            Task { @MainActor in
+                onPerformMove(parsedID, target)
+            }
         }
         return true
     }

@@ -29,6 +29,15 @@ enum IconCompareSource: Equatable {
         return false
     }
 
+    var canOpenInStudio: Bool {
+        switch self {
+        case .discoveredProjectIcon, .importedFile:
+            return true
+        case .liveStudio, .snapshot:
+            return false
+        }
+    }
+
     var staticImage: CGImage? {
         switch self {
         case .liveStudio:
