@@ -221,7 +221,12 @@ fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
             Ok(())
         }
         3 | 4 => {
-            check(!text.is_empty())?;
+            check(
+                !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r')),
+            )?;
             let mut data = Vec::new();
             let mut append = |code: u32| {
                 // Send explicit Shift_L transitions for the US ASCII layer.
@@ -252,6 +257,60 @@ fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
         }
         _ => Err(invalid()),
     }
+}
+
+/// Track complete pointer packets. After a partial packet, another event
+/// would be interpreted as its tail, so the only safe action is to close.
+struct PointerPackets<'a, W> {
+    out: &'a mut W,
+    pending: [u8; 6],
+    used: usize,
+    held: Option<[u8; 4]>,
+}
+impl<W: Write> Write for PointerPackets<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> Result<usize> {
+        let n = self.out.write(&bytes[..bytes.len().min(6 - self.used)])?;
+        self.pending[self.used..self.used + n].copy_from_slice(&bytes[..n]);
+        self.used += n;
+        if self.used == 6 {
+            let [_, mask, x1, x2, y1, y2] = self.pending;
+            self.held = (mask != 0).then_some([x1, x2, y1, y2]);
+            self.used = 0;
+        }
+        Ok(n)
+    }
+    fn flush(&mut self) -> Result<()> {
+        self.out.flush()
+    }
+}
+
+fn send_input(io: &mut Timed, a: &Action, text: &str) -> Result<()> {
+    if !matches!(a.op, 1 | 2 | 5) {
+        return input(io, a, text);
+    }
+    let drag_ms = if a.op == 2 { u64::from(a.duration) } else { 0 };
+    check(io.remaining()? > Duration::from_millis(drag_ms + 500))?;
+    let mut packets = PointerPackets {
+        out: io,
+        pending: [0; 6],
+        used: 0,
+        held: None,
+    };
+    let result = input(&mut packets, a, text);
+    if result.is_err() && packets.used == 0 {
+        if let Some(last) = packets.held {
+            // Attempt release once at the last complete position. Never
+            // repeat a press or append to a truncated message.
+            let stream = &mut packets.out.stream;
+            if stream
+                .set_write_timeout(Some(Duration::from_millis(100)))
+                .is_ok()
+            {
+                let _ = pointer(stream, last, 0);
+            }
+        }
+    }
+    result
 }
 
 struct Timed {
@@ -322,7 +381,7 @@ pub unsafe extern "C" fn faber_rfb_exchange_v1(
         let Ok(text) = std::str::from_utf8(bytes) else {
             return false;
         };
-        if input(&mut io, &a, text).is_err() {
+        if send_input(&mut io, &a, text).is_err() {
             return false;
         }
     }
@@ -472,6 +531,43 @@ mod tests {
             let mut output = Vec::new();
             assert!(input(&mut output, &a, "").is_err());
             assert!(output.is_empty());
+        }
+    }
+    #[test]
+    fn slow_handshake_leaves_buttons_up() {
+        let (client, mut peer) = UnixStream::pair().unwrap();
+        let mut io = Timed {
+            stream: client,
+            deadline: Instant::now() + Duration::from_millis(800),
+        };
+        let mut drag = action(2);
+        drag.duration = 1000;
+        assert!(send_input(&mut io, &drag, "").is_err());
+        drop(io);
+        assert_eq!(peer.read(&mut [0; 1]).unwrap(), 0);
+    }
+    #[test]
+    fn pointer_release_requires_a_complete_packet() {
+        let mut bytes = Vec::new();
+        let mut packets = PointerPackets {
+            out: &mut bytes,
+            pending: [0; 6],
+            used: 0,
+            held: None,
+        };
+        packets.write_all(&[5, 1, 0]).unwrap();
+        assert!(packets.held.is_none());
+        packets.write_all(&[1, 0, 2]).unwrap();
+        assert_eq!(packets.held, Some([0, 1, 0, 2]));
+        pointer(&mut packets, [0, 1, 0, 2], 0).unwrap();
+        assert!(packets.held.is_none());
+    }
+    #[test]
+    fn unsupported_controls_reject_the_entire_event() {
+        for (op, text) in [(3, "A\0B"), (4, "\u{7f}"), (3, "\u{85}")] {
+            let mut bytes = Vec::new();
+            assert!(input(&mut bytes, &action(op), text).is_err());
+            assert!(bytes.is_empty());
         }
     }
     #[test]
