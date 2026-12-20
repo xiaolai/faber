@@ -309,6 +309,12 @@ struct LayerReorderAndIconCompareTests {
         #expect(vm.comparisonItems.count == 2)
         #expect(vm.comparisonItems.last?.id == vm.selectedCompareItemID)
         #expect(vm.comparisonItems.last?.subtitle == "Image unavailable")
+        try Self.writePNG(Self.makeSolidCGImage(r: 0.3, g: 0.5, b: 0.7), to: dir.appendingPathComponent("gone.png"))
+        vm.compareDensity = .compact
+        let revived = try #require(vm.comparisonItems.last)
+        #expect(revived.id == missing.id)
+        #expect(vm.comparisonImage(for: revived) != nil)
+        #expect(vm.selectedCompareItemID == missing.id)
         vm.moveComparisonItem(missing.id, by: -1)
         #expect(vm.comparisonItems.first?.id == missing.id)
         let live = try #require(vm.comparisonItems.last)

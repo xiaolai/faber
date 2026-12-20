@@ -888,7 +888,8 @@ final class StudioViewModel {
             for row in next.items {
                 if row.kind == .liveStudio { sources[row.id] = .liveStudio; continue }
                 let file = row.sourcePath.map { URL(fileURLWithPath: $0) }
-                if !reload, let existing = comparisonSources[row.id], existing.sourceURL == file {
+                if !reload, let existing = comparisonSources[row.id],
+                   existing.sourceURL == file, existing.staticImage != nil {
                     sources[row.id] = existing
                     continue
                 }
