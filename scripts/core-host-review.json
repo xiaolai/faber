@@ -847,7 +847,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Serializes commands and extracts unique applied setting markers from native observations.",
     "role": "transport",
-    "sha256": "133ad9435c8166e700f1bfd1bc523dd6d4b32c52a557509fbffb480cac8f4fb6"
+    "sha256": "34a73dbcba5ca272995f5cdc424d88de7bcb02834d1d9c5ec3d86aafa8ef4621"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -955,9 +955,9 @@
     "sha256": "c28b03ac73ee9551debc42ec7dc09a49517b540c953d22ce79624b37a4333917"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
-    "reason": "Settles daemon and CLI reservations using the runtime rollback receipt and releases stopped overlays.",
+    "reason": "Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "82fcf0b61902dc53b23fdd3e91e7b1f7a596f6122210d9ceadba24afdf0ac0e1"
+    "sha256": "57f8ef59b896be8fa0010b6fd7706dbeb2428cb04250839a742e46974a8d0d1d"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds W3C observations to a live session and invalidates measurements on console input.",
     "role": "adapter",
-    "sha256": "d0dd8f41fd1bc3a01a95ce3e6a92430b7337765cf2f62edbda37ca5c1ccabdc0"
+    "sha256": "1776ff099390cf2b8e507f50b01aee01277bb73f7cf7e151aae8a25670905ca6"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
     "role": "adapter",
-    "sha256": "4d4cda54c6612763dd09238071ed8d48e9fa551b2cdc88ea94ab8777eeced64f"
+    "sha256": "77a1aba072c791efa3135b7e895658ba322db17bddd64a0ddd6a481d6299b0b4"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

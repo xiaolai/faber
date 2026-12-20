@@ -824,14 +824,14 @@ public final class GuestScheduler: Sendable {
     /// A failed launch may have spawned a guest. Never infer a successful
     /// teardown from an empty session list or a disconnected transport.
     package func recordStartFailure(leaseId: String, error: any Error) -> any Error {
-        let rollback = error as? VerifiedGuestRollback
+        let rollback = (error as? VerifiedGuestRollback)?.failure ?? (error as? VerifiedBrowserRollback)?.failure
         let confirmed = rollback != nil || Self.isPreLaunchRefusal(error)
         do {
             _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
         } catch let persistenceError {
             return LiveRuntimeError.ioFailed("Could not settle failed launch: \(persistenceError.localizedDescription). \(error.localizedDescription)")
         }
-        return rollback?.failure ?? error
+        return rollback ?? error
     }
 
     /// Returns `true` ONLY when `error` provably represents a pre-launch refusal before any

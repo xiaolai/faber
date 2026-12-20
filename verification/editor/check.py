@@ -21,10 +21,14 @@ def check():
     variants = {'production': original}
     for event in range(3):
         key = f'({event}, true, true, true)'
+        if original.count(key) != 1:
+            raise ValueError(f'Expected one mutation site for editor event {event}')
         for field in (1, 2, 3):
             bits = [str(event), 'true', 'true', 'true']
             bits[field] = '_'
             variants[f'{event}-{field}'] = original.replace(key, '(' + ', '.join(bits) + ')')
+    if original.count('_ => 0,') != 1:
+        raise ValueError('Expected one reserved-event arm')
     variants['reserved'] = original.replace('_ => 0,', '_ => 1,')
     killed = {}
     with tempfile.TemporaryDirectory() as tmp:

@@ -17,7 +17,7 @@ struct MobileSettingEvidenceTests {
         let session = SQLiteLedger.Session(session: "live", targetId: "app", platform: platform,
             device: nil, posture: nil, captureKind: .continuousVideo, epoch: 1, status: "running", manifestPath: nil)
         let ids = platform == .android
-            ? ["faber.theme", "dev.test:id/faber_contrast", "dev.test:id/faber_text_scale",
+            ? ["dev.test:id/faber_theme", "dev.test:id/faber_contrast", "dev.test:id/faber_text_scale",
                "dev.test:id/faber_locale", "dev.test:id/faber_fixture"]
             : names.map { "faber." + $0 }
         var nodes = try zip(ids, ["light", "normal", "1.00", "en-US", "typical"]).map { key, value in
@@ -55,7 +55,9 @@ struct MobileSettingEvidenceTests {
     }
 
     @Test func wrongBundle() throws {
-        #expect(try pending(.android, bundleID: "different.app") == Array(names.dropFirst()))
+        #expect(try pending(.android, bundleID: "different.app") == names)
+        #expect(try pending(.android, bundleID: nil) == names)
+        #expect(try pending(.android, bundleID: "") == names)
     }
 }
 #endif

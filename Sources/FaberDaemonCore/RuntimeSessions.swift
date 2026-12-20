@@ -109,7 +109,7 @@ struct RuntimeSessions: SessionRuntime {
         guard !names.isEmpty else { return names }
         if let capture = webPool.capture(session: observation.session) {
             let identity = observation.platform == .web && capture.identity.verified &&
-                capture.epoch == observation.epoch && capture.epoch == observation.revision &&
+                capture.epoch == observation.epoch && capture.revision == observation.revision &&
                 capture.shot.captureId == observation.snapshot && capture.shot.freshCapture &&
                 capture.shot.stableBeforeAndAfter
             return InteractionPolicy.unverified(names, fields: fields, observation: observation, identity: identity,
@@ -424,10 +424,11 @@ struct RuntimeSessions: SessionRuntime {
                     windowsOwner: windows
                 )
             } catch {
-                _ = try? RuntimeSync.wait {
+                let closed = try? RuntimeSync.wait {
                     try await pool.closeW3CSession(daemonSessionId: daemonSessionId)
                 }
-                throw error
+                guard closed == true else { throw error }
+                throw VerifiedBrowserRollback(failure: error)
             }
         }
         let options = LiveStartOptions(
@@ -494,7 +495,7 @@ struct RuntimeSessions: SessionRuntime {
         if live.metadata["w3cSessionId"] != nil || closePool.isW3CSession(live.sessionId) {
             try RuntimeSync.wait {
                 try await closePool.rehydrateW3CSessionIfNeeded(from: live)
-                try await closePool.closeW3CSession(daemonSessionId: live.sessionId)
+                _ = try await closePool.closeW3CSession(daemonSessionId: live.sessionId)
             }
         }
         try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
@@ -586,7 +587,7 @@ struct RuntimeSessions: SessionRuntime {
             }
             if closePool.isW3CSession(sessionId) {
                 try RuntimeSync.wait {
-                    try await closePool.closeW3CSession(daemonSessionId: sessionId)
+                    _ = try await closePool.closeW3CSession(daemonSessionId: sessionId)
                 }
                 try manager.forgetStoppedSession(platform: .web, sessionId: sessionId)
                 return .stopped
@@ -851,13 +852,14 @@ struct WebObservedCapture: Sendable {
     let shot: W3CScreenshotCapture
 
     let epoch: UInt64
+    let revision: UInt64
+}
 
-    fileprivate init(session: String, identity: WebProductIdentityProof, shot: W3CScreenshotCapture, epoch: UInt64) {
-        self.epoch = epoch
-        self.session = session
-        self.identity = identity
-        self.shot = shot
-    }
+/// The browser pool issues this only after deleting the newly opened session.
+struct VerifiedBrowserRollback: LocalizedError {
+    let failure: any Error
+    fileprivate init(failure: any Error) { self.failure = failure }
+    var errorDescription: String? { failure.localizedDescription }
 }
 
 private final class WebDriverPool: @unchecked Sendable {
@@ -1034,14 +1036,17 @@ private final class WebDriverPool: @unchecked Sendable {
         return W3CWebDriverSession(sessionId: session.sessionId, endpoint: endpoint, proof: latestProof)
     }
 
-    func closeW3CSession(daemonSessionId: String) async throws {
-        guard let binding = lock.withLock({ w3cBindings[daemonSessionId] }) else { return }
+    @discardableResult
+    func closeW3CSession(daemonSessionId: String) async throws -> Bool {
+        guard let binding = lock.withLock({ w3cBindings[daemonSessionId] }) else { return false }
         // Keep binding registered until W3C DELETE confirms exit.
-        try await w3cClient.deleteSession(sessionId: binding.w3cSessionId)
-        lock.withLock {
+        try await w3cClient.deleteOwnedSession(sessionId: binding.w3cSessionId)
+        return lock.withLock {
+            guard w3cBindings[daemonSessionId]?.w3cSessionId == binding.w3cSessionId else { return false }
             _ = w3cBindings.removeValue(forKey: daemonSessionId)
             lastCaptures[daemonSessionId] = nil
             _ = contexts.removeValue(forKey: daemonSessionId)
+            return true
         }
     }
 
@@ -1146,9 +1151,6 @@ private final class WebDriverPool: @unchecked Sendable {
                 try shot.pngData.write(to: imgURL, options: .atomic)
                 let w = dom.viewport.innerWidth, h = dom.viewport.innerHeight
                 let dpr = dom.viewport.devicePixelRatio
-                lock.withLock {
-                    lastCaptures[request.session] = WebObservedCapture(session: binding.w3cSessionId, identity: binding.proof, shot: shot, epoch: sessionEpoch)
-                }
                 let frame = try InspectFrame(
                     clean: .init(image: imgURL.path, px: [size.width, size.height]),
                     unit: .csspx,
@@ -1156,7 +1158,7 @@ private final class WebDriverPool: @unchecked Sendable {
                     captureKind: binding.proof.captureMode.protocolCaptureKind
                 )
                 let viewport = try AgentRect(x: 0, y: 0, width: Double(w), height: Double(h))
-                return try InspectObservation(
+                let observation = try InspectObservation(
                     session: request.session,
                     epoch: sessionEpoch,
                     snapshot: shot.captureId,
@@ -1169,6 +1171,15 @@ private final class WebDriverPool: @unchecked Sendable {
                     settle: (dom.stableAcrossTwoFrames && shot.stableBeforeAndAfter) ? .stable : .timeout,
                     viewport: viewport
                 )
+                try lock.withLock {
+                    guard w3cBindings[request.session]?.w3cSessionId == binding.w3cSessionId,
+                          w3cBindings[request.session]?.proof == binding.proof else {
+                        throw JSONRPCError.invalid("Browser identity changed during inspection.")
+                    }
+                    lastCaptures[request.session] = WebObservedCapture(session: binding.w3cSessionId,
+                        identity: binding.proof, shot: shot, epoch: observation.epoch, revision: observation.revision)
+                }
+                return observation
             } catch {
                 throw JSONRPCError.offline("W3C WebDriver inspection failed (\(binding.product.displayName)): \(error.localizedDescription)")
             }

@@ -791,6 +791,7 @@ public actor W3CWebDriverClient {
                     endpoint: endpoint,
                     proof: unverifiedProof
                 )
+                consoleLifetimes[sessionId] = UUID()
                 throw WebBrowserIdentityError.teardownFailed(
                     sessionId: sessionId,
                     underlyingReason: error.localizedDescription,
@@ -1204,7 +1205,7 @@ public actor W3CWebDriverClient {
               let url = raw["url"] as? String, !url.isEmpty,
               let viewport = raw["viewport"] as? [String: Any],
               let width = viewport["innerWidth"] as? Int, let height = viewport["innerHeight"] as? Int,
-              let dpr = viewport["devicePixelRatio"] as? Double else {
+              let dpr = (viewport["devicePixelRatio"] as? NSNumber)?.doubleValue, dpr.isFinite, dpr > 0 else {
             throw WebBrowserIdentityError.protocolError("Incomplete occluded Safari measurement.")
         }
         let first = try await screenshotPNG(session)
@@ -1219,7 +1220,7 @@ public actor W3CWebDriverClient {
         }
         let post = try await requestJSON(method: "POST", url: endpoint, bodyObject: body)
         guard consoleLifetimes[session.sessionId] == lifetime,
-              NSDictionary(dictionary: raw).isEqual(to: post) else {
+              post["faberOccluded"] as? Bool == true, NSDictionary(dictionary: raw).isEqual(to: post) else {
             throw WebBrowserIdentityError.protocolError("Occluded Safari pixels or page geometry changed during capture.")
         }
         return (raw, first)
@@ -1328,11 +1329,15 @@ public actor W3CWebDriverClient {
           } else if (fixture && !applied?.faberFixture) observedSettings.fixture = fixture;
           if (applied?.faberTextScale) observedSettings.textScale = applied.faberTextScale;
           if (navigator.language) observedSettings.locale = navigator.language;
-          if (matchMedia('(prefers-contrast: no-preference)').matches &&
-              matchMedia('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
-          if (applied?.faberTheme) observedSettings.theme = applied.faberTheme;
-          else if (matchMedia('(prefers-color-scheme: light)').matches) observedSettings.theme = 'light';
-          else if (matchMedia('(prefers-color-scheme: dark)').matches) observedSettings.theme = 'dark';
+          if (applied?.faberContrast) observedSettings.contrast = applied.faberContrast;
+          else if (matchMedia('(prefers-contrast: no-preference)').matches &&
+                   matchMedia('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
+          // The OS preference alone cannot prove which theme the page rendered.
+          const scheme = getComputedStyle(document.documentElement).colorScheme;
+          const declared = applied?.faberTheme;
+          if (scheme === 'light' || scheme === 'dark') {
+            if (!declared || declared === scheme) observedSettings.theme = scheme;
+          } else if (declared) observedSettings.theme = declared;
           return {
             observedSettings,
             url: window.location.href,
@@ -1481,15 +1486,23 @@ public actor W3CWebDriverClient {
     /// Keeps the session registered and budgeted until `DELETE /session/{id}` confirms exit.
     /// If `DELETE` fails, the session remains tracked in `ownedSessions` so callers retain budget accounting.
     public func deleteSession(sessionId: String) async throws {
-        guard let session = ownedSessions[sessionId] else {
-            return
-        }
+        guard ownedSessions[sessionId] != nil else { return }
+        try await deleteOwnedSession(sessionId: sessionId)
+    }
+
+    /// Startup rollback requires a confirmed DELETE, never an absent registration.
+    package func deleteOwnedSession(sessionId: String) async throws {
+        let session = try requireOwnedSession(sessionId)
+        let lifetime = consoleLifetimes[sessionId]
         _ = try await sendRaw(
             method: "DELETE",
             url: session.endpoint.appendingPathComponent("session").appendingPathComponent(sessionId),
             bodyObject: nil,
             deletingSession: true
         )
+        guard let lifetime, consoleLifetimes[sessionId] == lifetime else {
+            throw WebBrowserIdentityError.protocolError("Session changed during DELETE.")
+        }
         ownedSessions.removeValue(forKey: sessionId)
         consoleLifetimes.removeValue(forKey: sessionId)
     }
@@ -1634,6 +1647,12 @@ public actor W3CWebDriverClient {
             }
             let errMsg = errObj?["message"] as? String ?? "HTTP \(response.statusCode)"
             throw WebBrowserIdentityError.protocolError("\(errCode): \(errMsg)")
+        }
+        if deletingSession {
+            guard method == "DELETE", response.statusCode == 200,
+                  decoded["value"] is NSNull, decoded["error"] == nil else {
+                throw WebBrowserIdentityError.protocolError("WebDriver did not confirm session deletion.")
+            }
         }
         return decoded
     }

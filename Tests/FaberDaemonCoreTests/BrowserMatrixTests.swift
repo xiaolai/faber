@@ -632,6 +632,31 @@ struct BrowserMatrixTests {
         }
     }
 
+    @Test("A failed viewport calibration releases only a confirmed closed W3C session", arguments: ["", "delete", "malformed", "missing", "errorPayload", "noSession"])
+    func browserStartRollback(fault: String) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let transport = PoolMockW3CTransport(fault: fault)
+        let daemon = try router(root, transport: transport)
+        func start(_ width: Int64) throws -> Session {
+            try daemon.handle("session.start", .object(["targetId": .string("web-safari"),
+                "platform": .string("web"), "baseURL": .string("http://127.0.0.1:4173"),
+                "viewport": .array([.integer(width), .integer(720)])])).decode(Session.self)
+        }
+        #expect(throws: (any Error).self) { try start(120) }
+        if fault.isEmpty || fault == "noSession" {
+            #expect(try daemon.guestScheduler().store.activeRecords().isEmpty)
+            #expect(await transport.deletedSessionIds.count == 1)
+            let retry = try start(1024)
+            _ = try daemon.handle("session.stop", .object(["session": .string(retry.session)]))
+            #expect(await transport.deletedSessionIds.count == 2)
+        } else {
+            #expect(try !daemon.guestScheduler().store.activeRecords().isEmpty)
+            #expect(throws: (any Error).self) { try start(1024) }
+            #expect(await transport.deletedSessionIds.isEmpty)
+        }
+    }
+
     @Test("W3C binds applied settings to one bracketed shot and keeps drifting previews sampled")
     func measuredConsoleSettings() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -829,7 +854,15 @@ private actor PoolMockW3CTransport: WebDriverHTTPTransport {
             return try jsonResponse(["value": ["sessionId": sid, "capabilities": caps]])
         }
         if request.method == "DELETE" && parts.count == 2 && parts[0] == "session" {
+            if fault == "delete" { throw URLError(.timedOut) }
+            if fault == "malformed" { return WebDriverHTTPResponse(statusCode: 200, body: Data("bad".utf8)) }
+            if fault == "missing" { return try jsonResponse([:]) }
+            if fault == "errorPayload" { return try jsonResponse(["value": ["error": "busy"]]) }
             deletedSessionIds.append(sessionId)
+            if fault == "noSession" {
+                return WebDriverHTTPResponse(statusCode: 404, body: try JSONSerialization.data(
+                    withJSONObject: ["value": ["error": "invalid session id"]]))
+            }
             return try jsonResponse(["value": NSNull()])
         }
         if request.method == "POST" && path.hasSuffix("/url") {

@@ -842,16 +842,14 @@ final class DaemonRouter: Sendable {
             observation.platform == session.platform && observation.consistency == .bracketed
         var settings = [String: String]()
         for key in names {
-            // Android Views expose package-qualified resource IDs. Compose can
-            // expose the same exact marker as XCTest via testTagsAsResourceId.
-            var identifiers = ["faber." + key]
-            if session.platform == .android, let bundleID, !bundleID.isEmpty {
-                identifiers.append(bundleID + ":id/faber_" + (key == "textScale" ? "text_scale" : key))
+            let identifier: String
+            if session.platform == .android {
+                guard let bundleID, !bundleID.isEmpty else { return names }
+                identifier = bundleID + ":id/faber_" + (key == "textScale" ? "text_scale" : key)
+            } else {
+                identifier = "faber." + key
             }
-            let candidates = observation.nodes.filter { node in
-                guard let id = node.nativeId else { return false }
-                return identifiers.contains(id)
-            }
+            let candidates = observation.nodes.filter { $0.nativeId == identifier }
             guard candidates.count == 1, let node = candidates.first, node.visible == true else { continue }
             settings[key] = node.name
         }
