@@ -33,8 +33,14 @@ extension View {
                         viewModel.focusFrozenConsole(target.id, userInitiated: true)
                     }
                     .id(token)
-                } else if console?.busy == true {
-                    ProgressView()
+                } else if let console, console.blocksInput {
+                    ZStack {
+                        Color.clear
+                        if console.busy { ProgressView() }
+                        else { Label("Frozen frame unavailable", systemImage: "pause.fill") }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { viewModel.focusFrozenConsole(target.id, userInitiated: true) }
                 }
             }
             .overlay(alignment: .top) {

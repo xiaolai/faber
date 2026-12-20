@@ -9,16 +9,18 @@ struct FaberWorkbenchSidebarView: View {
     @State private var hoveredTargetId: String?
 
     var body: some View {
-        if viewModel.isBrowserCompareActive {
-            BrowserParitySidebar(model: viewModel.browserParity)
-        } else {
-            deviceSidebar
-                #if DirectStudio && !FABER_APP_STORE
-                .sheet(item: $viewModel.sharingDestination) { destination in
-                    ScreenSharingSheet(destination: destination, viewModel: viewModel)
-                }
-                #endif
+        Group {
+            if viewModel.isBrowserCompareActive {
+                BrowserParitySidebar(model: viewModel.browserParity)
+            } else {
+                deviceSidebar
+            }
         }
+        #if DirectStudio && !FABER_APP_STORE
+        .sheet(item: $viewModel.sharingDestination) { destination in
+            ScreenSharingSheet(destination: destination, viewModel: viewModel)
+        }
+        #endif
     }
 
     private var deviceSidebar: some View {

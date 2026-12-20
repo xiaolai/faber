@@ -31,7 +31,9 @@ final class WorkbenchViewModel {
     }
     var manifest: FaberManifest
     var projectLoadError: String?
-    var isShowingProjectImporter: Bool = false
+    var isShowingProjectImporter = false {
+        didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
+    }
     #if DirectStudio && !FABER_APP_STORE
     var sharingDestination: SharingDestination? {
         didSet { if sharingDestination != nil { focusedGuestKeys = nil } }
@@ -63,7 +65,13 @@ final class WorkbenchViewModel {
     }
     var selectedDeviceClass: WorkbenchDeviceClass = .desktop
     var focusedTargetId: String = "" {
-        didSet { previewQueue.invalidate(context: focusedTargetId != oldValue) }
+        didSet {
+            previewQueue.invalidate(context: focusedTargetId != oldValue)
+            if focusedConsole?.blocksInput == true {
+                focusedGuestKeys = nil
+                focusFrozenConsole(focusedTargetId, userInitiated: false)
+            }
+        }
     }
     var compareTargetIds: [String] = []
     var allowCrossClassCompare: Bool = false

@@ -331,6 +331,27 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.pendingPinDraft == nil)
     }
 
+    @Test func refocusingBlockedCompareTargetDisarmsInputAndPinMode() async throws {
+        let vm = try makeLinuxWorkbench(MockTargetLifecycleBridge())
+        vm.selectLens(.compare)
+        let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
+        vm.targets[index].bindSession("blocked")
+        let target = vm.targets[index]
+        let console = ConsolePresentation(session: "blocked", epoch: target.epoch, project: vm.projectContext) { _, _ in
+            .init(session: "blocked", epoch: target.epoch, token: "bad", image: Data())
+        }
+        vm.consoles[target.id] = console
+        await console.refresh()
+        #expect(console.blocksInput && console.token == nil)
+        vm.focusTarget("qt")
+        vm.isPinModeEnabled = true
+        vm.guestKeyFocus(.init(targetID: "qt", session: "other", ticket: UUID(), epoch: 1,
+                               width: 100, height: 100), active: true)
+        vm.focusTarget(target.id)
+        #expect(vm.focusedTargetId == target.id)
+        #expect(!vm.isPinModeEnabled && vm.focusedGuestKeys == nil)
+    }
+
     @Test func reopenedProjectDoesNotReuseFrozenState() throws {
         let vm = try makeLinuxWorkbench(MockTargetLifecycleBridge())
         let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
@@ -708,6 +729,12 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.targetState(id: "gtk")?.statusWord == .issues)
         #expect(vm.targetState(id: "gtk")?.latestObservation == nil)
         let source = try #require(vm.previewInputSource(for: "gtk"))
+        vm.guestKeyFocus(source, active: true)
+        vm.isShowingProjectImporter = true
+        #expect(vm.previewInputSource(for: "gtk") == nil)
+        vm.isShowingProjectImporter = false
+        #expect(vm.focusedGuestKeys == nil)
+        #expect(vm.previewInputSource(for: "gtk") == source)
         #if DirectStudio
         vm.guestKeyFocus(source, active: true)
         vm.sharingDestination = .machine

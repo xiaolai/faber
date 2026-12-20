@@ -92,7 +92,10 @@ struct ScreenSharingSheet: View {
         .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
         .disabled(busy)
         .interactiveDismissDisabled(busy || lease != nil)
-        .onDisappear { lease?.close() }
+        .onDisappear {
+            lease?.close()
+            if viewModel.sharingDestination == destination { viewModel.sharingDestination = nil }
+        }
         .onChange(of: available, initial: true) { _, valid in if !valid { disconnect() } }
         .task(id: lease != nil) {
             while let lease, !Task.isCancelled {
