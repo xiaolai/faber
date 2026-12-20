@@ -572,6 +572,7 @@ struct RuntimeSessions: SessionRuntime {
                         ($0.metadata["vmName"] == name || $0.host == live.host)
                 }
                 let external = live.metadata["vmLifetime"] == "external"
+                // The external launcher remains a peer even after the last console detaches.
                 let plan = AdapterWorkflow.guestShutdown(remote: false, managed: true, shared: shared || external)
                 guard plan == .stop || plan == .detach else { throw JSONRPCError.offline("Invalid Windows shutdown plan.") }
                 if plan == .stop {

@@ -248,6 +248,8 @@ struct RuntimeRegressionTests {
         #expect(try runtime.stop(session) == .externalDetached)
         #expect(try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: registry)).isEmpty)
         #expect(try !vm.stopWindowsQEMU(vmName: "guest", expectedPID: 23456).ok)
+        try Data("invalid".utf8).write(to: dir.appendingPathComponent("guest.json"))
+        #expect(try !vm.stopWindowsQEMU(vmName: "guest", expectedPID: 23456).ok)
         #expect(process.sent.isEmpty)
     }
 

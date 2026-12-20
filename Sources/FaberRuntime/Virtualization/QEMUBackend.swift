@@ -324,8 +324,11 @@ public struct QEMUBackend: Sendable {
     // the alternate spelling if the same PID file and QEMU argv agree.
     private func launchFile(_ file: URL, pid: pid_t) -> URL? {
         if qemu.owns(pid, pidFile: file) { return file }
-        guard file.path.hasPrefix("/tmp/") || file.path.hasPrefix("/var/") else { return nil }
-        let alternate = URL(fileURLWithPath: "/private" + file.path, isDirectory: false)
+        let prefix = "/private"
+        let path = file.path
+        let short = path.hasPrefix(prefix + "/") ? String(path.dropFirst(prefix.count)) : path
+        guard short.hasPrefix("/tmp/") || short.hasPrefix("/var/") else { return nil }
+        let alternate = URL(fileURLWithPath: short == path ? prefix + short : short, isDirectory: false)
         let identity = QEMUPIDFile.read(file)
         guard case .guest(pid, _, _) = identity, identity == QEMUPIDFile.read(alternate),
               qemu.owns(pid, pidFile: alternate) else { return nil }
@@ -410,11 +413,15 @@ public struct QEMUBackend: Sendable {
             )
         }
         let config = pidURL.deletingPathExtension().appendingPathExtension("json")
-        if FileManager.default.fileExists(atPath: config.path) {
+        do {
             let settings = try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: config))
             guard settings.attachOnlyPID == nil else {
                 return receipt(false, "The external launcher owns shutdown of this attach-only VM.")
             }
+        } catch CocoaError.fileReadNoSuchFile {
+            // Legacy registrations can consist of a PID file alone.
+        } catch {
+            return receipt(false, "Cannot verify Windows VM configuration. No signals sent.")
         }
         let original = QEMUPIDFile.read(pidURL)
         guard case let .guest(pid, _, _) = original else {

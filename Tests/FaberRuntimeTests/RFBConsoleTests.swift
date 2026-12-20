@@ -60,16 +60,17 @@ struct RFBConsoleTests {
         func quit(_ pid: pid_t, socketURL: URL) -> Bool { false }
     }
 
-    @Test("Listener and monitor use the verified QEMU launch spelling", arguments: [false, true])
-    func temporaryDirectoryAlias(privateLaunch: Bool) throws {
-        let root = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)")
+    @Test("Listener and monitor use the verified QEMU launch spelling", arguments: [false, true], [false, true])
+    func temporaryDirectoryAlias(privateRoot: Bool, privateLaunch: Bool) throws {
+        let suffix = "/tmp/\(UUID().uuidString)"
+        let root = URL(fileURLWithPath: privateRoot ? "/private" + suffix : suffix)
         let directory = root.appendingPathComponent("windows")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let file = directory.appendingPathComponent("demo.pid")
         try "424242".write(to: file, atomically: false, encoding: .utf8)
         let executor = MockCommandExecutor { _ in .init(exitCode: 0, stdoutString: "p424242\nf17\n") }
-        let launch = privateLaunch ? URL(fileURLWithPath: "/private" + file.path) : file
+        let launch = URL(fileURLWithPath: (privateLaunch ? "/private" : "") + suffix + "/windows/demo.pid")
         let backend = QEMUBackend(executor: executor, vmRootDirectory: root, windowsISOResolver: .init(),
                                   qemu: AliasProcess(expected: launch.path))
         #expect(try backend.qmpSocket(for: file) == backend.qmpSocket(for: launch))
