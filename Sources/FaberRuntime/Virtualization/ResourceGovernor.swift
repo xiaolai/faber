@@ -471,6 +471,17 @@ public final class ResourceGovernor: Sendable {
         }
     }
 
+    /// A committed VM configuration replaces a provisional estimate in either
+    /// direction. Ordinary recovery still conservatively merges partial facts.
+    package func synchronizeHostGuest(_ id: String, reservation: Reservation, state status: State) {
+        inventory.withLock { state in
+            let old = state.entries[id]
+            state.clock &+= 1
+            state.entries[id] = Entry(reservation: reservation, state: status,
+                background: old?.background ?? false, priority: old?.priority ?? 0, lastUse: state.clock)
+        }
+    }
+
     /// Rebind a reserved workload and its host guest entry to an authoritative runtime session ID.
     package func rebindGuestKey(_ oldGuestId: String, to newGuestId: String, workloadId: String) throws {
         guard oldGuestId != newGuestId else { return }

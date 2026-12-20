@@ -1358,12 +1358,17 @@ public final class GuestScheduler: Sendable {
                                    releaseHostIfIdle: try store.guestInstance(host: record.host, guest: record.guest)?.state == .released)
                     continue
                 case .superseded:
-                    // The probe raced CLI completion. Reuse the committed state,
-                    // never reapply its stale observation to the physical guest.
                     seenInstanceKeys.insert(key)
-                    if let warm = try store.guestInstance(host: record.host, guest: record.guest), warm.state.holdsResources {
-                        governor.recoverHostGuest(key, reservation: .init(platform: warm.platform,
-                            guestRAMBytes: warm.configuredRAMBytes), state: .running)
+                    let snapshot = try store.startupSnapshot(leaseId: record.leaseId, host: record.host, guest: record.guest)
+                    if let restored = try projectStartup(snapshot, replacing: record.leaseId, key: key) {
+                        switch restored.state {
+                        case .running: keptRunning.append(restored.leaseId)
+                        case .paused: keptPaused.append(restored.leaseId)
+                        case .suspended: keptSuspended.append(restored.leaseId)
+                        case .reprobeRequired: markedReprobeRequired.append(restored.leaseId)
+                        default: markedUnverified.append(restored.leaseId)
+                        }
+                        if restored.cancelRequested { cancelRequestedIds.append(restored.leaseId) }
                     }
                     continue
                 }
@@ -1525,15 +1530,51 @@ public final class GuestScheduler: Sendable {
     // SQLite owns the display across processes. A cached holder is only a
     // handle for removing the workload once another process closes its lease.
     private func foregroundOwner(host: String, guest: String, key: String) throws -> GuestReservationStore.Record? {
-        let owner = try store.activeForegroundRecord(host: host, guest: guest)
-        if let cached = state.withLock({ $0.foregroundHolderByGuest[key] }), cached != owner?.leaseId {
-            let old = try store.record(leaseId: cached)
-            if faber_startup_prune_v1(true, cached == owner?.leaseId, old?.state.isActive == false) {
-                let instance = try store.guestInstance(host: host, guest: guest)
-                forgetWorkload(cached, key: key, releaseHostIfIdle: instance?.state == .released)
-            }
+        guard let cached = state.withLock({ $0.foregroundHolderByGuest[key] }) else {
+            return try store.activeForegroundRecord(host: host, guest: guest)
         }
-        return owner
+        let snapshot = try store.startupSnapshot(leaseId: cached, host: host, guest: guest)
+        if faber_startup_prune_v1(true, cached == snapshot.owner?.leaseId, snapshot.original?.state.isActive != true) {
+            _ = try projectStartup(snapshot, replacing: cached, key: key)
+        }
+        return snapshot.owner
+    }
+
+    // Unverified and pending leases carry full cost. Their actual state stays
+    // in the durable record and recovery report.
+    private func chargeState(_ state: GuestReservationStore.ReservationState) -> ResourceGovernor.State {
+        switch state {
+        case .paused: .paused
+        case .suspended: .suspended
+        default: .running
+        }
+    }
+
+    private func syncInstance(_ instance: GuestReservationStore.GuestInstance, key: String) {
+        governor.synchronizeHostGuest(key, reservation: .init(platform: instance.platform,
+            guestRAMBytes: instance.configuredRAMBytes, remoteDesktop: instance.host != "local"), state: chargeState(instance.state))
+    }
+
+    /// Reconstruct the charge from committed facts, ignoring the stale probe.
+    private func projectStartup(_ snapshot: GuestReservationStore.StartupSnapshot, replacing id: String,
+                                key: String) throws -> GuestReservationStore.Record? {
+        let action = faber_startup_projection_v1(snapshot.original?.state.holdsResources == true,
+            snapshot.owner != nil, snapshot.instance?.state.holdsResources == true)
+        if action != 1 { forgetWorkload(id, key: key, releaseHostIfIdle: action == 0) }
+        if let instance = snapshot.instance, instance.state.holdsResources {
+            syncInstance(instance, key: key)
+        }
+        switch action {
+        case 0, 3: return nil
+        case 1, 2:
+            guard let restored = action == 1 ? snapshot.original : snapshot.owner else {
+                throw GuestReservationStore.Failure.invalidRecord("Missing committed startup workload")
+            }
+            recoverIntoGovernor(restored, state: chargeState(restored.state), instance: snapshot.instance)
+            return restored
+        default:
+            throw GuestReservationStore.Failure.invalidRecord("Invalid startup projection")
+        }
     }
 
     private func forgetWorkload(_ id: String, key: String, releaseHostIfIdle: Bool) {
@@ -1844,9 +1885,11 @@ extension GuestScheduler: VMReservationCoordinator {
         processIdentity: String?
     ) throws {
         try stateLock.withLock {
-            let launch = try store.completeStartup(leaseId: leaseId, guest: guestId, ram: configuredRAMBytes,
+            let instance = try store.completeStartup(leaseId: leaseId, guest: guestId, ram: configuredRAMBytes,
                                                     pid: processId, identity: processIdentity)
-            forgetWorkload(leaseId, key: Self.guestKey(host: launch.host, guest: guestId), releaseHostIfIdle: false)
+            let key = Self.guestKey(host: instance.host, guest: guestId)
+            forgetWorkload(leaseId, key: key, releaseHostIfIdle: false)
+            syncInstance(instance, key: key)
             _ = try promoteEligibleQueuedWorkloadsUnlocked()
         }
     }

@@ -589,8 +589,24 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
     }
 
+    struct StartupSnapshot {
+        let original: Record?
+        let owner: Record?
+        let instance: GuestInstance?
+    }
+
+    /// Read all three rows at one SQLite revision. The owner can change again
+    /// after this returns, so the write transaction still fences admission.
+    func startupSnapshot(leaseId: String, host: String, guest: String) throws -> StartupSnapshot {
+        try transaction {
+            try StartupSnapshot(original: fetchRecordUnlocked(leaseId: leaseId),
+                owner: activeForegroundRecordUnlocked(host: host, guest: guest, bootGeneration: nil),
+                instance: fetchGuestInstanceUnlocked(host: host, guest: guest))
+        }
+    }
+
     /// Make guest readiness and the release of the launch display one commit.
-    func completeStartup(leaseId: String, guest: String, ram: UInt64, pid: Int32?, identity: String?) throws -> Record {
+    func completeStartup(leaseId: String, guest: String, ram: UInt64, pid: Int32?, identity: String?) throws -> GuestInstance {
         try transaction {
             guard let launch = try fetchRecordUnlocked(leaseId: leaseId), launch.pendingVMStart,
                   launch.guest == guest, !launch.cancelRequested,
@@ -607,7 +623,7 @@ public final class GuestReservationStore: @unchecked Sendable {
             instance.updatedAtMs = nowMs()
             _ = try upsertGuestInstanceUnlocked(instance)
             _ = try settleUnlocked(launch, verified: true, releaseHostIfIdle: false, expectedLiveStop: nil)
-            return launch
+            return instance
         }
     }
 

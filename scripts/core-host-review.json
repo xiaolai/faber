@@ -862,7 +862,7 @@
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
     "role": "adapter",
-    "sha256": "278966ba5a85f3bbd8f1d5f7e2932bbe00f451f2a88815e1baf747cad1f37041"
+    "sha256": "b5ba0512704ed5d7a2a661e05bee4030ff88eefe00664fc57a7b5e074cc43c9a"
   },
   "Sources/FaberDaemonCore/GuestScheduling.swift": {
     "reason": "Adapts checkpoint and queue states to Rust, validates wire tags and decodes selected effects.",
@@ -967,7 +967,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "4ecf38ba42c9bd619bf39bd9693c9113f4a3abcc805439a6dc8fff5b1c976008"
+    "sha256": "aa032a6dd12102c8d44e430af131c8ff6bb1b005caa8e93a8dd6438380adb586"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1557,7 +1557,7 @@
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
     "role": "adapter",
-    "sha256": "70363349014e5bdb758bd432acaec71ce26b0d384cda2e3e817426ce861a2b3f"
+    "sha256": "8eb0df199dafc8ce5625adfbda25751ad6d969e62c3d22e716304d09babde500"
   },
   "Sources/FaberRuntime/Virtualization/TartBackend.swift": {
     "reason": "Reads Tart inventory and executes native VM setup from Rust decisions.",
@@ -1627,7 +1627,7 @@
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
     "role": "contract",
-    "sha256": "c523a1d84d66d174192812f6fc2dcc5a3b078b47b17822e3954f41d3e936c353"
+    "sha256": "d49af5d140b462d99917ae316e1b7e62baa02f03fde2081f7aa5df9ce5fe23cc"
   },
   "Sources/FaberRust/include/FaberRust.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",
