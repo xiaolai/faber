@@ -410,7 +410,7 @@ final class StudioViewModel {
     // MARK: - Multi-Icon Comparison State (Shared CLI-First Engine, No 3-Icon Cap)
     private var board = IconCompareBoardState()
     private var comparisonSources: [UUID: IconCompareSource] = [:]
-    var comparisonItems: [IconCompareItem] { board.items.compactMap(comparisonTile) }
+    var comparisonItems: [IconCompareItem] { board.items.map(comparisonTile) }
     var compareDensity: IconCompareLayoutDensity {
         get { IconCompareLayoutDensity(rawValue: board.density) ?? .comfortable }
         set { updateComparison { $0.density = newValue.rawValue } }
@@ -437,7 +437,7 @@ final class StudioViewModel {
 
     /// Comparison items ordered with pinned items anchored at the front while preserving relative order.
     var orderedComparisonItems: [IconCompareItem] {
-        board.orderedItems.compactMap(comparisonTile)
+        board.orderedItems.map(comparisonTile)
     }
 
     // MARK: - Background & Tray UI State
@@ -856,27 +856,36 @@ final class StudioViewModel {
 
     private var comparisonFile: URL? { enableSessionAutosave ? comparisonBoardStateURL : nil }
 
-    private func comparisonTile(_ row: IconCompareRecord) -> IconCompareItem? {
-        guard let source = comparisonSources[row.id] else { return nil }
-        return IconCompareItem(id: row.id, title: row.title, subtitle: row.subtitle,
+    private func comparisonTile(_ row: IconCompareRecord) -> IconCompareItem {
+        let source = comparisonSources[row.id] ?? .unavailable(nil)
+        let subtitle: String
+        if case .unavailable = source { subtitle = "Image unavailable" } else { subtitle = row.subtitle }
+        return IconCompareItem(id: row.id, title: row.title, subtitle: subtitle,
                                pixelDimensions: row.pixelDimensions, source: source, isPinned: row.isPinned)
     }
 
     @discardableResult
-    private func updateComparison(live: Bool = false,
+    private func updateComparison(live: Bool = false, reload: Bool = false,
                                   _ edit: (inout IconCompareBoardState) throws -> Void = { _ in }) -> Bool {
         do {
-            let next = try IconComparisonBoard.update(at: comparisonFile, initial: board) { state in
+            let initial = reload && comparisonFile == nil
+                ? try IconComparisonBoard.loadState(from: comparisonBoardStateURL) : board
+            let next = try IconComparisonBoard.update(at: comparisonFile, initial: initial) { state in
                 if live { IconComparisonBoard.ensureLive(title: project.name, size: project.canvasSize, in: &state) }
                 try edit(&state)
             }
             var sources: [UUID: IconCompareSource] = [:]
             for row in next.items {
                 if row.kind == .liveStudio { sources[row.id] = .liveStudio; continue }
-                if let existing = comparisonSources[row.id] { sources[row.id] = existing; continue }
-                guard let path = row.sourcePath else { continue }
-                let url = URL(fileURLWithPath: path)
-                guard let image = IconComparisonBoard.decodeImage(from: url) else { continue }
+                let file = row.sourcePath.map { URL(fileURLWithPath: $0) }
+                if !reload, let existing = comparisonSources[row.id], existing.sourceURL == file {
+                    sources[row.id] = existing
+                    continue
+                }
+                guard let url = file, let image = IconComparisonBoard.decodeImage(from: url) else {
+                    sources[row.id] = .unavailable(file)
+                    continue
+                }
                 if row.kind == .snapshot {
                     sources[row.id] = .snapshot(image: image, capturedAt: Date(), fileURL: url)
                 } else if row.kind == .projectIcon,
@@ -899,7 +908,7 @@ final class StudioViewModel {
     func ensureLiveComparisonItem() { updateComparison(live: true) }
 
     @discardableResult
-    func loadComparisonBoardState() -> Bool { updateComparison(live: true) }
+    func loadComparisonBoardState() -> Bool { updateComparison(live: true, reload: true) }
 
     @discardableResult
     func captureComparisonSnapshot(label: String? = nil) -> IconCompareItem? {
@@ -942,7 +951,13 @@ final class StudioViewModel {
     }
 
     @discardableResult
-    func addAllDiscoveredProjectIconsToCompare() -> Int { addDiscoveredIcons(discoveredProjectIcons) }
+    func addAllDiscoveredProjectIconsToCompare() -> Int {
+        let added = addDiscoveredIcons(discoveredProjectIcons)
+        if added == 0, !discoveredProjectIcons.isEmpty, errorMessage == nil {
+            errorMessage = "Could not load any additional project icons into Compare."
+        }
+        return added
+    }
 
     private func addDiscoveredIcons(_ icons: [DiscoveredProjectIcon]) -> Int {
         var added = 0
@@ -969,7 +984,7 @@ final class StudioViewModel {
     }
 
     func clearUnpinnedComparisonItems() {
-        updateComparison { IconComparisonBoard.clearUnpinned(in: &$0) }
+        updateComparison(live: true) { IconComparisonBoard.clearUnpinned(in: &$0) }
     }
 
     func moveComparisonItem(_ id: UUID, by delta: Int) {
@@ -979,6 +994,8 @@ final class StudioViewModel {
     func loadComparisonItemIntoStudio(_ id: UUID) {
         guard let item = comparisonItems.first(where: { $0.id == id }) else { return }
         switch item.source {
+        case .unavailable:
+            errorMessage = "Comparison image unavailable."
         case .liveStudio:
             contextMode = .studio
         case .discoveredProjectIcon(let icon, _):
@@ -1004,14 +1021,7 @@ final class StudioViewModel {
     }
 
     func comparisonImage(for item: IconCompareItem) -> CGImage? {
-        switch item.source {
-        case .liveStudio:
-            return fullBleedCanvasImage ?? studioPreviewImage
-        case .snapshot(let image, _, _),
-             .discoveredProjectIcon(_, let image),
-             .importedFile(_, let image):
-            return image
-        }
+        item.source.isLiveStudio ? fullBleedCanvasImage ?? studioPreviewImage : item.source.staticImage
     }
 
     func deleteLayer(_ id: UUID) {

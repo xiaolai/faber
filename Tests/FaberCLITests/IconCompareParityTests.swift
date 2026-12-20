@@ -4,6 +4,25 @@ import Testing
 @testable import FaberCLI
 
 struct IconCompareParityTests {
+    @Test func usageErrorsDoNotCreateAStateDirectory() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("board.json")
+        for (action, args) in [("unknown", []), ("snapshot", []), ("add", []), ("pin", ["bad"]),
+                               ("clear", ["extra"]), ("layout", ["invalid", "dark"]), ("move", ["bad", "0"])] {
+            do {
+                _ = try CLIRunner.runIconCompare(action: action, args: args, statePath: file.path, json: true)
+                Issue.record("Invalid comparison command was accepted")
+            } catch CLIError.usage { }
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+        do {
+            _ = try CLIRunner.runIconCompare(action: "move", args: [UUID().uuidString, "1"],
+                                             statePath: file.path, json: true)
+            Issue.record("Expected validation failure for unknown UUID")
+        } catch CLIError.validationFailed { }
+    }
+
     @Test func comparisonCommandsShareOneBoard() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

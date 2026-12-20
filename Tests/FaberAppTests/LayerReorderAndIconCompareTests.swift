@@ -294,6 +294,54 @@ struct LayerReorderAndIconCompareTests {
         #expect(try Data(contentsOf: url) == broken)
     }
 
+    @Test("Read-only Studio loads saved comparison rows, including missing files, without rewriting them")
+    @MainActor
+    func readOnlyComparison() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vm = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false, sessionDirectoryURL: dir)
+        let missing = IconCompareRecord(title: "Moved", subtitle: "", pixelWidth: 20, pixelHeight: 20,
+            kind: .importedFile, sourcePath: dir.appendingPathComponent("gone.png").path)
+        let url = vm.comparisonBoardStateURL
+        try IconComparisonBoard.saveState(.init(items: [missing], selectedItemID: missing.id), to: url)
+        let prior = try Data(contentsOf: url)
+        #expect(vm.loadComparisonBoardState())
+        #expect(vm.comparisonItems.count == 2)
+        #expect(vm.comparisonItems.last?.id == vm.selectedCompareItemID)
+        #expect(vm.comparisonItems.last?.subtitle == "Image unavailable")
+        vm.moveComparisonItem(missing.id, by: -1)
+        #expect(vm.comparisonItems.first?.id == missing.id)
+        let live = try #require(vm.comparisonItems.last)
+        vm.removeComparisonItem(live.id)
+        vm.clearUnpinnedComparisonItems()
+        #expect(vm.comparisonItems.count == 1)
+        #expect(vm.comparisonItems.first?.source.isLiveStudio == true)
+        #expect(try Data(contentsOf: url) == prior)
+        try Data("broken".utf8).write(to: url)
+        #expect(!vm.loadComparisonBoardState())
+        #expect(vm.errorMessage != nil)
+    }
+
+    @Test("Snapshot numbering survives a deletion and duplicate project imports show feedback")
+    @MainActor
+    func comparisonLabelsAndFeedback() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let image = Self.makeSolidCGImage(size: 256, r: 0.2, g: 0.4, b: 0.8)
+        let first = try #require(vm.addComparisonImage(image, title: ""))
+        _ = vm.addComparisonImage(image, title: "")
+        vm.removeComparisonItem(first.id)
+        let third = try #require(vm.addComparisonImage(image, title: ""))
+        #expect(third.title == "Snapshot #3")
+        try Self.writePNG(image, to: dir.appendingPathComponent("icon-1024.png"))
+        _ = vm.importDiscoveredIcons(from: dir)
+        #expect(vm.addAllDiscoveredProjectIconsToCompare() > 0)
+        #expect(vm.addAllDiscoveredProjectIconsToCompare() == 0)
+        #expect(vm.errorMessage == "Could not load any additional project icons into Compare.")
+    }
+
     // MARK: - Multi-Icon Comparison Tests (>3 Icons)
 
     @Test("Multi-icon Compare lifts 3-icon cap and holds 8+ icons with pin ordering and deduplication")
