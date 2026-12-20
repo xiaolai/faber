@@ -162,7 +162,7 @@
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
     "role": "transport",
-    "sha256": "ec4217c3fe75275e3dd5da583b31d8872f293ba732ef461d87ef9b8e57b9f440"
+    "sha256": "1d56d73b9f613125199fc28ac4c56ba4db117d221b26eeffe758b1dba0534525"
   },
   "Sources/FaberApp/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -322,12 +322,12 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "role": "presentation",
     "reason": "Presents machine direct-operate RFB (with optional macOS Keychain password) and guest Screen Sharing fallback, delegating protocol logic to Rust.",
-    "sha256": "746be7238174832e02aac2c428ffe99b0cc920a9c7da23cedafacb1bb3246cf8"
+    "sha256": "c2df8d52c52f37344e18c5748bc97eb19703e073b7210fda3c259a25802ae134"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "ae9074f4e640bb5f1b04865a5031cb93ac8bb6b44f0fd24f19e20636209c6206"
+    "sha256": "131b13200e35bb71800e9bd474a43af967ac922f5f0d3e3419ed41620b4ad3d4"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects.",
@@ -342,7 +342,7 @@
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data and Codable models. Session resets, class selection and summaries follow shared Workbench policy. Identifies multiple Web tiles by manifest target.",
     "role": "contract",
-    "sha256": "06e6923f5b78a5722576bcd264ec9a53a8e44b52a7c1cf9cab8e36aee0810c20"
+    "sha256": "39e2758eee2292cf01dc1708aea281ef5cb1c293b609dfcb912c2458b2d1d7d8"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
@@ -877,7 +877,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "9cc7e2175b9de7066ee09a325eb224098381dccbfe11d28aaaf007a91deed0ab"
+    "sha256": "ad9c2dfe9eef2f646cb58d39a313caaa200dba3b34be01ddaa488c5076ade379"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -942,12 +942,12 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "role": "adapter",
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames.",
-    "sha256": "c42bfd1525fb1a0af539573aefd6773344f2fb17ab246f5a5f28034671b7896b"
+    "sha256": "9cb73a706f344ef6ab58118f1c6c46b540fa08fa2c8acca7675f70b14c2491f7"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "role": "adapter",
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
-    "sha256": "12dc5fcdb8caabf2cb574a4a3eecb11f3473ca8b4eecf6b42a1f9e905bd55a62"
+    "sha256": "3ed6f264160233d7eab0266e2a5d466477111f4426760449408e82324c768701"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -987,7 +987,7 @@
   "Sources/FaberDaemonCore/RealMachineRFB.swift": {
     "role": "transport",
     "reason": "External TCP/SSH-tunneled VNC/RFB transport bridging Rust faber_rfb_tcp_exchange_v1, PNG encoding, and MediaHub live frame publishing.",
-    "sha256": "855d9db3d8633a7673826669c675f4d7a27d9279e395223023211121177c86b7"
+    "sha256": "3da019475171bae6e8d6c9fa4b22d7ce5f7de3841334c3cd03e92f761a364afd"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
@@ -1027,7 +1027,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "95845bd3192905ea0fdcf19935193da476c0239a801e8dcc93859fecd84c0d6b"
+    "sha256": "979693ea81332481a056aa9fa559378c80f955984ca223c2282a098ff469e2c0"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1332,7 +1332,7 @@
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "role": "adapter",
     "reason": "CoreSimulator adapter for iPhone, iPad, Apple Watch (watchOS), Apple TV (tvOS), and paired iPhone Duo simulators.",
-    "sha256": "45f5c50fcb9474ee7fe57591fdac64626aa33fcf7a2700ad6e7958e7ecf7943d"
+    "sha256": "a9b928a8fd98a0cd7301138a9597778db34b73015f98be9c35ab90b88fd627e8"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures.",

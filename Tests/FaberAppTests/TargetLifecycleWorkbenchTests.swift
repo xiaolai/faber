@@ -8,6 +8,7 @@ import Testing
 
 private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @unchecked Sendable {
     let mediaFrames: AsyncStream<MediaFrame>
+    private let mediaContinuation: AsyncStream<MediaFrame>.Continuation
     private let lock = NSLock()
 
     var sessions: [DaemonSessionSummary] = []
@@ -41,9 +42,17 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private(set) var provisionedPlatforms: [FaberPlatform] = []
     private(set) var listSessionsCallCount = 0
     private(set) var capabilitiesCallCount = 0
+    private(set) var connectedRFBEndpoints: [(host: String, port: Int)] = []
+    var rfbSamplePNG: Data?
 
     init() {
-        self.mediaFrames = AsyncStream<MediaFrame> { _ in }
+        var continuation: AsyncStream<MediaFrame>.Continuation!
+        self.mediaFrames = AsyncStream<MediaFrame> { continuation = $0 }
+        self.mediaContinuation = continuation
+    }
+
+    func yieldMediaFrame(_ frame: MediaFrame) {
+        mediaContinuation.yield(frame)
     }
 
     func health() async throws -> DaemonHealthStatus {
@@ -92,6 +101,52 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
             sessions.append(summary)
             return summary
         }
+    }
+
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?
+    ) async throws -> DaemonSessionSummary {
+        let summary = lock.withLock { () -> DaemonSessionSummary in
+            connectedRFBEndpoints.append((host: host, port: port))
+            let targetId = "real-machine-\(host)-\(port)"
+            let sessionId = "rfb-\(connectedRFBEndpoints.count)"
+            let summary = DaemonSessionSummary(
+                session: sessionId,
+                targetId: targetId,
+                platform: FaberPlatform.macos.rawValue,
+                posture: .desktop,
+                status: "running",
+                captureKind: .sampledPreview,
+                epoch: 1,
+                snapshot: nil,
+                device: "\(host):\(port)",
+                manifestPath: manifestPath,
+                viewport: [800, 600],
+                autoInspection: false
+            )
+            sessions.append(summary)
+            return summary
+        }
+        if let png = rfbSamplePNG {
+            let now = DispatchTime.now().uptimeNanoseconds
+            let header = try MediaFrameHeader(
+                codec: .png,
+                captureKind: .sampledPreview,
+                flags: .keyframe,
+                sessionHash: MediaFrameHeader.sessionHash(summary.session),
+                generation: summary.epoch,
+                seq: now,
+                ptsNs: now,
+                width: 2,
+                height: 2,
+                payloadLen: UInt32(png.count)
+            )
+            mediaContinuation.yield(MediaFrame(header: header, payload: png))
+        }
+        return summary
     }
 
     func stopSession(session: String) async throws -> Bool {
@@ -563,6 +618,52 @@ struct TargetLifecycleWorkbenchTests {
         for invalid in ["", "port", "-1", "0", "65536", "9 9"] {
             #expect(ScreenSharingSheet.parsePort(invalid) == nil)
         }
+    }
+
+    @Test("Connect in Workbench registers tcp-rfb session, publishes frame to MediaHub, and focuses tile")
+    func connectRealMachineRFBRegistersSessionPublishesFrameAndFocusesTile() async throws {
+        // Valid 2x2 RGBA PNG payload so DecodedMediaFrame decodes cleanly without discarding.
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4z8AARAwQCgAf7gP9i18U1AAAAABJRU5ErkJggg=="
+        let samplePNG = try #require(Data(base64Encoded: pngBase64))
+        let bridge = MockTargetLifecycleBridge()
+        bridge.rfbSamplePNG = samplePNG
+
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: { id: rfb-connect-test, name: RFB Connect Test }
+        targets:
+          web: { platform: web, app: "http://127.0.0.1:3000" }
+        """)
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        vm.activeLens = .review
+        vm.selectedDeviceClass = .phone
+
+        let targetId = try await vm.connectRealMachineRFB(host: "127.0.0.1", port: 5901, ephemeralPassword: nil)
+
+        #expect(targetId == "real-machine-127.0.0.1-5901")
+        #expect(bridge.connectedRFBEndpoints.count == 1)
+        #expect(bridge.connectedRFBEndpoints[0].host == "127.0.0.1")
+        #expect(bridge.connectedRFBEndpoints[0].port == 5901)
+        #expect(vm.focusedTargetId == targetId)
+        #expect(vm.activeLens == .focus)
+        #expect(vm.selectedDeviceClass == .desktop)
+
+        let connected = try #require(vm.targetState(id: targetId))
+        #expect(connected.sessionId == "rfb-1")
+        #expect(connected.sessionDevice == "127.0.0.1:5901")
+        #expect(connected.displayTitle == "Real Machine · 127.0.0.1:5901")
+        #expect(connected.autoInspection == false)
+        #expect(bridge.subscriptions.contains("rfb-1"))
+
+        // Yield to let the media consumer task ingest the published MediaFrame.
+        for _ in 0..<20 where vm.targetState(id: targetId)?.lastGoodFrame == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let refreshed = try #require(vm.targetState(id: targetId))
+        #expect(refreshed.lastGoodFrame != nil)
+        #expect(refreshed.lastGoodFrame?.sessionId == "rfb-1")
+        #expect(refreshed.lastGoodFrame?.header.generation == 1)
+        vm.stopDaemonStreams()
     }
 
     @Test("Screen Sharing binds only a running named desktop at the selected epoch")

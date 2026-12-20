@@ -68,6 +68,43 @@ public enum RealMachineRFBError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Process-local, in-memory-only ephemeral secret store for one-shot RFB sessions
+/// where the user did not opt into macOS Keychain persistence.
+/// Zeroized on overwrite and on session stop; never persisted to disk or logged.
+public final class RealMachineRFBEphemeralSecrets: @unchecked Sendable {
+    public static let shared = RealMachineRFBEphemeralSecrets()
+    private let lock = NSLock()
+    private var secrets: [String: [UInt8]] = [:]
+
+    public init() {}
+
+    public func store(_ password: String, for sessionId: String) {
+        guard !sessionId.isEmpty, !password.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if var previous = secrets.removeValue(forKey: sessionId) {
+            VNCKeychainStore.zeroize(&previous)
+        }
+        secrets[sessionId] = Array(password.utf8)
+    }
+
+    public func load(for sessionId: String) -> [UInt8]? {
+        guard !sessionId.isEmpty else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return secrets[sessionId]
+    }
+
+    public func clear(for sessionId: String) {
+        guard !sessionId.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        if var previous = secrets.removeValue(forKey: sessionId) {
+            VNCKeychainStore.zeroize(&previous)
+        }
+    }
+}
+
 /// External real-machine VNC/RFB client bridging Rust `faber_rfb_tcp_exchange_v1`,
 /// macOS Keychain credentials, PNG encoding, and `MediaHub` live frame publishing.
 public struct RealMachineRFBClient: Sendable {
@@ -81,6 +118,14 @@ public struct RealMachineRFBClient: Sendable {
 
     public init(keychain: VNCKeychainStore = VNCKeychainStore()) {
         self.keychain = keychain
+    }
+
+    /// Canonical Workbench target ID for an external real-machine RFB endpoint.
+    public static func targetId(for endpoint: RealMachineRFBEndpoint) -> String {
+        let safeHost = endpoint.host.map { ch -> Character in
+            ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == ".") ? ch : "-"
+        }
+        return "real-machine-\(String(safeHost))-\(endpoint.port)"
     }
 
     /// Strips any credential-like metadata keys before a session is persisted or serialized.
@@ -136,6 +181,7 @@ public struct RealMachineRFBClient: Sendable {
     public func exchange(
         endpoint: RealMachineRFBEndpoint,
         ephemeralPassword: String? = nil,
+        sessionId: String? = nil,
         width: Int = 0,
         height: Int = 0,
         action: LiveInputAction? = nil,
@@ -182,11 +228,13 @@ public struct RealMachineRFBClient: Sendable {
             throw RealMachineRFBError.invalidInput("Unsupported real-machine RFB input action.")
         }
 
-        // Load password ephemerally (explicit one-shot parameter takes precedence over Keychain)
+        // Load password ephemerally (explicit one-shot parameter -> in-memory session secret -> Keychain)
         // and guarantee volatile zeroization on all exit paths.
         var secretBytes: [UInt8]
         if let ephemeralPassword, !ephemeralPassword.isEmpty {
             secretBytes = Array(ephemeralPassword.utf8)
+        } else if let sessionId, let cached = RealMachineRFBEphemeralSecrets.shared.load(for: sessionId), !cached.isEmpty {
+            secretBytes = cached
         } else {
             secretBytes = (try? keychain.loadPasswordBytes(host: endpoint.host, port: endpoint.port)) ?? []
         }

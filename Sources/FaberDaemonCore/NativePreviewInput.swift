@@ -22,6 +22,7 @@ extension RuntimeSessions {
             if request.action.op == .scroll {
                 _ = try client.exchange(
                     endpoint: endpoint,
+                    sessionId: live.sessionId,
                     width: request.width,
                     height: request.height,
                     wheel: request.action
@@ -30,6 +31,7 @@ extension RuntimeSessions {
                 let action = try request.nativeAction(platform: live.platform, scale: 1)
                 _ = try client.exchange(
                     endpoint: endpoint,
+                    sessionId: live.sessionId,
                     width: request.width,
                     height: request.height,
                     action: action

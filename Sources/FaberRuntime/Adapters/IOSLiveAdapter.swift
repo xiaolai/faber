@@ -300,18 +300,50 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let outURL = URL(fileURLWithPath: outputPath)
         try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
+        let targetPath = host == nil ? outputPath : "-"
+        let explicitDisplay = session?.metadata["display"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let initialDisplay = (explicitDisplay?.isEmpty == false) ? explicitDisplay : nil
+        var activeDisplay = initialDisplay
+
+        var spec = try buildScreenshotCommand(
+            device: device,
+            outputPath: targetPath,
+            display: activeDisplay,
+            host: host
+        )
+        commands.append(spec.displayString)
+        var out = try executor.execute(spec)
+
+        // Multi-display simulators (e.g. iPhone Duo on iOS 27.2+ with LCD primary + LCD-1 primary-1,
+        // or simulators with an external display attached) fail with EINVAL (exit 22):
+        // "Cannot choose between 2 displays. Specify one with --display: ..."
+        if out.exitCode != 0, activeDisplay == nil,
+           let fallbackDisplay = Self.selectPreferredDisplay(
+               fromScreenshotError: out.stderrString,
+               posture: session?.posture
+           ) {
+            activeDisplay = fallbackDisplay
+            spec = try buildScreenshotCommand(
+                device: device,
+                outputPath: targetPath,
+                display: fallbackDisplay,
+                host: host
+            )
+            commands.append(spec.displayString)
+            out = try executor.execute(spec)
+        }
+
+        if out.exitCode != 0 {
+            throw LiveRuntimeError.commandFailed(
+                command: spec.displayString,
+                exitCode: out.exitCode,
+                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        }
+
+        let displaySuffix = activeDisplay.map { " (display=\($0))" } ?? ""
         if let host {
             // Stream PNG directly over SSH stdout (`xcrun simctl io <dev> screenshot -`) to avoid leaving remote temp files.
-            let spec = try buildScreenshotCommand(device: device, outputPath: "-", host: host)
-            commands.append(spec.displayString)
-            let out = try executor.execute(spec)
-            if out.exitCode != 0 {
-                throw LiveRuntimeError.commandFailed(
-                    command: spec.displayString,
-                    exitCode: out.exitCode,
-                    stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
             do {
                 try out.stdout.write(to: outURL, options: .atomic)
             } catch {
@@ -326,20 +358,10 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 outputPath: outputPath,
                 bytes: out.stdout.count,
                 commands: commands,
-                note: "Captured iOS simulator '\(device)' over SSH '\(host)'."
+                note: "Captured iOS simulator '\(device)'\(displaySuffix) over SSH '\(host)'."
             )
         }
 
-        let spec = try buildScreenshotCommand(device: device, outputPath: outputPath, host: nil)
-        commands.append(spec.displayString)
-        let out = try executor.execute(spec)
-        if out.exitCode != 0 {
-            throw LiveRuntimeError.commandFailed(
-                command: spec.displayString,
-                exitCode: out.exitCode,
-                stderr: out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-            )
-        }
         let attrs = try? FileManager.default.attributesOfItem(atPath: outputPath)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
         return LiveCaptureReceipt(
@@ -351,7 +373,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             outputPath: outputPath,
             bytes: bytes,
             commands: commands,
-            note: "Captured iOS simulator '\(device)'."
+            note: "Captured iOS simulator '\(device)'\(displaySuffix)."
         )
     }
 
@@ -398,10 +420,74 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    public func buildScreenshotCommand(device: String, outputPath: String, host: String?) throws -> RuntimeCommandSpec {
+    public func buildScreenshotCommand(
+        device: String,
+        outputPath: String,
+        display: String? = nil,
+        host: String?
+    ) throws -> RuntimeCommandSpec {
         let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
-        let local = RuntimeCommandSpec(executable: "xcrun", arguments: ["simctl", "io", safeDevice, "screenshot", outputPath])
+        var args = ["simctl", "io", safeDevice, "screenshot"]
+        if let rawDisplay = display?.trimmingCharacters(in: .whitespacesAndNewlines), !rawDisplay.isEmpty {
+            guard rawDisplay.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9_-]*/) != nil else {
+                throw LiveRuntimeError.invalidInput("Invalid iOS simulator display identifier '\(rawDisplay)'.")
+            }
+            args.append("--display=\(rawDisplay)")
+        }
+        args.append(outputPath)
+        let local = RuntimeCommandSpec(executable: "xcrun", arguments: args)
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    /// Parses `xcrun simctl io <udid> screenshot` multi-display EINVAL (exit 22) stderr and selects
+    /// the preferred `--display=<id>` token (e.g. `1` / `(primary)` on dual-display `iPhone Duo`,
+    /// `3` / `(primary-1)` when unfolded, or `internal` on legacy dual-display simulators).
+    public static func selectPreferredDisplay(
+        fromScreenshotError stderr: String,
+        posture: DevicePosture? = nil
+    ) -> String? {
+        let lower = stderr.lowercased()
+        guard lower.contains("--display"),
+              lower.contains("cannot choose between")
+                || lower.contains("specify one with --display")
+                || lower.contains("multiple displays") else {
+            return nil
+        }
+
+        struct Candidate {
+            let token: String
+            let lowerLine: String
+        }
+        var candidates: [Candidate] = []
+        for rawLine in stderr.split(whereSeparator: \.isNewline) {
+            let line = String(rawLine)
+            guard let range = line.range(of: "--display=") else { continue }
+            let suffix = line[range.upperBound...]
+            let token = String(suffix.prefix { ch in
+                ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-")
+            })
+            guard !token.isEmpty else { continue }
+            candidates.append(Candidate(token: token, lowerLine: line.lowercased()))
+        }
+
+        if posture == .unfolded {
+            if let secondary = candidates.first(where: { $0.lowerLine.contains("(primary-1)") }) {
+                return secondary.token
+            }
+            if let external = candidates.first(where: { $0.token.lowercased() == "external" || $0.lowerLine.contains("external") }) {
+                return external.token
+            }
+        }
+        if let internalDisplay = candidates.first(where: { $0.token.lowercased() == "internal" || $0.lowerLine.contains("internal") }) {
+            return internalDisplay.token
+        }
+        if let primary = candidates.first(where: { $0.lowerLine.contains("(primary)") }) {
+            return primary.token
+        }
+        if let displayOne = candidates.first(where: { $0.token == "1" }) {
+            return displayOne.token
+        }
+        return candidates.first?.token ?? "internal"
     }
 
     public func buildInstallCommand(device: String, appPath: String, host: String?) throws -> RuntimeCommandSpec {

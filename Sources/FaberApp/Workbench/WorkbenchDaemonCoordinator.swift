@@ -655,6 +655,77 @@ extension WorkbenchViewModel {
         }
     }
 
+    /// Registers an external real-machine `tcp-rfb` session with `FaberDaemonService`,
+    /// subscribes its `MediaHub` live frame stream, and focuses the tile in Workbench.
+    @discardableResult
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        ephemeralPassword: String? = nil
+    ) async throws -> String {
+        let context = projectContext
+        let summary = try await daemonClient.connectRealMachineRFB(
+            host: host,
+            port: port,
+            manifestPath: sessionManifestURL?.path,
+            ephemeralPassword: ephemeralPassword
+        )
+        guard context == projectContext else { return summary.targetId }
+
+        let captureKind = summary.resolvedCaptureKind
+        let idx: Int
+        if let existing = targets.firstIndex(where: { $0.id == summary.targetId }) {
+            idx = existing
+        } else {
+            let newTarget = WorkbenchTargetState(
+                id: summary.targetId,
+                platform: summary.resolvedPlatform ?? .macos,
+                deviceClass: .desktop,
+                posture: .desktop,
+                declaredFoldablePostures: [],
+                viewport: summary.viewport ?? [1440, 900],
+                sessionId: nil,
+                epoch: summary.epoch,
+                captureKind: captureKind,
+                statusWord: captureKind == .sampledPreview ? .sampled : .live,
+                isApplying: false,
+                isAsleep: false,
+                lastGoodFrame: nil,
+                fallbackImagePath: nil,
+                frameGeneration: 0,
+                frameSeq: 0,
+                latestObservation: nil,
+                contrastReport: nil,
+                auditReceipt: nil
+            )
+            targets.append(newTarget)
+            idx = targets.count - 1
+        }
+
+        targets[idx].bindSession(summary.session)
+        targets[idx].sessionDevice = summary.device
+        targets[idx].autoInspection = summary.autoInspection ?? false
+        if let size = summary.viewport, size.count == 2 {
+            targets[idx].viewport = size
+        }
+        targets[idx].epoch = summary.epoch
+        targets[idx].captureKind = captureKind
+        targets[idx].isAsleep = false
+        targets[idx].isApplying = false
+        targets[idx].lifecycleOperation = nil
+        targets[idx].lastError = nil
+        targets[idx].mediaError = nil
+        targets[idx].statusWord = captureKind == .sampledPreview ? .sampled : .live
+
+        selectedDeviceClass = .desktop
+        activeLens = .focus
+        focusedTargetId = targets[idx].id
+
+        startMediaConsumerIfNeeded()
+        await attachPreview(targets[idx].id, session: summary.session, epoch: summary.epoch)
+        return targets[idx].id
+    }
+
     func startTarget(_ targetId: String) async {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }),
               WorkbenchWorkflow.allows(.start, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }

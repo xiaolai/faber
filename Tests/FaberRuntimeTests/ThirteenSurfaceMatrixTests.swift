@@ -131,4 +131,108 @@ struct ThirteenSurfaceMatrixTests {
         let duplicate = IPhoneDuoBinding(primaryUDID: pair.primary, secondaryUDID: pair.primary)
         #expect(!duplicate.isValid)
     }
+
+    @Test("IOSLiveAdapter selects preferred --display token from dual-display iPhone Duo exit-22 stderr")
+    func dualDisplayErrorParsing() {
+        let duoStderr = """
+        Detected file type from extension: PNG
+        An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=22):
+        Cannot choose between 2 displays. Specify one with --display:
+            --display=3  LCD-1 (primary-1) 2007x2853
+            --display=1  LCD (primary) 1398x2034
+        Invalid argument
+        """
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: duoStderr) == "1")
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: duoStderr, posture: .phone) == "1")
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: duoStderr, posture: .unfolded) == "3")
+
+        let legacyStderr = """
+        Cannot choose between 2 displays. Specify one with --display:
+            --display=external  External Display 1920x1080
+            --display=internal  Internal Display 1179x2556
+        """
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: legacyStderr) == "internal")
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: legacyStderr, posture: .unfolded) == "external")
+
+        #expect(IOSLiveAdapter.selectPreferredDisplay(fromScreenshotError: "Device is not booted") == nil)
+    }
+
+    @Test("IOSLiveAdapter capture retries dual-display iPhone Duo screenshot with --display=1 on exit 22")
+    func iphoneDuoDualDisplayCaptureRetry() throws {
+        let duoUDID = "829B53DF-0D3C-4010-B0B3-6F9D2063EBC5"
+        let bootedJSON = Data("""
+        {
+          "devices": {
+            "com.apple.CoreSimulator.SimRuntime.iOS-27-2": [
+              {"udid": "\(duoUDID)", "name": "iPhone Duo", "state": "Booted", "isAvailable": true, "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo"}
+            ]
+          }
+        }
+        """.utf8)
+        let duoStderr = Data("""
+        Detected file type from extension: PNG
+        An error was encountered processing the command (domain=NSPOSIXErrorDomain, code=22):
+        Cannot choose between 2 displays. Specify one with --display:
+            --display=3  LCD-1 (primary-1) 2007x2853
+            --display=1  LCD (primary) 1398x2034
+        Invalid argument
+        """.utf8)
+        let fakePNG = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])
+
+        final class DualDisplayStubExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+            let bootedJSON: Data
+            let duoStderr: Data
+            let fakePNG: Data
+            var commands: [[String]] = []
+
+            init(bootedJSON: Data, duoStderr: Data, fakePNG: Data) {
+                self.bootedJSON = bootedJSON
+                self.duoStderr = duoStderr
+                self.fakePNG = fakePNG
+            }
+
+            func execute(_ command: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                commands.append(command.arguments)
+                if command.arguments.contains("booted") {
+                    return RuntimeCommandOutput(exitCode: 0, stdout: bootedJSON, stderr: Data())
+                }
+                if command.arguments.contains("screenshot") {
+                    if command.arguments.contains("--display=1") {
+                        if let last = command.arguments.last, last != "-" {
+                            try fakePNG.write(to: URL(fileURLWithPath: last))
+                        }
+                        return RuntimeCommandOutput(exitCode: 0, stdout: fakePNG, stderr: Data())
+                    }
+                    return RuntimeCommandOutput(exitCode: 22, stdout: Data(), stderr: duoStderr)
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data(), stderr: Data())
+            }
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-duo-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let outPath = tmpDir.appendingPathComponent("iphone-duo.png").path
+        let executor = DualDisplayStubExecutor(bootedJSON: bootedJSON, duoStderr: duoStderr, fakePNG: fakePNG)
+        let adapter = IOSLiveAdapter(executor: executor)
+        let session = LiveSession(
+            sessionId: "ios-duo-test",
+            platform: .ios,
+            device: duoUDID,
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: ISO8601DateFormatter().string(from: Date()),
+            metadata: ["simulator": duoUDID]
+        )
+
+        let receipt = try adapter.capture(outputPath: outPath, session: session)
+        #expect(receipt.ok)
+        #expect(receipt.bytes == fakePNG.count)
+        #expect(receipt.note?.contains("display=1") == true)
+        #expect(executor.commands.contains(["simctl", "io", duoUDID, "screenshot", outPath]))
+        #expect(executor.commands.contains(["simctl", "io", duoUDID, "screenshot", "--display=1", outPath]))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: outPath)) == fakePNG)
+    }
 }

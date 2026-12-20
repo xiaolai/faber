@@ -149,29 +149,32 @@ struct ScreenSharingSheet: View {
             let enteredPassword = vncPassword
             let shouldSave = savePasswordInKeychain
             do {
-                let frame = try await Task.detached { () throws -> NativeFrame in
+                let endpoint: RealMachineRFBEndpoint = try await Task.detached { () throws -> RealMachineRFBEndpoint in
                     guard let parsedPort else {
                         throw RealMachineRFBError.invalidInput("Enter a port from 1 to 65535.")
                     }
                     let endpoint = try RealMachineRFBEndpoint(host: address, port: parsedPort)
-                    let keychain = VNCKeychainStore()
                     if shouldSave && !enteredPassword.isEmpty {
+                        let keychain = VNCKeychainStore()
                         try keychain.savePassword(enteredPassword, host: endpoint.host, port: endpoint.port)
                     }
-                    let client = RealMachineRFBClient(keychain: keychain)
-                    return try client.exchange(
-                        endpoint: endpoint,
-                        ephemeralPassword: enteredPassword.isEmpty ? nil : enteredPassword
-                    ).frame
+                    return endpoint
                 }.value
                 guard !Task.isCancelled else { return }
-                _ = frame
+                _ = try await viewModel.connectRealMachineRFB(
+                    host: endpoint.host,
+                    port: endpoint.port,
+                    ephemeralPassword: enteredPassword.isEmpty ? nil : enteredPassword
+                )
+                guard !Task.isCancelled else { return }
                 dismiss()
             } catch let rfbError as RealMachineRFBError {
                 suggestExternalFallback = rfbError.suggestScreenSharingFallback
                 failure = rfbError.localizedDescription
             } catch {
-                failure = error.localizedDescription
+                let message = error.localizedDescription
+                suggestExternalFallback = message.localizedCaseInsensitiveContains("Open in Screen Sharing")
+                failure = message
             }
         }
         .task(id: busy) {

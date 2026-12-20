@@ -550,10 +550,38 @@ struct RuntimeSessions: SessionRuntime {
         try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
     }
 
+    /// Registers an external real-machine `tcp-rfb` session in `LiveSessionManager`
+    /// so `preview.input`, `media.subscribe`, and `session.stop` resolve it cleanly.
+    func registerExternalRFBSession(_ live: LiveSession, targetId: String) throws {
+        let registrationManager = LiveSessionManager(
+            sessionsFileURL: sessionsURL,
+            customAdapters: [live.platform: ExternalRFBSessionRegistrationAdapter(session: live)],
+            runnerRegistry: selectedRunners
+        )
+        let options = LiveStartOptions(
+            device: live.device,
+            posture: live.posture ?? .desktop,
+            host: live.host,
+            allowHostWindow: true
+        )
+        _ = try registrationManager.start(
+            platform: live.platform,
+            options: options,
+            targetId: targetId,
+            source: "studio",
+            windowsOwner: windows
+        )
+    }
+
     func stop(_ session: Session) throws -> StopOutcome {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
         if platform != .web, let live = manager.activeSession(for: platform, sessionId: session.session) {
+            if live.metadata["transport"] == RealMachineRFBClient.transportTag {
+                RealMachineRFBEphemeralSecrets.shared.clear(for: session.session)
+                try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
+                return .remoteDetached
+            }
             try native.close(live)
         }
         let lane = AdapterWorkflow.shutdownLane(
@@ -1481,5 +1509,56 @@ private struct W3CSessionRegistrationAdapter: LiveSurfaceAdapter {
 
     func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
         throw LiveRuntimeError.invalidInput("Formal W3C WebDriver sessions capture through WebDriverPool.")
+    }
+}
+
+private struct ExternalRFBSessionRegistrationAdapter: LiveSurfaceAdapter {
+    let session: LiveSession
+    var platform: LivePlatform { session.platform }
+    let isImplemented: Bool = true
+
+    func probe(host: String?) -> LiveCapabilityStatus {
+        LiveCapabilityStatus(
+            platform: session.platform,
+            tier: session.platform.tier,
+            available: true,
+            implemented: true,
+            host: host ?? session.host,
+            tools: [],
+            notes: "External real-machine RFB session"
+        )
+    }
+
+    func start(options: LiveStartOptions) throws -> LiveSession {
+        session
+    }
+
+    func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
+        LiveActionReceipt(
+            ok: true,
+            platform: session.platform,
+            sessionId: sessionId,
+            action: "stop",
+            detail: "Detached external real-machine RFB session '\(sessionId)'.",
+            commands: []
+        )
+    }
+
+    func navigate(
+        route: RouteDefinition,
+        deepLink: String,
+        fixture: String?,
+        theme: LiveTheme?,
+        session: LiveSession?
+    ) throws -> LiveActionReceipt {
+        throw LiveRuntimeError.invalidInput("External real-machine RFB sessions do not support route navigation.")
+    }
+
+    func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
+        throw LiveRuntimeError.invalidInput("External real-machine RFB sessions dispatch input through RealMachineRFBClient.")
+    }
+
+    func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+        throw LiveRuntimeError.invalidInput("External real-machine RFB sessions capture through RealMachineRFBClient.")
     }
 }

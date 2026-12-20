@@ -195,6 +195,12 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
         bundleId: String?,
         device: String?
     ) async throws -> DaemonSessionSummary
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?
+    ) async throws -> DaemonSessionSummary
     func stopSession(session: String) async throws -> Bool
     func resumeSession(session: String) async throws -> Bool
     func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability]
@@ -257,6 +263,15 @@ extension AppDaemonBridgeProtocol {
 
     func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
         .failure("unsupported", "This build supports PNG preview only.")
+    }
+
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?
+    ) async throws -> DaemonSessionSummary {
+        throw DaemonClientError.invalidResponse("Direct RFB real-machine connections require Faber’s companion daemon.")
     }
 
     func addPin(
@@ -397,6 +412,26 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
             posture: posture, viewport: viewport, baseURL: baseURL, bundleId: bundleId, device: device)
         let value = try await call(method: "session.start", params: request.params, timeout: request.timeout)
         // Keep the daemon's identity fields so a mismatched reply can be rejected.
+        return try decodeValue(DaemonSessionSummary.self, from: value)
+    }
+
+    func connectRealMachineRFB(
+        host: String,
+        port: Int,
+        manifestPath: String?,
+        ephemeralPassword: String?
+    ) async throws -> DaemonSessionSummary {
+        var params: [String: JSONValue] = [
+            "host": .string(host),
+            "port": .integer(Int64(port)),
+        ]
+        if let manifestPath, !manifestPath.isEmpty {
+            params["manifestPath"] = .string(manifestPath)
+        }
+        if let ephemeralPassword, !ephemeralPassword.isEmpty {
+            params["ephemeralPassword"] = .string(ephemeralPassword)
+        }
+        let value = try await call(method: "session.connect_rfb", params: .object(params), timeout: 30)
         return try decodeValue(DaemonSessionSummary.self, from: value)
     }
 

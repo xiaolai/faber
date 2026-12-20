@@ -285,4 +285,66 @@ struct RealMachineRFBTests {
         try store.deletePassword(host: endpoint.host, port: endpoint.port)
         #expect(try store.loadPasswordBytes(host: endpoint.host, port: endpoint.port) == nil)
     }
+
+    @Test("Daemon session.connect_rfb registers tcp-rfb session, publishes to MediaHub, and detaches cleanly")
+    func sessionConnectRFBRegistersPublishesMediaHubAndDetaches() throws {
+        let server = try MockRFBTCPServer(mode: .rfb38None(width: 4, height: 4, expectTap: false))
+        let backend = InMemoryVNCKeychainBackend()
+        let store = VNCKeychainStore(backend: backend)
+        let secret = "keychain-vnc-pw-42"
+        try store.savePassword(secret, host: "127.0.0.1", port: server.port)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-rfb-daemon-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let paths = DaemonPaths(rootURL: tmp)
+        let runtime = RuntimeSessions(paths: paths)
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: runtime,
+            rfbClient: RealMachineRFBClient(keychain: store)
+        )
+
+        let params: JSONValue = .object([
+            "host": .string("127.0.0.1"),
+            "port": .integer(Int64(server.port)),
+        ])
+        let response = try router.handle("session.connect_rfb", params)
+        guard case .object(let fields) = response,
+              case .string(let sessionId) = fields["session"],
+              case .string(let targetId) = fields["targetId"],
+              case .string(let device) = fields["device"],
+              case .bool(let autoInspection) = fields["autoInspection"] else {
+            Issue.record("Unexpected session.connect_rfb response: \(response)")
+            return
+        }
+
+        #expect(targetId == "real-machine-127.0.0.1-\(server.port)")
+        #expect(device == "127.0.0.1:\(server.port)")
+        #expect(autoInspection == false)
+        // Frame must be published directly into MediaHub at epoch 1 (never discarded).
+        #expect(router.media.hasFrame(session: sessionId, generation: 1))
+
+        // Verify LiveSession registration & zero credential leakage on disk.
+        let record = try #require(
+            try router.ledger.sessions(targetId: targetId, platform: nil, includeSuspended: true)
+                .first(where: { $0.session == sessionId })
+        )
+        let live = try runtime.nativeGuest(record)
+        #expect(live.metadata["transport"] == RealMachineRFBClient.transportTag)
+        #expect(live.metadata["rfbHost"] == "127.0.0.1")
+        #expect(live.metadata["rfbPort"] == String(server.port))
+        let encodedLive = try String(decoding: JSONEncoder().encode(live), as: UTF8.self)
+        #expect(!encodedLive.contains(secret))
+
+        // Stopping detaches cleanly without attempting to stop a local VM.
+        let stopParams: JSONValue = .object(["session": .string(sessionId)])
+        let stopResponse = try router.handle("session.stop", stopParams)
+        guard case .object(let stopFields) = stopResponse, case .bool(let ok) = stopFields["ok"] else {
+            Issue.record("Unexpected session.stop response: \(stopResponse)")
+            return
+        }
+        #expect(ok)
+    }
 }

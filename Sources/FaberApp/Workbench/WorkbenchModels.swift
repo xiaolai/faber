@@ -275,6 +275,9 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var mediaError: String?
 
     var displayTitle: String {
+        if id.hasPrefix("real-machine"), let dev = sessionDevice, !dev.isEmpty {
+            return "Real Machine · \(dev)"
+        }
         if platform == .web, id != "web" { return "\(platform.displayTitle) · \(id)" }
         return desktop.map { "\($0.title) client" } ?? platform.displayTitle
     }

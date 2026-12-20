@@ -191,6 +191,7 @@ final class DaemonRouter: Sendable {
     let paths: DaemonPaths
     let media: MediaHub
     let runtime: any SessionRuntime
+    let rfbClient: RealMachineRFBClient
     let governor: ResourceGovernor
     let designCoordinator: DesignJobCoordinator
     let designProfile: DesignBuildProfile
@@ -233,13 +234,15 @@ final class DaemonRouter: Sendable {
         runtime: any SessionRuntime,
         governor: ResourceGovernor? = nil,
         designProfile: DesignBuildProfile = .macDesignEnabled,
-        designJobExecutor: DesignJobCoordinator.JobExecutor? = nil
+        designJobExecutor: DesignJobCoordinator.JobExecutor? = nil,
+        rfbClient: RealMachineRFBClient = RealMachineRFBClient()
     ) throws {
         self.governor = governor ?? ResourceGovernor(volume: paths == .standard
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
         self.media = MediaHub(allowsListeners: true, logsDirectory: paths.logsURL)
         self.runtime = runtime
+        self.rfbClient = rfbClient
         self.designProfile = designProfile
         self.designJobExecutor = designJobExecutor
         ledger = try SQLiteLedger(url: paths.databaseURL)
@@ -250,8 +253,13 @@ final class DaemonRouter: Sendable {
     /// Console availability does not prove the guest inspection agent is installed.
     /// The hint only controls unsolicited requests. Explicit inspection still runs.
     func withInspectionPolicy(_ result: JSONValue, session: Session, started: LiveSession? = nil) -> JSONValue {
+        guard case .object(var row) = result else { return result }
+        if let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session)),
+           live.metadata["transport"] == RealMachineRFBClient.transportTag {
+            row["autoInspection"] = .bool(false)
+            return .object(row)
+        }
         guard session.platform == .linux || session.platform == .windows,
-              case .object(var row) = result,
               let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session)) else { return result }
         row["autoInspection"] = .bool(faber_auto_inspect_v1(live.metadata["transport"] == "qemu-rfb",
             live.metadata["vmPID"] != nil, session.platform == .windows,
@@ -288,6 +296,8 @@ final class DaemonRouter: Sendable {
                       request.viewport.map({ faber_open_viewport_v1($0.count, Int64($0.first ?? 0), Int64($0.last ?? 0)) }) != false
                 else { throw JSONRPCError.invalid() }
                 return try withOwnership(request.platform) { try startSession(request) }
+            case "session.connect_rfb":
+                return try connectRealMachineRFB(value)
             case "doctor":
                 struct Options: Decodable { let platform: String?; let deep, fix: Bool? }
                 let options = try value.decode(Options.self)
@@ -1007,16 +1017,21 @@ final class DaemonRouter: Sendable {
                     }
                 }
                 var remoteLinux = false
+                var isExternalRFB = false
                 // Live registration is required for a fresh frame above. An existing
                 // epoch-matched frame remains subscribable during reattachment.
-                if current.platform == .linux, let sessions = runtime as? RuntimeSessions,
+                if let sessions = runtime as? RuntimeSessions,
                    let guest = try? sessions.nativeGuest(current) {
-                    remoteLinux = !guest.host.isEmpty && guest.host != "local"
+                    if current.platform == .linux {
+                        remoteLinux = !guest.host.isEmpty && guest.host != "local"
+                    }
+                    isExternalRFB = guest.metadata["transport"] == RealMachineRFBClient.transportTag
                 }
                 let peer = DaemonServer.requestPeer
                 let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
                                                        peer: peer, dedicated: peer == nil || preference.binding == .token)
-                if Self.needsPreviewProducer(current.platform, device: current.device, remote: remoteLinux), runtime is RuntimeSessions {
+                if (isExternalRFB || Self.needsPreviewProducer(current.platform, device: current.device, remote: remoteLinux)),
+                   runtime is RuntimeSessions {
                     startPreview(id)
                 }
                 return subscription
@@ -1149,5 +1164,68 @@ final class DaemonRouter: Sendable {
             payloadLen: UInt32(bytes.count))
         try media.publish(MediaFrame(header: header, payload: bytes))
         return clean
+    }
+
+    /// Connects to an external real-machine VNC/RFB endpoint, registers the `tcp-rfb` session
+    /// with zero credential persistence, and publishes the initial decoded frame into `MediaHub`.
+    private func connectRealMachineRFB(_ value: JSONValue) throws -> JSONValue {
+        struct Request: Decodable {
+            let host: String
+            let port: Int
+            let targetId: String?
+            let platform: FaberPlatform?
+            let manifestPath: String?
+            let ephemeralPassword: String?
+        }
+        let request = try value.decode(Request.self)
+        let endpoint = try RealMachineRFBEndpoint(host: request.host, port: request.port)
+        let platform = request.platform ?? .macos
+        let livePlatform = LivePlatform(rawValue: platform.rawValue) ?? .macos
+        let trimmedTarget = request.targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetId = (trimmedTarget?.isEmpty == false) ? trimmedTarget! : RealMachineRFBClient.targetId(for: endpoint)
+
+        let (frame, rfbResult) = try rfbClient.exchange(
+            endpoint: endpoint,
+            ephemeralPassword: request.ephemeralPassword
+        )
+
+        let live = RealMachineRFBClient.makeExternalSession(
+            endpoint: endpoint,
+            platform: livePlatform,
+            targetId: targetId
+        )
+        if let password = request.ephemeralPassword, !password.isEmpty {
+            RealMachineRFBEphemeralSecrets.shared.store(password, for: live.sessionId)
+        }
+        if let sessions = runtime as? RuntimeSessions {
+            try sessions.registerExternalRFBSession(live, targetId: targetId)
+        }
+
+        let record = try ledger.startSession(
+            targetId: targetId,
+            platform: platform,
+            device: endpoint.displayAddress,
+            posture: "desktop",
+            captureKind: frame.captureKind,
+            sessionId: live.sessionId,
+            manifestPath: request.manifestPath
+        )
+        let now = DispatchTime.now().uptimeNanoseconds
+        try rfbClient.publishFrame(
+            to: media,
+            session: record,
+            seq: now,
+            frame: frame,
+            width: rfbResult.width,
+            height: rfbResult.height
+        )
+
+        guard case .object(var row) = try JSONValue(encoding: record) else {
+            throw JSONRPCError.invalid("Failed to encode external RFB session summary.")
+        }
+        if rfbResult.width > 0 && rfbResult.height > 0 {
+            row["viewport"] = try JSONValue(encoding: [Int(rfbResult.width), Int(rfbResult.height)])
+        }
+        return withInspectionPolicy(.object(row), session: record, started: live)
     }
 }
