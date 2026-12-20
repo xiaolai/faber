@@ -857,12 +857,12 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "0f21bb704fa358ddac9ed33ab5bafb4e3df5ffd1d225ba2af5dd5274456ccc3f"
+    "sha256": "90c3ec303bfdcf9ec99834cec211b0ddcbf7e3792a1655105560d3d320660b55"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
     "role": "adapter",
-    "sha256": "b5ba0512704ed5d7a2a661e05bee4030ff88eefe00664fc57a7b5e074cc43c9a"
+    "sha256": "36ad72df07c17fd94ab68707337532574fbedba7143df11a95b6f0fafe3595eb"
   },
   "Sources/FaberDaemonCore/GuestScheduling.swift": {
     "reason": "Adapts checkpoint and queue states to Rust, validates wire tags and decodes selected effects.",
@@ -967,7 +967,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "5a1305f8d17083c8193b27d9c276258aa617a2dc0480f11af3aac26d17532034"
+    "sha256": "69f43412f96ebcd3d03a6732224680c0620fcd1ac4bc07b11b1a9f1e45aea9de"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1627,7 +1627,7 @@
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
     "role": "contract",
-    "sha256": "f8a34246121ad84a32b41c95ba3309b2e0f6720702d464133d5a639536c2cbcd"
+    "sha256": "5891985f0430f79c11b946b2d804d1afdc8c0cc4c4a4d5fa82ef7c0bd510224e"
   },
   "Sources/FaberRust/include/FaberRust.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

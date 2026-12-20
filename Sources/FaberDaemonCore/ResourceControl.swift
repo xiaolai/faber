@@ -834,6 +834,13 @@ public final class GuestScheduler: Sendable {
         do {
             if error is VerifiedBrowserRollback {
                 try confirmSessionExit(leaseId: leaseId, releaseHost: true)
+            } else if confirmed && rollback == nil {
+                try stateLock.withLock {
+                    guard let record = try store.record(leaseId: leaseId) else {
+                        throw GuestReservationStore.Failure.notFound(leaseId)
+                    }
+                    _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true, preLaunch: true)
+                }
             } else {
                 _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
             }
@@ -1022,7 +1029,7 @@ public final class GuestScheduler: Sendable {
                 do {
                     _ = try governor.admitWorkload(budget, at: targetURL, activeForegroundJob: activeFG)
                 } catch {
-                    _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true)
+                    _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true, preLaunch: true)
                     throw error
                 }
                 let lease = GuestLease(
@@ -1684,11 +1691,12 @@ public final class GuestScheduler: Sendable {
         record: GuestReservationStore.Record,
         releaseHostIfIdle: Bool,
         expectedLiveStop: GuestReservationStore.Record? = nil,
-        verified: Bool = true
+        verified: Bool = true,
+        preLaunch: Bool = false
     ) throws -> [GuestLease] {
         let key = Self.guestKey(host: record.host, guest: record.guest)
         guard let plan = try store.settle(record, verified: verified, releaseHostIfIdle: releaseHostIfIdle,
-                                          expectedLiveStop: expectedLiveStop) else { return [] }
+                                          expectedLiveStop: expectedLiveStop, preLaunch: preLaunch) else { return [] }
         if plan == .retain {
             state.withLock { s in
                 if let lease = s.activeLeases[record.leaseId] {
