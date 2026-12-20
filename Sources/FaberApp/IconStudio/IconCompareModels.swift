@@ -90,13 +90,7 @@ struct IconCompareItem: Identifiable, Equatable {
 }
 
 /// Layout density preset controlling synchronized icon tile size & grid columns in Compare mode.
-enum IconCompareLayoutDensity: String, CaseIterable, Identifiable, Sendable {
-    case compact
-    case comfortable
-    case large
-
-    var id: String { rawValue }
-
+extension IconCompareLayoutDensity {
     var displayName: String {
         switch self {
         case .compact: return "Compact"
@@ -131,14 +125,7 @@ enum IconCompareLayoutDensity: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Synchronized backdrop applied behind every icon tile in Compare mode.
-enum IconCompareBackdrop: String, CaseIterable, Identifiable, Sendable {
-    case checkerboard
-    case light
-    case dark
-    case wallpaper
-
-    var id: String { rawValue }
-
+extension IconCompareBackdrop {
     var displayName: String {
         switch self {
         case .checkerboard: return "Grid"

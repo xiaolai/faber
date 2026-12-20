@@ -359,22 +359,28 @@ package final class IconWorkspace {
 
     @discardableResult
     package func moveLayer(id: UUID, by delta: Int) -> Bool {
-        guard delta != 0,
-              let sourceIndex = project.foregroundLayers.firstIndex(where: { $0.id == id }) else {
-            return false
-        }
-        let count = project.foregroundLayers.count
-        let destination: Int
-        if delta < 0 {
-            let maxUp = sourceIndex
-            let step = delta == Int.min ? maxUp : min(maxUp, -delta)
-            destination = sourceIndex - step
-        } else {
-            let maxDown = max(0, count - 1 - sourceIndex)
-            let step = min(maxDown, delta)
-            destination = min(count, sourceIndex + step + 1)
-        }
-        return moveLayers(from: IndexSet(integer: sourceIndex), to: destination)
+        let layers = project.foregroundLayers
+        guard let source = layers.firstIndex(where: { $0.id == id }) else { return false }
+        let destination = faber_icon_layer_gap_v1(source, layers.count, Int64(delta))
+        return destination >= 0 && moveLayers(from: IndexSet(integer: source), to: destination)
+    }
+
+    package func restoreLayerOrder(_ ids: [UUID]) -> Bool {
+        let layers = project.foregroundLayers
+        let indices = ids.map { id in layers.firstIndex { $0.id == id } ?? layers.count }
+        guard faber_icon_restore_order_v1(indices, indices.count, layers.count) else { return false }
+        project.foregroundLayers = indices.map { layers[$0] }
+        return true
+    }
+
+    package func loadComparisonBundle(_ url: URL) throws {
+        let bundle = try AppleIconBundleCodec.read(from: url)
+        let restored = AppleIconBundleCodec.reconstructProject(from: bundle, name: url.deletingPathExtension().lastPathComponent)
+        beginDocument()
+        project = restored
+        assets = bundle.assets
+        selectedLayerID = restored.foregroundLayers.first?.id
+        hiddenLayerIDs = []
     }
 
     package func deleteLayer(_ id: UUID) {

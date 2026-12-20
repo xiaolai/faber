@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Comparison and layer order</title>
+<style>body{font:18px system-ui;margin:4em auto;max-width:43em;color:#173551}th,td{border-bottom:1px solid #889eaa;padding:.6em;text-align:left}</style>
+<h1>Comparison board</h1><h2>Loop map</h2>
+<p>CLI, MCP or Studio → read shared state → Rust transition → atomic save → present committed rows</p>
+<h2>Escalation matrix</h2><table>
+<tr><th>Operation</th><th>Condition</th></tr><tr><td>0 · Pick or pin</td><td>Known UUID</td></tr>
+<tr><td>1 · Remove or restore</td><td>Known and unprotected</td></tr>
+<tr><td>2 · Insert</td><td>Unique identity and path</td></tr>
+<tr><td>3 · Survive clear</td><td>Pinned or live studio</td></tr></table>
+<h2>Storyboards</h2><p>Pin → stable partition → clear → retain pinned tiles and live ID. Layer move → clamp distance to available slots → update selection through the shared editor. Failed writes leave the prior board visible.</p>

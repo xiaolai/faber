@@ -264,6 +264,36 @@ struct LayerReorderAndIconCompareTests {
         }
     }
 
+    @Test("Studio edits preserve concurrent CLI changes and refuse corrupt state")
+    @MainActor
+    func interleavedComparisonEdits() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let vm = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: true, sessionDirectoryURL: dir)
+        let url = vm.comparisonBoardStateURL
+        #expect(vm.loadComparisonBoardState())
+        let live = try #require(vm.comparisonItems.first)
+        let image = Self.makeSolidCGImage(r: 0.2, g: 0.4, b: 0.8)
+        let snap = try #require(vm.addComparisonImage(image, title: "Snapshot"))
+        _ = try IconComparisonBoard.update(at: url) { state in
+            #expect(IconComparisonBoard.togglePin(id: snap.id, in: &state))
+        }
+        vm.togglePinComparisonItem(live.id)
+        vm.moveComparisonItem(snap.id, by: Int.min)
+        vm.clearUnpinnedComparisonItems()
+        let saved = try IconComparisonBoard.loadState(from: url)
+        #expect(saved.items.map(\.id) == [snap.id, live.id])
+        #expect(saved.items.map(\.id) == vm.comparisonItems.map(\.id))
+        #expect(saved.selectedItemID == snap.id)
+        #expect(saved.items.first?.isPinned == true)
+        let broken = Data("broken".utf8)
+        try broken.write(to: url, options: .atomic)
+        vm.removeComparisonItem(snap.id)
+        #expect(vm.errorMessage != nil)
+        #expect(vm.comparisonItems.count == 2)
+        #expect(try Data(contentsOf: url) == broken)
+    }
+
     // MARK: - Multi-Icon Comparison Tests (>3 Icons)
 
     @Test("Multi-icon Compare lifts 3-icon cap and holds 8+ icons with pin ordering and deduplication")

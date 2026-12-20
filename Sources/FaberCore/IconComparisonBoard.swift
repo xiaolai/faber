@@ -1,3 +1,5 @@
+import Darwin
+import FaberRust
 import AppKit
 import CoreGraphics
 import Foundation
@@ -71,7 +73,37 @@ public struct IconCompareBoardState: Codable, Equatable, Sendable {
 
     /// Items ordered with pinned entries anchored at the front while preserving relative order.
     public var orderedItems: [IconCompareRecord] {
-        items.filter(\.isPinned) + items.filter { !$0.isPinned }
+        var view = self
+        _ = view.apply(.order)
+        return view.items
+    }
+
+    fileprivate enum Operation: UInt8 {
+        case order, select, pin, remove, clear, append, snapshot, live, move, deselect
+    }
+
+    /// Rust returns source indices, the selected output slot, and an optional pin edit.
+    @discardableResult
+    fileprivate mutating func apply(_ op: Operation, id: UUID? = nil, candidate: IconCompareRecord? = nil,
+                                    delta: Int = 0) -> Bool {
+        let n = items.count
+        let flags: [UInt8] = items.map { ($0.isPinned ? 1 : 0) | ($0.kind == .liveStudio ? 2 : 0) }
+        let target = items.firstIndex { row in
+            row.id == id || row.id == candidate?.id ||
+                (row.sourcePath != nil && row.sourcePath == candidate?.sourcePath)
+        } ?? n
+        let selected = items.firstIndex { $0.id == selectedItemID } ?? n
+        var order = [Int](repeating: 0, count: n + 1)
+        let result = faber_icon_compare_v1(op.rawValue, flags, n, target, selected, Int64(delta), &order)
+        guard result.ok, result.count <= order.count, result.selection <= result.count else { return false }
+        var source = items
+        if let candidate { source.append(candidate) }
+        let indices = order.prefix(result.count)
+        guard indices.allSatisfy(source.indices.contains) else { return false }
+        if source.indices.contains(result.toggle) { source[result.toggle].isPinned.toggle() }
+        items = indices.map { source[$0] }
+        selectedItemID = result.selection < items.count ? items[result.selection].id : nil
+        return true
     }
 }
 
@@ -86,11 +118,14 @@ public enum IconComparisonBoard {
     /// Loads board state fail-closed: returns an empty board only when the file does not exist;
     /// throws on I/O or JSON decoding errors so corrupt state is never silently overwritten.
     public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return IconCompareBoardState()
+        let data: Data
+        do { data = try Data(contentsOf: url) }
+        catch CocoaError.fileReadNoSuchFile { return IconCompareBoardState() }
+        let state = try JSONDecoder().decode(IconCompareBoardState.self, from: data)
+        guard state.schemaVersion == 1, Set(state.items.map(\.id)).count == state.items.count else {
+            throw CocoaError(.fileReadCorruptFile)
         }
-        let data = try Data(contentsOf: url)
-        return try JSONDecoder().decode(IconCompareBoardState.self, from: data)
+        return state
     }
 
     public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
@@ -100,6 +135,26 @@ public enum IconComparisonBoard {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(state)
         try data.write(to: url, options: .atomic)
+    }
+
+    /// Serialize CLI and Studio edits across processes. A nil URL is an in-memory preview.
+    package static func update(at url: URL?, initial: IconCompareBoardState = .init(),
+                               change: (inout IconCompareBoardState) throws -> Void) throws -> IconCompareBoardState {
+        guard let url else {
+            var state = initial
+            try change(&state)
+            return state
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let lock = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { close(lock) }
+        guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        var state = try loadState(from: url)
+        let previous = state
+        try change(&state)
+        if previous != state { try saveState(state, to: url) }
+        return state
     }
 
     /// Persists a snapshot `CGImage` as PNG alongside the board state file so both CLI and GUI can inspect it.
@@ -184,12 +239,10 @@ public enum IconComparisonBoard {
     /// Adds file URLs to a board state (skipping duplicate paths), returning newly added records and images.
     @discardableResult
     public static func addFiles(_ urls: [URL], to state: inout IconCompareBoardState) -> [(IconCompareRecord, CGImage)] {
-        var existingPaths = Set(state.items.compactMap(\.sourcePath))
         var added: [(IconCompareRecord, CGImage)] = []
         for url in urls {
             let standardized = url.standardizedFileURL
             let path = standardized.path
-            guard !existingPaths.contains(path) else { continue }
             guard let image = decodeImage(from: standardized) else { continue }
             let ext = standardized.pathExtension.uppercased()
             let record = IconCompareRecord(
@@ -201,8 +254,7 @@ public enum IconComparisonBoard {
                 sourcePath: path,
                 isPinned: false
             )
-            state.items.append(record)
-            existingPaths.insert(path)
+            guard state.apply(.append, candidate: record) else { continue }
             added.append((record, image))
         }
         return added
@@ -210,38 +262,69 @@ public enum IconComparisonBoard {
 
     @discardableResult
     public static func select(id: UUID?, in state: inout IconCompareBoardState) -> Bool {
-        if let id {
-            guard state.items.contains(where: { $0.id == id }) else { return false }
-        }
-        state.selectedItemID = id
-        return true
+        state.apply(id == nil ? .deselect : .select, id: id)
     }
 
     @discardableResult
     public static func togglePin(id: UUID, in state: inout IconCompareBoardState) -> Bool {
-        guard let index = state.items.firstIndex(where: { $0.id == id }) else { return false }
-        state.items[index].isPinned.toggle()
-        return true
+        state.apply(.pin, id: id)
     }
 
     @discardableResult
     public static func remove(id: UUID, from state: inout IconCompareBoardState) -> Bool {
-        guard let index = state.items.firstIndex(where: { $0.id == id }) else { return false }
-        if state.items[index].kind == .liveStudio && state.items.count == 1 {
-            return false
-        }
-        state.items.remove(at: index)
-        if state.selectedItemID == id {
-            state.selectedItemID = nil
-        }
-        return true
+        state.apply(.remove, id: id)
     }
 
     public static func clearUnpinned(in state: inout IconCompareBoardState) {
-        state.items.removeAll { !$0.isPinned }
-        if let selected = state.selectedItemID,
-           !state.items.contains(where: { $0.id == selected }) {
-            state.selectedItemID = nil
+        state.apply(.clear)
+    }
+
+    package static func move(_ id: UUID, by delta: Int, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(.move, id: id, delta: delta)
+    }
+
+    package static func ensureLive(title: String, size: Int, in state: inout IconCompareBoardState) {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = name.isEmpty ? "Current Icon" : name
+        let live = IconCompareRecord(title: label, subtitle: "Live Studio", pixelWidth: size,
+                                     pixelHeight: size, kind: .liveStudio, isPinned: true)
+        if !state.apply(.live, candidate: live), let i = state.items.firstIndex(where: { $0.kind == .liveStudio }) {
+            state.items[i].title = label
+            state.items[i].pixelWidth = size
+            state.items[i].pixelHeight = size
         }
     }
+
+    package static func append(_ record: IconCompareRecord, in state: inout IconCompareBoardState) -> Bool {
+        state.apply(.append, candidate: record)
+    }
+
+    package static func snapshot(_ image: CGImage, title: String?, subtitle: String = "Snapshot", pinned: Bool = false,
+                                 at url: URL?, in state: inout IconCompareBoardState) throws -> IconCompareRecord {
+        let id = UUID()
+        let path = try url.map { try writeSnapshotPNG(image, id: id, relativeTo: $0) }
+        let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let number = state.items.lazy.filter { $0.kind == .snapshot }.count + 1
+        let record = IconCompareRecord(id: id, title: label.isEmpty ? "Snapshot #\(number)" : label, subtitle: subtitle,
+            pixelWidth: image.width, pixelHeight: image.height, kind: .snapshot, sourcePath: path?.path, isPinned: pinned)
+        guard state.apply(.snapshot, candidate: record) else { throw CocoaError(.fileWriteUnknown) }
+        return record
+    }
+}
+
+package enum IconCompareLayoutDensity: String, CaseIterable, Identifiable, Sendable {
+    case compact
+    case comfortable
+    case large
+
+    package var id: String { rawValue }
+}
+
+package enum IconCompareBackdrop: String, CaseIterable, Identifiable, Sendable {
+    case checkerboard
+    case light
+    case dark
+    case wallpaper
+
+    package var id: String { rawValue }
 }
