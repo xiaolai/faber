@@ -577,7 +577,8 @@ struct RuntimeSessions: SessionRuntime {
                     $0.sessionId != live.sessionId && $0.platform == platform &&
                         ($0.metadata["vmName"] == name || $0.host == live.host)
                 }
-                let external = try externallyOwned(live, name: name)
+                // Detaching a peer never needs permission to control the guest.
+                let external = try !shared && externallyOwned(live, name: name)
                 // The external launcher remains a peer even after the last console detaches.
                 let plan = AdapterWorkflow.guestShutdown(remote: false, managed: true, shared: shared || external)
                 guard plan == .stop || plan == .detach else { throw JSONRPCError.offline("Invalid Windows shutdown plan.") }

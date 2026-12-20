@@ -274,6 +274,14 @@ struct RuntimeRegressionTests {
         var vm = LocalVMManager(executor: ListenerProbe(owners: "p23456\n"), vmRootDirectory: root)
         vm.qemu = process
         let runtime = RuntimeSessions(paths: paths, windows: vm)
+        let config = root.appendingPathComponent("windows/guest.json")
+        try Data("invalid".utf8).write(to: config)
+        #expect(try runtime.stop(sessions[0]) == .detached)
+        #expect(throws: DecodingError.self) { try runtime.stop(sessions[1]) }
+        #expect(try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: registry)).map(\.sessionId) == [sessions[1].session])
+        #expect(process.sent.isEmpty)
+        try FileManager.default.removeItem(at: config)
+        try JSONEncoder().encode(entries).write(to: registry)
         let stopped = try await withThrowingTaskGroup(of: Bool.self) { group in
             for session in sessions {
                 group.addTask { try runtime.stop(session) == .stopped }
