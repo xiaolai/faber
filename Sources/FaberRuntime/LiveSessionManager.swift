@@ -241,6 +241,24 @@ public final class LiveSessionManager: Sendable {
         windowsOwner: LocalVMManager? = nil,
         prepareRegistration: ((LiveSession) throws -> [String: String])? = nil
     ) throws -> LiveSession {
+        do {
+            return try startReserved(platform: platform, options: options, targetId: targetId, source: source,
+                                     windowsOwner: windowsOwner, prepareRegistration: prepareRegistration)
+        } catch let rollback as VerifiedGuestRollback {
+            throw rollback.failure
+        }
+    }
+
+    /// Only the scheduler consumes the teardown receipt. Other clients keep
+    /// the original adapter error and its structured diagnostics.
+    package func startReserved(
+        platform: LivePlatform,
+        options: LiveStartOptions = LiveStartOptions(),
+        targetId: String? = nil,
+        source: String = "cli",
+        windowsOwner: LocalVMManager? = nil,
+        prepareRegistration: ((LiveSession) throws -> [String: String])? = nil
+    ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
         let resolvedHost = try runnerRegistry.resolvedHost(
             for: platform, explicitHost: LiveSessionStore.normalizedOptional(options.host)

@@ -468,7 +468,7 @@ struct RuntimeSessions: SessionRuntime {
                     }
                 }
             }
-            return try manager.start(platform: platform, options: options, targetId: request.targetId,
+            return try manager.startReserved(platform: platform, options: options, targetId: request.targetId,
                                      source: "studio", windowsOwner: windows, prepareRegistration: prepare)
         }
     }

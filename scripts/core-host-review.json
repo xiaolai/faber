@@ -422,7 +422,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Routes CLI launch failures and owned teardown evidence to the shared scheduler.",
     "role": "transport",
-    "sha256": "9cda0463b6a941836464e130df712cf0a6ce63ebaeb0b38e486d82edba1f1591"
+    "sha256": "b8e6d2dde78d26ea1c249c19651552d6cc9b885753ab8d083931fcdb8e86dde9"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -990,9 +990,9 @@
     "sha256": "bfd100e412e9c5520f0f6332a7c515d52506d84fb4368dccc6430fb7600a6866"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Obtains native or browser frame data from the bound driver, including on reopen.",
+    "reason": "Starts managed guests through the reservation-aware entry point and retains native frame bindings.",
     "role": "adapter",
-    "sha256": "f75b5ce117d7e10c68d72d35c8a4b305ec19004208ae77c2aea89cec0f276d47"
+    "sha256": "081d03d4d6a2c17033ad508838ea452608da3de8c1ef424613525f48e6c9067e"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1297,7 +1297,7 @@
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
     "role": "adapter",
-    "sha256": "a6ebb7250666ccce565cb331005075fa1b68aca5ce3e4a4c84d138b289a7e17a"
+    "sha256": "7be1d658b875ffe3a142d688020adc8431c9124cb596b22e06f566b1269e5dfc"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
@@ -1402,7 +1402,7 @@
   "Sources/FaberRuntime/LiveSessionManager.swift": {
     "reason": "Propagates owned startup rollback evidence before registration and binds managed Windows displays.",
     "role": "adapter",
-    "sha256": "ca5944e639f76e0f98c0f6fa90ffc0722fffe27772d4f6e7bcb39ab106f124a8"
+    "sha256": "f1ad268b4714bdc4047db08aa868a127776cc4bf6ce4768ea6ac772f931eccde"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust manifest identity, normalization and binding decisions.",

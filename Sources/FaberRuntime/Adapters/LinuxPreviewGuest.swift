@@ -190,6 +190,7 @@ enum LinuxPreviewGuest {
     if [ "$tries" -gt 0 ]; then sleep 0.10; fi
     test "$(systemctl --user show faber-sway.service -p MainPID --value)" = "$pid"
     active_keyboard
+    has_keyboard
     """
 
     static let pointerSetup = """

@@ -587,16 +587,22 @@ extension MobileObservationTests {
         #expect(harmony.stopped == 1 && !harmony.unsafeStop)
     }
 
-    @Test("Failed session registration rolls back the new process and preserves the registry")
-    func failedRegistration() throws {
+    @Test("Failed session registration preserves the registry and public error", arguments: [true, false])
+    func failedRegistration(reserved: Bool) throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "sessions.json")
         let probe = StartupProbe()
         probe.poisonRegistry = file
         let manager = LiveSessionManager(executor: probe, sessionsFileURL: file)
-        #expect(throws: VerifiedGuestRollback.self) {
-            try manager.start(platform: .android, options: .init(device: "avd:Fold"), source: "studio")
+        if reserved {
+            #expect(throws: VerifiedGuestRollback.self) {
+                try manager.startReserved(platform: .android, options: .init(device: "avd:Fold"), source: "studio")
+            }
+        } else {
+            #expect(throws: LiveRuntimeError.self) {
+                try manager.start(platform: .android, options: .init(device: "avd:Fold"), source: "studio")
+            }
         }
         #expect(probe.stopped == 1 && !probe.unsafeStop)
         #expect(try Data(contentsOf: file) == Data("unreadable".utf8))

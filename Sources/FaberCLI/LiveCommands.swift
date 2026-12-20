@@ -404,7 +404,7 @@ enum LiveCommands {
             }
             let session: LiveSession
             do {
-                session = try manager.start(
+                session = try manager.startReserved(
                     platform: platform,
                     options: LiveStartOptions(
                         device: resolvedDevice,

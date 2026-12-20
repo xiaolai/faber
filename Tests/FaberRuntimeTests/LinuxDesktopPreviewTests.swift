@@ -353,8 +353,8 @@ struct LinuxDesktopPreviewTests {
             test -e "$XDG_RUNTIME_DIR/active"
         }
         systemd-run() {
-            test "$4" = --unit=faber-keyboard
-            test "$5" = --property=BindsTo=faber-sway.service
+            test "$4" = --unit=faber-keyboard || return 1
+            test "$5" = --property=BindsTo=faber-sway.service || return 1
             test "$6" = --property=After=faber-sway.service || return 1
             test "${10}" = hold || return 1
             test "$MODE" != broken || return 1
@@ -363,6 +363,7 @@ struct LinuxDesktopPreviewTests {
             if [ "$MODE" = raced ]; then return 1; fi
         }
         swaymsg() {
+            if [ "$MODE" = lost ] && [ -f "$XDG_RUNTIME_DIR/settled" ]; then CAP=1; fi
             printf '[{"name":"seat0","capabilities":%s}]' "$CAP"
         }
         sleep() {
@@ -379,6 +380,9 @@ struct LinuxDesktopPreviewTests {
                 server.bind(f"{d}/sway-ipc.{os.getuid()}.123.sock")
                 assert run("broken") != 0
                 assert run("died") != 0
+                assert run("lost") != 0
+                os.unlink(d+"/active")
+                os.unlink(d+"/settled")
                 assert run("raced") == 0
                 assert os.path.exists(d+"/settled")
                 os.unlink(d+"/settled")
