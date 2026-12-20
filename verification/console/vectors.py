@@ -34,6 +34,8 @@ def reproduce(model):
     output = subprocess.check_output([model], input=data, text=True, timeout=60).splitlines()
     if len(output) != len(rows) or any(len(row.split()) != 110 for row in output):
         raise ValueError("Incomplete console model")
+    if any(row.split()[-2] not in tuple("0123456") or row.split()[-1] not in ("0", "1") for row in output):
+        raise ValueError("Invalid console model output")
     steps = "".join(row.split()[-2] for row in output[:count])
     shapes = "".join(row.split()[-1] for row in output[count:])
     return dict(version=1, inputsSha256=digest(data.encode()), steps=steps, shapes=shapes)

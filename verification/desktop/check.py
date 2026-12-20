@@ -17,7 +17,8 @@ def check():
     expected = json.loads(raw)
     if len(expected) != 2064:
         raise ValueError('Incomplete desktop vector coverage')
-    original = SOURCE.read_text()
+    raw_source = SOURCE.read_bytes()
+    original = raw_source.decode('utf-8')
     variants = {'production': original}
     for event in range(4):
         key = f'({event}, true, true, true)'
@@ -29,7 +30,7 @@ def check():
             variants[f'{event}-{field}'] = original.replace(key, '(' + ', '.join(bits) + ')')
     if original.count('_ => 0,') != 1:
         raise ValueError('Expected one reserved-event arm')
-    variants['reserved'] = original.replace('_ => 0,', '_ => 1,')
+    variants['reserved'] = original.replace('_ => 0,', '(4..=255, _, _, _) => 1, _ => 0,')
     expr = '!(qemu_rfb && bound_pid && (windows || linux_console_only))'
     if original.count(expr) != 1:
         raise ValueError('Expected one automatic inspection predicate')
@@ -53,7 +54,7 @@ def check():
                 raise ValueError(f'Surviving desktop mutant {name}')
             else:
                 killed[name] = delta[0]
-    print(json.dumps(dict(sourceSha256=hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
+    print(json.dumps(dict(sourceSha256=hashlib.sha256(raw_source).hexdigest(),
                           vectorsSha256=pin, cases=len(expected), divergences=0, rejected=killed)))
 
 

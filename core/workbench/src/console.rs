@@ -87,7 +87,7 @@ mod tests {
             assert!(!region(0., 0., bad, 1., 1));
             assert!(!region(0., 0., 1., bad, 1));
         }
-        assert!(!region(1., 0., f64::EPSILON, 0.1, 1));
+        assert!(!region(1., 0., f64::MIN_POSITIVE, 0.1, 1));
         assert!(!region(0., 0.75, 0.5, 0.26, 1));
         assert!(!region(0., 0., 0., 0.5, 1));
         assert!(!region(0., 0., 0.5, 0., 1));

@@ -1,5 +1,6 @@
 """Replay immutable Rattle vectors against the production source and live mutants."""
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -24,6 +25,7 @@ MUTATIONS = {
     "oversizedNote": ("1..=4096", "1..=4097"),
     "outside": ("inside && (point || area)", "(point || area)"),
     "oneDimensional": ("w > 0.0 && h > 0.0", "w > 0.0 || h > 0.0"),
+    "roundedEdge": ("(length == 0. || start < 1.)", "true"),
     "uncheckedY": ("axis(x, w) && axis(y, h)", "axis(x, w)"),
 }
 
@@ -37,13 +39,16 @@ def compile_and_run(folder, source):
 
 
 def compare(model):
-    if digest(FROZEN.read_bytes()) != VECTOR_SHA:
+    frozen = FROZEN.read_bytes()
+    if digest(frozen) != VECTOR_SHA:
         raise ValueError("Unreviewed console vectors")
-    vectors = json.loads(FROZEN.read_bytes())
+    vectors = json.loads(frozen)
     if reproduce(model) != vectors:
         raise ValueError("Console model diverges from frozen vectors")
     shapes = vectors["shapes"]
-    expected = [vectors["steps"], shapes, "".join(shapes[8+i] for i in (6,6,5,4,4,1,1,2,2))]
+    # Concrete cases select the predicate bits and size rows independently.
+    indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29)
+    expected = [vectors["steps"], shapes, "".join(shapes[i] for i in indices)]
     source = SOURCE.read_bytes()
     mutants = {}
     with tempfile.TemporaryDirectory() as tmp:
@@ -57,7 +62,7 @@ def compare(model):
                 raise ValueError("Mutation must match exactly once: " + name)
             changed = source.replace(before.encode(), after.encode())
             observed, built = compile_and_run(folder, changed)
-            if list(map(len, observed)) != [4096, 40, 9]:
+            if list(map(len, observed)) != [4096, 40, 16]:
                 raise ValueError("Malformed mutant output: " + name)
             differences = [i for i, (a,b) in enumerate(zip("".join(expected), "".join(observed))) if a != b]
             if not differences:
@@ -65,21 +70,30 @@ def compare(model):
             mutants[name] = dict(sourceSha256=digest(changed), binarySha256=built,
                                  firstDifference=differences[0], differences=len(differences))
     return dict(sourceSha256=digest(source), vectorsSha256=VECTOR_SHA, binarySha256=binary,
-                transitionCases=4096, regionCases=40, geometryCases=9, divergences=0, rejected=mutants)
+                transitionCases=4096, regionCases=40, geometryCases=16, divergences=0, rejected=mutants)
+
+
+def valid_sha(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
 
 
 def validate(receipt):
+    if not isinstance(receipt, dict) or not valid_sha(receipt.get("binarySha256")) or not isinstance(receipt.get("rejected"), dict):
+        raise ValueError("Invalid console digest or mutation set")
     if (receipt.get("sourceSha256") != digest(SOURCE.read_bytes())
             or receipt.get("vectorsSha256") != VECTOR_SHA or digest(FROZEN.read_bytes()) != VECTOR_SHA
-            or [receipt.get(k) for k in ("transitionCases","regionCases","geometryCases","divergences")] != [4096,40,9,0]
+            or [receipt.get(k) for k in ("transitionCases","regionCases","geometryCases","divergences")] != [4096,40,16,0]
             or receipt.get("rejected", {}).keys() != MUTATIONS.keys()):
         raise ValueError("Incomplete console assurance receipt")
     for name, (before, after) in MUTATIONS.items():
         result = receipt["rejected"][name]
+        if not isinstance(result, dict) or not valid_sha(result.get("binarySha256")):
+            raise ValueError("Invalid mutant digest for " + name)
+        first, count = result.get("firstDifference"), result.get("differences")
         changed = SOURCE.read_bytes().replace(before.encode(), after.encode())
         if (result.get("sourceSha256") != digest(changed) or changed == SOURCE.read_bytes()
-                or not 0 < result.get("differences", 0) <= 4145
-                or not 0 <= result.get("firstDifference", -1) < 4145
+                or type(first) is not int or type(count) is not int
+                or first < 0 or count <= 0 or first + count > 4152
                 or result.get("binarySha256") == receipt.get("binarySha256")):
             raise ValueError("Missing console counterexample for " + name)
 
