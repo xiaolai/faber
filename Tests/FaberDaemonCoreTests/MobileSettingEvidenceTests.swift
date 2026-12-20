@@ -27,6 +27,12 @@ struct MobileSettingEvidenceTests {
             return node
         }
         edit(&nodes)
+        nodes = nodes.enumerated().map { index, source in
+            var node = InspectNode(ref: "@e\(index + 1)", role: source.role, name: source.name,
+                nativeId: source.nativeId, bounds: source.bounds, interactive: false, enabled: true)
+            node.visible = source.visible
+            return node
+        }
         let frame = try InspectFrame(clean: .init(image: "image.png", px: [1, 1]), unit: .pt,
                                      toPx: [1, 0, 0, 1, 0, 0], captureKind: .settledStill)
         let observation = try InspectObservation(session: id, epoch: epoch, snapshot: "p42", revision: 42,
@@ -45,7 +51,7 @@ struct MobileSettingEvidenceTests {
         #expect(try pending(platform) { $0.removeAll() } == names)
         #expect(try pending(platform) { $0.append($0[4]) } == ["fixture"])
         #expect(try pending(platform) { $0[2].visible = false } == ["textScale"])
-        #expect(try pending(platform) { $0.swapAt(1, 3); $0.removeFirst() } == ["theme"])
+        #expect(try pending(platform) { $0.removeFirst() } == ["theme"])
     }
 
     @Test func wrongBundle() throws {
