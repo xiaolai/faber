@@ -33,7 +33,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     private(set) var requestedGuests: [String] = []
     private(set) var subscriptions: [String] = []
     private(set) var inspectedEpochs: [UInt64] = []
-    var beforeInspectionReply: (@MainActor @Sendable () -> Void)?
+    var beforeInspectionReply: (@MainActor @Sendable () async -> Void)?
     var suppliesLinuxInspection = false
     var mediaError: DaemonClientError?
     var disconnect: (@MainActor @Sendable (String) -> Void)?
@@ -307,6 +307,37 @@ struct TargetLifecycleWorkbenchTests {
         #expect(reopened.targets.map(\.id) == model.targets.map(\.id))
     }
 
+    @Test func passiveFreezeDoesNotStealFocusOrEraseSiblingDraft() throws {
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: MockTargetLifecycleBridge(),
+                                    userDefaults: makeIsolatedDefaults())
+        vm.focusTarget("webDesktop")
+        let source = PreviewInputSource(targetID: "webDesktop", session: "live", ticket: UUID(),
+                                        epoch: 1, width: 100, height: 200)
+        vm.guestKeyFocus(source, active: true)
+        vm.isPinModeEnabled = true
+        _ = try #require(vm.beginSmartPin(targetId: "webDesktop", normalizedX: 0.4, normalizedY: 0.2))
+        vm.focusFrozenConsole("macosMain", userInitiated: false)
+        #expect(vm.focusedTargetId == "webDesktop" && vm.focusedGuestKeys == source)
+        #expect(vm.pendingPinDraft?.targetId == "webDesktop" && vm.isPinModeEnabled)
+        vm.focusFrozenConsole("macosMain", userInitiated: true)
+        #expect(vm.focusedTargetId == "macosMain" && vm.focusedGuestKeys == nil)
+        #expect(vm.pendingPinDraft?.targetId == "webDesktop")
+    }
+
+    @Test func reopenedProjectDoesNotReuseFrozenState() throws {
+        let vm = try makeLinuxWorkbench(MockTargetLifecycleBridge())
+        let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
+        vm.targets[index].bindSession("same")
+        let target = vm.targets[index]
+        let console = ConsolePresentation(session: "same", epoch: target.epoch, project: vm.projectContext) { _, _ in
+            throw DaemonClientError.invalidResponse("unused")
+        }
+        vm.consoles[target.id] = console
+        #expect(vm.console(for: target) === console)
+        vm.projectGeneration = UUID()
+        #expect(vm.console(for: target) == nil)
+    }
+
     @Test("A changed scenario or removed target invalidates a pending pin")
     func pinCannotMigrateBetweenScenarios() throws {
         let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: MockTargetLifecycleBridge(),
@@ -499,6 +530,14 @@ struct TargetLifecycleWorkbenchTests {
         #expect(target.sessionDevice == nil)
     }
 
+    @Test func sharingPortValidation() {
+        #expect(ScreenSharingSheet.parsePort(" 5900\n") == 5900)
+        #expect(ScreenSharingSheet.parsePort("65535") == 65535)
+        for invalid in ["", "port", "-1", "0", "65536", "9 9"] {
+            #expect(ScreenSharingSheet.parsePort(invalid) == nil)
+        }
+    }
+
     @Test("Screen Sharing binds only a running named desktop at the selected epoch")
     func sharingDestinations() throws {
         let model = try makeLinuxWorkbench(MockTargetLifecycleBridge())
@@ -515,6 +554,15 @@ struct TargetLifecycleWorkbenchTests {
                 }
                 #expect(selected == id && session == "active" && epoch == 42)
                 #expect(platform == .linux && name == desktop.defaultDevice)
+                target.sessionDevice = "test-desktop"
+                target.autoInspection = false
+                target.bindSession("active")
+                #expect(!target.autoInspection)
+                guard case .guest(_, _, _, _, let selectedDevice) = SharingDestination(target) else {
+                    Issue.record("Missing named Linux session")
+                    continue
+                }
+                #expect(selectedDevice == "test-desktop")
             } else {
                 #expect(SharingDestination(target) == nil)
             }
@@ -580,6 +628,27 @@ struct TargetLifecycleWorkbenchTests {
         bridge.beforeInspectionReply = nil
         await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
         #expect(vm.pendingPinDraft?.snapshot == "snap-3")
+    }
+
+    @Test func livePinOwnsInspectionUntilReply() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = try makeLinuxWorkbench(bridge)
+        let index = try #require(vm.targets.firstIndex { $0.id == "gtk" })
+        vm.targets[index].bindSession("pin-session")
+        vm.targets[index].epoch = 2
+        vm.targets[index].appliedRouteID = "settings"
+        vm.focusTarget("gtk")
+        vm.daemonConnected = true
+        vm.isPinModeEnabled = true
+        bridge.suppliesLinuxInspection = true
+        bridge.beforeInspectionReply = { [weak vm, weak bridge] in
+            bridge?.beforeInspectionReply = nil
+            await vm?.refreshInspectionAndAudit(targetId: "gtk", sessionId: "pin-session", epoch: 2)
+            await vm?.placePin(targetId: "gtk", normalizedX: 0.8, normalizedY: 0.9)
+        }
+        await vm.placePin(targetId: "gtk", normalizedX: 0.2, normalizedY: 0.3)
+        #expect(bridge.inspectedEpochs == [2])
+        #expect(vm.pendingPinDraft?.snapshot == "snap-2")
     }
 
     @Test func livePinInspectsAtPlacementAndRejectsReplacedSnapshot() async throws {
@@ -655,7 +724,7 @@ struct TargetLifecycleWorkbenchTests {
         #expect(bridge.inputRequests.map(\.action) == inputs)
         #expect(bridge.inputRequests.allSatisfy { $0.session == "preview" && $0.epoch == 3 && $0.width == 1 && $0.height == 1 })
 
-        let console = ConsolePresentation(session: "preview", epoch: 3) { _, _ in
+        let console = ConsolePresentation(session: "preview", epoch: 3, project: vm.projectContext) { _, _ in
             .init(session: "preview", epoch: 3, token: "agent", seq: 8, image: png, width: 1, height: 1)
         }
         vm.consoles["gtk"] = console

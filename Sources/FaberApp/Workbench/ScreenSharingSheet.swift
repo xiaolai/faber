@@ -23,7 +23,7 @@ enum SharingDestination: Identifiable, Sendable {
         case .linux:
             guard let desktop = target.desktop else { return nil }
             self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .linux,
-                          name: desktop.defaultDevice)
+                          name: target.sessionDevice ?? desktop.defaultDevice)
         default: return nil
         }
     }
@@ -39,6 +39,11 @@ struct ScreenSharingSheet: View {
     @State private var failure: String?
     @State private var lease: ScreenSharingLease?
     @State private var codeExpired = false
+
+    static func parsePort(_ text: String) -> Int? {
+        guard let port = UInt16(text.trimmingCharacters(in: .whitespacesAndNewlines)), port > 0 else { return nil }
+        return Int(port)
+    }
 
     private var available: Bool {
         guard case .guest(let id, let session, let epoch, _, _) = destination else { return true }
@@ -84,7 +89,7 @@ struct ScreenSharingSheet: View {
         .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
         .interactiveDismissDisabled(busy || lease != nil)
         .onDisappear { lease?.close() }
-        .onChange(of: available) { _, valid in if !valid { disconnect() } }
+        .onChange(of: available, initial: true) { _, valid in if !valid { disconnect() } }
         .task(id: lease != nil) {
             while let lease, !Task.isCancelled {
                 if !lease.isActive {
@@ -111,17 +116,22 @@ struct ScreenSharingSheet: View {
                 failure = nil
             }
             .keyboardShortcut(.defaultAction)
+            .disabled(busy || !available)
         }
-        .disabled(busy || !available)
         .task(id: busy) {
             guard busy else { return }
             defer { busy = false }
-            let address = host, rawPort = port, selected = destination
+            let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsedPort = Self.parsePort(port)
+            let selected = destination
             do {
                 let result = try await Task.detached { () throws -> ScreenSharingLease? in
                     switch selected {
                     case .machine:
-                        try ScreenSharing.openMachine(host: address, port: Int(rawPort) ?? 0)
+                        guard let parsedPort else {
+                            throw LiveRuntimeError.invalidInput("Enter a port from 1 to 65535.")
+                        }
+                        try ScreenSharing.openMachine(host: address, port: parsedPort)
                         return nil
                     case .guest(_, let session, let epoch, let platform, let name):
                         return try ScreenSharing.openGuest(platform: platform, name: name, sessionID: session, epoch: epoch)

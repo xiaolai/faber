@@ -94,8 +94,7 @@ extension WorkbenchViewModel {
                         self.targets[i].latestObservation = nil
                         self.targets[i].contrastReport = nil
                         self.targets[i].auditReceipt = nil
-                        self.hoveredNode = nil
-                        self.hoveredSiblingGapPt = nil
+                        self.hover = nil
                     }
                     try await self.daemonClient.previewInput(request)
                 } catch {

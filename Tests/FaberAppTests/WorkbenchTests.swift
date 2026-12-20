@@ -419,6 +419,16 @@ struct WorkbenchTests {
         vm.updateHover(normalizedX: 120.0 / 1440.0, normalizedY: 116.0 / 900.0, for: "webDesktop")
         #expect(vm.hoveredNode?.ref == "@e1")
         #expect(vm.hoveredSiblingGapPt == 12.0)
+        vm.updateObservation(obs, for: "macosMain")
+        #expect(vm.hoveredNode?.ref == "@e1")
+        let next = try InspectObservation(session: "s1", epoch: 2, snapshot: "p2", revision: 2,
+            platform: .web, frame: frame, nodes: [], consistency: .instrumented, settle: .stable)
+        vm.updateObservation(next, for: "webDesktop")
+        #expect(vm.hoveredNode == nil && vm.hoveredSiblingGapPt == nil)
+        vm.updateObservation(obs, for: "webDesktop")
+        vm.updateHover(normalizedX: 120.0 / 1440.0, normalizedY: 116.0 / 900.0, for: "webDesktop")
+        vm.beginApplyingState(targetIds: ["webDesktop"])
+        #expect(vm.hoveredNode == nil && vm.hoveredSiblingGapPt == nil)
 
         // Invalid YAML surfaces projectLoadError without crashing
         let badDir = tmpDir.appendingPathComponent("bad", isDirectory: true)

@@ -9,13 +9,12 @@ extension WorkbenchViewModel {
         guard let nx = normalizedX, let ny = normalizedY,
               let target = targetState(id: targetId),
               let obs = target.latestObservation else {
-            hoveredNode = nil
-            hoveredSiblingGapPt = nil
+            hover = nil
             return
         }
         let selection = WorkbenchWorkflow.pinSelection(in: obs, nx: nx, ny: ny)
-        hoveredNode = selection.nodes.first
-        hoveredSiblingGapPt = selection.gap
+        hover = Hover(target: targetId, session: target.sessionId, epoch: target.epoch, snapshot: obs.snapshot,
+                      route: target.appliedRouteID, node: selection.nodes.first, gap: selection.gap)
     }
 
     private func pinScreen(for target: WorkbenchTargetState) -> String {
@@ -50,6 +49,8 @@ extension WorkbenchViewModel {
         let screen = pinScreen(for: target)
         let scenario = pinScenario(for: target)
         let context = projectContext
+        await previewDispatch?.value
+        guard pendingPinDraft == nil, pinInspections[targetId] != targetState(id: targetId)?.inspectionTicket else { return }
         var placed = false
         defer {
             if !placed, context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
@@ -65,7 +66,6 @@ extension WorkbenchViewModel {
                 }
             }
         }
-        await previewDispatch?.value
         guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
               targetState(id: targetId)?.mediaTicket == target.mediaTicket else { return }
         await refreshInspectionAndAudit(targetId: targetId, sessionId: session, epoch: target.epoch) { [weak self] in

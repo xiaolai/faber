@@ -9,8 +9,11 @@ final class ConsolePresentation: Identifiable {
     typealias Call = @MainActor (ConsoleOperation, ConsoleOverlayRequest) async throws -> ConsoleOverlayState
     let session: String
     let epoch: UInt64
+    let project: WorkbenchViewModel.ProjectContext?
+    fileprivate var observers = 0
     private let call: Call
     private var revision = UUID()
+    private var polling = false
     private(set) var token: String?
     private(set) var image: NSImage?
     private(set) var notes: [ConsoleAnnotation] = []
@@ -18,10 +21,21 @@ final class ConsolePresentation: Identifiable {
     // Unsaved editor contents belong to this visible tile, never to a
     // replacement frame. Only a new explicit selection can reuse the text.
     var draftText = ""
-    var warning: String?
-    var blocksInput: Bool { busy || token != nil }
+    private var refreshWarning: String?
+    private var actionWarning: String?
+    private var missingFrozenFrame = false
+    var warning: String? {
+        get { refreshWarning ?? actionWarning }
+        set {
+            refreshWarning = nil
+            actionWarning = newValue
+        }
+    }
+    var blocksInput: Bool { busy || token != nil || missingFrozenFrame }
 
-    init(session: String, epoch: UInt64, call: @escaping Call) {
+    init(session: String, epoch: UInt64, project: WorkbenchViewModel.ProjectContext? = nil,
+         call: @escaping Call) {
+        self.project = project
         self.session = session
         self.epoch = epoch
         self.call = call
@@ -39,7 +53,9 @@ final class ConsolePresentation: Identifiable {
     }
 
     func refresh(onInvalidBinding: () async -> Void, visible: () -> Bool) async {
-        guard !busy, visible() else { return }
+        guard !busy, !polling, visible() else { return }
+        polling = true
+        defer { polling = false }
         let ticket = revision
         do {
             let state = try await call(.status, .init(session: session, epoch: epoch, token: token))
@@ -50,8 +66,8 @@ final class ConsolePresentation: Identifiable {
             if case DaemonClientError.rpcError(-32602, _, _) = error {
                 await onInvalidBinding()
             }
-            if ticket == revision, token != nil {
-                warning = "Cannot refresh the frozen frame. " + error.localizedDescription
+            if ticket == revision, token != nil || missingFrozenFrame {
+                refreshWarning = "Cannot refresh the frozen frame. " + error.localizedDescription
             }
         }
     }
@@ -125,6 +141,10 @@ final class ConsolePresentation: Identifiable {
         if let incoming = state.token {
             if incoming != token || image == nil {
                 guard let bytes = state.image, let decoded = NSImage(data: bytes) else {
+                    // Never dispatch input against the live pixels underneath a failed freeze.
+                    missingFrozenFrame = true
+                    image = nil
+                    token = nil
                     throw DaemonClientError.invalidResponse("Cannot display the frozen frame.")
                 }
                 image = decoded
@@ -132,6 +152,8 @@ final class ConsolePresentation: Identifiable {
         } else {
             image = nil
         }
+        missingFrozenFrame = false
+        refreshWarning = nil
         if token != state.token {
             if token != nil && !draftText.isEmpty {
                 warning = "Draft retained. Select an area on a frozen frame to review it before saving."
@@ -144,7 +166,8 @@ final class ConsolePresentation: Identifiable {
 
 extension WorkbenchViewModel {
     func console(for target: WorkbenchTargetState) -> ConsolePresentation? {
-        guard let current = consoles[target.id], current.session == target.sessionId, current.epoch == target.epoch else {
+        guard let current = consoles[target.id], current.session == target.sessionId,
+              current.epoch == target.epoch, current.project == projectContext else {
             return nil
         }
         return current
@@ -161,26 +184,20 @@ extension WorkbenchViewModel {
         return ([active].compactMap { $0 } + previous).filter { !$0.notes.isEmpty }
     }
 
-    func observeConsole(targetID: String, session: String?, epoch: UInt64) async {
-        guard !WorkbenchMode.isAppStoreBuild, let session, !Task.isCancelled else { return }
-        let console = ConsolePresentation(session: session, epoch: epoch) { [daemonClient] method, request in
-            try await daemonClient.consoleOverlay(method, request)
+    func observeConsole(targetID: String, session: String?, epoch: UInt64, context: ProjectContext) async {
+        guard !WorkbenchMode.isAppStoreBuild, let session, !Task.isCancelled, context == projectContext,
+              let target = targetState(id: targetID), target.sessionId == session, target.epoch == epoch else { return }
+        // Inline and overflow views can overlap. Share their frame and unsaved editor.
+        let console = console(for: target) ?? ConsolePresentation(session: session, epoch: epoch, project: context) {
+            [daemonClient] method, request in try await daemonClient.consoleOverlay(method, request)
         }
-        let context = projectContext
+        console.observers += 1
         consoles[targetID] = console
         defer {
-            if consoles[targetID] === console { consoles[targetID] = nil }
-            console.retire()
-            if projectContext == context, !console.notes.isEmpty {
-                previousConsoles[targetID, default: []].removeAll { $0.session == session && $0.epoch == epoch }
-                // Bound the UI cache. Earlier notes remain available in the journal.
-                previousConsoles[targetID, default: []].append(console)
-                if previousConsoles[targetID, default: []].count > 8 {
-                    previousConsoles[targetID]?.removeFirst()
-                }
-            }
+            console.observers -= 1
+            if console.observers == 0 { retireConsole(console, targetID: targetID, context: context) }
         }
-        while !Task.isCancelled, consoles[targetID] === console {
+        while !Task.isCancelled, consoles[targetID] === console, projectContext == context {
             await console.refresh(onInvalidBinding: {
                 // External stop or epoch change. Only a successful list may
                 // detach the tile, never an ambiguous transport failure.
@@ -191,6 +208,20 @@ extension WorkbenchViewModel {
                     !target.isBusy && !target.isApplying && projectContext == context
             }
             do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+        }
+    }
+
+    private func retireConsole(_ console: ConsolePresentation, targetID: String, context: ProjectContext) {
+        let session = console.session, epoch = console.epoch
+        if consoles[targetID] === console { consoles[targetID] = nil }
+        console.retire()
+        if projectContext == context, !console.notes.isEmpty {
+            previousConsoles[targetID, default: []].removeAll { $0.session == session && $0.epoch == epoch }
+            // Bound the UI cache. Earlier notes remain available in the journal.
+            previousConsoles[targetID, default: []].append(console)
+            if previousConsoles[targetID, default: []].count > 8 {
+                previousConsoles[targetID]?.removeFirst()
+            }
         }
     }
 }

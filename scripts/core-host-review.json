@@ -252,17 +252,17 @@
   "Sources/FaberApp/Workbench/CompareStageView.swift": {
     "reason": "Places the console overlay over each comparison surface.",
     "role": "presentation",
-    "sha256": "58f07281bf80009ede4aa87f60794c95207ad9b5b6c77fadf75a8f731a362ef8"
+    "sha256": "9a24b41ad5bb519f48eb99c979de33d3ec6be66518f5976c2382c6e996f71a2f"
   },
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
     "role": "presentation",
-    "sha256": "ed8e1c847fa129be8c90d6b7cee18beb5b4e1b319995604323ebabee3cc1f9de"
+    "sha256": "6785896be704b800f3066de653cc308703d2ed01e2cf4ac980f3bab81cd535ce"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
     "role": "presentation",
-    "sha256": "65d5807e0d3bdc3d5b3aa4becf0760eec3041f02836869ba75064d064208d3cb"
+    "sha256": "f096249510fbb1344cc6964e7d8f6043375d3f4ec86755980e68fda9312f693f"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -312,17 +312,17 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "e7dcb2f8181e37a63e5797a80cd1180887d9e57b112bb936445a536b849162bf"
+    "sha256": "1c46eecb3cdbc49edad7eae9c7ecd4f820188ab509447b68f7ec2277fe9b9033"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "53a993177fde568f1a6b20bb9c075dc22ef3b162db03e6caef67cdce82c22395"
+    "sha256": "713e5ef16919dac7d2ec42cad20968503ee633f5e3f58198a4920e3cbe4dc97b"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Drops visible annotation history when switching projects.",
     "role": "presentation",
-    "sha256": "b6b7cdb1104f7f4f4df81f3af3b99ddf0d5d922d468c5bae9132b655e00b7c50"
+    "sha256": "29973430afc625f9e3e5ee69e6b113760fcccde8676936ee480cff983d6dd899"
   },
   "Sources/FaberApp/Workbench/WorkbenchMetrics.swift": {
     "reason": "Stores visual note measurements.",
@@ -337,17 +337,17 @@
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
     "role": "adapter",
-    "sha256": "e040211d008b394368f8bbe7132bef421dc4a83868ef5566707ede3443706936"
+    "sha256": "fc99abcaac22a82fa57af5694416e1ac14c75d33ac628d3ba7f233e15275b748"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "7f0b9e1d0793fc7aedf48ccd5b9c8d0a3e6db5043a468aadc37e7c930da5a0e3"
+    "sha256": "91d871f7327cdfd9b8b0224c678fd362751478574c571f2e44a171a27450d2b4"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "06eb5bc8a722d7e6c4537a1ec894d91cd3b20bb3b4455f4b874a3f2ffe09a3fb"
+    "sha256": "84a9f876008da0ae8356e9342ff7099eb15a21dd50a6b978d00a7448bc2fd352"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Describes CLI flags for console and annotation operations.",

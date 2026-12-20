@@ -13,7 +13,7 @@ final class WorkbenchViewModel {
 
     // MARK: - Project & Targets
     // A reopen at the same URL must invalidate outstanding daemon responses.
-    @ObservationIgnored var projectGeneration = UUID()
+    var projectGeneration = UUID()
     @ObservationIgnored var capabilityTicket = UUID()
     @ObservationIgnored var syncTicket = UUID()
     struct ProjectContext: Equatable {
@@ -71,6 +71,7 @@ final class WorkbenchViewModel {
                                        routes: scopedRoutes)
         }
         set {
+            if preferredScreenID != newValue { hover = nil }
             preferredScreenID = newValue
             selectionScope = targetIDsForScope()
         }
@@ -91,8 +92,25 @@ final class WorkbenchViewModel {
     var isApplyingScenario: Bool = false
 
     // MARK: - Hover Measure
-    var hoveredNode: InspectNode?
-    var hoveredSiblingGapPt: Double?
+    struct Hover {
+        let target: String
+        let session: String?
+        let epoch: UInt64
+        let snapshot: String
+        let route: String?
+        let node: InspectNode?
+        let gap: Double?
+    }
+
+    var hover: Hover?
+    private var visibleHover: Hover? {
+        guard let hover, let target = focusedTarget, target.id == hover.target,
+              target.epoch == hover.epoch, target.sessionId == hover.session, !target.isApplying,
+              target.appliedRouteID == hover.route, target.latestObservation?.snapshot == hover.snapshot else { return nil }
+        return hover
+    }
+    var hoveredNode: InspectNode? { visibleHover?.node }
+    var hoveredSiblingGapPt: Double? { visibleHover?.gap }
 
     // MARK: - Review & Diff
     var reviewCells: [ReviewScenarioCell] = []
@@ -110,6 +128,7 @@ final class WorkbenchViewModel {
     @ObservationIgnored var focusedGuestKeys: PreviewInputSource?
     var previousConsoles: [String: [ConsolePresentation]] = [:]
     var consoles: [String: ConsolePresentation] = [:]
+    @ObservationIgnored var pinInspections: [String: UUID] = [:]
     var pendingPinDraft: PendingPinDraft?
     var pins: [PinRecord] = []
     var unsyncedPinIDs: Set<String> = []
@@ -413,8 +432,7 @@ final class WorkbenchViewModel {
         if let posture = target.posture {
             selectedPosture = posture
         }
-        hoveredNode = nil
-        hoveredSiblingGapPt = nil
+        hover = nil
     }
 
     /// Adds a column in Compare view. Enforces same-device-class unless `allowCrossClassCompare` is opted-in,

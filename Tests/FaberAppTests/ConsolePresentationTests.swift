@@ -78,6 +78,34 @@ struct ConsolePresentationTests {
         #expect(console.draftText.isEmpty)
     }
 
+    @Test("Incoming decode failures block live input until a successful refresh")
+    func recoverStatus() async {
+        var step = 0
+        let console = ConsolePresentation(session: "preview", epoch: 2) { _, _ in
+            step += 1
+            switch step {
+            case 1: return .init(session: "preview", epoch: 2, token: "new", image: Data())
+            case 3, 5: throw DaemonClientError.invalidResponse("disconnected")
+            case 6: return .init(session: "preview", epoch: 2)
+            default: return .init(session: "preview", epoch: 2, token: "new", image: png)
+            }
+        }
+        await console.refresh()
+        #expect(console.warning != nil && console.blocksInput)
+        await console.refresh()
+        #expect(console.warning == nil && console.image != nil)
+        await console.refresh()
+        #expect(console.warning != nil)
+        await console.refresh()
+        #expect(console.warning == nil && console.blocksInput)
+        await console.refresh()
+        await console.refresh()
+        #expect(console.warning == nil && !console.blocksInput)
+        console.warning = "Unsaved note"
+        await console.refresh()
+        #expect(console.warning == "Unsaved note")
+    }
+
     @Test("Stopping a tile skips polls and ignores in-flight status")
     func stopRace() async {
         var visible = false

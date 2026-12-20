@@ -8,7 +8,6 @@ import SwiftUI
 struct CompareStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
     @Environment(\.openWindow) private var openWindow
-    @State private var columnReadouts: [String: String] = [:]
 
     var body: some View {
         VStack(spacing: WorkbenchMetrics.spaceMD) {
@@ -20,7 +19,7 @@ struct CompareStageView: View {
 
             HStack(spacing: WorkbenchMetrics.spaceMD) {
                 ForEach(viewModel.orderedCompareTargets) { target in
-                    compareColumnCard(target: target)
+                    CompareColumn(viewModel: viewModel, target: target, inline: true)
                         .frame(minWidth: 0, idealWidth: WorkbenchMetrics.compareColumnMinWidth, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -118,7 +117,15 @@ struct CompareStageView: View {
         .background(Color.orange.opacity(WorkbenchMetrics.warningFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
     }
 
-    private func compareColumnCard(target: WorkbenchTargetState) -> some View {
+}
+
+private struct CompareColumn: View {
+    let viewModel: WorkbenchViewModel
+    let target: WorkbenchTargetState
+    let inline: Bool
+    @State private var readout: String?
+
+    var body: some View {
         let isFocused = viewModel.focusedTargetId == target.id
         let targetPins = viewModel.visiblePins(for: target)
         let pinPopoverBinding = Binding(
@@ -145,14 +152,14 @@ struct CompareStageView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 0)
-                if let readout = columnReadouts[target.id] {
+                if let readout {
                     Text(readout)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
-                if viewModel.compareTargetIds.count > 1 {
+                if inline, viewModel.compareTargetIds.count > 1 {
                     Button {
                         viewModel.removeCompareTarget(target.id)
                     } label: {
@@ -224,14 +231,8 @@ struct CompareStageView: View {
                 onGuestKeyFocus: viewModel.guestKeyFocus,
                 onPreviewInput: { action, source in viewModel.enqueuePreviewInput(action, from: source) },
                 onSelectPreview: { viewModel.focusTarget(target.id) },
-                onViewportReadoutChange: { readout in
-                    if let readout {
-                        if columnReadouts[target.id] != readout {
-                            columnReadouts[target.id] = readout
-                        }
-                    } else if columnReadouts[target.id] != nil {
-                        columnReadouts.removeValue(forKey: target.id)
-                    }
+                onViewportReadoutChange: { value in
+                    if value != readout { readout = value }
                 }
             )
             .consoleSurface(target: target, viewModel: viewModel)
@@ -296,68 +297,11 @@ struct CompareStageView: View {
 struct CompareOverflowWindowView: View {
     @Bindable var viewModel: WorkbenchViewModel
     let targetId: String
-    @State private var overflowReadout: String?
 
     var body: some View {
         if let target = viewModel.targetState(id: targetId) {
-            VStack(spacing: 0) {
-                HStack(spacing: WorkbenchMetrics.spaceSM) {
-                    Circle()
-                        .fill(target.statusWord.badgeColor)
-                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                    Text(viewModel.quietTileHeader(for: target.id))
-                        .font(.callout.weight(.semibold))
-                    Spacer(minLength: 0)
-                    if let overflowReadout {
-                        Text(overflowReadout)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
-                }
-                .padding(.horizontal, WorkbenchMetrics.spaceMD)
-                .frame(height: WorkbenchMetrics.headerHeight)
-                .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity))
-
-                Divider()
-
-                MediaSocketFrameView(
-                    platform: target.platform,
-                    targetTitle: target.displayTitle,
-                    frame: target.lastGoodFrame,
-                    statusWord: target.statusWord,
-                    scaleMode: viewModel.scaleMode,
-                    overlayMode: viewModel.inspectionOverlay,
-                    isApplying: target.isApplying,
-                    isAsleep: target.isAsleep,
-                    isBusy: target.isBusy || target.waitingForFirstFrame,
-                    busyLabel: target.busyLabel,
-                    needsProvisioning: target.needsProvisioning,
-                    remediationMessage: target.runtimeRemediation,
-                    errorMessage: target.lastError,
-                    observation: target.latestObservation,
-                    onWake: {
-                        Task { await viewModel.startTarget(target.id) }
-                    },
-                    onStart: {
-                        Task { await viewModel.startTarget(target.id) }
-                    },
-                    onProvision: {
-                        Task { await viewModel.provisionTarget(target.id) }
-                    },
-                    onViewportReadoutChange: { readout in
-                        if overflowReadout != readout {
-                            overflowReadout = readout
-                        }
-                    }
-                )
-
-                if target.lastError != nil {
-                    TargetErrorBannerView(target: target, viewModel: viewModel)
-                }
-            }
-            .frame(minWidth: WorkbenchMetrics.compareOverflowWidth, minHeight: WorkbenchMetrics.compareOverflowHeight)
+            CompareColumn(viewModel: viewModel, target: target, inline: false)
+                .frame(minWidth: WorkbenchMetrics.compareOverflowWidth, minHeight: WorkbenchMetrics.compareOverflowHeight)
         } else {
             ContentUnavailableView("Target Unavailable", systemImage: "macwindow")
         }

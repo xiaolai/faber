@@ -253,8 +253,7 @@ extension WorkbenchViewModel {
         targets[idx].appliedRouteID = nil
         targets[idx].appliedAppearance = nil
         if targets[idx].id == focusedTargetId {
-            hoveredNode = nil
-            hoveredSiblingGapPt = nil
+            hover = nil
         }
         if pendingPinDraft?.targetId == targets[idx].id {
             pendingPinDraft = nil
@@ -414,9 +413,13 @@ extension WorkbenchViewModel {
         let context = projectContext
         guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }),
               !targets[index].isApplying else { return }
+        // A user tap owns this inspection until its reply or an explicit scene invalidation.
+        guard pinInspections[targetId] != targets[index].inspectionTicket else { return }
         let ticket = UUID()
         targets[index].inspectionTicket = ticket
+        if onInspection != nil { pinInspections[targetId] = ticket }
         defer {
+            if pinInspections[targetId] == ticket { pinInspections[targetId] = nil }
             if let current = targets.firstIndex(where: { $0.id == targetId && $0.inspectionTicket == ticket }) {
                 targets[current].awaitingInputInspection = false
             }
@@ -462,6 +465,7 @@ extension WorkbenchViewModel {
     func beginApplyingState(targetIds: [String]) {
         for id in targetIds {
             if let idx = targets.firstIndex(where: { $0.id == id }) {
+                if id == focusedTargetId { hover = nil }
                 // The old epoch remains visible until target.set returns. Retire its pending inspection now.
                 targets[idx].inspectionTicket = UUID()
                 targets[idx].awaitingInputInspection = false

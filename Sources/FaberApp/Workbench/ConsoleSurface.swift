@@ -2,28 +2,36 @@ import FaberProtocol
 import SwiftUI
 
 private struct ConsoleTile: Equatable {
+    let context: WorkbenchViewModel.ProjectContext
     let id: String
     let session: String?
     let epoch: UInt64
+}
+
+extension WorkbenchViewModel {
+    func focusFrozenConsole(_ targetID: String, userInitiated: Bool) {
+        if userInitiated { focusTarget(targetID) }
+        if userInitiated || focusedGuestKeys?.targetID == targetID { focusedGuestKeys = nil }
+        guard focusedTargetId == targetID else { return }
+        if pendingPinDraft == nil { isPinModeEnabled = false }
+    }
 }
 
 extension View {
     @MainActor
     func consoleSurface(target: WorkbenchTargetState, viewModel: WorkbenchViewModel) -> some View {
         let console = viewModel.console(for: target)
-        let tile = ConsoleTile(id: target.id, session: target.sessionId, epoch: target.epoch)
+        let tile = ConsoleTile(context: viewModel.projectContext, id: target.id, session: target.sessionId, epoch: target.epoch)
         return self
             .allowsHitTesting(console?.blocksInput != true)
             .overlay {
                 if let console, let token = console.token, let image = console.image {
-                    FrozenConsole(console: console, token: token, image: image, isFocused: viewModel.focusedTargetId == target.id)
-                        .id(token)
-                        .onAppear {
-                            viewModel.focusedGuestKeys = nil
-                            viewModel.focusTarget(target.id)
-                            viewModel.isPinModeEnabled = false
-                            viewModel.pendingPinDraft = nil
-                        }
+                    FrozenConsole(console: console, token: token, image: image,
+                                  isFocused: viewModel.focusedTargetId == target.id) {
+                        viewModel.focusFrozenConsole(target.id, userInitiated: true)
+                    }
+                    .id(token)
+                    .onAppear { viewModel.focusFrozenConsole(target.id, userInitiated: false) }
                 } else if console?.busy == true {
                     ProgressView()
                 }
@@ -38,7 +46,7 @@ extension View {
                 }
             }
             .task(id: tile) {
-                await viewModel.observeConsole(targetID: tile.id, session: tile.session, epoch: tile.epoch)
+                await viewModel.observeConsole(targetID: tile.id, session: tile.session, epoch: tile.epoch, context: tile.context)
             }
     }
 }
@@ -68,6 +76,7 @@ struct FrozenConsole: View {
     let token: String
     let image: NSImage
     let isFocused: Bool
+    let select: () -> Void
     @FocusState private var surfaceFocused: Bool
     @State private var draft: CGRect?
     @State private var editing = false
@@ -90,7 +99,7 @@ struct FrozenConsole: View {
                 Label("Frozen", systemImage: "pause.fill")
                 Spacer()
                 Text(console.draftText.isEmpty ? "Click or drag to annotate" : "Unsaved note · select an area to edit").foregroundStyle(.secondary)
-                Button("Resume") { Task { await console.dismiss() } }
+                Button("Resume") { select(); Task { await console.dismiss() } }
                     .keyboardShortcut(isFocused && !editing ? .cancelAction : nil)
             }
             .font(.caption)
@@ -107,7 +116,10 @@ struct FrozenConsole: View {
                         }
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0)
-                            .onChanged { draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size) }
+                            .onChanged {
+                                if draft == nil { select() }
+                                draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size)
+                            }
                             .onEnded {
                                 draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size)
                                 editing = draft != nil
