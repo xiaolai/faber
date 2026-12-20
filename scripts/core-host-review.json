@@ -847,7 +847,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Serializes commands and extracts unique applied setting markers from native observations.",
     "role": "transport",
-    "sha256": "34a73dbcba5ca272995f5cdc424d88de7bcb02834d1d9c5ec3d86aafa8ef4621"
+    "sha256": "617b009a0b67cb0249b96d7bc0d3dcb5c4b12fd26abce4afc37beb24edc58be5"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds W3C observations to a live session and invalidates measurements on console input.",
     "role": "adapter",
-    "sha256": "b40dee2afe434dcb450259771f1df9a046c897aebb3993f2be20c3ca18ea8efb"
+    "sha256": "a9338d3156a1cdd06a6eba24791ffb09d493327978dd731fddf8f3e34296b490"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
     "role": "adapter",
-    "sha256": "d191ce8b5a5a9c96eb04c69d1a36f336e21c615072e8571e1e4cc187885914e5"
+    "sha256": "5de937e4d83c9c4aaecbefe8513bae718a92d8fc219bfa2e8b4c051d29c2f321"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

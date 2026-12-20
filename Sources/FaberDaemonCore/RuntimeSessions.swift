@@ -108,7 +108,8 @@ struct RuntimeSessions: SessionRuntime {
     func unverifiedWebSettings(_ names: [String], fields: [String: JSONValue], observation: InspectObservation) -> [String] {
         guard !names.isEmpty else { return names }
         if let capture = webPool.capture(session: observation.session) {
-            let identity = observation.platform == .web && capture.identity.verified &&
+            let identity = observation.platform == .web && observation.consistency == .instrumented &&
+                capture.identity.verified &&
                 capture.epoch == observation.epoch && capture.revision == observation.revision &&
                 capture.shot.captureId == observation.snapshot && capture.shot.freshCapture &&
                 capture.shot.stableBeforeAndAfter

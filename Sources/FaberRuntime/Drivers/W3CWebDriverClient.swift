@@ -1264,8 +1264,15 @@ public actor W3CWebDriverClient {
             throw WebBrowserIdentityError.protocolError("Occluded Safari screenshot changed or did not match its viewport.")
         }
         let post = try await requestJSON(method: "POST", url: endpoint, bodyObject: body)
-        guard consoleLifetimes[session.sessionId] == lifetime,
-              post["faberOccluded"] as? Bool == true, NSDictionary(dictionary: raw).isEqual(to: post) else {
+        guard consoleLifetimes[session.sessionId] == lifetime else {
+            throw WebBrowserIdentityError.protocolError("Browser session changed during capture.")
+        }
+        guard post["faberOccluded"] as? Bool == true else {
+            // The fallback uses the last known visibility without running JavaScript.
+            occludedSafari.remove(lifetime)
+            throw WebBrowserIdentityError.protocolError("Safari visibility changed during capture.")
+        }
+        guard NSDictionary(dictionary: raw).isEqual(to: post) else {
             throw WebBrowserIdentityError.protocolError("Occluded Safari pixels or page geometry changed during capture.")
         }
         return (raw, first)

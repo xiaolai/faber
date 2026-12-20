@@ -412,7 +412,7 @@ struct BrowserIdentityTests {
 
     @Test("Occluded Safari needs two equal, viewport-sized screenshots bracketed by unchanged page measurements")
     func occludedSafari() async throws {
-        for mode in ["stable", "pixels", "geometry", "size"] {
+        for mode in ["stable", "pixels", "geometry", "size", "revealed"] {
             let transport = MockW3CTransport(
                 browserName: "safari", browserVersion: "18.3",
                 driverCapabilityKey: "safari:driverVersion", driverCapabilityValue: "18.3",
@@ -423,7 +423,14 @@ struct BrowserIdentityTests {
                 endpoint: URL(string: "http://127.0.0.1:4444")!,
                 guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari",
                     driverAvailable: true, safariWebDriverEnabled: true))
-            await transport.hidePage(changePixels: mode == "pixels")
+            await transport.hidePage(changePixels: mode == "pixels", revealAfterPair: mode == "revealed")
+            if mode == "revealed" {
+                let frame = try await client.measuredConsoleFrame(sessionId: session.sessionId)
+                #expect(frame.captureKind == .sampledPreview)
+                #expect(await transport.hiddenScreenshots == 2)
+                #expect(frame.png.count == 12)
+                continue
+            }
             if mode == "stable" {
                 let shot = try await client.screenshot(sessionId: session.sessionId)
                 #expect(shot.stableBeforeAndAfter)
@@ -688,7 +695,9 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
     private var hidden = false
     private(set) var hiddenScreenshots = 0
     private var changePixels = false
-    func hidePage(changePixels: Bool = false) {
+    private var revealAfterPair = false
+    func hidePage(changePixels: Bool = false, revealAfterPair: Bool = false) {
+        self.revealAfterPair = revealAfterPair
         hidden = true
         self.changePixels = changePixels
     }
@@ -770,6 +779,7 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
             if bodyText.contains("document.fonts") && bodyText.contains("requestAnimationFrame") {
                 seenFontsReadyAndRAF = true
             }
+            if revealAfterPair && hiddenScreenshots == 2 { hidden = false }
             let occluded = hidden && browserName == "safari" && bodyText.contains("faberOccluded")
             if hidden && !occluded && bodyText.contains("faberFrameTimeout") && bodyText.contains("clearTimeout") {
                 return try jsonResponse(["value": ["faberFrameTimeout": true, "hidden": true]])

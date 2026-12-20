@@ -811,7 +811,9 @@ final class DaemonRouter: Sendable {
             guard let updated = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.offline("Session ended during update")
             }
-            let request = try InspectRequest(session: id, epoch: epoch, timeoutMs: 10_000)
+            // ADB may need two complete frame/tree brackets after a route transition.
+            let request = try InspectRequest(session: id, epoch: epoch,
+                timeoutMs: updated.platform == .android ? WorkbenchWorkflow.inspectionTimeoutMs : 10_000)
             let observation = try runtime.inspect(request, session: updated)
             var linux: LinuxDesktopEvidence?
             if updated.platform == .linux, let sessions = runtime as? RuntimeSessions,

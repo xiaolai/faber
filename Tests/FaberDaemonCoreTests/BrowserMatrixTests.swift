@@ -675,6 +675,10 @@ struct BrowserMatrixTests {
         let first = try runtime.inspect(request, session: live)
         #expect(try runtime.consoleWebFrame(live).captureKind == .settledStill)
         #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: first).isEmpty)
+        let uninstrumented = try InspectObservation(session: first.session, epoch: first.epoch,
+            snapshot: first.snapshot, revision: first.revision, platform: .web, frame: first.frame,
+            nodes: first.nodes, consistency: .bracketed, settle: .stable, skewBoundMs: 1)
+        #expect(runtime.unverifiedWebSettings(names, fields: fields, observation: uninstrumented) == names)
         var mismatch = fields
         mismatch["fixture"] = .string("typical")
         #expect(runtime.unverifiedWebSettings(names, fields: mismatch, observation: first) == ["fixture"])
