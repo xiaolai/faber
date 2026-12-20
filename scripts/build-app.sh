@@ -4,7 +4,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-APP_STORE_MODE=0
 PROFILE="stable"
 INSTALL_DIR="${HOME}/Applications"
 CLI_INSTALL_DIR="${HOME}/.local/bin"
@@ -17,11 +16,6 @@ APP_BUILD="12"
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --app-store)
-            APP_STORE_MODE=1
-            INSTALL_CLI=0
-            shift
-            ;;
         --dev)
             PROFILE="dev"
             shift
@@ -81,7 +75,6 @@ Usage: scripts/build-app.sh [options] [install_dir]
 Options:
   --profile <dev|stable>     Build profile (default: stable). 'dev' builds Faber Dev.app (-DFABER_DEV).
   --dev                      Shorthand for --profile dev.
-  --app-store                Build a sandbox-entitled Mac App Store Faber.app (-DFABER_APP_STORE).
   --no-cli                   Skip installing command-line helpers outside the app bundle.
   --cli-dir <dir>            Destination for faber and faberd (default: ~/.local/bin).
   --sign <identity>          Codesign identity (default: "-" ad-hoc; Developer ID enables hardened runtime).
@@ -101,11 +94,6 @@ USAGE
             ;;
     esac
 done
-
-if [[ "${APP_STORE_MODE}" -eq 1 && "${PROFILE}" == "dev" ]]; then
-    echo "ERROR: --app-store cannot be combined with --profile dev." >&2
-    exit 1
-fi
 
 cd "${REPO_ROOT}"
 
@@ -132,14 +120,10 @@ APP_BUNDLE="${INSTALL_DIR}/${APP_NAME}"
 HELPERS=(faber)
 ASSET_DIRS=(conformance stacks guidelines schemas)
 
-if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
-    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberAppStore.entitlements"
-    DISPLAY_NAME="Faber Review"
-elif [[ "${PROFILE}" == "dev" ]]; then
-    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
+ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
+if [[ "${PROFILE}" == "dev" ]]; then
     DISPLAY_NAME="Faber Dev"
 else
-    ENTITLEMENTS_FILE="${REPO_ROOT}/packaging/FaberDirect.entitlements"
     DISPLAY_NAME="Faber"
 fi
 
@@ -166,42 +150,36 @@ if [[ ! -x "${FABER_CLI}" ]]; then
     exit 1
 fi
 
-if [[ "${APP_STORE_MODE}" -eq 1 ]]; then
-    echo "==> Building FaberApp (release, -DFABER_APP_STORE sandboxed)..."
-    build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --product FaberApp
-    APP_BIN_DIR="$(build_faber_release --disable-default-traits -Xswiftc -DFABER_APP_STORE --show-bin-path)"
+cargo build --release --frozen --manifest-path core/Cargo.toml --target-dir core/target -p faber-conformance
+HELPERS+=(faber-conformance)
+# Track 1B supplies both source directories. Never package a stale binary
+# from a different checkout when building the protocol track by itself.
+if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
+    echo "==> Building faberd (release, profile: ${PROFILE})..."
+    build_faber_release --product faberd
+    HELPERS+=(faberd)
+elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
+    echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
+    exit 1
 else
-    cargo build --release --frozen --manifest-path core/Cargo.toml --target-dir core/target -p faber-conformance
-    HELPERS+=(faber-conformance)
-    # Track 1B supplies both source directories. Never package a stale binary
-    # from a different checkout when building the protocol track by itself.
-    if [[ -d Sources/FaberDaemonCore && -d Sources/FaberDaemon ]]; then
-        echo "==> Building faberd (release, profile: ${PROFILE})..."
-        build_faber_release --product faberd
-        HELPERS+=(faberd)
-    elif [[ -d Sources/FaberDaemonCore || -d Sources/FaberDaemon ]]; then
-        echo "ERROR: faberd requires both Sources/FaberDaemonCore and Sources/FaberDaemon." >&2
-        exit 1
-    else
-        echo "WARNING: Daemon sources absent; building without faberd." >&2
-    fi
-    if [[ ! -d guidelines ]]; then
-        echo "WARNING: No guidelines pack in this checkout." >&2
-    fi
-    if [[ "${SIGN_IDENTITY}" != "-" && ( ! -d Sources/FaberDaemon || ! -d guidelines ) ]]; then
-        echo "ERROR: Direct distribution requires faberd and guidelines." >&2
-        exit 1
-    fi
-    for schema in faber-manifest.v1 faber-agent-io.v1; do
-        if [[ ! -s "schemas/${schema}.schema.json" ]]; then
-            echo "ERROR: Missing protocol schema: ${schema}" >&2
-            exit 1
-        fi
-    done
-    echo "==> Building FaberApp (release, Direct Studio, profile: ${PROFILE})..."
-    build_faber_release --product FaberApp
-    APP_BIN_DIR="${CLI_BIN_DIR}"
+    echo "WARNING: Daemon sources absent; building without faberd." >&2
 fi
+if [[ ! -d guidelines ]]; then
+    echo "WARNING: No guidelines pack in this checkout." >&2
+fi
+if [[ "${SIGN_IDENTITY}" != "-" && ( ! -d Sources/FaberDaemon || ! -d guidelines ) ]]; then
+    echo "ERROR: Direct distribution requires faberd and guidelines." >&2
+    exit 1
+fi
+for schema in faber-manifest.v1 faber-agent-io.v1; do
+    if [[ ! -s "schemas/${schema}.schema.json" ]]; then
+        echo "ERROR: Missing protocol schema: ${schema}" >&2
+        exit 1
+    fi
+done
+echo "==> Building FaberApp (release, Direct, profile: ${PROFILE})..."
+build_faber_release --product FaberApp
+APP_BIN_DIR="${CLI_BIN_DIR}"
 
 EXECUTABLE="${APP_BIN_DIR}/FaberApp"
 if [[ ! -x "${EXECUTABLE}" ]]; then
@@ -211,17 +189,12 @@ fi
 
 # Fail before staging if SwiftPM reused the wrong product across build profiles.
 APP_LINKS="$(otool -L "${EXECUTABLE}")"
-if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
-    if [[ "${APP_LINKS}" != *"@rpath/Sparkle.framework/Versions/B/Sparkle "* ]] ||
-       ! otool -l "${EXECUTABLE}" | grep -F 'path @executable_path/../Frameworks ' >/dev/null; then
-        echo "ERROR: Direct FaberApp requires Sparkle and an executable-relative Frameworks runpath." >&2
-        exit 1
-    fi
-    SPARKLE_DIST="$("${SCRIPT_DIR}/sparkle-tools.sh")"
-elif [[ "${APP_LINKS}" == *"Sparkle.framework/"* ]]; then
-    echo "ERROR: Store FaberApp must not link Sparkle." >&2
+if [[ "${APP_LINKS}" != *"@rpath/Sparkle.framework/Versions/B/Sparkle "* ]] ||
+   ! otool -l "${EXECUTABLE}" | grep -F 'path @executable_path/../Frameworks ' >/dev/null; then
+    echo "ERROR: Direct FaberApp requires Sparkle and an executable-relative Frameworks runpath." >&2
     exit 1
 fi
+SPARKLE_DIST="$("${SCRIPT_DIR}/sparkle-tools.sh")"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/faber-bundle.XXXXXX")"
 STAGE_DIR=""
@@ -265,44 +238,37 @@ if [[ -d "${APP_BIN_DIR}/Faber_FaberApp.bundle" ]]; then
 fi
 
 # Keep the standalone CLI and app on exactly the same set of versioned assets.
-if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
-    SPARKLE_FRAMEWORK="${STAGED_BUNDLE}/Contents/Frameworks/Sparkle.framework"
-    mkdir -p "${STAGED_BUNDLE}/Contents/Frameworks" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices"
-    ditto "${SPARKLE_DIST}/Sparkle.framework" "${SPARKLE_FRAMEWORK}"
-    cp "${SPARKLE_DIST}/LICENSE" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices/Sparkle-LICENSE.txt"
-    if [[ ! -x "${SPARKLE_FRAMEWORK}/Versions/B/Sparkle" ]]; then
-        echo "ERROR: Staged Sparkle framework does not match FaberApp's load command." >&2
-        exit 1
+SPARKLE_FRAMEWORK="${STAGED_BUNDLE}/Contents/Frameworks/Sparkle.framework"
+mkdir -p "${STAGED_BUNDLE}/Contents/Frameworks" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices"
+ditto "${SPARKLE_DIST}/Sparkle.framework" "${SPARKLE_FRAMEWORK}"
+cp "${SPARKLE_DIST}/LICENSE" "${STAGED_BUNDLE}/Contents/Resources/ThirdPartyNotices/Sparkle-LICENSE.txt"
+if [[ ! -x "${SPARKLE_FRAMEWORK}/Versions/B/Sparkle" ]]; then
+    echo "ERROR: Staged Sparkle framework does not match FaberApp's load command." >&2
+    exit 1
+fi
+mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
+for helper in "${HELPERS[@]}"; do
+    helper_source="${CLI_BIN_DIR}/${helper}"
+    if [[ "${helper}" == "faber-conformance" ]]; then
+        helper_source="${REPO_ROOT}/core/target/release/faber-conformance"
     fi
-    mkdir -p "${STAGED_BUNDLE}/Contents/Helpers"
-    for helper in "${HELPERS[@]}"; do
-        helper_source="${CLI_BIN_DIR}/${helper}"
-        if [[ "${helper}" == "faber-conformance" ]]; then
-            helper_source="${REPO_ROOT}/core/target/release/faber-conformance"
-        fi
-        install -m 755 "${helper_source}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
-    done
-    for asset_dir in "${ASSET_DIRS[@]}"; do
-        if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
-            cp -R "${REPO_ROOT}/${asset_dir}" "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}"
-            find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -prune -exec rm -rf {} +
-        fi
-    done
-    mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps"
-    install -m 644 "${REPO_ROOT}/tools/faber-win-agent-ps/faber-win-agent.ps1" \
-        "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps/"
-    if [[ -f "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
-        mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest"
-        cp "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift"
-        cp "${REPO_ROOT}/tools/faber-macos-guest/GuestPolicy.h" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
-        bash "${REPO_ROOT}/scripts/build-guest-policy.sh"
-        cp "${REPO_ROOT}/core/target/GuestPolicy.o" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
+    install -m 755 "${helper_source}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
+done
+for asset_dir in "${ASSET_DIRS[@]}"; do
+    if [[ -d "${REPO_ROOT}/${asset_dir}" ]]; then
+        cp -R "${REPO_ROOT}/${asset_dir}" "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}"
+        find "${STAGED_BUNDLE}/Contents/Resources/${asset_dir}" \( -name "__pycache__" -o -name ".pytest_cache" -o -name "*.pyc" \) -prune -exec rm -rf {} +
     fi
-else
-    # Mac App Store bundle embeds immutable Design Atlas guidelines (pure YAML/JSON data, zero scripts/helpers).
-    if [[ -d "${REPO_ROOT}/guidelines" ]]; then
-        cp -R "${REPO_ROOT}/guidelines" "${STAGED_BUNDLE}/Contents/Resources/guidelines"
-    fi
+done
+mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps"
+install -m 644 "${REPO_ROOT}/tools/faber-win-agent-ps/faber-win-agent.ps1" \
+    "${STAGED_BUNDLE}/Contents/Resources/tools/faber-win-agent-ps/"
+if [[ -f "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" ]]; then
+    mkdir -p "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest"
+    cp "${REPO_ROOT}/tools/faber-macos-guest/faber-macos-guest.swift" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/faber-macos-guest.swift"
+    cp "${REPO_ROOT}/tools/faber-macos-guest/GuestPolicy.h" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
+    bash "${REPO_ROOT}/scripts/build-guest-policy.sh"
+    cp "${REPO_ROOT}/core/target/GuestPolicy.o" "${STAGED_BUNDLE}/Contents/Resources/tools/faber-macos-guest/"
 fi
 
 cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
@@ -342,8 +308,7 @@ cat > "${STAGED_BUNDLE}/Contents/Info.plist" <<PLIST
     <string>NSApplication</string>
 PLIST
 
-if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
-    cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'ATSPLIST'
+cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'ATSPLIST'
     <key>NSAppTransportSecurity</key>
     <dict>
         <key>NSAllowsArbitraryLoads</key>
@@ -352,9 +317,9 @@ if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
         <true/>
     </dict>
 ATSPLIST
-    # Faber schedules checks itself. Dev builds have no feed or update key.
-    if [[ "${PROFILE}" == "stable" ]]; then
-        cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'SPARKLEPLIST'
+# Faber schedules checks itself. Dev builds have no feed or update key.
+if [[ "${PROFILE}" == "stable" ]]; then
+    cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'SPARKLEPLIST'
     <key>SUPublicEDKey</key>
     <string>Gf2g3nXTv2UQgZQR5rwx6154Xx5AH1ohWSnyhua/OHY=</string>
     <key>SUFeedURL</key>
@@ -372,12 +337,6 @@ ATSPLIST
     <key>SUAllowsPackageUpdates</key>
     <false/>
 SPARKLEPLIST
-    fi
-else
-    cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'MASPLIST'
-    <key>ITSAppUsesNonExemptEncryption</key>
-    <false/>
-MASPLIST
 fi
 
 cat >> "${STAGED_BUNDLE}/Contents/Info.plist" <<'PLISTTAIL'
@@ -391,19 +350,17 @@ if [[ "${SIGN_IDENTITY}" != "-" ]]; then
 fi
 
 echo "==> Signing staged bundle (identity: ${SIGN_IDENTITY}, entitlements: $(basename "${ENTITLEMENTS_FILE}"))..."
-if [[ "${APP_STORE_MODE}" -eq 0 ]]; then
-    # Sign nested code inside out, keeping Faber's entitlements on the host only.
-    SPARKLE_VERSION_DIR="${SPARKLE_FRAMEWORK}/Versions/Current"
-    codesign "${CODESIGN_ARGS[@]}" --preserve-metadata=entitlements "${SPARKLE_VERSION_DIR}/XPCServices/Downloader.xpc"
-    for component in XPCServices/Installer.xpc Autoupdate Updater.app; do
-        codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_VERSION_DIR}/${component}"
-    done
-    codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_FRAMEWORK}"
-    codesign --verify --deep --strict --all-architectures "${SPARKLE_FRAMEWORK}"
-    for helper in "${HELPERS[@]}"; do
-        codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
-    done
-fi
+# Sign nested code inside out, keeping Faber's entitlements on the host only.
+SPARKLE_VERSION_DIR="${SPARKLE_FRAMEWORK}/Versions/Current"
+codesign "${CODESIGN_ARGS[@]}" --preserve-metadata=entitlements "${SPARKLE_VERSION_DIR}/XPCServices/Downloader.xpc"
+for component in XPCServices/Installer.xpc Autoupdate Updater.app; do
+    codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_VERSION_DIR}/${component}"
+done
+codesign "${CODESIGN_ARGS[@]}" "${SPARKLE_FRAMEWORK}"
+codesign --verify --deep --strict --all-architectures "${SPARKLE_FRAMEWORK}"
+for helper in "${HELPERS[@]}"; do
+    codesign "${CODESIGN_ARGS[@]}" "${STAGED_BUNDLE}/Contents/Helpers/${helper}${HELPER_SUFFIX}"
+done
 codesign "${CODESIGN_ARGS[@]}" --entitlements "${ENTITLEMENTS_FILE}" "${STAGED_BUNDLE}"
 codesign --verify --deep --strict "${STAGED_BUNDLE}"
 

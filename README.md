@@ -6,7 +6,7 @@ Review a changing PNG, compare one page in three browsers, or inspect native cli
 
 ## Install and update
 
-Faber Review uses direct distribution only. The Mac App Store is outside the Review release and acceptance process.
+Faber Review includes Icon Studio in the same app and uses direct distribution only. The Mac App Store is outside the Review release and acceptance process.
 
 Faber requires an Apple silicon Mac running macOS 26 or later. Homebrew installs the signed, notarized app, `faber` and `faberd`.
 

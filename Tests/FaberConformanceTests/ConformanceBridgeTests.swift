@@ -408,8 +408,8 @@ struct ConformanceBridgeTests {
     }
     #endif
 
-    @Test("Bundle VERSION, entitlements parity, and App Store sandbox runner guard")
-    func bundleVersionEntitlementsAndSandboxGuard() throws {
+    @Test("Direct bundle builds the CLI and daemon without a Store variant")
+    func directBundleConfiguration() throws {
         // Unified VERSION + entitlements parity check
         let version = try String(contentsOf: Self.repoRootURL.appendingPathComponent("VERSION"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -418,14 +418,10 @@ struct ConformanceBridgeTests {
         let directEnt = try String(contentsOf: Self.repoRootURL.appendingPathComponent("packaging/FaberDirect.entitlements"), encoding: .utf8)
         #expect(directEnt.contains("com.apple.security.virtualization"))
 
-        let appStoreEnt = try String(contentsOf: Self.repoRootURL.appendingPathComponent("packaging/FaberAppStore.entitlements"), encoding: .utf8)
-        #expect(appStoreEnt.contains("com.apple.security.files.bookmarks.app-scope"))
-
-        #if FABER_APP_STORE
-        let runner = ConformanceProcessRunner(conformanceDirectory: Self.conformanceDirURL)
-        #expect(throws: ConformanceBridgeError.self) {
-            _ = try runner.run(scriptName: "gate.py", arguments: ["--help"])
-        }
-        #endif
+        let build = try String(contentsOf: Self.repoRootURL.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
+        #expect(build.contains("FaberDirect.entitlements"))
+        #expect(build.contains("--product faberd"))
+        #expect(build.contains("--product faber\n"))
+        #expect(!build.contains("--app-store"))
     }
 }

@@ -1,6 +1,6 @@
 # Releasing Faber Review
 
-Ship one Developer ID build for Apple silicon. Homebrew installs the app and links the embedded CLI and daemon. Sparkle checks the signed feed in GitHub's latest stable release. The legacy sandbox target is for regression tests only.
+Ship one Developer ID build for Apple silicon. Homebrew installs the app and links the embedded CLI and daemon. Sparkle checks the signed feed in GitHub's latest stable release. Icon Studio ships inside Faber Review. Both features share one version, one application bundle and one update feed. There is no standalone Icon Studio or App Store release.
 
 ## Build and sign
 

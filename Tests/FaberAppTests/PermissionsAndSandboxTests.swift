@@ -147,22 +147,22 @@ struct PermissionsAndSandboxTests {
         #endif
     }
 
-    @Test("FaberAppStore.entitlements is strictly App Sandbox compliant with security-scoped bookmarks")
-    func appStoreEntitlementsCompliance() throws {
+    @Test("Direct bundle supports virtual machines and networking")
+    func directEntitlements() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-        let entitlementsURL = repoRoot.appendingPathComponent("Packaging/FaberAppStore.entitlements")
+        let entitlementsURL = repoRoot.appendingPathComponent("packaging/FaberDirect.entitlements")
         let data = try Data(contentsOf: entitlementsURL)
         let plist = try #require(
             PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
         )
 
-        #expect(plist["com.apple.security.app-sandbox"] as? Bool == true)
+        #expect(plist["com.apple.security.app-sandbox"] as? Bool == false)
         #expect(plist["com.apple.security.files.user-selected.read-write"] as? Bool == true)
-        #expect(plist["com.apple.security.files.bookmarks.app-scope"] as? Bool == true)
-        #expect(plist["com.apple.security.virtualization"] == nil)
+        #expect(plist["com.apple.security.network.client"] as? Bool == true)
+        #expect(plist["com.apple.security.virtualization"] as? Bool == true)
         #expect(plist.keys.contains(where: { $0.contains("temporary-exception") }) == false)
     }
 }
