@@ -251,7 +251,7 @@ enum LiveCommands {
         if host == nil, FaberDaemonClient.isControlSocketPresent(),
            case .object(var summary)? = try? client.call("console.inventory", autoLaunch: false),
            case .array(let rows)? = summary["sessions"] {
-            if let platforms {
+            if let platforms, !platforms.isEmpty {
                 summary["sessions"] = .array(rows.filter { row in
                     guard case .object(let item) = row, case .string(let id)? = item["platform"] else { return false }
                     return platforms.contains { $0.rawValue == id }

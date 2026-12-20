@@ -4,7 +4,10 @@ import Foundation
 
 extension LocalVMManager {
     private static func linuxPID(_ name: String) -> URL {
-        let home = ProcessInfo.processInfo.environment["LIMA_HOME"].map { URL(fileURLWithPath: $0) }
+        let home = ProcessInfo.processInfo.environment["LIMA_HOME"].flatMap { value -> URL? in
+            guard !value.isEmpty else { return nil }
+            return URL(fileURLWithPath: (value as NSString).expandingTildeInPath)
+        }
             ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".lima")
         return home.appendingPathComponent(name).appendingPathComponent("qemu.pid")
     }

@@ -67,13 +67,15 @@ final class QMPCheckpoint {
     func armSharingDisplay(password: String) throws {
         try requireRunning()
         let display = ["protocol": "vnc", "display": "share"]
-        // Set the deadline before changing the credential. The internal display is never modified.
+        // Revoke first. A failed rotation must never extend a prior code.
         var expiry = display
-        expiry["time"] = "+60"
+        expiry["time"] = "now"
         _ = try command("expire_password", arguments: expiry)
         var login = display
         login["password"] = password
         _ = try command("set_password", arguments: login)
+        expiry["time"] = "+60"
+        _ = try command("expire_password", arguments: expiry)
     }
 
     func requireRunning() throws {

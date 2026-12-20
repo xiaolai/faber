@@ -10,11 +10,20 @@ import Foundation
 extension MCPServer {
     static func buildTargetCommand(_ arguments: [String: Any]) throws -> CLICommand {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-            throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, smoke, input, up, down, set, snapshot, restore, suspend, resume, provision, import).")
+            throw MCPDispatchError("Missing target op.", hint: "Provide 'op' (list, smoke, input, console.input, overlay.activate, overlay.status, overlay.dismiss, annotation.create, annotation.list, annotation.replay, up, down, set, snapshot, restore, suspend, resume, provision, import).")
         }
         let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) ?? "web"
         if let operation = ConsoleOperation(rawValue: op) {
-            guard Set(arguments.keys) == ["op", "request"], let body = arguments["request"] as? [String: Any] else {
+            guard arguments.allSatisfy({ key, value in
+                key == "op" || key == "request" || (value is NSNull && [
+                    "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
+                    "action", "url", "platform", "device", "bundleId", "posture", "manifest", "route",
+                    "routeId", "background", "priority", "width", "height", "theme"
+                ].contains(key))
+            }) else {
+                throw MCPDispatchError("Unexpected console argument.", hint: "Use only op and request.")
+            }
+            guard let body = arguments["request"] as? [String: Any] else {
                 throw MCPDispatchError("Missing console request.", hint: "Provide request with session and epoch.")
             }
             return try ConsoleCommand.make(operation, JSONSerialization.data(withJSONObject: body))

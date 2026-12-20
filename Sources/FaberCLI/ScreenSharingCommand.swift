@@ -33,6 +33,9 @@ enum ScreenSharingCommand: Equatable, Sendable {
               let guest = values["--guest"], let platform = LivePlatform(rawValue: guest),
               platform == .windows || platform == .linux else { throw usage }
         let epoch = values["--epoch"].flatMap(UInt64.init)
+        if values["--epoch"] != nil, epoch == nil {
+            throw CLIError.usage("--epoch requires an unsigned integer.")
+        }
         guard (values["--epoch"] == nil && values["--session"] == nil) ||
               (epoch != nil && values["--session"] != nil) else {
             throw CLIError.usage("Supply --session and --epoch together for a running session.")
@@ -57,6 +60,12 @@ enum ScreenSharingCommand: Equatable, Sendable {
             defer { lease.close() }
             let tty = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
             try tty.write(contentsOf: Data("Enter this 60-second code in Screen Sharing. Return ends sharing.\n".utf8))
+            var original = termios()
+            guard tcgetattr(fd, &original) == 0 else { throw CLIError.usage("Cannot inspect terminal settings.") }
+            var hidden = original
+            hidden.c_lflag &= ~tcflag_t(ECHO | ECHONL)
+            guard tcsetattr(fd, TCSANOW, &hidden) == 0 else { throw CLIError.usage("Cannot protect the sharing code.") }
+            defer { _ = tcsetattr(fd, TCSANOW, &original) }
             try tty.write(contentsOf: Data(lease.password.utf8))
             let hideAfter = ContinuousClock.now + .seconds(60)
             var visible = true

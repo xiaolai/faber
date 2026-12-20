@@ -251,7 +251,10 @@ fn input(io: &mut impl Write, a: &Action, text: &str) -> Result<()> {
             if a.op == 4 {
                 append(key(text)?)
             } else {
-                text.chars().map(symbol).for_each(append)
+                text.replace("\r\n", "\n")
+                    .chars()
+                    .map(symbol)
+                    .for_each(append)
             }
             io.write_all(&data)
         }
@@ -481,6 +484,16 @@ mod tests {
             &[99],
         ] {
             assert!(update_header(&mut &bytes[..]).is_err());
+        }
+    }
+
+    #[test]
+    fn crlf_sends_a_single_return() {
+        for newline in ["\r", "\n", "\r\n"] {
+            let mut data = Vec::new();
+            input(&mut data, &action(3), newline).unwrap();
+            assert_eq!(data.len(), 16);
+            assert_eq!(&data[6..8], &[0xff, 0x0d]);
         }
     }
 

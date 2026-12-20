@@ -118,8 +118,8 @@ extension DaemonRouter {
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
         // A managed display is supplied by the hypervisor. The console driver
         // checks socket peer PID and VM ownership on connect, independently of SSH.
-        if operation == .capture, let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
-           session.platform == .windows || (session.platform == .linux && !thenInspect && live.metadata["linuxConsoleOnly"] == "1"),
+        if operation == .capture, !thenInspect, let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
+           session.platform == .windows || (session.platform == .linux && live.metadata["linuxConsoleOnly"] == "1"),
            live.metadata["transport"] == "qemu-rfb", live.metadata["vmPID"] != nil { return }
         let path = faber_proof_path_v1(operation.wireCode, session.platform == .linux)
         if path == 1,

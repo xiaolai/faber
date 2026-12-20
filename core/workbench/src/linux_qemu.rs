@@ -45,7 +45,11 @@ fn owned(base: &str, command: &str) -> bool {
     let Some((prefix, tail)) = command.split_once(&format!("{args} ")) else {
         return false;
     };
-    if !prefix.is_empty() && (!prefix.ends_with('/') || prefix.contains(" -")) {
+    if !prefix.is_empty()
+        && (!prefix.starts_with('/')
+            || !prefix.ends_with('/')
+            || prefix.contains(char::is_whitespace))
+    {
         return false;
     }
     let words: Vec<_> = tail.split_ascii_whitespace().collect();
@@ -53,7 +57,13 @@ fn owned(base: &str, command: &str) -> bool {
         .windows(2)
         .any(|pair| pair == ["-machine", "virt,accel=hvf"])
         && words.iter().filter(|word| **word == "-machine").count() == 1
-        && !words.iter().any(|w| matches!(*w, "-vnc" | "-accel"))
+        && !words.iter().enumerate().any(|(i, w)| match *w {
+            "-display" => words.get(i + 1) != Some(&"none"),
+            "-vnc" | "-accel" | "-M" | "--machine" | "--vnc" | "--accel" | "--display" | "--M" => {
+                true
+            }
+            _ => false,
+        })
 }
 
 /// # Safety
@@ -113,6 +123,7 @@ mod tests {
             plan(b, true, true).unwrap()
         );
         assert!(owned(b, &cmd));
+        assert!(owned(b, &format!("{cmd} -display none")));
         assert!(!owned("/tmp/other", &cmd));
         for bad in [
             cmd.replace("hvf", "tcg"),
@@ -120,6 +131,11 @@ mod tests {
             format!("{cmd} -vnc :1"),
             format!("{cmd} -machine virt,accel=tcg"),
             format!("fake -name {cmd}"),
+            format!("wrapper {cmd}"),
+            format!("{cmd} -M virt,accel=tcg"),
+            format!("{cmd} --accel tcg"),
+            format!("{cmd} --vnc :1"),
+            format!("{cmd} -display vnc=:1"),
         ] {
             assert!(!owned(b, &bad));
         }

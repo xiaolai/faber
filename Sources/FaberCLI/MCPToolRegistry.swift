@@ -316,6 +316,9 @@ enum MCPToolRegistry {
 
     private static var consoleRequestSchema: [String: Any] {
         let coordinate = numberProp("Normalized fraction of the frozen image.", min: 0, max: 1)
+        var extent = coordinate
+        extent.removeValue(forKey: "minimum")
+        extent["exclusiveMinimum"] = 0
         return ["type": "object", "description": "Overlay command and normalized visual evidence.",
                 "additionalProperties": false, "required": ["session", "epoch"],
                 "properties": [
@@ -323,7 +326,7 @@ enum MCPToolRegistry {
                     "epoch": intProp("Session generation.", min: 0),
                     "token": stringProp("Activation token for save, dismiss or replay."),
                     "seq": intProp("Optional exact frame sequence.", min: 0),
-                    "x": coordinate, "y": coordinate, "width": coordinate, "height": coordinate,
+                    "x": coordinate, "y": coordinate, "width": extent, "height": extent,
                     "note": stringProp("Visual annotation text.")
                 ]]
     }

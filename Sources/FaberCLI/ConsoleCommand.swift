@@ -3,8 +3,9 @@ import Foundation
 
 enum ConsoleCommand {
     static func parse(_ op: ConsoleOperation, _ args: [String]) throws -> CLICommand {
-        let params = args.filter { $0 != "--json" }
-        guard params.count == 2, params[0] == "--request" else {
+        let params = args.first == "--json" ? Array(args.dropFirst()) : Array(args.dropLast())
+        guard args.count == 3, args.first == "--json" || args.last == "--json",
+              params[0] == "--request", params[1] != "--json" else {
             throw CLIError.usage("Provide --request <json|-> --json with session and epoch.")
         }
         let data = params[1] == "-" ? try FileHandle.standardInput.readToEnd() ?? Data() : Data(params[1].utf8)

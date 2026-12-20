@@ -9,12 +9,23 @@ import Testing
 @Suite("QEMU checkpoint monitor protocol", .serialized)
 struct QMPCheckpointTests {
     @Test func armOnlyDedicatedDisplayWithDeadline() throws {
+        let revoke = Exchange(command: "revoke", reply: .result(.object([:])))
         let expiry = Exchange(command: "expire_password", reply: .result(.object([:])))
         let login = Exchange(command: "set_password", reply: .result(.object([:])))
-        try exchange([.handshake, .running, expiry, login], shouldPass: true) {
+        try exchange([.handshake, .running, revoke, login, expiry], shouldPass: true) {
             try $0.armSharingDisplay(password: "testonly")
         }
-        try exchange([.handshake, .running, Exchange(command: "expire_password", reply: .error)], shouldPass: false) {
+        for steps in [[Exchange(command: "revoke", reply: .error)],
+                      [revoke, Exchange(command: "set_password", reply: .error)],
+                      [revoke, login, Exchange(command: "expire_password", reply: .error)]] {
+            try exchange([.handshake, .running] + steps, shouldPass: false) {
+                try $0.armSharingDisplay(password: "testonly")
+            }
+        }
+    }
+
+    @Test func stoppedDisplayCannotBeArmed() throws {
+        try exchange([.handshake, Exchange(command: "query-status", reply: .error)], shouldPass: false) {
             try $0.armSharingDisplay(password: "testonly")
         }
     }
@@ -72,11 +83,12 @@ struct QMPCheckpointTests {
                 guard request["execute"] == .string(step.command), request["arguments"] == nil else {
                     throw POSIXError(.EPROTO)
                 }
-            } else if ["expire_password", "set_password"].contains(step.command) {
+            } else if ["revoke", "expire_password", "set_password"].contains(step.command) {
                 var arguments: [String: JSONValue] = ["protocol": .string("vnc"), "display": .string("share")]
-                if step.command == "expire_password" { arguments["time"] = .string("+60") }
+                if step.command == "revoke" { arguments["time"] = .string("now") }
+                else if step.command == "expire_password" { arguments["time"] = .string("+60") }
                 else { arguments["password"] = .string("testonly") }
-                guard request["execute"] == .string(step.command), request["arguments"] == .object(arguments)
+                guard request["execute"] == .string(step.command == "revoke" ? "expire_password" : step.command), request["arguments"] == .object(arguments)
                 else { throw POSIXError(.EPROTO) }
             } else {
                 guard request["execute"] == .string("human-monitor-command"),

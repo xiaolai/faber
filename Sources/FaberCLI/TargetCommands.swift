@@ -29,7 +29,7 @@ extension OrthogonalCommands {
         switch verb {
         case .overlay(let op, let request):
             return try ConsoleCommand.dispatch(op, request) { method, params in
-                try FaberDaemonClient.forEnvironment().call(method, params: params, autoLaunch: false)
+                try FaberDaemonClient.forEnvironment().call(method, params: params, autoLaunch: op == .history || op == .replay)
             }
         case .input(let request):
             return try PreviewInputCommand.dispatch(request) { method, params in
@@ -239,7 +239,7 @@ extension OrthogonalCommands {
 extension CLIParser {
     static func parseTarget(_ args: [String]) throws -> CLICommand {
         guard let verb = args.first else {
-            throw CLIError.usage("Usage: faber target list|smoke|input|up|down|set|snapshot|restore|suspend|resume|provision|import")
+            throw CLIError.usage("Usage: faber target list|smoke|input|console.input|overlay.activate|overlay.status|overlay.dismiss|annotation.create|annotation.list|annotation.replay|up|down|set|snapshot|restore|suspend|resume|provision|import")
         }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "target") }
         if let op = ConsoleOperation(rawValue: verb) { return try ConsoleCommand.parse(op, Array(args.dropFirst())) }

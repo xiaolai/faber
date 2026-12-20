@@ -52,7 +52,9 @@ extension RuntimeSessions {
             guard faber_observe_input_linux_v1(live.host == "local", info["instance"] == device, info["backend"] == "lima",
                   info["linuxLaunchError"] == nil) else { throw invalid }
             if info["linuxConsoleOnly"] == "1" {
-                guard info["transport"] == "qemu-rfb", info["vmName"] == device, info["vmPID"] != nil else { throw invalid }
+                guard info["transport"] == "qemu-rfb", info["vmName"] == device,
+                      let pid = info["vmPID"], pid == String(try windows.managedLinuxDisplay(name: device).pid)
+                else { throw invalid }
             } else if LocalVMManager.isManagedLinuxDesktop(.linux, name: device) {
                 guard let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: device),
                       let pid = info["linuxPID"].flatMap(Int.init),
