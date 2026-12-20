@@ -76,7 +76,7 @@ struct ConsoleOverlayButton: View {
 
     var body: some View {
         let console = viewModel.focusedConsole
-        let frozen = console?.token != nil
+        let frozen = console?.canDismissFrozenFrame == true
         let mutex = faber_workbench_annotate_mutex_v1(
             console != nil, console?.busy == true, frozen, viewModel.isLiveFrameHeld
         )

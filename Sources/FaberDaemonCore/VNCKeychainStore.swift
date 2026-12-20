@@ -125,12 +125,11 @@ public struct VNCKeychainStore: Sendable {
     }
 
     public static func accountKey(host: String, port: Int) throws -> String {
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty, !trimmed.contains("@"), !trimmed.contains("://"),
+        guard let canonical = RealMachineRFBEndpoint.canonicalHost(host)?.lowercased(),
               (1...65535).contains(port) else {
             throw VNCKeychainError.invalidEndpoint
         }
-        return "\(trimmed):\(port)"
+        return canonical.contains(":") ? "[\(canonical)]:\(port)" : "\(canonical):\(port)"
     }
 
     public static func zeroize(_ buffer: inout [UInt8]) {

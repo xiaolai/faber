@@ -276,7 +276,13 @@ fn parse_rfb_version(version: &[u8; 12]) -> Option<u8> {
     }
     let major = std::str::from_utf8(&version[4..7]).ok()?.parse::<u32>().ok()?;
     let minor = std::str::from_utf8(&version[8..11]).ok()?.parse::<u32>().ok()?;
-    if major != 3 || minor < 3 {
+    if major < 3 {
+        return None;
+    }
+    if major > 3 {
+        return Some(8);
+    }
+    if minor < 3 {
         return None;
     }
     if minor >= 8 {
@@ -1375,5 +1381,17 @@ mod tests {
             )
         };
         assert_eq!(res2.status, RFB_STATUS_INVALID_INPUT);
+    }
+
+    #[test]
+    fn rfb_version_downgrades_major_above_3_to_3_8() {
+        assert_eq!(parse_rfb_version(b"RFB 004.001\n"), Some(8));
+        assert_eq!(parse_rfb_version(b"RFB 005.000\n"), Some(8));
+        assert_eq!(parse_rfb_version(b"RFB 006.000\n"), Some(8));
+        assert_eq!(parse_rfb_version(b"RFB 003.008\n"), Some(8));
+        assert_eq!(parse_rfb_version(b"RFB 003.007\n"), Some(7));
+        assert_eq!(parse_rfb_version(b"RFB 003.003\n"), Some(3));
+        assert_eq!(parse_rfb_version(b"RFB 003.002\n"), None);
+        assert_eq!(parse_rfb_version(b"RFB 002.008\n"), None);
     }
 }

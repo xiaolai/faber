@@ -183,12 +183,16 @@ public struct LocalVMManager: Sendable {
         let target = meta.faberPlatform
         let growth = ResourceGovernor.Reservation(platform: target).growthBytes
         try governor.checkDiskHeadroom(at: vmRootDirectory, additionalGrowth: growth)
-        let existing = try inventoryGuest(platform, vmName, requireBackend: checkpointable)
+        let existing = try inventoryGuest(platform, vmName, requireBackend: checkpointable || managed)
         let inventory = faber_provision_vm_inventory_v1(existing != nil, existing?.state == "paused", existing?.state == "running")
         var memory = UInt64(cleanMemGiB) * ResourceGovernor.gib
         if let existing {
-            if checkpointable && existing.vmType != "qemu" {
-                throw LiveRuntimeError.ioFailed("This Lima guest is not verified as QEMU. Use --checkpointable with a new --name.")
+            if (checkpointable || managed) && existing.vmType != "qemu" {
+                throw LiveRuntimeError.ioFailed(
+                    managed
+                        ? "This Linux desktop guest is not verified as QEMU. Recreate '\(vmName)' with Faber for QEMU + HVF."
+                        : "This Lima guest is not verified as QEMU. Use --checkpointable with a new --name."
+                )
             }
             guard let effective = try existing.memoryBytes ?? storedRAM(platform: platform, name: vmName) else {
                 throw LiveRuntimeError.ioFailed("Cannot verify memory for the existing guest '\(vmName)'.")

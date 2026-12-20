@@ -100,8 +100,7 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         return try Self.qualify(sshUser, port: sshPort, owner: true, endpoint: true, direct: true)
     }
 
-    func verifiedToolsOwner(_ manager: LocalVMManager) throws -> Int32? {
-        guard sshUser != nil else { return nil }
+    func verifiedToolsOwner(_ manager: LocalVMManager) throws -> Int32 {
         let owner = try manager.windowsGuest(forwardedHost: "127.0.0.1:\(sshPort)")
         guard owner.name == vmName, attachOnlyPID == nil || attachOnlyPID == owner.pid else {
             throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.")

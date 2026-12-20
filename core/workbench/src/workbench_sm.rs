@@ -156,14 +156,11 @@ pub extern "C" fn faber_workbench_pin_place_v1(
     live_frame_held: bool,
     has_active_pin_ticket: bool,
 ) -> u8 {
-    if !target_exists || console_blocks_input || has_pending_draft {
+    if !target_exists || console_blocks_input || has_pending_draft || has_active_pin_ticket {
         return 0;
     }
     if !daemon_connected || !has_session || live_frame_held {
         return 1;
-    }
-    if has_active_pin_ticket {
-        return 0;
     }
     2
 }
@@ -265,18 +262,18 @@ pub extern "C" fn faber_runtime_discard_start_v1(is_web: bool, has_w3c_session: 
     }
 }
 
-/// Runtime Linux QEMU-RFB console ownership check:
-/// 0 = skip (not a Linux qemu-rfb session),
+/// Runtime QEMU-RFB console ownership check (Linux and Windows unified on qemu-rfb):
+/// 0 = skip (not a qemu-rfb session),
 /// 1 = verified owner matches,
 /// 2 = reject (ownership changed).
 #[no_mangle]
 pub extern "C" fn faber_runtime_linux_console_owner_v1(
-    is_linux: bool,
+    _is_linux: bool,
     is_qemu_rfb: bool,
     pid_matches: bool,
     instance_matches: bool,
 ) -> u8 {
-    if !is_linux || !is_qemu_rfb {
+    if !is_qemu_rfb {
         0
     } else if pid_matches && instance_matches {
         1
@@ -370,10 +367,58 @@ mod tests {
         assert_eq!(faber_runtime_discard_start_v1(true, false), 1);
         assert_eq!(faber_runtime_discard_start_v1(true, true), 2);
 
-        assert_eq!(faber_runtime_linux_console_owner_v1(false, true, false, false), 0);
+        // Non-qemu-rfb skips; both Linux and Windows qemu-rfb enforce PID + instance ownership.
         assert_eq!(faber_runtime_linux_console_owner_v1(true, false, false, false), 0);
+        assert_eq!(faber_runtime_linux_console_owner_v1(false, false, false, false), 0);
         assert_eq!(faber_runtime_linux_console_owner_v1(true, true, true, true), 1);
         assert_eq!(faber_runtime_linux_console_owner_v1(true, true, true, false), 2);
         assert_eq!(faber_runtime_linux_console_owner_v1(true, true, false, true), 2);
+        assert_eq!(faber_runtime_linux_console_owner_v1(false, true, true, true), 1);
+        assert_eq!(faber_runtime_linux_console_owner_v1(false, true, false, true), 2);
+        assert_eq!(faber_runtime_linux_console_owner_v1(false, true, true, false), 2);
+    }
+
+    #[test]
+    fn focus_target_and_pin_place_precedence() {
+        assert_eq!(faber_workbench_focus_target_v1(false, true), 0);
+        assert_eq!(faber_workbench_focus_target_v1(true, false), 1);
+        assert_eq!(faber_workbench_focus_target_v1(true, true), 2);
+
+        // Reject guards including active pin ticket even when frame is held or disconnected.
+        assert_eq!(faber_workbench_pin_place_v1(false, false, false, true, true, false, false), 0);
+        assert_eq!(faber_workbench_pin_place_v1(true, true, false, true, true, false, false), 0);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, true, true, true, false, false), 0);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, true, true, false, true), 0);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, true, true, true, true), 0);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, false, false, false, true), 0);
+        // Local smart pin when disconnected, no session, or frame held (with no active pin ticket).
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, false, true, false, false), 1);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, true, false, false, false), 1);
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, true, true, true, false), 1);
+        // Live dedicated pin ticket refresh.
+        assert_eq!(faber_workbench_pin_place_v1(true, false, false, true, true, false, false), 2);
+    }
+
+    #[test]
+    fn pin_feedback_and_session_detach_decisions() {
+        assert_eq!(faber_workbench_pin_feedback_v1(true, true, true, true, false, true, true), 0);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, false, true, true, false, true, true), 0);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, false, true, false, true, true), 0);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, true, false, false, true, true), 0);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, true, true, true, true, true), 0);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, true, true, false, true, true), 1);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, true, true, false, false, true), 2);
+        assert_eq!(faber_workbench_pin_feedback_v1(false, true, true, true, false, false, false), 3);
+
+        let unbound = faber_workbench_session_detach_v1(false, false, false, false);
+        assert!(!unbound.detach && !unbound.clear_asleep && !unbound.set_offline);
+        let busy = faber_workbench_session_detach_v1(true, true, false, false);
+        assert!(!busy.detach && !busy.clear_asleep && !busy.set_offline);
+        let preserve_err = faber_workbench_session_detach_v1(true, false, true, true);
+        assert!(preserve_err.detach && preserve_err.clear_asleep && !preserve_err.set_offline);
+        let clear_offline = faber_workbench_session_detach_v1(true, false, true, false);
+        assert!(clear_offline.detach && clear_offline.clear_asleep && clear_offline.set_offline);
+        let force_offline = faber_workbench_session_detach_v1(true, false, false, true);
+        assert!(force_offline.detach && force_offline.clear_asleep && force_offline.set_offline);
     }
 }

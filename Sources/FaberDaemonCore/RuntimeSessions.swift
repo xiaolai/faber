@@ -238,7 +238,23 @@ struct RuntimeSessions: SessionRuntime {
             } else {
                 guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
                       opted: live.metadata["allowHostWindow"] == "1", matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
-                if operation != .resume { try verifyLinuxConsole(live, name: name) }
+                if platform == .linux, live.metadata["transport"] == "qemu-rfb" {
+                    guard live.metadata["instance"] == name else {
+                        throw JSONRPCError.offline("Linux console ownership changed.")
+                    }
+                    if operation == .resume {
+                        guard live.status == "suspended" else {
+                            throw JSONRPCError.offline("Linux guest must be suspended before resuming.")
+                        }
+                        if (try? windows.managedLinuxDisplay(name: name)) != nil {
+                            throw CheckpointFailure.resumeUnverified
+                        }
+                    } else if live.status != "suspended" {
+                        try verifyLinuxConsole(live, name: name)
+                    }
+                } else if operation != .resume {
+                    try verifyLinuxConsole(live, name: name)
+                }
                 try desktop.perform(operation, platform: session.platform, name: name, tag: tag)
                 if operation == .resume, platform == .linux, live.metadata["transport"] == "qemu-rfb" {
                     do { newPID = try windows.managedLinuxDisplay(name: name).pid }
@@ -325,10 +341,10 @@ struct RuntimeSessions: SessionRuntime {
     static func boundMobileGuest(_ platform: LivePlatform, _ selection: String?) throws -> String {
         switch platform {
         case .ios:
-            guard let selection, UUID(uuidString: selection) != nil else {
+            guard let selection, let uuid = UUID(uuidString: selection) else {
                 throw JSONRPCError.invalid("Provision iOS or select a Simulator UDID.")
             }
-            return selection
+            return uuid.uuidString
         case .android:
             guard let selection, AndroidLiveAdapter.isEmulatorSerial(selection) ||
                     selection.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
@@ -498,9 +514,10 @@ struct RuntimeSessions: SessionRuntime {
                     return [:]
                 }
             }
-            if LocalVMManager.isManagedLinuxDesktop(platform, name: options.device) {
+            let isLocalHost = options.host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            if isLocalHost, LocalVMManager.isManagedLinuxDesktop(platform, name: options.device) {
                 guard !((try manager.loadSessions()).contains {
-                    $0.platform == .linux && $0.device == options.device
+                    $0.platform == .linux && $0.host == "local" && $0.device == options.device
                 }) else { throw JSONRPCError.offline("Close the active Linux preview before reusing its VM.") }
                 if preview == nil {
                     prepare = { live in

@@ -59,10 +59,21 @@ fn owned(base: &str, command: &str) -> bool {
         && words.iter().filter(|word| **word == "-machine").count() == 1
         && !words.iter().enumerate().any(|(i, w)| match *w {
             "-display" => words.get(i + 1) != Some(&"none"),
-            "-vnc" | "-accel" | "-M" | "--machine" | "--vnc" | "--accel" | "--display" | "--M" => {
-                true
+            "-vnc" | "-accel" | "-M" | "--machine" | "--vnc" | "--accel" | "--display" | "--M"
+            | "-set" | "--set" | "-readconfig" | "--readconfig" | "-spice" | "--spice" | "-sdl"
+            | "--sdl" | "-curses" | "--curses" => true,
+            other => {
+                other.starts_with("-set=")
+                    || other.starts_with("--set=")
+                    || other.starts_with("-readconfig=")
+                    || other.starts_with("--readconfig=")
+                    || other.starts_with("-spice=")
+                    || other.starts_with("--spice=")
+                    || other.starts_with("-display=")
+                    || other.starts_with("--display=")
+                    || other.starts_with("-vnc=")
+                    || other.starts_with("--vnc=")
             }
-            _ => false,
         })
 }
 
@@ -136,6 +147,16 @@ mod tests {
             format!("{cmd} --accel tcg"),
             format!("{cmd} --vnc :1"),
             format!("{cmd} -display vnc=:1"),
+            format!("{cmd} -set vnc.share.password=off"),
+            format!("{cmd} --set machine.0.accel=tcg"),
+            format!("{cmd} -readconfig /tmp/evil.cfg"),
+            format!("{cmd} --readconfig=/tmp/evil.cfg"),
+            format!("{cmd} -spice port=5900"),
+            format!("{cmd} --spice port=5900"),
+            format!("{cmd} -sdl"),
+            format!("{cmd} --sdl"),
+            format!("{cmd} -curses"),
+            format!("{cmd} --curses"),
         ] {
             assert!(!owned(b, &bad));
         }

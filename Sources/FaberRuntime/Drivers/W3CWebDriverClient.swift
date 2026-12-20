@@ -1139,12 +1139,17 @@ public actor W3CWebDriverClient {
                 do { _ = try await sendRaw(method: "POST", url: url, bodyObject: ["actions": [input]]) }
                 catch {
                     guard consoleLifetimes[sessionId] == lifetime else { throw error }
-                    let released = try? await sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                    // Run Release Actions in an uncancelled task so Task cancellation still
+                    // releases pressed pointer/wheel state on the WebDriver server.
+                    let releasedOK = await Task<Bool, Never> {
+                        let response = try? await self.sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                        return response?["value"] is NSNull
+                    }.value
                     if session.proof.product == .safari, consoleLifetimes[sessionId] == lifetime {
-                        if released?["value"] is NSNull {
+                        if releasedOK {
                             safariWheels[lifetime] = nil
                             uncertainWheels.remove(lifetime)
-                        } else {
+                        } else if scroll {
                             uncertainWheels.insert(lifetime)
                         }
                     }
@@ -1163,12 +1168,12 @@ public actor W3CWebDriverClient {
         return try await consoleFrame(sessionId: sessionId)
     }
 
-    private func screenshotPNG(_ session: W3CWebDriverSession) async throws -> Data {
+    private func screenshotPNG(_ session: W3CWebDriverSession, preferViewport: Bool = false) async throws -> Data {
         var path = "screenshot"
         // Safari discards the occluded window backing after a few seconds.
         // The root element screenshot still paints the visible document region.
         // Resolve it on every capture because clicks can replace the document.
-        if let lifetime = consoleLifetimes[session.sessionId], occludedSafari.contains(lifetime) {
+        if !preferViewport, let lifetime = consoleLifetimes[session.sessionId], occludedSafari.contains(lifetime) {
             let element = try await requestJSON(method: "POST", url: sessionURL(session, suffix: "element"),
                 bodyObject: ["using": "css selector", "value": "html"])
             guard consoleLifetimes[session.sessionId] == lifetime,
@@ -1235,7 +1240,15 @@ public actor W3CWebDriverClient {
             throw WebBrowserIdentityError.protocolError("Browser session changed during measurement.")
         }
         guard raw["faberFrameTimeout"] as? Bool != true else {
-            let hint = raw["hidden"] as? Bool == true
+            let isHidden = raw["hidden"] as? Bool == true
+            if session.proof.product == .safari {
+                if isHidden {
+                    occludedSafari.insert(lifetime)
+                } else {
+                    occludedSafari.remove(lifetime)
+                }
+            }
+            let hint = isHidden
                 ? "Make the browser tab visible on the test desktop."
                 : "Wait for fonts and rendering to finish."
             throw WebBrowserIdentityError.protocolError("No two rendered frames for inspection. " + hint)
@@ -1243,6 +1256,9 @@ public actor W3CWebDriverClient {
         guard raw["faberOccluded"] as? Bool == true else {
             occludedSafari.remove(lifetime)
             return (raw, nil)
+        }
+        if session.proof.product == .safari {
+            occludedSafari.insert(lifetime)
         }
         guard session.proof.product == .safari, raw["readyState"] as? String == "complete",
               raw["fontsStatus"] as? String == "loaded",
@@ -1252,14 +1268,29 @@ public actor W3CWebDriverClient {
               let dpr = (viewport["devicePixelRatio"] as? NSNumber)?.doubleValue, dpr.isFinite, dpr > 0 else {
             throw WebBrowserIdentityError.protocolError("Incomplete occluded Safari measurement.")
         }
-        occludedSafari.insert(lifetime)
-        let first = try await screenshotPNG(session)
+        var useViewportFallback = false
+        var first = try await screenshotPNG(session)
+        let firstSize = ReviewEvidenceAvailability.validateDecodablePNG(first)
+        if firstSize == nil || !ReviewEvidenceAvailability.matchesViewport(
+            width: firstSize!.width, height: firstSize!.height, viewport: [width, height], dpr: dpr
+        ) {
+            // Short, margin-collapsed, or scrolled height:100% <html> elements can produce an
+            // element screenshot smaller than the viewport. Retry with the viewport screenshot.
+            if let viewportFirst = try? await screenshotPNG(session, preferViewport: true),
+               let vpSize = ReviewEvidenceAvailability.validateDecodablePNG(viewportFirst),
+               ReviewEvidenceAvailability.matchesViewport(
+                   width: vpSize.width, height: vpSize.height, viewport: [width, height], dpr: dpr
+               ) {
+                first = viewportFirst
+                useViewportFallback = true
+            }
+        }
         try await Task.sleep(for: .milliseconds(40))
         guard consoleLifetimes[session.sessionId] == lifetime,
               let size = ReviewEvidenceAvailability.validateDecodablePNG(first),
               ReviewEvidenceAvailability.matchesViewport(width: size.width, height: size.height,
                   viewport: [width, height], dpr: dpr),
-              try await screenshotPNG(session) == first,
+              try await screenshotPNG(session, preferViewport: useViewportFallback) == first,
               consoleLifetimes[session.sessionId] == lifetime else {
             throw WebBrowserIdentityError.protocolError("Occluded Safari screenshot changed or did not match its viewport.")
         }

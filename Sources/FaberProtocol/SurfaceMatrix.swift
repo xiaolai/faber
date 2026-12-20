@@ -72,7 +72,7 @@ public enum FaberSurfaceID: UInt8, CaseIterable, Codable, Hashable, Sendable, Id
         case "web", "browser": .web
         case "iphone", "ios": .iphone
         case "ipad", "ipados": .ipad
-        case "iphone-duo", "iphonedup", "duo": .iphoneDuo
+        case "iphone-duo", "iphoneduo", "duo": .iphoneDuo
         case "apple-watch", "watchos", "watch": .appleWatch
         case "apple-tv", "tvos", "tv": .appleTV
         case "android": .android
@@ -154,14 +154,16 @@ public struct IPhoneDuoBinding: Equatable, Hashable, Codable, Sendable {
         secondaryTargetID: String = "iphone-duo-secondary",
         bothRunning: Bool = true
     ) {
-        self.primaryUDID = primaryUDID
-        self.secondaryUDID = secondaryUDID
+        let trimmedPrimary = primaryUDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedSecondary = secondaryUDID.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.primaryUDID = trimmedPrimary
+        self.secondaryUDID = trimmedSecondary
         self.primaryTargetID = primaryTargetID
         self.secondaryTargetID = secondaryTargetID
         self.viewport = FaberSurfaceID.iphoneDuo.profile.defaultViewport
-        let pValid = !primaryUDID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let sValid = !secondaryUDID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let distinct = primaryUDID.caseInsensitiveCompare(secondaryUDID) != .orderedSame
+        let pValid = !trimmedPrimary.isEmpty
+        let sValid = !trimmedSecondary.isEmpty
+        let distinct = trimmedPrimary.caseInsensitiveCompare(trimmedSecondary) != .orderedSame
         let code = faber_surface_duo_bind_v1(pValid, sValid, distinct, bothRunning)
         self.status = Status(rawValue: code) ?? .rejected
     }

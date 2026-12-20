@@ -276,7 +276,7 @@ struct LinuxDesktopPreviewTests {
             try FaberRuntimeProfile.$currentOverride.withValue(profile) {
                 let result = try backend.setup(
                     vmName: desktop.defaultDevice, image: nil, cpus: 4, memoryGiB: 1, diskGiB: 30,
-                    checkpointable: false, existing: .init(state: "running", memoryBytes: ResourceGovernor.gib, vmType: "vz"),
+                    checkpointable: false, existing: .init(state: "running", memoryBytes: ResourceGovernor.gib, vmType: "qemu"),
                     reservedRAM: ResourceGovernor.gib, writeMetadata: { _, _, _, _, _, _ in }
                 )
                 #expect(result.nextSteps == [
@@ -284,6 +284,33 @@ struct LinuxDesktopPreviewTests {
                     "\(profile.cliName) inspect --target linux-\(desktop.rawValue) --json"
                 ])
             }
+        }
+    }
+
+    @Test("Existing legacy VZ Linux desktop guest is rejected by LimaBackend setup and start")
+    func existingVZDesktopRejected() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let vzJSON = #"{"name":"faber-linux-gnome","status":"Stopped","vmType":"vz","memory":4294967296}"# + "\n"
+        let executor = MockCommandExecutor { spec in
+            if spec.arguments.contains("--version") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "limactl version 2.3")
+            }
+            if spec.arguments.contains("--json") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: vzJSON)
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let backend = LimaBackend(executor: executor, vmRootDirectory: root)
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try backend.setup(
+                vmName: "faber-linux-gnome", image: nil, cpus: 4, memoryGiB: 4, diskGiB: 30,
+                checkpointable: false, existing: .init(state: "stopped", memoryBytes: 4 * ResourceGovernor.gib, vmType: "vz"),
+                reservedRAM: 4 * ResourceGovernor.gib, writeMetadata: { _, _, _, _, _, _ in }
+            )
+        }
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try backend.start(vmName: "faber-linux-gnome")
         }
     }
 

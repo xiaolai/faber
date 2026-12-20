@@ -47,6 +47,11 @@ struct DaemonControlMediaTests {
         #expect(packet.header.captureKind == .continuousVideo && packet.header.codec == .png)
         #expect(packet.header.sessionHash == MediaFrameHeader.sessionHash("mobile") && packet.header.generation == 9)
         #expect(packet.header.width == 1 && packet.header.height == 1)
+        // Preview frames must clamp .settledStill to .sampledPreview so unverified previews
+        // can never claim settled audit evidence.
+        let clamped = try DaemonRouter.previewFrame(.init(png: image, scale: 3, captureKind: .settledStill),
+                                                    session: "mobile", epoch: 9)
+        #expect(clamped.header.captureKind == .sampledPreview)
         #expect(throws: JSONRPCError.self) {
             try DaemonRouter.previewFrame(.init(png: Data(), scale: 3, captureKind: .continuousVideo),
                                           session: "mobile", epoch: 9)

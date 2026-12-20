@@ -346,6 +346,9 @@ final class StudioViewModel {
             scheduleLiveRender(previewOnly: true)
             statusMessage = workspace.statusMessage
         }
+        if enableSessionAutosave {
+            loadComparisonBoardState()
+        }
         if let issue = workspace.sessionIssue { errorMessage = issue }
     }
 
@@ -867,6 +870,7 @@ final class StudioViewModel {
     // MARK: - Comparison board projection
 
     private var comparisonFile: URL? { enableSessionAutosave ? comparisonBoardStateURL : nil }
+    private var hasLoadedComparisonBoard = false
 
     private func comparisonTile(_ row: IconCompareRecord) -> IconCompareItem {
         let source = comparisonSources[row.id] ?? .unavailable(nil)
@@ -880,7 +884,8 @@ final class StudioViewModel {
     private func updateComparison(live: Bool = false, reload: Bool = false,
                                   _ edit: (inout IconCompareBoardState) throws -> Void = { _ in }) -> Bool {
         do {
-            let initial = faber_icon_compare_initial_load_v1(reload, comparisonFile != nil)
+            let needsDiskHydration = reload || (!hasLoadedComparisonBoard && comparisonFile != nil)
+            let initial = faber_icon_compare_initial_load_v1(needsDiskHydration, comparisonFile != nil)
                 ? try IconComparisonBoard.loadState(from: comparisonBoardStateURL) : board
             let next = try IconComparisonBoard.update(at: comparisonFile, initial: initial) { state in
                 if live { IconComparisonBoard.ensureLive(title: project.name, size: project.canvasSize, in: &state) }
@@ -894,10 +899,12 @@ final class StudioViewModel {
                 case .projectIcon: 2
                 case .importedFile: 3
                 }
-                let file = row.sourcePath.map { URL(fileURLWithPath: $0) }
+                let file = row.sourcePath.map { URL(fileURLWithPath: $0).standardizedFileURL }
                 let cached = comparisonSources[row.id]
-                let hasCached = cached.map { $0.sourceURL == file && $0.staticImage != nil } ?? false
-                let preAction = faber_icon_compare_hydrate_source_v1(rowKind, reload, hasCached, file != nil, true, false)
+                let hasCached = cached.map { $0.sourceURL?.standardizedFileURL == file && $0.staticImage != nil } ?? false
+                // In-memory snapshots (file == nil) have no backing file to reload from; preserve cached images.
+                let reloadFromDisk = reload && file != nil
+                let preAction = faber_icon_compare_hydrate_source_v1(rowKind, reloadFromDisk, hasCached, file != nil, true, false)
                 if preAction == 0 { sources[row.id] = .liveStudio; continue }
                 if preAction == 1, let existing = cached { sources[row.id] = existing; continue }
                 let decoded = file.flatMap { IconComparisonBoard.decodeImage(from: $0) }
@@ -905,7 +912,7 @@ final class StudioViewModel {
                     discoveredProjectIcons.first { $0.url.standardizedFileURL == url }
                 }
                 let action = faber_icon_compare_hydrate_source_v1(
-                    rowKind, reload, hasCached, file != nil, decoded != nil, matchedProject != nil
+                    rowKind, reloadFromDisk, hasCached, file != nil, decoded != nil, matchedProject != nil
                 )
                 switch action {
                 case 3:
@@ -926,6 +933,7 @@ final class StudioViewModel {
             }
             comparisonSources = sources
             board = next
+            hasLoadedComparisonBoard = true
             errorMessage = nil
             return true
         } catch {
@@ -958,7 +966,7 @@ final class StudioViewModel {
                                                        at: comparisonFile, in: &state)
         }), let row = created else { return nil }
         comparisonSources[row.id] = .snapshot(image: image, capturedAt: Date(),
-            fileURL: row.sourcePath.map { URL(fileURLWithPath: $0) })
+            fileURL: row.sourcePath.map { URL(fileURLWithPath: $0).standardizedFileURL })
         statusMessage = "Captured \(row.title) to Compare (\(board.items.count) icons)"
         return comparisonTile(row)
     }

@@ -228,7 +228,15 @@ public struct LimaBackend: Sendable {
             try executor.executeChecked(createSpec)
         }
 
-        if existing == nil {
+        if let existing {
+            if (checkpointable || desktop != nil) && existing.vmType != "qemu" {
+                throw LiveRuntimeError.ioFailed(
+                    desktop != nil
+                        ? "Existing Linux desktop guest '\(vmName)' is not verified as QEMU. Recreate it with Faber for QEMU + HVF."
+                        : "Existing Lima guest '\(vmName)' is not verified as QEMU."
+                )
+            }
+        } else {
             let created = try inventoryGuest(name: vmName, requireBackend: checkpointable || desktop != nil)
             let check = faber_provision_guest_setup_v1(checkpointable || desktop != nil, created?.vmType == "qemu",
                                                         created?.memoryBytes != nil, created?.memoryBytes == reservedRAM)
@@ -312,6 +320,12 @@ public struct LimaBackend: Sendable {
 
     public func start(vmName rawName: String) throws -> LocalVMActionReceipt {
         let vmName = try LinuxDesktopTemplate.validatedName(rawName)
+        if LinuxDesktopTemplate.profile(vmName) != nil {
+            let existing = try inventoryGuest(name: vmName, requireBackend: true)
+            guard existing?.vmType == "qemu" else {
+                throw LiveRuntimeError.ioFailed("Managed Linux desktop '\(vmName)' requires a QEMU guest. Recreate it with Faber for QEMU + HVF.")
+            }
+        }
         let linuxAdapter = LinuxLiveAdapter(executor: executor)
         let startSpec = try linuxAdapter.buildStartCommand(instance: vmName, host: nil)
         _ = try linuxAdapter.start(options: LiveStartOptions(device: vmName))

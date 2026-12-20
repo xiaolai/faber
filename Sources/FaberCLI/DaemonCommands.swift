@@ -110,8 +110,8 @@ enum OrthogonalCommands {
                 healthy: healthy, valid: !states.contains(2)
             )
             let verdict = !inventory.ok ? "FAIL" : (!listed ? "INCONCLUSIVE" : "INVENTORY")
-            let totalActiveErrors = max(errors.activeErrorCount, (healthObj["activeErrorCount"] as? Int) ?? 0)
-                + (evictionError != nil && (healthObj["activeErrorCount"] as? Int ?? 0) == 0 ? 1 : 0)
+            let daemonCount = (healthObj["activeErrorCount"] as? Int) ?? 0
+            let totalActiveErrors = max(runtimeErrors.count, errors.activeErrorCount + daemonCount)
             var payload: [String: Any] = [
                 "ok": inventory.ok,
                 "status": inventory.status,

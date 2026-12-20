@@ -15,11 +15,13 @@ extension MCPServer {
         let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) ?? "web"
         if let operation = ConsoleOperation(rawValue: op) {
             guard arguments.allSatisfy({ key, value in
-                key == "op" || key == "request" || (value is NSNull && [
-                    "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
-                    "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "route",
-                    "routeId", "background", "priority", "width", "height", "theme"
-                ].contains(key))
+                key == "op" || key == "request"
+                    || (["dryRun", "parity", "faultMatrix"].contains(key) && (value as? Bool) == false)
+                    || (value is NSNull && [
+                        "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
+                        "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "route",
+                        "routeId", "background", "priority", "width", "height", "theme"
+                    ].contains(key))
             }) else {
                 throw MCPDispatchError("Unexpected console argument.", hint: "Use only op and request.")
             }
@@ -32,13 +34,27 @@ extension MCPServer {
         case "input", "console.input":
             return try PreviewInputCommand.build(arguments)
         case "smoke":
-            let parity = (arguments["parity"] as? Bool) == true
-            let faultMatrix = (arguments["faultMatrix"] as? Bool) == true
+            func optionalBool(_ key: String) throws -> Bool {
+                guard let raw = arguments[key], !(raw is NSNull) else { return false }
+                guard let value = raw as? Bool else {
+                    throw MCPDispatchError("Invalid boolean for '\(key)'.", hint: "Pass true or false for \(key).")
+                }
+                return value
+            }
+            let parity = try optionalBool("parity")
+            let faultMatrix = try optionalBool("faultMatrix")
+            let suppliedTarget = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"])
+            let suppliedManifest = MCPTransport.nonEmptyString(arguments["manifest"])
             if parity || faultMatrix {
+                guard suppliedTarget == nil, suppliedManifest == nil else {
+                    throw MCPDispatchError(
+                        "Cannot combine id/target or manifest with parity/faultMatrix smoke.",
+                        hint: "Omit id/target and manifest for global parity/faultMatrix smoke, or omit parity/faultMatrix to smoke a specific target."
+                    )
+                }
                 return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix))
             }
-            guard let target = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]),
-                  let path = MCPTransport.nonEmptyString(arguments["manifest"]) else {
+            guard let target = suppliedTarget, let path = suppliedManifest else {
                 throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest, or set parity/faultMatrix to true.")
             }
             return .target(.smoke(id: target, manifest: path))

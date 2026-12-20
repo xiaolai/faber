@@ -12,9 +12,9 @@ struct FrozenConsole: Sendable {
 extension SQLiteLedger {
     // The journal deliberately has no AX snapshot ID. Visual evidence may
     // outlive a guest but must never become an automation capability.
-    func consoleNotes(_ request: ConsoleOverlayRequest, replay: Bool = false,
+    func consoleNotes(_ request: ConsoleOverlayRequest, epoch: UInt64? = nil, replay: Bool = false,
                       saving note: ConsoleAnnotation? = nil) throws -> [ConsoleAnnotation] {
-        let key = [request.session, String(request.epoch)]
+        let key = [request.session, String(epoch ?? request.epoch)]
         func readNotes() throws -> [ConsoleAnnotation] {
             let rows = try query(replay ? .consoleReplay : .consoleNotes,
                                  replay ? key + [request.token ?? ""] : key)
@@ -119,7 +119,7 @@ extension DaemonRouter {
         case 5, 6: break
         default: throw JSONRPCError.invalid("Console changed or frame unavailable. Refresh overlay.status.")
         }
-        let notes = try ledger.consoleNotes(request, saving: note)
+        let notes = try ledger.consoleNotes(request, epoch: epoch, saving: note)
         let header = next?.frame.header
         let response = try JSONValue(encoding: ConsoleOverlayState(session: id, epoch: epoch,
             token: next?.token, seq: header?.seq, image: sameToken ? nil : next?.frame.payload,
