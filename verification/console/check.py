@@ -17,7 +17,7 @@ def check():
     oracle_receipt = oracle.verify_frozen()
     frozen = json.loads((HERE / "vectors.json").read_bytes())
     shapes = frozen["shapes"]
-    indices = (14, 14, 13, 12, 12, 9, 9, 10, 10, 10, 10, 9, 9, 6, 21, 29, 9, 9, 8, 8)
+    indices = (14, 14, 13, 12, 12, 9, 9, 10, 10, 10, 10, 9, 9, 6, 21, 29, 9, 9, 8, 8, 9, 9, 8, 9)
     expected = [frozen["steps"], shapes, "".join(shapes[i] for i in indices)]
     source = assurance.SOURCE.read_bytes()
     mutants = {}
@@ -32,7 +32,7 @@ def check():
                 raise ValueError("Mutation must match exactly once: " + name)
             changed = source.replace(before.encode(), after.encode())
             observed, built = assurance.compile_and_run(folder, changed)
-            if list(map(len, observed)) != [4096, 40, 20]:
+            if list(map(len, observed)) != [4096, 40, 24]:
                 raise ValueError("Malformed mutant output: " + name)
             differences = [
                 i for i, (a, b) in enumerate(zip("".join(expected), "".join(observed))) if a != b
@@ -49,7 +49,7 @@ def check():
         sourceSha256=hashlib.sha256(source).hexdigest(),
         vectorsSha256=oracle_receipt["vectorsSha256"],
         binarySha256=binary,
-        cases=4156,
+        cases=4160,
         divergences=0,
         rejected=mutants,
     )

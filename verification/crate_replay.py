@@ -104,24 +104,32 @@ def replay_and_mutate(
                 os.utime(target_file, (st.st_atime, st.st_mtime + 2.0))
                 mut_bin = _cargo_build(workspace, bin_name, env)
                 mut_bin_sha = sha256_bytes(mut_bin.read_bytes())
-                mut_lines = _run_bin(mut_bin, cli_args, stdin_data)
-                if len(mut_lines) != len(expected):
-                    deltas = [min(len(mut_lines), len(expected))]
-                else:
-                    mut_actual = [parse_line(line) for line in mut_lines]
-                    deltas = [
-                        i
-                        for i, (want, got) in enumerate(zip(expected, mut_actual))
-                        if want != got
-                    ]
+                killed_by = None
+                try:
+                    mut_lines = _run_bin(mut_bin, cli_args, stdin_data)
+                    if len(mut_lines) != len(expected):
+                        deltas = [min(len(mut_lines), len(expected))]
+                    else:
+                        mut_actual = [parse_line(line) for line in mut_lines]
+                        deltas = [
+                            i
+                            for i, (want, got) in enumerate(zip(expected, mut_actual))
+                            if want != got
+                        ]
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired, ValueError) as exc:
+                    killed_by = type(exc).__name__
+                    deltas = [0]
                 if not deltas:
                     raise ValueError(f"{domain}: surviving live source mutant '{name}'")
-                rejected[name] = dict(
+                entry = dict(
                     sourceSha256=sha256_bytes(mutated_text.encode("utf-8")),
                     binarySha256=mut_bin_sha,
                     firstDifference=deltas[0],
-                    differences=len(deltas),
+                    differences=len(expected) if killed_by else len(deltas),
                 )
+                if killed_by:
+                    entry["killedBy"] = killed_by
+                rejected[name] = entry
             finally:
                 target_file.write_text(original_text, encoding="utf-8")
                 st = target_file.stat()

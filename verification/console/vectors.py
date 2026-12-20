@@ -24,20 +24,22 @@ def regions():
 
 
 def reproduce(model):
-    # The Workbench model appends console_step and console_region to every row.
-    rows = [f"{op} 0 {token} 0 0 0 1 0 {bound} {frozen} {frame}"
+    # Speak verification/console/src/main.rt's standalone 6-field stdin / 1-column stdout protocol.
+    rows = [f"0 {op} {bound} {frozen} {frame} {token}"
             for op, bound, frozen, frame, token in transitions()]
     count = len(rows)
-    rows += [f"{size} 0 0 0 0 0 1 0 {inside} {point} {area}"
+    rows += [f"1 {size} {inside} {point} {area} 0"
              for size, inside, point, area in regions()]
     data = "\n".join(rows) + "\n"
     output = subprocess.check_output([model], input=data, text=True, timeout=60).splitlines()
-    if len(output) != len(rows) or any(len(row.split()) != 110 for row in output):
+    if len(output) != len(rows) or any(len(row.split()) != 1 for row in output):
         raise ValueError("Incomplete console model")
-    if any(row.split()[-2] not in tuple("0123456") or row.split()[-1] not in ("0", "1") for row in output):
+    step_out = [row.strip() for row in output[:count]]
+    shape_out = [row.strip() for row in output[count:]]
+    if any(val not in tuple("0123456") for val in step_out) or any(val not in ("0", "1") for val in shape_out):
         raise ValueError("Invalid console model output")
-    steps = "".join(row.split()[-2] for row in output[:count])
-    shapes = "".join(row.split()[-1] for row in output[count:])
+    steps = "".join(step_out)
+    shapes = "".join(shape_out)
     return dict(version=1, inputsSha256=digest(data.encode()), steps=steps, shapes=shapes)
 
 

@@ -28,6 +28,9 @@ def cases():
         range(2), range(2), range(2), range(2), range(2), range(2), (0, 1, 4)
     ):
         rows.append((0,) * 17 + (1, 0, 0, 0, verified ^ release, verified, release, queued, occupied, fg, blocked, stage) + (0,) * 8)
+    # Full (verified, blocked, lease_web) matrix for release_idle standalone override & linux_preview(1, 1)
+    for verified, blocked, lease_web in itertools.product(range(2), range(2), range(2)):
+        rows.append((0,) * 17 + (1, lease_web, 0, 0, 0, verified, 1, 0, 0, 1, blocked, 0) + (0,) * 8)
     # VM checkpoint transitions
     for op, status, step, outcome in itertools.product(range(4), range(2), range(13), range(3)):
         rows.append((0,) * 29 + (op, status, step, outcome) + (0,) * 4)

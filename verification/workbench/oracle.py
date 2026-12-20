@@ -18,8 +18,8 @@ def cases():
         rows.append((count, dup, same, cross, 1, 6, 1, 0, 0, 0, 0))
     for platform, declared, selected, current in itertools.product(range(3), (0, 1, 5, 6, 7), (1, 2, 6), (0, 1, 3, 6)):
         rows.append((2, 0, 1, 0, platform, declared, selected, current, 0, 0, 0))
-    # All 64 flag combinations across representative counts and stages
-    for n in (0, 1, 2, 127, 128, MAXIMUM):
+    # All 64 flag combinations across representative counts, console ops 0..4, presets 0..7, and 4096 note boundary
+    for n in (0, 1, 2, 3, 4, 5, 6, 7, 127, 128, 4096, 4097, MAXIMUM):
         for d, s, x, a, b, c in itertools.product(*([flag] * 6)):
             rows.append((n, d, s, x, 1, 1, 1, 1, a, b, c))
     for stage in range(7):

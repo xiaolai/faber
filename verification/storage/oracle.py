@@ -14,21 +14,24 @@ U64_MAX = (1 << 64) - 1
 
 def cases():
     rows = []
-    # Transaction step transitions + watch + outcome
-    for step, ok in itertools.product((0, 1, 2, 3, 4, 5, 8, 9, U64_MAX), (0, 1, 2)):
+    # Transaction step transitions + watch + outcome (including 6, 7 boundaries and (step=1, ok=0, used=0))
+    for step, ok in itertools.product((0, 1, 2, 3, 4, 5, 6, 7, 8, 9, U64_MAX), (0, 1, 2)):
         rows.append((step, ok, 1, 1, 100, 0, 0, 0, 0, 0, 0, 0, 0))
+    for ok, used in itertools.product((0, 1), (0, 1)):
+        rows.append((1, ok, used, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0))
     # Capacity fits, available, advance, pagination more
     amounts = (0, 1, LIMIT - 1, LIMIT, LIMIT + 1, I64_MAX - 1, I64_MAX, U64_MAX)
     for used, b in itertools.product(amounts, amounts):
         rows.append((1, 1, used, b, 101 if b > 100 else b, 0, 0, 0, 0, 0, 0, 0, 0))
     for count in (0, 99, 100, 101, U64_MAX):
         rows.append((0, 1, 0, 1, count, 0, 0, 0, 0, 0, 0, 0, 0))
-    # All 256 8-bit flag combinations across two capture contexts
+    # All 256 8-bit flag combinations across two capture contexts (second has used=0 < b=1 for fresh())
     for flags in itertools.product(range(2), repeat=8):
         rows.append((0, 0, 0, 0, 0) + flags)
-        rows.append((0, 1, 0, 0, 0) + flags)
-    # Provenance & fresh time boundaries
-    for now, expiry, captured in itertools.product((0, 1, 5000, I64_MAX), (0, 1, 5001, I64_MAX), (0, 5000, 5001, 10001, U64_MAX)):
+        rows.append((0, 1, 0, 1, 0) + flags)
+    # Provenance & fresh time boundaries (including 2**63 and U64_MAX)
+    time_bounds = (0, 1, 5000, 5001, I64_MAX, 1 << 63, U64_MAX)
+    for now, expiry, captured in itertools.product(time_bounds, time_bounds, (0, 5000, 5001, 5002, 10001, U64_MAX)):
         rows.append((5, 1, now, expiry, captured, 1, 0, 1, 0, 1, 1, 1, 1))
     return rows
 

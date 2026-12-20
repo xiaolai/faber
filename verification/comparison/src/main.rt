@@ -4,11 +4,13 @@ pub fn permit(op:u64, found:u64, guard_bit:u64) -> u64
     ensures { op ≡ 0 → found ≡ 1 → result ≡ 1 }
     ensures { op ≡ 0 → found ≡ 0 → result ≡ 0 }
     ensures { op ≡ 1 → guard_bit ≡ 1 → result ≡ 0 }
+    ensures { op ≡ 1 → found ≡ 0 → result ≡ 0 }
     ensures { op ≡ 1 → found ≡ 1 → guard_bit ≡ 0 → result ≡ 1 }
     ensures { op ≡ 2 → found ≡ 1 → result ≡ 0 }
     ensures { op ≡ 2 → found ≡ 0 → result ≡ 1 }
     ensures { op ≡ 3 → guard_bit ≡ 1 → result ≡ 1 }
     ensures { op ≡ 3 → found ≡ 1 → result ≡ 1 }
+    ensures { op ≡ 3 → found ≡ 0 → guard_bit ≡ 0 → result ≡ 0 }
     ensures { 3 < op → result ≡ 0 }
 {
     if op == 0 && found == 1 {1}
@@ -22,6 +24,7 @@ pub fn permit(op:u64, found:u64, guard_bit:u64) -> u64
 pub fn step(distance:u64, room:u64) -> u64
     ensures { result ≤ room }
     ensures { distance ≤ room → result ≡ distance }
+    ensures { room ≤ distance → result ≡ room }
 {
     if distance < room {distance} else {room}
 }

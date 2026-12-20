@@ -13,7 +13,7 @@ Reproduce with the pinned Linux proof checkout from the repository root.
 ```sh
 set -eu
 out=$(mktemp -d)
-bash verification/prove-model.sh verification/comparison comparison 2 12 "$RATTLE_SOURCE" "$out/model"
+bash verification/prove-model.sh verification/comparison comparison 2 15 "$RATTLE_SOURCE" "$out/model"
 python3 verification/comparison/oracle.py --binary "$out/model" > "$out/verified.json"
 cmp "$out/verified.json" verification/comparison/vectors.json
 python3 verification/comparison/check.py

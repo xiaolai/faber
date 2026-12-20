@@ -23,6 +23,13 @@ MUTATIONS = {
     "broadcastScope": ("if scope != 2 || !(1..=6).contains(&selected) || current > 6 {", "if scope == 0 || !(1..=6).contains(&selected) || current > 6 {"),
     "broadcastDesktopDefault": ("(1, 0) => 2,", "(1, 0) => 1,"),
     "broadcastDesktopKeep": ("(1, previous) => previous,", "(1, previous) => 2,"),
+    "consoleStepDismiss": ("core/workbench/src/console.rs", "(3, true) if token_matches => 4,", "(3, true) => 4,"),
+    "consoleStepStatusFrozen": ("core/workbench/src/console.rs", "(4, true) => 6,", "(4, true) => 5,"),
+    "consoleStepStatusLive": ("core/workbench/src/console.rs", "(4, false) => 5,", "(4, false) => 0,"),
+    "consoleNoteEmpty": ("core/workbench/src/console.rs", "(1..=4096).contains(&note_bytes)", "(0..=4096).contains(&note_bytes)"),
+    "consoleNoteMax": ("core/workbench/src/console.rs", "(1..=4096).contains(&note_bytes)", "(1..=4097).contains(&note_bytes)"),
+    "preset3Width": ("core/workbench/src/browser.rs", "3 => 1280,", "3 => 0,"),
+    "preset3Height": ("core/workbench/src/browser.rs", "3 => 720,", "3 => 0,"),
 }
 
 
@@ -33,7 +40,7 @@ def run_model_compare(model, rust):
                                   range(3), (0, 1, 5, 6, 7, maximum), range(1, 7), range(7)))
     rows = [row + (0, 0, 0) for row in rows]
     rows += [(n, d, s, x, 1, 1, 1, 1, a, b, c)
-             for n, d, s, x, a, b, c in itertools.product((0, 1, 2, 127, 128, maximum), *([flag] * 6))]
+             for n, d, s, x, a, b, c in itertools.product((0, 1, 2, 127, 128, 4096, 4097, maximum), *([flag] * 6))]
     rows += [(n, d, s, x, platform, 1, 1, stage, a, b, c)
              for n, d, s, x, a, b, c, platform, stage in itertools.product((0, 1, 2), *([flag] * 6), range(3), range(7))]
     rows += [(n, d, s, x, 0, 0, 1, 0, a, b, c)

@@ -11,7 +11,7 @@ else:
     from vectors import HERE, FROZEN, digest, reproduce
 
 SOURCE = HERE.parents[1] / "core/workbench/src/console.rs"
-VECTOR_SHA = "33563d3d2282b2cea2977d4dd43851825852801880b0488418b11eeb19ea329d"
+VECTOR_SHA = "75c4d224ae59ca61047c1f736fd624beb3b7b44e6745c4b966b2b8244172793d"
 MUTATIONS = {
     "detached": ("if !bound {", "if false {"),
     "inputThroughOverlay": ("(0, false)", "(0, _)"),
@@ -48,7 +48,7 @@ def compare(model):
         raise ValueError("Console model diverges from frozen vectors")
     shapes = vectors["shapes"]
     # Concrete cases select the predicate bits and size rows independently.
-    indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29,9,9,8,8)
+    indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29,9,9,8,8,9,9,8,9)
     expected = [vectors["steps"], shapes, "".join(shapes[i] for i in indices)]
     source = SOURCE.read_bytes()
     mutants = {}
@@ -63,7 +63,7 @@ def compare(model):
                 raise ValueError("Mutation must match exactly once: " + name)
             changed = source.replace(before.encode(), after.encode())
             observed, built = compile_and_run(folder, changed)
-            if list(map(len, observed)) != [4096, 40, 20]:
+            if list(map(len, observed)) != [4096, 40, 24]:
                 raise ValueError("Malformed mutant output: " + name)
             differences = [i for i, (a,b) in enumerate(zip("".join(expected), "".join(observed))) if a != b]
             if not differences:
@@ -71,7 +71,7 @@ def compare(model):
             mutants[name] = dict(sourceSha256=digest(changed), binarySha256=built,
                                  firstDifference=differences[0], differences=len(differences))
     return dict(sourceSha256=digest(source), vectorsSha256=VECTOR_SHA, binarySha256=binary,
-                transitionCases=4096, regionCases=40, geometryCases=20, divergences=0, rejected=mutants)
+                transitionCases=4096, regionCases=40, geometryCases=24, divergences=0, rejected=mutants)
 
 
 def valid_sha(value):
@@ -83,7 +83,7 @@ def validate(receipt):
         raise ValueError("Invalid console digest or mutation set")
     source = SOURCE.read_bytes()
     frozen = FROZEN.read_bytes()
-    counts = dict(transitionCases=4096, regionCases=40, geometryCases=20, divergences=0)
+    counts = dict(transitionCases=4096, regionCases=40, geometryCases=24, divergences=0)
     if (receipt.keys() != counts.keys() | {"sourceSha256", "vectorsSha256", "binarySha256", "rejected"}
             or receipt["sourceSha256"] != digest(source)
             or receipt["vectorsSha256"] != VECTOR_SHA or digest(frozen) != VECTOR_SHA

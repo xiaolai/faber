@@ -26,6 +26,10 @@ MUTATIONS = {
     "evictWeb": ("suspended == 0 && web == 0", "suspended == 0"),
     "evictBackground": ("matches!(pressure, 1 | 2) && background == 1", "matches!(pressure, 1 | 2)"),
     "evictOrderPressure": ("if pressure == 2 {", "if pressure == 1 {"),
+    "releaseIdleVerified": ("core/resources/src/lease_workflow.rs", "verified && (!job_only || owns_host)", "!job_only || owns_host"),
+    "releaseIdleOwnsHost": ("core/resources/src/lease_workflow.rs", "verified && (!job_only || owns_host)", "verified && !job_only"),
+    "linuxPreviewXor": ("core/resources/src/lease_workflow.rs", "managed || remote", "managed != remote"),
+    "linuxPreviewAnd": ("core/resources/src/lease_workflow.rs", "managed || remote", "managed && remote"),
 }
 
 

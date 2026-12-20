@@ -15,8 +15,8 @@ def cases():
     for flags in itertools.product(range(2), repeat=6):
         rows.append((*flags, 9, 0))
     # Full (op, key) matrix with both permitted=0 and permitted=1
-    for op, key in itertools.product(range(21), range(18)):
-        rows.append((op % 2, 0, 1, 1, 0, 1, op, key))
+    for same, op, key in itertools.product(range(2), range(21), range(18)):
+        rows.append((same, 0, 1, 1, 0, 1, op, key))
     return rows
 
 
@@ -58,7 +58,7 @@ def reference_field(op, key):
     return 0
 
 
-def reference_row(row):
+def raw_reference_row(row):
     same, automatic, following, success, duplicate, changed, op, key = row
     conflict = int(same == 0 or (automatic == 1 and following == 0))
     added = int(success == 1 and duplicate == 0)
@@ -86,8 +86,13 @@ def reference_row(row):
     amend = 0 if same != 1 else {9: 1, 11: 2, 12: 3}.get(op, 0)
     adv = int(same == 1 and automatic == 1 and following == 1 and success == 0)
     prev = 0 if (same == 1 and automatic == 1 and following == 1) else 1
-    head = [1, 0, 0] if conflict else [0, added, emit]
-    return head + [install, reload_v, bind, obj, img, fetch, acc, fld, coords, resp, ref, amend, adv, prev]
+    return [conflict, added, emit, install, reload_v, bind, obj, img, fetch, acc, fld, coords, resp, ref, amend, adv, prev]
+
+
+def reference_row(row):
+    raw = raw_reference_row(row)
+    head = [1, 0, 0] if raw[0] == 1 else [0, raw[1], raw[2]]
+    return head + raw[3:]
 
 
 def expected_outputs():
@@ -100,16 +105,12 @@ def check_binary(binary: str):
     out = subprocess.check_output([binary], input=stdin_data, text=True, timeout=60).splitlines()
     if len(out) != len(rows):
         raise ValueError(f"Incomplete history model output ({len(out)} != {len(rows)})")
-    actual = []
-    for line in out:
-        conflict, added, event, install, reload_v, *records = map(int, line.split())
-        head = [1, 0, 0] if conflict else [0, added, event]
-        actual.append(head + [install, reload_v, *records])
-    want = expected_outputs()
-    if actual != want:
-        idx = next(i for i, (a, b) in enumerate(zip(actual, want)) if a != b)
-        raise ValueError(f"History model diverged from oracle at case {idx}: row={rows[idx]} model={actual[idx]} want={want[idx]}")
-    return actual
+    actual_raw = [list(map(int, line.split())) for line in out]
+    want_raw = [raw_reference_row(row) for row in rows]
+    if actual_raw != want_raw:
+        idx = next(i for i, (a, b) in enumerate(zip(actual_raw, want_raw)) if a != b)
+        raise ValueError(f"History model diverged from oracle at case {idx}: row={rows[idx]} model={actual_raw[idx]} want={want_raw[idx]}")
+    return [([1, 0, 0] if r[0] == 1 else [0, r[1], r[2]]) + r[3:] for r in actual_raw]
 
 
 def verify_frozen():
