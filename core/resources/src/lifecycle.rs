@@ -57,7 +57,16 @@ pub extern "C" fn faber_resource_stop_plan_v1(
     match_count: u64,
     record_is_local: bool,
 ) -> FaberStopPlan {
-    if outcome == STOP_OUTCOME_DETACHED && !platform_is_web && !has_covering_peer {
+    let known_outcome = matches!(
+        outcome,
+        STOP_OUTCOME_STOPPED
+            | STOP_OUTCOME_DETACHED
+            | STOP_OUTCOME_REMOTE_DETACHED
+            | STOP_OUTCOME_EXTERNAL_DETACHED
+    );
+    if !known_outcome
+        || (outcome == STOP_OUTCOME_DETACHED && !platform_is_web && !has_covering_peer)
+    {
         return FaberStopPlan {
             status: STOP_PLAN_REJECT_UNVERIFIED_EXIT,
             release_host: false,
@@ -77,7 +86,8 @@ pub extern "C" fn faber_resource_stop_plan_v1(
     }
     let release_host = platform_is_web
         || outcome == STOP_OUTCOME_STOPPED
-        || (outcome == STOP_OUTCOME_REMOTE_DETACHED && !record_is_local);
+        || ((outcome == STOP_OUTCOME_REMOTE_DETACHED || outcome == STOP_OUTCOME_EXTERNAL_DETACHED)
+            && !record_is_local);
     FaberStopPlan {
         status: STOP_PLAN_OK,
         release_host,
@@ -111,7 +121,12 @@ pub extern "C" fn faber_resource_start_failure_v1(
     error_code: i32,
 ) -> FaberStartFailurePlan {
     let prelaunch_refusal = faber_resource_prelaunch_refusal_v1(error_domain, error_code);
-    let confirmed_not_running = rollback_kind != ROLLBACK_NONE || prelaunch_refusal;
+    let verified_rollback = matches!(
+        rollback_kind,
+        ROLLBACK_VERIFIED_GUEST | ROLLBACK_VERIFIED_BROWSER
+    );
+    let confirmed_not_running =
+        verified_rollback || (rollback_kind == ROLLBACK_NONE && prelaunch_refusal);
     let action = if rollback_kind == ROLLBACK_VERIFIED_BROWSER {
         START_FAILURE_CONFIRM_BROWSER_EXIT
     } else if rollback_kind == ROLLBACK_NONE && prelaunch_refusal {
@@ -171,6 +186,24 @@ mod tests {
             faber_resource_stop_plan_v1(STOP_OUTCOME_REMOTE_DETACHED, false, false, 1, true);
         assert_eq!(local_remote_detached.status, STOP_PLAN_OK);
         assert!(!local_remote_detached.release_host);
+
+        let external =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_EXTERNAL_DETACHED, false, false, 1, false);
+        assert_eq!(external.status, STOP_PLAN_OK);
+        assert!(external.release_host);
+        assert!(!external.verified_dead);
+        assert!(external.detached);
+
+        let local_external =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_EXTERNAL_DETACHED, false, false, 1, true);
+        assert_eq!(local_external.status, STOP_PLAN_OK);
+        assert!(!local_external.release_host);
+
+        let unknown = faber_resource_stop_plan_v1(4, true, true, 1, false);
+        assert_eq!(unknown.status, STOP_PLAN_REJECT_UNVERIFIED_EXIT);
+        assert!(!unknown.release_host);
+        assert!(!unknown.verified_dead);
+        assert!(unknown.detached);
     }
 
     #[test]
@@ -222,5 +255,16 @@ mod tests {
         assert_eq!(uncertain.action, START_FAILURE_FAIL_LAUNCH);
         assert!(!uncertain.confirmed_not_running);
         assert!(!uncertain.release_host_if_idle);
+
+        let unknown_rb = faber_resource_start_failure_v1(3, ERR_DOMAIN_LIVE_RUNTIME, 10);
+        assert_eq!(unknown_rb.action, START_FAILURE_FAIL_LAUNCH);
+        assert!(!unknown_rb.confirmed_not_running);
+        assert!(!unknown_rb.release_host_if_idle);
+
+        let unknown_rb_prelaunch =
+            faber_resource_start_failure_v1(99, ERR_DOMAIN_GOVERNOR_REFUSAL, 0);
+        assert_eq!(unknown_rb_prelaunch.action, START_FAILURE_FAIL_LAUNCH);
+        assert!(!unknown_rb_prelaunch.confirmed_not_running);
+        assert!(!unknown_rb_prelaunch.release_host_if_idle);
     }
 }

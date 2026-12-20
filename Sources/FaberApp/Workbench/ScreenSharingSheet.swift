@@ -138,28 +138,23 @@ struct ScreenSharingSheet: View {
             .keyboardShortcut(.defaultAction)
             .disabled(busy || connectingDirect)
         }
+        .onDisappear {
+            vncPassword = ""
+        }
         .task(id: connectingDirect) {
             guard connectingDirect else { return }
             defer {
                 connectingDirect = false
-                vncPassword = ""
             }
             let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
             let parsedPort = Self.parsePort(port)
             let enteredPassword = vncPassword
             let shouldSave = savePasswordInKeychain
             do {
-                let endpoint: RealMachineRFBEndpoint = try await Task.detached { () throws -> RealMachineRFBEndpoint in
-                    guard let parsedPort else {
-                        throw RealMachineRFBError.invalidInput("Enter a port from 1 to 65535.")
-                    }
-                    let endpoint = try RealMachineRFBEndpoint(host: address, port: parsedPort)
-                    if shouldSave && !enteredPassword.isEmpty {
-                        let keychain = VNCKeychainStore()
-                        try keychain.savePassword(enteredPassword, host: endpoint.host, port: endpoint.port)
-                    }
-                    return endpoint
-                }.value
+                guard let parsedPort else {
+                    throw RealMachineRFBError.invalidInput("Enter a port from 1 to 65535.")
+                }
+                let endpoint = try RealMachineRFBEndpoint(host: address, port: parsedPort)
                 guard !Task.isCancelled else { return }
                 _ = try await viewModel.connectRealMachineRFB(
                     host: endpoint.host,
@@ -167,6 +162,13 @@ struct ScreenSharingSheet: View {
                     ephemeralPassword: enteredPassword.isEmpty ? nil : enteredPassword
                 )
                 guard !Task.isCancelled else { return }
+                if shouldSave && !enteredPassword.isEmpty {
+                    try await Task.detached { () throws in
+                        let keychain = VNCKeychainStore()
+                        try keychain.savePassword(enteredPassword, host: endpoint.host, port: endpoint.port)
+                    }.value
+                }
+                vncPassword = ""
                 dismiss()
             } catch let rfbError as RealMachineRFBError {
                 suggestExternalFallback = rfbError.suggestScreenSharingFallback

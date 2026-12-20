@@ -24,6 +24,13 @@ struct QMPCheckpointTests {
     }
 
     @Test func stoppedDisplayCannotBeArmed() throws {
+        let stopped = Exchange(
+            command: "query-status",
+            reply: .result(.object(["running": .bool(false), "status": .string("paused")]))
+        )
+        try exchange([.handshake, stopped], shouldPass: false) {
+            try $0.armSharingDisplay(password: "testonly")
+        }
         try exchange([.handshake, Exchange(command: "query-status", reply: .error)], shouldPass: false) {
             try $0.armSharingDisplay(password: "testonly")
         }

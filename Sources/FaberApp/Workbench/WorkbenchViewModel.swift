@@ -62,16 +62,13 @@ final class WorkbenchViewModel {
     /// Resolves the canonical 13-surface profile for a given target (promoting `iPad`, `Apple Watch`, `Apple TV`, and `iPhone Duo` to first-class surfaces).
     func surfaceProfile(for target: WorkbenchTargetState) -> FaberSurfaceDescriptor {
         let lowerID = target.id.lowercased()
-        if lowerID.contains("duo") {
-            return FaberSurfaceID.iphoneDuo.profile
-        }
-        if lowerID.contains("watch") {
-            return FaberSurfaceID.appleWatch.profile
-        }
-        if lowerID.contains("tv") {
-            return FaberSurfaceID.appleTV.profile
-        }
-        if lowerID.contains("real-machine") || lowerID.contains("rfb") {
+        let tokens = Set(lowerID.split { $0 == "-" || $0 == "_" || $0 == "." || $0 == " " }.map(String.init))
+        if target.sessionId?.hasPrefix("rfb-") == true
+            || lowerID == "real-machine"
+            || lowerID.hasPrefix("real-machine-")
+            || lowerID.hasPrefix("real-machine_")
+            || tokens.contains("rfb")
+            || tokens.contains("vnc") {
             return FaberSurfaceID.realMachine.profile
         }
         switch target.platform {
@@ -79,18 +76,41 @@ final class WorkbenchViewModel {
         case .windows: return FaberSurfaceID.windows.profile
         case .linux: return target.desktop == .kde ? FaberSurfaceID.linuxKDE.profile : FaberSurfaceID.linuxGNOME.profile
         case .web: return FaberSurfaceID.web.profile
-        case .ios: return target.posture == .tablet || lowerID.contains("ipad") ? FaberSurfaceID.ipad.profile : FaberSurfaceID.iphone.profile
         case .android: return FaberSurfaceID.android.profile
         case .harmony: return FaberSurfaceID.harmony.profile
+        case .ios:
+            if let binding = iPhoneDuoBinding, binding.isValid,
+               binding.primaryTargetID == target.id || binding.secondaryTargetID == target.id {
+                return FaberSurfaceID.iphoneDuo.profile
+            }
+            if tokens.contains("duo") || lowerID == "iphoneduo" {
+                return FaberSurfaceID.iphoneDuo.profile
+            }
+            if tokens.contains("watch") || tokens.contains("watchos") {
+                return FaberSurfaceID.appleWatch.profile
+            }
+            if tokens.contains("tv") || tokens.contains("tvos") {
+                return FaberSurfaceID.appleTV.profile
+            }
+            if target.posture == .tablet || tokens.contains("ipad") || tokens.contains("ipados") {
+                return FaberSurfaceID.ipad.profile
+            }
+            return FaberSurfaceID.iphone.profile
         }
     }
 
-    /// Binds two distinct iOS simulator targets as a paired `iPhone Duo` side-by-side session.
+    /// Binds two distinct iPhone iOS simulator targets as a paired `iPhone Duo` side-by-side session.
     @discardableResult
     func bindIPhoneDuo(primaryTargetId: String, secondaryTargetId: String) -> IPhoneDuoBinding? {
         guard let primary = targetState(id: primaryTargetId),
               let secondary = targetState(id: secondaryTargetId),
               primary.platform == .ios, secondary.platform == .ios else {
+            return nil
+        }
+        let primarySurface = surfaceProfile(for: primary).id
+        let secondarySurface = surfaceProfile(for: secondary).id
+        guard (primarySurface == .iphone || primarySurface == .iphoneDuo),
+              (secondarySurface == .iphone || secondarySurface == .iphoneDuo) else {
             return nil
         }
         let primaryUDID = primary.sessionDevice ?? primary.id

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import FaberProtocol
 import FaberRuntime
 import FaberRust
@@ -12,17 +13,55 @@ public struct RealMachineRFBEndpoint: Equatable, Hashable, Codable, Sendable {
     public let port: Int
 
     public init(host: String, port: Int) throws {
-        let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 253,
-              !trimmed.contains("://"), !trimmed.contains("@"), !trimmed.contains("/"),
-              (1...65535).contains(port) else {
+        guard let canonical = Self.canonicalHost(host), (1...65535).contains(port) else {
             throw RealMachineRFBError.invalidInput("Enter a valid VNC host and port (1–65535) without credentials or URL schemes.")
         }
-        self.host = trimmed
+        self.host = canonical
         self.port = port
     }
 
-    public var displayAddress: String { "\(host):\(port)" }
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let host = try container.decode(String.self, forKey: .host)
+        let port = try container.decode(Int.self, forKey: .port)
+        try self.init(host: host, port: port)
+    }
+
+    public var displayAddress: String {
+        host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+    }
+
+    static func canonicalHost(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 253,
+              !trimmed.contains("://"), !trimmed.contains("@"), !trimmed.contains("/"),
+              !trimmed.contains("?"), !trimmed.contains("#"),
+              !trimmed.unicodeScalars.contains(where: { $0.properties.isWhitespace || $0.value < 0x20 || $0.value == 0x7f }) else {
+            return nil
+        }
+        if trimmed.hasPrefix("[") || trimmed.hasSuffix("]") {
+            guard trimmed.hasPrefix("["), trimmed.hasSuffix("]") else { return nil }
+            let inner = String(trimmed.dropFirst().dropLast())
+            guard !inner.isEmpty, !inner.contains("["), !inner.contains("]"),
+                  Self.isValidIPv6Literal(inner) else {
+                return nil
+            }
+            return inner
+        }
+        if trimmed.contains("[") || trimmed.contains("]") {
+            return nil
+        }
+        if trimmed.contains(":") {
+            return Self.isValidIPv6Literal(trimmed) ? trimmed : nil
+        }
+        return trimmed
+    }
+
+    private static func isValidIPv6Literal(_ candidate: String) -> Bool {
+        let addressPart = candidate.split(separator: "%", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? candidate
+        var addr = in6_addr()
+        return addressPart.withCString { inet_pton(AF_INET6, $0, &addr) == 1 }
+    }
 }
 
 /// Structured errors for external real-machine VNC/RFB sessions.

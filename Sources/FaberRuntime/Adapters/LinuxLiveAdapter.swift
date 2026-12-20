@@ -186,6 +186,10 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             ?? Self.defaultInstanceName
 
         let guest = lookupLimaInstance(instance: instance, host: host)
+        let profile = LinuxDesktopTemplate.profile(instance)
+        if host == nil, profile != nil, let guest, guest.backend != "qemu" {
+            throw LiveRuntimeError.ioFailed("Managed Linux desktop '\(instance)' requires a QEMU guest. Recreate it with Faber for QEMU + HVF.")
+        }
         let state = guest?.status
         switch AdapterWorkflow.guestStart(
             provisioned: state != nil,
@@ -211,7 +215,6 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         }
 
         let vp = (options.posture ?? .desktop).defaultViewport
-        let profile = LinuxDesktopTemplate.profile(instance)
         let display = host == nil && profile != nil && guest?.backend == "qemu"
             ? try LocalVMManager(executor: executor).linuxDisplayMetadata(name: instance) : [:]
         let prefix = profile.map { "linux-\($0.rawValue)" } ?? "linux"

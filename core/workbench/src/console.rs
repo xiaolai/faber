@@ -40,7 +40,11 @@ pub extern "C" fn faber_console_region_v1(
     trimmed_note_bytes: u64,
 ) -> bool {
     let axis = |start: f64, length: f64| {
-        start >= 0. && length >= 0. && start + length <= 1. && (length == 0. || start < 1.)
+        start >= 0.
+            && length >= 0.
+            && start + length <= 1.
+            && (length == 0. || start < 1.)
+            && (start == 0. || length < 1.)
     };
     console_region(
         axis(x, w) && axis(y, h),
@@ -88,6 +92,8 @@ mod tests {
             assert!(!region(0., 0., 1., bad, 1));
         }
         assert!(!region(1., 0., f64::MIN_POSITIVE, 0.1, 1));
+        assert!(!region(f64::MIN_POSITIVE, 0., 1., 0.1, 1));
+        assert!(!region(0., f64::MIN_POSITIVE, 0.1, 1., 1));
         assert!(!region(0., 0.75, 0.5, 0.26, 1));
         assert!(!region(0., 0., 0., 0.5, 1));
         assert!(!region(0., 0., 0.5, 0., 1));

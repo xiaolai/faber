@@ -416,6 +416,10 @@ extension WorkbenchViewModel {
         let backgroundTicket: UUID?
         if ticketPlan.mode == 1, let pinTicket {
             pinInspections[targetId] = pinTicket
+            // Rotate the background inspection ticket so any in-flight background poll
+            // on the same (sessionId, epoch) is immediately retired and cannot overwrite
+            // post-pin observations or clear awaitingInputInspection prematurely.
+            targets[index].inspectionTicket = UUID()
             backgroundTicket = nil
         } else {
             let ticket = UUID()

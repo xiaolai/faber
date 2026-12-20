@@ -44,6 +44,16 @@ enum ScreenSharingCommand: Equatable, Sendable {
         return .screenSharing(.guest(platform, name, session: values["--session"], epoch: epoch, json: json))
     }
 
+    /// Reads at most one POSIX read(2) chunk without looping to fill the buffer.
+    /// Avoids Darwin FileHandle.read(upToCount:) blocking until EOF or buffer fill on /dev/tty.
+    static func readSingleChunk(fd: Int32) -> Int {
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        return buffer.withUnsafeMutableBytes { raw in
+            guard let base = raw.baseAddress else { return 0 }
+            return Darwin.read(fd, base, raw.count)
+        }
+    }
+
     func run() throws -> CLIOutput {
         switch self {
         case .machine(let host, let port, let json):
@@ -66,7 +76,8 @@ enum ScreenSharingCommand: Equatable, Sendable {
             var hidden = original
             hidden.c_lflag &= ~tcflag_t(ECHO | ECHONL)
             guard tcsetattr(fd, TCSANOW, &hidden) == 0 else { throw CLIError.usage("Cannot protect the sharing code.") }
-            defer { _ = tcsetattr(fd, TCSANOW, &original) }
+            // Flush unread buffered input (e.g. accidentally pasted sharing code) before restoring ECHO.
+            defer { _ = tcsetattr(fd, TCSAFLUSH, &original) }
             try tty.write(contentsOf: Data(lease.password.utf8))
             let hideAfter = ContinuousClock.now + .seconds(60)
             var visible = true
@@ -79,21 +90,36 @@ enum ScreenSharingCommand: Equatable, Sendable {
             defer { hideCode() }
             // Darwin poll reports POLLNVAL on /dev/tty. Watch the descriptor
             // with Dispatch and keep it alive until cancellation completes.
-            // Intercept SIGINT so Ctrl-C clears the one-time code and restores termios.
+            // Intercept SIGINT, SIGTERM, and SIGHUP so signals clear the one-time code,
+            // flush/restore termios, and close the guest VNC lease.
             let ready = DispatchSemaphore(value: 0)
             let cancelled = DispatchSemaphore(value: 0)
-            let signalCancelled = DispatchSemaphore(value: 0)
             let interrupted = OSAllocatedUnfairLock(initialState: false)
-            let previousSIGINT = signal(SIGINT, SIG_IGN)
-            defer { _ = signal(SIGINT, previousSIGINT) }
-            let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
-            sigint.setEventHandler {
-                interrupted.withLock { $0 = true }
-                ready.signal()
+            let trappedSignals: [Int32] = [SIGINT, SIGTERM, SIGHUP]
+            let previousHandlers = trappedSignals.map { ($0, signal($0, SIG_IGN)) }
+            defer {
+                for (sig, prev) in previousHandlers {
+                    _ = signal(sig, prev)
+                }
             }
-            sigint.setCancelHandler { signalCancelled.signal() }
-            sigint.activate()
-            defer { sigint.cancel(); signalCancelled.wait() }
+            var signalSources: [(DispatchSourceSignal, DispatchSemaphore)] = []
+            for sig in trappedSignals {
+                let done = DispatchSemaphore(value: 0)
+                let src = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+                src.setEventHandler {
+                    interrupted.withLock { $0 = true }
+                    ready.signal()
+                }
+                src.setCancelHandler { done.signal() }
+                src.activate()
+                signalSources.append((src, done))
+            }
+            defer {
+                for (src, done) in signalSources {
+                    src.cancel()
+                    done.wait()
+                }
+            }
             let input = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global())
             input.setEventHandler { ready.signal() }
             input.setCancelHandler { cancelled.signal() }
@@ -106,7 +132,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
                     hideCode()
                     break
                 }
-                _ = try tty.read(upToCount: 4096)
+                _ = Self.readSingleChunk(fd: fd)
                 hideCode()
                 break
             }

@@ -37,9 +37,10 @@ extension LocalVMManager {
         let guest = probeWindowsVM(name: options.device)
         let name = try RuntimeInputSanitizer.validateDeviceIdentifier(guest.vmName)
         let config = try LocalWindowsVMConfig.load(name: name, root: vmRootDirectory)
-        guard config.accelerator == "hvf", options.port == nil || options.port == config.sshPort,
+        guard config.arch == "aarch64", config.accelerator == "hvf",
+              options.port == nil || options.port == config.sshPort,
               options.proxyJump == nil else {
-            throw LiveRuntimeError.invalidInput("Managed Windows console requires the configured guest endpoint.")
+            throw LiveRuntimeError.invalidInput("Managed Windows console requires the configured ARM64 HVF guest endpoint.")
         }
         let endpoint = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
         let started = guest.state == "stopped"
@@ -49,13 +50,22 @@ extension LocalVMManager {
             }
             let result = try start(platform: .windows, name: name)
             guard result.ok, result.backend == PlatformVMBackend.qemuHVF.rawValue else {
+                if result.ok { _ = try? stop(platform: .windows, name: name) }
                 throw LiveRuntimeError.ioFailed("Managed Windows console requires QEMU.")
             }
         } else if guest.state != "running" {
             throw LiveRuntimeError.ioFailed("Cannot confirm Windows guest state.")
         }
-        let owner = try windowsGuest(forwardedHost: endpoint.canonicalHostString)
-        guard owner.name == name, config.attachOnlyPID == nil || config.attachOnlyPID == owner.pid else { throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.") }
+        let owner: (name: String, pid: Int32)
+        do {
+            owner = try windowsGuest(forwardedHost: endpoint.canonicalHostString)
+            guard owner.name == name, config.attachOnlyPID == nil || config.attachOnlyPID == owner.pid else {
+                throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.")
+            }
+        } catch {
+            if started { _ = try? stop(platform: .windows, name: name) }
+            throw error
+        }
         if started {
             startup.simulatorBooted {
                 (try? stopWindowsQEMU(vmName: name, expectedPID: owner.pid).state) == "stopped"

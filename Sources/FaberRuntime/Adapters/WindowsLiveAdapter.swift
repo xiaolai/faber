@@ -92,7 +92,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             if AdapterWorkflow.guestStart(provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false) == .reuse,
                let config = try? LocalWindowsVMConfig.load(name: vmInfo.vmName, root: owner.vmRootDirectory),
                config.accelerator == "hvf", port == nil || port == config.sshPort,
-               proxyJump == nil, config.sshUser == nil || (try? config.verifiedToolsOwner(owner)) != nil,
+               proxyJump == nil, (try? config.verifiedToolsOwner(owner)) != nil,
                let status = try? health(host: config.toolsEndpoint().host, port: config.sshPort, proxyJump: nil) {
                 let agentProbe = LiveToolProbe(
                     tool: Self.agentExecutable,
@@ -234,7 +234,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             let session: String
         }
         let output = try executor.executeChecked(spec)
-        let reply = try? JSONDecoder().decode(Reply.self, from: output.stdout)
+        let payload = Self.extractJSONPayload(from: output.stdout)
+        let reply = try? JSONDecoder().decode(Reply.self, from: payload)
         guard AdapterWorkflow.driverContext(known: reply != nil, matching: reply?.session == session,
                                             observed: reply?.action == action, ready: reply?.ok == true) else {
             throw LiveRuntimeError.ioFailed("Windows agent did not confirm \(action) for this session.")
@@ -242,6 +243,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
+        let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let rawHost = normalizedRemoteHost(options.host)
         let sshSpec: SSHConnectionSpec?
         var managed: LocalWindowsVMConfig?
@@ -250,7 +252,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             sshSpec = try SSHConnectionSpec.parse(rawHost, explicitPort: options.port, explicitProxyJump: options.proxyJump)
         } else {
             let vmManager = LocalVMManager(executor: executor)
-            let vmName = options.device ?? LocalVMManager.defaultVMName(for: .windows)
+            let vmName = device ?? LocalVMManager.defaultVMName(for: .windows)
             let vmInfo = vmManager.probeWindowsVM(name: vmName)
             let plan = AdapterWorkflow.guestStart(
                 provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
@@ -270,7 +272,6 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
         }
         let hostLabel = sshSpec?.canonicalHostString ?? "local"
-        let device = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
         let posture = options.posture ?? .desktop
         let defaultVP = posture.defaultViewport
         let width = max(320, options.viewportWidth ?? defaultVP.width)

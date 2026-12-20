@@ -900,7 +900,7 @@ final class DaemonRouter: Sendable {
         for key in names {
             let identifier: String
             if session.platform == .android {
-                guard let bundleID, !bundleID.isEmpty else { return names }
+                guard let bundleID, !bundleID.isEmpty else { break }
                 identifier = bundleID + ":id/faber_" + (key == "textScale" ? "text_scale" : key)
             } else {
                 identifier = "faber." + key
@@ -1070,7 +1070,9 @@ final class DaemonRouter: Sendable {
             throw JSONRPCError.offline("Invalid guest preview")
         }
         let now = DispatchTime.now().uptimeNanoseconds
-        let header = try MediaFrameHeader(codec: jpeg ? .jpeg : .png, captureKind: frame.captureKind, flags: [.keyframe],
+        // Preview frames are never settled audit evidence; clamp .settledStill to .sampledPreview.
+        let previewKind: CaptureKind = frame.captureKind == .settledStill ? .sampledPreview : frame.captureKind
+        let header = try MediaFrameHeader(codec: jpeg ? .jpeg : .png, captureKind: previewKind, flags: [.keyframe],
             sessionHash: MediaFrameHeader.sessionHash(session), generation: epoch, seq: now, ptsNs: now,
             width: width, height: height, payloadLen: UInt32(frame.png.count))
         return MediaFrame(header: header, payload: frame.png)
@@ -1180,7 +1182,9 @@ final class DaemonRouter: Sendable {
         let request = try value.decode(Request.self)
         let endpoint = try RealMachineRFBEndpoint(host: request.host, port: request.port)
         let platform = request.platform ?? .macos
-        let livePlatform = LivePlatform(rawValue: platform.rawValue) ?? .macos
+        guard let livePlatform = LivePlatform(rawValue: platform.rawValue) else {
+            throw JSONRPCError.invalid("Unsupported platform '\(platform.rawValue)' for real-machine RFB connection.")
+        }
         let trimmedTarget = request.targetId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let targetId = (trimmedTarget?.isEmpty == false) ? trimmedTarget! : RealMachineRFBClient.targetId(for: endpoint)
 

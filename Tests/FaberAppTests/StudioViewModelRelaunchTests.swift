@@ -106,11 +106,47 @@ struct StudioViewModelRelaunchTests {
         vm.enterStandaloneIconMode()
         vm.addStarterEmblem()
         let edited = vm.project
+        // Yield past the autosave debounce window BEFORE first appearance to prove
+        // pre-appearance edits cannot overwrite the corrupt on-disk session.
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(try Data(contentsOf: file) == bytes)
         vm.resumeStandaloneIconMode()
         #expect(vm.project == edited)
         #expect(vm.errorMessage?.contains("autosave paused") == true)
         try await Task.sleep(for: .milliseconds(250))
         #expect(try Data(contentsOf: file) == bytes)
+    }
+
+    @Test func unhydratedComparisonBoardPreservesPersistedItemsBeforeFirstLoad() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let vm1 = make(root)
+        let savedItem = IconCompareRecord(
+            id: UUID(),
+            title: "Saved CLI Icon",
+            subtitle: "Persisted",
+            pixelWidth: 512,
+            pixelHeight: 512,
+            kind: .importedFile,
+            sourcePath: nil,
+            isPinned: true
+        )
+        var initialState = IconCompareBoardState()
+        initialState.items = [savedItem]
+        initialState.density = IconCompareLayoutDensity.compact.rawValue
+        try IconComparisonBoard.saveState(initialState, to: vm1.comparisonBoardStateURL)
+
+        let vm2 = make(root)
+        // Mutating before an explicit load must hydrate persisted state rather than overwriting it.
+        vm2.compareBackdrop = .dark
+        let persisted = try IconComparisonBoard.loadState(from: vm2.comparisonBoardStateURL)
+        #expect(persisted.items.contains(where: { $0.id == savedItem.id }))
+        #expect(persisted.backdrop == IconCompareBackdrop.dark.rawValue)
+
+        let vm3 = make(root)
+        vm3.resumeStandaloneIconMode()
+        #expect(vm3.comparisonItems.contains(where: { $0.id == savedItem.id }))
     }
 
     @Test func explicitNewCancelsEarlierSaveAndSurvivesAppearance() async throws {

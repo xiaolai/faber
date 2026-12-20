@@ -1,3 +1,4 @@
+import Darwin
 import FaberProtocol
 import Foundation
 import Testing
@@ -39,5 +40,20 @@ struct ScreenSharingCommandTests {
         let output = CLIRunner.run(arguments: ["screen-sharing", "--host", "user:fake-password@example.invalid", "--json"])
         #expect(output.exitCode != 0)
         #expect(!output.stdout.contains("fake-password") && !output.stderr.contains("fake-password"))
+    }
+
+    @Test func readSingleChunkReturnsImmediatelyOnReturnWithoutEOF() throws {
+        var fds: [Int32] = [-1, -1]
+        try #require(pipe(&fds) == 0)
+        defer {
+            Darwin.close(fds[0])
+            Darwin.close(fds[1])
+        }
+        var newline: UInt8 = 0x0A
+        let written = Darwin.write(fds[1], &newline, 1)
+        #expect(written == 1)
+        // Must return immediately after 1 byte without waiting for 4096 bytes or EOF.
+        let count = ScreenSharingCommand.readSingleChunk(fd: fds[0])
+        #expect(count == 1)
     }
 }

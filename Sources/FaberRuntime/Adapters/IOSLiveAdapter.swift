@@ -456,38 +456,60 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         struct Candidate {
             let token: String
-            let lowerLine: String
+            let lowerContext: String
         }
         var candidates: [Candidate] = []
         for rawLine in stderr.split(whereSeparator: \.isNewline) {
             let line = String(rawLine)
-            guard let range = line.range(of: "--display=") else { continue }
-            let suffix = line[range.upperBound...]
-            let token = String(suffix.prefix { ch in
-                ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-")
-            })
-            guard !token.isEmpty else { continue }
-            candidates.append(Candidate(token: token, lowerLine: line.lowercased()))
+            var searchStart = line.startIndex
+            var foundOnLine = false
+            while let range = line.range(of: "--display=", range: searchStart..<line.endIndex) {
+                foundOnLine = true
+                let suffix = line[range.upperBound...]
+                let token = String(suffix.prefix { ch in
+                    ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-")
+                })
+                let tokenEnd = line.index(range.upperBound, offsetBy: token.count)
+                let nextRange = line.range(of: "--display=", range: tokenEnd..<line.endIndex)
+                let contextEnd = nextRange?.lowerBound ?? line.endIndex
+                let context = String(line[range.lowerBound..<contextEnd]).lowercased()
+                if !token.isEmpty {
+                    candidates.append(Candidate(token: token, lowerContext: context))
+                }
+                searchStart = nextRange?.lowerBound ?? line.endIndex
+            }
+            if !foundOnLine, let colonRange = line.range(of: "--display:", options: .caseInsensitive) {
+                let tail = line[colonRange.upperBound...]
+                for part in tail.split(whereSeparator: { $0 == "," || $0 == ";" }) {
+                    let cleaned = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let token = String(cleaned.prefix { ch in
+                        ch.isASCII && (ch.isLetter || ch.isNumber || ch == "_" || ch == "-")
+                    })
+                    if !token.isEmpty {
+                        candidates.append(Candidate(token: token, lowerContext: cleaned.lowercased()))
+                    }
+                }
+            }
         }
 
         if posture == .unfolded {
-            if let secondary = candidates.first(where: { $0.lowerLine.contains("(primary-1)") }) {
+            if let secondary = candidates.first(where: { $0.lowerContext.contains("(primary-1)") }) {
                 return secondary.token
             }
-            if let external = candidates.first(where: { $0.token.lowercased() == "external" || $0.lowerLine.contains("external") }) {
+            if let external = candidates.first(where: { $0.token.lowercased() == "external" || $0.lowerContext.contains("external") }) {
                 return external.token
             }
         }
-        if let internalDisplay = candidates.first(where: { $0.token.lowercased() == "internal" || $0.lowerLine.contains("internal") }) {
-            return internalDisplay.token
-        }
-        if let primary = candidates.first(where: { $0.lowerLine.contains("(primary)") }) {
+        if let primary = candidates.first(where: { $0.lowerContext.contains("(primary)") }) {
             return primary.token
+        }
+        if let internalDisplay = candidates.first(where: { $0.token.lowercased() == "internal" || $0.lowerContext.contains("internal") }) {
+            return internalDisplay.token
         }
         if let displayOne = candidates.first(where: { $0.token == "1" }) {
             return displayOne.token
         }
-        return candidates.first?.token ?? "internal"
+        return candidates.first?.token ?? (posture == .unfolded ? "external" : "internal")
     }
 
     public func buildInstallCommand(device: String, appPath: String, host: String?) throws -> RuntimeCommandSpec {

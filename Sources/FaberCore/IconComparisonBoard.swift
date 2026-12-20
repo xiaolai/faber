@@ -115,12 +115,38 @@ public enum IconComparisonBoard {
             .appendingPathComponent("icon-compare-state.json")
     }
 
+    private static func rejectDanglingAncestorSymlinks(of directory: URL) throws {
+        var current = directory.standardizedFileURL
+        while true {
+            var linkInfo = stat()
+            if lstat(current.path, &linkInfo) == 0, (linkInfo.st_mode & S_IFMT) == S_IFLNK {
+                var targetInfo = stat()
+                if stat(current.path, &targetInfo) != 0 || (targetInfo.st_mode & S_IFMT) != S_IFDIR {
+                    throw SafeFileIOError.unsafePath(current.lastPathComponent)
+                }
+            }
+            if current.path == "/" || current.path.isEmpty { break }
+            let parent = current.deletingLastPathComponent().standardizedFileURL
+            if parent.path == current.path { break }
+            current = parent
+        }
+    }
+
     /// Loads board state fail-closed: returns an empty board only when the file does not exist;
-    /// throws on I/O or JSON decoding errors so corrupt state is never silently overwritten.
+    /// throws on symlinks, I/O, or JSON decoding errors so corrupt state or symlinks are never silently overwritten.
     public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
-        let data: Data
-        do { data = try Data(contentsOf: url) }
-        catch CocoaError.fileReadNoSuchFile { return IconCompareBoardState() }
+        let dir = url.deletingLastPathComponent()
+        try rejectDanglingAncestorSymlinks(of: dir)
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            let code = errno
+            if code == ENOENT { return IconCompareBoardState() }
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
+        guard (info.st_mode & S_IFMT) == S_IFREG else {
+            throw SafeFileIOError.notRegularFile(url.lastPathComponent)
+        }
+        let data = try SafeFileIO.readRegularFile(relativePath: url.lastPathComponent, under: dir)
         let state = try JSONDecoder().decode(IconCompareBoardState.self, from: data)
         guard state.schemaVersion == 1, Set(state.items.map(\.id)).count == state.items.count else {
             throw CocoaError(.fileReadCorruptFile)
@@ -130,6 +156,11 @@ public enum IconComparisonBoard {
 
     public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
         let dir = url.deletingLastPathComponent()
+        try rejectDanglingAncestorSymlinks(of: dir)
+        var info = stat()
+        if lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFREG {
+            throw SafeFileIOError.notRegularFile(url.lastPathComponent)
+        }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

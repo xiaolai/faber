@@ -24,6 +24,7 @@ final class ConsolePresentation: Identifiable {
     private var refreshWarning: String?
     private var actionWarning: String?
     private var missingFrozenFrame = false
+    private var missingFrozenToken: String?
     var warning: String? {
         get { refreshWarning ?? actionWarning }
         set {
@@ -32,6 +33,7 @@ final class ConsolePresentation: Identifiable {
         }
     }
     var blocksInput: Bool { busy || token != nil || missingFrozenFrame }
+    var canDismissFrozenFrame: Bool { token != nil || missingFrozenToken != nil }
 
     init(session: String, epoch: UInt64, project: WorkbenchViewModel.ProjectContext? = nil,
          call: @escaping Call) {
@@ -45,6 +47,8 @@ final class ConsolePresentation: Identifiable {
         revision = UUID()
         draftText = ""
         token = nil
+        missingFrozenToken = nil
+        missingFrozenFrame = false
         image = nil
     }
 
@@ -78,12 +82,12 @@ final class ConsolePresentation: Identifiable {
     }
 
     func dismiss() async {
-        guard let token else { return }
-        await update(.dismiss, .init(session: session, epoch: epoch, token: token))
+        guard let activeToken = token ?? missingFrozenToken else { return }
+        await update(.dismiss, .init(session: session, epoch: epoch, token: activeToken))
     }
 
     func canSave(_ region: CGRect?, text: String, on frameToken: String) -> Bool {
-        guard let region else { return false }
+        guard let region, !missingFrozenFrame, image != nil else { return false }
         let count = text.trimmingCharacters(in: .whitespacesAndNewlines).utf8.count
         let valid = faber_console_region_v1(region.minX, region.minY, region.width, region.height, UInt64(count))
         return faber_editor_v1(0, frameToken == token, !busy, valid) == 1
@@ -144,8 +148,11 @@ final class ConsolePresentation: Identifiable {
         if let incoming = state.token {
             if incoming != token || image == nil {
                 guard let bytes = state.image, let decoded = NSImage(data: bytes) else {
-                    // Never dispatch input against the live pixels underneath a failed freeze.
+                    // Never dispatch input against the live pixels underneath a failed freeze,
+                    // keep token == nil so no annotation can attach, and retain the daemon's
+                    // freeze token separately so dismiss() can unfreeze cleanly.
                     missingFrozenFrame = true
+                    missingFrozenToken = incoming
                     image = nil
                     token = nil
                     throw DaemonClientError.invalidResponse("Cannot display the frozen frame.")
@@ -156,6 +163,7 @@ final class ConsolePresentation: Identifiable {
             image = nil
         }
         missingFrozenFrame = false
+        missingFrozenToken = nil
         refreshWarning = nil
         if token != state.token { token = state.token }
         if notes != state.notes { notes = state.notes }

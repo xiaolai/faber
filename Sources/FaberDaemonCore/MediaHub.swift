@@ -73,8 +73,12 @@ public final class MediaHub: Sendable {
 
     func overlay(_ id: String, epoch: UInt64) -> FrozenConsole? {
         state.withLock { state in
-            if state.overlays[id]?.frame.header.generation != epoch { state.overlays[id] = nil }
-            return state.overlays[id]
+            guard let existing = state.overlays[id] else { return nil }
+            if existing.frame.header.generation < epoch {
+                state.overlays[id] = nil
+                return nil
+            }
+            return existing.frame.header.generation == epoch ? existing : nil
         }
     }
 
