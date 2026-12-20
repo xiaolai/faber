@@ -78,6 +78,22 @@ struct ConsolePresentationTests {
         #expect(console.draftText.isEmpty)
     }
 
+    @Test("An unreadable replacement cannot erase the retained draft warning")
+    func retainedDraftWarning() async {
+        var step = 0
+        let console = ConsolePresentation(session: "preview", epoch: 2) { _, _ in
+            step += 1
+            return .init(session: "preview", epoch: 2, token: step == 1 ? "a" : "b", image: step == 2 ? Data() : png)
+        }
+        await console.refresh()
+        console.draftText = "unfinished"
+        await console.refresh()
+        #expect(console.token == nil && console.blocksInput)
+        await console.refresh()
+        #expect(console.token == "b" && console.draftText == "unfinished")
+        #expect(console.warning?.hasPrefix("Draft retained.") == true)
+    }
+
     @Test("Incoming decode failures block live input until a successful refresh")
     func recoverStatus() async {
         var step = 0

@@ -257,12 +257,12 @@
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
     "role": "presentation",
-    "sha256": "6785896be704b800f3066de653cc308703d2ed01e2cf4ac980f3bab81cd535ce"
+    "sha256": "68c3a3cf165c4a937932b8df4af044059d12012a9dd8bf4e8f62dd4d88e3fef9"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
     "role": "presentation",
-    "sha256": "f096249510fbb1344cc6964e7d8f6043375d3f4ec86755980e68fda9312f693f"
+    "sha256": "3a6d7db0004faa58de7d3d0db8dd64165ff3e10bd7d21a1023b70328963a3af5"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -272,7 +272,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator.",
     "role": "presentation",
-    "sha256": "cd4a2675ba3cd84c6932eb103a0f19be4972e7aa8045f4426351a74a85187b04"
+    "sha256": "458c53d6624fedb14962aaadaa6182bfebe7806f11565bdb72f66e50c97fa46b"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -312,7 +312,7 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "1c46eecb3cdbc49edad7eae9c7ecd4f820188ab509447b68f7ec2277fe9b9033"
+    "sha256": "1332e27df065eb506bcb7239bd5f32187fb591f86358bc29a8231c628762abc2"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
@@ -337,17 +337,17 @@
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
     "role": "adapter",
-    "sha256": "fc99abcaac22a82fa57af5694416e1ac14c75d33ac628d3ba7f233e15275b748"
+    "sha256": "ef8cf1e0a2b48322dc18d16c4c21e8e25ceb93d21498e638e439fe75cf6fc4cd"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
     "role": "adapter",
-    "sha256": "b17f8b5e861f370ae0de1d3e92ba8f30995b8e4f36aa033f1450a4faecd1be20"
+    "sha256": "aa6e37835a12e75fc7783e8d63af36712d1d9212e75806ac00aad373c242c7af"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "cff63c2aed73d6c6afa5961412529627c07677139f1f66bc605cfa33182e7855"
+    "sha256": "6fc996768e8a0d1b5867d4dd906baaa2d6a1c7db8776f48573b88c2e61b2b48e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Describes CLI flags for console and annotation operations.",

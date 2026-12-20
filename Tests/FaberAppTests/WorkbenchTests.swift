@@ -420,7 +420,18 @@ struct WorkbenchTests {
         #expect(vm.hoveredNode?.ref == "@e1")
         #expect(vm.hoveredSiblingGapPt == 12.0)
         vm.updateObservation(obs, for: "macosMain")
+        vm.updateHover(normalizedX: nil, normalizedY: nil, for: "macosMain")
+        vm.updateHover(normalizedX: 0, normalizedY: 0, for: "macosMain")
         #expect(vm.hoveredNode?.ref == "@e1")
+        let revision = try InspectObservation(session: "s1", epoch: 1, snapshot: "p1", revision: 2,
+            platform: .web, frame: frame, nodes: [], consistency: .instrumented, settle: .stable)
+        vm.updateObservation(revision, for: "webDesktop")
+        #expect(vm.hoveredNode == nil && vm.hoveredSiblingGapPt == nil)
+        vm.updateObservation(obs, for: "webDesktop")
+        vm.updateHover(normalizedX: 120.0 / 1440.0, normalizedY: 116.0 / 900.0, for: "webDesktop")
+        vm.projectGeneration = UUID()
+        #expect(vm.hoveredNode == nil && vm.hoveredSiblingGapPt == nil)
+        vm.updateHover(normalizedX: 120.0 / 1440.0, normalizedY: 116.0 / 900.0, for: "webDesktop")
         let next = try InspectObservation(session: "s1", epoch: 2, snapshot: "p2", revision: 2,
             platform: .web, frame: frame, nodes: [], consistency: .instrumented, settle: .stable)
         vm.updateObservation(next, for: "webDesktop")

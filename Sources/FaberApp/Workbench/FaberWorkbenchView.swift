@@ -296,7 +296,7 @@ struct FaberWorkbenchSidebarView: View {
                     #if DirectStudio && !FABER_APP_STORE
                     if target.platform == .windows || target.desktop != nil {
                         Button("Open in Screen Sharing") {
-                            viewModel.sharingDestination = SharingDestination(target)
+                            viewModel.sharingDestination = SharingDestination(target, project: viewModel.projectContext)
                         }
                         .disabled(!target.isRunning || target.isBusy || target.sessionId == nil ||
                                   viewModel.console(for: target)?.blocksInput == true)

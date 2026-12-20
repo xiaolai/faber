@@ -107,6 +107,8 @@ final class WorkbenchViewModel {
 
     // MARK: - Hover Measure
     struct Hover {
+        let project: ProjectContext
+        let revision: UInt64
         let target: String
         let session: String?
         let epoch: UInt64
@@ -118,7 +120,8 @@ final class WorkbenchViewModel {
 
     var hover: Hover?
     private var visibleHover: Hover? {
-        guard let hover, let target = focusedTarget, target.id == hover.target,
+        guard let hover, hover.project == projectContext, let target = focusedTarget, target.id == hover.target,
+              target.latestObservation?.revision == hover.revision, console(for: target)?.blocksInput != true,
               target.epoch == hover.epoch, target.sessionId == hover.session, !target.isApplying,
               target.appliedRouteID == hover.route, target.latestObservation?.snapshot == hover.snapshot else { return nil }
         return hover

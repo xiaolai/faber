@@ -322,6 +322,13 @@ struct TargetLifecycleWorkbenchTests {
         vm.focusFrozenConsole("macosMain", userInitiated: true)
         #expect(vm.focusedTargetId == "macosMain" && vm.focusedGuestKeys == nil)
         #expect(vm.pendingPinDraft?.targetId == "webDesktop")
+        #expect(!vm.isPinModeEnabled)
+        vm.pendingPinDraft?.note = "keep this note"
+        vm.focusFrozenConsole("webDesktop", userInitiated: false)
+        #expect(vm.pendingPinDraft?.note == "keep this note")
+        vm.pendingPinDraft?.note = ""
+        vm.focusFrozenConsole("webDesktop", userInitiated: false)
+        #expect(vm.pendingPinDraft == nil)
     }
 
     @Test func reopenedProjectDoesNotReuseFrozenState() throws {
@@ -521,7 +528,7 @@ struct TargetLifecycleWorkbenchTests {
         var target = try #require(model.targetState(id: "win"))
         target.bindSession("named")
         target.sessionDevice = "test-arm64"
-        guard case .guest(_, _, _, .windows, let name) = SharingDestination(target) else {
+        guard case .guest(_, _, _, .windows, let name, _, _) = SharingDestination(target, project: model.projectContext) else {
             Issue.record("Missing Windows guest")
             return
         }
@@ -543,31 +550,35 @@ struct TargetLifecycleWorkbenchTests {
         let model = try makeLinuxWorkbench(MockTargetLifecycleBridge())
         for id in ["gtk", "qt", "legacy"] {
             var target = try #require(model.targetState(id: id))
-            #expect(SharingDestination(target) == nil)
+            #expect(SharingDestination(target, project: model.projectContext) == nil)
             target.bindSession("active")
             target.epoch = 42
             if let desktop = target.desktop {
-                let destination = try #require(SharingDestination(target))
-                guard case .guest(let selected, let session, let epoch, let platform, let name) = destination else {
+                let destination = try #require(SharingDestination(target, project: model.projectContext))
+                guard case .guest(let selected, let session, let epoch, let platform, let name, _, _) = destination else {
                     Issue.record("Expected a local desktop")
                     continue
                 }
                 #expect(selected == id && session == "active" && epoch == 42)
                 #expect(platform == .linux && name == desktop.defaultDevice)
+                model.projectGeneration = UUID()
+                #expect(SharingDestination(target, project: model.projectContext) != destination)
+                let current = SharingDestination(target, project: model.projectContext)
                 target.sessionDevice = "test-desktop"
+                #expect(SharingDestination(target, project: model.projectContext) != current)
                 target.autoInspection = false
                 target.bindSession("active")
                 #expect(!target.autoInspection)
-                guard case .guest(_, _, _, _, let selectedDevice) = SharingDestination(target) else {
+                guard case .guest(_, _, _, _, let selectedDevice, _, _) = SharingDestination(target, project: model.projectContext) else {
                     Issue.record("Missing named Linux session")
                     continue
                 }
                 #expect(selectedDevice == "test-desktop")
             } else {
-                #expect(SharingDestination(target) == nil)
+                #expect(SharingDestination(target, project: model.projectContext) == nil)
             }
             target.isAsleep = true
-            #expect(SharingDestination(target) == nil)
+            #expect(SharingDestination(target, project: model.projectContext) == nil)
         }
     }
     #endif

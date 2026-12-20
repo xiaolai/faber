@@ -12,8 +12,10 @@ extension WorkbenchViewModel {
     func focusFrozenConsole(_ targetID: String, userInitiated: Bool) {
         if userInitiated { focusTarget(targetID) }
         if userInitiated || focusedGuestKeys?.targetID == targetID { focusedGuestKeys = nil }
-        guard focusedTargetId == targetID else { return }
-        if pendingPinDraft == nil { isPinModeEnabled = false }
+        if hover?.target == targetID { hover = nil }
+        // Keep authored text for the user to edit after resuming.
+        if let draft = pendingPinDraft, draft.targetId == targetID, draft.note.isEmpty { pendingPinDraft = nil }
+        if focusedTargetId == targetID { isPinModeEnabled = false }
     }
 }
 
@@ -31,7 +33,6 @@ extension View {
                         viewModel.focusFrozenConsole(target.id, userInitiated: true)
                     }
                     .id(token)
-                    .onAppear { viewModel.focusFrozenConsole(target.id, userInitiated: false) }
                 } else if console?.busy == true {
                     ProgressView()
                 }
@@ -44,6 +45,9 @@ extension View {
                     .buttonStyle(.bordered)
                     .background(.regularMaterial)
                 }
+            }
+            .onChange(of: console?.blocksInput == true, initial: true) { _, blocked in
+                if blocked { viewModel.focusFrozenConsole(target.id, userInitiated: false) }
             }
             .task(id: tile) {
                 await viewModel.observeConsole(targetID: tile.id, session: tile.session, epoch: tile.epoch, context: tile.context)
@@ -117,7 +121,7 @@ struct FrozenConsole: View {
                         .contentShape(Rectangle())
                         .gesture(DragGesture(minimumDistance: 0)
                             .onChanged {
-                                if draft == nil { select() }
+                                if !isFocused || draft == nil { select() }
                                 draft = Self.region(from: $0.startLocation, to: $0.location, size: proxy.size)
                             }
                             .onEnded {

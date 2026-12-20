@@ -6,14 +6,15 @@ import Foundation
 
 extension WorkbenchViewModel {
     func updateHover(normalizedX: Double?, normalizedY: Double?, for targetId: String) {
-        guard let nx = normalizedX, let ny = normalizedY,
-              let target = targetState(id: targetId),
+        guard focusedTargetId == targetId, let nx = normalizedX, let ny = normalizedY,
+              let target = targetState(id: targetId), console(for: target)?.blocksInput != true,
               let obs = target.latestObservation else {
-            hover = nil
+            if hover?.target == targetId { hover = nil }
             return
         }
         let selection = WorkbenchWorkflow.pinSelection(in: obs, nx: nx, ny: ny)
-        hover = Hover(target: targetId, session: target.sessionId, epoch: target.epoch, snapshot: obs.snapshot,
+        hover = Hover(project: projectContext, revision: obs.revision, target: targetId,
+                      session: target.sessionId, epoch: target.epoch, snapshot: obs.snapshot,
                       route: target.appliedRouteID, node: selection.nodes.first, gap: selection.gap)
     }
 
@@ -103,8 +104,9 @@ extension WorkbenchViewModel {
     func confirmPendingPin() -> PinRecord? {
         let draft = pendingPinDraft
         let target = draft.flatMap { targetState(id: $0.targetId) }
+        if let target, console(for: target)?.blocksInput == true { return nil }
         let valid = target.map {
-            console(for: $0)?.blocksInput != true && WorkbenchWorkflow.pinAllowed(applying: $0.isApplying || $0.awaitingInputInspection, missingScene: $0.needsPreviewScene,
+            WorkbenchWorkflow.pinAllowed(applying: $0.isApplying || $0.awaitingInputInspection, missingScene: $0.needsPreviewScene,
                 session: draft?.sessionId == $0.sessionId, epoch: draft?.epoch == $0.epoch,
                 screen: draft?.screenID == pinScreen(for: $0) && draft?.snapshot == $0.latestObservation?.snapshot)
         } ?? false

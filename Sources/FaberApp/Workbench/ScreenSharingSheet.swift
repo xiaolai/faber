@@ -1,29 +1,32 @@
 #if DirectStudio && !FABER_APP_STORE
 import FaberDaemonCore
 import FaberRuntime
+import FaberProtocol
 import SwiftUI
 
-enum SharingDestination: Identifiable, Sendable {
+enum SharingDestination: Identifiable, Sendable, Equatable {
     case machine
-    case guest(id: String, session: String, epoch: UInt64, platform: LivePlatform, name: String)
+    case guest(id: String, session: String, epoch: UInt64, platform: LivePlatform, name: String,
+               desktop: LinuxDesktop?, project: WorkbenchViewModel.ProjectContext)
 
     var id: String {
         switch self {
         case .machine: "machine"
-        case .guest(_, let session, _, _, _): session
+        case .guest(_, let session, _, _, _, _, _): session
         }
     }
 
-    init?(_ target: WorkbenchTargetState) {
+    init?(_ target: WorkbenchTargetState, project: WorkbenchViewModel.ProjectContext) {
         guard let session = target.sessionId, target.isRunning, !target.isBusy else { return nil }
         switch target.platform {
         case .windows:
             self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .windows,
-                          name: target.sessionDevice ?? LocalVMManager.defaultVMName(for: .windows))
+                          name: target.sessionDevice ?? LocalVMManager.defaultVMName(for: .windows),
+                          desktop: nil, project: project)
         case .linux:
             guard let desktop = target.desktop else { return nil }
             self = .guest(id: target.id, session: session, epoch: target.epoch, platform: .linux,
-                          name: target.sessionDevice ?? desktop.defaultDevice)
+                          name: target.sessionDevice ?? desktop.defaultDevice, desktop: desktop, project: project)
         default: return nil
         }
     }
@@ -46,10 +49,10 @@ struct ScreenSharingSheet: View {
     }
 
     private var available: Bool {
-        guard case .guest(let id, let session, let epoch, _, _) = destination else { return true }
+        guard case .guest(let id, _, _, _, _, _, _) = destination else { return true }
         guard let target = viewModel.targets.first(where: { $0.id == id }) else { return false }
-        return target.sessionId == session && target.epoch == epoch && target.isRunning &&
-            !target.isBusy && viewModel.console(for: target)?.blocksInput != true
+        return SharingDestination(target, project: viewModel.projectContext) == destination &&
+            viewModel.console(for: target)?.blocksInput != true
     }
 
     var body: some View {
@@ -87,6 +90,7 @@ struct ScreenSharingSheet: View {
         }
         .padding(WorkbenchMetrics.spaceXL)
         .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
+        .disabled(busy)
         .interactiveDismissDisabled(busy || lease != nil)
         .onDisappear { lease?.close() }
         .onChange(of: available, initial: true) { _, valid in if !valid { disconnect() } }
@@ -116,7 +120,7 @@ struct ScreenSharingSheet: View {
                 failure = nil
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(busy || !available)
+            .disabled(!available)
         }
         .task(id: busy) {
             guard busy else { return }
@@ -133,7 +137,7 @@ struct ScreenSharingSheet: View {
                         }
                         try ScreenSharing.openMachine(host: address, port: parsedPort)
                         return nil
-                    case .guest(_, let session, let epoch, let platform, let name):
+                    case .guest(_, let session, let epoch, let platform, let name, _, _):
                         return try ScreenSharing.openGuest(platform: platform, name: name, sessionID: session, epoch: epoch)
                     }
                 }.value

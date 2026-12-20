@@ -138,6 +138,9 @@ final class ConsolePresentation: Identifiable {
         guard state.session == session, state.epoch == epoch else {
             throw DaemonClientError.invalidResponse("The console session changed.")
         }
+        if token != state.token, token != nil, !draftText.isEmpty {
+            actionWarning = "Draft retained. Select an area on a frozen frame to review it before saving."
+        }
         if let incoming = state.token {
             if incoming != token || image == nil {
                 guard let bytes = state.image, let decoded = NSImage(data: bytes) else {
@@ -154,12 +157,7 @@ final class ConsolePresentation: Identifiable {
         }
         missingFrozenFrame = false
         refreshWarning = nil
-        if token != state.token {
-            if token != nil && !draftText.isEmpty {
-                warning = "Draft retained. Select an area on a frozen frame to review it before saving."
-            }
-            token = state.token
-        }
+        if token != state.token { token = state.token }
         if notes != state.notes { notes = state.notes }
     }
 }

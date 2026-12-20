@@ -94,7 +94,7 @@ extension WorkbenchViewModel {
                         self.targets[i].latestObservation = nil
                         self.targets[i].contrastReport = nil
                         self.targets[i].auditReceipt = nil
-                        self.hover = nil
+                        if self.hover?.target == source.targetID { self.hover = nil }
                     }
                     try await self.daemonClient.previewInput(request)
                 } catch {
