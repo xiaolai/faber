@@ -157,7 +157,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "deab8ffef61c4714907163eaf47dcebffb2fb3ed4bdf63b8fbe5481223a10f57"
+    "sha256": "b17835fa52b68d1e4086160f3bb4ba313adc9ad740b30cf15a9576e6c6b9a04e"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -272,7 +272,7 @@
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
     "role": "presentation",
-    "sha256": "9070ae0fa89602323b67da6d3ed4373973ffef2602c2229552fbb077c37ee5d6"
+    "sha256": "e73e434cead1f5f3fd37db989277479670cb6cad4b4c67917cc7a5b07db63f0f"
   },
   "Sources/FaberApp/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -327,7 +327,7 @@
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "8fcf0d66e951fed2ae242f2320bf36a98a5da6d1abe5c2e0b4de6651d501b80e"
+    "sha256": "ae9074f4e640bb5f1b04865a5031cb93ac8bb6b44f0fd24f19e20636209c6206"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects.",
@@ -342,12 +342,12 @@
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data and Codable models. Session resets, class selection and summaries follow shared Workbench policy. Identifies multiple Web tiles by manifest target.",
     "role": "contract",
-    "sha256": "ab986393f462517d9ef10f4e45dd7a035b73011876761a8e8bdf37d7bc841d56"
+    "sha256": "06e6923f5b78a5722576bcd264ec9a53a8e44b52a7c1cf9cab8e36aee0810c20"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
     "role": "adapter",
-    "sha256": "2df6715d23ae9be8d1da95835fbdfda5089875ce8d4783052aa08315068e3173"
+    "sha256": "acc7ad9636f8b708d3d0c287e1e2d5ad838a29e092568b24d74292aa931b4a84"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
@@ -357,7 +357,7 @@
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches.",
     "role": "presentation",
-    "sha256": "cf83b760d21701ceb2dc0f86535863513ab47c86a71ebba139d730552b467f26"
+    "sha256": "df5f5c207ac091edfb00462675f8d76635594a2c20478370242cf75d4a8424dc"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
@@ -662,7 +662,7 @@
   "Sources/FaberCore/IconComparisonBoard.swift": {
     "reason": "Maps UUIDs and native image handles to Rust comparison plans. Serializes atomic CLI and Studio board edits and performs PNG and JSON I/O.",
     "role": "adapter",
-    "sha256": "3fa9b2ddb7b474f31abc6e1a202faf369bb6c53b0fe3ab75a941322221073995"
+    "sha256": "01b40f1fc720c121f0df78a364c1f61fc197f23d2c3c373337796c821ad6abf5"
   },
   "Sources/FaberCore/IconDocument.swift": {
     "reason": "Codable project header and platform labels delegate validation and plate defaults through IconPolicy.",
@@ -712,7 +712,7 @@
   "Sources/FaberCore/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
     "role": "adapter",
-    "sha256": "19f12fd011b8ee32a47deb268422a2b9d9dd348f20a71184b8f6af8f3a088df6"
+    "sha256": "5c2c4ee6aefe7703026aeb8573a270e2ad661decb968f317d66f434fc7346fe2"
   },
   "Sources/FaberCore/LayerNormalizer.swift": {
     "reason": "Raster and ImageIO adapter executing Rust placement, crop and normalization plans.",
@@ -832,7 +832,7 @@
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
     "role": "adapter",
-    "sha256": "0f8a3172cb8b1801c8c760078fe438ed8e75a24a43938531fcf04f291b64d5a3"
+    "sha256": "c6170af0c1ebe016a17857d5eedd4fef4399e515130b11cf3120d028dc2ca4fe"
   },
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
@@ -872,7 +872,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "2887c453a383b7fd767d2b3c9192e2a199e9e63132d3500c5f4d1d96b189eba8"
+    "sha256": "b6654d77fb11fbe1107cf96fb555f82f8badc9150569ec77c35707d5b48e6e6c"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -982,7 +982,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "7deceb6bf10958f04efe8e5db9a57c5be5a386b3eeb1eddd5562e5d5338e2fd1"
+    "sha256": "fa09d704e049435452ec1036b6e3342f8d4603ce95cb2155d3e46dbb326049d8"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1017,7 +1017,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "c69a91c85e4dea4cc727cc34572ce45ae68153596985729322c4ff0313f5f367"
+    "sha256": "95845bd3192905ea0fdcf19935193da476c0239a801e8dcc93859fecd84c0d6b"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1612,7 +1612,7 @@
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
     "role": "contract",
-    "sha256": "b96f393f4061312776601245891887993f458810e89b11c61622bd027a2cdfb3"
+    "sha256": "fc4a26b8dd7954542ffbde19a1d7a7840ff8b0d4fe45f3c5917554a31aad8f01"
   },
   "Sources/FaberRust/include/FaberInteraction.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",
@@ -1627,7 +1627,7 @@
   "Sources/FaberRust/include/FaberPolicy.h": {
     "reason": "C declarations for the FaberPolicy Rust ABI and the Windows measurement predicate.",
     "role": "contract",
-    "sha256": "c3ed8a610f42aa3f3e59ff2536f4ea0319dde8e13398d6bd78a23e5d3bb1ca90"
+    "sha256": "dedeac54f0cb37a7cd0ea2aa12d35faf28fe5a4033c1bd81544267bf8b2c764a"
   },
   "Sources/FaberRust/include/FaberProject.h": {
     "reason": "C declarations and ABI layouts for the shared project and review engines.",
@@ -1642,7 +1642,7 @@
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
     "role": "contract",
-    "sha256": "5891985f0430f79c11b946b2d804d1afdc8c0cc4c4a4d5fa82ef7c0bd510224e"
+    "sha256": "6ae1fce0a126e436aa88140ee8015c3256621fa47d16707891ee466ee7adce94"
   },
   "Sources/FaberRust/include/FaberRust.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",
@@ -1667,7 +1667,7 @@
   "Sources/FaberRust/include/FaberWorkbench.h": {
     "reason": "Declares the workbench bridge including Linux QEMU plans and display identity checks.",
     "role": "contract",
-    "sha256": "008bab09fc23adbab4e8512b09a6bf3c223092fc0800cfb82027ec3baea3dce4"
+    "sha256": "a0566d056dfd90aed2d2cf1a6f6f015d62172d1f80155b47d124bc5fe1e67530"
   },
   "Sources/FaberRust/include/document.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

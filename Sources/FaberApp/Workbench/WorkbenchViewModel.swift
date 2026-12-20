@@ -1,5 +1,6 @@
 import FaberCore
 import FaberProtocol
+import FaberRust
 import Foundation
 import Observation
 
@@ -451,10 +452,12 @@ final class WorkbenchViewModel {
     }
 
     func focusTarget(_ targetId: String) {
-        guard let target = targetState(id: targetId) else { return }
+        let target = targetState(id: targetId)
+        let action = faber_workbench_focus_target_v1(target != nil, target?.posture != nil)
+        guard action != 0, let target else { return }
         focusedTargetId = target.id
         selectedDeviceClass = target.deviceClass
-        if let posture = target.posture {
+        if action == 2, let posture = target.posture {
             selectedPosture = posture
         }
         hover = nil

@@ -1,5 +1,6 @@
 import FaberConformance
 import FaberProtocol
+import FaberRust
 import Foundation
 import SwiftUI
 
@@ -286,32 +287,33 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     }
 
     mutating func applyReset(_ reset: WorkbenchWorkflow.Reset) {
-        if reset.contains(.diagnostic) { lastError = nil }
-        if reset.contains(.epoch) {
+        let mask = faber_workbench_reset_mask_v1(UInt8(truncatingIfNeeded: reset.rawValue))
+        if mask.clear_diagnostic { lastError = nil }
+        if mask.reset_epoch_and_session_meta {
             epoch = 0
             sessionDevice = nil
             autoInspection = true
         }
-        if reset.contains(.media) {
+        if mask.clear_media {
             mediaTicket = nil
             mediaError = nil
             frameGeneration = 0
             frameSeq = 0
             lastGoodFrame = nil
         }
-        if reset.contains(.observations) {
+        if mask.clear_observations {
             inspectionTicket = UUID()
             awaitingInputInspection = false
             latestObservation = nil
             contrastReport = nil
             auditReceipt = nil
         }
-        if reset.contains(.scene) {
+        if mask.clear_scene {
             appliedRouteID = nil
             appliedAppearance = nil
             linuxRefreshError = nil
         }
-        if reset.contains(.settings) {
+        if mask.clear_settings {
             unverifiedSettings = []
             isApplying = false
         }

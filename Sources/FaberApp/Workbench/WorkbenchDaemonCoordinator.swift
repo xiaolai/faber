@@ -1,6 +1,7 @@
 import FaberCore
 import FaberConformance
 import FaberProtocol
+import FaberRust
 import Foundation
 
 // MARK: - Daemon Stream, In-Process Audits, Scenario Broadcast & Audit Orchestration
@@ -226,14 +227,14 @@ extension WorkbenchViewModel {
         }
 
         for idx in targets.indices where !matchedTargetIds.contains(targets[idx].id) {
-            guard WorkbenchWorkflow.binding(nil, current: targets[idx].sessionId, busy: targets[idx].isBusy,
-                epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil) == .detach else { continue }
+            let plan = faber_workbench_session_detach_v1(
+                targets[idx].sessionId != nil, targets[idx].isBusy,
+                preservingErrors, targets[idx].lastError != nil
+            )
+            guard plan.detach else { continue }
             targets[idx].bindSession(nil)
-            targets[idx].isAsleep = false
-            if preservingErrors && targets[idx].lastError != nil {
-                continue
-            }
-            targets[idx].statusWord = .offline
+            if plan.clear_asleep { targets[idx].isAsleep = false }
+            if plan.set_offline { targets[idx].statusWord = .offline }
         }
     }
 
@@ -404,31 +405,31 @@ extension WorkbenchViewModel {
                                    pinTicket: UUID? = nil,
                                    onInspection: (() -> Void)? = nil) async {
         let context = projectContext
-        guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }),
-              !targets[index].isApplying else { return }
-        // A user tap owns a dedicated pin ticket independent of background inspectionTicket polls.
-        if let pinTicket {
-            guard pinInspections[targetId] == nil else { return }
-            pinInspections[targetId] = pinTicket
-        } else {
-            guard pinInspections[targetId] == nil else { return }
-        }
+        let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch })
+        let ticketPlan = faber_workbench_inspection_ticket_v1(
+            index != nil,
+            index.map { targets[$0].isApplying } ?? false,
+            pinTicket != nil,
+            pinInspections[targetId] != nil
+        )
+        guard ticketPlan.allow, let index else { return }
         let backgroundTicket: UUID?
-        if pinTicket == nil {
+        if ticketPlan.mode == 1, let pinTicket {
+            pinInspections[targetId] = pinTicket
+            backgroundTicket = nil
+        } else {
             let ticket = UUID()
             targets[index].inspectionTicket = ticket
             backgroundTicket = ticket
-        } else {
-            backgroundTicket = nil
         }
         defer {
-            if let pinTicket, pinInspections[targetId] == pinTicket {
+            if ticketPlan.clear_pin_ticket_on_defer, let pinTicket, pinInspections[targetId] == pinTicket {
                 pinInspections[targetId] = nil
                 if let current = targets.firstIndex(where: { $0.id == targetId }) {
                     targets[current].awaitingInputInspection = false
                 }
             }
-            if let backgroundTicket,
+            if ticketPlan.clear_background_awaiting_on_defer, let backgroundTicket,
                let current = targets.firstIndex(where: { $0.id == targetId && $0.inspectionTicket == backgroundTicket }) {
                 targets[current].awaitingInputInspection = false
             }

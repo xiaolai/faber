@@ -114,3 +114,5 @@ mod qemu_display;
 
 pub mod windows_account;
 pub mod windows_qemu;
+pub mod workbench_sm;
+pub use workbench_sm::*;

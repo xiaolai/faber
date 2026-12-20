@@ -2,6 +2,7 @@ import Foundation
 import FaberProtocol
 import FaberCore
 import FaberRuntime
+import FaberRust
 
 /// Per-product outcome from real 3-browser W3C WebDriver verification (Safari / Chrome / Firefox).
 /// Unavailable products produce an explicit gap record while remaining products still execute.
@@ -261,9 +262,13 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     private func verifyLinuxConsole(_ live: LiveSession, name: String) throws {
-        guard live.platform == .linux, live.metadata["transport"] == "qemu-rfb" else { return }
+        guard faber_runtime_linux_console_owner_v1(
+            live.platform == .linux, live.metadata["transport"] == "qemu-rfb", true, true
+        ) != 0 else { return }
         let owner = try windows.managedLinuxDisplay(name: name)
-        guard live.metadata["vmPID"] == String(owner.pid), live.metadata["instance"] == name else {
+        guard faber_runtime_linux_console_owner_v1(
+            true, true, live.metadata["vmPID"] == String(owner.pid), live.metadata["instance"] == name
+        ) == 1 else {
             throw JSONRPCError.offline("Linux console ownership changed.")
         }
     }
@@ -527,17 +532,20 @@ struct RuntimeSessions: SessionRuntime {
     func discardStart(_ live: LiveSession) throws {
         // A successful attach is not proof that this request started the VM.
         // Preserve ambiguous registrations for reconciliation on restart.
-        guard live.platform == .web else {
-            throw JSONRPCError.offline("Could not commit the guest session. RAM remains reserved until verified shutdown.")
-        }
         let closePool = webPool
-        if live.metadata["w3cSessionId"] != nil || closePool.isW3CSession(live.sessionId) {
+        let hasW3C = live.metadata["w3cSessionId"] != nil || closePool.isW3CSession(live.sessionId)
+        switch faber_runtime_discard_start_v1(live.platform == .web, hasW3C) {
+        case 0:
+            throw JSONRPCError.offline("Could not commit the guest session. RAM remains reserved until verified shutdown.")
+        case 2:
             try RuntimeSync.wait {
                 try await closePool.rehydrateW3CSessionIfNeeded(from: live)
                 guard try await closePool.closeW3CSession(daemonSessionId: live.sessionId) else {
                     throw JSONRPCError.offline("WebDriver session changed during shutdown. Refresh sessions before retrying.")
                 }
             }
+        default:
+            break
         }
         try manager().forgetStoppedSession(platform: live.platform, sessionId: live.sessionId)
     }

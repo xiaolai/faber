@@ -2,8 +2,10 @@
 pub mod budget;
 pub mod interaction;
 pub mod lease_workflow;
+pub mod lifecycle;
 pub mod scheduling;
 pub mod startup;
+pub use lifecycle::*;
 #[no_mangle]
 pub extern "C" fn faber_admission_v1(
     pressure: u8,

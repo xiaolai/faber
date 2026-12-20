@@ -123,22 +123,24 @@ package final class IconWorkspace {
 
     /// Idempotent window startup. New Standalone Icon is a separate command.
     package func resumeStandalone(from directory: URL) -> Bool {
-        guard faber_icon_reopen_v1(standaloneOpened, false, true) != 0 else { return false }
-        cancelAutosave()
+        let initial = faber_icon_workspace_resume_v1(standaloneOpened, false, false)
+        guard initial.action != 0 else { return false }
+        if initial.cancel_autosave { cancelAutosave() }
         let snapshot = inspectSession(from: directory)
-        switch faber_icon_reopen_v1(standaloneOpened, snapshot != nil, sessionIssue == nil) {
+        let plan = faber_icon_workspace_resume_v1(standaloneOpened, snapshot != nil, sessionIssue != nil)
+        switch plan.action {
         case 1:
             resetToBlankStandaloneCanvas()
         case 2:
             guard let snapshot else { return false }
-            detachProject()
+            if plan.detach_project { detachProject() }
             install(project: snapshot.project, assets: snapshot.assets, hidden: [])
             statusMessage = "Restored Icon Studio session"
         default:
             resetToBlankStandaloneCanvas()
             return true // Render a neutral preview while keeping writes blocked.
         }
-        standaloneOpened = true
+        if plan.set_standalone_opened { standaloneOpened = true }
         return true
     }
 
@@ -165,10 +167,11 @@ package final class IconWorkspace {
     }
 
     package func enterStandaloneIconMode(sessionDirectory: URL? = nil) {
-        cancelAutosave()
-        if let sessionDirectory { inspectSession(from: sessionDirectory) }
-        standaloneOpened = true
-        resetToBlankStandaloneCanvas()
+        let plan = faber_icon_workspace_enter_standalone_v1(sessionDirectory != nil)
+        if plan.cancel_autosave { cancelAutosave() }
+        if plan.inspect_session_dir, let sessionDirectory { inspectSession(from: sessionDirectory) }
+        if plan.set_standalone_opened { standaloneOpened = true }
+        if plan.reset_blank_canvas { resetToBlankStandaloneCanvas() }
     }
 
     private func resetToBlankStandaloneCanvas() {
@@ -680,12 +683,13 @@ extension IconWorkspace {
     }
 
     package func recover(from directory: URL, allowSamePID: Bool) throws -> Bool {
-        guard let snapshot = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePID)
-            else { return false }
+        let snapshot = try IconSession.restore(from: directory, allowSamePIDForTesting: allowSamePID)
+        let plan = faber_icon_workspace_recover_v1(snapshot != nil)
+        guard plan.proceed, let snapshot else { return false }
         install(project: snapshot.project, assets: snapshot.assets, hidden: snapshot.hidden)
-        sessionIssue = nil
-        checkedForAutosave = true
-        standaloneOpened = true
+        if plan.clear_session_issue { sessionIssue = nil }
+        if plan.mark_checked_for_autosave { checkedForAutosave = true }
+        if plan.mark_standalone_opened { standaloneOpened = true }
         return true
     }
 

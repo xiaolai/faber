@@ -1005,11 +1005,11 @@ final class DaemonRouter: Sendable {
     // Managed Linux clients also change independently of daemon input (dialogs,
     // notifications and shell animations). Keep the sampled stream running.
     static func needsPreviewProducer(_ platform: FaberPlatform, device: String?, remote: Bool = false) -> Bool {
-        if platform == .linux {
-            return faber_resource_linux_preview_v1(LocalVMManager.isManagedLinuxDesktop(.linux, name: device), remote)
-        }
-        if platform == .web { return WebBrowserProduct.allCases.contains { $0.productName == device } }
-        return platform == .windows || platform == .macos || isMobilePreview(platform)
+        let managedLinux = platform == .linux && LocalVMManager.isManagedLinuxDesktop(.linux, name: device)
+        let knownWeb = platform == .web && WebBrowserProduct.allCases.contains { $0.productName == device }
+        return faber_workbench_needs_preview_producer_v1(
+            ProjectTargetPolicy.platformID(platform), managedLinux, remote, knownWeb
+        )
     }
 
     static func isMobilePreview(_ platform: FaberPlatform) -> Bool {

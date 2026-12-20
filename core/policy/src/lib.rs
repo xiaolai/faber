@@ -63,6 +63,7 @@ mod tests {
         assert!(faber_optical_limit_v1(4).is_nan());
     }
 }
+pub mod capability;
 pub mod contour;
 pub mod digest;
 pub mod dom;

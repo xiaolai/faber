@@ -14,6 +14,18 @@ CODE = {".swift", ".py", ".m", ".mm", ".c", ".cc", ".cpp", ".js", ".ts", ".mjs",
         ".ps1", ".kt", ".cs", ".ets", ".tsx", ".rs", ".h"}
 FUNCTION = re.compile(r"\b(?:func|def|fn|function)\s+([\w$]+)")
 BRIDGE = re.compile(r"\b(faber_[a-z0-9_]+_v[0-9]+)\s*\(")
+REQUIRED_BRIDGED_HOST_FILES = {
+    "Sources/FaberDaemonCore/ResourceControl.swift",
+    "Sources/FaberDaemonCore/RuntimeSessions.swift",
+    "Sources/FaberDaemonCore/CapabilityGate.swift",
+    "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift",
+    "Sources/FaberApp/Workbench/WorkbenchViewModel.swift",
+    "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift",
+    "Sources/FaberApp/Workbench/ConsoleSurface.swift",
+    "Sources/FaberApp/Workbench/WorkbenchModels.swift",
+    "Sources/FaberApp/IconStudio/StudioViewModel.swift",
+    "Sources/FaberCore/IconWorkspace.swift",
+}
 
 
 def inventory(root):
@@ -42,8 +54,11 @@ def audit(root, register):
         else:
             status = "invalid"
         text = data.decode()
+        rust_calls = sorted(set(BRIDGE.findall(text)))
+        if status == "reviewed" and path in REQUIRED_BRIDGED_HOST_FILES and not rust_calls:
+            status = "business"
         rows.append(dict(path=path, sha256=digest, status=status, reason=record.get("reason"),
-                         functions=FUNCTION.findall(text), rustCalls=sorted(set(BRIDGE.findall(text)))))
+                         functions=FUNCTION.findall(text), rustCalls=rust_calls))
     counts = Counter(row["status"] for row in rows)
     missing = sorted(register.keys() - {row["path"] for row in rows})
     return dict(hostReviewComplete=bool(rows) and not missing and counts["reviewed"] == len(rows),

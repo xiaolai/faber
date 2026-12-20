@@ -1,4 +1,5 @@
 import FaberProtocol
+import FaberRust
 import SwiftUI
 
 private struct ConsoleTile: Equatable {
@@ -10,12 +11,21 @@ private struct ConsoleTile: Equatable {
 
 extension WorkbenchViewModel {
     func focusFrozenConsole(_ targetID: String, userInitiated: Bool) {
-        if userInitiated { focusTarget(targetID) }
-        if userInitiated || focusedGuestKeys?.targetID == targetID { focusedGuestKeys = nil }
-        if hover?.target == targetID { hover = nil }
-        // Keep authored text for the user to edit after resuming.
-        if let draft = pendingPinDraft, draft.targetId == targetID, draft.note.isEmpty { pendingPinDraft = nil }
-        if focusedTargetId == targetID { isPinModeEnabled = false }
+        let focusedAfter = userInitiated ? (targetState(id: targetID) != nil || focusedTargetId == targetID)
+            : (focusedTargetId == targetID)
+        let plan = faber_workbench_focus_frozen_v1(
+            userInitiated,
+            focusedGuestKeys?.targetID == targetID,
+            hover?.target == targetID,
+            pendingPinDraft?.targetId == targetID,
+            pendingPinDraft?.note.isEmpty ?? false,
+            focusedAfter
+        )
+        if plan.focus_target { focusTarget(targetID) }
+        if plan.clear_guest_keys { focusedGuestKeys = nil }
+        if plan.clear_hover { hover = nil }
+        if plan.clear_empty_pin_draft { pendingPinDraft = nil }
+        if plan.disable_pin_mode { isPinModeEnabled = false }
     }
 }
 
@@ -67,16 +77,20 @@ struct ConsoleOverlayButton: View {
     var body: some View {
         let console = viewModel.focusedConsole
         let frozen = console?.token != nil
+        let mutex = faber_workbench_annotate_mutex_v1(
+            console != nil, console?.busy == true, frozen, viewModel.isLiveFrameHeld
+        )
         Button {
             guard let console else { return }
             Task {
-                if frozen { await console.dismiss() } else { await console.activate() }
+                if mutex == 2 { await console.dismiss() }
+                else if mutex == 1 { await console.activate() }
             }
         } label: {
             Label(frozen ? "Resume" : "Annotate", systemImage: frozen ? "play.fill" : "pencil.tip.crop.circle")
         }
         .keyboardShortcut("a", modifiers: [.command, .shift])
-        .disabled(console == nil || console?.busy == true || (!frozen && viewModel.isLiveFrameHeld))
+        .disabled(mutex == 0)
         .help(frozen ? "Return to live input (Esc)" : "Freeze the console to mark a point or area (⇧⌘A)")
     }
 }

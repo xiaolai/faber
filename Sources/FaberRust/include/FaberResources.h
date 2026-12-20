@@ -98,6 +98,30 @@ uint8_t faber_resource_vm_probe_v1(bool gone,bool alive,bool stopped,bool regist
 bool faber_resource_host_probe_v1(bool runtime,bool running,bool eligible,bool fallback);
 uint8_t faber_resource_checkpoint_backend_v1(bool mac,bool linux);
 uint8_t faber_resource_lima_action_v1(bool resume,bool stopped,bool qemu,bool running);
+
+// Canonical VM stop, pre-launch refusal, and start-failure rollback reducer.
+typedef struct {
+    uint8_t status;
+    bool release_host;
+    bool release_legacy_governor;
+    bool verified_dead;
+    bool detached;
+} FaberStopPlan;
+
+typedef struct {
+    uint8_t action;
+    bool confirmed_not_running;
+    bool release_host_if_idle;
+    bool prelaunch_refusal;
+} FaberStartFailurePlan;
+
+FaberStopPlan faber_resource_stop_plan_v1(uint8_t outcome, bool platform_is_web,
+                                          bool has_covering_peer, uint64_t match_count,
+                                          bool record_is_local);
+bool faber_resource_prelaunch_refusal_v1(uint8_t error_domain, int32_t error_code);
+FaberStartFailurePlan faber_resource_start_failure_v1(uint8_t rollback_kind,
+                                                      uint8_t error_domain,
+                                                      int32_t error_code);
 uint8_t faber_resource_checkpoint_verb_v1(bool snapshot,bool suspend,bool resume,bool restore);
 uint8_t faber_resource_canary_source_v1(bool mobile,bool browser,bool linux,bool observed);
 uint8_t faber_resource_canary_status_v1(bool success,bool incompatible);

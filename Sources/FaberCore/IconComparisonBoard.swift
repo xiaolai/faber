@@ -305,11 +305,14 @@ public enum IconComparisonBoard {
         let path = try url.map { try writeSnapshotPNG(image, id: id, relativeTo: $0) }
         let label = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let prefix = "Snapshot #"
-        let maximum = state.items.lazy.compactMap { row -> UInt64? in
+        let existingNumbers: [UInt64] = state.items.compactMap { row in
             guard row.kind == .snapshot, row.title.hasPrefix(prefix) else { return nil }
             return UInt64(row.title.dropFirst(prefix.count))
-        }.max() ?? 0
-        let next = maximum == UInt64.max ? id.uuidString : String(maximum + 1)
+        }
+        let nextNumber = existingNumbers.withUnsafeBufferPointer { buf in
+            faber_icon_compare_next_snapshot_number_v1(buf.baseAddress, buf.count)
+        }
+        let next = nextNumber == 0 ? id.uuidString : String(nextNumber)
         let record = IconCompareRecord(id: id, title: label.isEmpty ? prefix + next : label, subtitle: subtitle,
             pixelWidth: image.width, pixelHeight: image.height, kind: .snapshot, sourcePath: path?.path, isPinned: pinned)
         guard state.apply(.snapshot, candidate: record) else { throw CocoaError(.fileWriteUnknown) }

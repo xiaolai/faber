@@ -25,6 +25,8 @@ pub mod svg;
 pub mod texture;
 pub mod tray;
 pub mod workspace;
+pub mod workspace_sm;
+pub use workspace_sm::*;
 pub const MAX_CANVAS: u64 = 4096;
 
 #[no_mangle]

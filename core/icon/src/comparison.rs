@@ -141,6 +141,63 @@ pub unsafe extern "C" fn faber_icon_compare_v1(
     result
 }
 
+/// Decides whether `StudioViewModel.updateComparison` must read persisted state from disk
+/// even when autosave is disabled (explicit reload with `comparisonFile == nil`).
+#[no_mangle]
+pub extern "C" fn faber_icon_compare_initial_load_v1(
+    reload: bool,
+    has_comparison_file: bool,
+) -> bool {
+    reload && !has_comparison_file
+}
+
+/// Decides how a comparison tile's image source is hydrated:
+/// `row_kind`: 0 = liveStudio, 1 = snapshot, 2 = projectIcon, 3 = importedFile.
+/// Returns: 0 = liveStudio, 1 = reuseCached, 2 = unavailable, 3 = snapshot,
+/// 4 = discoveredProjectIcon, 5 = importedFile.
+#[no_mangle]
+pub extern "C" fn faber_icon_compare_hydrate_source_v1(
+    row_kind: u8,
+    reload: bool,
+    has_cached_matching_image: bool,
+    has_url: bool,
+    decoded_image: bool,
+    matches_discovered_project_icon: bool,
+) -> u8 {
+    if row_kind == 0 {
+        return 0;
+    }
+    if !reload && has_cached_matching_image {
+        return 1;
+    }
+    if !has_url || !decoded_image {
+        return 2;
+    }
+    match row_kind {
+        1 => 3,
+        2 if matches_discovered_project_icon => 4,
+        _ => 5,
+    }
+}
+
+/// Computes the next strictly monotonic snapshot number from existing snapshot indices.
+/// Returns `0` on `u64::MAX` saturation so the host falls back to a unique UUID label.
+///
+/// # Safety
+/// If `count > 0`, `existing` must point to `count` readable `u64` values.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_compare_next_snapshot_number_v1(
+    existing: *const u64,
+    count: usize,
+) -> u64 {
+    if count == 0 || existing.is_null() {
+        return 1;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(existing, count) };
+    let maximum = slice.iter().copied().max().unwrap_or(0);
+    maximum.checked_add(1).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,6 +212,31 @@ mod tests {
         assert!(plan(7, &[2], 1, 0, 0).is_none());
         assert!(plan(3, &[], 0, 0, 0).is_none());
         assert_eq!(plan(6, &[], 0, 0, 0).unwrap().0.selection, 0);
+    }
+
+    #[test]
+    fn comparison_hydration_and_monotonic_snapshots() {
+        assert!(faber_icon_compare_initial_load_v1(true, false));
+        assert!(!faber_icon_compare_initial_load_v1(true, true));
+        assert!(!faber_icon_compare_initial_load_v1(false, false));
+
+        assert_eq!(faber_icon_compare_hydrate_source_v1(0, true, false, false, false, false), 0);
+        assert_eq!(faber_icon_compare_hydrate_source_v1(1, false, true, true, false, false), 1);
+        assert_eq!(faber_icon_compare_hydrate_source_v1(1, true, true, true, false, false), 2);
+        assert_eq!(faber_icon_compare_hydrate_source_v1(1, true, false, true, true, false), 3);
+        assert_eq!(faber_icon_compare_hydrate_source_v1(2, true, false, true, true, true), 4);
+        assert_eq!(faber_icon_compare_hydrate_source_v1(2, true, false, true, true, false), 5);
+
+        unsafe {
+            assert_eq!(faber_icon_compare_next_snapshot_number_v1(std::ptr::null(), 0), 1);
+            let nums = [1u64, 5, 3];
+            assert_eq!(faber_icon_compare_next_snapshot_number_v1(nums.as_ptr(), nums.len()), 6);
+            let max_nums = [u64::MAX];
+            assert_eq!(
+                faber_icon_compare_next_snapshot_number_v1(max_nums.as_ptr(), max_nums.len()),
+                0
+            );
+        }
     }
 
     #[test]

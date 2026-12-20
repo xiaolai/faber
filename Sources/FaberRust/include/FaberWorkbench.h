@@ -174,3 +174,58 @@ bool faber_linux_qemu_plan_v1(const char *base, bool supported, bool hvf, char *
 bool faber_linux_qemu_owned_v1(const char *base, const char *command);
 bool faber_auto_inspect_v1(bool qemuRFB, bool boundPID, bool windows, bool linuxConsoleOnly);
 bool faber_linux_console_only_v1(bool managed, bool project, bool bundle);
+
+// Canonical Workbench & Runtime Session state machine reducer (`workbench_sm.rs`).
+typedef struct {
+    bool focus_target;
+    bool clear_guest_keys;
+    bool clear_hover;
+    bool clear_empty_pin_draft;
+    bool disable_pin_mode;
+} FaberFocusPlan;
+
+typedef struct {
+    bool allow;
+    uint8_t mode;
+    bool clear_pin_ticket_on_defer;
+    bool clear_background_awaiting_on_defer;
+} FaberTicketPlan;
+
+typedef struct {
+    bool clear_diagnostic;
+    bool reset_epoch_and_session_meta;
+    bool clear_media;
+    bool clear_observations;
+    bool clear_scene;
+    bool clear_settings;
+} FaberResetMask;
+
+typedef struct {
+    bool detach;
+    bool clear_asleep;
+    bool set_offline;
+} FaberSessionDetachPlan;
+
+uint8_t faber_workbench_focus_target_v1(bool target_exists, bool has_posture);
+FaberFocusPlan faber_workbench_focus_frozen_v1(bool user_initiated, bool guest_keys_on_target,
+                                               bool hover_on_target, bool draft_on_target,
+                                               bool draft_note_empty, bool target_is_focused_after);
+uint8_t faber_workbench_annotate_mutex_v1(bool has_console, bool console_busy,
+                                          bool console_frozen, bool live_frame_held);
+FaberTicketPlan faber_workbench_inspection_ticket_v1(bool target_matched, bool is_applying,
+                                                     bool is_pin_request, bool has_active_pin_ticket);
+uint8_t faber_workbench_pin_place_v1(bool target_exists, bool console_blocks_input,
+                                     bool has_pending_draft, bool daemon_connected,
+                                     bool has_session, bool live_frame_held,
+                                     bool has_active_pin_ticket);
+uint8_t faber_workbench_pin_feedback_v1(bool placed, bool same_context, bool same_focus,
+                                        bool pin_mode_enabled, bool has_pending_draft,
+                                        bool preview_changed, bool has_last_error);
+FaberResetMask faber_workbench_reset_mask_v1(uint8_t reset_bits);
+FaberSessionDetachPlan faber_workbench_session_detach_v1(bool session_bound, bool is_busy,
+                                                         bool preserve_errors, bool has_last_error);
+bool faber_workbench_needs_preview_producer_v1(uint8_t platform_id, bool managed_linux_desktop,
+                                               bool remote_linux, bool known_web_product);
+uint8_t faber_runtime_discard_start_v1(bool is_web, bool has_w3c_session);
+uint8_t faber_runtime_linux_console_owner_v1(bool is_linux, bool is_qemu_rfb,
+                                             bool pid_matches, bool instance_matches);

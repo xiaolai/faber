@@ -85,61 +85,79 @@ extension LinuxPreview {
 extension DaemonRouter {
     func requireStartCapability(_ request: SessionStart, pinned: RuntimeSessions? = nil) throws {
         let runtime: any SessionRuntime = pinned ?? self.runtime
-        if request.platform == .linux, let sessions = runtime as? RuntimeSessions,
-           let name = request.device, LocalVMManager.isManagedLinuxDesktop(.linux, name: name) {
-            if let preview = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
-                                              device: name, bundle: request.bundleId) {
+        let sessions = runtime as? RuntimeSessions
+        let platformID = ProjectTargetPolicy.platformID(request.platform)
+        let managedLinux = request.platform == .linux && request.device.map {
+            LocalVMManager.isManagedLinuxDesktop(.linux, name: $0)
+        } == true
+        let preview = managedLinux ? try LinuxPreview(
+            path: request.manifestPath, targetId: request.targetId,
+            device: request.device, bundle: request.bundleId
+        ) : nil
+        let hasRemoteSSH = sessions?.remoteSSHHost(for: request.platform) != nil
+        var windowsQemuMatch = false
+        if request.platform == .windows, let sessions, !hasRemoteSSH {
+            let guest = sessions.windows.probeWindowsDefaultVM()
+            windowsQemuMatch = guest.provisioned && guest.backend == PlatformVMBackend.qemuHVF.rawValue &&
+                guest.vmName == (request.device ?? LocalVMManager.defaultVMName(for: .windows))
+        }
+        switch faber_capability_start_route_v1(
+            platformID, sessions != nil, managedLinux, preview != nil, hasRemoteSSH, windowsQemuMatch
+        ) {
+        case 1:
+            if let preview, let sessions {
                 _ = try preview.inventoryState(executor: sessions.windows.executor)
-            } else {
-                guard sessions.remoteSSHHost(for: .linux) == nil else {
-                    throw JSONRPCError.invalid("A managed Linux console requires a local guest.")
-                }
+            }
+            return
+        case 2:
+            if let name = request.device, let sessions {
                 _ = try LinuxPreview.inventoryState(name: name, executor: sessions.windows.executor, console: true)
             }
             return
-        }
-        if let sessions = runtime as? RuntimeSessions,
-           faber_remote_guest_v1(request.platform == .macos, request.platform == .windows,
-              sessions.remoteSSHHost(for: request.platform) != nil, false, true, false) {
+        case 3:
+            throw JSONRPCError.invalid("A managed Linux console requires a local guest.")
+        case 4, 5:
             return
+        default:
+            try requireCapability(.start, for: request.platform)
         }
-        if request.platform == .windows, let sessions = runtime as? RuntimeSessions,
-           sessions.remoteSSHHost(for: .windows) == nil {
-            let guest = sessions.windows.probeWindowsDefaultVM()
-            // A guest may still be in the installer. The managed launch path
-            // requires matching QEMU ownership and a working display socket.
-            if guest.provisioned, guest.backend == PlatformVMBackend.qemuHVF.rawValue,
-               guest.vmName == (request.device ?? LocalVMManager.defaultVMName(for: .windows)) { return }
-        }
-        try requireCapability(.start, for: request.platform)
     }
 
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
-        // A managed display is supplied by the hypervisor. The console driver
-        // checks socket peer PID and VM ownership on connect, independently of SSH.
-        if operation == .capture, !thenInspect, let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
-           session.platform == .windows || (session.platform == .linux && live.metadata["linuxConsoleOnly"] == "1"),
-           live.metadata["transport"] == "qemu-rfb", live.metadata["vmPID"] != nil { return }
-        let path = faber_proof_path_v1(operation.wireCode, session.platform == .linux)
-        if path == 1,
-           let sessions = runtime as? RuntimeSessions,
-           LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device),
-           let preview = try LinuxPreview(path: session.manifestPath, targetId: session.targetId, device: session.device) {
-            let live = try sessions.nativeGuest(session)
-            _ = try preview.evidence(live, console: operation == .capture && !thenInspect)
-            try preview.probe(operation, thenInspect: thenInspect, live: live, executor: sessions.windows.executor)
+        let sessions = runtime as? RuntimeSessions
+        let live = sessions.flatMap { try? $0.nativeGuest(session) }
+        let managedLinux = session.platform == .linux &&
+            LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device)
+        let preview = managedLinux ? try LinuxPreview(
+            path: session.manifestPath, targetId: session.targetId, device: session.device
+        ) : nil
+        let route = faber_capability_session_route_v1(
+            operation.wireCode,
+            thenInspect,
+            ProjectTargetPolicy.platformID(session.platform),
+            sessions != nil,
+            live != nil,
+            live?.metadata["transport"] == "qemu-rfb",
+            live?.metadata["vmPID"] != nil,
+            live?.metadata["linuxConsoleOnly"] == "1",
+            managedLinux,
+            preview != nil,
+            live.map { $0.host != "local" } ?? false
+        )
+        switch route {
+        case 1, 3:
             return
-        }
-        let interactive = path == 2
-        if faber_remote_guest_v1(session.platform == .macos, session.platform == .windows,
-                                 true, false, false, interactive),
-           let sessions = runtime as? RuntimeSessions, let live = try? sessions.nativeGuest(session),
-           faber_remote_guest_v1(session.platform == .macos, session.platform == .windows,
-                                 live.host != "local", live.metadata["vmPID"] != nil, false, interactive) {
+        case 2:
+            if let sessions, let preview {
+                let liveGuest = try sessions.nativeGuest(session)
+                _ = try preview.evidence(liveGuest, console: operation == .capture && !thenInspect)
+                try preview.probe(operation, thenInspect: thenInspect, live: liveGuest, executor: sessions.windows.executor)
+            }
             return
+        default:
+            try requireCapability(operation, for: session.platform)
+            if thenInspect { try requireCapability(.inspect, for: session.platform) }
         }
-        try requireCapability(operation, for: session.platform)
-        if thenInspect { try requireCapability(.inspect, for: session.platform) }
     }
 
     func requireCapability(_ operation: CapabilityOperation, for platform: FaberPlatform) throws {

@@ -483,33 +483,49 @@ extension DaemonRouter {
 
     private func stopUnderOwnershipLock(_ current: Session) throws -> JSONValue {
         let outcome = try runtime.stop(current)
+        let outcomeCode: UInt8 = switch outcome {
+        case .stopped: 0
+        case .detached: 1
+        case .remoteDetached: 2
+        case .externalDetached: 3
+        }
+        let hasCoveringPeer: Bool
         if faber_resource_stop_peer_v1(outcome == .detached, current.platform != .web) {
             let peers = try ledger.sessions(platform: current.platform)
-            guard peers.contains(where: { $0.session != current.session && $0.device == current.device &&
-                $0.ramReservedBytes >= current.ramReservedBytes }) else {
-                throw JSONRPCError.offline("Guest exit was not verified. The RAM reservation remains active.")
+            hasCoveringPeer = peers.contains {
+                $0.session != current.session && $0.device == current.device &&
+                    $0.ramReservedBytes >= current.ramReservedBytes
             }
+        } else {
+            hasCoveringPeer = false
         }
         let entry = try routerSchedulerEntry()
         let matches = try entry.scheduler.store.activeRecords().filter {
             $0.processIdentity == current.session && $0.platform == current.platform && $0.state.holdsResources
         }
-        guard matches.count <= 1 else { throw JSONRPCError.offline("Ambiguous guest reservation") }
+        let plan = faber_resource_stop_plan_v1(
+            outcomeCode, current.platform == .web, hasCoveringPeer,
+            UInt64(matches.count), matches.first?.host == "local"
+        )
+        if plan.status == 1 {
+            throw JSONRPCError.offline("Guest exit was not verified. The RAM reservation remains active.")
+        }
+        if plan.status == 2 {
+            throw JSONRPCError.offline("Ambiguous guest reservation")
+        }
         try ledger.stopSession(current.session)
         if let record = matches.first {
-            let exited = record.platform == .web || outcome == .stopped ||
-                (outcome == .remoteDetached && record.host != "local")
-            try entry.scheduler.confirmSessionExit(leaseId: record.leaseId, releaseHost: exited)
-        } else {
+            try entry.scheduler.confirmSessionExit(leaseId: record.leaseId, releaseHost: plan.release_host)
+        } else if plan.release_legacy_governor {
             // Old sessions predating the lease store were charged by adapter ID.
             governor.release(current.session)
         }
         entry.leaseBySession.withLock { $0[current.session] = nil }
         media.end(session: current.session)
-        if outcome != .stopped {
-            return .object(["ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)])
+        if plan.detached {
+            return .object(["ok": .bool(true), "verifiedDead": .bool(plan.verified_dead), "detached": .bool(true)])
         }
-        return .object(["ok": .bool(true), "verifiedDead": .bool(true)])
+        return .object(["ok": .bool(true), "verifiedDead": .bool(plan.verified_dead)])
     }
 
     /// Called under the session lane. Invalidate references before any
@@ -829,19 +845,25 @@ public final class GuestScheduler: Sendable {
     /// teardown from an empty session list or a disconnected transport.
     package func recordStartFailure(leaseId: String, error: any Error) -> any Error {
         let rollback = (error as? VerifiedGuestRollback)?.failure ?? (error as? VerifiedBrowserRollback)?.failure
-        let confirmed = rollback != nil || Self.isPreLaunchRefusal(error)
+        let rollbackKind: UInt8 = if error is VerifiedBrowserRollback { 2 }
+            else if error is VerifiedGuestRollback { 1 }
+            else { 0 }
+        let (domain, code) = Self.classifyLaunchError(error)
+        let plan = faber_resource_start_failure_v1(rollbackKind, domain, code)
         do {
-            if error is VerifiedBrowserRollback {
+            switch plan.action {
+            case 0:
                 try confirmSessionExit(leaseId: leaseId, releaseHost: true)
-            } else if confirmed && rollback == nil {
+            case 1:
                 try stateLock.withLock {
                     guard let record = try store.record(leaseId: leaseId) else {
                         throw GuestReservationStore.Failure.notFound(leaseId)
                     }
                     _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true, preLaunch: true)
                 }
-            } else {
-                _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: confirmed, releaseHostIfIdle: confirmed)
+            default:
+                _ = try failLaunch(leaseId: leaseId, confirmedNotRunning: plan.confirmed_not_running,
+                                   releaseHostIfIdle: plan.release_host_if_idle)
             }
         } catch let persistenceError {
             return LiveRuntimeError.ioFailed("Could not settle failed launch: \(persistenceError.localizedDescription). \(error.localizedDescription)")
@@ -849,32 +871,44 @@ public final class GuestScheduler: Sendable {
         return rollback ?? error
     }
 
+    private static func classifyLaunchError(_ error: Error) -> (UInt8, Int32) {
+        if error is ResourceGovernor.Refusal { return (1, 0) }
+        if let web = error as? WebBrowserIdentityError {
+            let code: Int32 = switch web {
+            case .driverUnavailable: 0
+            case .permissionRequired: 1
+            case .nonLoopbackEndpoint: 2
+            default: 3
+            }
+            return (2, code)
+        }
+        if let rpc = error as? JSONRPCError { return (3, Int32(rpc.code)) }
+        if let runtimeError = error as? LiveRuntimeError {
+            let code: Int32 = switch runtimeError {
+            case .unavailable: 0
+            case .invalidInput: 1
+            case .invalidRemoteHost: 2
+            case .missingTool: 3
+            case .sandboxRestricted: 4
+            case .adapterNotImplemented: 5
+            case .routeNotFound: 6
+            case .flowNotFound: 7
+            case .platformNotSupportedForRoute: 8
+            case .sessionNotFound: 9
+            case .commandFailed: 10
+            case .ioFailed: 11
+            }
+            return (4, code)
+        }
+        return (0, 0)
+    }
+
     /// Returns `true` ONLY when `error` provably represents a pre-launch refusal before any
     /// VM, emulator, or WebDriver process could have been started. All other launch errors
     /// default to conservative `.unverified` retention.
     public static func isPreLaunchRefusal(_ error: Error) -> Bool {
-        if error is ResourceGovernor.Refusal {
-            return true
-        }
-        if let web = error as? WebBrowserIdentityError {
-            switch web {
-            case .driverUnavailable, .permissionRequired, .nonLoopbackEndpoint: return true
-            default: return false
-            }
-        }
-        if let rpc = error as? JSONRPCError {
-            return rpc.code == -32602 || rpc.code == -32601
-        }
-        if let runtimeError = error as? LiveRuntimeError {
-            switch runtimeError {
-            case .unavailable, .invalidInput, .invalidRemoteHost, .missingTool, .sandboxRestricted,
-                 .adapterNotImplemented, .routeNotFound, .flowNotFound, .platformNotSupportedForRoute:
-                return true
-            case .sessionNotFound, .commandFailed, .ioFailed:
-                return false
-            }
-        }
-        return false
+        let (domain, code) = classifyLaunchError(error)
+        return faber_resource_prelaunch_refusal_v1(domain, code)
     }
 
     /// Shared persistent `GuestScheduler` backed by the same `guest-reservations.sqlite`

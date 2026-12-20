@@ -3,6 +3,7 @@ import CoreGraphics
 import Foundation
 import FaberCore
 import FaberProtocol
+import FaberRust
 import Observation
 import SwiftUI
 
@@ -879,7 +880,7 @@ final class StudioViewModel {
     private func updateComparison(live: Bool = false, reload: Bool = false,
                                   _ edit: (inout IconCompareBoardState) throws -> Void = { _ in }) -> Bool {
         do {
-            let initial = reload && comparisonFile == nil
+            let initial = faber_icon_compare_initial_load_v1(reload, comparisonFile != nil)
                 ? try IconComparisonBoard.loadState(from: comparisonBoardStateURL) : board
             let next = try IconComparisonBoard.update(at: comparisonFile, initial: initial) { state in
                 if live { IconComparisonBoard.ensureLive(title: project.name, size: project.canvasSize, in: &state) }
@@ -887,24 +888,40 @@ final class StudioViewModel {
             }
             var sources: [UUID: IconCompareSource] = [:]
             for row in next.items {
-                if row.kind == .liveStudio { sources[row.id] = .liveStudio; continue }
+                let rowKind: UInt8 = switch row.kind {
+                case .liveStudio: 0
+                case .snapshot: 1
+                case .projectIcon: 2
+                case .importedFile: 3
+                }
                 let file = row.sourcePath.map { URL(fileURLWithPath: $0) }
-                if !reload, let existing = comparisonSources[row.id],
-                   existing.sourceURL == file, existing.staticImage != nil {
-                    sources[row.id] = existing
-                    continue
+                let cached = comparisonSources[row.id]
+                let hasCached = cached.map { $0.sourceURL == file && $0.staticImage != nil } ?? false
+                let preAction = faber_icon_compare_hydrate_source_v1(rowKind, reload, hasCached, file != nil, true, false)
+                if preAction == 0 { sources[row.id] = .liveStudio; continue }
+                if preAction == 1, let existing = cached { sources[row.id] = existing; continue }
+                let decoded = file.flatMap { IconComparisonBoard.decodeImage(from: $0) }
+                let matchedProject = file.flatMap { url in
+                    discoveredProjectIcons.first { $0.url.standardizedFileURL == url }
                 }
-                guard let url = file, let image = IconComparisonBoard.decodeImage(from: url) else {
+                let action = faber_icon_compare_hydrate_source_v1(
+                    rowKind, reload, hasCached, file != nil, decoded != nil, matchedProject != nil
+                )
+                switch action {
+                case 3:
+                    if let image = decoded, let url = file {
+                        sources[row.id] = .snapshot(image: image, capturedAt: Date(), fileURL: url)
+                    }
+                case 4:
+                    if let image = decoded, let icon = matchedProject {
+                        sources[row.id] = .discoveredProjectIcon(icon: icon, image: image)
+                    }
+                case 5:
+                    if let image = decoded, let url = file {
+                        sources[row.id] = .importedFile(url: url, image: image)
+                    }
+                default:
                     sources[row.id] = .unavailable(file)
-                    continue
-                }
-                if row.kind == .snapshot {
-                    sources[row.id] = .snapshot(image: image, capturedAt: Date(), fileURL: url)
-                } else if row.kind == .projectIcon,
-                          let icon = discoveredProjectIcons.first(where: { $0.url.standardizedFileURL == url }) {
-                    sources[row.id] = .discoveredProjectIcon(icon: icon, image: image)
-                } else {
-                    sources[row.id] = .importedFile(url: url, image: image)
                 }
             }
             comparisonSources = sources
@@ -1067,7 +1084,9 @@ final class StudioViewModel {
     // MARK: - Live Session Autosave (Debounced ~300ms)
 
     func scheduleSessionAutosave() {
-        guard IconFixturePolicy.autosave(enabled: enableSessionAutosave, rendered: true, fixture: isolatedExportFixture) else { return }
+        guard faber_icon_workspace_autosave_gate_v1(
+            enableSessionAutosave, true, isolatedExportFixture, workspace.sessionIssue != nil, false
+        ) else { return }
         workspace.scheduleAutosave(to: sessionDirectoryURL, delay: sessionAutosaveDebounceNanoseconds) { [weak self] error in
             self?.errorMessage = "Autosave failed: \(error.localizedDescription)"
         }

@@ -222,3 +222,38 @@ size_t faber_icon_loader_references_v1(const FaberIconAssetRef*,size_t,bool,size
 typedef struct {double x,y,scale,opacity;} FaberIconPose;
 FaberIconPose faber_icon_loader_pose_v1(size_t,double,double,bool,double,bool,double);
 const char *faber_icon_loader_name_v1(const char*);
+
+// Canonical IconWorkspace mode/recovery state machine & comparison hydration.
+typedef struct {
+    uint8_t action;
+    bool cancel_autosave;
+    bool set_standalone_opened;
+    bool detach_project;
+} FaberWorkspaceResumePlan;
+
+typedef struct {
+    bool proceed;
+    bool clear_session_issue;
+    bool mark_checked_for_autosave;
+    bool mark_standalone_opened;
+} FaberWorkspaceRecoveryPlan;
+
+typedef struct {
+    bool cancel_autosave;
+    bool inspect_session_dir;
+    bool set_standalone_opened;
+    bool reset_blank_canvas;
+} FaberWorkspaceStandalonePlan;
+
+FaberWorkspaceResumePlan faber_icon_workspace_resume_v1(bool standalone_opened, bool has_snapshot,
+                                                        bool has_session_issue);
+FaberWorkspaceStandalonePlan faber_icon_workspace_enter_standalone_v1(bool has_session_directory);
+FaberWorkspaceRecoveryPlan faber_icon_workspace_recover_v1(bool has_snapshot);
+bool faber_icon_workspace_autosave_gate_v1(bool enabled, bool rendered, bool fixture,
+                                           bool has_session_issue, bool is_preview_only);
+bool faber_icon_compare_initial_load_v1(bool reload, bool has_comparison_file);
+uint8_t faber_icon_compare_hydrate_source_v1(uint8_t row_kind, bool reload,
+                                             bool has_cached_matching_image, bool has_url,
+                                             bool decoded_image,
+                                             bool matches_discovered_project_icon);
+uint64_t faber_icon_compare_next_snapshot_number_v1(const uint64_t *existing, size_t count);

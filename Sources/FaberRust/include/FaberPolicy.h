@@ -206,3 +206,11 @@ bool faber_preview_ack_v1(bool,bool,bool,bool);
 uint8_t faber_desktop_audit_v1(bool,bool,bool,bool);
 uint8_t faber_probe_readiness_v1(bool,bool,bool,bool,bool);
 uint8_t faber_open_project_v1(bool,bool);
+uint8_t faber_capability_start_route_v1(uint8_t platform_id, bool has_runtime_sessions,
+                                        bool is_managed_linux_desktop, bool has_linux_preview,
+                                        bool has_remote_ssh, bool windows_qemu_provisioned_match);
+uint8_t faber_capability_session_route_v1(uint8_t operation, bool then_inspect, uint8_t platform_id,
+                                          bool has_runtime_sessions, bool has_live_guest,
+                                          bool is_qemu_rfb, bool has_vm_pid, bool linux_console_only,
+                                          bool is_managed_linux_desktop, bool has_linux_preview,
+                                          bool live_is_remote);

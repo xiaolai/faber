@@ -1,5 +1,6 @@
 import AppKit
 import FaberProtocol
+import FaberRust
 import Foundation
 
 // MARK: - Hover Measure & Confirm-First Smart Pin Loop
@@ -42,30 +43,43 @@ extension WorkbenchViewModel {
     /// Acquire a fresh daemon snapshot on a live tap, even after a long idle period.
     /// A held frame must never be rebound to the current live scene.
     func placePin(targetId: String, normalizedX: Double, normalizedY: Double) async {
-        guard let target = targetState(id: targetId), console(for: target)?.blocksInput != true, pendingPinDraft == nil else { return }
-        guard daemonConnected, let session = target.sessionId, !isLiveFrameHeld else {
+        let initialTarget = targetState(id: targetId)
+        let entry = faber_workbench_pin_place_v1(
+            initialTarget != nil,
+            initialTarget.flatMap { console(for: $0)?.blocksInput } == true,
+            pendingPinDraft != nil,
+            daemonConnected,
+            initialTarget?.sessionId != nil,
+            isLiveFrameHeld,
+            false
+        )
+        guard entry != 0, let target = initialTarget else { return }
+        if entry == 1 {
             beginSmartPin(targetId: targetId, normalizedX: normalizedX, normalizedY: normalizedY)
             return
         }
+        guard let session = target.sessionId else { return }
         let screen = pinScreen(for: target)
         let scenario = pinScenario(for: target)
         let context = projectContext
         await previewDispatch?.value
-        guard pendingPinDraft == nil, pinInspections[targetId] == nil else { return }
+        guard faber_workbench_pin_place_v1(
+            true, false, pendingPinDraft != nil, true, true, false, pinInspections[targetId] != nil
+        ) == 2 else { return }
         let pinTicket = UUID()
         var placed = false
         defer {
-            if !placed, context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
-               pendingPinDraft == nil {
-                let current = targetState(id: targetId)
-                if current?.mediaTicket != target.mediaTicket || current?.epoch != target.epoch ||
-                    current?.sessionId != session {
-                    lastPinFeedback = "The preview changed. Place the pin again."
-                } else if let error = current?.lastError {
-                    lastPinFeedback = error
-                } else {
-                    lastPinFeedback = "Could not inspect this scene. Wait for the preview and retry."
-                }
+            let current = targetState(id: targetId)
+            let previewChanged = current?.mediaTicket != target.mediaTicket ||
+                current?.epoch != target.epoch || current?.sessionId != session
+            switch faber_workbench_pin_feedback_v1(
+                placed, context == projectContext, focusedTargetId == targetId,
+                isPinModeEnabled, pendingPinDraft != nil, previewChanged, current?.lastError != nil
+            ) {
+            case 1: lastPinFeedback = "The preview changed. Place the pin again."
+            case 2: lastPinFeedback = current?.lastError
+            case 3: lastPinFeedback = "Could not inspect this scene. Wait for the preview and retry."
+            default: break
             }
         }
         guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
