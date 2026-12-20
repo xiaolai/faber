@@ -227,6 +227,21 @@ struct NativeObservationTests {
         #expect(try h.inspect(folded, after: 1).logs?.lines.isEmpty == true)
     }
 
+    @Test("Linux stills need two matching captures and inspections also require a stable tree")
+    func linuxStills() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.linux)
+        let live = try h.runtime.nativeGuest(session)
+        #expect(try h.runtime.native.preview(live).captureKind == .settledStill)
+        #expect(h.driver.state(session.session).frames == 2)
+        #expect(try h.inspect(session).frame.captureKind == .settledStill)
+        h.driver.update(session.session) { $0.rotateNextFrame = true }
+        #expect(try h.runtime.native.preview(live).captureKind == .sampledPreview)
+        let changed = try h.inspect(session)
+        #expect(changed.frame.captureKind == .sampledPreview && !changed.isGradable)
+    }
+
     @Test("A settled Harmony sample stays Sampled, then follows the actual source when consent changes")
     func captureKind() throws {
         defer { try? FileManager.default.removeItem(at: root) }

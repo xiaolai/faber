@@ -165,7 +165,8 @@ final class NativeObservations: Sendable {
             let pixels = sameGeometry && semantic ? try similar(first.png, last.png, px: px) : false
             let now = clock.now
             let stable = faber_observe_sample_stable_v1(sameGeometry, semantic, pixels, now <= deadline)
-            if faber_observe_sample_finish_v1(retry, stable, now >= deadline) {
+            let settled = faber_observe_scene_frame_v1(stable, !exact)
+            if faber_observe_sample_finish_v1(retry, live.platform == .linux ? settled : stable, now >= deadline) {
                 let normalizedNodes = try AXNormalizer.normalize(next)
                 let rawEvidence: NativeObservationMetadata?
                 if let desktopDriver = source as? DesktopObservationDriver {
@@ -187,7 +188,9 @@ final class NativeObservations: Sendable {
                         fieldEvidence: ev.fieldEvidence
                     )
                 }
-                return Sample(frame: last, px: px, nodes: normalizedNodes, bracketed: exact,
+                let captured = live.platform == .linux && settled && last.captureKind == .sampledPreview
+                    ? NativeFrame(png: last.png, scale: last.scale, captureKind: .settledStill) : last
+                return Sample(frame: captured, px: px, nodes: normalizedNodes, bracketed: exact,
                               skewMs: UInt((skew + 999_999) / 1_000_000), stable: stable,
                               routeObserved: routeObserved, evidence: evidence)
             }
@@ -401,9 +404,17 @@ final class NativeObservations: Sendable {
             guard let windows else { throw JSONRPCError.offline("Missing Windows console manager.") }
             return try windows.consoleFrame(live)
         }
-        let frame = try driver(live).frame(live)
-        _ = try dimensions(frame)
-        return frame
+        let source = driver(live)
+        let frame = try source.frame(live)
+        let size = try dimensions(frame)
+        guard live.platform == .linux, frame.captureKind == .sampledPreview else { return frame }
+        // A visual preview can precede accessibility readiness. Require two
+        // separate acquisitions, never two decodes of the same PNG.
+        let next = try source.frame(live)
+        let geometry = try faber_observe_sample_geometry_v1(size == dimensions(next),
+            frame.scale == next.scale, frame.captureKind == next.captureKind)
+        guard faber_observe_scene_frame_v1(geometry, frame.png != next.png) else { return next }
+        return NativeFrame(png: next.png, scale: next.scale, captureKind: .settledStill)
     }
 
     func act(_ request: ActRequest, previous: InspectObservation, live: LiveSession) throws -> ActReceipt {

@@ -866,6 +866,18 @@ struct TargetLifecycleWorkbenchTests {
         #expect(bridge.subscriptions.isEmpty)
     }
 
+    @Test("A confirmed new preview repairs an offline daemon badge after reconnect")
+    func previewRecoversConnection() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge,
+                                    userDefaults: makeIsolatedDefaults())
+        vm.daemonConnected = false
+        vm.daemonError = "Socket unavailable"
+        await vm.startTarget("webDesktop")
+        #expect(vm.daemonConnected && vm.daemonError == nil)
+        #expect(vm.targetState(id: "webDesktop")?.isRunning == true)
+    }
+
     @Test("startTarget, stopTarget, and restartTarget update session state cleanly")
     func startStopRestartLifecycle() async throws {
         let bridge = MockTargetLifecycleBridge()

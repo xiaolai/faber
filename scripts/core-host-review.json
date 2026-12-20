@@ -257,7 +257,7 @@
   "Sources/FaberApp/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
     "role": "presentation",
-    "sha256": "6d3d92c1488ecf571617964160f3e3a69ec7d26cb47749779c76f4f6016408d1"
+    "sha256": "ed8e1c847fa129be8c90d6b7cee18beb5b4e1b319995604323ebabee3cc1f9de"
   },
   "Sources/FaberApp/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
@@ -310,9 +310,9 @@
     "sha256": "e26404404b40bf7b84df08e853b3aab637ffb4825f17a407e9648b509617601f"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Retires obsolete inspections on navigation or completion and reattaches the current media subscription.",
+    "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "554592ecbe3ec6469590dcaac4cc90b471f546ffc87475e49929a6eab354da65"
+    "sha256": "86aff997f302a377caf9ea27582baa66a19a90f0d2c6c7f109b9515ee5323c1f"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Drops visible annotation history when switching projects.",
@@ -910,9 +910,9 @@
     "sha256": "67deb74ef02a5cc45c1df840d741858199492e68cb9a6ab03707e71b0091a598"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Requests owned QEMU console pixels or sends an input through the selected driver.",
+    "reason": "Brackets Linux stills with separate captures and supplies semantic stability and exact pixels to Rust.",
     "role": "adapter",
-    "sha256": "b4110c01bd64da6ee975713e468bba40347fabb1e4ccf0e028e2ab5e35eabbb3"
+    "sha256": "48c35e47ca689cb67cfaaf1e50f4467b460d6a1ee41ca6966aeabf94a6e5145c"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Passes the managed RFB transport to guest ownership validation.",

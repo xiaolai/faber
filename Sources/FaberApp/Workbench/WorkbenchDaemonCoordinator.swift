@@ -622,6 +622,12 @@ extension WorkbenchViewModel {
         guard WorkbenchEffects.after(.subscribed, current: context == projectContext,
             valid: current?.sessionId == session && current?.epoch == epoch,
             ok: current?.mediaError == nil) == .inspect else { return }
+        // Reconnect only after the core accepted this session's subscription.
+        if !daemonConnected {
+            daemonConnected = true
+            daemonError = nil
+            startMediaConsumerIfNeeded()
+        }
         await refreshInspectionAndAudit(targetId: id, sessionId: session, epoch: epoch)
     }
 

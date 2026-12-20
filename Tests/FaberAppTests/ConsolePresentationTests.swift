@@ -94,6 +94,16 @@ struct ConsolePresentationTests {
         #expect(requests == 1 && !console.blocksInput)
     }
 
+    @Test("A rejected status requests authoritative session reconciliation")
+    func externalStop() async {
+        var refreshes = 0
+        let console = ConsolePresentation(session: "preview", epoch: 2) { _, _ in
+            throw DaemonClientError.rpcError(code: -32602, message: "No active console session.")
+        }
+        await console.refresh(onInvalidBinding: { refreshes += 1 }, visible: { true })
+        #expect(refreshes == 1)
+    }
+
     @Test("Disconnected or stale replies do not release a frozen surface")
     func failedDismiss() async {
         let console = ConsolePresentation(session: "preview", epoch: 2) { method, _ in

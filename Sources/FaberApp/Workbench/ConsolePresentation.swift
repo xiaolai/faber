@@ -35,6 +35,10 @@ final class ConsolePresentation: Identifiable {
     }
 
     func refresh(visible: () -> Bool = { true }) async {
+        await refresh(onInvalidBinding: {}, visible: visible)
+    }
+
+    func refresh(onInvalidBinding: () async -> Void, visible: () -> Bool) async {
         guard !busy, visible() else { return }
         let ticket = revision
         do {
@@ -42,7 +46,11 @@ final class ConsolePresentation: Identifiable {
             guard faber_editor_v1(2, ticket == revision, visible(), !Task.isCancelled) == 3 else { return }
             try present(state)
         } catch {
-            if faber_editor_v1(2, ticket == revision, visible(), !Task.isCancelled) == 3, token != nil {
+            guard faber_editor_v1(2, ticket == revision, visible(), !Task.isCancelled) == 3 else { return }
+            if case DaemonClientError.rpcError(-32602, _, _) = error {
+                await onInvalidBinding()
+            }
+            if ticket == revision, token != nil {
                 warning = "Cannot refresh the frozen frame. " + error.localizedDescription
             }
         }
@@ -173,7 +181,11 @@ extension WorkbenchViewModel {
             }
         }
         while !Task.isCancelled, consoles[targetID] === console {
-            await console.refresh {
+            await console.refresh(onInvalidBinding: {
+                // External stop or epoch change. Only a successful list may
+                // detach the tile, never an ambiguous transport failure.
+                await refreshSessionsFromDaemon()
+            }) {
                 guard let target = targetState(id: targetID) else { return false }
                 return target.sessionId == session && target.epoch == epoch &&
                     !target.isBusy && !target.isApplying && projectContext == context
