@@ -952,7 +952,7 @@
   "Sources/FaberDaemonCore/PinRPC.swift": {
     "reason": "Binds immutable UIA identity, route, DIP frame and profile evidence to the Rust pin and hit-area predicates. Persists verified artifacts.",
     "role": "adapter",
-    "sha256": "13a3eb5e7d9f9647eaf95726330c469b6e6b6059106b8067368b4f63f2c4dd92"
+    "sha256": "330465b3c11f778332499e616b4573e624d83f5e5e3f61b9047bd57a0bb5a5fb"
   },
   "Sources/FaberDaemonCore/PinRecordStore.swift": {
     "reason": "Loads and saves local pin JSON and applies caller-supplied record edits.",
@@ -1137,7 +1137,7 @@
   "Sources/FaberProtocol/Inspect.swift": {
     "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "5c1ed07c58e06f82891673f6a88e4574e9781bd44f7612489118802c2c92aa18"
+    "sha256": "691dfbd174a77248eb5a6cec2e9f254cd524e0f277aa37e8e049cfcdb629d545"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",
@@ -1202,7 +1202,7 @@
   "Sources/FaberProtocol/PinRecord.swift": {
     "reason": "Typed pin facts and decoding. Rust decides record admissibility, stable matching and verification status.",
     "role": "contract",
-    "sha256": "f276278091ee012519fdd2ccd4875ddf72a6dcfd1991f036d378a0d5e5063beb"
+    "sha256": "1fee2c14d102e1e65a124e8545c9a9926b419b6f8a44242761963ee3b9cd5e11"
   },
   "Sources/FaberProtocol/Platform.swift": {
     "reason": "Platform tags and display names.",
@@ -1612,7 +1612,7 @@
   "Sources/FaberRust/include/FaberPolicy.h": {
     "reason": "C declarations for the FaberPolicy Rust ABI and the Windows measurement predicate.",
     "role": "contract",
-    "sha256": "28774d4f7c13063ea5fca14a778cfc7ed449329a323460e517664a8cfebb0550"
+    "sha256": "c3ed8a610f42aa3f3e59ff2536f4ea0319dde8e13398d6bd78a23e5d3bb1ca90"
   },
   "Sources/FaberRust/include/FaberProject.h": {
     "reason": "C declarations and ABI layouts for the shared project and review engines.",

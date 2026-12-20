@@ -18,7 +18,8 @@ struct PinRPCTests {
     private func capture(_ daemon: DaemonRouter, _ session: SQLiteLedger.Session, ref: String,
                          width: Double = 18, id: String = "save", route: String? = "/home",
                          mode: String? = nil, unit: InspectFrame.Unit = .csspx,
-                         hit: Bool = true, inline: Bool = false, duplicate: Bool = false) throws -> InspectNode {
+                         hit: Bool = true, inline: Bool = false, duplicate: Bool = false,
+                         label: String = "Save", markerText: String? = nil) throws -> InspectNode {
         let ctx = try #require(CGContext(data: nil, width: 400, height: 320, bitsPerComponent: 8, bytesPerRow: 1600,
                                          space: CGColorSpaceCreateDeviceRGB(),
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -28,7 +29,7 @@ struct PinRPCTests {
         let frame = try InspectFrame(clean: .init(image: "already-removed.png", px: [400, 320]), unit: unit,
                                      toPx: [2, 0, 0, 2, 0, 0], captureKind: .settledStill)
         let rect = try AgentRect(x: 2, y: 2, width: width, height: width)
-        var node = InspectNode(ref: "@e1", role: "button", name: "Save", nativeId: id,
+        var node = InspectNode(ref: "@e1", role: "button", name: label, nativeId: id,
                                bounds: rect, hit: hit ? rect : nil, interactive: true, enabled: true)
         node.isInline = inline
         node.visible = true
@@ -36,6 +37,7 @@ struct PinRPCTests {
         if let mode {
             var marker = InspectNode(ref: "@e2", role: "text", name: mode, nativeId: "faber.inputMode",
                 bounds: try AgentRect(x: 150, y: 90, width: 12, height: 10), interactive: false, enabled: true)
+            marker.text = markerText
             marker.visible = true
             nodes.append(marker)
         }
@@ -70,6 +72,67 @@ struct PinRPCTests {
     private func pin(_ daemon: DaemonRouter, _ fields: [String: JSONValue]) throws -> PinRecord {
         struct Reply: Decodable { let pin: PinRecord }
         return try daemon.handle("pins.op", .object(fields)).decode(Reply.self).pin
+    }
+
+    @Test func windowsMarkerAgreementAndLegacyJSON() throws {
+        let rect = try AgentRect(x: 0, y: 0, width: 10, height: 10)
+        let frame = try InspectFrame(clean: .init(image: "frame.png", px: [400, 320]), unit: .dip,
+                                     toPx: [2, 0, 0, 2, 0, 0], captureKind: .settledStill)
+        let cases: [(String, String?, InspectObservation.InputMode?)] = [
+            ("touch", "", .touch), ("", "pointer", .pointer), ("pointer", nil, .pointer),
+            ("touch", "touch", .touch), ("touch", "pointer", nil), ("pointer", "touch", nil),
+            ("other", "touch", nil), ("touch", "other", nil), ("", "", nil)
+        ]
+        for (name, text, expected) in cases {
+            var marker = InspectNode(ref: "@e1", role: "text", name: name, nativeId: "faber.inputMode",
+                                     bounds: rect, interactive: false, enabled: true)
+            marker.visible = true
+            marker.text = text
+            let observation = try InspectObservation(session: "session", epoch: 1, snapshot: "snap", revision: 1,
+                platform: .windows, frame: frame, nodes: [marker], consistency: .instrumented, settle: .stable)
+            #expect(observation.inputMode == expected)
+            guard case .object(var legacy) = try JSONValue(encoding: observation) else {
+                throw AgentContractError.invalid("Malformed fixture")
+            }
+            legacy.removeValue(forKey: "inputMode")
+            let decoded = try? JSONValue.object(legacy).decode(InspectObservation.self)
+            #expect(decoded == observation)
+            legacy["inputMode"] = .null
+            #expect(throws: AgentContractError.self) { try JSONValue.object(legacy).decode(InspectObservation.self) }
+        }
+    }
+
+    @Test func mixedWindowsPinPreservesIndependentFailures() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let daemon = try router()
+        let session = try daemon.ledger.startSession(targetId: "windows", platform: .windows)
+        let node = try capture(daemon, session, ref: "m1", mode: "touch", unit: .dip, label: "")
+        var fields = try add(session)
+        fields["platform"] = .string("windows")
+        fields["node"] = try JSONValue(encoding: node)
+        fields["measuredRuleIds"] = .array([.string("windows.target.hit-area"), .string("windows.a11y.name")])
+        let saved = try pin(daemon, fields)
+        let verify: [String: JSONValue] = ["op": .string("verify"), "pinId": .string(saved.pinId)]
+        let tree = try #require(daemon.ledger.snapshotHashes(session: session.session, snapshot: "m1")?.tree)
+        let source = try JSONDecoder().decode(InspectObservation.self, from: daemon.artifacts.read(tree))
+        for (rule, expected) in [("windows.a11y.name", PinRecord.Verification.stillFailing),
+                                 ("windows.target.hit-area", .needsALook)] {
+            let finding = try AuditFinding(ruleId: rule, tier: .runtime, severity: .error, confidence: .measured,
+                                           message: "Measured", ref: node.ref)
+            let audit = try AuditReceipt(platform: .windows, findings: [finding])
+            #expect(saved.cachedVerdict(observation: source, audit: audit) == expected)
+        }
+        let cases: [(String?, String?, String, Double, PinRecord.Verification)] = [
+            (nil, nil, "", 50, .stillFailing), ("pointer", nil, "", 50, .stillFailing),
+            (nil, nil, "Save", 18, .needsALook), ("touch", "pointer", "Save", 50, .needsALook),
+            ("touch", "", "Save", 35, .stillFailing), ("touch", "", "Save", 40, .cleared)
+        ]
+        for (i, value) in cases.enumerated() {
+            let (mode, text, label, width, expected) = value
+            _ = try capture(daemon, session, ref: "m\(i + 2)", width: width, mode: mode, unit: .dip,
+                            label: label, markerText: text)
+            #expect(try pin(daemon, verify).verifyState == expected, "case \(i)")
+        }
     }
 
     @Test(arguments: ["pointer", "touch"])

@@ -127,6 +127,12 @@ extension PinRecord {
         }
     }
 
+    package static let windowsHit = "windows.target.hit-area"
+
+    package func measurableRules(comparable: Bool, dip: Bool) -> [String] {
+        measuredRuleIds.filter { faber_windows_rule_v1($0 == Self.windowsHit, comparable, dip) }
+    }
+
     /// A cached audit can identify an outstanding finding. Only a fresh,
     /// comparable observation with positive measurements can clear one.
     package func cachedVerdict(observation: InspectObservation?, audit: AuditReceipt?) -> Verification {
@@ -134,7 +140,9 @@ extension PinRecord {
         let eligibility = faber_pin_match_v1(node?.nativeId?.isEmpty == false, match == nil ? 0 : 1,
                                              match?.ref != nil, audit != nil, measuredRuleIds.count)
         guard eligibility == 2, let current = match, let audit else { return .needsALook }
-        let failed = WorkbenchWorkflow.pinRuleIDs(node: current, audit: audit).contains { measuredRuleIds.contains($0) }
+        // A cached finding has no before-profile to compare against.
+        let rules = measurableRules(comparable: false, dip: false)
+        let failed = WorkbenchWorkflow.pinRuleIDs(node: current, audit: audit).contains { rules.contains($0) }
         return Self.verdict(eligible: true, failed: failed, complete: false)
     }
 }

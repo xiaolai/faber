@@ -956,6 +956,30 @@ pub fn pin_measure(hit:u64,name:u64,css:u64,interactive:u64,size:u64,named:u64) 
     else if name == 1 && named == 1 { 1 } else { 0 }
 }
 #[total]
+pub fn windows_marker(name:u64,text:u64) -> u64
+    ensures { result ≡ 1 → ((name ≡ 0) ⊎ (name ≡ 1)) × ((text ≡ 0) ⊎ (text ≡ 1)) }
+    ensures { result ≡ 2 → ((name ≡ 0) ⊎ (name ≡ 2)) × ((text ≡ 0) ⊎ (text ≡ 2)) }
+    ensures { name ≡ 0 → text ≡ 0 → result ≡ 0 }
+    ensures { name ≡ 1 → text ≡ 2 → result ≡ 0 }
+    ensures { name ≡ 2 → text ≡ 1 → result ≡ 0 }
+    ensures { name ≡ 1 → text ≡ 0 → result ≡ 1 }
+    ensures { name ≡ 2 → text ≡ 0 → result ≡ 2 }
+{
+    if name == 1 && (text == 0 || text == 1) { 1 }
+    else if name == 2 && (text == 0 || text == 2) { 2 }
+    else if name == 0 && text == 1 { 1 }
+    else if name == 0 && text == 2 { 2 }
+    else { 0 }
+}
+#[total]
+pub fn windows_rule(hit:u64,comparable:u64,dip:u64) -> u64
+    ensures { hit ≡ 0 → result ≡ 1 }
+    ensures { hit ≡ 1 → result ≡ 1 → (comparable ≡ 1) × (dip ≡ 1) }
+    ensures { comparable ≡ 1 → dip ≡ 1 → result ≡ 1 }
+{
+    if hit == 0 || (comparable == 1 && dip == 1) { 1 } else { 0 }
+}
+#[total]
 pub fn windows_pin(mode:u64,comparable:u64,dip:u64,action:u64,hit:u64,pointer:u64,touch:u64) -> u64
     ensures { result ≡ 1 → (comparable ≡ 1) × (dip ≡ 1) × (action ≡ 1) × (hit ≡ 1) }
     ensures { result ≡ 1 → (mode ≡ 1) ⊎ (mode ≡ 2) }
@@ -1177,9 +1201,9 @@ fn main() {
         let f:u64 = fields.next().unwrap().parse().unwrap();
         let op:u64 = fields.next().unwrap().parse().unwrap();
         assert!(fields.next().is_none());
-        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
+        println!("{} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",destination(a,b,c,d,e,f), checks(a,b,c,d,e), construct(a,b,c,d,e), link(a,b,c,d,e), crop(a,b,c), fallback(a,b,c), manual(a,b,c,d), recover(a,b,c), preview(a,op,b,c,d), frame(a,b,c),
             action(a,b,c),receipt(a,b,c,d),snapshot(a,b,c,d),proof(a,b,c,d),
             remote(a,b,c,d,e,f),member(op,a,b,c,d,e,f),mobile(a,b,c,d,e,f),cursor(a,b,op),retry(a),
-            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b),portable_dispatch(a,b,c),proof_state(a,b,c,d,e,f),proof_path(op,a),mobile_stamp(op,a,b,c),doctor_cache(a,b,c,d,e,f),doctor_mode(a,b,c,d,e),doctor_result(a,b,c,d),doctor_probe(a,b,c),doctor_source(a,b,c,d),doctor_lima(a,b,c),pair_inputs(a,b,c,d,e,f),pair_rotate(a,b,c,d),pair_copy(a,b,c,d,e,f),mobile_owner(a,b,c,d,e,f),mobile_stop(op,a,b,c,d,e),driver_stop(a,b,c,d,e,f),canary_identity(a,b,c),stream_publish(a,b,c,d,e,f),stream_buffer(a,b,c),stream_listener(a,b,c),stream_subscribe(a,b,c,d,e,f),stream_write(a,b,c),log_rotate(a,b,c),log_keep(d,e),log_duration(op,a,b),dom_sample(a,b,c,d,e,f),tools(a,b,c,d,e,f),dispatch(a,b,c,d,e,f),target_set(a,b,c,d),audit_scope(a,b,c,d,e,f),named_ready(a,b,c,d,e,f),scene_status(a,b,c,d,e),digest_buffers(a,b,c,d),app_call(op,a,b,c,d,e,f),host_activity(a,b),reclaim(a,b,c,d),resume_slot(a,b,c),current_victim(c,d,e,f),runner_source(a,b,c,d,e),runner_enabled(a,b,c,d),runner_default(op),capture_identity(a,b,c,d,e),pin_measure(a,b,c,d,e,f),windows_pin(op,a,b,c,d,e,f),pin_refresh(a,b,c,d),audit_choice(a,b,c,d),audit_capture(c,d,e,f),base_prefix(a,b,c),link_admit(a,b,c,d),flow_input(op,a,b,c,d,e,f),route_start(a,b,c),graph_edge(a,b,c),cli_snapshot(a,b,c,d),cli_target(a,b,c,d,e,f),media_grade(a,b,c,d),url_proof(a,b,c,d),media_frame(a,b,c,d,e),web_matrix(a,b,c),guest_identity(a,b,c,d,e,f),guest_launch(a,b,c,d,e,f),inventory_status(a,b,c,d,e),open_project(a,b),readiness(a,b,c,d,e),act_result(a,b,c,d,e),preview_ack(a,b,c,d),desktop_audit(a,b,c,d));
+            guest(a,b,c,d,e,f),gesture(op,a,b,c,d),edit(a,b,c),source(a,b,c,d,e,f),observed(a,b,c,d),route(a,b,c,d),hook(a,b,c,d,e,f),node(a,b,c,d),ring(a,b,c,d),catalog(op),release(a,b,c,d),stack(a,b,c,d,e),registry(a,b,c,d,e,f),contour(op,a),perimeter(a,b),archived(a,b,c),binding(a,b,c,d),artifact(a,b,c,d),portable(a,b,c,d,e,f),query(a,b,c),page(a,b,c),pack(a,b,c,d),smoke(a,b,c,d,e,f),observe(a,b,c,d,e),loopstep(op,a,b),finding(a,b,c,d,e,f),pin(a,b,c,d,e,f),matching(a,b,c,d,e),toggle(a,b),select(a,b,c,d),session(a,b,c),precedence(a,b),receipt_owner(a,b,c),workspace(a,b,c,d),portable_full(a,b,c,d),portable_field(a,op),portable_frame(a,b),portable_dispatch(a,b,c),proof_state(a,b,c,d,e,f),proof_path(op,a),mobile_stamp(op,a,b,c),doctor_cache(a,b,c,d,e,f),doctor_mode(a,b,c,d,e),doctor_result(a,b,c,d),doctor_probe(a,b,c),doctor_source(a,b,c,d),doctor_lima(a,b,c),pair_inputs(a,b,c,d,e,f),pair_rotate(a,b,c,d),pair_copy(a,b,c,d,e,f),mobile_owner(a,b,c,d,e,f),mobile_stop(op,a,b,c,d,e),driver_stop(a,b,c,d,e,f),canary_identity(a,b,c),stream_publish(a,b,c,d,e,f),stream_buffer(a,b,c),stream_listener(a,b,c),stream_subscribe(a,b,c,d,e,f),stream_write(a,b,c),log_rotate(a,b,c),log_keep(d,e),log_duration(op,a,b),dom_sample(a,b,c,d,e,f),tools(a,b,c,d,e,f),dispatch(a,b,c,d,e,f),target_set(a,b,c,d),audit_scope(a,b,c,d,e,f),named_ready(a,b,c,d,e,f),scene_status(a,b,c,d,e),digest_buffers(a,b,c,d),app_call(op,a,b,c,d,e,f),host_activity(a,b),reclaim(a,b,c,d),resume_slot(a,b,c),current_victim(c,d,e,f),runner_source(a,b,c,d,e),runner_enabled(a,b,c,d),runner_default(op),capture_identity(a,b,c,d,e),pin_measure(a,b,c,d,e,f),windows_marker(op,0),windows_marker(op,1),windows_marker(op,2),windows_marker(op,3),windows_rule(a,b,c),windows_pin(op,a,b,c,d,e,f),pin_refresh(a,b,c,d),audit_choice(a,b,c,d),audit_capture(c,d,e,f),base_prefix(a,b,c),link_admit(a,b,c,d),flow_input(op,a,b,c,d,e,f),route_start(a,b,c),graph_edge(a,b,c),cli_snapshot(a,b,c,d),cli_target(a,b,c,d,e,f),media_grade(a,b,c,d),url_proof(a,b,c,d),media_frame(a,b,c,d,e),web_matrix(a,b,c),guest_identity(a,b,c,d,e,f),guest_launch(a,b,c,d,e,f),inventory_status(a,b,c,d,e),open_project(a,b),readiness(a,b,c,d,e),act_result(a,b,c,d,e),preview_ack(a,b,c,d),desktop_audit(a,b,c,d));
     }
 }

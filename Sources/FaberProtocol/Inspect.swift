@@ -267,7 +267,19 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         guard platform == .windows else { return nil }
         let markers = nodes.filter { $0.nativeId == "faber.inputMode" }
         guard markers.count == 1, let marker = markers.first, marker.visible == true, !marker.interactive else { return nil }
-        return InputMode(rawValue: marker.text ?? marker.name)
+        func tag(_ value: String?) -> UInt8 {
+            switch value {
+            case nil, "": 0
+            case "pointer": 1
+            case "touch": 2
+            default: 3
+            }
+        }
+        switch faber_windows_marker_v1(tag(marker.name), tag(marker.text)) {
+        case 1: return .pointer
+        case 2: return .touch
+        default: return nil
+        }
     }
     /// SHA-256 of the exact observed page href, including query and fragment.
     public let observedURLSHA256: String?
@@ -339,8 +351,12 @@ public struct InspectObservation: Codable, Hashable, Sendable {
             settle: c.decode(ActReceipt.Settle.self, forKey: .settle), viewport: c.decodeIfPresent(AgentRect.self, forKey: .viewport),
             skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs)
         )
-        guard try c.decodeIfPresent(InputMode.self, forKey: .inputMode) == inputMode else {
-            throw AgentContractError.invalid("Input mode differs from observed UIA evidence")
+        // Older artifacts omit the derived field. If supplied, it must be a
+        // concrete mode backed by the observed marker.
+        if c.contains(.inputMode) {
+            guard try !c.decodeNil(forKey: .inputMode), try c.decode(InputMode.self, forKey: .inputMode) == inputMode else {
+                throw AgentContractError.invalid("Input mode differs from observed UIA evidence")
+            }
         }
     }
 }

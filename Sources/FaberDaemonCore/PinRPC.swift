@@ -193,23 +193,23 @@ extension DaemonRouter {
         let route = before.routeObserved?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
             && before.routeObserved == after.routeObserved
         let frame = before.frame.clean.px == after.frame.clean.px && before.frame.toPx == after.frame.toPx
-        let windowsHit = "windows.target.hit-area"
         let dip = before.frame.unit == .dip && after.frame.unit == .dip
         let comparable = before.platform == .windows && after.platform == .windows
             && before.inputMode != nil && before.inputMode == after.inputMode
             && pin.matchingNode(in: before) == pin.node && node?.visible == true
-        // The grader's fallback pointer profile is insufficient for either pin verdict.
-        let profile = !pin.measuredRuleIds.contains(windowsHit) || (comparable && dip)
+        // A fallback pointer finding cannot establish failure. Other measured
+        // rules remain independent, while clearance still requires every rule.
+        let measurable = pin.measurableRules(comparable: comparable, dip: dip)
         let eligible = faber_pin_gate_v1(node != nil, node?.visible != false, node?.enabled == true,
-                                         after.isGradable, !pin.measuredRuleIds.isEmpty, route, frame && profile)
+                                         after.isGradable, !measurable.isEmpty, route, frame)
         var failed = false
         var complete = false
         if eligible, let node {
             let failures = try measuredRules(after, for: node)
-            failed = !failures.isDisjoint(with: pin.measuredRuleIds)
+            failed = !failures.isDisjoint(with: measurable)
             complete = pin.measuredRuleIds.allSatisfy { rule in
                 // Absence from the findings alone may indicate a skipped check.
-                if rule == windowsHit {
+                if rule == PinRecord.windowsHit {
                     let mode: UInt8 = switch after.inputMode {
                     case .pointer: 1
                     case .touch: 2

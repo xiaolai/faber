@@ -281,6 +281,23 @@ fn sample_evidence() {
     assert_eq!(decide("below", &["none", "0.5"]).as_deref(), Some("false"));
 }
 
+/// 0 is absent, 1 pointer, 2 touch. Unknown or conflicting fields do
+/// not establish a profile, even when the other field is valid.
+#[no_mangle]
+pub extern "C" fn faber_windows_marker_v1(name: u8, text: u8) -> u8 {
+    match (name, text) {
+        (1, 0 | 1) | (0, 1) => 1,
+        (2, 0 | 2) | (0, 2) => 2,
+        _ => 0,
+    }
+}
+
+/// Only Windows hit-area failures need a comparable profile and DIP unit.
+#[no_mangle]
+pub extern "C" fn faber_windows_rule_v1(hit: bool, comparable: bool, dip: bool) -> bool {
+    !hit || (comparable && dip)
+}
+
 /// Positive evidence requires the same observed input profile on both captures.
 /// Unknown modes cannot inherit the audit's legacy pointer default.
 pub fn windows_pin(

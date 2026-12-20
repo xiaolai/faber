@@ -40,7 +40,7 @@ pub unsafe extern "C" fn faber_pin_measure_v1(
     let rule = unsafe { std::ffi::CStr::from_ptr(rule) }.to_bytes();
     pin_measure(
         rule == b"web.target.hit-area",
-        rule == b"a11y.name.missing",
+        matches!(rule, b"a11y.name.missing" | b"windows.a11y.name"),
         css,
         interactive,
         width.is_finite() && height.is_finite() && width >= 24. && height >= 24.,

@@ -33,3 +33,10 @@ The model checks eligibility and selection of the appropriate size predicate.
 Rust tests cover numerical thresholds (28 and 40 DIP) and invalid rectangles.
 The daemon tests exercise immutable captures, real audit findings, replay after
 reopening SQLite, node identity and skipped measurements.
+
+A marker may supply its value in Name, Text or both. Empty fields are
+absent. Unknown values and conflicting fields provide no evidence. Older
+observations may omit the derived inputMode field. An explicit value must
+match the marker, and null is invalid. Without a comparable profile, an
+independent finding such as a missing accessible name can still fail a
+mixed pin. All measured rules must have positive evidence to clear it.
