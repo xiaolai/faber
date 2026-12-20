@@ -64,6 +64,7 @@ struct ScreenSharingSheet: View {
                     TextField("Host", text: $host, prompt: Text("Computer name or IP address"))
                     TextField("Port", text: $port)
                 }
+                .disabled(busy)
                 Text("Use a trusted VNC server. Enter credentials in Screen Sharing when prompted.")
                     .foregroundStyle(.secondary)
                 actions
@@ -90,8 +91,7 @@ struct ScreenSharingSheet: View {
         }
         .padding(WorkbenchMetrics.spaceXL)
         .frame(width: WorkbenchMetrics.sidebarMaxWidth + WorkbenchMetrics.spaceXL * 4)
-        .disabled(busy)
-        .interactiveDismissDisabled(busy || lease != nil)
+        .interactiveDismissDisabled(lease != nil)
         .onDisappear {
             lease?.close()
             if viewModel.sharingDestination == destination { viewModel.sharingDestination = nil }
@@ -123,7 +123,7 @@ struct ScreenSharingSheet: View {
                 failure = nil
             }
             .keyboardShortcut(.defaultAction)
-            .disabled(!available)
+            .disabled(!available || busy)
         }
         .task(id: busy) {
             guard busy else { return }

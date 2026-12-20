@@ -152,6 +152,7 @@ public enum IconSession {
     /// Only ENOENT means a first launch. A dangling link or failed read must
     /// never grant permission to replace an existing document.
     static func liveDocument(from directory: URL) throws -> (project: IconProject, assets: [String: Data])? {
+        try rejectDanglingAncestorSymlinks(of: directory)
         let url = directory.appendingPathComponent("faber.json")
         var info = stat()
         if lstat(directory.path, &info) != 0 {
@@ -174,6 +175,25 @@ public enum IconSession {
             throw CocoaError(.fileReadCorruptFile)
         }
         return (project, try readAssets(project, from: directory))
+    }
+
+    private static func rejectDanglingAncestorSymlinks(of directory: URL) throws {
+        var current = directory.standardizedFileURL
+        while true {
+            var linkInfo = stat()
+            if lstat(current.path, &linkInfo) == 0 {
+                if linkInfo.st_mode & S_IFMT == S_IFLNK {
+                    var targetInfo = stat()
+                    if stat(current.path, &targetInfo) != 0 || (targetInfo.st_mode & S_IFMT) != S_IFDIR {
+                        throw SafeFileIOError.unsafePath(current.lastPathComponent)
+                    }
+                }
+            }
+            if current.path == "/" || current.path.isEmpty { break }
+            let parent = current.deletingLastPathComponent().standardizedFileURL
+            if parent.path == current.path { break }
+            current = parent
+        }
     }
 
     private static func readAssets(_ project: IconProject, from directory: URL) throws -> [String: Data] {

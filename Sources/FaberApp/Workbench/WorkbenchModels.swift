@@ -290,8 +290,16 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
         let reset = WorkbenchWorkflow.reset(changed: sessionId != id, media: lastError == mediaError)
         guard !reset.isEmpty else { return }
         sessionId = id
+        applyReset(reset)
+    }
+
+    mutating func applyReset(_ reset: WorkbenchWorkflow.Reset) {
         if reset.contains(.diagnostic) { lastError = nil }
-        if reset.contains(.epoch) { epoch = 0 }
+        if reset.contains(.epoch) {
+            epoch = 0
+            sessionDevice = nil
+            autoInspection = true
+        }
         if reset.contains(.media) {
             mediaTicket = nil
             mediaError = nil
@@ -300,8 +308,6 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
             lastGoodFrame = nil
         }
         if reset.contains(.observations) {
-            sessionDevice = nil
-            autoInspection = true
             inspectionTicket = UUID()
             awaitingInputInspection = false
             latestObservation = nil

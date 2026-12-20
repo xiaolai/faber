@@ -105,6 +105,7 @@ public enum DevicePosture: String, CaseIterable, Codable, Hashable, Sendable {
 
 public enum LiveRuntimeError: Error, LocalizedError, Equatable, Sendable {
     case sandboxRestricted(String)
+    case unavailable(String)
     case invalidInput(String)
     case invalidRemoteHost(String)
     case adapterNotImplemented(platform: LivePlatform, note: String)
@@ -120,6 +121,8 @@ public enum LiveRuntimeError: Error, LocalizedError, Equatable, Sendable {
         switch self {
         case .sandboxRestricted(let msg):
             return "Sandbox restriction: \(msg)"
+        case .unavailable(let msg):
+            return msg
         case .invalidInput(let msg):
             return "Invalid runtime input: \(msg)"
         case .invalidRemoteHost(let host):

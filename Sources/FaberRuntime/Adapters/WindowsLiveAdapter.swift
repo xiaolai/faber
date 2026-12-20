@@ -256,7 +256,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false
             )
             guard plan != .unavailable else {
-                throw LiveRuntimeError.invalidInput(
+                throw LiveRuntimeError.unavailable(
                     "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
                 )
             }

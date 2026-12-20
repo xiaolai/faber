@@ -51,7 +51,8 @@ extension WorkbenchViewModel {
         let scenario = pinScenario(for: target)
         let context = projectContext
         await previewDispatch?.value
-        guard pendingPinDraft == nil, pinInspections[targetId] != targetState(id: targetId)?.inspectionTicket else { return }
+        guard pendingPinDraft == nil, pinInspections[targetId] == nil else { return }
+        let pinTicket = UUID()
         var placed = false
         defer {
             if !placed, context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
@@ -69,7 +70,7 @@ extension WorkbenchViewModel {
         }
         guard context == projectContext, focusedTargetId == targetId, isPinModeEnabled,
               targetState(id: targetId)?.mediaTicket == target.mediaTicket else { return }
-        await refreshInspectionAndAudit(targetId: targetId, sessionId: session, epoch: target.epoch) { [weak self] in
+        await refreshInspectionAndAudit(targetId: targetId, sessionId: session, epoch: target.epoch, pinTicket: pinTicket) { [weak self] in
             guard let self, self.isPinModeEnabled, !self.isLiveFrameHeld, self.pendingPinDraft == nil,
                   self.focusedTargetId == targetId, let current = self.targetState(id: targetId),
                   current.mediaTicket == target.mediaTicket, self.pinScreen(for: current) == screen,

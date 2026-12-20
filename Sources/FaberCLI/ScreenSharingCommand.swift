@@ -2,6 +2,7 @@ import Darwin
 import FaberDaemonCore
 import FaberRuntime
 import Foundation
+import os
 
 enum ScreenSharingCommand: Equatable, Sendable {
     case machine(String, Int, json: Bool)
@@ -78,8 +79,21 @@ enum ScreenSharingCommand: Equatable, Sendable {
             defer { hideCode() }
             // Darwin poll reports POLLNVAL on /dev/tty. Watch the descriptor
             // with Dispatch and keep it alive until cancellation completes.
+            // Intercept SIGINT so Ctrl-C clears the one-time code and restores termios.
             let ready = DispatchSemaphore(value: 0)
             let cancelled = DispatchSemaphore(value: 0)
+            let signalCancelled = DispatchSemaphore(value: 0)
+            let interrupted = OSAllocatedUnfairLock(initialState: false)
+            let previousSIGINT = signal(SIGINT, SIG_IGN)
+            defer { _ = signal(SIGINT, previousSIGINT) }
+            let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+            sigint.setEventHandler {
+                interrupted.withLock { $0 = true }
+                ready.signal()
+            }
+            sigint.setCancelHandler { signalCancelled.signal() }
+            sigint.activate()
+            defer { sigint.cancel(); signalCancelled.wait() }
             let input = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global())
             input.setEventHandler { ready.signal() }
             input.setCancelHandler { cancelled.signal() }
@@ -88,7 +102,12 @@ enum ScreenSharingCommand: Equatable, Sendable {
             while lease.isActive {
                 if ContinuousClock.now >= hideAfter { hideCode() }
                 if ready.wait(timeout: .now() + .milliseconds(250)) == .timedOut { continue }
+                if interrupted.withLock({ $0 }) {
+                    hideCode()
+                    break
+                }
                 _ = try tty.read(upToCount: 4096)
+                hideCode()
                 break
             }
             guard lease.authenticated else {

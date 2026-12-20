@@ -322,12 +322,12 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents the machine address, guest code and authenticated lease state, then forwards user actions.",
     "role": "presentation",
-    "sha256": "d3bd81cf9997f071d077b79b28e5fea01fbf4732dbb7f8bd1c0af65c029ed401"
+    "sha256": "e9e0472db5ec68b1e729ac33a8af52641fe156136e75b6ac9b84bc5b82397a43"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "713e5ef16919dac7d2ec42cad20968503ee633f5e3f58198a4920e3cbe4dc97b"
+    "sha256": "a950c0411378e9c17832bd6e8a047203be23337b64cd59faecaf1f7d9900c6e2"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects.",
@@ -342,12 +342,12 @@
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data and Codable models. Session resets, class selection and summaries follow shared Workbench policy. Identifies multiple Web tiles by manifest target.",
     "role": "contract",
-    "sha256": "4e66d371bae7b68555e046f50af06661551c4caab5be3155a8054c855467f2d2"
+    "sha256": "f1946c17ffc6533bb975b571bafb64ee4b136f8eaf010b149634a124fdbdece2"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
     "role": "adapter",
-    "sha256": "ef8cf1e0a2b48322dc18d16c4c21e8e25ceb93d21498e638e439fe75cf6fc4cd"
+    "sha256": "2df6715d23ae9be8d1da95835fbdfda5089875ce8d4783052aa08315068e3173"
   },
   "Sources/FaberApp/Workbench/WorkbenchPreviewInput.swift": {
     "reason": "Forwards input gestures and schedules inspection when the user displays an inspector.",
@@ -517,7 +517,7 @@
   "Sources/FaberCLI/ScreenSharingCommand.swift": {
     "reason": "Adapts CLI flags and the controlling terminal to a human Screen Sharing request.",
     "role": "adapter",
-    "sha256": "1dffd2e596e543f9900f8f687ab25c58fcf26e5ef345cd5f389b7727b1692233"
+    "sha256": "fbfb63c1cfe3c7ac1ff9393a7c95d18a94371b94d8ff057dbc59b22b5c19c4e4"
   },
   "Sources/FaberCLI/SkillCommands.swift": {
     "reason": "Performs file installation with Rust target, parent and overwrite checks.",
@@ -707,7 +707,7 @@
   "Sources/FaberCore/IconSession.swift": {
     "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies.",
     "role": "adapter",
-    "sha256": "310319b39de1754ecbca2bc3e4ee67e8a303761448cadc7dc898b664880cfbb8"
+    "sha256": "06ef8eff8276e9d28709be8c194f95521a2f3ba7390f3f607e2d8f3788f40e8d"
   },
   "Sources/FaberCore/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
@@ -942,7 +942,7 @@
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Passes the managed RFB transport to guest ownership validation.",
     "role": "adapter",
-    "sha256": "7fa8c04aa05d62d32efa225d2ef31d58e7aeea74d4a2ce2527431e8f615f98e0"
+    "sha256": "232b57e1568c3ca79665651468cd323828e68fb13d920acd96fb782eacc7dadf"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -982,7 +982,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "69f43412f96ebcd3d03a6732224680c0620fcd1ac4bc07b11b1a9f1e45aea9de"
+    "sha256": "ec32a526eeeefa1023fbd7d0c83b98c9b9aed69545162e792a15009d2c7ca904"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1342,7 +1342,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks.",
     "role": "adapter",
-    "sha256": "25d3ff9913db87047638a32bc7e5a8f4b43afd3b048842d6b6fc60a1bb9c93a8"
+    "sha256": "f554df1487cb570103dec3689333e6267e9fbd394e25e06b3931fc2500888945"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1442,7 +1442,7 @@
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",
     "role": "adapter",
-    "sha256": "25a49af192205152db60f201370b9caa266a2052dd2836433acacd0d3c18b9f6"
+    "sha256": "11cdbcdb127e0b29f556a2dd651a337cdcbea59e791cb32dcb056e04885afdb8"
   },
   "Sources/FaberRuntime/LiveWallStateStore.swift": {
     "reason": "Reads and atomically publishes live state using Rust binding, failure and recovery decisions.",
@@ -1557,7 +1557,7 @@
   "Sources/FaberRuntime/Virtualization/LocalVMManager.swift": {
     "reason": "Invokes native VM operations for Rust backend selection, inventory reuse, checkpoint and capacity decisions.",
     "role": "adapter",
-    "sha256": "79a7ddc05b6ae8474038f591c5bbfad6b73ca175eb1f2889c748babea758598b"
+    "sha256": "a07c5c0fb339dca32948c69fd21a59f56976de8d7abcc5ffb5011ad116ca0d72"
   },
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
     "reason": "VM inventory, configuration and action receipts describe the virtualization boundary. Encodes host VM settings including optional external process binding.",

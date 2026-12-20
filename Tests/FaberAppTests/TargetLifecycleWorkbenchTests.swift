@@ -1229,5 +1229,32 @@ struct TargetLifecycleWorkbenchTests {
         #expect(openedTarget.isRunning == true)
         #expect(openedTarget.runtimeStatus == "VERIFIED")
     }
+
+    @Test("Defect 7: placePin uses a dedicated pin ticket unaffected by background inspectionTicket mutation")
+    func placePinUsesDedicatedPinTicketWave1A() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        bridge.suppliesLinuxInspection = true
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        let targetId = try #require(vm.targets.first?.id)
+        let mediaTicket = UUID()
+        vm.daemonConnected = true
+        vm.isPinModeEnabled = true
+        vm.focusTarget(targetId)
+        if let idx = vm.targets.firstIndex(where: { $0.id == targetId }) {
+            vm.targets[idx].bindSession("sess-pin-1")
+            vm.targets[idx].epoch = 1
+            vm.targets[idx].mediaTicket = mediaTicket
+        }
+        bridge.beforeInspectionReply = { @MainActor in
+            // Simulate a background poll mutating inspectionTicket while placePin is awaiting inspect()
+            if let idx = vm.targets.firstIndex(where: { $0.id == targetId }) {
+                vm.targets[idx].inspectionTicket = UUID()
+            }
+        }
+        await vm.placePin(targetId: targetId, normalizedX: 0.5, normalizedY: 0.5)
+        #expect(vm.pendingPinDraft != nil)
+        #expect(vm.pendingPinDraft?.targetId == targetId)
+        #expect(vm.pinInspections[targetId] == nil)
+    }
 }
 #endif

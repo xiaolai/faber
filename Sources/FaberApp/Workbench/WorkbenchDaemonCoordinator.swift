@@ -409,25 +409,47 @@ extension WorkbenchViewModel {
     }
 
     func refreshInspectionAndAudit(targetId: String, sessionId: String, epoch: UInt64,
+                                   pinTicket: UUID? = nil,
                                    onInspection: (() -> Void)? = nil) async {
         let context = projectContext
         guard let index = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId && $0.epoch == epoch }),
               !targets[index].isApplying else { return }
-        // A user tap owns this inspection until its reply or an explicit scene invalidation.
-        guard pinInspections[targetId] != targets[index].inspectionTicket else { return }
-        let ticket = UUID()
-        targets[index].inspectionTicket = ticket
-        if onInspection != nil { pinInspections[targetId] = ticket }
+        // A user tap owns a dedicated pin ticket independent of background inspectionTicket polls.
+        if let pinTicket {
+            guard pinInspections[targetId] == nil else { return }
+            pinInspections[targetId] = pinTicket
+        } else {
+            guard pinInspections[targetId] == nil else { return }
+        }
+        let backgroundTicket: UUID?
+        if pinTicket == nil {
+            let ticket = UUID()
+            targets[index].inspectionTicket = ticket
+            backgroundTicket = ticket
+        } else {
+            backgroundTicket = nil
+        }
         defer {
-            if pinInspections[targetId] == ticket { pinInspections[targetId] = nil }
-            if let current = targets.firstIndex(where: { $0.id == targetId && $0.inspectionTicket == ticket }) {
+            if let pinTicket, pinInspections[targetId] == pinTicket {
+                pinInspections[targetId] = nil
+                if let current = targets.firstIndex(where: { $0.id == targetId }) {
+                    targets[current].awaitingInputInspection = false
+                }
+            }
+            if let backgroundTicket,
+               let current = targets.firstIndex(where: { $0.id == targetId && $0.inspectionTicket == backgroundTicket }) {
                 targets[current].awaitingInputInspection = false
             }
         }
         await WorkbenchWorkflow.refresh(session: sessionId, epoch: epoch, current: {
             let target = targetState(id: targetId)
+            let ticketMatches = if let pinTicket {
+                pinInspections[targetId] == pinTicket
+            } else {
+                target?.inspectionTicket == backgroundTicket
+            }
             return context == projectContext && target?.sessionId == sessionId && target?.epoch == epoch &&
-                target?.inspectionTicket == ticket
+                ticketMatches
         }, displayed: { targetState(id: targetId)?.latestObservation?.snapshot == $0.snapshot },
            inspect: { try await daemonClient.inspect(request: $0) },
            grade: { await GraderBridge.computeContrastReport(for: $0) },
@@ -468,6 +490,7 @@ extension WorkbenchViewModel {
                 if id == focusedTargetId { hover = nil }
                 // The old epoch remains visible until target.set returns. Retire its pending inspection now.
                 targets[idx].inspectionTicket = UUID()
+                pinInspections[id] = nil
                 targets[idx].awaitingInputInspection = false
                 targets[idx].isApplying = true
                 targets[idx].statusWord = .applying

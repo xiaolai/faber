@@ -364,7 +364,7 @@ public struct LocalVMManager: Sendable {
         if error is ResourceGovernor.Refusal { return 0 }
         guard let runtime = error as? LiveRuntimeError else { return 12 }
         switch runtime {
-        case .invalidInput: return 1
+        case .unavailable, .invalidInput: return 1
         case .invalidRemoteHost: return 2
         case .missingTool: return 3
         case .sandboxRestricted: return 4

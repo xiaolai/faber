@@ -868,7 +868,7 @@ public final class GuestScheduler: Sendable {
         }
         if let runtimeError = error as? LiveRuntimeError {
             switch runtimeError {
-            case .invalidInput, .invalidRemoteHost, .missingTool, .sandboxRestricted,
+            case .unavailable, .invalidInput, .invalidRemoteHost, .missingTool, .sandboxRestricted,
                  .adapterNotImplemented, .routeNotFound, .flowNotFound, .platformNotSupportedForRoute:
                 return true
             case .sessionNotFound, .commandFailed, .ioFailed:
