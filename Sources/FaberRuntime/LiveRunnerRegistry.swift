@@ -335,9 +335,11 @@ public struct LiveRunnerRegistry: Sendable {
             stopExecutor = harmony.executor
             spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)
         case let windows as WindowsLiveAdapter:
+            let port = session.metadata["port"].flatMap(Int.init)
+            let jump = session.metadata["proxyJump"]
             return try windows.stop(
-                sessionId: session.sessionId, host: host,
-                port: session.metadata["port"].flatMap(Int.init), proxyJump: session.metadata["proxyJump"]
+                sessionId: session.sessionId, host: session.windowsToolHost(host, port: port, proxyJump: jump),
+                port: port, proxyJump: jump
             )
         default:
             return try adapter.stop(sessionId: session.sessionId, host: host)
@@ -379,7 +381,8 @@ public struct LiveRunnerRegistry: Sendable {
             }
             return try winAdapter.axTree(
                 process: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth,
-                host: resolvedHost, port: resolvedPort, proxyJump: resolvedJump
+                host: session.windowsToolHost(resolvedHost, port: resolvedPort, proxyJump: resolvedJump),
+                port: resolvedPort, proxyJump: resolvedJump
             )
         case .web:
             guard let webAdapter = adapters[.web] as? WebLiveAdapter else {

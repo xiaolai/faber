@@ -92,7 +92,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             if AdapterWorkflow.guestStart(provisioned: vmInfo.provisioned, running: vmInfo.state == "running", allowCreate: false) == .reuse,
                let config = try? LocalWindowsVMConfig.load(name: vmInfo.vmName, root: owner.vmRootDirectory),
                config.accelerator == "hvf", port == nil || port == config.sshPort,
-               let status = try? health(host: "127.0.0.1", port: config.sshPort, proxyJump: nil) {
+               proxyJump == nil, config.sshUser == nil || (try? config.verifiedToolsOwner(owner)) != nil,
+               let status = try? health(host: config.toolsEndpoint().host, port: config.sshPort, proxyJump: nil) {
                 let agentProbe = LiveToolProbe(
                     tool: Self.agentExecutable,
                     available: status.ok,
@@ -243,6 +244,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let rawHost = normalizedRemoteHost(options.host)
         let sshSpec: SSHConnectionSpec?
+        var managed: LocalWindowsVMConfig?
+        var managedPID: Int32?
         if let rawHost {
             sshSpec = try SSHConnectionSpec.parse(rawHost, explicitPort: options.port, explicitProxyJump: options.proxyJump)
         } else {
@@ -250,7 +253,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             let vmName = options.device ?? LocalVMManager.defaultVMName(for: .windows)
             let vmInfo = vmManager.probeWindowsVM(name: vmName)
             guard let config = try? LocalWindowsVMConfig.load(name: vmName, root: vmManager.vmRootDirectory),
-                  config.accelerator == "hvf", options.port == nil || options.port == config.sshPort else {
+                  config.accelerator == "hvf", options.proxyJump == nil, options.port == nil || options.port == config.sshPort else {
                 throw LiveRuntimeError.invalidInput("The selected Windows guest must use HVF and its configured port.")
             }
             switch AdapterWorkflow.guestStart(
@@ -264,6 +267,8 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 _ = try vmManager.start(platform: .windows, name: vmName)
             case .reuse: break
             }
+            managedPID = try config.verifiedToolsOwner(vmManager)
+            managed = config
             sshSpec = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: config.sshPort, explicitProxyJump: nil)
         }
         let hostLabel = sshSpec?.canonicalHostString ?? "local"
@@ -279,7 +284,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             width: width,
             height: height,
             transport: "ssh-win-agent",
-            host: sshSpec?.host,
+            host: managed?.toolsEndpoint().host ?? sshSpec?.host,
             port: sshSpec?.port,
             proxyJump: sshSpec?.proxyJump
         )
@@ -292,6 +297,11 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             "viewportHeight": "\(height)",
             "startCommand": startSpec.displayString,
         ]
+        if let managedPID {
+            metadata["vmPID"] = String(managedPID)
+            metadata["vmName"] = managed?.vmName
+            metadata["sshUser"] = managed?.sshUser
+        }
         if let port = sshSpec?.port {
             metadata["port"] = "\(port)"
         }
@@ -305,7 +315,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         return LiveSession(
             sessionId: sessionId,
             platform: .windows,
-            device: device ?? hostLabel,
+            device: device ?? metadata["vmName"] ?? hostLabel,
             posture: posture,
             host: hostLabel,
             status: "running",
@@ -345,7 +355,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme?,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
-        let conn = connectionParams(from: session)
+        let conn = try connectionParams(from: session)
         var executed: [String] = []
 
         if let theme {
@@ -379,7 +389,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Windows 11 surface")
         }
 
-        let conn = connectionParams(from: session)
+        let conn = try connectionParams(from: session)
         let processName = session?.metadata["bundleId"] ?? session?.metadata["process"]
         let spec = try buildInputCommand(
             action: action,
@@ -401,7 +411,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let conn = connectionParams(from: session)
+        let conn = try connectionParams(from: session)
         let rawCurrentURL = session?.metadata["currentURL"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentURL: String? = (rawCurrentURL?.isEmpty == false) ? rawCurrentURL : nil
         let explicitProcess = (session?.metadata["bundleId"] ?? session?.metadata["process"])?
@@ -828,11 +838,11 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - Internal Helpers
 
-    private func connectionParams(from session: LiveSession?) -> (host: String?, port: Int?, proxyJump: String?) {
+    private func connectionParams(from session: LiveSession?) throws -> (host: String?, port: Int?, proxyJump: String?) {
         let host = sessionHost(session)
         let port = session?.metadata["port"].flatMap(Int.init)
         let proxyJump = session?.metadata["proxyJump"]
-        return (host, port, proxyJump)
+        return (try session?.windowsToolHost(host, port: port, proxyJump: proxyJump) ?? host, port, proxyJump)
     }
 
     private static func extractJSONPayload(from data: Data) -> Data {

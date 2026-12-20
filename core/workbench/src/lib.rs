@@ -112,4 +112,5 @@ pub use record::*;
 pub mod linux_qemu;
 mod qemu_display;
 
+pub mod windows_account;
 pub mod windows_qemu;

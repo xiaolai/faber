@@ -385,7 +385,14 @@ public final class LiveSessionManager: Sendable {
                 }
                 receipt = try liveRunnerRegistry.stopSession(existing, adapter: adapter, host: resolvedHost, peers: peers)
             case .adapter:
-                receipt = try adapter.stop(sessionId: resolvedSessionId, host: resolvedHost)
+                var toolHost = resolvedHost
+                if platform == .windows, existing.metadata["sshUser"] != nil {
+                    let port = existing.metadata["port"].flatMap(Int.init)
+                    if let host = try existing.windowsToolHost(resolvedHost, port: port, proxyJump: nil) {
+                        toolHost = try SSHConnectionSpec.parse(host, explicitPort: port).canonicalHostString
+                    }
+                }
+                receipt = try adapter.stop(sessionId: resolvedSessionId, host: toolHost)
             }
             let owner = faber_session_owner_v1(receipt.platform == platform, receipt.sessionId != nil,
                                                receipt.sessionId == resolvedSessionId)

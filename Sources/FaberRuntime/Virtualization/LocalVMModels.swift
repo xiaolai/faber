@@ -90,7 +90,32 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
             .appendingPathComponent("\(validated).json")
         let config = try JSONDecoder().decode(Self.self, from: Data(contentsOf: file))
         guard config.vmName == validated else { throw LiveRuntimeError.invalidInput("Windows VM identity mismatch.") }
+        _ = try config.toolsEndpoint()
         return config
+    }
+
+    func toolsEndpoint() throws -> SSHConnectionSpec {
+        let address = try SSHConnectionSpec.parse("127.0.0.1", explicitPort: sshPort)
+        guard let sshUser else { return address }
+        return try Self.qualify(sshUser, port: sshPort, owner: true, endpoint: true, direct: true)
+    }
+
+    func verifiedToolsOwner(_ manager: LocalVMManager) throws -> Int32? {
+        guard sshUser != nil else { return nil }
+        let owner = try manager.windowsGuest(forwardedHost: "127.0.0.1:\(sshPort)")
+        guard owner.name == vmName, attachOnlyPID == nil || attachOnlyPID == owner.pid else {
+            throw LiveRuntimeError.ioFailed("Unexpected Windows VM owner.")
+        }
+        return owner.pid
+    }
+
+    fileprivate static func qualify(_ user: String, port: Int, owner: Bool, endpoint: Bool,
+                                    direct: Bool) throws -> SSHConnectionSpec {
+        let valid = Array(user.utf8).withUnsafeBufferPointer {
+            faber_windows_account_v1($0.baseAddress, $0.count, owner, endpoint, direct)
+        }
+        guard valid else { throw LiveRuntimeError.invalidInput("Invalid managed Windows SSH account or guest binding.") }
+        return try SSHConnectionSpec.parse("\(user)@127.0.0.1", explicitPort: port)
     }
 
     package static func checkpointSupported(name: String, root: URL, secureSession: Bool) -> Bool {
@@ -117,6 +142,8 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
     public let cpus: Int
     public let memoryMiB: Int
     public let sshPort: Int
+    /// Optional guest login name. Authentication remains entirely with OpenSSH.
+    public let sshUser: String?
     public let arch: String
     public let accelerator: String
 
@@ -129,6 +156,7 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         cpus: Int = 4,
         memoryMiB: Int = 8192,
         sshPort: Int = 2222,
+        sshUser: String? = nil,
         arch: String = "aarch64",
         accelerator: String = "hvf"
     ) {
@@ -140,8 +168,24 @@ public struct LocalWindowsVMConfig: Codable, Equatable, Hashable, Sendable {
         self.cpus = cpus
         self.memoryMiB = memoryMiB
         self.sshPort = sshPort
+        self.sshUser = sshUser
         self.arch = arch
         self.accelerator = accelerator
+    }
+}
+
+extension LiveSession {
+    /// Never replace the persisted host used for VM ownership and recovery.
+    func windowsToolHost(_ requested: String?, port: Int?, proxyJump: String?) throws -> String? {
+        guard let user = metadata["sshUser"] else { return requested }
+        guard let port else { throw LiveRuntimeError.invalidInput("Missing managed Windows SSH port.") }
+        let console = ["qemu-rfb", "ssh-win-agent"].contains(metadata["transport"] ?? "")
+        let bound = console && device != nil && metadata["vmName"] == device &&
+            (metadata["vmPID"].flatMap(Int32.init) ?? 0) > 1
+        return try LocalWindowsVMConfig.qualify(user, port: port,
+            owner: platform == .windows && bound,
+            endpoint: requested == host && host == "127.0.0.1:\(port)" && metadata["port"] == String(port),
+            direct: proxyJump == nil && metadata["proxyJump"] == nil).host
     }
 }
 

@@ -186,6 +186,10 @@ public final class LiveSessionStore: Sendable {
             return try runnerRegistry.resolvedDevice(for: platform, explicitDevice: nil)
         }()
 
+        if let existing, existing.metadata["sshUser"] != nil {
+            _ = try existing.windowsToolHost(resolvedHost, port: port ?? existing.metadata["port"].flatMap(Int.init),
+                                             proxyJump: proxyJump)
+        }
         var meta = existing?.metadata ?? [:]
         if allowHostWindow {
             meta["allowHostWindow"] = "1"

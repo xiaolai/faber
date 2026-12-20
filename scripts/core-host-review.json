@@ -1327,7 +1327,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "Transports Windows lifecycle replies through Rust driver context validation.",
     "role": "adapter",
-    "sha256": "43d8d7fbbfd99b0fc680ff1b4472a6b165506c822bb387d1d159630e7a67b128"
+    "sha256": "4c71a3e3388674cb8fc7a63a9083a2984010c4fbe984db041bbcd7901b279ab9"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1337,7 +1337,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Runs native desktop commands with Rust isolation, scene identity and foreground checks.",
     "role": "adapter",
-    "sha256": "ae270855e30a8c68030889ca9190fd93e24194b6a9635d0b6cfb4b9b4e520427"
+    "sha256": "80654ecfbe9396d423638ec76fc03bccfff1eb5aa4db292f8842fc8ea414a340"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1412,17 +1412,17 @@
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
     "reason": "Routes Windows stop through the same session-bound agent acknowledgement as direct calls.",
     "role": "adapter",
-    "sha256": "1588e9ea4bdb17b2f4da65c424bef015f95dcc776a5089e2b3321d4ef281ee35"
+    "sha256": "6fe715e43940fcafaf66b273e97522d8fb78d444f92843a000c226a117a1f479"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
     "reason": "Propagates owned startup rollback evidence before registration and binds managed Windows displays.",
     "role": "adapter",
-    "sha256": "991b83d2e99208e77a4c258c6970331dfba3856fb5fde34c4530028e92fcefbe"
+    "sha256": "092c5e70cf9aabf30ff3679ac30715d762cf4617f8bc6d74a63937b0fb8aa4bb"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust manifest identity, normalization and binding decisions.",
     "role": "adapter",
-    "sha256": "e9a74d70cc4eead8d1207bf78670ef2da35d3266021f14a968ef324958688138"
+    "sha256": "bcf15e145404cfc411e72fd5266794d6836b2654b8b67b19d3353a0a55ef73a6"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",
@@ -1547,12 +1547,12 @@
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
     "reason": "Encodes host VM settings including optional external process binding.",
     "role": "contract",
-    "sha256": "c82629bf7faa82f95a661f4be281d2cd8efcdece2d9660ad4374ea13265c2333"
+    "sha256": "08687e0c1e71c80be316effc2aa0b932b671f5ff4568109cd228b9d22ca63efa"
   },
   "Sources/FaberRuntime/Virtualization/QEMUBackend.swift": {
     "reason": "Discovers firmware and guest resources, invokes the Rust launch plan and controls child processes.",
     "role": "adapter",
-    "sha256": "049a2c45284d071b929fc7fceba7def2b6b0fd62a3706283289ce005387887b0"
+    "sha256": "87e355cb2c02aba1629a2ba14cc78f44b0d6a016f9c16389317c1f26281dc65b"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
     "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
@@ -1572,7 +1572,7 @@
   "Sources/FaberRuntime/Virtualization/WindowsConsole.swift": {
     "reason": "Reads registered guest process evidence and connects the selected private Unix framebuffer after Rust validation.",
     "role": "transport",
-    "sha256": "b9be6addc421e8dd70a15febfd96283b353ce463f3d60d3c61bf138673a38f0f"
+    "sha256": "733d3c6570f464fba73eb0bd220b65d3d8451f2ca0377adb20a971206737bca7"
   },
   "Sources/FaberRuntime/Virtualization/WindowsISOResolver.swift": {
     "reason": "Native URLSession and cache effects under Rust origin, HTTP and cache decisions.",
@@ -1622,7 +1622,7 @@
   "Sources/FaberRust/include/FaberRFB.h": {
     "reason": "Declares the Rust console operations and Windows QEMU argument and ownership ABI.",
     "role": "contract",
-    "sha256": "d177faa03ae904726006c3a3eb829bb50ed439378293dfba4938c52d079a423b"
+    "sha256": "2f6eb13f8a4dd8512dee2c795c750211887307de00481b18f2b5bda23eed7abc"
   },
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",

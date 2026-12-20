@@ -168,7 +168,7 @@ public struct QEMUBackend: Sendable {
         }
         let existingDisk = FileManager.default.fileExists(atPath: diskURL.path)
         let previous = FileManager.default.fileExists(atPath: configURL.path)
-            ? try JSONDecoder().decode(LocalWindowsVMConfig.self, from: Data(contentsOf: configURL)) : nil
+            ? try LocalWindowsVMConfig.load(name: vmName, root: vmRootDirectory) : nil
         guard previous?.attachOnlyPID == nil, previous == nil || previous?.vmName == vmName else {
             throw LiveRuntimeError.invalidInput("An external or mismatched VM cannot be reprovisioned.")
         }
@@ -229,7 +229,8 @@ public struct QEMUBackend: Sendable {
             vmName: vmName, diskImagePath: diskURL.path, isoPath: cleanedISO,
             usbInstaller: fresh ? true : previous?.usbInstaller,
             firmwarePath: fresh ? code.path : previous?.firmwarePath ?? findAArch64UEFIFirmware(),
-            cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: previous?.sshPort ?? 2222
+            cpus: cpus, memoryMiB: memoryGiB * 1024, sshPort: previous?.sshPort ?? 2222,
+            sshUser: previous?.sshUser
         )
         config.secureHardware = secure
         let encoder = JSONEncoder()
@@ -277,6 +278,7 @@ public struct QEMUBackend: Sendable {
                 "No local Windows 11 ARM64 VM '\(vmName)' provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or configure optional SSH host in ~/.config/faber/runners.json)."
             )
         }
+        _ = try cfg.toolsEndpoint()
         guard cfg.attachOnlyPID == nil else {
             throw LiveRuntimeError.invalidInput("Start this attach-only VM with its external launcher.")
         }

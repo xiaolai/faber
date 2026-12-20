@@ -510,8 +510,10 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         guard let host = remoteHost(session) else {
             throw LiveRuntimeError.invalidInput("Windows inspection requires the guest agent over SSH.")
         }
-        return try SSHConnectionSpec.parse(host, explicitPort: session.metadata["port"].flatMap(Int.init),
-                                           explicitProxyJump: session.metadata["proxyJump"])
+        let port = session.metadata["port"].flatMap(Int.init)
+        let jump = session.metadata["proxyJump"]
+        let target = try session.windowsToolHost(host, port: port, proxyJump: jump) ?? host
+        return try SSHConnectionSpec.parse(target, explicitPort: port, explicitProxyJump: jump)
     }
 
     private func dpi(_ target: SSHConnectionSpec) throws -> Double {
