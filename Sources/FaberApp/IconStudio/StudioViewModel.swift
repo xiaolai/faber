@@ -378,7 +378,7 @@ final class StudioViewModel {
     private func presentWorkspace() {
         syncFillMode(for: project.background)
         scheduleLiveRender(previewOnly: true)
-        if let message = workspace.errorMessage { errorMessage = message }
+        errorMessage = isStandaloneIconMode ? (workspace.errorMessage ?? workspace.sessionIssue) : workspace.errorMessage
         statusMessage = workspace.statusMessage
     }
 
@@ -1249,7 +1249,7 @@ final class StudioViewModel {
                 errorMessage = nil
             }
         case 2, 3:
-            errorMessage = workspace.errorMessage ?? workspace.sessionIssue
+            errorMessage = isStandaloneIconMode ? (workspace.errorMessage ?? workspace.sessionIssue) : workspace.errorMessage
         default:
             if plan.clear_error && workspace.sessionIssue == nil && !workspace.externalConflictPending {
                 errorMessage = nil
@@ -1355,7 +1355,7 @@ final class StudioViewModel {
             androidNotifyPreviewImage = preview.androidNotifyPreviewImage
             trayOpticalPlacement = preview.trayOpticalPlacement
             craftAuditReport = preview.craftAuditReport
-            errorMessage = workspace.sessionIssue
+            errorMessage = isStandaloneIconMode ? (workspace.errorMessage ?? workspace.sessionIssue) : workspace.errorMessage
         } catch {
             errorMessage = "Preview render failed: \(error.localizedDescription)"
         }

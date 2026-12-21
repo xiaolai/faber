@@ -162,7 +162,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "66b38485db863db9a4e9ee8b62fe122303c65a40eb71b52c220f7d3be57dc2c5"
+    "sha256": "91c4f3a2e2386f47582b229bfe1a72269d8d414a9f864c71b1203fc7b34cc55b"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
