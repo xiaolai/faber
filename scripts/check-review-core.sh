@@ -47,8 +47,8 @@ for package in packages:
 PY
 "${clean[@]}" cargo test --frozen
 "${clean[@]}" cargo build --release --frozen
-"${clean[@]}" cargo package --workspace --exclude faber-bridge --allow-dirty --frozen
-# The private bridge links local crates directly and ships as a static archive.
+"${clean[@]}" cargo package --workspace --exclude faber-bridge --exclude faber-policy --allow-dirty --frozen
+# The private bridge and faber-policy link local workspace crates directly without crates.io versions.
 test -s target/release/libfaber_bridge.a
 
 # External compatibility check after packaging. No fixture enters the crate.
