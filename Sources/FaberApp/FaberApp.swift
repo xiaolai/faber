@@ -99,6 +99,79 @@ struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
     }
 }
 
+/// Resolves the `UserDefaults` store for `FaberApp` without ever passing the app's own
+/// bundle identifier to `UserDefaults(suiteName:)` (which triggers Foundation's
+/// `_NSUserDefaults_Log_Nonsensical_Suites` error and breaks preference observation).
+enum FaberAppPreferences {
+    static let activeWorkspaceKey = "faber.ui.activeWorkspace"
+
+    static func resolveDefaults(
+        profile: FaberRuntimeProfile,
+        bundleIdentifier: String?,
+        isExportSheetFixture: Bool
+    ) -> UserDefaults {
+        if isExportSheetFixture {
+            return FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
+        }
+        if let suite = profile.userDefaultsSuiteName,
+           suite != bundleIdentifier,
+           let scoped = UserDefaults(suiteName: suite) {
+            return scoped
+        }
+        return .standard
+    }
+}
+
+/// Observable top-level workspace state shared between `FaberApp`'s menu bar commands
+/// and `FaberMainWindowView`, persisting every transition directly to the resolved store.
+@Observable
+@MainActor
+final class FaberWorkspaceNavigationState {
+    @ObservationIgnored private let defaults: UserDefaults
+
+    var activeWorkspace: WorkbenchMode {
+        didSet {
+            guard activeWorkspace != oldValue else { return }
+            defaults.set(activeWorkspace.rawValue, forKey: FaberAppPreferences.activeWorkspaceKey)
+        }
+    }
+
+    init(
+        defaults: UserDefaults,
+        isExportSheetFixture: Bool,
+        workbenchViewModel: WorkbenchViewModel
+    ) {
+        self.defaults = defaults
+        if isExportSheetFixture {
+            self.activeWorkspace = .workbench
+            defaults.set(WorkbenchMode.workbench.rawValue, forKey: FaberAppPreferences.activeWorkspaceKey)
+            workbenchViewModel.selectLens(.icon)
+        } else if let persistedRaw = defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) {
+            let resolved = WorkbenchMode.resolvePersistedDirectMode(rawValue: persistedRaw)
+            self.activeWorkspace = resolved.mode
+            if persistedRaw == WorkbenchMode.iconStudio.rawValue {
+                defaults.set(resolved.mode.rawValue, forKey: FaberAppPreferences.activeWorkspaceKey)
+            }
+            if let initialLens = resolved.initialLens {
+                workbenchViewModel.selectLens(initialLens)
+            }
+        } else {
+            self.activeWorkspace = .workbench
+        }
+    }
+
+    var binding: Binding<WorkbenchMode> {
+        Binding(
+            get: { self.activeWorkspace },
+            set: { self.activeWorkspace = $0 }
+        )
+    }
+
+    func select(_ mode: WorkbenchMode) {
+        activeWorkspace = mode
+    }
+}
+
 /// Pure declarative SwiftUI macOS 26+ Faber Review application shell.
 /// Ships the full single-window 3-column 2-mode shell:
 /// Workbench (`⌘0`, with Focus/Compare/Review/App Icon lenses) + Design Atlas (`⇧⌘H`) + Settings (`⌘,`).
@@ -115,7 +188,7 @@ struct FaberApp: App {
     #if DirectStudio
     @State private var updateController = FaberUpdateController()
     #endif
-    @AppStorage private var activeWorkspaceRaw: String
+    @State private var navigationState: FaberWorkspaceNavigationState
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var toolbarDisplayModeRaw: String
@@ -130,40 +203,25 @@ struct FaberApp: App {
         }
         self.fixtureLaunchConfig = config
         _viewModel = State(initialValue: StudioViewModel(fixtureMode: config.isExportSheetFixture))
-        let defaults: UserDefaults
-        if config.isExportSheetFixture {
-            defaults = FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
-        } else if let suite = FaberRuntimeProfile.current.userDefaultsSuiteName,
-                  let scoped = UserDefaults(suiteName: suite) {
-            defaults = scoped
-        } else {
-            defaults = .standard
-        }
+        let defaults = FaberAppPreferences.resolveDefaults(
+            profile: FaberRuntimeProfile.current,
+            bundleIdentifier: Bundle.main.bundleIdentifier,
+            isExportSheetFixture: config.isExportSheetFixture
+        )
         self.appStorageDefaults = defaults
         let initialPermissions = FaberPermissionsManager(userDefaults: defaults)
         let initialWorkbench = WorkbenchViewModel(
             userDefaults: defaults,
             permissionsManager: initialPermissions
         )
-        if config.isExportSheetFixture {
-            defaults.set(WorkbenchMode.workbench.rawValue, forKey: "faber.ui.activeWorkspace")
-            initialWorkbench.selectLens(.icon)
-        } else if let persistedRaw = defaults.string(forKey: "faber.ui.activeWorkspace") {
-            let resolved = WorkbenchMode.resolvePersistedDirectMode(rawValue: persistedRaw)
-            if persistedRaw == WorkbenchMode.iconStudio.rawValue {
-                defaults.set(resolved.mode.rawValue, forKey: "faber.ui.activeWorkspace")
-            }
-            if let initialLens = resolved.initialLens {
-                initialWorkbench.selectLens(initialLens)
-            }
-        }
+        let initialNavigation = FaberWorkspaceNavigationState(
+            defaults: defaults,
+            isExportSheetFixture: config.isExportSheetFixture,
+            workbenchViewModel: initialWorkbench
+        )
         _permissionsManager = State(initialValue: initialPermissions)
         _workbenchViewModel = State(initialValue: initialWorkbench)
-        _activeWorkspaceRaw = AppStorage(
-            wrappedValue: WorkbenchMode.workbench.rawValue,
-            "faber.ui.activeWorkspace",
-            store: defaults
-        )
+        _navigationState = State(initialValue: initialNavigation)
         _leftSidebarVisible = AppStorage(
             wrappedValue: FaberSidebarPreferences.defaultLeftSidebarVisible,
             FaberSidebarPreferences.leftSidebarVisibleKey,
@@ -186,15 +244,8 @@ struct FaberApp: App {
         )
     }
 
-    private var activeWorkspace: WorkbenchMode {
-        WorkbenchMode.resolvePersistedDirectMode(rawValue: activeWorkspaceRaw).mode
-    }
-
     private var activeWorkspaceBinding: Binding<WorkbenchMode> {
-        Binding(
-            get: { WorkbenchMode.resolvePersistedDirectMode(rawValue: activeWorkspaceRaw).mode },
-            set: { activeWorkspaceRaw = $0.rawValue }
-        )
+        navigationState.binding
     }
 
     private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
@@ -259,7 +310,7 @@ struct FaberApp: App {
                     #if DirectStudio
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
                     #endif
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
                 } else {
@@ -346,14 +397,14 @@ struct FaberApp: App {
 
             CommandGroup(after: .newItem) {
                 Button("Open Project or PNG…") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.isShowingProjectImporter = true
                 }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(!workbenchViewModel.canReplaceReview)
 
                 Button("Run Static & Asset Audit") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     Task { _ = await workbenchViewModel.runInProcessStaticAndAssetAudit() }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
@@ -362,21 +413,21 @@ struct FaberApp: App {
                 Divider()
 
                 Button("Import Foreground…") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     viewModel.isImportingForeground = true
                 }
                 .keyboardShortcut("i", modifiers: .command)
 
                 Button("Sample Background Texture…") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     viewModel.isSamplingBackground = true
                 }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
 
                 Button("Export All Platforms…") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     viewModel.isShowingExportSheet = true
                 }
@@ -402,7 +453,7 @@ struct FaberApp: App {
 
                 ForEach(WorkbenchLens.allCases) { lens in
                     Button(lens.displayName) {
-                        activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                        navigationState.select(.workbench)
                         workbenchViewModel.selectLens(lens)
                     }
                     .keyboardShortcut(lens.shortcutKey, modifiers: .command)
@@ -411,18 +462,18 @@ struct FaberApp: App {
                 Divider()
 
                 Button("Workbench") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
                 Button("App Icon") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                 }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
 
                 Button {
-                    activeWorkspaceRaw = WorkbenchMode.designAtlas.rawValue
+                    navigationState.select(.designAtlas)
                 } label: {
                     if workbenchViewModel.higAtlasNeedsAttention {
                         Label("Design Atlas", systemImage: "circle.fill")
@@ -435,7 +486,7 @@ struct FaberApp: App {
                 Divider()
 
                 Button("Compare Icons") {
-                    activeWorkspaceRaw = WorkbenchMode.workbench.rawValue
+                    navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     viewModel.contextMode = .compare
                 }

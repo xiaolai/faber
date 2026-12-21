@@ -70,9 +70,9 @@
     "sha256": "d61040eef739bd2589006ad8a57dd129a36ba2537c9ff6d7556bbcbef647dc25"
   },
   "Sources/FaberApp/FaberApp.swift": {
-    "reason": "SwiftUI scenes, lifecycle bindings, comparison file importer and layer reorder shortcuts.",
+    "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "33c166bc459f311c21b5945588db27846a65a0303dc3f3141b46686762655e59"
+    "sha256": "82002dd7ed44256210e17b6ac9f205a193fcc922da095fccf42ca8f4f06fedf5"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",

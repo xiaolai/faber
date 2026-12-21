@@ -51,5 +51,77 @@ struct DevProfileAppIsolationTests {
             }
         }
     }
+
+    @Test("App defaults resolver avoids own-bundle UserDefaults suite name and preserves cross-bundle isolation (#2619)")
+    func resolveAppDefaultsAvoidsOwnBundleSuite() {
+        let stableDefaults = FaberAppPreferences.resolveDefaults(
+            profile: .stable,
+            bundleIdentifier: FaberRuntimeProfile.stable.bundleIdentifier,
+            isExportSheetFixture: false
+        )
+        #expect(stableDefaults === UserDefaults.standard)
+
+        let devOwnBundle = FaberAppPreferences.resolveDefaults(
+            profile: .dev,
+            bundleIdentifier: FaberRuntimeProfile.dev.bundleIdentifier,
+            isExportSheetFixture: false
+        )
+        #expect(devOwnBundle === UserDefaults.standard)
+
+        let devForeignBundle = FaberAppPreferences.resolveDefaults(
+            profile: .dev,
+            bundleIdentifier: "com.example.host",
+            isExportSheetFixture: false
+        )
+        #expect(devForeignBundle !== UserDefaults.standard)
+
+        let fixtureDefaults = FaberAppPreferences.resolveDefaults(
+            profile: .dev,
+            bundleIdentifier: FaberRuntimeProfile.dev.bundleIdentifier,
+            isExportSheetFixture: true
+        )
+        #expect(fixtureDefaults !== UserDefaults.standard)
+    }
+
+    @Test("Workspace navigation state switches live between Workbench and Design Atlas and persists (#2619)")
+    @MainActor
+    func workspaceNavigationStateSwitchesAndPersists() {
+        let (suite, defaults) = FaberDesignFixtureLaunchConfig.makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let workbench = WorkbenchViewModel(userDefaults: defaults)
+        let nav = FaberWorkspaceNavigationState(
+            defaults: defaults,
+            isExportSheetFixture: false,
+            workbenchViewModel: workbench
+        )
+        #expect(nav.activeWorkspace == .workbench)
+
+        nav.select(.designAtlas)
+        #expect(nav.activeWorkspace == .designAtlas)
+        #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.designAtlas.rawValue)
+
+        let restored = FaberWorkspaceNavigationState(
+            defaults: defaults,
+            isExportSheetFixture: false,
+            workbenchViewModel: workbench
+        )
+        #expect(restored.activeWorkspace == .designAtlas)
+
+        restored.binding.wrappedValue = .workbench
+        #expect(restored.activeWorkspace == .workbench)
+        #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.workbench.rawValue)
+
+        defaults.set(WorkbenchMode.iconStudio.rawValue, forKey: FaberAppPreferences.activeWorkspaceKey)
+        let migratedWB = WorkbenchViewModel(userDefaults: defaults)
+        let migrated = FaberWorkspaceNavigationState(
+            defaults: defaults,
+            isExportSheetFixture: false,
+            workbenchViewModel: migratedWB
+        )
+        #expect(migrated.activeWorkspace == .workbench)
+        #expect(migratedWB.activeLens == .icon)
+        #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.workbench.rawValue)
+    }
 }
 #endif
