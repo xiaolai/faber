@@ -475,14 +475,15 @@ public enum AppleIconBundleCodec {
         case .proceduralMaterial(let preset):
             let preferredName = preset.defaultAssetName
             let action = reservation(preferredName, preset: true)
-            let collides = action == 2
+            let hasActivePrimaryTexture = (project.backgroundTexture?.intensity ?? 0) > 0
+            let collides = action == 2 || (hasActivePrimaryTexture && action == 0)
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_\(preferredName)", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            if project.backgroundTexture != nil || action != 0 {
+            if hasActivePrimaryTexture || action != 0 {
                 let image = try MaterialPresets.renderBackground(
                     spec: project.background,
-                    texture: project.backgroundTexture,
+                    texture: hasActivePrimaryTexture ? project.backgroundTexture : nil,
                     assets: resolvedAssets,
                     canvasSize: project.canvasSize
                 )

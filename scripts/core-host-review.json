@@ -142,7 +142,7 @@
   "Sources/FaberApp/IconStudio/SidebarView.swift": {
     "reason": "Layer list, native drag payload decoding, pointer hit testing, undo bindings and insertion indicators.",
     "role": "presentation",
-    "sha256": "320a6c8bbb24c7612858ec3ab7331963f8dc1f7d99f41b4abbc07d0b47833bb1"
+    "sha256": "d65b74dda961d2d908e9f6bccaf555fc7f0337aed875e0b9895c6c5d68ade39b"
   },
   "Sources/FaberApp/IconStudio/StageEnvironmentBar.swift": {
     "reason": "Native pickers and tooltips for comparison and platform preview settings.",
@@ -162,7 +162,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "01fd27776515f210a2b2db14093d5b4da1a3d30cc6270e695b34b7ca9190cfae"
+    "sha256": "c922f38bb6b430834713d68171de6623a50f68118e11ec5d92cb0134c472bbb7"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -632,7 +632,7 @@
   "Sources/FaberCore/AppleIconBundleCodec.swift": {
     "reason": "Converts Apple icon dictionaries and assets to and from the shared model. Rust chooses layer, asset and reconstruction defaults.",
     "role": "adapter",
-    "sha256": "995042d05f0231b61ae5c2a5c333730553b8311db693f492b42564bb7f2bfab2"
+    "sha256": "338d6cb6437122b313599a894da6aed896600ab15eca13a5d55c031a0eec744c"
   },
   "Sources/FaberCore/BrowserSession.swift": {
     "reason": "Represents browser session transport settings and viewport presets.",
@@ -647,7 +647,7 @@
   "Sources/FaberCore/CrossPlatformCompilers/CrossPlatformExporter.swift": {
     "reason": "Platform file and encoder driver for the Rust variants, frame sizes and ICO package plans.",
     "role": "adapter",
-    "sha256": "e3fdcabe30220ff35437a149267d7bd1335cc2e0a6b5805f2336b1f20628ec46"
+    "sha256": "bb94e91e0c8e69224c1794410e1ae0ea2ea01112fc82ed4678b9fcfa71af2e64"
   },
   "Sources/FaberCore/CrossPlatformCompilers/HarmonyOSCompiler.swift": {
     "reason": "Native PNG and layered-image serialization for the Rust Harmony rendition plan.",

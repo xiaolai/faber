@@ -481,9 +481,14 @@ final class StudioViewModel {
     var lastTextureIntensity: Double = BackgroundTextureSpec.defaultIntensity
     var customOverlayName: String?
 
-    var isTextureEnabled: Bool { project.backgroundTexture != nil }
+    private var activeUITexture: BackgroundTextureSpec? {
+        project.backgroundTexture ?? project.background.decomposedBaseAndTexture().texture
+    }
+    var isTextureEnabled: Bool { activeUITexture != nil }
+    var activeTextureKind: BackgroundTextureKind? { activeUITexture?.kind }
     var activeTextureIntensity: Double {
-        project.backgroundTexture?.intensity ?? lastTextureIntensity
+        let raw = activeUITexture?.intensity ?? lastTextureIntensity
+        return raw.isFinite ? min(max(raw, 0.0), 1.0) : lastTextureIntensity
     }
     var activeCustomOverlayLabel: String? {
         guard project.backgroundTexture?.kind == .customImage else { return nil }
@@ -688,7 +693,7 @@ final class StudioViewModel {
                     actionName: "Switch Background to Image"
                 )
             } else {
-                backgroundFillMode = .image
+                isSamplingBackground = true
             }
         }
     }
@@ -703,6 +708,7 @@ final class StudioViewModel {
         let targetBase = isLegacyMaterial ? decomposed.base : currentBase
         let targetMode: BackgroundFillMode = isLegacyMaterial ? .gradient : backgroundFillMode
         let targetTexture: BackgroundTextureSpec?
+        let targetDarkTexture: BackgroundTextureSpec?
         if enabled {
             if let existing = project.backgroundTexture {
                 targetTexture = existing
@@ -714,13 +720,15 @@ final class StudioViewModel {
             if let targetTexture, targetTexture.kind != .customImage {
                 lastTextureKind = targetTexture.kind
             }
+            targetDarkTexture = project.appearanceBackgroundTextures?[.dark]
         } else {
             targetTexture = nil
+            targetDarkTexture = nil
         }
         applyBackgroundStateTransition(
             to: targetBase,
             texture: targetTexture,
-            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            darkTexture: targetDarkTexture,
             fillMode: targetMode,
             sampledName: isLegacyMaterial ? nil : sampledTextureName,
             undoManager: undoManager,

@@ -304,6 +304,38 @@ struct AppleIconBundleCodecTests {
         #expect(reconstructed.foregroundLayers.count == 1)
         #expect(reconstructed.background == .fullBleedImage(assetPath: lightBGName))
         #expect(reconstructed.appearanceBackgrounds[.dark] == .fullBleedImage(assetPath: darkBGName))
+
+        // Caller-supplied preset asset is preserved when texture intensity is 0 and not overwritten when intensity > 0.
+        let customPresetBytes = try makeSquarePNG(size: 128, r: 0.9, g: 0.1, b: 0.1, a: 1.0)
+        var legacyPresetProj = IconProject(
+            name: "PreservePreset",
+            canvasSize: 128,
+            background: .proceduralMaterial(.editorialPaper),
+            foregroundLayers: [ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.72)]
+        )
+        legacyPresetProj.backgroundTexture = BackgroundTextureSpec(kind: .paperGrain, intensity: 0.0)
+        let zeroBundle = try AppleIconBundleCodec.makeBundle(
+            from: legacyPresetProj,
+            assets: ["fg_mark.png": fgPNG, "bg_editorial_paper.png": customPresetBytes]
+        )
+        #expect(zeroBundle.assets["bg_editorial_paper.png"] == customPresetBytes)
+
+        legacyPresetProj.backgroundTexture = BackgroundTextureSpec(kind: .paperGrain, intensity: 0.5)
+        let activeBundle = try AppleIconBundleCodec.makeBundle(
+            from: legacyPresetProj,
+            assets: ["fg_mark.png": fgPNG, "bg_editorial_paper.png": customPresetBytes]
+        )
+        #expect(activeBundle.assets["bg_editorial_paper.png"] == customPresetBytes)
+        #expect(activeBundle.manifest.groups.last?.layers.first?.imageName != "bg_editorial_paper.png")
+
+        // Missing dark-only customImage texture asset fails loudly in IconExportSource.
+        var badDark = IconProject(name: "MissingDarkTex", canvasSize: 64)
+        badDark.appearanceBackgroundTextures = [
+            .dark: BackgroundTextureSpec(kind: .customImage, intensity: 0.5, assetPath: "missing_dark.png")
+        ]
+        #expect(throws: CrossPlatformExporterError.missingAsset("missing_dark.png")) {
+            _ = try IconExportSource(project: badDark, assets: [:], canvasSize: 64)
+        }
     }
 
     // MARK: - Helpers

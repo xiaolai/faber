@@ -197,7 +197,7 @@ public struct IconExportSource: @unchecked Sendable {
         if faber_icon_variant_v1(0, dark != nil, false) == 1, let darkStyle = dark {
             resolvedDarkBackground = try resolveBackground(darkStyle, darkTexture)
         } else if darkTexture != nil {
-            resolvedDarkBackground = try? resolveBackground(.solid(.obsidianBase), darkTexture)
+            resolvedDarkBackground = try resolveBackground(.solid(.obsidianBase), darkTexture)
         } else {
             resolvedDarkBackground = try? MaterialPresets.generateSolidImage(
                 color: .obsidianBase,

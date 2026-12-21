@@ -378,7 +378,7 @@ struct SidebarView: View {
                     spacing: StudioMetrics.spaceSMTight
                 ) {
                     ForEach(BackgroundFillPalette.textureOverlaySwatches) { texture in
-                        let selected = viewModel.project.backgroundTexture?.kind == texture.id
+                        let selected = viewModel.activeTextureKind == texture.id
                         Button {
                             viewModel.selectTextureKind(texture.id, undoManager: undoManager)
                         } label: {

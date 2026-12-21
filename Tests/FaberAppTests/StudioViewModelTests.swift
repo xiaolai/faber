@@ -426,21 +426,53 @@ struct StudioViewModelTests {
         #expect(vm.project.backgroundTexture == nil)
         #expect(vm.project.background == .gradient(sapphire.spec))
 
-        // 5. Legacy proceduralMaterial decomposes cleanly when Texture is toggled
+        // 5. Legacy proceduralMaterial exposes its built-in texture immediately and promotes cleanly on edit
         vm.selectPreset(.editorialPaper)
         #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
+        #expect(vm.isTextureEnabled == true)
+        #expect(vm.activeTextureKind == .paperGrain)
+        #expect(vm.activeTextureIntensity == BackgroundTextureSpec.defaultIntensity)
         undoManager.beginUndoGrouping()
-        vm.setTextureEnabled(true, undoManager: undoManager)
+        vm.setTextureEnabled(false, undoManager: undoManager)
         undoManager.endUndoGrouping()
         if case .gradient = vm.project.background {} else {
-            Issue.record("Expected legacy editorialPaper to promote to gradient base")
+            Issue.record("Expected legacy editorialPaper to promote to gradient base when toggled OFF")
         }
-        #expect(vm.project.backgroundTexture?.kind == .paperGrain)
+        #expect(vm.project.backgroundTexture == nil)
+        #expect(vm.isTextureEnabled == false)
         undoManager.undo()
         #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
         #expect(vm.project.backgroundTexture == nil)
+        #expect(vm.isTextureEnabled == true)
 
-        // 6. SidebarView renders cleanly across all 3 base fill modes with texture ON
+        // 6. Disabling texture clears dark appearance texture override; Undo restores both
+        vm.selectGradientSwatch(sapphire)
+        vm.project.backgroundTexture = BackgroundTextureSpec(kind: .brushedTitanium, intensity: 0.5)
+        vm.project.appearanceBackgroundTextures = [
+            .dark: BackgroundTextureSpec(kind: .paperGrain, intensity: 0.4)
+        ]
+        undoManager.beginUndoGrouping()
+        vm.setTextureEnabled(false, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.project.backgroundTexture == nil)
+        #expect(vm.project.appearanceBackgroundTextures == nil)
+        #expect(vm.isTextureEnabled == false)
+        undoManager.undo()
+        #expect(vm.project.backgroundTexture?.kind == .brushedTitanium)
+        #expect(vm.project.appearanceBackgroundTextures?[.dark]?.kind == .paperGrain)
+
+        // 7. Image mode without a sampled asset opens picker instead of desyncing UI from document
+        vm.lastSampledTextureAssetPath = nil
+        vm.isSamplingBackground = false
+        vm.setBackgroundFillMode(.image)
+        #expect(vm.isSamplingBackground == true)
+        #expect(vm.backgroundFillMode == .gradient)
+
+        // 8. SidebarView renders cleanly across all 3 base fill modes with texture ON
+        vm.isSamplingBackground = false
+        let sampleImg = try MaterialPresets.generateSolidImage(color: .obsidianBase, canvasSize: 32)
+        vm.assets["bg_sampled_test.png"] = try LayerNormalizer.pngData(from: sampleImg)
+        vm.lastSampledTextureAssetPath = "bg_sampled_test.png"
         vm.setTextureEnabled(true)
         for mode in BackgroundFillMode.allCases {
             vm.setBackgroundFillMode(mode)
