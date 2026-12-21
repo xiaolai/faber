@@ -72,7 +72,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "cc0dfdd3919f71a4a27c65bf3474a961f75f7502cf16b65bac7f802b6355b85d"
+    "sha256": "aa4d6fd594a1cf377f464421177fb9458c2fcffcd91b4f2edfbca7b0683be544"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",

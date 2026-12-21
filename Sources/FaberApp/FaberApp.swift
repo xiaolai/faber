@@ -1307,11 +1307,11 @@ struct FaberMainWindowView: View {
         fromExternal: Bool
     ) {
         let priorContext = workbenchViewModel.projectContext
-        workbenchViewModel.pngReview = nil
         workbenchViewModel.loadProject(at: url)
         guard workbenchViewModel.projectLoadError == nil || workbenchViewModel.projectContext != priorContext else {
             return
         }
+        workbenchViewModel.pngReview = nil
         studioViewModel.syncFromWorkbenchProject(
             name: workbenchViewModel.projectDisplayName,
             bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
