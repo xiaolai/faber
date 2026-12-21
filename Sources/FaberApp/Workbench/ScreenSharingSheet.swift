@@ -170,6 +170,8 @@ struct ScreenSharingSheet: View {
                 }
                 vncPassword = ""
                 dismiss()
+            } catch is CancellationError {
+                return
             } catch let rfbError as RealMachineRFBError {
                 suggestExternalFallback = rfbError.suggestScreenSharingFallback
                 failure = rfbError.localizedDescription

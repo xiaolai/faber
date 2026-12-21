@@ -40,7 +40,7 @@ provision:
       if [ -f /etc/faber-desktop ]; then
         test "$(cat /etc/faber-desktop)" = "$desktop"
         if [ -f /etc/faber-native-shell ]; then
-          if ! grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null || [ -x /usr/sbin/seatd ]; then exit 0; fi
+          if ! grep -qi qemu /sys/class/dmi/id/sys_vendor 2>/dev/null || command -v seatd >/dev/null 2>&1 || [ -x /usr/bin/seatd ]; then exit 0; fi
         fi
       fi
       export DEBIAN_FRONTEND=noninteractive
@@ -94,7 +94,9 @@ provision:
         override=/etc/systemd/system/seatd.service.d/faber.conf
         sudo -n mkdir -p "$(dirname "$override")"
         if [ ! -f "$override" ]; then
-          printf '[Service]\nEnvironment=SEATD_VTBOUND=0\nExecStart=\nExecStart=/usr/sbin/seatd -g %s\n' "$(id -gn)" | sudo -n tee "$override" >/dev/null
+          seatd_bin="$(command -v seatd || { [ -x /usr/bin/seatd ] && echo /usr/bin/seatd; } || { [ -x /usr/sbin/seatd ] && echo /usr/sbin/seatd; } || true)"
+          test -n "$seatd_bin" || { echo "seatd binary not found" >&2; exit 1; }
+          printf '[Service]\nEnvironment=SEATD_VTBOUND=0\nExecStart=\nExecStart=%s -g %s\n' "$seatd_bin" "$(id -gn)" | sudo -n tee "$override" >/dev/null
           sudo -n systemctl daemon-reload
           sudo -n systemctl enable seatd
           sudo -n systemctl restart seatd

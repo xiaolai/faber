@@ -1,6 +1,6 @@
 import CryptoKit
 import Foundation
-import FaberRuntime
+@testable import FaberRuntime
 import Testing
 
 @Suite("Qualified desktop drivers and target provisioning")
@@ -423,5 +423,73 @@ struct QualifiedDesktopAndProvisionTests {
             executableURL: helperExe
         )
         #expect(exeResolved?.resolvingSymlinksInPath() == appResources.resolvingSymlinksInPath())
+    }
+
+    @Test("P1-12: LimaBackend.setup verifies existing desktop guest vmType when caller omitted requireBackend")
+    func limaSetupReverifiesExistingDesktopBackendWhenNil() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        func makeBackend(vmType: String) -> (LimaBackend, RecordingExecutor) {
+            let executor = RecordingExecutor()
+            executor.handler = { spec in
+                if spec.executable == "which", spec.arguments == ["limactl"] {
+                    return .init(exitCode: 0, stdoutString: "/opt/homebrew/bin/limactl\n")
+                }
+                if spec.executable.hasSuffix("limactl"), spec.arguments.first == "--version" {
+                    return .init(exitCode: 0, stdoutString: "limactl version 1.0.0")
+                }
+                if spec.executable.hasSuffix("limactl"), spec.arguments.prefix(2) == ["list", "--json"] {
+                    let row = #"{"name":"faber-linux-gnome","status":"running","vmType":"\#(vmType)","memory":4294967296}"#
+                    return .init(exitCode: 0, stdoutString: row + "\n")
+                }
+                if spec.executable.hasSuffix("limactl"), spec.arguments.first == "shell" {
+                    return .init(exitCode: 0, stdoutString: "gnome\n")
+                }
+                return .init(exitCode: 0)
+            }
+            return (LimaBackend(executor: executor, vmRootDirectory: root), executor)
+        }
+        var metaWrites = 0
+        let writeMeta: (URL, String, LivePlatform, String, UInt64, [String: String]?) throws -> Void = { _, _, _, _, _, _ in
+            metaWrites += 1
+        }
+        let (qemuBackend, qemuExec) = makeBackend(vmType: "qemu")
+        let receipt = try qemuBackend.setup(
+            vmName: "faber-linux-gnome",
+            image: nil,
+            cpus: 4,
+            memoryGiB: 4,
+            diskGiB: 30,
+            checkpointable: false,
+            existing: VMInventoryGuest(state: "running", memoryBytes: 4 << 30, vmType: nil),
+            reservedRAM: 4 << 30,
+            writeMetadata: writeMeta
+        )
+        #expect(receipt.ok)
+        #expect(metaWrites == 1)
+        #expect(qemuExec.commands.contains { $0.displayString.contains("limactl list --json faber-linux-gnome") })
+
+        let (vzBackend, _) = makeBackend(vmType: "vz")
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try vzBackend.setup(
+                vmName: "faber-linux-gnome",
+                image: nil,
+                cpus: 4,
+                memoryGiB: 4,
+                diskGiB: 30,
+                checkpointable: false,
+                existing: VMInventoryGuest(state: "running", memoryBytes: 4 << 30, vmType: nil),
+                reservedRAM: 4 << 30,
+                writeMetadata: writeMeta
+            )
+        }
+    }
+
+    @Test("P1-17: Linux desktop stack resolves seatd dynamically instead of hardcoding /usr/sbin/seatd")
+    func linuxDesktopTemplateResolvesSeatdBinary() throws {
+        let yaml = try String(contentsOf: packageRoot().appending(path: "stacks/linux/faber-linux-desktop.yaml"), encoding: .utf8)
+        #expect(!yaml.contains("ExecStart=/usr/sbin/seatd"))
+        #expect(yaml.contains("command -v seatd"))
+        #expect(yaml.contains("/usr/bin/seatd"))
     }
 }

@@ -503,9 +503,10 @@ extension DaemonRouter {
         let matches = try entry.scheduler.store.activeRecords().filter {
             $0.processIdentity == current.session && $0.platform == current.platform && $0.state.holdsResources
         }
+        let recordIsLocal = matches.first.map { $0.host == "local" } ?? (outcome == .externalDetached)
         let plan = faber_resource_stop_plan_v1(
             outcomeCode, current.platform == .web, hasCoveringPeer,
-            UInt64(matches.count), matches.first?.host == "local"
+            UInt64(matches.count), recordIsLocal
         )
         if plan.status == 1 {
             throw JSONRPCError.offline("Guest exit was not verified. The RAM reservation remains active.")

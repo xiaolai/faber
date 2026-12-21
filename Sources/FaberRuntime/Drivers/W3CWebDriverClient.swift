@@ -1158,6 +1158,8 @@ public actor W3CWebDriverClient {
                 if let nextWheel, consoleLifetimes[sessionId] == lifetime {
                     safariWheels[lifetime] = nextWheel
                 }
+                // finishBalancedActions skips DELETE /actions while safariWheels[lifetime] is active
+                // so Safari neither resets its wheel offset nor sends an inverse scroll undo.
                 await finishBalancedActions(session)
             }
         default: throw AgentContractError.invalid("Unsupported browser input.")

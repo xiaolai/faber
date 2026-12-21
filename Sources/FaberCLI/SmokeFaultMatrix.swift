@@ -28,6 +28,7 @@ struct SmokeFaultMatrix {
         let verdict: SmokeVerdict
         let parityRequested: Bool
         let faultMatrixRequested: Bool
+        let parityTransport: String?
         let parityHappyPath: WorkbenchSmoke.Report?
         let statusTaxonomyChecks: [CaseResult]
         let faultScenarios: [CaseResult]
@@ -63,17 +64,18 @@ struct SmokeFaultMatrix {
         let runtimeFaults = faultMatrix ? runExtendedRuntimeFaultChecks() : []
 
         var allCases = taxonomyChecks + scenarios + runtimeFaults
+        let parityTransport = parity ? "daemon-unix-socket-in-memory-web" : nil
         if let parityReport {
             allCases.insert(
                 CaseResult(
                     index: 0,
                     id: "parity_happy_path_e2e",
-                    name: "Full 16-stage GUI/CLI/MCP parity happy-path smoke chain",
+                    name: "Full 16-stage daemon/CLI/MCP parity chain (isolated faberd Unix sockets, in-memory web driver)",
                     verdict: parityReport.verdict,
                     ok: parityReport.ok,
                     expectedFailureObserved: false,
                     errorCode: parityReport.errorCodes.first,
-                    detail: "steps=\(parityReport.steps.count) verdict=\(parityReport.verdict.rawValue) leaked=\(parityReport.leakedResources.count)"
+                    detail: "transport=daemon-unix-socket-in-memory-web steps=\(parityReport.steps.count) verdict=\(parityReport.verdict.rawValue) leaked=\(parityReport.leakedResources.count); live targets use 'faber target smoke <id> --manifest <path>'"
                 ),
                 at: 0
             )
@@ -104,6 +106,7 @@ struct SmokeFaultMatrix {
             verdict: verdict,
             parityRequested: parity,
             faultMatrixRequested: faultMatrix,
+            parityTransport: parityTransport,
             parityHappyPath: parityReport,
             statusTaxonomyChecks: taxonomyChecks,
             faultScenarios: scenarios,
@@ -147,8 +150,8 @@ struct SmokeFaultMatrix {
     }
 
     static func runParityHappyPath() throws -> WorkbenchSmoke.Report {
-        let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("faber-smoke-parity-\(UUID().uuidString)", isDirectory: true)
+        // Keep the socket root short so Unix sun_path stays well under macOS's 104-byte limit.
+        let tempDir = URL(fileURLWithPath: "/tmp/fp-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
@@ -158,6 +161,10 @@ struct SmokeFaultMatrix {
         project:
           id: parity-smoke
           name: Parity Smoke
+        platforms:
+          web:
+            baseline: "2026"
+            wcag: "2.2"
         targets:
           web:
             platform: web
@@ -179,142 +186,32 @@ struct SmokeFaultMatrix {
             theme: light
         """
         try manifestYAML.write(to: manifestURL, atomically: true, encoding: .utf8)
+        _ = try EraCommands.lock(project: tempDir.path, json: true)
 
-        var activeSession: String?
-        var epoch: UInt64 = 1
-        var snapshotCounter = 0
-        var freezeToken: String?
-        var annotations: [ConsoleAnnotation] = []
-        var openPreviewStreams = 0
+        let paths = DaemonPaths(rootURL: tempDir.appendingPathComponent("d", isDirectory: true))
+        let service = try FaberDaemonService.makeInMemoryParityService(paths: paths)
+        try service.start()
+        defer { service.stop() }
 
-        let smoke = WorkbenchSmoke(
-            rpc: { method, params, _ in
-                let fields = try params.decode([String: JSONValue].self)
-                switch method {
-                case "session.list":
-                    let list: [JSONValue] = activeSession.map {
-                        [.object(["session": .string($0), "targetId": .string("web")])]
-                    } ?? []
-                    return .object(["sessions": .array(list)])
-                case "session.start":
-                    activeSession = "parity-session-1"
-                    epoch = 1
-                    return .object([
-                        "session": .string("parity-session-1"),
-                        "targetId": .string("web"),
-                        "platform": .string("web"),
-                        "status": .string("running"),
-                        "epoch": .unsigned(epoch),
-                    ])
-                case "preview.input":
-                    guard freezeToken == nil else {
-                        throw JSONRPCError(code: -32602, message: "Input blocked while annotation overlay is active")
-                    }
-                    let req = try params.decode(PreviewInputRequest.self)
-                    return .object([
-                        "dispatched": .bool(true),
-                        "effect": .string("unverified"),
-                        "session": .string(req.session),
-                        "epoch": .unsigned(req.epoch),
-                        "seq": .unsigned(req.epoch),
-                    ])
-                case "target.set":
-                    epoch += 1
-                    let hex = String(repeating: epoch % 2 == 0 ? "a" : "b", count: 64)
-                    return .object([
-                        "resultsBySession": .object([
-                            "parity-session-1": .object([
-                                "epoch": .unsigned(epoch),
-                                "status": .string("settled"),
-                                "frameSha256": .string(hex),
-                            ])
-                        ])
-                    ])
-                case "inspect", "re-inspect":
-                    snapshotCounter += 1
-                    let frame = try InspectFrame(
-                        clean: InspectImage(image: "frame-\(snapshotCounter).png", px: [1, 1]),
-                        unit: .csspx,
-                        toPx: [1, 0, 0, 1, 0, 0],
-                        captureKind: .settledStill
-                    )
-                    let routeURL = epoch == 2 ? "http://parity.local/" : "http://parity.local/settings?tab=general"
-                    return try JSONValue(encoding: InspectObservation(
-                        session: "parity-session-1",
-                        epoch: epoch,
-                        snapshot: "snap-\(snapshotCounter)",
-                        revision: UInt64(snapshotCounter),
-                        platform: .web,
-                        routeObserved: routeURL,
-                        observedURLSHA256: WebDriver.urlDigest(routeURL),
-                        frame: frame,
-                        nodes: [],
-                        consistency: .instrumented,
-                        settle: .stable
-                    ))
-                case "audit.run":
-                    return try JSONValue(encoding: AuditReceipt(platform: .web, findings: []))
-                case "overlay.activate":
-                    freezeToken = "freeze-tok-\(epoch)"
-                    return try JSONValue(encoding: ConsoleOverlayState(
-                        session: "parity-session-1", epoch: epoch, token: freezeToken, seq: epoch,
-                        image: samplePNG, width: 1, height: 1, notes: annotations
-                    ))
-                case "annotation.create":
-                    let req = try params.decode(ConsoleOverlayRequest.self)
-                    guard req.token == freezeToken, let tok = freezeToken else {
-                        throw JSONRPCError(code: -32602, message: "Invalid freeze token")
-                    }
-                    let note = ConsoleAnnotation(
-                        id: "pin-\(annotations.count + 1)",
-                        seq: epoch,
-                        x: req.x ?? 0.25,
-                        y: req.y ?? 0.30,
-                        width: req.width,
-                        height: req.height,
-                        note: req.note ?? "Pin",
-                        digest: String(repeating: "c", count: 64),
-                        token: tok
-                    )
-                    annotations.append(note)
-                    return try JSONValue(encoding: ConsoleOverlayState(
-                        session: "parity-session-1", epoch: epoch, token: tok, seq: epoch,
-                        image: samplePNG, width: 1, height: 1, notes: annotations
-                    ))
-                case "overlay.dismiss":
-                    freezeToken = nil
-                    return try JSONValue(encoding: ConsoleOverlayState(
-                        session: "parity-session-1", epoch: epoch, token: nil, seq: epoch,
-                        image: nil, width: 0, height: 0, notes: annotations
-                    ))
-                case "annotation.list", "annotation.replay":
-                    return try JSONValue(encoding: ConsoleOverlayState(
-                        session: "parity-session-1", epoch: epoch, token: freezeToken, seq: epoch,
-                        image: nil, width: 1, height: 1, notes: annotations
-                    ))
-                case "session.stop":
-                    guard fields["session"] == .string("parity-session-1") else {
-                        throw JSONRPCError(code: -32602, message: "Unknown session")
-                    }
-                    activeSession = nil
-                    return .object(["ok": .bool(true)])
-                default:
-                    throw JSONRPCError(code: -32601, message: "Unexpected RPC \(method)")
-                }
-            },
-            subscribe: { session in
-                openPreviewStreams += 1
-                return DeterministicPreview(
-                    session: session,
-                    epochProvider: { epoch },
-                    onClose: { openPreviewStreams = max(0, openPreviewStreams - 1) },
-                    failClose: false
-                )
-            },
-            observeRuntimeErrors: {
-                openPreviewStreams == 0 ? (0, []) : (1, ["leaked preview stream count=\(openPreviewStreams)"])
+        let client = FaberDaemonClient(paths: paths, timeout: 30)
+        let smoke = WorkbenchSmoke.forClient(client) {
+            guard let health = try? client.call("daemon.health", params: .object([:]), autoLaunch: false, timeout: 10),
+                  case .object(let fields) = health else {
+                return (1, ["daemon.health unreachable"])
             }
-        )
+            var errors: [String] = []
+            if case .array(let list) = fields["runtimeErrors"] {
+                for entry in list {
+                    if case .string(let message) = entry { errors.append(message) }
+                }
+            }
+            let guiCount: Int
+            if case .integer(let n) = fields["guiActiveErrorCount"] { guiCount = Int(n) } else { guiCount = 0 }
+            let healthStatus: String
+            if case .string(let s) = fields["healthStatus"] { healthStatus = s } else { healthStatus = "FAIL" }
+            if healthStatus == "FAIL" && errors.isEmpty { errors.append("daemon.health reported FAIL") }
+            return (guiCount, errors)
+        }
         return try smoke.runParityChain(id: "web", path: manifestURL.path)
     }
 

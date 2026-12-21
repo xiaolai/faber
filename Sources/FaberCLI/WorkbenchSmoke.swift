@@ -187,18 +187,24 @@ struct WorkbenchSmoke {
     }
 
     static var live: Self {
-        let client = FaberDaemonClient.forEnvironment()
-        return Self(
+        forClient(FaberDaemonClient.forEnvironment()) {
+            let wall = (try? LiveWallStateStore().errorsReport(limit: 10)) ?? .empty()
+            var errors: [String] = []
+            if let readError = wall.readError, !readError.isEmpty { errors.append("gui.state: \(readError)") }
+            if let last = wall.lastErrorMessage, !last.isEmpty { errors.append("gui.banner: \(last)") }
+            for err in wall.platformErrors { errors.append("gui.\(err.platform.rawValue): \(err.message)") }
+            return (wall.activeErrorCount + (wall.workbench?.errorCount ?? 0), errors)
+        }
+    }
+
+    static func forClient(
+        _ client: FaberDaemonClient,
+        observeRuntimeErrors: @escaping () -> (guiErrorCount: Int, runtimeErrors: [String]) = { (0, []) }
+    ) -> Self {
+        Self(
             rpc: { try client.call($0, params: $1, autoLaunch: false, timeout: $2) },
             subscribe: { PreviewReader(try client.subscribe(session: $0, codecPref: "jpeg", maxFps: 30)) },
-            observeRuntimeErrors: {
-                let wall = (try? LiveWallStateStore().errorsReport(limit: 10)) ?? .empty()
-                var errors: [String] = []
-                if let readError = wall.readError, !readError.isEmpty { errors.append("gui.state: \(readError)") }
-                if let last = wall.lastErrorMessage, !last.isEmpty { errors.append("gui.banner: \(last)") }
-                for err in wall.platformErrors { errors.append("gui.\(err.platform.rawValue): \(err.message)") }
-                return (wall.activeErrorCount + (wall.workbench?.errorCount ?? 0), errors)
-            }
+            observeRuntimeErrors: observeRuntimeErrors
         )
     }
 
@@ -336,10 +342,14 @@ struct WorkbenchSmoke {
             var lastSnapshot = ""
             let sortedRoutes = requests.routes.keys.sorted()
             for routeKey in sortedRoutes {
-                let change = try requests.change(session: started.session, route: routeKey)
-                let setReply = try rpc("target.set", change.params, change.timeout).decode(SetEnvelope.self)
+                let setParams: JSONValue = .object([
+                    "session": .string(started.session),
+                    "routeId": .string(routeKey),
+                ])
+                let setReply = try rpc("target.set", setParams, 30).decode(SetEnvelope.self)
                 guard let result = setReply.resultsBySession[started.session], result.epoch > currentEpoch, result.status == "settled" else {
-                    record("target.set", route: routeKey, false, "Missing or unsettled route change", code: "TARGET_SET_FAILED")
+                    let actual = setReply.resultsBySession[started.session].map { "status=\($0.status) epoch=\($0.epoch) prev=\(currentEpoch)" } ?? "missing"
+                    record("target.set", route: routeKey, false, "Missing or unsettled route change (\(actual))", code: "TARGET_SET_FAILED")
                     throw SmokeFailure("target.set failed")
                 }
                 currentEpoch = result.epoch
@@ -368,14 +378,16 @@ struct WorkbenchSmoke {
                     "session": .string(started.session), "snapshot": .string(obs.snapshot)
                 ]), 90).decode(FaberProtocol.AuditReceipt.self)
                 guard audit.platform == requests.target.platform, audit.status == .pass, audit.exitCode == 0 else {
-                    record("audit.run", route: routeKey, false, "Audit status=\(audit.status.rawValue)", code: "AUDIT_FAILED")
+                    let reason = audit.skipReason ?? audit.findings.filter(\.isBlocking).map(\.ruleId).joined(separator: ",")
+                    record("audit.run", route: routeKey, false, "Audit status=\(audit.status.rawValue) (\(reason))", code: "AUDIT_FAILED")
                     throw SmokeFailure("Audit failed")
                 }
                 record("audit.run", route: routeKey, true, "pass findings=\(audit.findings.count)")
             }
 
             // 8. Activate annotation layer (⇧⌘A)
-            let activateReq = ConsoleOverlayRequest(session: started.session, epoch: currentEpoch)
+            let annotationEpoch = currentEpoch
+            let activateReq = ConsoleOverlayRequest(session: started.session, epoch: annotationEpoch)
             let activated = try rpc("overlay.activate", JSONValue(encoding: activateReq), 15).decode(ConsoleOverlayState.self)
             guard let token = activated.token, !token.isEmpty else {
                 record("overlay.activate", false, "Annotation overlay did not return a freeze token", code: "OVERLAY_ACTIVATE_FAILED")
@@ -412,8 +424,11 @@ struct WorkbenchSmoke {
 
             // 11. Mutate target & 12. Re-inspect
             if let mutateRoute = sortedRoutes.first {
-                let mutateChange = try requests.change(session: started.session, route: mutateRoute)
-                let mutated = try rpc("target.set", mutateChange.params, mutateChange.timeout).decode(SetEnvelope.self)
+                let mutateParams: JSONValue = .object([
+                    "session": .string(started.session),
+                    "routeId": .string(mutateRoute),
+                ])
+                let mutated = try rpc("target.set", mutateParams, 30).decode(SetEnvelope.self)
                 guard let result = mutated.resultsBySession[started.session], result.epoch > currentEpoch else {
                     record("target.mutate", route: mutateRoute, false, "Target mutation failed", code: "TARGET_MUTATE_FAILED")
                     throw SmokeFailure("Target mutate failed")
@@ -424,7 +439,7 @@ struct WorkbenchSmoke {
                 let reinspectReq = try InspectRequest(session: started.session, epoch: currentEpoch, interactive: false, som: false,
                                                       timeoutMs: WorkbenchWorkflow.inspectionTimeoutMs,
                                                       includeURLDigest: requests.target.platform == .web ? true : nil)
-                let reinspect = try rpc("re-inspect", JSONValue(encoding: reinspectReq), 30).decode(InspectObservation.self)
+                let reinspect = try rpc("inspect", JSONValue(encoding: reinspectReq), 30).decode(InspectObservation.self)
                 guard reinspect.epoch == currentEpoch, reinspect.snapshot != lastSnapshot, reinspect.isGradable else {
                     record("re-inspect", route: mutateRoute, false, "Re-inspection did not confirm fresh state", code: "REINSPECT_FAILED")
                     throw SmokeFailure("Re-inspect failed")
@@ -445,7 +460,7 @@ struct WorkbenchSmoke {
                 record("reconnect", false, "Reconnected stream delivered stale frame", code: "RECONNECT_STALE_FRAME")
                 throw SmokeFailure("Reconnect stale frame")
             }
-            let historyReq = ConsoleOverlayRequest(session: started.session, epoch: currentEpoch)
+            let historyReq = ConsoleOverlayRequest(session: started.session, epoch: annotationEpoch, token: token)
             let history = try rpc("annotation.list", JSONValue(encoding: historyReq), 15).decode(ConsoleOverlayState.self)
             guard !history.notes.isEmpty else {
                 record("reconnect", false, "Annotation history missing after reconnect", code: "HISTORY_RESTORE_FAILED")

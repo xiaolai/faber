@@ -90,7 +90,9 @@ extension MobileObservationTests {
                       "-c", "android.intent.category.LAUNCHER", "-n", "org.example.app/.Main"]
         ])
         let absent = executor(["TestFold", "No activity found", "TestFold"])
-        try AndroidLiveAdapter(executor: absent).launchInstalledApp(android(), selection: serial, app: app)
+        #expect(throws: LiveRuntimeError.self) {
+            try AndroidLiveAdapter(executor: absent).launchInstalledApp(android(), selection: serial, app: app)
+        }
         #expect(absent.executedSpecs.count == 3)
         for response in ["", "org.other.app/.Main", app + "/", app + "/.Main -d other", app + "/.A;B", app + "/.A/B"] {
             let mock = executor(["TestFold", response, "TestFold"])

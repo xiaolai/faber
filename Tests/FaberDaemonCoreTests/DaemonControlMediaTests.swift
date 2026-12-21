@@ -19,6 +19,124 @@ struct DaemonControlMediaTests {
         _ = try router.handle("media.subscribe", params)
     }
 
+    @Test("P1-5: media.subscribe records downgraded .sampledPreview in ledger when preview frame arrives as .settledStill")
+    func subscribeRecordsDowngradedSampledPreviewInLedger() throws {
+        struct SettledNative: NativeObservationDriver {
+            let png: Data
+            func frame(_ session: LiveSession) throws -> NativeFrame {
+                NativeFrame(png: png, scale: 2, captureKind: .settledStill)
+            }
+            func tree(_ session: LiveSession) throws -> [RawAccessibilityNode] { [] }
+            func logs(_ session: LiveSession) throws -> [WebConsoleLine] { [] }
+            func send(_ action: LiveInputAction, session: LiveSession) throws {}
+        }
+        let root = URL(fileURLWithPath: "/tmp/faber-p15-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = DaemonPaths(rootURL: root)
+        let png = try #require(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+        let runtime = RuntimeSessions(paths: paths, nativeDriver: SettledNative(png: png))
+        let router = try DaemonRouter(paths: paths, runtime: runtime)
+        defer { router.media.stop() }
+
+        let session = try router.ledger.startSession(
+            targetId: "ios-sim",
+            platform: .ios,
+            device: "booted",
+            captureKind: .continuousVideo
+        )
+        let live = LiveSession(
+            sessionId: session.session,
+            platform: .ios,
+            device: "booted",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "2026-12-21T00:00:00Z",
+            metadata: ["udid": "00000000-0000-0000-0000-000000000001"]
+        )
+        let sessionsFile = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json")
+        try FileManager.default.createDirectory(at: sessionsFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode([live]).write(to: sessionsFile)
+
+        let reply = try router.handle("media.subscribe", .object([
+            "session": .string(session.session),
+            "binding": .string("token"),
+        ]))
+        guard case .object(let fields) = reply, case .string(let token) = fields["streamToken"] else {
+            Issue.record("Expected streamToken in media.subscribe reply")
+            return
+        }
+        router.media.detach(token)
+        let persisted = try #require(router.ledger.sessions().first { $0.session == session.session })
+        #expect(persisted.captureKind == .sampledPreview)
+    }
+
+    @Test("P1-6: media.subscribe enforces capture capability before capturing first frame")
+    func subscribeRejectsWhenCaptureCapabilityQuarantined() throws {
+        let root = URL(fileURLWithPath: "/tmp/faber-p16-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = DaemonPaths(rootURL: root)
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        defer { router.media.stop() }
+        let session = try router.ledger.startSession(targetId: "ios-sim", platform: .ios, device: "booted")
+        let reqs = CanaryRequirements(.ios)
+        let captureChecks = CapabilityOperation.capture.requirements(for: .ios)
+        let quarantined = Array(captureChecks).sorted()
+        try router.ledger.saveRuntimeCapability(RuntimeCapability(
+            platform: .ios,
+            fingerprint: String(repeating: "a", count: 64),
+            checkedAt: "2026-12-21T00:00:00Z",
+            status: "INCOMPATIBLE",
+            passed: reqs.all.subtracting(captureChecks).sorted(),
+            quarantined: quarantined,
+            remediation: nil
+        ))
+        #expect(throws: JSONRPCError.self) {
+            _ = try router.handle("media.subscribe", .object([
+                "session": .string(session.session),
+                "binding": .string("token"),
+            ]))
+        }
+    }
+
+    @Test("P1-7: media.subscribe without registered native guest enforces inspect fallback capability")
+    func subscribeWithoutNativeGuestFallsBackToInspect() throws {
+        let root = URL(fileURLWithPath: "/tmp/faber-p17-\(UUID().uuidString.prefix(8))")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let paths = DaemonPaths(rootURL: root)
+        let router = try DaemonRouter(paths: paths, runtime: RuntimeSessions(paths: paths))
+        defer { router.media.stop() }
+        let session = try router.ledger.startSession(targetId: "android-emu", platform: .android, device: "emulator-5554")
+        let reqs = CanaryRequirements(.android)
+        let inspectOnly = CapabilityOperation.inspect.requirements(for: .android)
+            .subtracting(CapabilityOperation.capture.requirements(for: .android))
+        try router.ledger.saveRuntimeCapability(RuntimeCapability(
+            platform: .android,
+            fingerprint: String(repeating: "b", count: 64),
+            checkedAt: "2026-12-21T00:00:00Z",
+            status: "INCOMPATIBLE",
+            passed: reqs.all.subtracting(inspectOnly).sorted(),
+            quarantined: inspectOnly.sorted(),
+            remediation: nil
+        ))
+        do {
+            _ = try router.handle("media.subscribe", .object([
+                "session": .string(session.session),
+                "binding": .string("token"),
+            ]))
+            Issue.record("Expected inspect fallback capability denial when nativeGuest is missing")
+        } catch let error as JSONRPCError {
+            guard case .object(let data) = error.data else {
+                Issue.record("Expected structured capability error, got: \(error.message)")
+                return
+            }
+            #expect(data["operation"] == .string("inspect"))
+        }
+    }
+
     @Test func managedDesktopSubscriptionsKeepPublishingAfterTheInitialFrame() {
         for desktop in LinuxDesktop.allCases {
             #expect(DaemonRouter.needsPreviewProducer(.linux, device: desktop.defaultDevice))

@@ -323,6 +323,11 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    public func stop(session: LiveSession) throws -> LiveActionReceipt {
+        let conn = try connectionParams(from: session)
+        return try stop(sessionId: session.sessionId, host: conn.host, port: conn.port, proxyJump: conn.proxyJump)
+    }
+
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         try stop(sessionId: sessionId, host: host, port: nil, proxyJump: nil)
     }

@@ -51,10 +51,12 @@ def compare(model):
     indices = (14,14,13,12,12,9,9,10,10,10,10,9,9,6,21,29,9,9,8,8,9,9,8,9)
     expected = [vectors["steps"], shapes, "".join(shapes[i] for i in indices)]
     source = SOURCE.read_bytes()
+    replay_source = (HERE / "replay.rs").read_bytes()
+    model_sha = digest(Path(model).read_bytes())
     mutants = {}
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        (folder / "replay.rs").write_bytes((HERE / "replay.rs").read_bytes())
+        (folder / "replay.rs").write_bytes(replay_source)
         actual, binary = compile_and_run(folder, source)
         if actual != expected:
             raise ValueError("Unmodified Rust console diverges from frozen vectors")
@@ -71,6 +73,7 @@ def compare(model):
             mutants[name] = dict(sourceSha256=digest(changed), binarySha256=built,
                                  firstDifference=differences[0], differences=len(differences))
     return dict(sourceSha256=digest(source), vectorsSha256=VECTOR_SHA, binarySha256=binary,
+                replaySha256=digest(replay_source), modelSha256=model_sha,
                 transitionCases=4096, regionCases=40, geometryCases=24, divergences=0, rejected=mutants)
 
 
@@ -79,13 +82,22 @@ def valid_sha(value):
 
 
 def validate(receipt):
-    if not isinstance(receipt, dict) or not valid_sha(receipt.get("binarySha256")) or not isinstance(receipt.get("rejected"), dict):
+    if (not isinstance(receipt, dict)
+            or not valid_sha(receipt.get("binarySha256"))
+            or not valid_sha(receipt.get("replaySha256"))
+            or not valid_sha(receipt.get("modelSha256"))
+            or not isinstance(receipt.get("rejected"), dict)):
         raise ValueError("Invalid console digest or mutation set")
     source = SOURCE.read_bytes()
+    replay_source = (HERE / "replay.rs").read_bytes()
     frozen = FROZEN.read_bytes()
     counts = dict(transitionCases=4096, regionCases=40, geometryCases=24, divergences=0)
-    if (receipt.keys() != counts.keys() | {"sourceSha256", "vectorsSha256", "binarySha256", "rejected"}
+    expected_keys = counts.keys() | {
+        "sourceSha256", "vectorsSha256", "binarySha256", "replaySha256", "modelSha256", "rejected"
+    }
+    if (receipt.keys() != expected_keys
             or receipt["sourceSha256"] != digest(source)
+            or receipt["replaySha256"] != digest(replay_source)
             or receipt["vectorsSha256"] != VECTOR_SHA or digest(frozen) != VECTOR_SHA
             or any(type(receipt[k]) is not int or receipt[k] != n for k, n in counts.items())
             or receipt["rejected"].keys() != MUTATIONS.keys()):

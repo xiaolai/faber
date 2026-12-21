@@ -91,7 +91,7 @@ pub extern "C" fn faber_resource_stop_plan_v1(
     FaberStopPlan {
         status: STOP_PLAN_OK,
         release_host,
-        release_legacy_governor: match_count == 0,
+        release_legacy_governor: match_count == 0 && release_host,
         verified_dead: outcome == STOP_OUTCOME_STOPPED,
         detached: outcome != STOP_OUTCOME_STOPPED,
     }
@@ -198,6 +198,39 @@ mod tests {
             faber_resource_stop_plan_v1(STOP_OUTCOME_EXTERNAL_DETACHED, false, false, 1, true);
         assert_eq!(local_external.status, STOP_PLAN_OK);
         assert!(!local_external.release_host);
+        assert!(!local_external.release_legacy_governor);
+
+        // match_count == 0 MUST NOT release legacy governor reservation while local guest is detached.
+        let legacy_local_ext =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_EXTERNAL_DETACHED, false, false, 0, true);
+        assert_eq!(legacy_local_ext.status, STOP_PLAN_OK);
+        assert!(!legacy_local_ext.release_host);
+        assert!(!legacy_local_ext.release_legacy_governor);
+
+        let legacy_local_rem =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_REMOTE_DETACHED, false, false, 0, true);
+        assert_eq!(legacy_local_rem.status, STOP_PLAN_OK);
+        assert!(!legacy_local_rem.release_host);
+        assert!(!legacy_local_rem.release_legacy_governor);
+
+        let legacy_peer_detached =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_DETACHED, false, true, 0, true);
+        assert_eq!(legacy_peer_detached.status, STOP_PLAN_OK);
+        assert!(!legacy_peer_detached.release_host);
+        assert!(!legacy_peer_detached.release_legacy_governor);
+
+        // Confirmed non-local remote/external detach and web detach may release legacy governor.
+        let legacy_remote =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_REMOTE_DETACHED, false, false, 0, false);
+        assert_eq!(legacy_remote.status, STOP_PLAN_OK);
+        assert!(legacy_remote.release_host);
+        assert!(legacy_remote.release_legacy_governor);
+
+        let legacy_web =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_DETACHED, true, false, 0, true);
+        assert_eq!(legacy_web.status, STOP_PLAN_OK);
+        assert!(legacy_web.release_host);
+        assert!(legacy_web.release_legacy_governor);
 
         let unknown = faber_resource_stop_plan_v1(4, true, true, 1, false);
         assert_eq!(unknown.status, STOP_PLAN_REJECT_UNVERIFIED_EXIT);

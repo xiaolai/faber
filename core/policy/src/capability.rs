@@ -137,4 +137,168 @@ mod tests {
             5
         );
     }
+
+    #[test]
+    fn start_route_remote_and_denied_branches() {
+        // Without runtime sessions, always route to standard check.
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_LINUX, false, true, true, false, false),
+            0
+        );
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_MACOS, false, false, false, true, false),
+            0
+        );
+        // Route 4: remote macOS and remote Windows bypass standard local start check.
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_MACOS, true, false, false, true, false),
+            4
+        );
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_WINDOWS, true, false, false, true, false),
+            4
+        );
+        // Remote Windows does not take local QEMU route 5.
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_WINDOWS, true, false, false, true, true),
+            4
+        );
+        // Negative cases: local macOS, local Windows without QEMU match, remote non-managed Linux.
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_MACOS, true, false, false, false, false),
+            0
+        );
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_WINDOWS, true, false, false, false, false),
+            0
+        );
+        assert_eq!(
+            faber_capability_start_route_v1(PLATFORM_LINUX, true, false, false, true, false),
+            0
+        );
+    }
+
+    #[test]
+    fn session_route_covers_all_bypass_and_negative_branches() {
+        // Route 1: Linux console-only qemu-rfb capture bypasses only when all preconditions hold.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_LINUX, true, true, true, true, true, false, false, false
+            ),
+            1
+        );
+        // Negative: Linux NOT console-only must not bypass via route 1.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_LINUX, true, true, true, true, false, false, false, false
+            ),
+            0
+        );
+        // Negative: macOS qemu-rfb capture must not bypass via route 1.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_MACOS, true, true, true, true, true, false, false, false
+            ),
+            0
+        );
+        // Negative: missing live guest, missing vmPID, or missing runtime sessions.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_WINDOWS, true, false, true, true, false, false, false, false
+            ),
+            0
+        );
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_WINDOWS, true, true, true, false, false, false, false, false
+            ),
+            0
+        );
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_WINDOWS, false, true, true, true, false, false, false, false
+            ),
+            0
+        );
+
+        // Route 2: managed Linux preview evidence + probe (capture/inspect/act where proof_path == 1).
+        for op in [OP_CAPTURE, 2 /* inspect */, 3 /* act */] {
+            assert_eq!(
+                faber_capability_session_route_v1(
+                    op, false, PLATFORM_LINUX, true, true, false, false, false, true, true, false
+                ),
+                2
+            );
+        }
+        // Negative: managed Linux without preview falls back to standard route 0.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_LINUX, true, true, false, false, false, true, false, false
+            ),
+            0
+        );
+        // Negative: non-managed Linux with preview flag set falls back to standard route 0.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_LINUX, true, true, false, false, false, false, true, false
+            ),
+            0
+        );
+        // Negative: non-interactive/non-preview op on Linux (e.g. checkpoint=4) does not take route 2.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                4, false, PLATFORM_LINUX, true, true, false, false, false, true, true, false
+            ),
+            0
+        );
+
+        // Route 3: remote macOS/Windows interactive bypasses (capture=1, inspect=2, act=3 -> path==2).
+        for op in [OP_CAPTURE, 2, 3] {
+            assert_eq!(
+                faber_capability_session_route_v1(
+                    op, false, PLATFORM_MACOS, true, true, false, false, false, false, false, true
+                ),
+                3
+            );
+            assert_eq!(
+                faber_capability_session_route_v1(
+                    op, false, PLATFORM_WINDOWS, true, true, false, false, false, false, false, true
+                ),
+                3
+            );
+        }
+        // Route 3 allows vmPID=true on macOS, but blocks vmPID=true on Windows (local hypervisor owner).
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_MACOS, true, true, false, true, false, false, false, true
+            ),
+            3
+        );
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_WINDOWS, true, true, false, true, false, false, false, true
+            ),
+            0
+        );
+        // Negative: local (live_is_remote=false) or has_live_guest=false must never bypass via route 3.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_MACOS, true, true, false, false, false, false, false, false
+            ),
+            0
+        );
+        assert_eq!(
+            faber_capability_session_route_v1(
+                OP_CAPTURE, false, PLATFORM_WINDOWS, true, false, false, false, false, false, false, true
+            ),
+            0
+        );
+        // Negative: non-interactive op (start=0, checkpoint=4) must not take route 3.
+        assert_eq!(
+            faber_capability_session_route_v1(
+                0, false, PLATFORM_MACOS, true, true, false, false, false, false, false, true
+            ),
+            0
+        );
+    }
 }

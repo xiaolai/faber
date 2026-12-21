@@ -18,17 +18,20 @@ class CoverageTests(unittest.TestCase):
         mutants = {k: dict(sourceSha256=assurance.digest(source.replace(a.encode(), b.encode())),
                            binarySha256="d"*64, differences=1, firstDifference=0)
                    for k,(a,b) in assurance.MUTATIONS.items()}
+        replay_source = (assurance.HERE / "replay.rs").read_bytes()
         console = dict(sourceSha256=assurance.digest(source), vectorsSha256=assurance.VECTOR_SHA,
-                       binarySha256="a"*64, transitionCases=4096, regionCases=40, geometryCases=20,
+                       replaySha256=assurance.digest(replay_source), modelSha256="e"*64,
+                       binarySha256="a"*64, transitionCases=4096, regionCases=40, geometryCases=24,
                        divergences=0, rejected=mutants)
         report = dict(console=console, **hashes, uxAtlas=ux, rattleCommit=atlas["rattle_commit"], depth=8,
                       comparison=dict(ok=True, transitions=5031, searchStates=50, traceSha256="c"*64),
                       domains={k: dict(ok=True, **counts, **hashes) for k, counts in run.DOMAINS.items()})
         run.check_coverage(report)
         for path, value in [
-            ("console.binarySha256", ""), ("console.rejected.staleSave.binarySha256", "xyz"),
-            ("console.rejected.staleSave.firstDifference", 4156), ("console.rejected.staleSave.differences", True),
-            ("console.divergences", False), ("console.geometryCases", 20.0), ("console.extra", 1),
+            ("console.binarySha256", ""), ("console.replaySha256", "f"*64),
+            ("console.modelSha256", ""), ("console.rejected.staleSave.binarySha256", "xyz"),
+            ("console.rejected.staleSave.firstDifference", 4160), ("console.rejected.staleSave.differences", True),
+            ("console.divergences", False), ("console.geometryCases", 24.0), ("console.extra", 1),
             ("console.rejected.staleSave.extra", 1),
             ("console.divergences", 1), ("console.rejected", {}),
             ("console.rejected.staleSave.differences", 0), ("console.sourceSha256", "f"*64),

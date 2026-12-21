@@ -23,6 +23,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
     var pinResolutions: [String] { lock.withLock { resolutionRequests } }
     var startTargetOverride: String?
     var beforeStartReply: (@MainActor @Sendable () -> Void)?
+    var beforeConnectRFBReply: (@MainActor @Sendable () -> Void)?
     var startErrorsByTarget: [String: Error] = [:]
     var provisionReceiptByPlatform: [FaberPlatform: TargetProvisionReceipt] = [:]
     var capabilitiesAfterProvision: [FaberPlatform: DaemonRuntimeCapability] = [:]
@@ -109,6 +110,7 @@ private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @uncheck
         manifestPath: String?,
         ephemeralPassword: String?
     ) async throws -> DaemonSessionSummary {
+        await beforeConnectRFBReply?()
         let summary = lock.withLock { () -> DaemonSessionSummary in
             connectedRFBEndpoints.append((host: host, port: port))
             let targetId = "real-machine-\(host)-\(port)"
@@ -1355,5 +1357,40 @@ struct TargetLifecycleWorkbenchTests {
         #expect(vm.pendingPinDraft != nil)
         #expect(vm.pendingPinDraft?.targetId == targetId)
         #expect(vm.pinInspections[targetId] == nil)
+    }
+
+    @Test("P1-3: connectRealMachineRFB stops session and cancels if projectContext changes mid-connect")
+    func connectRealMachineRFBCleansUpOnProjectChange() async throws {
+        let bridge = MockTargetLifecycleBridge()
+        let vm = WorkbenchViewModel(manifest: try makeTestManifest(), daemonClient: bridge, userDefaults: makeIsolatedDefaults())
+        let otherDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-ctx-change-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: otherDir) }
+        try """
+        version: 1
+        project:
+          id: switched-proj
+          name: Switched Project
+        targets:
+          web:
+            platform: web
+            app: "http://127.0.0.1:3000"
+            viewport: [1280, 800]
+        routes:
+          main:
+            title: "Main"
+            web: { open: "/" }
+        """.write(to: otherDir.appendingPathComponent("faber.yaml"), atomically: true, encoding: .utf8)
+
+        bridge.beforeConnectRFBReply = { @MainActor in
+            vm.loadProject(at: otherDir)
+        }
+        await #expect(throws: CancellationError.self) {
+            try await vm.connectRealMachineRFB(host: "198.51.100.20", port: 5900, ephemeralPassword: nil)
+        }
+        #expect(bridge.stoppedSessions == ["rfb-1"])
+        #expect(bridge.sessions.isEmpty)
+        #expect(vm.targetState(id: "real-machine-198.51.100.20-5900") == nil)
     }
 }

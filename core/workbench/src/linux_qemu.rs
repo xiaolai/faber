@@ -61,7 +61,9 @@ fn owned(base: &str, command: &str) -> bool {
             "-display" => words.get(i + 1) != Some(&"none"),
             "-vnc" | "-accel" | "-M" | "--machine" | "--vnc" | "--accel" | "--display" | "--M"
             | "-set" | "--set" | "-readconfig" | "--readconfig" | "-spice" | "--spice" | "-sdl"
-            | "--sdl" | "-curses" | "--curses" => true,
+            | "--sdl" | "-curses" | "--curses" | "-qmp" | "--qmp" | "-qmp-pretty"
+            | "--qmp-pretty" | "-monitor" | "--monitor" | "-chardev" | "--chardev" | "-mon"
+            | "--mon" | "-serial" | "--serial" | "-incoming" | "--incoming" => true,
             other => {
                 other.starts_with("-set=")
                     || other.starts_with("--set=")
@@ -73,6 +75,20 @@ fn owned(base: &str, command: &str) -> bool {
                     || other.starts_with("--display=")
                     || other.starts_with("-vnc=")
                     || other.starts_with("--vnc=")
+                    || other.starts_with("-qmp=")
+                    || other.starts_with("--qmp=")
+                    || other.starts_with("-qmp-pretty=")
+                    || other.starts_with("--qmp-pretty=")
+                    || other.starts_with("-monitor=")
+                    || other.starts_with("--monitor=")
+                    || other.starts_with("-chardev=")
+                    || other.starts_with("--chardev=")
+                    || other.starts_with("-mon=")
+                    || other.starts_with("--mon=")
+                    || other.starts_with("-serial=")
+                    || other.starts_with("--serial=")
+                    || other.starts_with("-incoming=")
+                    || other.starts_with("--incoming=")
             }
         })
 }
@@ -157,6 +173,25 @@ mod tests {
             format!("{cmd} --sdl"),
             format!("{cmd} -curses"),
             format!("{cmd} --curses"),
+            format!("{cmd} -qmp tcp:0.0.0.0:4444,server=on,wait=off"),
+            format!("{cmd} --qmp unix:/tmp/evil.qmp,server=on,wait=off"),
+            format!("{cmd} -qmp-pretty tcp:127.0.0.1:4445,server=on,wait=off"),
+            format!("{cmd} -qmp=unix:/tmp/evil.qmp"),
+            format!("{cmd} -monitor tcp:127.0.0.1:4446,server=on,wait=off"),
+            format!("{cmd} --monitor stdio"),
+            format!("{cmd} -monitor=none"),
+            format!("{cmd} -chardev socket,id=c,path=/tmp/evil.sock,server=on,wait=off"),
+            format!("{cmd} --chardev stdio,id=c"),
+            format!("{cmd} -chardev=stdio,id=c"),
+            format!("{cmd} -mon chardev=c,mode=control"),
+            format!("{cmd} --mon chardev=c,mode=readline"),
+            format!("{cmd} -mon=chardev=c"),
+            format!("{cmd} -serial tcp:127.0.0.1:4447,server=on,wait=off"),
+            format!("{cmd} --serial stdio"),
+            format!("{cmd} -serial=stdio"),
+            format!("{cmd} -incoming tcp:0.0.0.0:4448"),
+            format!("{cmd} --incoming defer"),
+            format!("{cmd} -incoming=defer"),
         ] {
             assert!(!owned(b, &bad));
         }

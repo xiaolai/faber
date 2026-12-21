@@ -29,7 +29,8 @@ struct SmokeFaultMatrixTests {
         #expect(report.verdict == .pass)
         #expect(report.failedCount == 0, "Failed cases: \(report.errorCodes)")
 
-        // Full 16-stage parity happy path
+        // Full 16-stage parity happy path (isolated real faberd Unix sockets + in-memory web driver)
+        #expect(report.parityTransport == "daemon-unix-socket-in-memory-web")
         let parity = try #require(report.parityHappyPath)
         #expect(parity.ok == true)
         #expect(parity.verdict == .pass)

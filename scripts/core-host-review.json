@@ -322,12 +322,12 @@
   "Sources/FaberApp/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents machine direct-operate RFB (with optional macOS Keychain password) and guest Screen Sharing fallback, delegating protocol logic to Rust.",
     "role": "presentation",
-    "sha256": "8cf942302154c6ddce6bb38954eb3f4d7d2e0c42e59235ab02d56b4ce4c8a91f"
+    "sha256": "999721cbf34594485772d1254ae2cd9f0430662a12265182c9a28c13500b51b2"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
-    "sha256": "8c9013a3863aa561c9e54401df8fc7db7fc4bf60169c2138bd9582cddb1091cd"
+    "sha256": "234a3d0301830d56811ae5d4fa2e56106efd014fbe8e3bb7c78d922037163cb6"
   },
   "Sources/FaberApp/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects.",
@@ -525,9 +525,9 @@
     "sha256": "ff147df85ca6aa4631193ca916eaab3fdd962255c22883617f8309c0bdccc0d0"
   },
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
-    "reason": "Executes unified GUI/CLI/MCP parity smoke chain, honest status taxonomy gates, 18-path fault-injection suite, and runtime fault checks backed by Rust C-ABI reducers.",
+    "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, and runtime fault checks backed by Rust C-ABI reducers.",
     "role": "adapter",
-    "sha256": "bc7bcae30a16f72edb3d6b8034d52a1110653c084f31ea5aaa8fb9138e1d32fa"
+    "sha256": "cefd58013647eb22121b7d16d9f98a84e69e3fc53d063ac08d34730f57204f3e"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
@@ -557,7 +557,7 @@
   "Sources/FaberCLI/WorkbenchSmoke.swift": {
     "reason": "Drives the shared workflow over RPC and reports Rust-backed URL verification.",
     "role": "adapter",
-    "sha256": "17b8847724d8e3ee84bbc39a95c900ba3ed9bc0fa4d8d62dd148de4665d23d54"
+    "sha256": "7ad70bb77d91355292b89629c7875ff4e1af254fd0ca3848c59cd15e9fb36db2"
   },
   "Sources/FaberConformance/AuditRunnerBridge.swift": {
     "reason": "Constructs runner arguments and decodes audit process output.",
@@ -877,7 +877,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "de2632e7e1ecae0a65cc3978712e81812cca23f10cb311df285a99a01e7aac22"
+    "sha256": "38428254b0d79e59a71c1a5b1b29ce5177664e78534fef7d6e3e4e279ff34016"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -992,7 +992,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "fa09d704e049435452ec1036b6e3342f8d4603ce95cb2155d3e46dbb326049d8"
+    "sha256": "94056057c74fa3118fbbfce5d1f0d2c23fcbeae133f54410ac2102cda19c79c8"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -1320,9 +1320,9 @@
     "sha256": "86b96c094aba56c5b6b31a899f55ba39cd14e5f2bb0919d2a766a37dce38d3c9"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Validates the explicit launcher class of the declared package, revalidates the selected emulator before accepting either a missing app or a launch, and checks the activity manager receipt.",
+    "reason": "Validates the explicit launcher class of the declared package, revalidates the selected emulator, rejects missing launcher resolution with an explicit error, and checks the activity manager receipt.",
     "role": "adapter",
-    "sha256": "7248f65e09441256d5db1300974b12368be73e40bfbdc20913f831ef64777c3c"
+    "sha256": "4b7210c111752ef4c835f7a531e841429deb20f689a50a637057f004376b8b27"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "Translates HDC tool output and invokes platform commands. Rust selects the target and command capability.",
@@ -1362,7 +1362,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks.",
     "role": "adapter",
-    "sha256": "4530697ac5248d9c7153a58971dbbbb86d381af6edfefdf49a9ca2f43d4bdd1b"
+    "sha256": "d25d2ef69d95a7a17766be9d90bf9adeca30159d2c83dd6af46c40bb3ab0de22"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1422,7 +1422,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
     "role": "adapter",
-    "sha256": "86b778ffaede871fb6388b84e70fd7c901238ebcf229d2adb5afa231cf6b935b"
+    "sha256": "a4463af0ddb74338b250682157bf34d2f50731e083cb3bf3ca5c8a35ea5449fd"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
@@ -1447,7 +1447,7 @@
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
     "reason": "Routes Windows stop through the same session-bound agent acknowledgement as direct calls.",
     "role": "adapter",
-    "sha256": "6fe715e43940fcafaf66b273e97522d8fb78d444f92843a000c226a117a1f479"
+    "sha256": "66427f0195083da3dfe8130dfdcbc69c985e11c35fc94b26cbc8193e3004410b"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
     "reason": "Propagates owned startup rollback evidence before registration and binds managed Windows displays.",
@@ -1567,7 +1567,7 @@
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions.",
     "role": "adapter",
-    "sha256": "edc854a36b306aa1bc698c1af17196b859af09df178b21785a988aad23cde0d9"
+    "sha256": "efba18acc3a34bc0c5f92cabddc2e5e7d8b788caaa7df344fe38786bcd5679de"
   },
   "Sources/FaberRuntime/Virtualization/LinuxQEMU.swift": {
     "reason": "Binds Lima process, inventory and hardware facts to Rust QEMU launch and display ownership checks.",

@@ -390,7 +390,9 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
         }
         let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if resolution == "No activity found" { return }
+        guard resolution != "No activity found" else {
+            throw LiveRuntimeError.ioFailed("No launcher activity found for Android package '\(bundle)'.")
+        }
         guard let component = resolution.split(whereSeparator: \.isNewline).last,
               component.hasPrefix(bundle + "/"),
               component.dropFirst(bundle.count + 1).wholeMatch(of: /[.]?[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*/) != nil else {

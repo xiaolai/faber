@@ -410,6 +410,44 @@ struct BrowserIdentityTests {
         }
     }
 
+    @Test("Safari resets wheel offset after successful DELETE /actions on failure and locks uncertain on failed release")
+    func safariWheelFailureRecovery() async throws {
+        let transport = MockW3CTransport(browserName: "safari", browserVersion: "27.3",
+            driverCapabilityKey: "safari:driverVersion", driverCapabilityValue: "27.3",
+            initialInnerWidth: 1024, initialInnerHeight: 720, calibratedInnerWidth: 1024, calibratedInnerHeight: 720)
+        let client = W3CWebDriverClient(transport: transport)
+        let live = try await client.createSession(product: .safari,
+            endpoint: URL(string: "http://127.0.0.1:4444")!,
+            guestBundle: WebGuestBundleInfo(bundleIdentifier: "com.apple.Safari",
+                driverAvailable: true, safariWebDriverEnabled: true))
+        let scroll = try PreviewInputRequest(session: "console", epoch: 1, width: 2048, height: 1440,
+            action: .init(op: .scroll, norm: [0.5, 0.5], delta: [0, 12]))
+        _ = try await client.consoleInput(sessionId: live.sessionId, request: scroll)
+        #expect(await transport.lastMotion == [512, 360, 0, 6])
+
+        // Fail POST /actions while DELETE /actions succeeds -> wheel state resets to 0.
+        await transport.configureActionFault(failPost: true, failRelease: false)
+        await #expect(throws: Error.self) {
+            _ = try await client.consoleInput(sessionId: live.sessionId, request: scroll)
+        }
+        #expect(await transport.releases == 1)
+
+        await transport.configureActionFault(failPost: false, failRelease: false)
+        _ = try await client.consoleInput(sessionId: live.sessionId, request: scroll)
+        #expect(await transport.lastMotion == [512, 360, 0, 6])
+
+        // Fail both POST /actions and DELETE /actions -> wheel state marked uncertain and rejected.
+        await transport.configureActionFault(failPost: true, failRelease: true)
+        await #expect(throws: Error.self) {
+            _ = try await client.consoleInput(sessionId: live.sessionId, request: scroll)
+        }
+        await transport.configureActionFault(failPost: false, failRelease: false)
+        await #expect(throws: Error.self) {
+            _ = try await client.consoleInput(sessionId: live.sessionId, request: scroll)
+        }
+        try await client.deleteSession(sessionId: live.sessionId)
+    }
+
     @Test("Occluded Safari needs two equal, viewport-sized screenshots bracketed by unchanged page measurements")
     func occludedSafari() async throws {
         for mode in ["stable", "pixels", "geometry", "size", "revealed"] {
@@ -730,8 +768,23 @@ private actor MockW3CTransport: WebDriverHTTPTransport {
 
     private(set) var releases = 0
     private(set) var lastMotion: [Int] = []
+    private var failPostActions = false
+    private var failReleaseActions = false
+    func configureActionFault(failPost: Bool, failRelease: Bool) {
+        failPostActions = failPost
+        failReleaseActions = failRelease
+    }
     func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
-        if request.method == "DELETE" && request.url.lastPathComponent == "actions" { releases += 1 }
+        if request.method == "DELETE" && request.url.lastPathComponent == "actions" {
+            releases += 1
+            if failReleaseActions {
+                return try jsonResponse(["value": ["error": "unknown error", "message": "release failed"]], status: 500)
+            }
+            return try jsonResponse(["value": NSNull()])
+        }
+        if request.method == "POST" && request.url.lastPathComponent == "actions" && failPostActions {
+            return try jsonResponse(["value": ["error": "unknown error", "message": "post failed"]], status: 500)
+        }
         if request.url.lastPathComponent == "actions", let body = request.body,
            let json = try JSONSerialization.jsonObject(with: body) as? [String: Any],
            let sources = json["actions"] as? [[String: Any]],

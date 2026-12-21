@@ -229,12 +229,17 @@ public struct LimaBackend: Sendable {
         }
 
         if let existing {
-            if (checkpointable || desktop != nil) && existing.vmType != "qemu" {
-                throw LiveRuntimeError.ioFailed(
-                    desktop != nil
-                        ? "Existing Linux desktop guest '\(vmName)' is not verified as QEMU. Recreate it with Faber for QEMU + HVF."
-                        : "Existing Lima guest '\(vmName)' is not verified as QEMU."
-                )
+            if checkpointable || desktop != nil {
+                let verified = existing.vmType != nil
+                    ? existing
+                    : try inventoryGuest(name: vmName, requireBackend: true)
+                guard verified?.vmType == "qemu" else {
+                    throw LiveRuntimeError.ioFailed(
+                        desktop != nil
+                            ? "Existing Linux desktop guest '\(vmName)' is not verified as QEMU. Recreate it with Faber for QEMU + HVF."
+                            : "Existing Lima guest '\(vmName)' is not verified as QEMU."
+                    )
+                }
             }
         } else {
             let created = try inventoryGuest(name: vmName, requireBackend: checkpointable || desktop != nil)

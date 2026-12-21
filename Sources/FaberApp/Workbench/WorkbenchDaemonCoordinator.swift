@@ -674,7 +674,10 @@ extension WorkbenchViewModel {
             manifestPath: sessionManifestURL?.path,
             ephemeralPassword: ephemeralPassword
         )
-        guard context == projectContext else { return summary.targetId }
+        guard context == projectContext else {
+            _ = try? await daemonClient.stopSession(session: summary.session)
+            throw CancellationError()
+        }
 
         let captureKind = summary.resolvedCaptureKind
         let idx: Int

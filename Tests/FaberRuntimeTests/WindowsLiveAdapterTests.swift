@@ -121,6 +121,36 @@ struct WindowsLiveAdapterTests {
         }
     }
 
+    @Test("P1-10: stop(session:) routes managed Windows VM through windowsToolHost sshUser")
+    func stopSessionUsesManagedWindowsToolHost() throws {
+        let executor = MockCommandExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"ok":true,"session":"win-managed","action":"stop"}"#)
+        }
+        let adapter = WindowsLiveAdapter(executor: executor)
+        let session = LiveSession(
+            sessionId: "win-managed",
+            platform: .windows,
+            device: "faber-windows",
+            posture: .desktop,
+            host: "127.0.0.1:2222",
+            status: "running",
+            startedAt: "2026-12-21T00:00:00Z",
+            metadata: [
+                "transport": "ssh-win-agent",
+                "vmName": "faber-windows",
+                "vmPID": "4242",
+                "sshUser": "faber",
+                "port": "2222",
+            ]
+        )
+        let receipt = try adapter.stop(session: session)
+        #expect(receipt.ok)
+        let spec = try #require(executor.executedSpecs.first)
+        #expect(spec.executable.hasSuffix("/ssh"))
+        #expect(spec.arguments.contains("faber@127.0.0.1"))
+        #expect(spec.arguments.contains("2222"))
+    }
+
     // MARK: - SSH Connection Parsing & Security
 
     @Test("SSHConnectionSpec parses standard host, user@host:port, ssh:// URI, explicit port, and ProxyJump")

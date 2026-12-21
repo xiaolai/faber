@@ -335,12 +335,7 @@ public struct LiveRunnerRegistry: Sendable {
             stopExecutor = harmony.executor
             spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)
         case let windows as WindowsLiveAdapter:
-            let port = session.metadata["port"].flatMap(Int.init)
-            let jump = session.metadata["proxyJump"]
-            return try windows.stop(
-                sessionId: session.sessionId, host: session.windowsToolHost(host, port: port, proxyJump: jump),
-                port: port, proxyJump: jump
-            )
+            return try windows.stop(session: session)
         default:
             return try adapter.stop(sessionId: session.sessionId, host: host)
         }
