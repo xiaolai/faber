@@ -298,12 +298,24 @@ enum LiveCommands {
                 platforms: platforms,
                 allowHostWindow: allowHostWindow
             )
+            var bridgeWarning = ""
+            do {
+                _ = try OrthogonalCommands.appOpen(
+                    manifestPath: repoURL.path,
+                    workspace: nil,
+                    lens: nil,
+                    source: "live-open",
+                    json: true
+                )
+            } catch {
+                bridgeWarning = "Warning: live Workbench switch bridge skipped: \(error.localizedDescription)\n"
+            }
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: bridgeWarning, exitCode: 0)
             }
             return CLIOutput(
                 stdout: "Opened Live Wall workspace '\(receipt.app)' at \(receipt.repoPath) (route=\(receipt.selectedRouteId ?? "-"), web=\(receipt.webBaseURL ?? "-"), bundleId=\(receipt.targetBundleId ?? "-")).\n",
-                stderr: "",
+                stderr: bridgeWarning,
                 exitCode: 0
             )
 

@@ -1,3 +1,4 @@
+import FaberCore
 import FaberDaemonCore
 import FaberConformance
 import FaberProtocol
@@ -49,13 +50,26 @@ struct MatrixCommand: Equatable, Sendable {
 }
 
 enum AppVerb: Equatable, Sendable {
-    case run(op: String, target: String?, manifest: String?, route: String?, url: String?, json: Bool)
+    case run(
+        op: String,
+        target: String?,
+        manifest: String?,
+        route: String?,
+        url: String?,
+        workspace: String? = nil,
+        lens: String? = nil,
+        source: String = "cli",
+        json: Bool
+    )
 }
 
 extension OrthogonalCommands {
     static func app(_ verb: AppVerb) throws -> CLIOutput {
-        guard case .run(let op, let target, let manifestPath, let route, let url, let json) = verb else {
+        guard case .run(let op, let target, let manifestPath, let route, let url, let workspace, let lens, let source, let json) = verb else {
             throw CLIError.usage("incomplete app command")
+        }
+        if op == "open" {
+            return try appOpen(manifestPath: manifestPath, workspace: workspace, lens: lens, source: source, json: json)
         }
         if FaberDaemonClient.controlMode() == "daemon" {
             switch op {
@@ -107,8 +121,76 @@ extension OrthogonalCommands {
             let slot = try SyncBridge.wait { try await plane.down(targetId: target) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "kill \(target)")
         default:
-            throw CLIError.usage("Unsupported app operation '\(op)'. Valid operations: launch, route, kill. Use 'faber build' for icon artifacts.")
+            throw CLIError.usage("Unsupported app operation '\(op)'. Valid operations: launch, route, kill, open. Use 'faber build' for icon artifacts.")
         }
+    }
+
+    static func appOpen(
+        manifestPath: String?,
+        workspace: String?,
+        lens: String?,
+        source: String,
+        json: Bool
+    ) throws -> CLIOutput {
+        guard let rawManifest = manifestPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawManifest.isEmpty,
+              !rawManifest.utf8.contains(0) else {
+            throw CLIError.usage("app open requires --manifest <path>")
+        }
+        do {
+            try WorkbenchStateStore.validate(workspace: workspace, lens: lens)
+        } catch {
+            throw CLIError.usage(error.localizedDescription)
+        }
+        let inputURL = URL(fileURLWithPath: rawManifest).standardizedFileURL
+        let document = ProjectDocument(inputURL)
+        let loaded = try document.load()
+        let canonicalPath = (document.source ?? document.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
+
+        if WorkbenchStateStore.profileStateOverrideURL == nil,
+           FaberDaemonClient.controlMode() == "daemon",
+           FileManager.default.fileExists(atPath: DaemonPaths.standard.controlURL.path) {
+            var params: [String: Any] = ["manifestPath": canonicalPath, "source": source]
+            if let workspace { params["workspace"] = workspace }
+            if let lens { params["lens"] = lens }
+            if let forwarded = try? forward(method: "workbench.open", params: params) {
+                if json { return forwarded }
+                return CLIOutput(
+                    stdout: "Requested Workbench open '\(loaded.project.name)' at \(canonicalPath)\n",
+                    stderr: "",
+                    exitCode: forwarded.exitCode
+                )
+            }
+        }
+
+        let stateURL = WorkbenchStateStore.defaultURL
+        let record = try WorkbenchStateStore.publish(
+            manifestPath: canonicalPath,
+            workspace: workspace,
+            lens: lens,
+            source: source,
+            projectId: loaded.project.id,
+            projectName: loaded.project.name,
+            to: stateURL
+        )
+        let receipt = AppOpenReceipt(
+            ok: true,
+            seq: record.seq,
+            requestId: record.requestId,
+            manifestPath: record.manifestPath,
+            projectId: loaded.project.id,
+            projectName: loaded.project.name,
+            workspace: record.workspace,
+            lens: record.lens,
+            statePath: stateURL.path,
+            deliveredTo: "state-file"
+        )
+        return emit(
+            receipt,
+            exit: 0,
+            json: json,
+            plain: "open \(loaded.project.name) seq=\(record.seq) (\(stateURL.path))"
+        )
     }
 
     static func inspect(_ command: InspectCommand) throws -> CLIOutput {
@@ -252,12 +334,14 @@ extension OrthogonalCommands {
 
 extension CLIParser {
     static func parseApp(_ args: [String]) throws -> CLICommand {
-        guard let verb = args.first else { throw CLIError.usage("Usage: faber app launch|kill|route") }
+        guard let verb = args.first else { throw CLIError.usage("Usage: faber app launch|kill|route|open") }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "app") }
         var target: String?
         var manifest: String?
         var route: String?
         var url: String?
+        var workspace: String?
+        var lens: String?
         var json = false
         var i = 1
         while i < args.count {
@@ -270,13 +354,15 @@ extension CLIParser {
             case "--manifest": manifest = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--route": route = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             case "--url": url = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--workspace": workspace = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--lens": lens = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'app'.")
             }
         }
-        guard ["launch", "kill", "route"].contains(verb) else {
-            throw CLIError.usage("Unsupported app verb '\(verb)'. Valid verbs: launch, kill, route. Use 'faber build' for icon artifacts.")
+        guard ["launch", "kill", "route", "open"].contains(verb) else {
+            throw CLIError.usage("Unsupported app verb '\(verb)'. Valid verbs: launch, kill, route, open. Use 'faber build' for icon artifacts.")
         }
-        return .app(.run(op: verb, target: target, manifest: manifest, route: route, url: url, json: json))
+        return .app(.run(op: verb, target: target, manifest: manifest, route: route, url: url, workspace: workspace, lens: lens, json: json))
     }
 
     static func parseInspect(_ args: [String]) throws -> CLICommand {
@@ -461,4 +547,17 @@ private struct MatrixReceipt: Codable {
     var ok: Bool
     var cells: [MatrixCellReceipt]
     var count: Int
+}
+
+private struct AppOpenReceipt: Codable {
+    var ok: Bool
+    var seq: UInt64
+    var requestId: String
+    var manifestPath: String
+    var projectId: String
+    var projectName: String
+    var workspace: String?
+    var lens: String?
+    var statePath: String
+    var deliveredTo: String
 }

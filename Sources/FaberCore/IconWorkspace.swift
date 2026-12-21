@@ -10,9 +10,20 @@ package final class IconWorkspace {
     private let neutral: SRGBColor
     @ObservationIgnored private let writer = IconAutosave()
     @ObservationIgnored private var autosave: Task<Void, Never>?
+    @ObservationIgnored private var autosaveTicket: UInt64 = 0
+    @ObservationIgnored private var autosaveIsDirtyDoc = false
+    @ObservationIgnored private var documentGeneration: UInt64 = 0
+    @ObservationIgnored private var inFlightSelfDigests: Set<String> = []
+    @ObservationIgnored private var recentSelfDigests: [String] = []
     @ObservationIgnored private var standaloneOpened = false
     @ObservationIgnored private var checkedForAutosave = false
     package private(set) var sessionIssue: String?
+    package private(set) var lastDiskDigest: String?
+    package private(set) var externalConflictPending = false
+    package private(set) var externalReloadCount = 0
+    package private(set) var autosaveWriteCount = 0
+    package private(set) var localDirty = false
+    package var hasPendingAutosave: Bool { autosave != nil }
     @ObservationIgnored private let generations = WorkspaceGenerations()
     @ObservationIgnored private var refinementTask: Task<Void, Never>?
     package var generation: UInt64 { faber_icon_generation_v1(generations.handle, 0) }
@@ -135,6 +146,9 @@ package final class IconWorkspace {
             guard let snapshot else { return false }
             if plan.detach_project { detachProject() }
             install(project: snapshot.project, assets: snapshot.assets, hidden: [])
+            lastDiskDigest = try? IconSession.bundleContentDigest(directory: directory, manifestName: "faber.json")
+            externalConflictPending = false
+            localDirty = false
             statusMessage = "Restored Icon Studio session"
         default:
             resetToBlankStandaloneCanvas()
@@ -723,25 +737,301 @@ extension IconWorkspace {
     package func cancelAutosave() {
         autosave?.cancel()
         autosave = nil
+        autosaveIsDirtyDoc = false
+    }
+
+    package func markDocumentDirty() {
+        documentGeneration &+= 1
+        localDirty = true
+    }
+
+    package func recordDiskBaseline(digest: String?) {
+        lastDiskDigest = digest
+        externalConflictPending = false
+        inFlightSelfDigests.removeAll()
+    }
+
+    package func recordWillWriteSelfDigest(_ digest: String) {
+        inFlightSelfDigests.insert(digest)
+    }
+
+    private func pushRecentSelfDigest(_ digest: String) {
+        recentSelfDigests.removeAll { $0 == digest }
+        recentSelfDigests.append(digest)
+        if recentSelfDigests.count > 8 {
+            recentSelfDigests.removeFirst(recentSelfDigests.count - 8)
+        }
     }
 
     package func sessionWritable(enabled: Bool, previewOnly: Bool) -> Bool {
-        faber_icon_writable_v1(enabled, previewOnly, sessionIssue != nil)
+        faber_icon_writable_v1(enabled, previewOnly, sessionIssue != nil || externalConflictPending)
+    }
+
+    package func reloadStandaloneFromDisk(at directory: URL) throws {
+        guard let snapshot = try IconSession.liveDocument(from: directory) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        let priorSelection = selectedLayerID
+        beginDocument()
+        project = snapshot.project
+        assets = snapshot.assets
+        hiddenLayerIDs = []
+        sessionIssue = nil
+        externalConflictPending = false
+        localDirty = false
+        errorMessage = nil
+        if let priorSelection, project.foregroundLayers.contains(where: { $0.id == priorSelection }) {
+            selectedLayerID = priorSelection
+        } else {
+            selectedLayerID = project.foregroundLayers.first?.id
+        }
+        let texture: String?
+        let tray: String?
+        if case .fullBleedImage(let path) = project.background { texture = path } else { texture = nil }
+        if case .customAsset(let path) = project.trayIcon.source { tray = path } else { tray = nil }
+        let restore = faber_icon_restore_asset_v1(texture != nil, tray != nil)
+        lastSampledTextureAssetPath = restore & 1 != 0 ? texture : nil
+        sampledTextureName = lastSampledTextureAssetPath
+        customTrayAssetName = restore & 2 != 0 ? tray : nil
+    }
+
+    package func reloadLinkedIconFromDisk(icon: DiscoveredProjectIcon) throws {
+        let priorSelection = selectedLayerID
+        let priorLayerMeta = selectedLayer.map { (name: $0.name, assetPath: $0.assetPath) }
+        let preservedName = project.name
+        let preservedBundleID = project.bundleIdentifier
+        let preservedTray = project.trayIcon
+        let preservedTrayAssetName = customTrayAssetName
+
+        func mergeTray(into next: inout [String: Data]) {
+            let path = TrayIconRenderer.trayAsset(preservedTray.source, resolve: true).path
+            let data = path.flatMap { assets[$0] }
+            let occupied = path.flatMap { next[$0] } != nil
+            if faber_icon_tray_merge_v1(data != nil, occupied, path != nil), let path, let data {
+                next[path] = data
+            }
+        }
+
+        let kind = faber_icon_import_kind_v1(icon.kind == .appleIconBundle, icon.kind == .macICNS, icon.kind == .vectorSVG)
+        let nextProject: IconProject
+        var nextAssets: [String: Data]
+        switch kind {
+        case 1:
+            let bundle = try AppleIconBundleCodec.read(from: icon.url)
+            var reconstructed = AppleIconBundleCodec.reconstructProject(
+                from: bundle,
+                name: preservedName,
+                canvasSize: project.canvasSize
+            )
+            reconstructed.bundleIdentifier = preservedBundleID
+            reconstructed.trayIcon = preservedTray
+            nextAssets = bundle.assets
+            mergeTray(into: &nextAssets)
+            nextProject = reconstructed
+        default:
+            let rawData = try Data(contentsOf: icon.url)
+            let decodedImage: CGImage
+            let assetData: Data
+            if kind == 2 {
+                guard let icnsImage = ProjectIconDiscovery.decodeHighestResolutionICNS(from: rawData) else {
+                    throw LayerNormalizerError.imageDecodingFailed
+                }
+                decodedImage = icnsImage
+                assetData = try LayerNormalizer.pngData(from: icnsImage)
+            } else if kind == 3 {
+                decodedImage = try LayerNormalizer.cgImage(from: rawData)
+                assetData = rawData
+            } else {
+                decodedImage = try LayerNormalizer.cgImage(from: rawData)
+                assetData = try LayerNormalizer.pngData(from: decodedImage)
+            }
+            let plan = faber_icon_import_plan_v1(0, Self.hasTransparentPerimeter(decodedImage), kind == 3)
+            let safeAssetName = plan.assetName
+            let layer = ForegroundLayer(
+                name: icon.displayName,
+                assetPath: safeAssetName,
+                scale: plan.scale,
+                offsetX: 0,
+                offsetY: 0,
+                rotationDegrees: 0,
+                opacity: 1.0,
+                glass: plan.glass,
+                specular: false,
+                contactShadow: plan.contact ? .defaultContact : .none
+            )
+            nextAssets = [safeAssetName: assetData]
+            mergeTray(into: &nextAssets)
+            nextProject = IconProject(
+                name: preservedName,
+                bundleIdentifier: preservedBundleID,
+                background: .solid(neutral),
+                foregroundLayers: [layer],
+                trayIcon: preservedTray
+            )
+        }
+
+        beginDocument()
+        project = nextProject
+        assets = nextAssets
+        hiddenLayerIDs = []
+        customTrayAssetName = preservedTrayAssetName
+        externalConflictPending = false
+        localDirty = false
+        errorMessage = nil
+        if let priorSelection, project.foregroundLayers.contains(where: { $0.id == priorSelection }) {
+            selectedLayerID = priorSelection
+        } else if let priorLayerMeta,
+                  let matched = project.foregroundLayers.first(where: { $0.name == priorLayerMeta.name && $0.assetPath == priorLayerMeta.assetPath }) {
+            selectedLayerID = matched.id
+        } else {
+            selectedLayerID = project.foregroundLayers.first?.id
+        }
+    }
+
+    @discardableResult
+    package func applyExternalReloadEvent(
+        directory: URL,
+        manifestName: String?,
+        activeModeMatches: Bool,
+        linkedIcon: DiscoveredProjectIcon? = nil
+    ) -> FaberExternalReloadPlan {
+        guard activeModeMatches else {
+            return faber_icon_external_event_v1(false, false, false, false, hasPendingAutosave, autosaveIsDirtyDoc)
+        }
+
+        func holdCorrupt(_ error: Error) -> FaberExternalReloadPlan {
+            let plan = faber_icon_external_event_v1(true, false, false, false, hasPendingAutosave, autosaveIsDirtyDoc)
+            if plan.cancel_autosave { cancelAutosave() }
+            let message = "External icon file is unreadable or invalid — keeping current canvas. \(error.localizedDescription)"
+            if isStandaloneIconMode || linkedIcon == nil {
+                sessionIssue = message
+            }
+            errorMessage = message
+            return plan
+        }
+
+        let observedDigest: String
+        do {
+            if let manifestName {
+                observedDigest = try IconSession.bundleContentDigest(directory: directory, manifestName: manifestName)
+            } else if let linkedIcon {
+                let raw = try Data(contentsOf: linkedIcon.url)
+                observedDigest = SafeFileIO.sha256Hex(raw)
+            } else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
+        } catch {
+            return holdCorrupt(error)
+        }
+
+        let digestChanged = observedDigest != lastDiskDigest
+        let isSelfEcho = inFlightSelfDigests.contains(observedDigest) || recentSelfDigests.contains(observedDigest)
+        let plan = faber_icon_external_event_v1(
+            true,
+            true,
+            digestChanged,
+            isSelfEcho,
+            hasPendingAutosave,
+            autosaveIsDirtyDoc
+        )
+
+        switch plan.action {
+        case 0:
+            if isSelfEcho {
+                lastDiskDigest = observedDigest
+            }
+            if plan.clear_error {
+                if manifestName != "faber.json" || sessionIssue == nil || (try? IconSession.liveDocument(from: directory)) != nil {
+                    sessionIssue = nil
+                }
+                if !externalConflictPending && sessionIssue == nil {
+                    errorMessage = nil
+                }
+            }
+            return plan
+        case 2:
+            if plan.cancel_autosave { cancelAutosave() }
+            externalConflictPending = true
+            errorMessage = "External change detected on disk — autosave paused to avoid overwriting."
+            return plan
+        case 1:
+            do {
+                if let linkedIcon {
+                    try reloadLinkedIconFromDisk(icon: linkedIcon)
+                } else {
+                    try reloadStandaloneFromDisk(at: directory)
+                }
+            } catch {
+                return holdCorrupt(error)
+            }
+            if plan.cancel_autosave { cancelAutosave() }
+            lastDiskDigest = observedDigest
+            externalReloadCount += 1
+            return plan
+        default:
+            return plan
+        }
     }
 
     package func scheduleAutosave(to directory: URL, delay: UInt64,
+                                  isDirtyDoc: Bool = true,
                                   onError: @escaping @MainActor (Error) -> Void) {
         cancelAutosave()
         // Linked-project launches can schedule a write before standalone startup.
         if !checkedForAutosave { inspectSession(from: directory) }
         guard sessionWritable(enabled: true, previewOnly: false) else { return }
-        autosave = Task { [project, assets, hiddenLayerIDs, writer] in
+        autosaveTicket &+= 1
+        let ticket = autosaveTicket
+        let snapshotDocGen = documentGeneration
+        autosaveIsDirtyDoc = isDirtyDoc
+        autosave = Task { [weak self, project, assets, hiddenLayerIDs, writer] in
+            var preparedDigest: String?
             do {
                 if delay > 0 { try await Task.sleep(nanoseconds: delay) }
                 try Task.checkCancellation()
-                try await writer.write(project: project, assets: assets, hidden: hiddenLayerIDs, to: directory)
+                let digest = try await writer.write(
+                    project: project,
+                    assets: assets,
+                    hidden: hiddenLayerIDs,
+                    to: directory
+                ) { [weak self] expectedDigest in
+                    preparedDigest = expectedDigest
+                    self?.recordWillWriteSelfDigest(expectedDigest)
+                }
+                guard let self else { return }
+                let outcome = faber_icon_autosave_outcome_v1(
+                    true,
+                    self.documentGeneration == snapshotDocGen,
+                    self.externalConflictPending
+                )
+                if outcome.update_last_disk_digest { self.lastDiskDigest = digest }
+                if outcome.record_self_digest { self.pushRecentSelfDigest(digest) }
+                if outcome.clear_local_dirty {
+                    self.localDirty = false
+                    self.autosaveIsDirtyDoc = false
+                }
+                self.inFlightSelfDigests.remove(digest)
+                self.autosaveWriteCount += 1
+                if self.autosaveTicket == ticket {
+                    self.autosave = nil
+                }
             } catch {
-                if !Task.isCancelled { onError(error) }
+                guard let self else { return }
+                if let preparedDigest {
+                    self.inFlightSelfDigests.remove(preparedDigest)
+                }
+                if self.autosaveTicket == ticket {
+                    self.autosave = nil
+                    self.autosaveIsDirtyDoc = false
+                }
+                if !Task.isCancelled {
+                    _ = faber_icon_autosave_outcome_v1(
+                        false,
+                        self.documentGeneration == snapshotDocGen,
+                        self.externalConflictPending
+                    )
+                    onError(error)
+                }
             }
         }
     }

@@ -337,6 +337,7 @@ final class StudioViewModel {
             projectURL: projectURL, forceReloadIcons: forceReloadIcons) {
             presentWorkspace()
         }
+        rebindLiveFileWatch()
     }
 
     func resumeStandaloneIconMode() {
@@ -350,29 +351,33 @@ final class StudioViewModel {
             loadComparisonBoardState()
         }
         if let issue = workspace.sessionIssue { errorMessage = issue }
+        rebindLiveFileWatch()
     }
 
     func enterStandaloneIconMode() {
         workspace.enterStandaloneIconMode(sessionDirectory: sessionDirectoryURL)
         presentWorkspace()
         if let issue = workspace.sessionIssue { errorMessage = issue }
+        rebindLiveFileWatch()
     }
 
     @discardableResult
     func importDiscoveredIcons(from repoURL: URL) -> ProjectIconDiscoveryResult {
         let result = workspace.importDiscoveredIcons(from: repoURL)
         presentWorkspace()
+        rebindLiveFileWatch()
         return result
     }
 
     func selectDiscoveredProjectIcon(_ icon: DiscoveredProjectIcon) {
         workspace.selectDiscoveredProjectIcon(icon)
         presentWorkspace()
+        rebindLiveFileWatch()
     }
 
     private func presentWorkspace() {
         syncFillMode(for: project.background)
-        scheduleLiveRender()
+        scheduleLiveRender(previewOnly: true)
         if let message = workspace.errorMessage { errorMessage = message }
         statusMessage = workspace.statusMessage
     }
@@ -393,7 +398,7 @@ final class StudioViewModel {
     var selectedAppearance: IconAppearance = .defaultLight {
         didSet {
             if selectedAppearance != oldValue {
-                scheduleLiveRender()
+                scheduleLiveRender(previewOnly: true)
             }
         }
     }
@@ -536,9 +541,18 @@ final class StudioViewModel {
     @ObservationIgnored
     private let enableSessionAutosave: Bool
     @ObservationIgnored
+    private let enableLiveFileWatch: Bool
+    @ObservationIgnored
     private let sessionAutosaveDebounceNanoseconds: UInt64
     @ObservationIgnored
     private let sessionDirectoryURL: URL
+    @ObservationIgnored
+    private var fileWatcher: IconStudioFileWatcher?
+
+    var externalConflictPending: Bool { workspace.externalConflictPending }
+    var externalReloadCount: Int { workspace.externalReloadCount }
+    var autosaveWriteCount: Int { workspace.autosaveWriteCount }
+    var hasSessionIssue: Bool { workspace.sessionIssue != nil }
 
     /// Default live Studio session directory (`$FABER_STUDIO_SESSION_DIR` or `~/Library/Application Support/Faber/session`).
     static var defaultSessionDirectoryURL: URL {
@@ -561,12 +575,15 @@ final class StudioViewModel {
         ictoolDebounceNanoseconds: UInt64 = StudioMetrics.ictoolDebounceNanoseconds,
         enableSessionAutosave: Bool? = nil,
         sessionAutosaveDebounceNanoseconds: UInt64 = 300_000_000,
-        sessionDirectoryURL: URL? = nil
+        sessionDirectoryURL: URL? = nil,
+        enableLiveFileWatch: Bool? = nil
     ) {
         self.isolatedExportFixture = fixtureMode
         self.enableDebouncedIctool = enableDebouncedIctool
         self.ictoolDebounceNanoseconds = ictoolDebounceNanoseconds
-        self.enableSessionAutosave = enableSessionAutosave ?? enableDebouncedIctool
+        let resolvedAutosave = enableSessionAutosave ?? enableDebouncedIctool
+        self.enableSessionAutosave = resolvedAutosave
+        self.enableLiveFileWatch = enableLiveFileWatch ?? (resolvedAutosave && !fixtureMode)
         self.sessionAutosaveDebounceNanoseconds = sessionAutosaveDebounceNanoseconds
         self.sessionDirectoryURL = sessionDirectoryURL ?? Self.defaultSessionDirectoryURL
 
@@ -1089,14 +1106,154 @@ final class StudioViewModel {
         scheduleLiveRender()
     }
 
-    // MARK: - Live Session Autosave (Debounced ~300ms)
+    // MARK: - Live Session Autosave (Debounced ~300ms) & Live File Watching
 
-    func scheduleSessionAutosave() {
+    func scheduleSessionAutosave(isDirtyDoc: Bool = true) {
+        if isDirtyDoc {
+            workspace.markDocumentDirty()
+        }
         guard faber_icon_workspace_autosave_gate_v1(
-            enableSessionAutosave, true, isolatedExportFixture, workspace.sessionIssue != nil, false
+            enableSessionAutosave, true, isolatedExportFixture, workspace.sessionIssue != nil || workspace.externalConflictPending, false
         ) else { return }
-        workspace.scheduleAutosave(to: sessionDirectoryURL, delay: sessionAutosaveDebounceNanoseconds) { [weak self] error in
+        workspace.scheduleAutosave(
+            to: sessionDirectoryURL,
+            delay: sessionAutosaveDebounceNanoseconds,
+            isDirtyDoc: isDirtyDoc
+        ) { [weak self] error in
             self?.errorMessage = "Autosave failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func currentWatchTarget() -> IconStudioFileWatcher.Target? {
+        if isStandaloneIconMode {
+            return IconStudioFileWatcher.Target(
+                directory: sessionDirectoryURL,
+                manifestName: "faber.json",
+                isStandalone: true,
+                singleFileURL: nil,
+                activeIconID: nil
+            )
+        }
+        guard let activeID = activeProjectIconID,
+              let icon = discoveredProjectIcons.first(where: { $0.id == activeID }) else {
+            return nil
+        }
+        if icon.kind == .appleIconBundle {
+            return IconStudioFileWatcher.Target(
+                directory: icon.url,
+                manifestName: "icon.json",
+                isStandalone: false,
+                singleFileURL: nil,
+                activeIconID: icon.id
+            )
+        }
+        return IconStudioFileWatcher.Target(
+            directory: icon.url.deletingLastPathComponent(),
+            manifestName: nil,
+            isStandalone: false,
+            singleFileURL: icon.url,
+            activeIconID: icon.id
+        )
+    }
+
+    private func computeDigest(for target: IconStudioFileWatcher.Target) -> String? {
+        if let manifestName = target.manifestName {
+            return try? IconSession.bundleContentDigest(directory: target.directory, manifestName: manifestName)
+        }
+        guard let singleFile = target.singleFileURL,
+              let raw = try? Data(contentsOf: singleFile) else {
+            return nil
+        }
+        return SafeFileIO.sha256Hex(raw)
+    }
+
+    func rebindLiveFileWatch() {
+        let target = currentWatchTarget()
+        if let target {
+            workspace.recordDiskBaseline(digest: computeDigest(for: target))
+        } else {
+            workspace.recordDiskBaseline(digest: nil)
+        }
+        guard enableLiveFileWatch, !isolatedExportFixture else {
+            fileWatcher?.stop()
+            return
+        }
+        if fileWatcher == nil {
+            fileWatcher = IconStudioFileWatcher { [weak self] firedTarget in
+                self?.handleWatcherEvent(firedTarget)
+            }
+        }
+        fileWatcher?.updateTarget(target)
+    }
+
+    func stopLiveFileWatch() {
+        fileWatcher?.stop()
+        fileWatcher = nil
+    }
+
+    private func handleWatcherEvent(_ firedTarget: IconStudioFileWatcher.Target) {
+        let activeTarget = currentWatchTarget()
+        let activeMatches = activeTarget == firedTarget
+        let linkedIcon: DiscoveredProjectIcon? = firedTarget.isStandalone
+            ? nil
+            : firedTarget.activeIconID.flatMap { id in discoveredProjectIcons.first(where: { $0.id == id }) }
+        applyExternalEvent(
+            directory: firedTarget.directory,
+            manifestName: firedTarget.manifestName,
+            activeModeMatches: activeMatches,
+            linkedIcon: linkedIcon
+        )
+    }
+
+    /// Manually or test-driven external reload check routed through the same Rust decision kernel as `IconStudioFileWatcher`.
+    func reloadFromDiskNow(
+        fromDirectory overrideDirectory: URL? = nil,
+        manifestName overrideManifestName: String? = nil,
+        isStandaloneEvent: Bool? = nil
+    ) {
+        let directory = overrideDirectory ?? currentWatchTarget()?.directory ?? sessionDirectoryURL
+        let manifestName = overrideManifestName ?? currentWatchTarget()?.manifestName ?? "faber.json"
+        let eventIsStandalone = isStandaloneEvent ?? (overrideDirectory == nil ? isStandaloneIconMode : (manifestName == "faber.json"))
+        let activeMatches = (eventIsStandalone == isStandaloneIconMode)
+            && (overrideDirectory == nil || directory.standardizedFileURL == (currentWatchTarget()?.directory ?? sessionDirectoryURL).standardizedFileURL)
+        let linkedIcon: DiscoveredProjectIcon? = eventIsStandalone
+            ? nil
+            : activeProjectIconID.flatMap { id in discoveredProjectIcons.first(where: { $0.id == id }) }
+        applyExternalEvent(
+            directory: directory,
+            manifestName: manifestName,
+            activeModeMatches: activeMatches,
+            linkedIcon: linkedIcon
+        )
+    }
+
+    private func applyExternalEvent(
+        directory: URL,
+        manifestName: String?,
+        activeModeMatches: Bool,
+        linkedIcon: DiscoveredProjectIcon?
+    ) {
+        let plan = workspace.applyExternalReloadEvent(
+            directory: directory,
+            manifestName: manifestName,
+            activeModeMatches: activeModeMatches,
+            linkedIcon: linkedIcon
+        )
+        switch plan.action {
+        case 1:
+            syncFillMode(for: project.background)
+            if plan.render_preview_only {
+                scheduleLiveRender(previewOnly: true)
+            }
+            if plan.clear_error {
+                errorMessage = nil
+            }
+        case 2, 3:
+            errorMessage = workspace.errorMessage ?? workspace.sessionIssue
+        default:
+            if plan.clear_error && workspace.sessionIssue == nil && !workspace.externalConflictPending {
+                errorMessage = nil
+            }
         }
     }
 

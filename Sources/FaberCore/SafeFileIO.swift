@@ -1,3 +1,4 @@
+import CryptoKit
 import FaberRust
 import Darwin
 import Foundation
@@ -284,5 +285,117 @@ public enum SafeFileIO {
                 }
             }
         }
+    }
+
+    /// Lowercase SHA-256 hex digest.
+    public static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Atomically replaces a regular file without following a symlink at the target leaf.
+    /// Resolves parent directory symlinks (such as `/var` -> `/private/var`) via `realpath`
+    /// before opening the parent directory with `O_NOFOLLOW`.
+    public static func writeRegularFileAtomically(
+        _ data: Data,
+        to fileURL: URL,
+        mode: mode_t = 0o644
+    ) throws {
+        let rawPath = fileURL.path
+        guard !rawPath.isEmpty, !rawPath.utf8.contains(0) else {
+            throw SafeFileIOError.unsafePath(rawPath)
+        }
+        let leafName = fileURL.lastPathComponent
+        guard !leafName.isEmpty, leafName != ".", leafName != "..", !leafName.contains("/"), !leafName.utf8.contains(0) else {
+            throw SafeFileIOError.unsafePath(rawPath)
+        }
+        let parentPath = fileURL.deletingLastPathComponent().path
+        guard !parentPath.isEmpty, !parentPath.utf8.contains(0) else {
+            throw SafeFileIOError.unsafePath(rawPath)
+        }
+
+        guard let resolvedParentPtr = realpath(parentPath, nil) else {
+            let err = errno
+            throw SafeFileIOError.ioFailed("Cannot resolve parent directory '\(parentPath)': \(String(cString: strerror(err)))")
+        }
+        defer { free(resolvedParentPtr) }
+        let resolvedParent = String(cString: resolvedParentPtr)
+
+        let parentFD = open(resolvedParent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        if parentFD < 0 {
+            let err = errno
+            if err == ELOOP {
+                throw SafeFileIOError.symlinkDisallowed(resolvedParent)
+            }
+            throw SafeFileIOError.ioFailed("Cannot open parent directory '\(resolvedParent)': \(String(cString: strerror(err)))")
+        }
+        defer { close(parentFD) }
+
+        var targetSt = stat()
+        if fstatat(parentFD, leafName, &targetSt, AT_SYMLINK_NOFOLLOW) == 0 {
+            if (targetSt.st_mode & S_IFMT) == S_IFLNK {
+                throw SafeFileIOError.symlinkDisallowed(rawPath)
+            }
+            if (targetSt.st_mode & S_IFMT) != S_IFREG {
+                throw SafeFileIOError.notRegularFile(rawPath)
+            }
+        } else if errno != ENOENT {
+            throw SafeFileIOError.ioFailed("Cannot stat target '\(rawPath)': \(String(cString: strerror(errno)))")
+        }
+
+        let tmpName = ".faber-tmp-\(UUID().uuidString)"
+        let outFD = openat(parentFD, tmpName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode)
+        if outFD < 0 {
+            throw SafeFileIOError.ioFailed("Cannot create staging file for '\(rawPath)': \(String(cString: strerror(errno)))")
+        }
+
+        var cleanupTmp = true
+        defer {
+            if cleanupTmp {
+                _ = unlinkat(parentFD, tmpName, 0)
+            }
+        }
+
+        do {
+            try data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                var remaining = rawBuf.count
+                var offset = 0
+                while remaining > 0 {
+                    let written = write(outFD, base.advanced(by: offset), remaining)
+                    if written > 0 {
+                        remaining -= written
+                        offset += written
+                    } else if written < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        throw SafeFileIOError.ioFailed("Write failed for '\(rawPath)': \(String(cString: strerror(errno)))")
+                    }
+                }
+            }
+        } catch {
+            _ = close(outFD)
+            throw error
+        }
+
+        if fchmod(outFD, mode) != 0 {
+            let err = errno
+            _ = close(outFD)
+            throw SafeFileIOError.ioFailed("fchmod failed for '\(rawPath)': \(String(cString: strerror(err)))")
+        }
+
+        if fsync(outFD) != 0 {
+            let err = errno
+            _ = close(outFD)
+            throw SafeFileIOError.ioFailed("fsync failed for '\(rawPath)': \(String(cString: strerror(err)))")
+        }
+
+        if close(outFD) != 0 {
+            throw SafeFileIOError.ioFailed("Close failed for '\(rawPath)': \(String(cString: strerror(errno)))")
+        }
+
+        if renameat(parentFD, tmpName, parentFD, leafName) != 0 {
+            throw SafeFileIOError.ioFailed("Atomic rename failed for '\(rawPath)': \(String(cString: strerror(errno)))")
+        }
+        cleanupTmp = false
     }
 }

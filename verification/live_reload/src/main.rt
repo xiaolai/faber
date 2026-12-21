@@ -1,0 +1,141 @@
+#[total]
+pub fn icon_action(active_mode:u64, valid_read:u64, digest_changed:u64, self_echo:u64, pending_autosave:u64, autosave_dirty:u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { active_mode ≡ 0 → result ≡ 0 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 0 → result ≡ 3 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 1 → digest_changed ≡ 0 → result ≡ 0 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 1 → self_echo ≡ 1 → result ≡ 0 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 1 → digest_changed ≡ 1 → self_echo ≡ 0 → pending_autosave ≡ 1 → autosave_dirty ≡ 1 → result ≡ 2 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 1 → digest_changed ≡ 1 → self_echo ≡ 0 → pending_autosave ≡ 0 → result ≡ 1 }
+    ensures { active_mode ≡ 1 → valid_read ≡ 1 → digest_changed ≡ 1 → self_echo ≡ 0 → autosave_dirty ≡ 0 → result ≡ 1 }
+{
+    if active_mode == 0 {0}
+    else if valid_read == 0 {3}
+    else if digest_changed == 0 {0}
+    else if self_echo == 1 {0}
+    else if pending_autosave == 1 && autosave_dirty == 1 {2}
+    else {1}
+}
+
+#[total]
+pub fn icon_cancel_autosave(action:u64, pending_autosave:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { action ≡ 0 → result ≡ 0 }
+    ensures { action ≡ 2 → result ≡ 1 }
+    ensures { action ≡ 3 → result ≡ 1 }
+    ensures { action ≡ 1 → pending_autosave ≡ 1 → result ≡ 1 }
+    ensures { action ≡ 1 → pending_autosave ≡ 0 → result ≡ 0 }
+{
+    if action == 2 {1}
+    else if action == 3 {1}
+    else if action == 1 && pending_autosave == 1 {1}
+    else {0}
+}
+
+#[total]
+pub fn icon_render_preview(action:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { action ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 1 → action ≡ 1 }
+{
+    if action == 1 {1} else {0}
+}
+
+#[total]
+pub fn icon_clear_error(active_mode:u64, action:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { active_mode ≡ 0 → result ≡ 0 }
+    ensures { action ≡ 2 → result ≡ 0 }
+    ensures { action ≡ 3 → result ≡ 0 }
+    ensures { active_mode ≡ 1 → action ≤ 1 → result ≡ 1 }
+{
+    if active_mode == 1 && action <= 1 {1} else {0}
+}
+
+#[total]
+pub fn icon_error_kind(action:u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { action ≡ 0 → result ≡ 0 }
+    ensures { action ≡ 1 → result ≡ 0 }
+    ensures { action ≡ 2 → result ≡ 2 }
+    ensures { action ≡ 3 → result ≡ 1 }
+{
+    if action == 3 {1}
+    else if action == 2 {2}
+    else {0}
+}
+
+#[total]
+pub fn autosave_update_digest(write_ok:u64, has_conflict:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { write_ok ≡ 0 → result ≡ 0 }
+    ensures { has_conflict ≡ 1 → result ≡ 0 }
+    ensures { write_ok ≡ 1 → has_conflict ≡ 0 → result ≡ 1 }
+{
+    if write_ok == 1 && has_conflict == 0 {1} else {0}
+}
+
+#[total]
+pub fn autosave_clear_dirty(write_ok:u64, doc_gen_matches:u64, has_conflict:u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { write_ok ≡ 0 → result ≡ 0 }
+    ensures { has_conflict ≡ 1 → result ≡ 0 }
+    ensures { doc_gen_matches ≡ 0 → result ≡ 0 }
+    ensures { write_ok ≡ 1 → has_conflict ≡ 0 → doc_gen_matches ≡ 1 → result ≡ 1 }
+{
+    if write_ok == 1 && has_conflict == 0 && doc_gen_matches == 1 {1} else {0}
+}
+
+#[total]
+pub fn workbench_switch(has_valid_manifest:u64, incoming_seq:u64, last_applied_seq:u64, is_self_origin:u64, can_replace_review:u64) -> u64
+    ensures { result ≤ 4 }
+    ensures { incoming_seq ≤ last_applied_seq → result ≡ 0 }
+    ensures { last_applied_seq < incoming_seq → is_self_origin ≡ 1 → result ≡ 1 }
+    ensures { last_applied_seq < incoming_seq → is_self_origin ≡ 0 → has_valid_manifest ≡ 0 → result ≡ 2 }
+    ensures { last_applied_seq < incoming_seq → is_self_origin ≡ 0 → has_valid_manifest ≡ 1 → can_replace_review ≡ 0 → result ≡ 3 }
+    ensures { last_applied_seq < incoming_seq → is_self_origin ≡ 0 → has_valid_manifest ≡ 1 → can_replace_review ≡ 1 → result ≡ 4 }
+{
+    if incoming_seq <= last_applied_seq {0}
+    else if is_self_origin == 1 {1}
+    else if has_valid_manifest == 0 {2}
+    else if can_replace_review == 0 {3}
+    else {4}
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let kind:u64 = fields.next().unwrap().parse().unwrap();
+        if kind == 0 {
+            let active:u64 = fields.next().unwrap().parse().unwrap();
+            let valid:u64 = fields.next().unwrap().parse().unwrap();
+            let changed:u64 = fields.next().unwrap().parse().unwrap();
+            let echo:u64 = fields.next().unwrap().parse().unwrap();
+            let pending:u64 = fields.next().unwrap().parse().unwrap();
+            let dirty:u64 = fields.next().unwrap().parse().unwrap();
+            let act = icon_action(active, valid, changed, echo, pending, dirty);
+            println!("0 {} {} {} {} {}",
+                act,
+                icon_cancel_autosave(act, pending),
+                icon_render_preview(act),
+                icon_clear_error(active, act),
+                icon_error_kind(act));
+        } else if kind == 1 {
+            let ok:u64 = fields.next().unwrap().parse().unwrap();
+            let gen_ok:u64 = fields.next().unwrap().parse().unwrap();
+            let conflict:u64 = fields.next().unwrap().parse().unwrap();
+            let upd = autosave_update_digest(ok, conflict);
+            println!("1 {} {} {}", upd, autosave_clear_dirty(ok, gen_ok, conflict), upd);
+        } else {
+            let valid:u64 = fields.next().unwrap().parse().unwrap();
+            let inc:u64 = fields.next().unwrap().parse().unwrap();
+            let last:u64 = fields.next().unwrap().parse().unwrap();
+            let self_orig:u64 = fields.next().unwrap().parse().unwrap();
+            let can_rep:u64 = fields.next().unwrap().parse().unwrap();
+            println!("2 {}", workbench_switch(valid, inc, last, self_orig, can_rep));
+        }
+    }
+}

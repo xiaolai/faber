@@ -327,13 +327,13 @@ enum MCPServer {
 
         case "faber_app":
             guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-                throw MCPDispatchError("Missing app op.", hint: "Provide 'op': launch, kill, or route.")
+                throw MCPDispatchError("Missing app op.", hint: "Provide 'op': launch, kill, route, or open.")
             }
-            guard ["launch", "kill", "route"].contains(op) else {
+            guard ["launch", "kill", "route", "open"].contains(op) else {
                 throw MCPDispatchError(
                     "Unsupported app op '\(op)'.",
                     code: "UNSUPPORTED_OPERATION",
-                    hint: "Valid faber_app ops are: launch, kill, route. Use faber_icon(op='build') for icon artifacts."
+                    hint: "Valid faber_app ops are: launch, kill, route, open. Use faber_icon(op='build') for icon artifacts."
                 )
             }
             return .app(.run(
@@ -342,6 +342,9 @@ enum MCPServer {
                 manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
                 route: MCPTransport.nonEmptyString(arguments["route"]),
                 url: MCPTransport.nonEmptyString(arguments["url"]),
+                workspace: MCPTransport.nonEmptyString(arguments["workspace"]),
+                lens: MCPTransport.nonEmptyString(arguments["lens"]),
+                source: "mcp",
                 json: true
             ))
 

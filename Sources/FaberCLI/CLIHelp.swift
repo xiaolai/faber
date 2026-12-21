@@ -93,14 +93,15 @@ extension CLIParser {
             """
         case "icon-edit":
             return """
-            Usage: faber icon-edit <project.json> '<operation-json>' --json
+            Usage: faber icon-edit <project.json> '<operation-json>' [--write|--in-place] [--json]
 
-            Prints the edited project JSON. The source file is unchanged.
+            Prints the edited project JSON. By default the source file is unchanged.
+            Pass --write or --in-place to replace the source file atomically.
             Specify a layer UUID and one operation (transform, reset, delete, move).
             Transform accepts scale, offsetX, offsetY, rotationDegrees and opacity.
             Move uses a zero-based gap in the original layer list.
 
-            Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --json
+            Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --write --json
             """
         case "validate":
             return """
@@ -300,7 +301,7 @@ extension CLIParser {
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
               faber icon-compare <action> [arguments] [--state <path>] [--json]
-              faber icon-edit <project.json> <operation-json> --json
+              faber icon-edit <project.json> <operation-json> [--write|--in-place] [--json]
               faber validate <project.json|.icon> [--json]
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--appearance light|dark|clear|tinted|all] [--json]
               faber targets [--json]
@@ -320,7 +321,7 @@ extension CLIParser {
               faber target console.input --session <id> --epoch <n> --width <px> --height <px> --action <json|-> --json
               faber target overlay.activate|overlay.status|overlay.dismiss --request <json|-> --json
               faber target annotation.create|annotation.list|annotation.replay --request <json|-> --json
-              faber app launch|kill|route [--target <id>] [--manifest <faber.yaml>] [--json]
+              faber app launch|kill|route|open [--target <id>] [--manifest <faber.yaml>] [--workspace workbench|designAtlas] [--lens focus|compare|review|icon] [--json]
               faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
               faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
               faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]

@@ -1,3 +1,4 @@
+import Darwin
 import FaberRust
 import FaberCore
 import FaberProtocol
@@ -360,14 +361,40 @@ extension CLIRunner {
         let scale, offsetX, offsetY, rotationDegrees, opacity: Double?
     }
 
-    /// A deterministic JSON filter. Loading assets is unnecessary for document-only edits.
-    static func runIconEdit(path: String, operation: String) throws -> CLIOutput {
+    /// A deterministic JSON filter. When `write` is true, atomically replaces the target file
+    /// while preserving original POSIX permissions and refusing symlinks.
+    static func runIconEdit(path: String, operation: String, write: Bool = false) throws -> CLIOutput {
         let decoder = JSONDecoder()
         guard let edit = try? decoder.decode(Edit.self, from: Data(operation.utf8)) else {
             throw CLIError.usage("Invalid icon edit. See 'faber icon-edit --help'.")
         }
-        let file = URL(fileURLWithPath: path).standardizedFileURL
-        let bytes = try SafeFileIO.readRegularFile(relativePath: file.lastPathComponent, under: file.deletingLastPathComponent())
+        let rawURL = URL(fileURLWithPath: path)
+        guard !path.isEmpty, !path.utf8.contains(0) else {
+            throw SafeFileIOError.unsafePath(path)
+        }
+        let parentPath = rawURL.deletingLastPathComponent().path
+        let leafName = rawURL.lastPathComponent
+        guard let resolvedParentPtr = realpath(parentPath, nil) else {
+            throw SafeFileIOError.ioFailed("Cannot resolve parent directory '\(parentPath)': \(String(cString: strerror(errno)))")
+        }
+        defer { free(resolvedParentPtr) }
+        let resolvedParentURL = URL(fileURLWithPath: String(cString: resolvedParentPtr), isDirectory: true)
+        let bytes = try SafeFileIO.readRegularFile(relativePath: leafName, under: resolvedParentURL)
+        var fileMode: mode_t = 0o644
+        if write {
+            var st = stat()
+            let targetPath = resolvedParentURL.appendingPathComponent(leafName).path
+            guard lstat(targetPath, &st) == 0 else {
+                throw SafeFileIOError.ioFailed("Cannot stat '\(path)': \(String(cString: strerror(errno)))")
+            }
+            guard (st.st_mode & S_IFMT) != S_IFLNK else {
+                throw SafeFileIOError.symlinkDisallowed(path)
+            }
+            guard (st.st_mode & S_IFMT) == S_IFREG else {
+                throw SafeFileIOError.notRegularFile(path)
+            }
+            fileMode = st.st_mode & 0o777
+        }
         var project = try decoder.decode(IconProject.self, from: bytes)
         let op: UInt8 = switch edit.op {
         case .transform: 1
@@ -404,7 +431,12 @@ extension CLIRunner {
         }
         let issues = project.validate()
         guard issues.isEmpty else { throw CLIError.validationFailed(issues) }
-        return CLIOutput(stdout: try encodeJSON(project) + "\n", stderr: "", exitCode: 0)
+        let encoded = try encodeJSON(project) + "\n"
+        if write {
+            let targetURL = resolvedParentURL.appendingPathComponent(leafName)
+            try SafeFileIO.writeRegularFileAtomically(Data(encoded.utf8), to: targetURL, mode: fileMode)
+        }
+        return CLIOutput(stdout: encoded, stderr: "", exitCode: 0)
     }
 
     static func runIconCompare(
@@ -490,6 +522,30 @@ extension CLIRunner {
 }
 
 extension CLIParser {
+    static func parseIconEdit(_ args: [String]) throws -> CLICommand {
+        var positional: [String] = []
+        var write = false
+        for arg in args {
+            switch arg {
+            case "-h", "--help":
+                return .help(subcommand: "icon-edit")
+            case "--json":
+                continue
+            case "--write", "--in-place":
+                write = true
+            default:
+                if arg.hasPrefix("-") {
+                    throw CLIError.usage("Unknown option '\(arg)' for 'icon-edit'.")
+                }
+                positional.append(arg)
+            }
+        }
+        guard positional.count == 2 else {
+            throw CLIError.usage("Expected icon-edit <project.json> <operation-json> [--write|--in-place] [--json]")
+        }
+        return .iconEdit(path: positional[0], operation: positional[1], write: write)
+    }
+
     static func parseIconCompare(_ args: [String]) throws -> CLICommand {
         guard let first = args.first else {
             return .iconCompare(action: "list", args: [], statePath: nil, json: false)

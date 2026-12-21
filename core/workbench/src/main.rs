@@ -27,7 +27,35 @@ fn decide(row: &str) -> Option<[u8; 3]> {
     ])
 }
 
+fn run_live_switch_json() -> ExitCode {
+    for line in io::stdin().lock().lines() {
+        let Ok(row) = line else {
+            return ExitCode::from(2);
+        };
+        let vals: Result<Vec<u64>, _> = row.split_ascii_whitespace().map(|s| s.parse()).collect();
+        let Ok(vals) = vals else {
+            return ExitCode::from(2);
+        };
+        if vals.len() != 5 || vals[0] > 1 || vals[3] > 1 || vals[4] > 1 {
+            eprintln!("Invalid live switch facts");
+            return ExitCode::from(2);
+        }
+        let action = faber_workbench_switch_v1(
+            vals[0] == 1,
+            vals[1],
+            vals[2],
+            vals[3] == 1,
+            vals[4] == 1,
+        );
+        println!("{{\"action\":{action}}}");
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    if std::env::args().skip(1).eq(["--live-switch-json"]) {
+        return run_live_switch_json();
+    }
     if !std::env::args().skip(1).eq(["--json"]) {
         eprintln!("faber-workbench --json expects count duplicate same_class cross_class platform declared selected current");
         return ExitCode::from(2);

@@ -954,6 +954,7 @@ struct FaberMainWindowView: View {
 
     @State private var selectedAtlasPlatformFilter: String?
     @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
+    @State private var workbenchStateWatcher: WorkbenchStateWatcher?
 
     private var isAppIconLensActive: Bool {
         activeWorkspace == .workbench && workbenchViewModel.activeLens == .icon
@@ -1176,16 +1177,13 @@ struct FaberMainWindowView: View {
             if case .success(let urls) = result, let url = urls.first {
                 guard workbenchViewModel.canReplaceReview else { return }
                 if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) { return }
-                workbenchViewModel.pngReview = nil
-                workbenchViewModel.loadProject(at: url)
-                Task { await workbenchViewModel.connectAndSyncWithDaemon() }
-                studioViewModel.syncFromWorkbenchProject(
-                    name: workbenchViewModel.projectDisplayName,
-                    bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
-                    projectURL: workbenchViewModel.projectURL,
-                    forceReloadIcons: true
+                applyWorkbenchProjectSwitch(
+                    url: url,
+                    workspace: nil,
+                    lens: nil,
+                    requestSeq: nil,
+                    fromExternal: false
                 )
-                reloadAtlasDigest()
             }
         }
         .modifier(StudioDialogsModifier(viewModel: studioViewModel, fixtureMode: fixtureMode))
@@ -1213,6 +1211,27 @@ struct FaberMainWindowView: View {
         .task {
             await workbenchViewModel.connectAndSyncWithDaemon()
             reloadAtlasDigest()
+        }
+        .onAppear {
+            guard !fixtureMode else { return }
+            checkPendingWorkbenchSwitch()
+            if workbenchStateWatcher == nil {
+                let watcher = WorkbenchStateWatcher(stateURL: workbenchViewModel.workbenchStateURL) {
+                    checkPendingWorkbenchSwitch()
+                }
+                workbenchStateWatcher = watcher
+                watcher.start()
+            }
+        }
+        .onDisappear {
+            workbenchStateWatcher?.stop()
+            workbenchStateWatcher = nil
+            studioViewModel.stopLiveFileWatch()
+        }
+        .onChange(of: workbenchViewModel.canReplaceReview) { _, canReplace in
+            guard canReplace, let deferred = workbenchViewModel.pendingSwitchRecord else { return }
+            workbenchViewModel.pendingSwitchRecord = nil
+            processExternalWorkbenchRecord(deferred)
         }
         .onChange(of: activeWorkspace) { _, newValue in
             if newValue == .designAtlas {
@@ -1278,6 +1297,80 @@ struct FaberMainWindowView: View {
         .padding(.horizontal, WorkbenchMetrics.spaceLG)
         .frame(height: WorkbenchMetrics.iconLensHeaderHeight)
         .background(.bar)
+    }
+
+    private func applyWorkbenchProjectSwitch(
+        url: URL,
+        workspace: String?,
+        lens: String?,
+        requestSeq: UInt64?,
+        fromExternal: Bool
+    ) {
+        let priorContext = workbenchViewModel.projectContext
+        workbenchViewModel.pngReview = nil
+        workbenchViewModel.loadProject(at: url)
+        guard workbenchViewModel.projectLoadError == nil || workbenchViewModel.projectContext != priorContext else {
+            return
+        }
+        studioViewModel.syncFromWorkbenchProject(
+            name: workbenchViewModel.projectDisplayName,
+            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
+            projectURL: workbenchViewModel.projectURL,
+            forceReloadIcons: true
+        )
+        if let workspace, let mode = WorkbenchMode(rawValue: workspace) {
+            activeWorkspace = mode
+        }
+        if let lens, let resolvedLens = WorkbenchLens(rawValue: lens) {
+            workbenchViewModel.selectLens(resolvedLens)
+        }
+        reloadAtlasDigest()
+        Task { await workbenchViewModel.connectAndSyncWithDaemon() }
+        if fromExternal, let requestSeq {
+            workbenchViewModel.markSwitchApplied(seq: requestSeq)
+        } else if !fromExternal {
+            _ = try? workbenchViewModel.recordLocalProjectOpen(
+                manifestURL: workbenchViewModel.sessionManifestURL ?? url,
+                workspace: activeWorkspace,
+                lens: workbenchViewModel.activeLens
+            )
+        }
+    }
+
+    private func checkPendingWorkbenchSwitch() {
+        do {
+            guard let record = try WorkbenchStateStore.readIfPresent(from: workbenchViewModel.workbenchStateURL) else {
+                return
+            }
+            processExternalWorkbenchRecord(record)
+        } catch {
+            workbenchViewModel.lastStaticAuditSummary = "Ignored invalid workbench state: \(error.localizedDescription)"
+        }
+    }
+
+    private func processExternalWorkbenchRecord(_ record: WorkbenchStateRecord) {
+        switch workbenchViewModel.evaluateExternalSwitch(record) {
+        case 0:
+            return
+        case 1:
+            workbenchViewModel.markSelfAck(seq: record.seq)
+        case 2:
+            workbenchViewModel.lastStaticAuditSummary = "Rejected external project switch: invalid manifest '\(record.manifestPath)'"
+        case 3:
+            workbenchViewModel.pendingSwitchRecord = record
+            workbenchViewModel.lastStaticAuditSummary = "External project switch deferred while PNG review has unsaved state"
+        case 4:
+            workbenchViewModel.pendingSwitchRecord = nil
+            applyWorkbenchProjectSwitch(
+                url: URL(fileURLWithPath: record.manifestPath),
+                workspace: record.workspace,
+                lens: record.lens,
+                requestSeq: record.seq,
+                fromExternal: true
+            )
+        default:
+            return
+        }
     }
 
     private func reloadAtlasDigest() {

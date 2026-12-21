@@ -416,7 +416,7 @@ extension MCPServer {
                   let operation = MCPTransport.nonEmptyString(arguments["edit"]) else {
                 throw MCPDispatchError("Missing icon edit input.", hint: "Supply input project path and edit JSON.")
             }
-            return .iconEdit(path: path, operation: operation)
+            return .iconEdit(path: path, operation: operation, write: (arguments["write"] as? Bool) == true)
         case "validate":
             guard let input = MCPTransport.nonEmptyString(arguments["input"]) else {
                 throw MCPDispatchError("faber_icon(op='validate') requires 'input'.", hint: "Provide 'input' path to faber.json or .icon bundle.")

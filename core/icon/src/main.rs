@@ -181,7 +181,46 @@ fn decide(row: &str) -> Option<([u64; 114], [u16; 17])> {
     ))
 }
 
+fn run_live_reload_json() -> ExitCode {
+    for line in io::stdin().lock().lines() {
+        let Ok(row) = line else {
+            return ExitCode::from(2);
+        };
+        let vals: Result<Vec<u64>, _> = row.split_ascii_whitespace().map(|s| s.parse()).collect();
+        let Ok(vals) = vals else {
+            return ExitCode::from(2);
+        };
+        if vals.first() == Some(&0) && vals.len() == 7 && vals[1..].iter().all(|&v| v <= 1) {
+            let plan = faber_icon_external_event_v1(
+                vals[1] == 1,
+                vals[2] == 1,
+                vals[3] == 1,
+                vals[4] == 1,
+                vals[5] == 1,
+                vals[6] == 1,
+            );
+            println!(
+                "{{\"kind\":0,\"action\":{},\"cancel_autosave\":{},\"render_preview_only\":{},\"clear_error\":{},\"error_kind\":{}}}",
+                plan.action, plan.cancel_autosave, plan.render_preview_only, plan.clear_error, plan.error_kind
+            );
+        } else if vals.first() == Some(&1) && vals.len() == 4 && vals[1..].iter().all(|&v| v <= 1) {
+            let plan = faber_icon_autosave_outcome_v1(vals[1] == 1, vals[2] == 1, vals[3] == 1);
+            println!(
+                "{{\"kind\":1,\"update_last_disk_digest\":{},\"clear_local_dirty\":{},\"record_self_digest\":{}}}",
+                plan.update_last_disk_digest, plan.clear_local_dirty, plan.record_self_digest
+            );
+        } else {
+            eprintln!("Invalid live reload facts");
+            return ExitCode::from(2);
+        }
+    }
+    ExitCode::SUCCESS
+}
+
 fn main() -> ExitCode {
+    if std::env::args().skip(1).eq(["--live-reload-json"]) {
+        return run_live_reload_json();
+    }
     if !std::env::args().skip(1).eq(["--json"]) {
         eprintln!("faber-icon --json expects schema name_present targets canvas platform style count selected destination before moving rank");
         return ExitCode::from(2);

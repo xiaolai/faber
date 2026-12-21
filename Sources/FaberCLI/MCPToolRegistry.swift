@@ -406,13 +406,15 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_app",
-                "Launch, kill, or route a target through the runtime driver.",
+                "Launch, kill, route a target through the runtime driver, or open a project live in the Workbench app.",
                 [
-                    "op": enumProp(["launch", "kill", "route"], "App runtime operation."),
+                    "op": enumProp(["launch", "kill", "route", "open"], "App runtime operation."),
                     "target": stringProp("Target id."),
-                    "manifest": stringProp("Path to faber.yaml."),
+                    "manifest": stringProp("Path to faber.yaml, faber.routes.json, or project repository root."),
                     "url": stringProp("Explicit URL."),
                     "route": stringProp("Route path such as /inbox."),
+                    "workspace": enumProp(["workbench", "designAtlas"], "Optional workspace mode for op='open'."),
+                    "lens": enumProp(["focus", "compare", "review", "icon"], "Optional Workbench lens for op='open'."),
                 ],
                 required: ["op"],
                 annotations: annotations(readOnly: false, idempotent: false, destructive: false)
@@ -603,7 +605,8 @@ enum MCPToolRegistry {
                     "state": stringProp("Comparison board state path."),
                     "dir": stringProp("Project directory for init."),
                     "input": stringProp("Input project.json, .icon bundle, or image path."),
-                    "edit": stringProp("Layer operation JSON with op (reset, delete, move, transform) and layer UUID id. Move uses destination. Transform uses scale, offsetX, offsetY, rotationDegrees, opacity. Returns the edited project without modifying input."),
+                    "edit": stringProp("Layer operation JSON with op (reset, delete, move, transform) and layer UUID id. Move uses destination. Transform uses scale, offsetX, offsetY, rotationDegrees, opacity. Leaves input unchanged unless write is true."),
+                    "write": boolProp("Write edited project atomically in place instead of stdout-only preview.", defaultValue: false),
                     "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
                     "name": stringProp("Display app name for init."),
                     "appId": stringProp("Bundle / application identifier for init or build."),

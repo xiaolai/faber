@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Faber Live Reload &amp; Workbench Switch Atlas</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 24px auto; max-width: 960px; line-height: 1.45; color: #1d1d1f; background: #f5f5f7; }
+h1, h2 { margin-top: 24px; }
+section { background: #fff; border-radius: 12px; padding: 16px 20px; margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e5e5ea; vertical-align: top; }
+code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: #f2f2f7; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Live Workbench Switching &amp; Icon Studio Auto-Reload</h1>
+<p>Formal contract: 8 total Rattle functions, 42 AnTT postconditions, 152 frozen exhaustive/boundary rows (64 icon external-event + 8 autosave-outcome + 80 workbench-switch rows).</p>
+
+<section>
+<h2>1. Loop Map</h2>
+<pre>
+Icon Studio:
+  CLI/MCP (faber icon-edit --write) ──► atomic rename (faber.json / Assets/*)
+                                                │
+                                                ▼
+                          parent-dir + Assets/ DispatchSource (150ms debounce, 1.5s poll)
+                                                │
+                                                ▼
+                         faber_icon_external_event_v1(mode, valid, changed, echo, pending, dirty)
+                           ├─ 0 IGNORE (no-op; clears transient error when active mode matches)
+                           ├─ 1 RELOAD_PRESERVE_SELECTION (previewOnly=true; zero write-back!)
+                           ├─ 2 PAUSE_CONFLICT_CANCEL_AUTOSAVE (keeps user edit &amp; external file)
+                           └─ 3 HOLD_CORRUPT_KEEP_CANVAS (auto-recovers on next valid write)
+
+Workbench:
+  faber app open / faber_app(op:open) / faber live open
+        │ (via control.sock workbench.open OR direct flocked atomic write)
+        ▼
+  &lt;dataDir&gt;/workbench-state.json (monotonic seq, mode 0600, profile-isolated)
+        │
+        ▼
+  parent-dir DispatchSource (75ms coalesce, 1s fallback poll)
+        │
+        ▼
+  faber_workbench_switch_v1(valid_manifest, incoming_seq, last_applied_seq, self_origin, can_replace_review)
+    ├─ 0 IGNORE_STALE (incoming_seq &lt;= last_applied_seq)
+    ├─ 1 IGNORE_SELF_ACK (GUI's own open recorded)
+    ├─ 2 REJECT_INVALID_MANIFEST (keeps current project intact)
+    ├─ 3 DEFER_BUSY_REVIEW (keeps unsaved PNG review intact; queues retry)
+    └─ 4 APPLY_SWITCH (loads project, rebinds IconStudioFileWatcher, keeps PID)
+</pre>
+</section>
+
+<section>
+<h2>2. Escalation Matrix</h2>
+<table>
+<tr><th>Condition</th><th>Decision</th><th>Autosave</th><th>Disk / Canvas Effect</th></tr>
+<tr><td>Mode mismatch</td><td><code>0 IGNORE</code></td><td>Unchanged</td><td>No cross-contamination between standalone and linked <code>.icon</code></td></tr>
+<tr><td>Corrupt/unreadable JSON</td><td><code>3 HOLD_CORRUPT_KEEP_CANVAS</code></td><td>Cancelled / blocked</td><td>Last good canvas stays visible; recovers automatically</td></tr>
+<tr><td>Digest unchanged or self-echo</td><td><code>0 IGNORE</code></td><td>Unchanged</td><td>Clears stale transient error; zero reload loop</td></tr>
+<tr><td>External change + no dirty autosave</td><td><code>1 RELOAD_PRESERVE_SELECTION</code></td><td>Cancels non-dirty pending</td><td>Reloads selection + <code>previewOnly=true</code> (no echo write!)</td></tr>
+<tr><td>External change + dirty pending autosave</td><td><code>2 PAUSE_CONFLICT_CANCEL_AUTOSAVE</code></td><td>Cancelled</td><td>Preserves user edit in RAM and external file on disk</td></tr>
+<tr><td>Write ok + docGen advanced</td><td><code>update=1, clearDirty=0, self=1</code></td><td>Keeps dirty</td><td>Never loses newer edit made during snapshot write</td></tr>
+<tr><td>Switch stale seq</td><td><code>0 IGNORE_STALE</code></td><td>N/A</td><td>Monotonic ordering; prevents rollback</td></tr>
+<tr><td>Switch while PNG review unsaved</td><td><code>3 DEFER_BUSY_REVIEW</code></td><td>N/A</td><td>Preserves review; records pending switch</td></tr>
+</table>
+</section>
+
+<section>
+<h2>3. Counterexample Storyboards</h2>
+<ul>
+<li><strong>Appearance Flip Race:</strong> User flips Dark mode (<code>previewOnly=true</code>) while CLI writes <code>scale=0.42</code>. Because appearance flips do not create a dirty autosave, action is <code>1</code> (reload wins; disk remains <code>0.42</code>).</li>
+<li><strong>Self-Echo Storm:</strong> App computes digest <code>D1</code> and inserts into <code>inFlightSelfDigests</code> synchronously before <code>rename(2)</code>. When kqueue fires before the async task resumes, <code>is_self_echo=true</code> yields action <code>0</code>.</li>
+<li><strong>Partial Write Recovery:</strong> Truncated <code>{broken</code> triggers action <code>3</code> (holds canvas, blocks autosave). Subsequent atomic valid write triggers action <code>1</code> and clears error automatically.</li>
+<li><strong>Mid-Write Edit:</strong> Autosave snapshot for <code>docGen=1</code> succeeds after user advances to <code>docGen=2</code>. <code>clear_local_dirty=false</code> keeps the newer edit dirty.</li>
+</ul>
+</section>
+</body>
+</html>

@@ -10,6 +10,7 @@ import Observation
 @MainActor
 final class WorkbenchViewModel {
     static let lastOpenedManifestKey = "faber.workbench.lastOpenedRepoPath"
+    static let lastAppliedSwitchSeqKey = "faber.workbench.lastAppliedSwitchSeq"
     static let standardScenarios: [String] = ["Empty", "Typical", "Stress", "Error"]
 
     // MARK: - Project & Targets
@@ -268,13 +269,18 @@ final class WorkbenchViewModel {
     let daemonClient: any AppDaemonBridgeProtocol
     let userDefaults: UserDefaults
     let permissionsManager: FaberPermissionsManager?
+    var workbenchStateURL: URL
+    private(set) var lastAppliedSwitchSeq: UInt64 = 0
+    var pendingSwitchRecord: WorkbenchStateRecord?
+    @ObservationIgnored private var localRequestIds: [String] = []
     var mediaConsumerTask: Task<Void, Never>?
 
     init(
         manifest: FaberManifest? = nil,
         daemonClient: (any AppDaemonBridgeProtocol)? = nil,
         userDefaults: UserDefaults = .standard,
-        permissionsManager: FaberPermissionsManager? = nil
+        permissionsManager: FaberPermissionsManager? = nil,
+        workbenchStateURL: URL? = nil
     ) {
         let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
         self.manifest = initialManifest
@@ -287,11 +293,63 @@ final class WorkbenchViewModel {
         self.browserParity = BrowserParityViewModel { try await resolvedDaemon.parity($0) }
         self.userDefaults = userDefaults
         self.permissionsManager = permissionsManager
+        self.workbenchStateURL = workbenchStateURL ?? WorkbenchStateStore.defaultURL
+        if let rawSeq = userDefaults.string(forKey: Self.lastAppliedSwitchSeqKey),
+           let parsedSeq = UInt64(rawSeq) {
+            self.lastAppliedSwitchSeq = parsedSeq
+        }
 
         rebuildFromManifest(initialManifest)
 
         restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
         refreshEraAttention()
+    }
+
+    @discardableResult
+    func recordLocalProjectOpen(
+        manifestURL: URL,
+        workspace: WorkbenchMode?,
+        lens: WorkbenchLens?
+    ) throws -> WorkbenchStateRecord {
+        let requestId = UUID().uuidString
+        localRequestIds.append(requestId)
+        if localRequestIds.count > 16 {
+            localRequestIds.removeFirst(localRequestIds.count - 16)
+        }
+        let doc = ProjectDocument(manifestURL)
+        let canonical = (doc.source ?? doc.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
+        return try WorkbenchStateStore.publish(
+            manifestPath: canonical,
+            workspace: workspace?.rawValue,
+            lens: lens?.rawValue,
+            source: "gui",
+            requestId: requestId,
+            projectId: manifest.project.id,
+            projectName: manifest.project.name,
+            to: workbenchStateURL
+        )
+    }
+
+    func evaluateExternalSwitch(_ record: WorkbenchStateRecord) -> UInt8 {
+        let isSelfOrigin = localRequestIds.contains(record.requestId)
+        let hasValidManifest = (try? ProjectDocument(URL(fileURLWithPath: record.manifestPath)).load()) != nil
+        return faber_workbench_switch_v1(
+            hasValidManifest,
+            record.seq,
+            lastAppliedSwitchSeq,
+            isSelfOrigin,
+            canReplaceReview
+        )
+    }
+
+    func markSwitchApplied(seq: UInt64) {
+        guard seq > lastAppliedSwitchSeq else { return }
+        lastAppliedSwitchSeq = seq
+        userDefaults.set(String(seq), forKey: Self.lastAppliedSwitchSeqKey)
+    }
+
+    func markSelfAck(seq: UInt64) {
+        markSwitchApplied(seq: seq)
     }
 
     /// Phone compare order: iOS, Android, HarmonyOS, then Web phone. Desktop keeps manifest order.

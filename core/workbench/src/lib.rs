@@ -118,3 +118,5 @@ pub mod workbench_sm;
 pub use workbench_sm::*;
 pub mod surface;
 pub use surface::*;
+pub mod live_switch;
+pub use live_switch::*;

@@ -153,7 +153,7 @@ struct AgenticHardeningTests {
         let appTool = try #require(tools.first { $0["name"] as? String == "faber_app" })
         let appProps = try #require((appTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])
         let appOpEnum = try #require((appProps["op"] as? [String: Any])?["enum"] as? [String])
-        #expect(appOpEnum == ["launch", "kill", "route"])
+        #expect(appOpEnum == ["launch", "kill", "route", "open"])
 
         let inspectTool = try #require(tools.first { $0["name"] as? String == "faber_inspect" })
         let inspectProps = try #require((inspectTool["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])

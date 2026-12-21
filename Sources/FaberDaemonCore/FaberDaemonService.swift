@@ -420,6 +420,8 @@ final class DaemonRouter: Sendable {
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
             case "review.run": return try review(value)
+            case "workbench.open": return try workbenchOpen(value)
+            case "workbench.state": return try workbenchState()
             case "parity.run":
                 guard let request = try? value.decode(ParityRequest.self) else {
                     return try JSONValue(encoding: ParityReceipt(ok: false, code: "invalidRequest",

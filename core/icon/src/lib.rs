@@ -12,6 +12,8 @@ pub mod fixture;
 pub mod host_input;
 pub mod icon_discovery;
 pub mod loader;
+pub mod live_reload;
+pub use live_reload::*;
 pub mod icon_manifest;
 pub mod material;
 pub mod optics;

@@ -59,6 +59,104 @@ public enum IconSession {
         return result
     }
 
+    private static func resolveRealDirectory(_ directory: URL) throws -> URL {
+        guard let ptr = realpath(directory.path, nil) else {
+            let err = errno
+            throw SafeFileIOError.ioFailed("Cannot resolve directory '\(directory.path)': \(String(cString: strerror(err)))")
+        }
+        defer { free(ptr) }
+        return URL(fileURLWithPath: String(cString: ptr), isDirectory: true)
+    }
+
+    private static func digestComponents(manifestName: String, manifestBytes: Data, assets: [(name: String, bytes: Data)]) -> String {
+        var hasher = Data()
+        hasher.append(contentsOf: manifestName.utf8)
+        hasher.append(0)
+        hasher.append(contentsOf: SafeFileIO.sha256Hex(manifestBytes).utf8)
+        for entry in assets.sorted(by: { $0.name < $1.name }) {
+            hasher.append(0)
+            hasher.append(contentsOf: entry.name.utf8)
+            hasher.append(0)
+            hasher.append(contentsOf: SafeFileIO.sha256Hex(entry.bytes).utf8)
+        }
+        return SafeFileIO.sha256Hex(hasher)
+    }
+
+    /// Computes the exact content digest that `save(..., recovery: false)` will publish for a live `faber.json` session.
+    public static func prepareLiveDigest(project: IconProject, assets: [String: Data], hidden: Set<UUID>) throws -> String {
+        let document = visible(project, hiding: hidden)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let manifestBytes = try encoder.encode(document)
+        var entries: [(name: String, bytes: Data)] = []
+        for name in referencedAssetNames(in: document) {
+            guard IconFixturePolicy.assetPlan(name, available: assets[name]?.isEmpty == false) != 0,
+                  let bytes = assets[name] else {
+                throw UpdateRestartPreconditionError.missingReferencedAsset(name)
+            }
+            entries.append((name: name, bytes: bytes))
+        }
+        return digestComponents(manifestName: "faber.json", manifestBytes: manifestBytes, assets: entries)
+    }
+
+    /// Computes a canonical content digest over `manifestName` (`faber.json` or `icon.json`) and its assets.
+    /// Fails closed on symlinks, non-regular files, missing referenced assets, or corrupt `faber.json`.
+    public static func bundleContentDigest(directory: URL, manifestName: String) throws -> String {
+        let resolvedDir = try resolveRealDirectory(directory)
+        let manifestBytes = try SafeFileIO.readRegularFile(relativePath: manifestName, under: resolvedDir)
+        if manifestName == "faber.json" {
+            let project = try JSONDecoder().decode(IconProject.self, from: manifestBytes)
+            guard project.schemaVersion == IconProject.currentSchemaVersion,
+                  project.validate().isEmpty,
+                  Set(project.foregroundLayers.map(\.id)).count == project.foregroundLayers.count else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            var entries: [(name: String, bytes: Data)] = []
+            for name in referencedAssetNames(in: project) {
+                guard IconFixturePolicy.assetPlan(name) != 0 else {
+                    throw SafeFileIOError.unsafePath(name)
+                }
+                let bytes = try SafeFileIO.readRegularFile(
+                    relativePath: AppleIconBundleCodec.assetsDirectoryName + "/" + name,
+                    under: resolvedDir
+                )
+                entries.append((name: name, bytes: bytes))
+            }
+            return digestComponents(manifestName: manifestName, manifestBytes: manifestBytes, assets: entries)
+        }
+
+        // Apple .icon bundle or custom manifest: hash all sorted regular files inside Assets/.
+        var entries: [(name: String, bytes: Data)] = []
+        let assetsURL = resolvedDir.appendingPathComponent(AppleIconBundleCodec.assetsDirectoryName, isDirectory: true)
+        var st = stat()
+        if lstat(assetsURL.path, &st) == 0 {
+            if (st.st_mode & S_IFMT) == S_IFLNK {
+                throw SafeFileIOError.symlinkDisallowed(assetsURL.path)
+            }
+            guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                throw SafeFileIOError.unsafePath(AppleIconBundleCodec.assetsDirectoryName)
+            }
+            let names = try FileManager.default.contentsOfDirectory(atPath: assetsURL.path)
+                .filter { !$0.hasPrefix(".") }
+                .sorted()
+            for name in names {
+                let itemURL = assetsURL.appendingPathComponent(name)
+                var itemSt = stat()
+                guard lstat(itemURL.path, &itemSt) == 0 else { continue }
+                if (itemSt.st_mode & S_IFMT) == S_IFLNK {
+                    throw SafeFileIOError.symlinkDisallowed(itemURL.path)
+                }
+                guard (itemSt.st_mode & S_IFMT) == S_IFREG else { continue }
+                let bytes = try SafeFileIO.readRegularFile(
+                    relativePath: AppleIconBundleCodec.assetsDirectoryName + "/" + name,
+                    under: resolvedDir
+                )
+                entries.append((name: name, bytes: bytes))
+            }
+        }
+        return digestComponents(manifestName: manifestName, manifestBytes: manifestBytes, assets: entries)
+    }
+
     public static func save(project: IconProject, assets: [String: Data], hidden: Set<UUID>,
                             recovery: Bool, exporting: Bool, to directory: URL) throws {
         let fm = FileManager.default
@@ -221,8 +319,20 @@ public enum IconSession {
 public actor IconAutosave {
     public init() {}
 
-    public func write(project: IconProject, assets: [String: Data], hidden: Set<UUID>, to directory: URL) throws {
+    public func write(
+        project: IconProject,
+        assets: [String: Data],
+        hidden: Set<UUID>,
+        to directory: URL,
+        onWillWriteDigest: (@MainActor (String) -> Void)? = nil
+    ) async throws -> String {
+        try Task.checkCancellation()
+        let expectedDigest = try IconSession.prepareLiveDigest(project: project, assets: assets, hidden: hidden)
+        if let onWillWriteDigest {
+            await onWillWriteDigest(expectedDigest)
+        }
         try Task.checkCancellation()
         try IconSession.save(project: project, assets: assets, hidden: hidden, recovery: false, exporting: false, to: directory)
+        return expectedDigest
     }
 }

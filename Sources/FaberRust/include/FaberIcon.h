@@ -257,3 +257,33 @@ uint8_t faber_icon_compare_hydrate_source_v1(uint8_t row_kind, bool reload,
                                              bool decoded_image,
                                              bool matches_discovered_project_icon);
 uint64_t faber_icon_compare_next_snapshot_number_v1(const uint64_t *existing, size_t count);
+
+// Live file watching & autosave race kernel (`core/icon/src/live_reload.rs`).
+typedef struct {
+    uint8_t action;
+    bool cancel_autosave;
+    bool render_preview_only;
+    bool clear_error;
+    uint8_t error_kind;
+} FaberExternalReloadPlan;
+
+typedef struct {
+    bool update_last_disk_digest;
+    bool clear_local_dirty;
+    bool record_self_digest;
+} FaberAutosaveOutcomePlan;
+
+FaberExternalReloadPlan faber_icon_external_event_v1(
+    bool active_mode_matches,
+    bool has_valid_read,
+    bool digest_changed_from_disk,
+    bool is_self_echo,
+    bool has_pending_autosave,
+    bool autosave_is_dirty_doc
+);
+
+FaberAutosaveOutcomePlan faber_icon_autosave_outcome_v1(
+    bool write_ok,
+    bool doc_gen_matches_snapshot,
+    bool has_external_conflict
+);

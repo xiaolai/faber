@@ -16,6 +16,7 @@ always_required:
   - "history"
   - "evidence"
   - "parity"
+  - "live_reload"
 verifiers:
   cargo-core:
     command: "cd core && cargo test --workspace"
@@ -60,6 +61,9 @@ verifiers:
     replay_target: REAL_IMPL
   parity:
     command: "python3 verification/parity/check.py"
+    replay_target: REAL_IMPL
+  live_reload:
+    command: "python3 verification/live_reload/check.py"
     replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"

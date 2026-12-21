@@ -249,3 +249,12 @@ FaberSurfaceProfile faber_surface_profile_v1(uint8_t surface_id);
 uint8_t faber_surface_duo_bind_v1(bool primary_valid, bool secondary_valid,
                                   bool distinct, bool both_running);
 bool faber_surface_input_kind_v1(uint8_t surface_id, uint8_t op);
+
+// Live Workbench project switching kernel (`core/workbench/src/live_switch.rs`).
+uint8_t faber_workbench_switch_v1(
+    bool has_valid_manifest,
+    uint64_t incoming_seq,
+    uint64_t last_applied_seq,
+    bool is_self_origin,
+    bool can_replace_review
+);
