@@ -508,6 +508,10 @@ final class StudioViewModel {
     private(set) var foregroundOnlyPreviewImage: CGImage?
     /// Trimmed-ink full-color transparent-background subject preview for freeform OS contexts (Windows 11 Fluent 2, Linux GNOME/Freedesktop).
     private(set) var freeformDesktopPreviewImage: CGImage?
+    private(set) var platformPreviewImages: [PlatformTarget: CGImage] = [:]
+    private(set) var platformFullBleedCanvasImages: [PlatformTarget: CGImage] = [:]
+    private(set) var platformForegroundOnlyImages: [PlatformTarget: CGImage] = [:]
+    private(set) var platformFreeformDesktopImages: [PlatformTarget: CGImage] = [:]
     private(set) var favicon16PreviewImage: CGImage?
     private(set) var trayPreviewLight: CGImage?
     private(set) var trayPreviewDark: CGImage?
@@ -1282,6 +1286,56 @@ final class StudioViewModel {
         scheduleLiveRender()
     }
 
+    func fullBleedPreviewImage(for target: PlatformTarget) -> CGImage? {
+        platformPreviewImages[target] ?? fullBleedPreviewImage
+    }
+
+    func fullBleedCanvasImage(for target: PlatformTarget) -> CGImage? {
+        platformFullBleedCanvasImages[target] ?? fullBleedCanvasImage
+    }
+
+    func foregroundOnlyPreviewImage(for target: PlatformTarget) -> CGImage? {
+        platformForegroundOnlyImages[target] ?? foregroundOnlyPreviewImage
+    }
+
+    func freeformDesktopPreviewImage(for target: PlatformTarget) -> CGImage? {
+        platformFreeformDesktopImages[target] ?? freeformDesktopPreviewImage ?? foregroundOnlyPreviewImage(for: target)
+    }
+
+    func activePlatformTarget(for mode: ContextMode? = nil) -> PlatformTarget? {
+        switch mode ?? contextMode {
+        case .macOS, .iOS: return .apple
+        case .android: return .android
+        case .windows: return .windows
+        case .linux: return .linux
+        case .web: return .web
+        case .studio, .optical, .compare: return nil
+        }
+    }
+
+    func setSelectedLayerPlatformScale(_ scale: Double, for target: PlatformTarget) {
+        updateSelectedLayer { layer in
+            var ov = layer.platformTransforms?[target] ?? LayerTransformOverride()
+            ov.scale = scale
+            layer.setPlatformTransform(ov, for: target)
+        }
+    }
+
+    func resetSelectedLayerPlatformTransform(for target: PlatformTarget) {
+        updateSelectedLayer { layer in
+            layer.setPlatformTransform(nil, for: target)
+        }
+    }
+
+    func autoFitSelectedLayerScale(for target: PlatformTarget) {
+        guard let layer = selectedLayer,
+              let assetData = assets[layer.assetPath],
+              let suggested = OpticalInkMetrics.suggestedSafeZoneScale(layer: layer, assetData: assetData, for: target) else {
+            return
+        }
+        setSelectedLayerPlatformScale(suggested, for: target)
+    }
+
     func resetSelectedLayerTransform() {
         workspace.resetSelectedLayerTransform()
         scheduleLiveRender()
@@ -1539,6 +1593,10 @@ final class StudioViewModel {
             backgroundOnlyPreviewImage = preview.backgroundOnlyPreviewImage
             foregroundOnlyPreviewImage = preview.foregroundOnlyPreviewImage
             freeformDesktopPreviewImage = preview.freeformDesktopPreviewImage
+            platformPreviewImages = preview.platformPreviewImages
+            platformFullBleedCanvasImages = preview.platformFullBleedCanvasImages
+            platformForegroundOnlyImages = preview.platformForegroundOnlyImages
+            platformFreeformDesktopImages = preview.platformFreeformDesktopImages
             favicon16PreviewImage = preview.favicon16PreviewImage
             trayPreviewLight = preview.trayPreviewLight
             trayPreviewDark = preview.trayPreviewDark

@@ -368,6 +368,8 @@ extension CLIRunner {
         let assetPath: String?
         let seed: UInt64?
         let appearance: IconAppearance?
+        let platform: String?
+        let resetPlatform: Bool?
     }
 
     /// A deterministic JSON filter. When `write` is true, atomically replaces the target file
@@ -443,39 +445,66 @@ extension CLIRunner {
             guard let targetID = edit.id else {
                 throw CLIError.usage("Layer operation '\(edit.op.rawValue)' requires 'id'.")
             }
-            let op: UInt8 = switch edit.op {
-            case .transform: 1
-            case .reset: 2
-            case .delete: 3
-            case .move: 4
-            case .backgroundTexture: 0
-            }
-            let layers = project.foregroundLayers
-            var rows = layers.enumerated().map { i, layer in
-                FaberEditRow(id: layer.id.uuid, values: (layer.scale, layer.offsetX, layer.offsetY,
-                             layer.rotationDegrees, layer.opacity), slot: i)
-            }
-            let fields = [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity]
-            let mask = fields.enumerated().reduce(UInt8(0)) { bits, pair in
-                pair.element == nil ? bits : bits | (1 << pair.offset)
-            }
-            let request = FaberEditRow(id: targetID.uuid,
-                values: (edit.scale ?? 0, edit.offsetX ?? 0, edit.offsetY ?? 0,
-                         edit.rotationDegrees ?? 0, edit.opacity ?? 0), slot: 0)
-            let gap = edit.destination.flatMap { UInt64(exactly: $0) } ?? .max
-            switch faber_icon_command_v1(&rows, layers.count, op, gap, mask, request) {
-            case 0: break
-            case 1: throw CLIError.validationFailed(["Unknown layer ID."])
-            case 2: throw CLIError.usage("Transform requires at least one transform field.")
-            case 3: throw CLIError.usage("Move requires a valid destination.")
-            case 5: throw CLIError.validationFailed(["Invalid layer transform."])
-            default: throw CLIError.validationFailed(["Cannot apply layer edit."])
-            }
-            project.foregroundLayers = rows.compactMap { row in
-                guard row.slot != layers.count else { return nil }
-                var layer = layers[row.slot]
-                (layer.scale, layer.offsetX, layer.offsetY, layer.rotationDegrees, layer.opacity) = rows[row.slot].values
-                return layer
+            if let rawPlatform = edit.platform {
+                guard let platform = PlatformTarget(rawValue: rawPlatform) else {
+                    throw CLIError.usage("Unknown platform '\(rawPlatform)'. Expected one of: \(PlatformTarget.allCases.map(\.rawValue).joined(separator: ", ")).")
+                }
+                guard edit.op == .transform || edit.op == .reset else {
+                    throw CLIError.usage("'platform' is only supported for 'transform' and 'reset' operations.")
+                }
+                if edit.rotationDegrees != nil || edit.opacity != nil {
+                    throw CLIError.usage("Only 'scale', 'offsetX', and 'offsetY' can be overridden per platform (not rotationDegrees or opacity).")
+                }
+                guard let idx = project.foregroundLayers.firstIndex(where: { $0.id == targetID }) else {
+                    throw CLIError.validationFailed(["Unknown layer ID."])
+                }
+                if edit.op == .reset || edit.resetPlatform == true {
+                    project.foregroundLayers[idx].setPlatformTransform(nil, for: platform)
+                } else {
+                    guard edit.scale != nil || edit.offsetX != nil || edit.offsetY != nil else {
+                        throw CLIError.usage("Per-platform transform requires at least one of scale, offsetX, offsetY, or resetPlatform: true.")
+                    }
+                    var ov = project.foregroundLayers[idx].platformTransforms?[platform] ?? LayerTransformOverride()
+                    if let scale = edit.scale { ov.scale = scale }
+                    if let offsetX = edit.offsetX { ov.offsetX = offsetX }
+                    if let offsetY = edit.offsetY { ov.offsetY = offsetY }
+                    project.foregroundLayers[idx].setPlatformTransform(ov, for: platform)
+                }
+            } else {
+                let op: UInt8 = switch edit.op {
+                case .transform: 1
+                case .reset: 2
+                case .delete: 3
+                case .move: 4
+                case .backgroundTexture: 0
+                }
+                let layers = project.foregroundLayers
+                var rows = layers.enumerated().map { i, layer in
+                    FaberEditRow(id: layer.id.uuid, values: (layer.scale, layer.offsetX, layer.offsetY,
+                                 layer.rotationDegrees, layer.opacity), slot: i)
+                }
+                let fields = [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity]
+                let mask = fields.enumerated().reduce(UInt8(0)) { bits, pair in
+                    pair.element == nil ? bits : bits | (1 << pair.offset)
+                }
+                let request = FaberEditRow(id: targetID.uuid,
+                    values: (edit.scale ?? 0, edit.offsetX ?? 0, edit.offsetY ?? 0,
+                             edit.rotationDegrees ?? 0, edit.opacity ?? 0), slot: 0)
+                let gap = edit.destination.flatMap { UInt64(exactly: $0) } ?? .max
+                switch faber_icon_command_v1(&rows, layers.count, op, gap, mask, request) {
+                case 0: break
+                case 1: throw CLIError.validationFailed(["Unknown layer ID."])
+                case 2: throw CLIError.usage("Transform requires at least one transform field.")
+                case 3: throw CLIError.usage("Move requires a valid destination.")
+                case 5: throw CLIError.validationFailed(["Invalid layer transform."])
+                default: throw CLIError.validationFailed(["Cannot apply layer edit."])
+                }
+                project.foregroundLayers = rows.compactMap { row in
+                    guard row.slot != layers.count else { return nil }
+                    var layer = layers[row.slot]
+                    (layer.scale, layer.offsetX, layer.offsetY, layer.rotationDegrees, layer.opacity) = rows[row.slot].values
+                    return layer
+                }
             }
         }
         let issues = project.validate()

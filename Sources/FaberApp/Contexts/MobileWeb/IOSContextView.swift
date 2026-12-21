@@ -254,7 +254,7 @@ struct IOSContextView: View {
     @ViewBuilder
     private func userIconImage(size: CGFloat) -> some View {
         let cornerRadius = size * StudioMetrics.radiusIOSIconRatio
-        if let cgImage = viewModel.fullBleedPreviewImage {
+        if let cgImage = viewModel.fullBleedPreviewImage(for: .apple) {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(.high)

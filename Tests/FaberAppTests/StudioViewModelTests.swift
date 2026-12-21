@@ -521,6 +521,38 @@ struct StudioViewModelTests {
         #expect(rCorner.b > rCorner.r, "Corner of radial gradient should match cool endColor")
     }
 
+    @Test("Per-platform foreground scale overrides render distinct previews and Inspector renders cleanly")
+    @MainActor
+    func perPlatformForegroundScaleOverridesAndPreviews() throws {
+        let vm = makeIsolatedStudioViewModel()
+        let baseScale = try #require(vm.selectedLayer?.scale)
+
+        vm.setSelectedLayerPlatformScale(0.50, for: .android)
+        vm.setSelectedLayerPlatformScale(0.95, for: .windows)
+        #expect(vm.selectedLayer?.scale == baseScale)
+        #expect(vm.selectedLayer?.platformTransforms?[.android]?.scale == 0.50)
+        #expect(vm.selectedLayer?.platformTransforms?[.windows]?.scale == 0.95)
+
+        let androidPreview = try #require(vm.fullBleedPreviewImage(for: .android))
+        let windowsPreview = try #require(vm.fullBleedPreviewImage(for: .windows))
+        let applePreview = try #require(vm.fullBleedPreviewImage(for: .apple))
+        #expect(androidPreview !== applePreview)
+        #expect(windowsPreview !== applePreview)
+
+        // Reset removes override cleanly.
+        vm.resetSelectedLayerPlatformTransform(for: .android)
+        #expect(vm.selectedLayer?.platformTransforms?[.android] == nil)
+        #expect(vm.selectedLayer?.platformTransforms?[.windows]?.scale == 0.95)
+
+        // Auto-fit computes and applies a valid Android safe-zone scale.
+        vm.autoFitSelectedLayerScale(for: .android)
+        let autoScale = try #require(vm.selectedLayer?.platformTransforms?[.android]?.scale)
+        #expect(ForegroundLayer.validScaleRange.contains(autoScale))
+
+        // InspectorView renders cleanly with DisclosureGroup expanded.
+        _ = InspectorView(viewModel: vm).body
+    }
+
     private func pixelRGB(x: Int, y: Int, in image: CGImage) -> (r: Double, g: Double, b: Double) {
         let width = image.width
         let height = image.height

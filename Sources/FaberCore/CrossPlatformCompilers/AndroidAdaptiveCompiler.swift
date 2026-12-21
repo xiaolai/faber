@@ -46,8 +46,12 @@ public enum AndroidAdaptiveCompiler {
         // so layered projects never double-shrink (`0.78 × 0.611 = 0.476`).
         // Dense squares fit at `0.611 × 0.88 ≈ 0.54`; circles/organic shapes receive optical
         // overshoot up to `0.60` while staying strictly inside the 66dp safe circle.
-        let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
-        let safeForegroundScale = IconRenditions.Fit.android.scale(fgMeasurement.opticalOvershoot)
+        let (trimmedForeground, fgMeasurement) = source.preserveForegroundTransform
+            ? (source.foreground, OpticalInkMetrics.measure(source.foreground))
+            : source.trimmedForeground()
+        let safeForegroundScale = source.preserveForegroundTransform
+            ? 1.0
+            : IconRenditions.Fit.android.scale(fgMeasurement.opticalOvershoot)
 
         for density in densities {
             let mipmapDir = "res/mipmap-\(density.bucket)"

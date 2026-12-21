@@ -618,7 +618,7 @@ struct AndroidHarmonyContextView: View {
                         .offset(dragOffset)
                 }
             } else if let bgImage = viewModel.backgroundOnlyPreviewImage,
-                      let fgImage = viewModel.foregroundOnlyPreviewImage {
+                      let fgImage = viewModel.foregroundOnlyPreviewImage(for: maskMode.usesLayeredDepth ? .harmony : .android) {
                 // True Split-Layer Rendering: background shifts at 0.30×, foreground shifts at 1.0× (zero ghosting)
                 Image(decorative: bgImage, scale: 1.0)
                     .resizable()
@@ -646,7 +646,7 @@ struct AndroidHarmonyContextView: View {
                 if maskMode.usesLayeredDepth {
                     harmonyDirectionalSheen(dragOffset: dragOffset)
                 }
-            } else if let cgImage = viewModel.fullBleedPreviewImage {
+            } else if let cgImage = viewModel.fullBleedPreviewImage(for: maskMode.usesLayeredDepth ? .harmony : .android) {
                 // Fallback if split layers are not yet available
                 Image(decorative: cgImage, scale: 1.0)
                     .resizable()

@@ -100,6 +100,10 @@ public struct IconExportSource: @unchecked Sendable {
     public var appId: String
     /// Foreground artwork on a transparent canvas (`CGImageAlphaInfo.premultipliedLast`).
     public var foreground: CGImage
+    /// Optional per-platform rendered foreground overrides keyed by `PlatformTarget`.
+    public var foregroundByTarget: [PlatformTarget: CGImage]
+    /// When `true`, compilers preserve `foreground`'s exact scale/offset instead of auto-trimming.
+    public var preserveForegroundTransform: Bool
     /// Full-bleed opaque background artwork (`CGImageAlphaInfo.noneSkipLast`).
     public var background: CGImage
     /// Optional Dark-mode full-bleed opaque background artwork for adaptive exports (e.g. `favicon.svg`).
@@ -128,11 +132,15 @@ public struct IconExportSource: @unchecked Sendable {
         backgroundColorHex: String = "#FFFFFF",
         trayIcon: CGImage? = nil,
         traySpec: TrayIconSpec = .default,
-        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:]
+        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:],
+        foregroundByTarget: [PlatformTarget: CGImage] = [:],
+        preserveForegroundTransform: Bool = false
     ) {
         self.appName = appName
         self.appId = appId
         self.foreground = foreground
+        self.foregroundByTarget = foregroundByTarget
+        self.preserveForegroundTransform = preserveForegroundTransform
         self.background = background
         self.darkBackground = darkBackground
         self.foregroundScale = foregroundScale
@@ -212,6 +220,31 @@ public struct IconExportSource: @unchecked Sendable {
             canvasSize: canvasSize
         )
 
+        // Render per-platform foreground overrides once per distinct resolved transform signature.
+        var foregroundByTarget: [PlatformTarget: CGImage] = [:]
+        var signatureCache: [String: CGImage] = [:]
+        for target in PlatformTarget.allCases {
+            guard project.foregroundLayers.contains(where: { $0.hasPlatformTransformOverride(for: target) }) else {
+                continue
+            }
+            let resolvedLayers = project.foregroundLayers.map { $0.resolved(for: target) }
+            let signature = resolvedLayers.map {
+                "\($0.id.uuidString):\($0.scale):\($0.offsetX):\($0.offsetY):\($0.rotationDegrees):\($0.opacity)"
+            }.joined(separator: "|")
+            if let cached = signatureCache[signature] {
+                foregroundByTarget[target] = cached
+            } else {
+                let rendered = try CrossPlatformImageCodec.renderForegroundStack(
+                    layers: resolvedLayers,
+                    assetsDirectory: assetsDirectory,
+                    assets: assets,
+                    canvasSize: canvasSize
+                )
+                signatureCache[signature] = rendered
+                foregroundByTarget[target] = rendered
+            }
+        }
+
         let bgHex = CrossPlatformImageCodec.hexString(for: project.background.fallbackFillColor)
         let derivedAppId = try IconExportWorkflow.appID(bundle: project.bundleIdentifier, name: project.name)
 
@@ -234,8 +267,19 @@ public struct IconExportSource: @unchecked Sendable {
             backgroundColorHex: bgHex,
             trayIcon: resolvedTraySource,
             traySpec: project.trayIcon,
-            platformBackgroundStyles: project.platformBackgroundStyles
+            platformBackgroundStyles: project.platformBackgroundStyles,
+            foregroundByTarget: foregroundByTarget,
+            preserveForegroundTransform: false
         )
+    }
+
+    /// Returns a copy substituting `foreground` for `target` (preserving `trayIcon` on base foreground).
+    public func withForeground(for target: PlatformTarget) -> IconExportSource {
+        guard let overrideFG = foregroundByTarget[target] else { return self }
+        var copy = self
+        copy.foreground = overrideFG
+        copy.preserveForegroundTransform = true
+        return copy
     }
 
     /// Resolves whether `target` should bake an opaque background plate (`true`) or render as a
@@ -343,6 +387,9 @@ public struct IconExportSource: @unchecked Sendable {
         size: Int,
         scale: Double = 0.88
     ) throws -> CGImage {
+        if preserveForegroundTransform {
+            return try CrossPlatformImageCodec.resize(foreground, width: size, height: size, opaque: false)
+        }
         var spec = traySpec
         spec.renderingMode = .fullColor
         spec.opticalFit = .trimmedInk
@@ -364,6 +411,9 @@ public struct IconExportSource: @unchecked Sendable {
         let ink = OpticalInkMetrics.measure(foreground)
         guard faber_icon_variant_v1(2, false, !ink.isEmpty) == 5 else {
             return try flattenedImage(size: size)
+        }
+        if preserveForegroundTransform {
+            return try CrossPlatformImageCodec.resize(foreground, width: size, height: size, opaque: false)
         }
         return try resolvedUnplatedImage(size: size, scale: scale)
     }

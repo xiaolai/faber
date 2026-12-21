@@ -218,7 +218,7 @@ struct WindowsContextView: View {
         let cornerRadius = size * DesktopContextMetrics.winDPIBadgeCornerScaleRatio
         ZStack(alignment: .bottomTrailing) {
             if usePlate {
-                if let cgImage = viewModel.fullBleedPreviewImage {
+                if let cgImage = viewModel.fullBleedPreviewImage(for: .windows) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
@@ -232,7 +232,7 @@ struct WindowsContextView: View {
                         .frame(width: size, height: size)
                 }
             } else {
-                if let cgImage = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+                if let cgImage = viewModel.freeformDesktopPreviewImage(for: .windows) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)

@@ -45,8 +45,12 @@ public enum HarmonyOSCompiler {
         var totalBytes = 0
 
         // 1. Foreground (`1024×1024`, trimmed-ink transparent canvas inside HarmonyOS optical safe zone)
-        let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
-        let harmonyForegroundScale = IconRenditions.Fit.harmony.scale(fgMeasurement.opticalOvershoot, source: source.foregroundScale)
+        let (trimmedForeground, fgMeasurement) = source.preserveForegroundTransform
+            ? (source.foreground, OpticalInkMetrics.measure(source.foreground))
+            : source.trimmedForeground()
+        let harmonyForegroundScale = source.preserveForegroundTransform
+            ? 1.0
+            : IconRenditions.Fit.harmony.scale(fgMeasurement.opticalOvershoot, source: source.foregroundScale)
         let foregroundImage = try CrossPlatformImageCodec.renderScaledOnTransparent(
             trimmedForeground,
             size: canonicalSize,

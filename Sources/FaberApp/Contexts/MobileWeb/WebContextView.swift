@@ -552,7 +552,7 @@ struct WebContextView: View {
         let safeDiameter = size * MobileWebMetrics.webMaskableSafeZoneRatio
         return ZStack(alignment: .topTrailing) {
             ZStack {
-                if let cgImage = viewModel.fullBleedPreviewImage {
+                if let cgImage = viewModel.fullBleedPreviewImage(for: .web) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
@@ -651,7 +651,7 @@ struct WebContextView: View {
     @ViewBuilder
     private func webClipIcon(size: CGFloat) -> some View {
         let cornerRadius = size * StudioMetrics.radiusIOSIconRatio
-        if let cgImage = viewModel.fullBleedPreviewImage {
+        if let cgImage = viewModel.fullBleedPreviewImage(for: .web) {
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(.high)

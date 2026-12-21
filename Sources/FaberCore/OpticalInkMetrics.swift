@@ -141,8 +141,8 @@ public enum OpticalInkMetrics {
             return .empty(width: width, height: height)
         }
 
-        let m = faber_icon_ink_v1(pixels, pixels.count, width, height, trimAlphaThreshold)
-        guard m.w != 0 else { return .empty(width: width, height: height) }
+        guard let m = Optional(faber_icon_ink_v1(pixels, pixels.count, width, height, trimAlphaThreshold)),
+              m.w != 0 else { return .empty(width: width, height: height) }
         return OpticalInkMeasurement(
             canvasWidth: width, canvasHeight: height,
             inkBounds: CGRect(x: m.x, y: m.y, width: m.w, height: m.h),
@@ -151,6 +151,79 @@ public enum OpticalInkMetrics {
             normalizedCentroidOffset: CGVector(dx: m.dx, dy: m.dy),
             inkCoverageRatio: m.coverage
         )
+    }
+
+    /// Computes a deterministic safe-zone foreground scale (`0.1...1.5`, rounded to `0.01`)
+    /// by measuring the farthest opaque pixel radius from canvas center `(0.5, 0.5)` at `scale = 1.0`,
+    /// accounting for `layer.rotationDegrees`.
+    public static func suggestedSafeZoneScale(
+        layer: ForegroundLayer,
+        assetData: Data,
+        for target: PlatformTarget,
+        sampleSize: Int = 256
+    ) -> Double? {
+        guard sampleSize > 0, let decoded = try? LayerNormalizer.cgImage(from: assetData) else {
+            return nil
+        }
+        let bytesPerRow = sampleSize * 4
+        var pixels = [UInt8](repeating: 0, count: sampleSize * bytesPerRow)
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        let drawn = pixels.withUnsafeMutableBytes { rawBuffer -> Bool in
+            guard let base = rawBuffer.baseAddress,
+                  let ctx = CGContext(
+                      data: base,
+                      width: sampleSize,
+                      height: sampleSize,
+                      bitsPerComponent: 8,
+                      bytesPerRow: bytesPerRow,
+                      space: sRGBColorSpace,
+                      bitmapInfo: bitmapInfo
+                  ) else {
+                return false
+            }
+            ctx.clear(CGRect(x: 0, y: 0, width: sampleSize, height: sampleSize))
+            ctx.interpolationQuality = .high
+            let side = CGFloat(sampleSize)
+            let w = CGFloat(max(decoded.width, 1))
+            let h = CGFloat(max(decoded.height, 1))
+            let fitScale = side / max(w, h)
+            let drawW = w * fitScale
+            let drawH = h * fitScale
+            ctx.saveGState()
+            ctx.translateBy(x: side * 0.5, y: side * 0.5)
+            ctx.rotate(by: -CGFloat(layer.rotationDegrees) * .pi / 180.0)
+            ctx.draw(decoded, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
+            ctx.restoreGState()
+            return true
+        }
+        guard drawn else { return nil }
+
+        let center = (Double(sampleSize) - 1.0) * 0.5
+        let denom = Double(sampleSize)
+        var maxRadius = 0.0
+        for y in 0..<sampleSize {
+            let dy = (Double(y) - center) / denom
+            let rowOffset = y * bytesPerRow
+            for x in 0..<sampleSize {
+                if pixels[rowOffset + x * 4 + 3] > defaultTrimAlphaThreshold {
+                    let dx = (Double(x) - center) / denom
+                    let r = (dx * dx + dy * dy).squareRoot()
+                    if r > maxRadius { maxRadius = r }
+                }
+            }
+        }
+        guard maxRadius > 1e-6 else { return nil }
+
+        let targetRadius: Double = switch target {
+        case .android: 33.0 / 108.0
+        case .web: 0.40
+        case .harmony: 0.36
+        case .apple: 0.38
+        case .windows, .linux: 0.46
+        }
+        let raw = (targetRadius * 0.96) / maxRadius
+        let clamped = min(max(raw, 0.1), 1.5)
+        return (clamped * 100.0).rounded() / 100.0
     }
 
     /// Crops `image` to its tight `inkBounds` (pixels with `alpha > trimAlphaThreshold`).

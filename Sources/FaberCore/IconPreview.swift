@@ -12,6 +12,10 @@ public struct IconPreview {
     public let foregroundOnlyPreviewImage: CGImage?
     public let freeformDesktopPreviewImage: CGImage?
     public let favicon16PreviewImage: CGImage?
+    public let platformPreviewImages: [PlatformTarget: CGImage]
+    public let platformFullBleedCanvasImages: [PlatformTarget: CGImage]
+    public let platformForegroundOnlyImages: [PlatformTarget: CGImage]
+    public let platformFreeformDesktopImages: [PlatformTarget: CGImage]
     public let trayPreviewLight: CGImage?
     public let trayPreviewDark: CGImage?
     public let trayPreviewColor: CGImage?
@@ -72,8 +76,88 @@ public struct IconPreview {
         )
         let useFreeform = faber_icon_preview_value_v1(faber_icon_preview_job_v1(9),
             project.usesBackgroundPlate(for: .web), freeformDesktopPreviewImage != nil) == 1
+
+        // Cache per-platform renders by resolved transform signature so platforms without overrides share images.
+        var perTargetFullBleed: [PlatformTarget: CGImage] = [.apple: fullBleed]
+        var perTargetCanvas: [PlatformTarget: CGImage] = [.apple: fullBleedCanvas]
+        var perTargetFG: [PlatformTarget: CGImage] = [:]
+        if let fgOnly { perTargetFG[.apple] = fgOnly }
+        var perTargetFreeform: [PlatformTarget: CGImage] = [:]
+        if let freeformDesktopPreviewImage { perTargetFreeform[.apple] = freeformDesktopPreviewImage }
+
+        func transformSignature(for target: PlatformTarget) -> String {
+            project.foregroundLayers.map {
+                let r = $0.resolved(for: target)
+                return "\(r.id.uuidString):\(r.scale):\(r.offsetX):\(r.offsetY):\(r.rotationDegrees):\(r.opacity)"
+            }.joined(separator: "|")
+        }
+        let appleSig = transformSignature(for: .apple)
+        var fbCache: [String: (canvas: CGImage, preview: CGImage)] = [appleSig: (fullBleedCanvas, fullBleed)]
+        var fgCache: [String: CGImage] = fgOnly.map { [appleSig: $0] } ?? [:]
+        var freeformCache: [String: CGImage] = [:]
+        if !project.foregroundLayers.contains(where: { $0.hasPlatformTransformOverride(for: .apple) }),
+           let freeformDesktopPreviewImage {
+            freeformCache[appleSig] = freeformDesktopPreviewImage
+        }
+        for target in PlatformTarget.allCases where target != .apple {
+            let hasOverride = project.foregroundLayers.contains { $0.hasPlatformTransformOverride(for: target) }
+            let sig = transformSignature(for: target)
+            if let cached = fbCache[sig] {
+                perTargetCanvas[target] = cached.canvas
+                perTargetFullBleed[target] = cached.preview
+            } else if let canvas = try? IconCompositor.renderFullBleedCanvas(
+                project: project,
+                assets: assets,
+                appearance: appearance,
+                canvasSize: IconCompositor.canonicalCanvasSize,
+                platform: target
+            ), let resized = try? IconCompositor.resize(canvas, to: previewSize, opaque: true) {
+                fbCache[sig] = (canvas, resized)
+                perTargetCanvas[target] = canvas
+                perTargetFullBleed[target] = resized
+            } else {
+                perTargetCanvas[target] = fullBleedCanvas
+                perTargetFullBleed[target] = fullBleed
+            }
+            if let cachedFG = fgCache[sig] {
+                perTargetFG[target] = cachedFG
+            } else if let renderedFG = try? IconCompositor.renderFullBleed(
+                project: project,
+                assets: assets,
+                appearance: appearance,
+                canvasSize: previewSize,
+                foregroundOnly: true,
+                platform: target
+            ) {
+                fgCache[sig] = renderedFG
+                perTargetFG[target] = renderedFG
+            }
+            if hasOverride, let targetFG = perTargetFG[target] {
+                perTargetFreeform[target] = targetFG
+            } else if let cachedFF = freeformCache[sig] {
+                perTargetFreeform[target] = cachedFF
+            } else if let renderedFF = Self.renderFreeformDesktopPreview(
+                foregroundOnly: perTargetFG[target],
+                fallbackFullBleed: perTargetFullBleed[target] ?? fullBleed,
+                traySpec: project.trayIcon,
+                canvasSize: previewSize
+            ) {
+                freeformCache[sig] = renderedFF
+                perTargetFreeform[target] = renderedFF
+            }
+        }
+        if project.foregroundLayers.contains(where: { $0.hasPlatformTransformOverride(for: .apple) }), let fgOnly {
+            perTargetFreeform[.apple] = fgOnly
+        }
+        platformPreviewImages = perTargetFullBleed
+        platformFullBleedCanvasImages = perTargetCanvas
+        platformForegroundOnlyImages = perTargetFG
+        platformFreeformDesktopImages = perTargetFreeform
+
+        let webFreeform = perTargetFreeform[.web] ?? freeformDesktopPreviewImage
+        let webFullBleed = perTargetFullBleed[.web] ?? fullBleed
         favicon16PreviewImage = try? IconCompositor.resize(
-            useFreeform ? (freeformDesktopPreviewImage ?? fullBleed) : fullBleed, to: faviconSize)
+            useFreeform ? (webFreeform ?? webFullBleed) : webFullBleed, to: faviconSize)
 
         func tray(_ index: UInt64) -> CGImage? {
             let command = faber_icon_preview_job_v1(index)

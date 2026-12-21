@@ -376,7 +376,8 @@ public enum AppleIconBundleCodec {
         let foregroundAssetNamesLower = Set(project.foregroundLayers.map { $0.assetPath.lowercased() })
 
         // Foreground groups first: groups[0] is frontmost.
-        for (index, fg) in project.foregroundLayers.enumerated() {
+        for (index, rawFG) in project.foregroundLayers.enumerated() {
+            let fg = rawFG.resolved(for: .apple)
             var layerImageName = fg.assetPath
             var effectiveScale = fg.scale
             // Bake rotationDegrees into a bundle-local rotated PNG since Apple icon.json has no rotation field.

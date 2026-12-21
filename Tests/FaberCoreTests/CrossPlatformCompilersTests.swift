@@ -572,4 +572,47 @@ struct CrossPlatformCompilersTests {
         let idx = (y * image.width + x) * 4
         return (pixels[idx], pixels[idx + 1], pixels[idx + 2], pixels[idx + 3])
     }
+
+    @Test("Per-platform foreground overrides isolate Android, Apple, and Windows exports while keeping tray on base")
+    func perPlatformForegroundOverridesIsolateTargetsAndPreserveTray() throws {
+        let dir = try makeTempDirectory(prefix: "per-platform")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let fgPNG = try LayerNormalizer.pngData(from: try makeTestForegroundImage(size: 256))
+        var layer = ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.80)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.55), for: .android)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.94), for: .windows)
+        let project = IconProject(
+            name: "MultiScale",
+            bundleIdentifier: "com.example.multiscale",
+            canvasSize: 256,
+            background: .solid(.crispWhiteBase),
+            foregroundLayers: [layer]
+        )
+
+        let source = try IconExportSource(project: project, assets: ["fg_mark.png": fgPNG], canvasSize: 256)
+        let baseExtent = OpticalInkMetrics.measure(source.foreground).inkBounds.width
+        let androidSource = source.withForeground(for: .android)
+        let windowsSource = source.withForeground(for: .windows)
+        let androidExtent = OpticalInkMetrics.measure(androidSource.foreground).inkBounds.width
+        let windowsExtent = OpticalInkMetrics.measure(windowsSource.foreground).inkBounds.width
+        #expect(androidExtent < baseExtent)
+        #expect(baseExtent < windowsExtent)
+
+        // Tray artwork stays pinned to base 0.80 even on Android-specialized source.
+        #expect(androidSource.trayIcon != nil)
+        #expect(androidSource.trayIcon === source.trayIcon)
+
+        let androidDir = dir.appendingPathComponent("android", isDirectory: true)
+        let windowsDir = dir.appendingPathComponent("windows", isDirectory: true)
+        _ = try CrossPlatformExporter.export(target: .android, source: androidSource, outputDirectory: androidDir)
+        _ = try CrossPlatformExporter.export(target: .windows, source: windowsSource, outputDirectory: windowsDir)
+
+        let androidFg = try decodePNG(at: androidDir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_foreground.png"))
+        let androidRatio = Double(OpticalInkMetrics.measure(androidFg).inkBounds.width) / Double(androidFg.width)
+        let winFg = try decodePNG(at: windowsDir.appendingPathComponent("Square44x44Logo.targetsize-256_altform-unplated.png"))
+        let winRatio = Double(OpticalInkMetrics.measure(winFg).inkBounds.width) / Double(winFg.width)
+        #expect(androidRatio < 0.50)
+        #expect(winRatio > 0.70)
+    }
 }

@@ -334,6 +334,24 @@ public struct TranslucencySpec: Codable, Equatable, Hashable, Sendable {
     public static let disabled = TranslucencySpec(enabled: false, value: 0.0)
 }
 
+/// Optional per-platform override for a foreground layer's geometry.
+/// Any `nil` field inherits the layer's base `scale` / `offsetX` / `offsetY`.
+public struct LayerTransformOverride: Codable, Equatable, Hashable, Sendable {
+    public var scale: Double?
+    public var offsetX: Double?
+    public var offsetY: Double?
+
+    public init(scale: Double? = nil, offsetX: Double? = nil, offsetY: Double? = nil) {
+        self.scale = scale
+        self.offsetX = offsetX
+        self.offsetY = offsetY
+    }
+
+    public var isEmpty: Bool {
+        scale == nil && offsetX == nil && offsetY == nil
+    }
+}
+
 /// Foreground artwork layer placed above the full-bleed background.
 public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifiable {
     public static let validScaleRange: ClosedRange<Double> = faber_icon_bound_v1(4, false)...faber_icon_bound_v1(4, true)
@@ -362,6 +380,9 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
     public var contactShadow: ShadowSpec
     /// Optional appearance filter; `nil` applies across all appearances.
     public var appearances: [IconAppearance]?
+    /// Optional per-platform overrides keyed by `PlatformTarget`.
+    /// Omitted from JSON when `nil` or empty so existing `faber.json` files stay byte-identical.
+    public var platformTransforms: [PlatformTarget: LayerTransformOverride]?
 
     public init(
         id: UUID = UUID(),
@@ -376,7 +397,8 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         specular: Bool = false,
         translucency: TranslucencySpec = TranslucencySpec(enabled: false, value: 0.5),
         contactShadow: ShadowSpec = .defaultContact,
-        appearances: [IconAppearance]? = nil
+        appearances: [IconAppearance]? = nil,
+        platformTransforms: [PlatformTarget: LayerTransformOverride]? = nil
     ) {
         self.id = id
         self.name = name
@@ -391,6 +413,95 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         self.translucency = translucency
         self.contactShadow = contactShadow
         self.appearances = appearances
+        let cleaned = platformTransforms?.filter { !$0.value.isEmpty }
+        self.platformTransforms = cleaned?.isEmpty == true ? nil : cleaned
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case name
+        case assetPath
+        case scale
+        case offsetX
+        case offsetY
+        case rotationDegrees
+        case opacity
+        case glass
+        case specular
+        case translucency
+        case contactShadow
+        case appearances
+        case platformTransforms
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.name = try container.decode(String.self, forKey: .name)
+        self.assetPath = try container.decode(String.self, forKey: .assetPath)
+        self.scale = try container.decode(Double.self, forKey: .scale)
+        self.offsetX = try container.decode(Double.self, forKey: .offsetX)
+        self.offsetY = try container.decode(Double.self, forKey: .offsetY)
+        self.rotationDegrees = try container.decode(Double.self, forKey: .rotationDegrees)
+        self.opacity = try container.decode(Double.self, forKey: .opacity)
+        self.glass = try container.decode(Bool.self, forKey: .glass)
+        self.specular = try container.decode(Bool.self, forKey: .specular)
+        self.translucency = try container.decode(TranslucencySpec.self, forKey: .translucency)
+        self.contactShadow = try container.decode(ShadowSpec.self, forKey: .contactShadow)
+        self.appearances = try container.decodeIfPresent([IconAppearance].self, forKey: .appearances)
+        let decodedOverrides = try container.decodeIfPresent(
+            [PlatformTarget: LayerTransformOverride].self,
+            forKey: .platformTransforms
+        )?.filter { !$0.value.isEmpty }
+        self.platformTransforms = decodedOverrides?.isEmpty == true ? nil : decodedOverrides
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(name, forKey: .name)
+        try container.encode(assetPath, forKey: .assetPath)
+        try container.encode(scale, forKey: .scale)
+        try container.encode(offsetX, forKey: .offsetX)
+        try container.encode(offsetY, forKey: .offsetY)
+        try container.encode(rotationDegrees, forKey: .rotationDegrees)
+        try container.encode(opacity, forKey: .opacity)
+        try container.encode(glass, forKey: .glass)
+        try container.encode(specular, forKey: .specular)
+        try container.encode(translucency, forKey: .translucency)
+        try container.encode(contactShadow, forKey: .contactShadow)
+        try container.encodeIfPresent(appearances, forKey: .appearances)
+        if let cleaned = platformTransforms?.filter({ !$0.value.isEmpty }), !cleaned.isEmpty {
+            try container.encode(cleaned, forKey: .platformTransforms)
+        }
+    }
+
+    /// Returns a copy with `target`'s non-nil override fields applied and `platformTransforms` cleared.
+    public func resolved(for target: PlatformTarget) -> ForegroundLayer {
+        guard let ov = platformTransforms?[target], !ov.isEmpty else { return self }
+        var copy = self
+        if let scale = ov.scale { copy.scale = scale }
+        if let offsetX = ov.offsetX { copy.offsetX = offsetX }
+        if let offsetY = ov.offsetY { copy.offsetY = offsetY }
+        copy.platformTransforms = nil
+        return copy
+    }
+
+    /// Returns `true` when this layer has a non-empty transform override for `target`.
+    public func hasPlatformTransformOverride(for target: PlatformTarget) -> Bool {
+        guard let ov = platformTransforms?[target] else { return false }
+        return !ov.isEmpty
+    }
+
+    /// Updates or removes a per-platform override, pruning empty entries and collapsing an empty map to `nil`.
+    public mutating func setPlatformTransform(_ override: LayerTransformOverride?, for target: PlatformTarget) {
+        var map = platformTransforms ?? [:]
+        if let override, !override.isEmpty {
+            map[target] = override
+        } else {
+            map.removeValue(forKey: target)
+        }
+        platformTransforms = map.isEmpty ? nil : map
     }
 }
 
@@ -733,6 +844,20 @@ public struct IconProject: Codable, Equatable, Sendable {
             }
             if issuesMask & 2 != 0 {
                 issues.append("foregroundLayers[\(index)].opacity (\(layer.opacity)) must be in 0.0...1.0")
+            }
+            if let overrides = layer.platformTransforms {
+                for (target, ov) in overrides.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                    let prefix = "foregroundLayers[\(index)].platformTransforms.\(target.rawValue)"
+                    if let s = ov.scale, (!s.isFinite || !ForegroundLayer.validScaleRange.contains(s)) {
+                        issues.append("\(prefix).scale (\(s)) must be in \(ForegroundLayer.validScaleRange)")
+                    }
+                    if let x = ov.offsetX, !x.isFinite {
+                        issues.append("\(prefix).offsetX (\(x)) must be finite")
+                    }
+                    if let y = ov.offsetY, !y.isFinite {
+                        issues.append("\(prefix).offsetY (\(y)) must be finite")
+                    }
+                }
             }
         }
         if tray & 1 != 0, let trayAssetPath = trayPath {

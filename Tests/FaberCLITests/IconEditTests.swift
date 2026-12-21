@@ -183,4 +183,52 @@ struct IconEditTests {
         #expect(afterDisable.background == initial.background)
         #expect(afterDisable.appearanceBackgroundTextures?[.dark]?.kind == .paperGrain)
     }
+
+    @Test func perPlatformTransformEditSupportsOverrideResetAndRejectsInvalidInputs() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-platform-edit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("faber.json")
+        let layer = ForegroundLayer(name: "Main", assetPath: "main.png", scale: 0.78)
+        let initial = IconProject(name: "PlatformEdit", foregroundLayers: [layer])
+        try JSONEncoder().encode(initial).write(to: file)
+
+        // Override Android scale + offsetY
+        let setOp = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","scale":0.62,"offsetY":-4}"#
+        let setRun = CLIRunner.run(arguments: ["icon-edit", file.path, setOp, "--write", "--json"])
+        #expect(setRun.exitCode == 0)
+        let afterSet = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterSet.foregroundLayers[0].scale == 0.78)
+        #expect(afterSet.foregroundLayers[0].platformTransforms?[.android]?.scale == 0.62)
+        #expect(afterSet.foregroundLayers[0].platformTransforms?[.android]?.offsetY == -4)
+
+        // Strict rejections: bogus platform, opacity/rotation with platform, empty platform transform
+        let bogus = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"symbian","scale":0.6}"#
+        let withOpacity = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","opacity":0.5}"#
+        let withRotation = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","rotationDegrees":15}"#
+        let emptyTransform = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android"}"#
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, bogus, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, withOpacity, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, withRotation, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, emptyTransform, "--json"]).exitCode != 0)
+
+        // MCP resetPlatform via transform
+        let resetViaTransform = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","resetPlatform":true}"#
+        let mcp = MCPServer.callTool(
+            name: "faber_icon",
+            arguments: ["op": "edit", "input": file.path, "edit": resetViaTransform, "write": true],
+            includeStructuredContent: true
+        )
+        #expect(mcp["isError"] as? Bool == false)
+        let afterReset1 = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterReset1.foregroundLayers[0].platformTransforms == nil)
+
+        // Override then reset via op: "reset" + platform
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, setOp, "--write", "--json"]).exitCode == 0)
+        let resetOp = #"{"op":"reset","id":"\#(layer.id.uuidString)","platform":"android"}"#
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, resetOp, "--write", "--json"]).exitCode == 0)
+        let afterReset2 = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterReset2.foregroundLayers[0].platformTransforms == nil)
+    }
 }

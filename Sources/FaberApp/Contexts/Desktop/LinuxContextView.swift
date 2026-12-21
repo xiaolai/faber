@@ -270,7 +270,7 @@ struct LinuxContextView: View {
         let usePlate = viewModel.usesBackgroundPlate(for: .linux)
         ZStack(alignment: .topTrailing) {
             if usePlate {
-                if let cgImage = viewModel.fullBleedPreviewImage {
+                if let cgImage = viewModel.fullBleedPreviewImage(for: .linux) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)
@@ -284,7 +284,7 @@ struct LinuxContextView: View {
                         .frame(width: DesktopContextMetrics.gnomeDashIconSize, height: DesktopContextMetrics.gnomeDashIconSize)
                 }
             } else {
-                if let cgImage = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+                if let cgImage = viewModel.freeformDesktopPreviewImage(for: .linux) {
                     Image(decorative: cgImage, scale: 1.0)
                         .resizable()
                         .interpolation(.high)

@@ -5,6 +5,7 @@ import SwiftUI
 /// Project metadata, Foreground Geometry sliders, Depth & Liquid Glass toggles, and clean Export footer.
 struct InspectorView: View {
     @Bindable var viewModel: StudioViewModel
+    @State private var isPerPlatformScaleExpanded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -26,6 +27,14 @@ struct InspectorView: View {
             .scrollEdgeEffectStyle(.none, for: .bottom)
 
             exportFooter
+        }
+        .onAppear {
+            if let transforms = viewModel.selectedLayer?.platformTransforms, !transforms.isEmpty {
+                isPerPlatformScaleExpanded = true
+            }
+        }
+        .onChange(of: viewModel.selectedLayerID) { _, _ in
+            isPerPlatformScaleExpanded = (viewModel.selectedLayer?.platformTransforms?.isEmpty == false)
         }
     }
 
@@ -170,11 +179,114 @@ struct InspectorView: View {
                     ),
                     range: StudioMetrics.opacityRange
                 )
+
+                perPlatformScaleGroup(for: layer)
             } else {
                 Text("Select a foreground layer to edit scale, position, rotation, and opacity.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func perPlatformScaleGroup(for layer: ForegroundLayer) -> some View {
+        let customCount = layer.platformTransforms?.filter { !$0.value.isEmpty }.count ?? 0
+        let activeTarget = viewModel.activePlatformTarget()
+        return DisclosureGroup(isExpanded: $isPerPlatformScaleExpanded) {
+            VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
+                ForEach(PlatformTarget.allCases, id: \.self) { target in
+                    let ov = layer.platformTransforms?[target]
+                    let isOverridden = ov?.isEmpty == false
+                    let effectiveScale = ov?.scale ?? layer.scale
+                    let isFocused = activeTarget == target
+                    VStack(alignment: .leading, spacing: StudioMetrics.spaceXXS) {
+                        HStack(spacing: StudioMetrics.spaceXS) {
+                            Text(shortPlatformLabel(for: target))
+                                .font(.caption.weight(isFocused || isOverridden ? .semibold : .regular))
+                                .foregroundStyle(isFocused ? Color.accentColor : .primary)
+
+                            if isOverridden {
+                                Circle()
+                                    .fill(Color.accentColor)
+                                    .frame(width: StudioMetrics.layerDropIndicatorDotSize, height: StudioMetrics.layerDropIndicatorDotSize)
+                            }
+
+                            Spacer(minLength: 0)
+
+                            Text("\(Int((effectiveScale * 100).rounded()))%")
+                                .font(.caption.weight(isOverridden ? .semibold : .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(isOverridden ? .primary : .secondary)
+
+                            Button {
+                                viewModel.autoFitSelectedLayerScale(for: target)
+                            } label: {
+                                Image(systemName: "viewfinder")
+                                    .frame(width: StudioMetrics.controlIconWidth)
+                                    .contentShape(Rectangle())
+                                    .accessibilityLabel("Auto-Fit \(shortPlatformLabel(for: target)) Scale")
+                            }
+                            .buttonStyle(.borderless)
+                            .help(autoFitTooltip(for: target))
+
+                            Button {
+                                viewModel.resetSelectedLayerPlatformTransform(for: target)
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .frame(width: StudioMetrics.controlIconWidth)
+                                    .contentShape(Rectangle())
+                                    .accessibilityLabel("Reset \(shortPlatformLabel(for: target)) Scale")
+                            }
+                            .buttonStyle(.borderless)
+                            .disabled(!isOverridden)
+                            .opacity(isOverridden ? 1.0 : StudioMetrics.stageHiddenLayerOpacity)
+                            .help("Reset \(shortPlatformLabel(for: target)) to base scale")
+                        }
+
+                        Slider(
+                            value: Binding(
+                                get: { effectiveScale },
+                                set: { viewModel.setSelectedLayerPlatformScale($0, for: target) }
+                            ),
+                            in: StudioMetrics.scaleRange
+                        )
+                    }
+                }
+            }
+            .padding(.top, StudioMetrics.spaceXS)
+        } label: {
+            HStack(spacing: StudioMetrics.spaceXS) {
+                Text("Per-Platform Scale")
+                    .font(.callout)
+                Spacer(minLength: 0)
+                if customCount > 0 {
+                    Text("\(customCount) custom")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+        }
+    }
+
+    private func shortPlatformLabel(for target: PlatformTarget) -> String {
+        switch target {
+        case .apple: return "Apple"
+        case .android: return "Android"
+        case .windows: return "Windows"
+        case .linux: return "Linux"
+        case .harmony: return "Harmony"
+        case .web: return "Web"
+        }
+    }
+
+    private func autoFitTooltip(for target: PlatformTarget) -> String {
+        switch target {
+        case .apple: return "Fit Apple 76% optical zone"
+        case .android: return "Fit Android 66/108dp Safe Zone"
+        case .windows: return "Fit Windows Desktop Freeform"
+        case .linux: return "Fit Linux Desktop Freeform"
+        case .harmony: return "Fit HarmonyOS 72% Safe Zone"
+        case .web: return "Fit PWA 80% Maskable Safe Zone"
         }
     }
 

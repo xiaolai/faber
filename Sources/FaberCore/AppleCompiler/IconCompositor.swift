@@ -193,7 +193,8 @@ public enum IconCompositor {
         appearance: IconAppearance = .defaultLight,
         canvasSize: Int? = nil,
         tintColor: SRGBColor = defaultTintColor,
-        foregroundOnly: Bool = false
+        foregroundOnly: Bool = false,
+        platform: PlatformTarget = .apple
     ) throws -> CGImage {
         let size = canvasSize ?? project.canvasSize
         guard size > 0 else {
@@ -261,7 +262,7 @@ public enum IconCompositor {
             let fgImage = try LayerNormalizer.cgImage(from: rawData)
             drawForegroundLayer(
                 fgImage,
-                layer: layer,
+                layer: layer.resolved(for: platform),
                 appearance: appearance,
                 tintColor: tintColor,
                 canvasSize: size,
@@ -283,14 +284,16 @@ public enum IconCompositor {
         assets: [String: Data] = [:],
         appearance: IconAppearance = .defaultLight,
         canvasSize: Int = IconCompositor.canonicalCanvasSize,
-        tintColor: SRGBColor = defaultTintColor
+        tintColor: SRGBColor = defaultTintColor,
+        platform: PlatformTarget = .apple
     ) throws -> CGImage {
         try renderFullBleed(
             project: project,
             assets: assets,
             appearance: appearance,
             canvasSize: canvasSize,
-            tintColor: tintColor
+            tintColor: tintColor,
+            platform: platform
         )
     }
 

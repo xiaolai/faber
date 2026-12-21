@@ -100,10 +100,13 @@ extension CLIParser {
             Specify a layer UUID and one operation (transform, reset, delete, move),
             or background-texture (enabled, kind, intensity, assetPath, seed, appearance).
             Transform accepts scale, offsetX, offsetY, rotationDegrees and opacity.
+            Per-platform overrides on transform/reset accept platform (apple, android, windows,
+            linux, harmony, web), scale, offsetX, offsetY, and resetPlatform (bool).
             Move uses a zero-based gap in the original layer list.
             background-texture kinds: paper-grain, frosted-ceramic, brushed-titanium, custom-image.
 
             Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --write --json
+            Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","platform":"android","scale":0.62}' --write --json
             Example: faber icon-edit faber.json '{"op":"background-texture","enabled":true,"kind":"brushed-titanium","intensity":0.6}' --write --json
             """
         case "validate":

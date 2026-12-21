@@ -605,7 +605,7 @@ enum MCPToolRegistry {
                     "state": stringProp("Comparison board state path."),
                     "dir": stringProp("Project directory for init."),
                     "input": stringProp("Input project.json, .icon bundle, or image path."),
-                    "edit": stringProp("Icon edit JSON: layer ops (reset, delete, move, transform) with layer UUID id (move uses destination; transform uses scale, offsetX, offsetY, rotationDegrees, opacity), or background-texture op with enabled (bool), optional kind (paper-grain, frosted-ceramic, brushed-titanium, custom-image), intensity (0.0-1.0), assetPath, seed, appearance. Leaves input unchanged unless write is true."),
+                    "edit": stringProp("Icon edit JSON: layer ops (reset, delete, move, transform) with layer UUID id (move uses destination; transform uses scale, offsetX, offsetY, rotationDegrees, opacity; transform/reset also accept optional platform [apple, android, windows, linux, harmony, web] and resetPlatform [bool] for per-platform scale/offsetX/offsetY overrides), or background-texture op with enabled (bool), optional kind (paper-grain, frosted-ceramic, brushed-titanium, custom-image), intensity (0.0-1.0), assetPath, seed, appearance. Leaves input unchanged unless write is true."),
                     "write": boolProp("Write edited project atomically in place instead of stdout-only preview.", defaultValue: false),
                     "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
                     "name": stringProp("Display app name for init."),

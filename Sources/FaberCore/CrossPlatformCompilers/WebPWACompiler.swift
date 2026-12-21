@@ -83,13 +83,17 @@ public enum WebPWACompiler {
         var totalBytes = 0
 
         let useFaviconPlate = source.usesBackgroundPlate(for: .web)
-        let (trimmedForeground, fgMeasurement) = source.trimmedForeground()
+        let (trimmedForeground, fgMeasurement) = source.preserveForegroundTransform
+            ? (source.foreground, OpticalInkMetrics.measure(source.foreground))
+            : source.trimmedForeground()
 
         // 1. `favicon.ico` (16, 32, 48) + standalone `favicon-16x16.png` & `favicon-32x32.png`
         // Use trimmed-ink placement at small favicon sizes so thin artboard margins never blur or shrink the mark.
         // Honors `.freeformTransparent` override for transparent browser tab favicons while keeping
         // `apple-touch-icon` and PWA `maskable` icons strictly full-bleed opaque per W3C/iOS specs.
-        let crispFaviconScale = IconRenditions.Fit.favicon.scale(fgMeasurement.opticalOvershoot)
+        let crispFaviconScale = source.preserveForegroundTransform
+            ? 1.0
+            : IconRenditions.Fit.favicon.scale(fgMeasurement.opticalOvershoot)
         var faviconFrames: [CGImage] = []
         faviconFrames.reserveCapacity(faviconSizes.count)
         for size in faviconSizes {
@@ -156,7 +160,9 @@ public enum WebPWACompiler {
         }
 
         // 3. `icon-maskable-192.png` & `icon-maskable-512.png` (trimmed-ink inside W3C 80% safe circle, zero double-shrink)
-        let maskableScale = IconRenditions.Fit.maskable.scale(fgMeasurement.opticalOvershoot)
+        let maskableScale = source.preserveForegroundTransform
+            ? 1.0
+            : IconRenditions.Fit.maskable.scale(fgMeasurement.opticalOvershoot)
         let maskSizes = IconRenditions.mask.sizes
         for maskSize in maskSizes {
             let maskableImage = try CrossPlatformImageCodec.composite(

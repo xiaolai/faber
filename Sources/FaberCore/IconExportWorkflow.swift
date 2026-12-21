@@ -143,7 +143,7 @@ public enum IconExportWorkflow {
                 try publish(paths: paths, staging: staging, root: root, preserveBackup: &preserveBackup)
             default:
                 guard let target = step.crossTarget, let source else { throw CocoaError(.coderInvalidValue) }
-                let report = try CrossPlatformExporter.export(target: target, source: source,
+                let report = try CrossPlatformExporter.export(target: target, source: source.withForeground(for: target.platformTarget),
                     outputDirectory: staging.appendingPathComponent(target.rawValue, isDirectory: true))
                 paths += report.generatedFiles.map { target.rawValue + "/" + $0 }
                 outputs.append(IconTargetOutput(target: target.rawValue, outputDirectory: root.appendingPathComponent(target.rawValue).path,

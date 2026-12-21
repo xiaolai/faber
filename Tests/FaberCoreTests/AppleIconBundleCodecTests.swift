@@ -338,6 +338,24 @@ struct AppleIconBundleCodecTests {
         }
     }
 
+    @Test("Apple .icon bundle honors per-platform .apple scale and offset override")
+    func bundleHonorsApplePlatformTransformOverride() throws {
+        let fgPNG = try makeSquarePNG(size: 128, r: 0.2, g: 0.5, b: 0.9, a: 1.0)
+        var layer = ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.70, offsetX: 0, offsetY: 0)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.85, offsetY: -6), for: .apple)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.55), for: .android)
+        let project = IconProject(
+            name: "AppleScaleOverride",
+            canvasSize: 128,
+            background: .solid(.crispWhiteBase),
+            foregroundLayers: [layer]
+        )
+        let bundle = try AppleIconBundleCodec.makeBundle(from: project, assets: ["fg_mark.png": fgPNG])
+        let pos = try #require(bundle.manifest.groups.first?.layers.first?.position)
+        #expect(pos.scale == 0.85)
+        #expect(pos.translationInPoints == [0, -6])
+    }
+
     // MARK: - Helpers
 
     private func makeSquarePNG(size: Int, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) throws -> Data {

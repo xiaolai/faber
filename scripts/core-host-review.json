@@ -17,7 +17,7 @@
   "Sources/FaberApp/Contexts/Desktop/LinuxContextView.swift": {
     "reason": "Composes GNOME and KDE preview surfaces and tiles.",
     "role": "presentation",
-    "sha256": "1dc0def6fcc75c30f869dd8c6382d62c7d9efb03a7e92cdbf41133e55c7276db"
+    "sha256": "aaab5dc573caf9b1f64873be1545145a0a7f3a6d614a7899c194f69f6d8ddc48"
   },
   "Sources/FaberApp/Contexts/Desktop/MacOSContextView.swift": {
     "reason": "Renders Dock tiles, badges and running indicators.",
@@ -32,12 +32,12 @@
   "Sources/FaberApp/Contexts/Desktop/WindowsContextView.swift": {
     "reason": "Taskbar, tray and DPI preview rendering.",
     "role": "presentation",
-    "sha256": "c475cb5a6696773e81a457d5490524128c130162fd8b8e8c60e071b08980559c"
+    "sha256": "3e0a831e1a7978edc97aa5c248f15762375800e680247014dabfd084af3b2f11"
   },
   "Sources/FaberApp/Contexts/MobileWeb/AndroidHarmonyContextView.swift": {
     "reason": "Renders adaptive foreground and masks in simulated device scenes.",
     "role": "presentation",
-    "sha256": "03bc849690fcc72c787453e3aa7cb26b1e65fa33a377be0e46d40d5e51554860"
+    "sha256": "4fd846e7f0f4940e7b48ab97a12a1b60843b98cfaa984b2a68ec96d468c1b7f6"
   },
   "Sources/FaberApp/Contexts/MobileWeb/AndroidVectorIcons.swift": {
     "reason": "Draws material neighbor glyphs.",
@@ -47,7 +47,7 @@
   "Sources/FaberApp/Contexts/MobileWeb/IOSContextView.swift": {
     "reason": "iOS home screen and settings previews, appearance rims and neighbor icons.",
     "role": "presentation",
-    "sha256": "879ca18017ad89fb24a1bd0278b191e1be4d50809cf15f772635665a2e0578e6"
+    "sha256": "e3db052ddf20a3ed7694374b9a95e99b9efa1c9e57018727af4d6ffa679b568d"
   },
   "Sources/FaberApp/Contexts/MobileWeb/MobileWebContextMetrics.swift": {
     "reason": "Device and browser preview layout constants.",
@@ -57,7 +57,7 @@
   "Sources/FaberApp/Contexts/MobileWeb/WebContextView.swift": {
     "reason": "Composes PWA, web clips, favicon and browser chrome previews.",
     "role": "presentation",
-    "sha256": "f1f672b4ac9e9e4b14df2ab7b4acd34318d23fb8692cba7675b0eda1ae353ee6"
+    "sha256": "7ed568c559a15c7383a72d658724ccd45ed14806792c9d5adf0a0f8959558dc8"
   },
   "Sources/FaberApp/Contexts/Shared/HardwareDeviceFrame.swift": {
     "reason": "Draws frame hardware, camera cutouts and metallic buttons.",
@@ -117,7 +117,7 @@
   "Sources/FaberApp/IconStudio/FullBleedMaskInspectorView.swift": {
     "reason": "Simulates platform masks, overlays and split wipe for inspection.",
     "role": "presentation",
-    "sha256": "7e6b14bba411a51b9ff149badbca226d5fe95c70f347108cb03dd4076fd28f28"
+    "sha256": "1e054d5a93462f2459467d73241e7c6294bf2d7de0ee1bcb7c45e3c07bb2de70"
   },
   "Sources/FaberApp/IconStudio/IconCompareModels.swift": {
     "reason": "Native image handles, tile labels, display sizes and backgrounds for portable board records.",
@@ -137,7 +137,7 @@
   "Sources/FaberApp/IconStudio/InspectorView.swift": {
     "reason": "SwiftUI controls and bindings to Studio edits, including metadata and platform appearance.",
     "role": "presentation",
-    "sha256": "8f8d290cccaaa779efd960ea28328d6ded79af78e858058b3dc1a8585b7477f1"
+    "sha256": "0923cb70a6b0b02176d9ae610992d787a00a3231a61724a4eae4af1c267fc1b0"
   },
   "Sources/FaberApp/IconStudio/SidebarView.swift": {
     "reason": "Layer list, native drag payload decoding, pointer hit testing, undo bindings and insertion indicators.",
@@ -162,7 +162,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "c922f38bb6b430834713d68171de6623a50f68118e11ec5d92cb0134c472bbb7"
+    "sha256": "14916421524273466a8b6995943d2619b53afc5ab840bc7f14cf84f9e35e6f54"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -372,7 +372,7 @@
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
     "role": "transport",
-    "sha256": "4575950222921fe9c8411cad866a7018da417f5d670e829e923182cae970bc94"
+    "sha256": "19e1a96895be6377833346a33c82a2b3b5e89f6cd4264b8e3f98edfa5d3d304f"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
@@ -432,7 +432,7 @@
   "Sources/FaberCLI/IconCommands.swift": {
     "reason": "Parses icon arguments, adapts files and image handles, invokes shared Rust board and document decisions and prints results.",
     "role": "transport",
-    "sha256": "cda4eb286966a4d4e9c31555c847048538f6cd3f1566444c7eb06a951c749168"
+    "sha256": "8f49e7d419997c8baf3da63ef1631734be4e33d2c98f7ae2ffaecc5e7f6b0e84"
   },
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission.",
@@ -477,7 +477,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
     "role": "transport",
-    "sha256": "2afa92239ab838703f5f7579dc59573e3148437dc92316e45e7250f5ece245f4"
+    "sha256": "1aa8cb9c5a4328581e99c2a78070eefe4f5d44916a0312ac80f5e477a3a04308"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -627,12 +627,12 @@
   "Sources/FaberCore/AppleCompiler/IconCompositor.swift": {
     "reason": "Executes CoreGraphics mask, layer, gradient, shadow and Dock rendering using Rust composition, fitting and mask plans.",
     "role": "adapter",
-    "sha256": "0249cedf3321e7d5dccf102eac6b373029f3c6b9f03e3310bd0912c8fc4021f4"
+    "sha256": "117a8399b7889f598b47bc8a68fa5fa42ff81ab8d641314d9d832193811e8590"
   },
   "Sources/FaberCore/AppleIconBundleCodec.swift": {
     "reason": "Converts Apple icon dictionaries and assets to and from the shared model. Rust chooses layer, asset and reconstruction defaults.",
     "role": "adapter",
-    "sha256": "338d6cb6437122b313599a894da6aed896600ab15eca13a5d55c031a0eec744c"
+    "sha256": "b80dd8adc588a5d9d02a0c8caa6adb6a46be4fb42dcf53faec7629efe4a3098f"
   },
   "Sources/FaberCore/BrowserSession.swift": {
     "reason": "Represents browser session transport settings and viewport presets.",
@@ -642,17 +642,17 @@
   "Sources/FaberCore/CrossPlatformCompilers/AndroidAdaptiveCompiler.swift": {
     "reason": "Writes Android raster, mask and XML artifacts from Rust rendition tables via native graphics and filesystem calls.",
     "role": "adapter",
-    "sha256": "b137e821c8706b4fcbd15d1f7b35e38134749e96a9376162aee599928c9242b7"
+    "sha256": "9d0f28b358ecb4fb93c36a49661a7853538d78cb3ab071836638f48e614e1700"
   },
   "Sources/FaberCore/CrossPlatformCompilers/CrossPlatformExporter.swift": {
     "reason": "Platform file and encoder driver for the Rust variants, frame sizes and ICO package plans.",
     "role": "adapter",
-    "sha256": "bb94e91e0c8e69224c1794410e1ae0ea2ea01112fc82ed4678b9fcfa71af2e64"
+    "sha256": "6f1b3b05fd836d8d3ba4f319fb461c8a2b42b19aa9e487faac9b0411c65942df"
   },
   "Sources/FaberCore/CrossPlatformCompilers/HarmonyOSCompiler.swift": {
     "reason": "Native PNG and layered-image serialization for the Rust Harmony rendition plan.",
     "role": "adapter",
-    "sha256": "3dc839f164b8b11dc1fec07af6c345e58391ed2ff2a4fe449cbadfc68b08dd1d"
+    "sha256": "365a21bad59442dbc65d3a0db9bc387f59af9854d4fa4551644c57aad83019cf"
   },
   "Sources/FaberCore/CrossPlatformCompilers/LinuxFreedesktopCompiler.swift": {
     "reason": "Native PNG, SVG and hicolor filesystem output from the shared Linux size and symbolic plans.",
@@ -662,7 +662,7 @@
   "Sources/FaberCore/CrossPlatformCompilers/WebPWACompiler.swift": {
     "reason": "Encodes native PNG, favicon and manifest records for the shared Rust web plan.",
     "role": "adapter",
-    "sha256": "bea3801086c1dc02a95c03c102708c255df38f7c007da07eb8dc0f1558dffa22"
+    "sha256": "883f3c6713d12c845e3fe81e904b8538002bfd771cb4ec50aadf4ce881341979"
   },
   "Sources/FaberCore/CrossPlatformCompilers/WindowsIconCompiler.swift": {
     "reason": "Native raster and ICO encoding from Rust Windows rendition tables.",
@@ -692,7 +692,7 @@
   "Sources/FaberCore/IconExportWorkflow.swift": {
     "reason": "Native compiler, codec and filesystem effects dispatched by the Rust export plan.",
     "role": "adapter",
-    "sha256": "783a3d1ddbc515c794df68782be50cd30b2d62e2f61d7ff711b798404d4fec6c"
+    "sha256": "f7d236967d471bc4ecdb744fc7877cfc28fb564073c9d27f833d34aa5fec0de1"
   },
   "Sources/FaberCore/IconFixturePolicy.swift": {
     "reason": "Encodes icon inputs and decodes Rust plans, invokes native digest provider.",
@@ -707,12 +707,12 @@
   "Sources/FaberCore/IconPreview.swift": {
     "reason": "CoreGraphics rendering for Rust preview commands and source decisions.",
     "role": "adapter",
-    "sha256": "d523d8cf191468c5d69b1015d5bdfb46bb4cc83e394ed6d1dde12873a81329e8"
+    "sha256": "e9c8ced2a9c4a9cad266e9f9324076c09607becb44d27cc854b829b2b84e8689"
   },
   "Sources/FaberCore/IconProject.swift": {
     "reason": "Document DTOs, ordered validation fact arrays and localized diagnostics. Rust checks layers, bounds, backgrounds, trays and project settings.",
     "role": "contract",
-    "sha256": "312af97e39bb94ea2d881df3a42707526fdff86474b4444a72d272bdf6f27b86"
+    "sha256": "4e3eeba8420c04039c5d09cdc0f93edf29558a003b177628f042447856d11188"
   },
   "Sources/FaberCore/IconRenditions.swift": {
     "reason": "Converts static Rust icon slot records and labels into native rendering arguments.",
@@ -742,12 +742,12 @@
   "Sources/FaberCore/OpticalCraftAuditor.swift": {
     "reason": "Rasterizes image samples in native contexts, passes bytes to Rust for measurements and translates returned flags into messages.",
     "role": "adapter",
-    "sha256": "54cee9b73147d595654ed485ead23a3b96d6d86be6328812972d9461e8aab575"
+    "sha256": "5553dad8b2d6285c3477af0cc9d7276f681232bbe635be589a80444c33090ec2"
   },
   "Sources/FaberCore/OpticalInkMetrics.swift": {
     "reason": "Obtains CoreGraphics buffers for shared Rust optical measurements.",
     "role": "adapter",
-    "sha256": "4576a7853868ecc0da1ed96d22d1e3df9d820b553395f62499be00a903c0acdf"
+    "sha256": "99be7ce3da65279868b6e88cac17b6faab6d6420b56e05ca91fb0afa2ec6cc65"
   },
   "Sources/FaberCore/ParityFrames.swift": {
     "reason": "Asynchronous frame transport and CGImage cache. Rust plans reuse, fetch and receipt matching.",

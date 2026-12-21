@@ -115,13 +115,31 @@ public enum OpticalCraftAuditor {
             return .emptyClean
         }
 
-        guard let foreground = try? TrayIconRenderer.renderForegroundStackFromMemory(
-            layers: project.foregroundLayers,
-            assets: assets,
-            canvasSize: sampling.foreground
-        ) else {
+        var fgCache: [String: CGImage] = [:]
+        func renderForeground(for target: PlatformTarget?) -> CGImage? {
+            let layers = target.map { t in project.foregroundLayers.map { $0.resolved(for: t) } }
+                ?? project.foregroundLayers
+            let key = layers.map {
+                "\($0.id.uuidString):\($0.scale):\($0.offsetX):\($0.offsetY):\($0.rotationDegrees):\($0.opacity)"
+            }.joined(separator: "|")
+            if let cached = fgCache[key] { return cached }
+            guard let rendered = try? TrayIconRenderer.renderForegroundStackFromMemory(
+                layers: layers,
+                assets: assets,
+                canvasSize: sampling.foreground
+            ) else {
+                return nil
+            }
+            fgCache[key] = rendered
+            return rendered
+        }
+
+        guard let baseFG = renderForeground(for: nil) else {
             return .emptyClean
         }
+        let appleFG = renderForeground(for: .apple) ?? baseFG
+        let androidFG = renderForeground(for: .android) ?? baseFG
+        let webFG = renderForeground(for: .web) ?? baseFG
 
         var backgroundOnlyProject = project
         backgroundOnlyProject.foregroundLayers = []
@@ -139,20 +157,31 @@ public enum OpticalCraftAuditor {
             canvasSize: sampling.reference
         )
 
-        var report = audit(
-            foreground: foreground,
-            lightBackground: lightBG,
-            darkBackground: darkBG,
-            traySpec: project.trayIcon
+        let baseMeasurement = OpticalInkMetrics.measure(appleFG)
+        guard faber_icon_audit_input_v1(true, true, !baseMeasurement.isEmpty) else {
+            return .emptyClean
+        }
+
+        let baseAudit = measure(appleFG, lightBG, darkBG, project.trayIcon)
+        let androidAudit = (androidFG === appleFG) ? baseAudit : measure(androidFG, lightBG, darkBG, project.trayIcon)
+        let webAudit = (webFG === appleFG) ? baseAudit : (webFG === androidFG ? androidAudit : measure(webFG, lightBG, darkBG, project.trayIcon))
+
+        var report = buildReport(
+            coverage16: webAudit.coverage,
+            survival18: baseAudit.survival,
+            androidOverflow: androidAudit.android,
+            pwaOverflow: webAudit.pwa,
+            lightContrast: baseAudit.light.isFinite ? baseAudit.light : nil,
+            darkContrast: baseAudit.dark.isFinite ? baseAudit.dark : nil
         )
 
         // 5. Windows 11 Fluent 2 & Linux GNOME/Freedesktop freeform transparency check:
         //    Warn if an opaque background plate is explicitly forced on Windows or Linux when the
         //    foreground subject already carries transparent corners.
-        let corners = cornerAlpha(foreground)
-        let platedFreeformTargets = PlatformTarget.allCases.filter {
-            faber_icon_desktop_warning_v1(project.targets.contains($0), project.usesBackgroundPlate(for: $0),
-                                          IconPolicy.platformID($0), corners)
+        let platedFreeformTargets = PlatformTarget.allCases.filter { target in
+            let targetFG = renderForeground(for: target) ?? baseFG
+            return faber_icon_desktop_warning_v1(project.targets.contains(target), project.usesBackgroundPlate(for: target),
+                                                 IconPolicy.platformID(target), cornerAlpha(targetFG))
         }
         if !platedFreeformTargets.isEmpty {
             let names = platedFreeformTargets.map { $0 == .windows ? "Windows" : "Linux" }.joined(separator: " & ")
@@ -179,15 +208,26 @@ public enum OpticalCraftAuditor {
         guard faber_icon_audit_input_v1(true, true, !baseMeasurement.isEmpty) else {
             return .emptyClean
         }
-
-        var warnings: [OpticalCraftWarning] = []
-
         let audit = measure(foreground, lightBackground, darkBackground, traySpec)
-        let coverage16 = audit.coverage
-        let survival18 = audit.survival
-        let (androidOverflow, pwaOverflow) = (audit.android, audit.pwa)
-        let lightContrast: Double? = audit.light.isFinite ? audit.light : nil
-        let darkContrast: Double? = audit.dark.isFinite ? audit.dark : nil
+        return buildReport(
+            coverage16: audit.coverage,
+            survival18: audit.survival,
+            androidOverflow: audit.android,
+            pwaOverflow: audit.pwa,
+            lightContrast: audit.light.isFinite ? audit.light : nil,
+            darkContrast: audit.dark.isFinite ? audit.dark : nil
+        )
+    }
+
+    private static func buildReport(
+        coverage16: Double,
+        survival18: Double,
+        androidOverflow: Double,
+        pwaOverflow: Double,
+        lightContrast: Double?,
+        darkContrast: Double?
+    ) -> OpticalCraftReport {
+        var warnings: [OpticalCraftWarning] = []
         let flags = checks(coverage: coverage16, survival: survival18,
                            android: androidOverflow, pwa: pwaOverflow, light: lightContrast, dark: darkContrast)
 

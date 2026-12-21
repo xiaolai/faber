@@ -128,6 +128,21 @@ struct FullBleedMaskInspectorView: View {
         }
     }
 
+    private func platformTarget(for platform: FullBleedMaskPlatform) -> PlatformTarget {
+        switch platform {
+        case .appleSquircle:
+            return .apple
+        case .androidCircle, .androidSquircle, .androidRoundedSquare, .androidTeardrop:
+            return .android
+        case .harmonyOS:
+            return .harmony
+        case .windowsUnplated:
+            return .windows
+        case .webMaskable:
+            return .web
+        }
+    }
+
     // MARK: - 1. OS Masked Mode
 
     @ViewBuilder
@@ -192,7 +207,7 @@ struct FullBleedMaskInspectorView: View {
             }
 
             // Left side: pure unmasked 1024×1024 full-bleed source.
-            if let fullBleed = viewModel.fullBleedCanvasImage ?? viewModel.studioPreviewImage {
+            if let fullBleed = viewModel.fullBleedCanvasImage(for: platformTarget(for: platform)) ?? viewModel.studioPreviewImage {
                 Image(decorative: fullBleed, scale: 1.0)
                     .resizable()
                     .interpolation(.high)
@@ -284,7 +299,7 @@ struct FullBleedMaskInspectorView: View {
     @ViewBuilder
     private func xRayBleedStage(heroSize: CGFloat, platform: FullBleedMaskPlatform) -> some View {
         ZStack {
-            if let fullBleed = viewModel.fullBleedCanvasImage ?? viewModel.studioPreviewImage {
+            if let fullBleed = viewModel.fullBleedCanvasImage(for: platformTarget(for: platform)) ?? viewModel.studioPreviewImage {
                 Image(decorative: fullBleed, scale: 1.0)
                     .resizable()
                     .interpolation(.high)
@@ -366,7 +381,7 @@ struct FullBleedMaskInspectorView: View {
         // Windows 11 Unplated defaults to a freeform transparent-background foreground subject
         // (no square background plate) unless explicitly overridden to `.platedBackground`.
         if platform == .windowsUnplated && !viewModel.usesBackgroundPlate(for: .windows),
-           let freeform = viewModel.freeformDesktopPreviewImage ?? viewModel.foregroundOnlyPreviewImage {
+           let freeform = viewModel.freeformDesktopPreviewImage(for: .windows) {
             return AnyView(
                 Image(decorative: freeform, scale: 1.0)
                     .resizable()
@@ -380,7 +395,7 @@ struct FullBleedMaskInspectorView: View {
         // Full-Bleed and OS Masked stay 100% pixel-aligned 1:1 with zero thick white
         // `ictool` outer bezel or scale mismatch (raw `ictool` Dock rendering stays in
         // the macOS Dock Context & live Dock icon where Apple's Liquid Glass bezel belongs).
-        guard let sourceImage = viewModel.fullBleedCanvasImage ?? viewModel.studioPreviewImage else {
+        guard let sourceImage = viewModel.fullBleedCanvasImage(for: platformTarget(for: platform)) ?? viewModel.studioPreviewImage else {
             return nil
         }
 
