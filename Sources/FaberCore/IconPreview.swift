@@ -132,8 +132,16 @@ public struct IconPreview {
                 fgCache[sig] = renderedFG
                 perTargetFG[target] = renderedFG
             }
-            if hasOverride, let targetFG = perTargetFG[target] {
-                perTargetFreeform[target] = targetFG
+            if hasOverride {
+                // Preserve explicit per-platform canvas scale/offset without auto-trimming;
+                // fall back to the freeform helper if foregroundOnly render failed.
+                perTargetFreeform[target] = perTargetFG[target]
+                    ?? Self.renderFreeformDesktopPreview(
+                        foregroundOnly: nil,
+                        fallbackFullBleed: perTargetFullBleed[target] ?? fullBleed,
+                        traySpec: project.trayIcon,
+                        canvasSize: previewSize
+                    )
             } else if let cachedFF = freeformCache[sig] {
                 perTargetFreeform[target] = cachedFF
             } else if let renderedFF = Self.renderFreeformDesktopPreview(

@@ -34,7 +34,9 @@ struct InspectorView: View {
             }
         }
         .onChange(of: viewModel.selectedLayerID) { _, _ in
-            isPerPlatformScaleExpanded = (viewModel.selectedLayer?.platformTransforms?.isEmpty == false)
+            if viewModel.selectedLayer?.platformTransforms?.isEmpty == false {
+                isPerPlatformScaleExpanded = true
+            }
         }
     }
 

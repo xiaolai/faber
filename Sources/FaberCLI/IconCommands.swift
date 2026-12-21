@@ -465,9 +465,24 @@ extension CLIRunner {
                         throw CLIError.usage("Per-platform transform requires at least one of scale, offsetX, offsetY, or resetPlatform: true.")
                     }
                     var ov = project.foregroundLayers[idx].platformTransforms?[platform] ?? LayerTransformOverride()
-                    if let scale = edit.scale { ov.scale = scale }
-                    if let offsetX = edit.offsetX { ov.offsetX = offsetX }
-                    if let offsetY = edit.offsetY { ov.offsetY = offsetY }
+                    if let scale = edit.scale {
+                        guard scale.isFinite, ForegroundLayer.validScaleRange.contains(scale) else {
+                            throw CLIError.validationFailed(["Per-platform scale (\(scale)) must be in \(ForegroundLayer.validScaleRange)."])
+                        }
+                        ov.scale = scale
+                    }
+                    if let offsetX = edit.offsetX {
+                        guard offsetX.isFinite else {
+                            throw CLIError.validationFailed(["Per-platform offsetX must be finite."])
+                        }
+                        ov.offsetX = offsetX
+                    }
+                    if let offsetY = edit.offsetY {
+                        guard offsetY.isFinite else {
+                            throw CLIError.validationFailed(["Per-platform offsetY must be finite."])
+                        }
+                        ov.offsetY = offsetY
+                    }
                     project.foregroundLayers[idx].setPlatformTransform(ov, for: platform)
                 }
             } else {

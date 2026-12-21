@@ -137,7 +137,7 @@
   "Sources/FaberApp/IconStudio/InspectorView.swift": {
     "reason": "SwiftUI controls and bindings to Studio edits, including metadata and platform appearance.",
     "role": "presentation",
-    "sha256": "0923cb70a6b0b02176d9ae610992d787a00a3231a61724a4eae4af1c267fc1b0"
+    "sha256": "652e6c7ea69140ef6d8f335b38fad322d6518bd68dfd1bde0f8594383549c6f8"
   },
   "Sources/FaberApp/IconStudio/SidebarView.swift": {
     "reason": "Layer list, native drag payload decoding, pointer hit testing, undo bindings and insertion indicators.",
@@ -162,7 +162,7 @@
   "Sources/FaberApp/IconStudio/StudioViewModel.swift": {
     "reason": "Adapts native images, status, UndoManager and workspace bindings to the shared board and Rust order plans.",
     "role": "presentation",
-    "sha256": "14916421524273466a8b6995943d2619b53afc5ab840bc7f14cf84f9e35e6f54"
+    "sha256": "fb41bfcc8ed7daa9f79e2ef8f780244e40356c5f0e818e1ba6476a77bc53c491"
   },
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
@@ -432,7 +432,7 @@
   "Sources/FaberCLI/IconCommands.swift": {
     "reason": "Parses icon arguments, adapts files and image handles, invokes shared Rust board and document decisions and prints results.",
     "role": "transport",
-    "sha256": "8f49e7d419997c8baf3da63ef1631734be4e33d2c98f7ae2ffaecc5e7f6b0e84"
+    "sha256": "0f63ca172cc837631cd4bcb81a9beee8302443a678ccff445aa5cd437427c4ff"
   },
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission.",
@@ -647,7 +647,7 @@
   "Sources/FaberCore/CrossPlatformCompilers/CrossPlatformExporter.swift": {
     "reason": "Platform file and encoder driver for the Rust variants, frame sizes and ICO package plans.",
     "role": "adapter",
-    "sha256": "6f1b3b05fd836d8d3ba4f319fb461c8a2b42b19aa9e487faac9b0411c65942df"
+    "sha256": "a8c4531bc46e8cac99d19d78a2af7966d30386a4afef3225a0f612a379858177"
   },
   "Sources/FaberCore/CrossPlatformCompilers/HarmonyOSCompiler.swift": {
     "reason": "Native PNG and layered-image serialization for the Rust Harmony rendition plan.",
@@ -707,12 +707,12 @@
   "Sources/FaberCore/IconPreview.swift": {
     "reason": "CoreGraphics rendering for Rust preview commands and source decisions.",
     "role": "adapter",
-    "sha256": "e9c8ced2a9c4a9cad266e9f9324076c09607becb44d27cc854b829b2b84e8689"
+    "sha256": "5f6b05e9b22b10ea12b303233aebd138acacbca483d56f8ad1f41ddd7f061391"
   },
   "Sources/FaberCore/IconProject.swift": {
     "reason": "Document DTOs, ordered validation fact arrays and localized diagnostics. Rust checks layers, bounds, backgrounds, trays and project settings.",
     "role": "contract",
-    "sha256": "4e3eeba8420c04039c5d09cdc0f93edf29558a003b177628f042447856d11188"
+    "sha256": "380ac24bfd70f8803519b113fa77c4b8a42a5428c71654e14cb19bde21dcbf88"
   },
   "Sources/FaberCore/IconRenditions.swift": {
     "reason": "Converts static Rust icon slot records and labels into native rendering arguments.",

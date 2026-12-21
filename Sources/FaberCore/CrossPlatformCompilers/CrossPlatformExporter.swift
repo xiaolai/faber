@@ -102,7 +102,9 @@ public struct IconExportSource: @unchecked Sendable {
     public var foreground: CGImage
     /// Optional per-platform rendered foreground overrides keyed by `PlatformTarget`.
     public var foregroundByTarget: [PlatformTarget: CGImage]
-    /// When `true`, compilers preserve `foreground`'s exact scale/offset instead of auto-trimming.
+    /// When `true`, compilers preserve `foreground`'s exact canvas-relative scale/offset
+    /// instead of applying safe-zone auto-trimming, ensuring 1:1 WYSIWYG parity with explicit
+    /// `platformTransforms` overrides (while `trayIcon` stays bound to base `foreground`).
     public var preserveForegroundTransform: Bool
     /// Full-bleed opaque background artwork (`CGImageAlphaInfo.noneSkipLast`).
     public var background: CGImage

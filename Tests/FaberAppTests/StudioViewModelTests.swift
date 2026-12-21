@@ -533,11 +533,27 @@ struct StudioViewModelTests {
         #expect(vm.selectedLayer?.platformTransforms?[.android]?.scale == 0.50)
         #expect(vm.selectedLayer?.platformTransforms?[.windows]?.scale == 0.95)
 
-        let androidPreview = try #require(vm.fullBleedPreviewImage(for: .android))
-        let windowsPreview = try #require(vm.fullBleedPreviewImage(for: .windows))
-        let applePreview = try #require(vm.fullBleedPreviewImage(for: .apple))
-        #expect(androidPreview !== applePreview)
-        #expect(windowsPreview !== applePreview)
+        let androidFG = try #require(vm.foregroundOnlyPreviewImage(for: .android))
+        let windowsFG = try #require(vm.foregroundOnlyPreviewImage(for: .windows))
+        let appleFG = try #require(vm.foregroundOnlyPreviewImage(for: .apple))
+        let androidWidth = OpticalInkMetrics.measure(androidFG).inkBounds.width
+        let appleWidth = OpticalInkMetrics.measure(appleFG).inkBounds.width
+        let windowsWidth = OpticalInkMetrics.measure(windowsFG).inkBounds.width
+        #expect(androidWidth < appleWidth)
+        #expect(appleWidth < windowsWidth)
+
+        // Clamping rejects out-of-range inputs and ignores non-finite values.
+        vm.setSelectedLayerPlatformScale(9.0, for: .linux)
+        #expect(vm.selectedLayer?.platformTransforms?[.linux]?.scale == ForegroundLayer.validScaleRange.upperBound)
+        vm.setSelectedLayerPlatformScale(.nan, for: .linux)
+        #expect(vm.selectedLayer?.platformTransforms?[.linux]?.scale == ForegroundLayer.validScaleRange.upperBound)
+
+        // activePlatformTarget maps Android context to .harmony when layered depth mask is active.
+        vm.contextMode = .android
+        vm.androidMaskMode = .circle
+        #expect(vm.activePlatformTarget() == .android)
+        vm.androidMaskMode = .harmonyOSLayered
+        #expect(vm.activePlatformTarget() == .harmony)
 
         // Reset removes override cleanly.
         vm.resetSelectedLayerPlatformTransform(for: .android)

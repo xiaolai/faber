@@ -67,6 +67,58 @@ struct IconDocumentTests {
         #expect(dict["platformTransforms"] == nil)
     }
 
+    @Test("Populated platformTransforms encodes as deterministic sorted JSON object and decodes hand-written object")
+    func platformTransformsEncodesAsDeterministicJSONObject() throws {
+        var layer = ForegroundLayer(name: "Mark", assetPath: "fg.png", scale: 0.80)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.94), for: .windows)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.62, offsetY: -4), for: .android)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.75), for: .harmony)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let first = try encoder.encode(layer)
+        let second = try encoder.encode(layer)
+        #expect(first == second)
+
+        let root = try #require(try JSONSerialization.jsonObject(with: first) as? [String: Any])
+        let overrides = try #require(root["platformTransforms"] as? [String: Any])
+        #expect((overrides["android"] as? [String: Any])?["scale"] as? Double == 0.62)
+        #expect((overrides["android"] as? [String: Any])?["offsetY"] as? Double == -4)
+        #expect((overrides["harmony"] as? [String: Any])?["scale"] as? Double == 0.75)
+        #expect((overrides["windows"] as? [String: Any])?["scale"] as? Double == 0.94)
+
+        let text = try #require(String(data: first, encoding: .utf8))
+        let androidIdx = try #require(text.range(of: "\"android\"")?.lowerBound)
+        let harmonyIdx = try #require(text.range(of: "\"harmony\"")?.lowerBound)
+        let windowsIdx = try #require(text.range(of: "\"windows\"")?.lowerBound)
+        #expect(androidIdx < harmonyIdx && harmonyIdx < windowsIdx)
+
+        let handWritten = """
+        {
+          "id": "11111111-1111-1111-1111-111111111111",
+          "name": "Mark",
+          "assetPath": "fg.png",
+          "scale": 0.80,
+          "offsetX": 0,
+          "offsetY": 0,
+          "rotationDegrees": 0,
+          "opacity": 1.0,
+          "glass": true,
+          "specular": true,
+          "translucency": { "enabled": false, "value": 0.5 },
+          "contactShadow": { "kind": "neutral", "opacity": 0.5 },
+          "platformTransforms": {
+            "android": { "scale": 0.55 },
+            "web": { "scale": 0.70, "offsetX": 3 }
+          }
+        }
+        """
+        let decoded = try JSONDecoder().decode(ForegroundLayer.self, from: Data(handWritten.utf8))
+        #expect(decoded.platformTransforms?[.android]?.scale == 0.55)
+        #expect(decoded.platformTransforms?[.web]?.scale == 0.70)
+        #expect(decoded.platformTransforms?[.web]?.offsetX == 3)
+    }
+
     @Test("resolved(for:) inherits unset fields from base layer transform")
     func platformTransformInheritanceFallback() {
         var layer = ForegroundLayer(name: "Mark", assetPath: "fg.png", scale: 0.80, offsetX: 2, offsetY: 6)

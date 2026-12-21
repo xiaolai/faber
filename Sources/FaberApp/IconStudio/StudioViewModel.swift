@@ -1299,13 +1299,16 @@ final class StudioViewModel {
     }
 
     func freeformDesktopPreviewImage(for target: PlatformTarget) -> CGImage? {
-        platformFreeformDesktopImages[target] ?? freeformDesktopPreviewImage ?? foregroundOnlyPreviewImage(for: target)
+        platformFreeformDesktopImages[target]
+            ?? platformForegroundOnlyImages[target]
+            ?? freeformDesktopPreviewImage
+            ?? foregroundOnlyPreviewImage
     }
 
     func activePlatformTarget(for mode: ContextMode? = nil) -> PlatformTarget? {
         switch mode ?? contextMode {
         case .macOS, .iOS: return .apple
-        case .android: return .android
+        case .android: return androidMaskMode.usesLayeredDepth ? .harmony : .android
         case .windows: return .windows
         case .linux: return .linux
         case .web: return .web
@@ -1314,9 +1317,14 @@ final class StudioViewModel {
     }
 
     func setSelectedLayerPlatformScale(_ scale: Double, for target: PlatformTarget) {
+        guard scale.isFinite else { return }
+        let clamped = min(
+            max(scale, ForegroundLayer.validScaleRange.lowerBound),
+            ForegroundLayer.validScaleRange.upperBound
+        )
         updateSelectedLayer { layer in
             var ov = layer.platformTransforms?[target] ?? LayerTransformOverride()
-            ov.scale = scale
+            ov.scale = clamped
             layer.setPlatformTransform(ov, for: target)
         }
     }

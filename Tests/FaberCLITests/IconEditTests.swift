@@ -208,10 +208,14 @@ struct IconEditTests {
         let withOpacity = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","opacity":0.5}"#
         let withRotation = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","rotationDegrees":15}"#
         let emptyTransform = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android"}"#
+        let highScale = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","scale":1.9}"#
+        let negScale = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","scale":-0.1}"#
         #expect(CLIRunner.run(arguments: ["icon-edit", file.path, bogus, "--json"]).exitCode != 0)
         #expect(CLIRunner.run(arguments: ["icon-edit", file.path, withOpacity, "--json"]).exitCode != 0)
         #expect(CLIRunner.run(arguments: ["icon-edit", file.path, withRotation, "--json"]).exitCode != 0)
         #expect(CLIRunner.run(arguments: ["icon-edit", file.path, emptyTransform, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, highScale, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, negScale, "--json"]).exitCode != 0)
 
         // MCP resetPlatform via transform
         let resetViaTransform = #"{"op":"transform","id":"\#(layer.id.uuidString)","platform":"android","resetPlatform":true}"#

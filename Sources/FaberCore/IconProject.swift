@@ -449,11 +449,33 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         self.translucency = try container.decode(TranslucencySpec.self, forKey: .translucency)
         self.contactShadow = try container.decode(ShadowSpec.self, forKey: .contactShadow)
         self.appearances = try container.decodeIfPresent([IconAppearance].self, forKey: .appearances)
-        let decodedOverrides = try container.decodeIfPresent(
-            [PlatformTarget: LayerTransformOverride].self,
-            forKey: .platformTransforms
-        )?.filter { !$0.value.isEmpty }
-        self.platformTransforms = decodedOverrides?.isEmpty == true ? nil : decodedOverrides
+        if container.contains(.platformTransforms) {
+            let nested = try container.nestedContainer(keyedBy: PlatformTransformKey.self, forKey: .platformTransforms)
+            var decoded: [PlatformTarget: LayerTransformOverride] = [:]
+            for key in nested.allKeys {
+                guard let target = PlatformTarget(rawValue: key.stringValue) else {
+                    throw DecodingError.dataCorruptedError(
+                        forKey: key,
+                        in: nested,
+                        debugDescription: "Unknown platform key '\(key.stringValue)' in platformTransforms."
+                    )
+                }
+                let ov = try nested.decode(LayerTransformOverride.self, forKey: key)
+                if !ov.isEmpty {
+                    decoded[target] = ov
+                }
+            }
+            self.platformTransforms = decoded.isEmpty ? nil : decoded
+        } else {
+            self.platformTransforms = nil
+        }
+    }
+
+    private struct PlatformTransformKey: CodingKey {
+        let stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -472,7 +494,12 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         try container.encode(contactShadow, forKey: .contactShadow)
         try container.encodeIfPresent(appearances, forKey: .appearances)
         if let cleaned = platformTransforms?.filter({ !$0.value.isEmpty }), !cleaned.isEmpty {
-            try container.encode(cleaned, forKey: .platformTransforms)
+            // Encode explicitly as a sorted JSON object (PlatformTarget lacks CodingKeyRepresentable).
+            var nested = container.nestedContainer(keyedBy: PlatformTransformKey.self, forKey: .platformTransforms)
+            for (target, ov) in cleaned.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                guard let key = PlatformTransformKey(stringValue: target.rawValue) else { continue }
+                try nested.encode(ov, forKey: key)
+            }
         }
     }
 

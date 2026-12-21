@@ -581,6 +581,9 @@ struct CrossPlatformCompilersTests {
         let fgPNG = try LayerNormalizer.pngData(from: try makeTestForegroundImage(size: 256))
         var layer = ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.80)
         layer.setPlatformTransform(LayerTransformOverride(scale: 0.55), for: .android)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.65), for: .harmony)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.72), for: .web)
+        layer.setPlatformTransform(LayerTransformOverride(scale: 0.86), for: .linux)
         layer.setPlatformTransform(LayerTransformOverride(scale: 0.94), for: .windows)
         let project = IconProject(
             name: "MultiScale",
@@ -593,26 +596,49 @@ struct CrossPlatformCompilersTests {
         let source = try IconExportSource(project: project, assets: ["fg_mark.png": fgPNG], canvasSize: 256)
         let baseExtent = OpticalInkMetrics.measure(source.foreground).inkBounds.width
         let androidSource = source.withForeground(for: .android)
+        let harmonySource = source.withForeground(for: .harmony)
+        let webSource = source.withForeground(for: .web)
+        let linuxSource = source.withForeground(for: .linux)
         let windowsSource = source.withForeground(for: .windows)
         let androidExtent = OpticalInkMetrics.measure(androidSource.foreground).inkBounds.width
+        let harmonyExtent = OpticalInkMetrics.measure(harmonySource.foreground).inkBounds.width
+        let webExtent = OpticalInkMetrics.measure(webSource.foreground).inkBounds.width
+        let linuxExtent = OpticalInkMetrics.measure(linuxSource.foreground).inkBounds.width
         let windowsExtent = OpticalInkMetrics.measure(windowsSource.foreground).inkBounds.width
-        #expect(androidExtent < baseExtent)
-        #expect(baseExtent < windowsExtent)
+        #expect(androidExtent < harmonyExtent)
+        #expect(harmonyExtent < webExtent)
+        #expect(webExtent < baseExtent)
+        #expect(baseExtent < linuxExtent)
+        #expect(linuxExtent < windowsExtent)
 
         // Tray artwork stays pinned to base 0.80 even on Android-specialized source.
         #expect(androidSource.trayIcon != nil)
         #expect(androidSource.trayIcon === source.trayIcon)
 
         let androidDir = dir.appendingPathComponent("android", isDirectory: true)
+        let harmonyDir = dir.appendingPathComponent("harmony", isDirectory: true)
+        let webDir = dir.appendingPathComponent("web", isDirectory: true)
+        let linuxDir = dir.appendingPathComponent("linux", isDirectory: true)
         let windowsDir = dir.appendingPathComponent("windows", isDirectory: true)
         _ = try CrossPlatformExporter.export(target: .android, source: androidSource, outputDirectory: androidDir)
+        _ = try CrossPlatformExporter.export(target: .harmony, source: harmonySource, outputDirectory: harmonyDir)
+        _ = try CrossPlatformExporter.export(target: .web, source: webSource, outputDirectory: webDir)
+        _ = try CrossPlatformExporter.export(target: .linux, source: linuxSource, outputDirectory: linuxDir)
         _ = try CrossPlatformExporter.export(target: .windows, source: windowsSource, outputDirectory: windowsDir)
 
         let androidFg = try decodePNG(at: androidDir.appendingPathComponent("res/mipmap-xxxhdpi/ic_launcher_foreground.png"))
-        let androidRatio = Double(OpticalInkMetrics.measure(androidFg).inkBounds.width) / Double(androidFg.width)
+        let harmonyFg = try decodePNG(at: harmonyDir.appendingPathComponent("foreground.png"))
+        let webFav = try decodePNG(at: webDir.appendingPathComponent("favicon-32x32.png"))
+        let linuxFg = try decodePNG(at: linuxDir.appendingPathComponent("hicolor/256x256/apps/com.example.multiscale.png"))
         let winFg = try decodePNG(at: windowsDir.appendingPathComponent("Square44x44Logo.targetsize-256_altform-unplated.png"))
+        let androidRatio = Double(OpticalInkMetrics.measure(androidFg).inkBounds.width) / Double(androidFg.width)
+        let harmonyRatio = Double(OpticalInkMetrics.measure(harmonyFg).inkBounds.width) / Double(harmonyFg.width)
+        let webRatio = Double(OpticalInkMetrics.measure(webFav).inkBounds.width) / Double(webFav.width)
+        let linuxRatio = Double(OpticalInkMetrics.measure(linuxFg).inkBounds.width) / Double(linuxFg.width)
         let winRatio = Double(OpticalInkMetrics.measure(winFg).inkBounds.width) / Double(winFg.width)
-        #expect(androidRatio < 0.50)
-        #expect(winRatio > 0.70)
+        #expect(androidRatio < harmonyRatio)
+        #expect(harmonyRatio < webRatio)
+        #expect(webRatio < linuxRatio)
+        #expect(linuxRatio < winRatio)
     }
 }
