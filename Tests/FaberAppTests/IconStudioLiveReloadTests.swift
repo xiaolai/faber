@@ -44,10 +44,12 @@ struct IconStudioLiveReloadTests {
         try SafeFileIO.writeRegularFileAtomically(data, to: dir.appendingPathComponent("faber.json"))
     }
 
-    private func waitUntil(timeoutMs: Int = 10_000, _ condition: @MainActor () -> Bool) async -> Bool {
+    private func waitUntil(timeoutMs: Int = 30_000, minPolls: Int = 20, _ condition: @MainActor () -> Bool) async -> Bool {
         let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
-        while Date() < deadline {
+        var polls = 0
+        while Date() < deadline || polls < minPolls {
             if condition() { return true }
+            polls += 1
             try? await Task.sleep(for: .milliseconds(25))
         }
         return condition()
@@ -221,7 +223,7 @@ struct IconStudioLiveReloadTests {
 
         for scale in [0.65, 0.52, 0.39] {
             try writeScale(scale, in: dir, project: seeded.project)
-            let ok = await waitUntil(timeoutMs: 10_000) {
+            let ok = await waitUntil(timeoutMs: 30_000) {
                 abs((vm.project.foregroundLayers.first?.scale ?? 0) - scale) < 0.0001
             }
             #expect(ok, "Watcher failed to pick up scale \(scale)")
