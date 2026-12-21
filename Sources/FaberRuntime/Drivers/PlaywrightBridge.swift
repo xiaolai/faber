@@ -174,7 +174,20 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     }
 
     public func snapshot(session: String) async throws -> WebPageSnapshot {
-        try Self.decode(try await rpc(["op": "snapshot", "session": session]))
+        try await snapshot(session: session, options: WebSnapshotOptions())
+    }
+
+    public func snapshot(session: String, options: WebSnapshotOptions) async throws -> WebPageSnapshot {
+        var payload: [String: Any] = [
+            "op": "snapshot",
+            "session": session,
+            "mode": options.mode,
+            "includeImage": options.includeImage,
+            "imageFormat": options.imageFormat,
+        ]
+        if let scale = options.scale { payload["scale"] = scale }
+        if let roi = options.roi, roi.count == 4 { payload["roi"] = roi }
+        return try Self.decode(try await rpc(payload), allowEmptyImage: !options.includeImage)
     }
 
     public func cookies(session: String) async throws -> [String: String] {
@@ -308,7 +321,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         any as? Double ?? (any as? Int).map(Double.init)
     }
 
-    static func decode(_ object: [String: Any]) throws -> WebPageSnapshot {
+    static func decode(_ object: [String: Any], allowEmptyImage: Bool = false) throws -> WebPageSnapshot {
         guard let rawNodes = object["nodes"] as? [[String: Any]] else {
             throw WebTransportFault.unavailable("Missing DOM tree.")
         }
@@ -350,27 +363,31 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
             )
         }
         let nodes = try rawNodes.map { try node($0, depth: 1) }
-        let png = Data(base64Encoded: object["png"] as? String ?? "") ?? Data()
+        let png = allowEmptyImage ? Data() : (Data(base64Encoded: object["png"] as? String ?? "") ?? Data())
         // CDP screencasts may be downsampled to CSS pixels even on a 2x display.
         // Derive the frame transform from the actual image and CSS viewport.
         let dpr: Double
         let width = doubleValue(object["cssWidth"]), height = doubleValue(object["cssHeight"])
         let reported = doubleValue(object["dpr"]) ?? 1
-        switch AdapterWorkflow.bridgeGeometry(
-            width: object["cssWidth"] != nil, height: object["cssHeight"] != nil,
-            positive: (width ?? 0) > 0 && (height ?? 0) > 0, scale: reported.isFinite && reported > 0
-        ) {
-        case .reject: throw WebTransportFault.unavailable("Incomplete web viewport.")
-        case .scale: dpr = reported
-        case .derive:
-            guard let width, let height, let source = CGImageSourceCreateWithData(png as CFData, nil),
-                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let px = properties[kCGImagePropertyPixelWidth] as? Int,
-                  let py = properties[kCGImagePropertyPixelHeight] as? Int,
-                  let scale = AdapterWorkflow.rasterScale(width: width, height: height, pixels: (px, py)) else {
-                throw WebTransportFault.unavailable("Web capture does not match the viewport.")
+        if allowEmptyImage {
+            dpr = (reported.isFinite && reported > 0) ? reported : 1
+        } else {
+            switch AdapterWorkflow.bridgeGeometry(
+                width: object["cssWidth"] != nil, height: object["cssHeight"] != nil,
+                positive: (width ?? 0) > 0 && (height ?? 0) > 0, scale: reported.isFinite && reported > 0
+            ) {
+            case .reject: throw WebTransportFault.unavailable("Incomplete web viewport.")
+            case .scale: dpr = reported
+            case .derive:
+                guard let width, let height, let source = CGImageSourceCreateWithData(png as CFData, nil),
+                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let px = properties[kCGImagePropertyPixelWidth] as? Int,
+                      let py = properties[kCGImagePropertyPixelHeight] as? Int,
+                      let scale = AdapterWorkflow.rasterScale(width: width, height: height, pixels: (px, py)) else {
+                    throw WebTransportFault.unavailable("Web capture does not match the viewport.")
+                }
+                dpr = scale
             }
-            dpr = scale
         }
         let console = (object["console"] as? [[String: Any]] ?? []).compactMap { item -> WebConsoleLine? in
             guard let message = item["message"] as? String else { return nil }
@@ -590,13 +607,21 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
           window.matchMedia?.('(forced-colors: none)').matches) observedSettings.contrast = 'normal';
       return { nodes, observedSettings, href: location.href, cssWidth: window.innerWidth, cssHeight: window.innerHeight, dpr: window.devicePixelRatio || 1 };
     }
-    async function sampleDOM(page, capture) {
-      // Count consecutive matching observations, bracketing the actual PNG.
+    async function sampleDOM(page, capture, opts = {}) {
+      const mode = opts.mode || 'evidence';
+      const includeImage = opts.includeImage !== false;
+      if (mode === 'fast') {
+        // Fast exploration mode: single readDOM() walk + optional single screenshot capture.
+        const raw = await page.evaluate(readDOM);
+        const png = includeImage ? await capture(opts) : '';
+        return { ...raw, png, quietFrames: 1 };
+      }
+      // Evidence mode: count consecutive matching observations, bracketing the actual PNG.
       let previous = JSON.stringify(await page.evaluate(readDOM));
-      let quietFrames = 0, raw, png;
+      let quietFrames = 0, raw, png = '';
       for (let i = 0; i < 2; ++i) {
         await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
-        if (i === 1) png = await capture();
+        if (i === 1 && includeImage) png = await capture(opts);
         raw = await page.evaluate(readDOM);
         const current = JSON.stringify(raw);
         quietFrames = current === previous ? quietFrames + 1 : 0;
@@ -699,34 +724,48 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
       }
       return undefined;
     }
+    let browserLaunchPromise = null;
     async function ensureBrowser() {
       if (browser && browser.isConnected()) return browser;
-      const executablePath = findCachedChromiumExecutable();
-      browser = await pw.chromium.launch(executablePath ? { headless: true, executablePath } : { headless: true });
-      launches += 1;
-      return browser;
+      if (!browserLaunchPromise) {
+        browserLaunchPromise = (async () => {
+          const executablePath = findCachedChromiumExecutable();
+          const b = await pw.chromium.launch(executablePath ? { headless: true, executablePath } : { headless: true });
+          launches += 1;
+          browser = b;
+          return b;
+        })().finally(() => { browserLaunchPromise = null; });
+      }
+      return browserLaunchPromise;
     }
-    async function grab(entry) {
+    // Single-shot CDP Page.captureScreenshot replaces startScreencast/stopScreencast for snapshots.
+    async function grab(entry, opts = {}) {
       const cdp = entry.cdp;
-      const data = await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('screencast timeout')), 8000);
-        const onFrame = async (params) => {
-          clearTimeout(timer);
-          cdp.off('Page.screencastFrame', onFrame);
-          try { await cdp.send('Page.screencastFrameAck', { sessionId: params.sessionId }); } catch (e) {}
-          resolve(params.data);
-        };
-        cdp.on('Page.screencastFrame', onFrame);
-        cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 }).catch((err) => {
-          clearTimeout(timer);
-          reject(err);
-        });
-      });
-      await cdp.send('Page.stopScreencast').catch(() => {});
-      return data;
+      const fmt = (opts.imageFormat === 'jpeg' || opts.imageFormat === 'webp') ? opts.imageFormat : 'png';
+      const params = { format: fmt };
+      if (fmt !== 'png') params.quality = 80;
+      if (Array.isArray(opts.roi) && opts.roi.length === 4) {
+        const [x, y, width, height] = opts.roi;
+        const scale = (typeof opts.scale === 'number' && opts.scale > 0) ? opts.scale : 1;
+        params.clip = { x, y, width, height, scale };
+      } else if (typeof opts.scale === 'number' && opts.scale > 0 && opts.scale !== 1) {
+        const dims = await entry.page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }));
+        params.clip = { x: 0, y: 0, width: dims.w, height: dims.h, scale: opts.scale };
+      }
+      const res = await cdp.send('Page.captureScreenshot', params);
+      return res.data;
     }
-    async function describe(entry) {
-      const sample = await sampleDOM(entry.page, () => grab(entry));
+    // Screencast helpers remain reserved exclusively for continuous Live Wall streaming.
+    async function startLiveScreencast(entry, onFrame) {
+      entry.cdp.on('Page.screencastFrame', onFrame);
+      await entry.cdp.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 });
+    }
+    async function stopLiveScreencast(entry, onFrame) {
+      if (onFrame) entry.cdp.off('Page.screencastFrame', onFrame);
+      await entry.cdp.send('Page.stopScreencast').catch(() => {});
+    }
+    async function describe(entry, opts = {}) {
+      const sample = await sampleDOM(entry.page, (o) => grab(entry, o), opts);
       const cookies = await entry.context.cookies();
       return { ok: true, ...sample, cookies, ...entry.drainLogs(), launches };
     }
@@ -785,7 +824,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         const cookies = await entry.context.cookies();
         return { ok: true, cookies, launches };
       }
-      if (msg.op === 'snapshot') return await describe(entry);
+      if (msg.op === 'snapshot') return await describe(entry, msg);
       if (msg.op === 'mutate') {
         await entry.page.evaluate(() => {
           const el = document.querySelector('button');
@@ -813,15 +852,21 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
       try { if (browser) await browser.close().catch(() => {}); } catch (e) {}
       process.exit(0);
     });
-    let chain = Promise.resolve();
+    // Per-session Promise chains eliminate cross-session head-of-line blocking.
+    const sessionChains = new Map();
     rl.on('line', (line) => {
-      chain = chain.then(async () => {
-        let msg;
-        try { msg = JSON.parse(line); }
-        catch (err) { send({ id: null, ok: false, message: String(err) }); return; }
+      let msg;
+      try { msg = JSON.parse(line); }
+      catch (err) { send({ id: null, ok: false, message: String(err) }); return; }
+      const laneKey = msg.session || '__global__';
+      const prev = sessionChains.get(laneKey) || Promise.resolve();
+      const next = prev.then(async () => {
         try { const result = await handle(msg); result.id = msg.id; send(result); }
         catch (err) { send({ id: msg.id, ok: false, message: String(err && err.message || err), launches }); }
+      }).finally(() => {
+        if (sessionChains.get(laneKey) === next) sessionChains.delete(laneKey);
       });
+      sessionChains.set(laneKey, next);
     });
     """#
 

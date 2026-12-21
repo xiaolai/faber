@@ -69,11 +69,16 @@ public struct ActRequest: Codable, Hashable, Sendable {
     public let expect: Expectation?
     public let timeoutMs: UInt
     public let thenInspect: Bool?
+    /// Optional execution mode (`"fast"` skips double-bracket SSIM/3x DOM walks; `"evidence"` preserves strict verification).
+    public let mode: String?
 
     public init(session: String, epoch: UInt64, snapshot: String, actionId: String, action: Action,
-                expect: Expectation? = nil, timeoutMs: UInt, thenInspect: Bool? = nil) throws {
+                expect: Expectation? = nil, timeoutMs: UInt, thenInspect: Bool? = nil, mode: String? = nil) throws {
         guard faber_snapshot_v1(!session.isEmpty && !snapshot.isEmpty && !actionId.isEmpty, timeoutMs > 0, false, false) else {
             throw AgentContractError.invalid("missing action identity or timeout")
+        }
+        if let mode, mode != "fast", mode != "evidence" {
+            throw AgentContractError.invalid("act mode must be 'fast' or 'evidence'")
         }
         self.session = session
         self.epoch = epoch
@@ -83,6 +88,7 @@ public struct ActRequest: Codable, Hashable, Sendable {
         self.expect = expect
         self.timeoutMs = timeoutMs
         self.thenInspect = thenInspect
+        self.mode = mode
     }
 
     public init(from decoder: Decoder) throws {
@@ -91,7 +97,8 @@ public struct ActRequest: Codable, Hashable, Sendable {
             session: c.decode(String.self, forKey: .session), epoch: c.decode(UInt64.self, forKey: .epoch),
             snapshot: c.decode(String.self, forKey: .snapshot), actionId: c.decode(String.self, forKey: .actionId),
             action: c.decode(Action.self, forKey: .action), expect: c.decodeIfPresent(Expectation.self, forKey: .expect),
-            timeoutMs: c.decode(UInt.self, forKey: .timeoutMs), thenInspect: c.decodeIfPresent(Bool.self, forKey: .thenInspect)
+            timeoutMs: c.decode(UInt.self, forKey: .timeoutMs), thenInspect: c.decodeIfPresent(Bool.self, forKey: .thenInspect),
+            mode: c.decodeIfPresent(String.self, forKey: .mode)
         )
     }
 }

@@ -452,11 +452,31 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                 throw initialError
             }
             if activationSettleMilliseconds > 0 {
-                Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
+                // Event-driven 50ms readiness polling bounded by activationSettleMilliseconds.
+                let deadline = ContinuousClock.now + .milliseconds(activationSettleMilliseconds)
+                var retryOut: RuntimeCommandOutput?
+                var lastErr: Error?
+                while true {
+                    try Task.checkCancellation()
+                    executedCommands.append(spec.displayString)
+                    do {
+                        retryOut = try executor.executeChecked(spec)
+                        break
+                    } catch let err as LiveRuntimeError {
+                        lastErr = err
+                        let remaining = ContinuousClock.now.duration(to: deadline)
+                        guard case .commandFailed = err, remaining > .zero else { throw err }
+                        let stepMs = min(50, max(1, Int(remaining.components.seconds * 1000) + Int(remaining.components.attoseconds / 1_000_000_000_000_000)))
+                        Thread.sleep(forTimeInterval: Double(stepMs) / 1000.0)
+                    }
+                }
+                guard let resolved = retryOut else { throw lastErr ?? initialError }
+                out = resolved
+            } else {
+                try Task.checkCancellation()
+                executedCommands.append(spec.displayString)
+                out = try executor.executeChecked(spec)
             }
-            try Task.checkCancellation()
-            executedCommands.append(spec.displayString)
-            out = try executor.executeChecked(spec)
         }
         let pngData = try Self.decodeCapturedPNG(out.stdout)
 

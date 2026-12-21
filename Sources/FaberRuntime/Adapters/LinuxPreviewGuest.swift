@@ -373,9 +373,23 @@ enum LinuxPreviewGuest {
             time.sleep(0.3)
             continue
         if evidence():
-            # Both clients open Preferences asynchronously after creating their main window.
-            time.sleep(1.5 if native and desktop == "gnome" else (0.6 if scene == "prefs" else 0.15))
+            # Event-driven 50ms readiness polling bounded by the prior fixed settle budget.
+            settle_budget = 1.5 if native and desktop == "gnome" else (0.6 if scene == "prefs" else 0.15)
+            settle_deadline = time.monotonic() + settle_budget
             result = evidence()
+            while True:
+                if result:
+                    # For prefs scenes, return early once visible and stable across consecutive 50ms probes.
+                    if scene != "prefs" or result.get("scene") == "prefs":
+                        time.sleep(0.05)
+                        confirm = evidence()
+                        if confirm:
+                            result = confirm
+                            break
+                if time.monotonic() >= settle_deadline:
+                    break
+                time.sleep(0.05)
+                result = evidence()
             if result:
                 print(json.dumps(result))
                 break

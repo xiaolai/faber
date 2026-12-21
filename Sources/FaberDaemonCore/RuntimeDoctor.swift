@@ -156,10 +156,42 @@ public struct RuntimeDoctor: Sendable {
             try FileManager.default.createDirectory(at: paths.artifactsURL, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
         }
-        let reports = try (platform.map { [$0] } ?? FaberPlatform.allCases).map { target in
-            let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
-            let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
-            return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
+        let targets = platform.map { [$0] } ?? FaberPlatform.allCases
+        let reports: [DoctorPlatformReport]
+        if targets.count <= 1 {
+            reports = try targets.map { target in
+                let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
+                let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
+                return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
+            }
+        } else {
+            // Parallelize independent platform checks (each platform owns its own file lock;
+            // SQLiteLedger and LiveWallStateStore serialize mutations safely).
+            final class ResultSlots: @unchecked Sendable {
+                let lock = NSLock()
+                var results: [Result<DoctorPlatformReport, Error>?]
+                init(count: Int) { results = Array(repeating: nil, count: count) }
+            }
+            let slots = ResultSlots(count: targets.count)
+            // Serialize heavy disposable-VM canary execution so concurrent checks never exhaust RAM ceiling;
+            // fingerprinting, cache hits, and read-only discovery run fully in parallel.
+            let canaryLock = NSLock()
+            DispatchQueue.concurrentPerform(iterations: targets.count) { index in
+                let target = targets[index]
+                let outcome: Result<DoctorPlatformReport, Error> = Result {
+                    let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
+                    let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
+                    return try pair.withLock { try check(target, pair: pair, deep: deep || fix, canaryLock: canaryLock) }
+                }
+                slots.lock.withLock { slots.results[index] = outcome }
+            }
+            var ordered: [DoctorPlatformReport] = []
+            ordered.reserveCapacity(targets.count)
+            for item in slots.results {
+                guard let item else { continue }
+                ordered.append(try item.get())
+            }
+            reports = ordered
         }
         let verified = reports.filter { $0.status == "VERIFIED" }.count
         let incompatible = reports.contains { $0.status == "INCOMPATIBLE" }
@@ -185,7 +217,7 @@ public struct RuntimeDoctor: Sendable {
         try wall.update { $0.runtimeCapabilities?[platform.rawValue] = nil }
     }
 
-    private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool) throws -> DoctorPlatformReport {
+    private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool, canaryLock: NSLock? = nil) throws -> DoctorPlatformReport {
         let required = CanaryRequirements(platform)
         var steps = ["fingerprint"]
         var fingerprint: String?
@@ -245,9 +277,18 @@ public struct RuntimeDoctor: Sendable {
             steps.append("discover")
             try accept(probe.discover(inputs), requiring: required.discover)
             steps.append("canary")
-            try governor.admit(.init(platform: platform), id: run.instance, at: pair.root)
-            defer { if !run.mayBeRunning { governor.release(run.instance) } }
-            let evidence = try probe.canary(inputs, run: &run)
+            let evidence: CanaryEvidence
+            if let canaryLock {
+                canaryLock.lock()
+                defer { canaryLock.unlock() }
+                try governor.admit(.init(platform: platform), id: run.instance, at: pair.root)
+                defer { if !run.mayBeRunning { governor.release(run.instance) } }
+                evidence = try probe.canary(inputs, run: &run)
+            } else {
+                try governor.admit(.init(platform: platform), id: run.instance, at: pair.root)
+                defer { if !run.mayBeRunning { governor.release(run.instance) } }
+                evidence = try probe.canary(inputs, run: &run)
+            }
             try accept(evidence, requiring: required.canary)
             guard faber_doctor_result_v1(true, required.all == passed, false, run.mayBeRunning) == 0 else {
                 throw DoctorFailure.unavailable("Incomplete proof or unverified canary stop.")

@@ -15,9 +15,22 @@ final class NativeObservations: Sendable {
         var ring = LogRingBuffer()
         var previous: [String] = []
     }
+    struct PersistBuffer: Sendable {
+        let clean: Data
+        let cleanSHA256: String
+        let som: Data?
+        let somSHA256: String?
+        let px: [Int]
+    }
+
     private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex)]>([:])
     private let tails = Mutex<[String: Tail]>([:])
     private let sceneReports = Mutex<[String: NativeSceneReport]>([:])
+    private let persistBuffers = Mutex<[String: PersistBuffer]>([:])
+
+    func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer? {
+        persistBuffers.withLock { $0.removeValue(forKey: "\(session)|\(snapshot)") }
+    }
 
     init(store: ArtifactStore, mobile: any NativeObservationDriver, desktop: any NativeObservationDriver,
          windows: LocalVMManager? = nil) {
@@ -144,8 +157,22 @@ final class NativeObservations: Sendable {
 
     /// Take two semantic reads between frames. Matching AX and SSIM establish
     /// settle. Only identical frame hashes qualify for bracketed measurements.
-    private func sample(_ live: LiveSession, until deadline: ContinuousClock.Instant, retry: Bool) throws -> Sample {
+    /// In `fast` mode, executes a single frame+tree pass and marks `bracketed = false`.
+    private func sample(_ live: LiveSession, until deadline: ContinuousClock.Instant, retry: Bool, fastMode: Bool = false) throws -> Sample {
         let source = driver(live)
+        if fastMode {
+            let began = DispatchTime.now().uptimeNanoseconds
+            let frame = try source.inspectionFrame(live)
+            let px = try dimensions(frame)
+            let rawTree = try source.tree(live)
+            guard !rawTree.isEmpty else { throw JSONRPCError.offline("Native accessibility tree is empty.") }
+            let skew = DispatchTime.now().uptimeNanoseconds - began
+            let normalizedNodes = try AXNormalizer.normalize(rawTree)
+            let routeObserved = AXNormalizer.extractObservedRoute(from: normalizedNodes)
+            return Sample(frame: frame, px: px, nodes: normalizedNodes, bracketed: false,
+                          skewMs: UInt((skew + 999_999) / 1_000_000), stable: true,
+                          routeObserved: routeObserved, evidence: nil)
+        }
         let clock = ContinuousClock()
         var began = DispatchTime.now().uptimeNanoseconds
         var first = try source.inspectionFrame(live)
@@ -214,27 +241,71 @@ final class NativeObservations: Sendable {
         let scale = sample.frame.scale
         let transform: [Double] = [scale, 0, 0, scale, 0, 0]
         let px = sample.px
-        let clean = try store.url(for: store.put(sample.frame.png))
+        let cleanSHA256 = ArtifactStore.sha256(sample.frame.png)
+        let clean = try store.url(for: store.put(sample.frame.png, knownDigest: cleanSHA256))
         // Apply filters after assigning refs so the same preorder walk can
         // revalidate an action without retaining request options out-of-band.
         let nodes = AXNormalizer.filtered(sample.nodes, for: request)
         var som: InspectImage?
+        var somBytes: Data?
+        var somSHA256: String?
         if request.som == true && !nodes.isEmpty {
             let marked = try SetOfMarkRenderer().render(cleanPNG: sample.frame.png, nodes: nodes, toPx: transform)
-            som = try InspectImage(image: store.url(for: store.put(marked.png)).path, px: px)
+            let digest = ArtifactStore.sha256(marked.png)
+            somBytes = marked.png
+            somSHA256 = digest
+            som = try InspectImage(image: store.url(for: store.put(marked.png, knownDigest: digest)).path, px: px)
         }
         let frame = try InspectFrame(clean: .init(image: clean.path, px: px), som: som,
                                      unit: unit, toPx: transform, captureKind: sample.frame.captureKind)
         let page = try request.logs.map { try logs($0, live: live) }
         let revision = DispatchTime.now().uptimeNanoseconds
-        let result = try InspectObservation(session: request.session, epoch: request.epoch, snapshot: "p\(revision)",
+        let snapshotId = "p\(revision)"
+        let consistency: InspectObservation.Consistency = sample.bracketed
+            ? .bracketed
+            : (request.mode == "fast" ? .instrumented : .unstable)
+        let result = try InspectObservation(session: request.session, epoch: request.epoch, snapshot: snapshotId,
             revision: revision, platform: platform, routeObserved: sample.routeObserved, frame: frame, nodes: nodes,
-            consistency: sample.bracketed ? .bracketed : .unstable, settle: sample.stable ? .stable : .timeout,
+            consistency: consistency, settle: sample.stable ? .stable : .timeout,
             viewport: AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
-            skewBoundMs: sample.skewMs, logs: page)
+            skewBoundMs: sample.bracketed ? sample.skewMs : nil, logs: page)
+        persistBuffers.withLock { map in
+            if map.count > 16 { map.removeAll(keepingCapacity: true) }
+            map["\(request.session)|\(snapshotId)"] = PersistBuffer(
+                clean: sample.frame.png,
+                cleanSHA256: cleanSHA256,
+                som: somBytes,
+                somSHA256: somSHA256,
+                px: px
+            )
+        }
         let index = AXIdentityIndex(sample.nodes)
         bindings.withLock { $0[live.sessionId] = (result.snapshot, index) }
         return result
+    }
+
+    /// Fast AX-only inspection (`includeImage: false`) avoiding screenshot capture and artifact storage.
+    func inspectTreeOnly(_ request: InspectRequest, live: LiveSession) throws -> (
+        snapshot: String,
+        epoch: UInt64,
+        revision: UInt64,
+        routeObserved: String?,
+        settle: ActReceipt.Settle,
+        nodes: [InspectNode],
+        logs: InspectLogs?
+    ) {
+        guard request.session == live.sessionId else { throw JSONRPCError.invalid() }
+        let source = driver(live)
+        let rawTree = try source.tree(live)
+        guard !rawTree.isEmpty else { throw JSONRPCError.offline("Native accessibility tree is empty.") }
+        let normalizedNodes = try AXNormalizer.normalize(rawTree)
+        let nodes = AXNormalizer.filtered(normalizedNodes, for: request)
+        let page = try request.logs.map { try logs($0, live: live) }
+        let revision = DispatchTime.now().uptimeNanoseconds
+        let snapshotId = "p\(revision)"
+        bindings.withLock { $0[live.sessionId] = (snapshotId, AXIdentityIndex(normalizedNodes)) }
+        let routeObserved = AXNormalizer.extractObservedRoute(from: normalizedNodes)
+        return (snapshotId, request.epoch, revision, routeObserved, .stable, nodes, page)
     }
 
     func inspect(_ request: InspectRequest, live: LiveSession) throws -> InspectObservation {
@@ -266,11 +337,12 @@ final class NativeObservations: Sendable {
 
         let start = ContinuousClock.now
         let deadline = start.advanced(by: .milliseconds(Int(clamping: request.timeoutMs)))
-        var sampled = try sample(live, until: deadline, retry: false)
+        let fastMode = (request.mode == "fast") && !enforced
+        var sampled = try sample(live, until: deadline, retry: false, fastMode: fastMode)
         // A route transition may overlap the first inspection. Take at most one
         // more complete frame/tree bracket within the original time budget.
         let now = ContinuousClock.now
-        if !faber_observe_sample_finish_v1(true, sampled.stable && sampled.bracketed,
+        if !fastMode && !faber_observe_sample_finish_v1(true, sampled.stable && sampled.bracketed,
                                            now.advanced(by: start.duration(to: now)) >= deadline) {
             sampled = try sample(live, until: deadline, retry: false)
         }
@@ -442,7 +514,7 @@ final class NativeObservations: Sendable {
             var result: InspectObservation?
             if let sample, request.thenInspect == true {
                 result = try observation(sample, request: InspectRequest(session: request.session, epoch: request.epoch,
-                    timeoutMs: request.timeoutMs), live: live)
+                    timeoutMs: request.timeoutMs, mode: request.mode), live: live)
             }
             return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
                 actionId: request.actionId, dispatch: dispatch, effect: .unverified,
@@ -478,7 +550,8 @@ final class NativeObservations: Sendable {
                   hit.width > 0, hit.height > 0) else { throw stale }
             point = [hit.x + hit.width / 2, hit.y + hit.height / 2]
         }
-        if point != nil || action.op == .scroll {
+        let fastMode = request.mode == "fast"
+        if !fastMode && (point != nil || action.op == .scroll) {
             guard let frame = try? source.frame(live), (try? dimensions(frame)) == previous.frame.clean.px,
                   frame.scale == previous.frame.toPx[0] else { throw stale }
         }
@@ -510,7 +583,7 @@ final class NativeObservations: Sendable {
                 if case .wait(let ms) = command { Thread.sleep(forTimeInterval: Double(ms) / 1_000) }
                 else { try source.send(command, session: live) }
             }
-            return try receipt(.sent, sample(live, until: deadline, retry: true))
+            return try receipt(.sent, sample(live, until: deadline, retry: true, fastMode: fastMode))
         } catch {
             throw AgentFailure(code: .outcomeUnknown, message: "Input or follow-up observation was not acknowledged.",
                                actionId: request.actionId)

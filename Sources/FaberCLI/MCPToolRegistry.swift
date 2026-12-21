@@ -366,6 +366,7 @@ enum MCPToolRegistry {
                     "platform": enumProp(doctorPlatforms, "Target platform or 'all'.", defaultValue: "all"),
                     "deep": boolProp("Bypass cached proof.", defaultValue: false),
                     "fix": boolProp("Create the local artifact directory.", defaultValue: false),
+                    "cached": boolProp("Return cached runtime capabilities without probing guests.", defaultValue: false),
                 ],
                 annotations: annotations(readOnly: false, idempotent: true, destructive: false)
             ),
@@ -421,9 +422,22 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_inspect",
-                "Bind @e refs, frames, and a redacted log cursor for a target.",
+                "Bind @e refs, frames, delta snapshots, and a redacted log cursor for a target.",
                 [
                     "target": stringProp("Target id."),
+                    "mode": enumProp(["fast", "evidence"], "Observation mode: 'fast' skips redundant double-bracket SSIM/3x DOM walks; 'evidence' enforces strict double-bracket lossless 2x PNG.", defaultValue: "fast"),
+                    "includeImage": boolProp("Capture and persist screenshot image (default true; set false for fast JSON-only AX/DOM).", defaultValue: true),
+                    "sinceSnapshot": stringProp("Previous snapshot id to return only changed/added/removed refs and bounds."),
+                    "imageFormat": enumProp(["png", "jpeg", "webp"], "Image encoding format for exploration captures (default 'png').", defaultValue: "png"),
+                    "scale": numberProp("Optional downscale factor in [0.1, 2.0] for lightweight exploration.", min: 0.1, max: 2.0),
+                    "roi": [
+                        "type": "array",
+                        "items": ["type": "number"],
+                        "minItems": 4,
+                        "maxItems": 4,
+                        "description": "Optional logical crop region [x, y, width, height].",
+                    ],
+                    "cacheTtlMs": intProp("Short-TTL in-memory cache window in milliseconds for identical idempotent reads (0 disables).", min: 0, max: 30_000, defaultValue: 2_500),
                     "som": boolProp("Render the Set-of-Mark frame.", defaultValue: false),
                     "logs": boolProp("Include the redacted log cursor.", defaultValue: false),
                     "after": intProp("Return log lines after this sequence.", min: 0),
@@ -436,10 +450,15 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_act",
-                "Dispatch one action against the latest or explicit snapshot. Never replays a lost reply.",
+                "Dispatch one action or a batch of steps against the latest or explicit snapshot. Never replays a lost reply.",
                 [
                     "target": stringProp("Target id."),
-                    "op": enumProp(["tap", "type", "key", "swipe", "scroll", "back", "wait"], "Action operation."),
+                    "op": enumProp(["tap", "type", "key", "swipe", "scroll", "back", "wait"], "Single action operation (required unless 'steps' is provided)."),
+                    "mode": enumProp(["fast", "evidence"], "Execution mode: 'fast' skips redundant double-bracket SSIM/3x DOM walks; 'evidence' preserves strict verification receipts.", defaultValue: "fast"),
+                    "steps": batchStepsSchema(),
+                    "returnOnlyFinal": boolProp("For batch 'steps', omit intermediate step snapshots from the response and return only final state plus compact step summaries.", defaultValue: true),
+                    "extract": arrayProp("Optional selectors ('route', 'snapshot', 'refs', 'text', 'node:@eN') to project from the final state in batch mode."),
+                    "stopOnError": boolProp("Stop executing remaining batch steps on first failure (default true).", defaultValue: true),
                     "ref": stringProp("@eN ref from the bound snapshot."),
                     "element": stringProp("Semantic element name."),
                     "text": stringProp("Text for type."),
@@ -456,7 +475,7 @@ enum MCPToolRegistry {
                     "expectRoute": stringProp("Route that must be observed."),
                     "thenInspect": boolProp("Inspect again after a settled action.", defaultValue: false),
                 ],
-                required: ["target", "op"],
+                required: ["target"],
                 annotations: annotations(readOnly: false, idempotent: false, destructive: false)
             ),
             tool(
@@ -518,6 +537,7 @@ enum MCPToolRegistry {
                     "manifest": stringProp("Path to faber.yaml."),
                     "assets": boolProp("Measure Dock, tray, Windows, Android, HarmonyOS, Linux, and web icons.", defaultValue: false),
                     "static": boolProp("Run source checks. Linux desktop targets report toolkit evidence separately from visual verification.", defaultValue: false),
+                    "mode": enumProp(["fast", "evidence"], "Audit execution mode: 'fast' routes unpinned static-only checks through InProcessStaticAuditor (zero Python spawn); 'evidence' runs full conformance AST analyzers.", defaultValue: "evidence"),
                     "live": boolProp("Grade a live observation.", defaultValue: false),
                     "rubric": boolProp("Prepare advisory prompts for up to 12 screens.", defaultValue: false),
                     "bundle": stringProp("EvidenceBundle directory."),
@@ -645,6 +665,56 @@ enum MCPToolRegistry {
     }
 
     // MARK: - Schema Builders
+
+    private static func batchStepsSchema() -> [String: Any] {
+        let stepProperties: [String: Any] = [
+            "op": enumProp(["tap", "type", "key", "swipe", "scroll", "back", "wait", "wait_for", "assert", "inspect"], "Batch step operation."),
+            "mode": enumProp(["fast", "evidence"], "Optional per-step mode override."),
+            "ref": stringProp("@eN ref for action or wait_for."),
+            "element": stringProp("Semantic element name for action or wait_for."),
+            "text": stringProp("Text for type or wait_for substring match."),
+            "key": stringProp("Key name."),
+            "xy": stringProp("x,y logical point."),
+            "end": stringProp("Swipe end x,y."),
+            "delta": stringProp("Scroll delta x,y."),
+            "norm": stringProp("Normalized x,y in 0...1."),
+            "durationMs": intProp("Wait or swipe duration in milliseconds.", min: 0, max: 60_000),
+            "timeoutMs": intProp("Step timeout budget in milliseconds.", min: 100, max: 600_000),
+            "snapshot": stringProp("Optional explicit snapshot id."),
+            "epoch": intProp("Optional explicit epoch.", min: 0),
+            "actionId": stringProp("Optional idempotency key."),
+            "expectRoute": stringProp("Expected route for action, wait_for, or assert."),
+            "expression": stringProp("Assertion expression for assert (e.g. 'route==/home', 'contains:Save', 'visible:@e3')."),
+            "thenInspect": boolProp("Capture follow-up inspection after this step."),
+            "includeImage": boolProp("For inspect steps, include screenshot bytes (default false)."),
+            "sinceSnapshot": stringProp("For inspect steps, compute delta against this snapshot id."),
+            "imageFormat": enumProp(["png", "jpeg", "webp"], "Image format for inspect steps."),
+            "scale": numberProp("Image downscale factor in [0.1, 2.0].", min: 0.1, max: 2.0),
+            "roi": [
+                "type": "array",
+                "items": ["type": "number"],
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "Optional logical crop region [x, y, width, height].",
+            ],
+            "som": boolProp("Render Set-of-Mark frame on inspect steps."),
+            "logs": boolProp("Include redacted logs on inspect steps."),
+            "after": intProp("Log cursor offset on inspect steps.", min: 0),
+            "depth": intProp("AX depth limit on inspect steps.", min: 1, max: 64),
+            "limit": intProp("Maximum log lines on inspect steps.", min: 1, max: 200),
+            "interactive": boolProp("Filter to interactive nodes on inspect steps."),
+        ]
+        return [
+            "type": "array",
+            "description": "Ordered macro steps executed in a single MCP round-trip (reusing session/epoch/snapshot).",
+            "items": [
+                "type": "object",
+                "properties": stepProperties,
+                "required": ["op"],
+                "additionalProperties": false,
+            ],
+        ]
+    }
 
     private static func parityInputSchema() -> [String: Any] {
         let widths = ParityRequest.viewportWidths

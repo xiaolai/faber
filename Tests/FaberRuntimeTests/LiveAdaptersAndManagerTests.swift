@@ -65,8 +65,15 @@ struct LiveAdaptersAndManagerTests {
         )
         let wrapped = try SSHCommandBuilder.wrap(local, host: "build-mini")
         #expect(wrapped.executable == "/usr/bin/ssh")
-        #expect(wrapped.arguments.prefix(6) == ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "--", "build-mini"])
-        let remoteCmd = wrapped.arguments[6]
+        #expect(wrapped.arguments.prefix(12) == [
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=8",
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPersist=10m",
+            "-o", "ControlPath=~/.faber/ssh/%C",
+            "--", "build-mini",
+        ])
+        let remoteCmd = wrapped.arguments[12]
         #expect(remoteCmd.contains("'xcrun'"))
         #expect(remoteCmd.contains("'gravitas://chat/O'\\''Brien?q=1'"))
     }

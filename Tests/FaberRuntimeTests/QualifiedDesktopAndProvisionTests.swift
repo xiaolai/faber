@@ -38,7 +38,8 @@ struct QualifiedDesktopAndProvisionTests {
             downloadsDirectory: downloads,
             runnersConfigURL: runners,
             availableBytes: { available },
-            clock: { "2026-12-17T00:00:00Z" }
+            clock: { "2026-12-17T00:00:00Z" },
+            playwrightCacheDirectories: [vmRoot.appendingPathComponent("empty-ms-playwright")]
         )
         provisioner.resolveOfficialISO = { throw LiveRuntimeError.ioFailed("offline") }
         provisioner.loadESDCatalog = { throw LiveRuntimeError.ioFailed("offline") }

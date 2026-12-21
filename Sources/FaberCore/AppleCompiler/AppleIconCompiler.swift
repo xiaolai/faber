@@ -1,3 +1,4 @@
+import CryptoKit
 import FaberRust
 import CoreGraphics
 import Foundation
@@ -126,7 +127,61 @@ public enum AppleIconCompiler {
         return bundle
     }
 
-    /// Compiles an `.icon` bundle into `Assets.car` via `xcrun actool` and verifies `Assets.car` is non-empty.
+    /// Returns the content-hash cache root for compiled Apple icon artifacts.
+    public static func iconCacheDirectory() -> URL {
+        if let override = ProcessInfo.processInfo.environment["FABER_ICON_CACHE_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return URL(fileURLWithPath: override, isDirectory: true)
+        }
+        return FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Caches/com.lixiaolai.faber/icon-cache", isDirectory: true)
+    }
+
+    /// Computes a deterministic SHA-256 digest covering every file in an `.icon` bundle
+    /// (sorted relative path + contents) plus caller-supplied compiler option strings.
+    public static func bundleContentDigest(iconBundleURL: URL, salt: [String]) throws -> String {
+        let fm = FileManager.default
+        let root = iconBundleURL.standardizedFileURL.resolvingSymlinksInPath()
+        var hasher = SHA256()
+        for entry in salt {
+            hasher.update(data: Data(entry.utf8))
+            hasher.update(data: Data([0]))
+        }
+        let rootPath = root.path
+        var files: [URL] = []
+        if let enumerator = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for case let url as URL in enumerator {
+                if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    files.append(url)
+                }
+            }
+        }
+        for url in files.sorted(by: { $0.path < $1.path }) {
+            let full = url.standardizedFileURL.resolvingSymlinksInPath().path
+            let rel = full.hasPrefix(rootPath + "/") ? String(full.dropFirst(rootPath.count + 1)) : url.lastPathComponent
+            hasher.update(data: Data(rel.utf8))
+            hasher.update(data: Data([0]))
+            if let bytes = try? Data(contentsOf: url) {
+                hasher.update(data: bytes)
+            }
+            hasher.update(data: Data([0xFF]))
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func executableStamp(at path: String) -> String {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { return "missing" }
+        let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
+        let mtime = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        return "\(path):\(size):\(Int64(mtime))"
+    }
+
+    /// Compiles an `.icon` bundle into `Assets.car` via `xcrun actool` (with content-hash caching)
+    /// and verifies `Assets.car` is non-empty.
     @discardableResult
     public static func compileAssetsCar(
         iconBundleURL: URL,
@@ -137,7 +192,33 @@ public enum AppleIconCompiler {
         let fm = FileManager.default
         try fm.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
+        let assetsCarURL = outputDir.appendingPathComponent("Assets.car", isDirectory: false)
         let partialPlistURL = outputDir.appendingPathComponent("assetcatalog_generated_info.plist", isDirectory: false)
+
+        let cacheKey = try? bundleContentDigest(
+            iconBundleURL: iconBundleURL,
+            salt: ["actool-v1", appIconName, minimumDeploymentTarget, executableStamp(at: "/usr/bin/xcrun")]
+        )
+        let cacheEntryDir = cacheKey.map { iconCacheDirectory().appendingPathComponent("actool-\($0)", isDirectory: true) }
+        if let cacheEntryDir {
+            let cachedCar = cacheEntryDir.appendingPathComponent("Assets.car")
+            let cachedPlist = cacheEntryDir.appendingPathComponent("assetcatalog_generated_info.plist")
+            if let carSize = try? verifyNonEmptyFile(at: cachedCar),
+               fm.fileExists(atPath: cachedPlist.path) {
+                try? fm.removeItem(at: assetsCarURL)
+                try? fm.removeItem(at: partialPlistURL)
+                try fm.copyItem(at: cachedCar, to: assetsCarURL)
+                try fm.copyItem(at: cachedPlist, to: partialPlistURL)
+                return AssetsCarCompileResult(
+                    assetsCarURL: assetsCarURL,
+                    partialInfoPlistURL: partialPlistURL,
+                    fileSize: carSize,
+                    stdout: "cache-hit",
+                    stderr: ""
+                )
+            }
+        }
+
         let args = [
             "actool",
             iconBundleURL.path,
@@ -149,8 +230,24 @@ public enum AppleIconCompiler {
         ]
 
         let output = try runProcess(executablePath: "/usr/bin/xcrun", arguments: args, toolName: "xcrun actool")
-        let assetsCarURL = outputDir.appendingPathComponent("Assets.car", isDirectory: false)
         let size = try verifyNonEmptyFile(at: assetsCarURL)
+
+        if let cacheEntryDir {
+            try? fm.createDirectory(at: cacheEntryDir, withIntermediateDirectories: true)
+            let tmpCar = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-Assets.car")
+            let tmpPlist = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-info.plist")
+            let finalCar = cacheEntryDir.appendingPathComponent("Assets.car")
+            let finalPlist = cacheEntryDir.appendingPathComponent("assetcatalog_generated_info.plist")
+            do {
+                try fm.copyItem(at: assetsCarURL, to: tmpCar)
+                try fm.copyItem(at: partialPlistURL, to: tmpPlist)
+                if Darwin.rename(tmpPlist.path, finalPlist.path) != 0 { try? fm.removeItem(at: tmpPlist) }
+                if Darwin.rename(tmpCar.path, finalCar.path) != 0 { try? fm.removeItem(at: tmpCar) }
+            } catch {
+                try? fm.removeItem(at: tmpCar)
+                try? fm.removeItem(at: tmpPlist)
+            }
+        }
 
         return AssetsCarCompileResult(
             assetsCarURL: assetsCarURL,
@@ -195,7 +292,30 @@ public enum AppleIconCompiler {
 
         let executable = findIctool(explicitPath: ictoolPath)
         let compiler = faber_icon_compiler_v1(executable != nil, appearance == .tinted)
+        let effectiveTintColor = tintColor ?? faber_icon_tint_v1(false)
+        let effectiveTintStrength = tintStrength ?? faber_icon_tint_v1(true)
         if compiler != 0, let ictoolURL = executable {
+            let cacheKey = try? bundleContentDigest(
+                iconBundleURL: iconBundleURL,
+                salt: [
+                    "ictool-v1",
+                    rendition,
+                    "\(width)x\(height)@\(scale)",
+                    compiler == 2 ? String(format: "%.3f:%.3f", effectiveTintColor, effectiveTintStrength) : "notint",
+                    executableStamp(at: ictoolURL.path),
+                ]
+            )
+            let cachedPNG = cacheKey.map { iconCacheDirectory().appendingPathComponent("ictool-\($0).png") }
+            if let cachedPNG, let cachedSize = try? verifyNonEmptyFile(at: cachedPNG) {
+                try? fm.removeItem(at: outputPNG)
+                try fm.copyItem(at: cachedPNG, to: outputPNG)
+                return IctoolRenderResult(
+                    outputPNGURL: outputPNG,
+                    usedIctool: true,
+                    rendition: rendition,
+                    fileSize: cachedSize
+                )
+            }
             var args = [
                 iconBundleURL.path,
                 "--export-image",
@@ -207,14 +327,22 @@ public enum AppleIconCompiler {
                 "--scale", String(scale),
             ]
             if compiler == 2 {
-                let effectiveTintColor = tintColor ?? faber_icon_tint_v1(false)
-                let effectiveTintStrength = tintStrength ?? faber_icon_tint_v1(true)
                 args.append(contentsOf: ["--tint-color", String(format: "%.3f", effectiveTintColor)])
                 args.append(contentsOf: ["--tint-strength", String(format: "%.3f", effectiveTintStrength)])
             }
 
             _ = try runProcess(executablePath: ictoolURL.path, arguments: args, toolName: "ictool")
             let size = try verifyNonEmptyFile(at: outputPNG)
+            if let cachedPNG {
+                try? fm.createDirectory(at: cachedPNG.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let tmp = cachedPNG.deletingLastPathComponent().appendingPathComponent(".tmp-\(UUID().uuidString).png")
+                do {
+                    try fm.copyItem(at: outputPNG, to: tmp)
+                    if Darwin.rename(tmp.path, cachedPNG.path) != 0 { try? fm.removeItem(at: tmp) }
+                } catch {
+                    try? fm.removeItem(at: tmp)
+                }
+            }
             return IctoolRenderResult(
                 outputPNGURL: outputPNG,
                 usedIctool: true,

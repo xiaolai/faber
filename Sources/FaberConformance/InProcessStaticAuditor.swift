@@ -53,6 +53,20 @@ public struct InProcessStaticAuditor: Sendable {
 
     public init() {}
 
+    /// Returns `true` when `target` resolves to an unpinned project eligible for fast in-process static auditing
+    /// (zero Python subprocess spawn). Returns `false` if a locked rule pack exists or resolution throws.
+    public static func isEligibleForUnpinnedStaticAudit(
+        target: URL,
+        platform: FaberPlatform,
+        objects: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".faber/radar/objects")
+    ) -> Bool {
+        do {
+            return try ProjectAuditPolicy.resolve(target: target, platform: platform.specPlatformID, objects: objects) == nil
+        } catch {
+            return false
+        }
+    }
+
     /// Runs both Static Design-System checks and Asset-Binary checks on `repoURL` for `platform`.
     public func auditProject(at repoURL: URL, platform: FaberPlatform) throws -> InProcessAuditResult {
         let fm = FileManager.default

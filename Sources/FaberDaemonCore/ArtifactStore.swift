@@ -47,9 +47,21 @@ public struct ArtifactStore: Sendable {
         return try body(fd)
     }
 
+    public func exists(_ digest: String) -> Bool {
+        guard let target = try? url(for: digest) else { return false }
+        var info = stat()
+        return lstat(target.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+    }
+
     @discardableResult
     public func put(_ data: Data) throws -> String {
-        let digest = Self.sha256(data)
+        try put(data, knownDigest: Self.sha256(data))
+    }
+
+    /// Stores `data` using a caller-supplied precomputed SHA-256 digest (skipping re-hashing on new objects).
+    /// Always verifies integrity of any pre-existing object so corrupt files fail closed.
+    @discardableResult
+    public func put(_ data: Data, knownDigest digest: String) throws -> String {
         try withDirectory(for: digest, create: true) { directory in
             let staging = ".\(UUID().uuidString)"
             let fd = openat(directory, staging, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o400)

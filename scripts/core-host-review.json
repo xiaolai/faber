@@ -392,7 +392,7 @@
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and maps Rust identity, liveness, cached evidence, exit status, session and drift decisions.",
     "role": "adapter",
-    "sha256": "1f01f2bda557d51c89bcaf50b2d80d5c862c109086b526646b98e935313a8cd4"
+    "sha256": "8c2105fdba952297c1d424df6ec32a1a49347adb308f1a40994337efefc0e5ca"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
@@ -422,7 +422,7 @@
   "Sources/FaberCLI/HIGCommands.swift": {
     "reason": "Collects measurements and formats the Rust audit scope, evidence and occurrence pairing results.",
     "role": "adapter",
-    "sha256": "1baf5a0edc68af48ec4ce80142297ffb7730175675d7c40ec00d850d2875c7bb"
+    "sha256": "56dff27750c9886467d90d5b7f76f30f3c4468aed08e5398a1484a4c6f8141d6"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -437,7 +437,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission.",
     "role": "adapter",
-    "sha256": "6776a27c7469c04e8631c7a3e6736ee25ac55bb409b5060661ffafe9ef05fd6a"
+    "sha256": "3f6dbb2236daa4d4af489399a937e155dd6419be17bc688b1d98d5bcc4696813"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -464,25 +464,35 @@
     "role": "presentation",
     "sha256": "8a58ae62f5ecb9d5957fd59ef7f228f0e5f087ef6ddc753615f99e97c8826234"
   },
+  "Sources/FaberCLI/MCPBatchRunner.swift": {
+    "reason": "Sequences declarative MCP batch steps over existing faber_act and faber_inspect dispatches with zero retry on OUTCOME_UNKNOWN.",
+    "role": "transport",
+    "sha256": "d7f4e574c366c8c0cc83f8e1cb0cb070bdd971ab1077370e61155589b68bc88f"
+  },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
     "role": "transport",
-    "sha256": "e82aaa83f45ca3f6c9861c8c424237e3628ff0bdb4e2022c272b9347a4e025ee"
+    "sha256": "9a57dd6f9b3906d2abfb0b65bfa3b08faca9400ad6d28222951c9d49af5ab80c"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
     "role": "adapter",
-    "sha256": "64536d4fb00c53e1be2e4a8da095c006c9043da5833ca0fa533007976bc67064"
+    "sha256": "a848604beb7bdd2457dee0ea24dac65c57b3e095531e88935ffad8134dc43589"
+  },
+  "Sources/FaberCLI/MCPSessionCache.swift": {
+    "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
+    "role": "transport",
+    "sha256": "771057c587004b57b5f91ef1bc5d1c1c5273eec887f9b240625d9bddc45e0362"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
     "role": "transport",
-    "sha256": "1aa8cb9c5a4328581e99c2a78070eefe4f5d44916a0312ac80f5e477a3a04308"
+    "sha256": "ee4c2871ddf32d4e4b14fe07a62439bc3b14a49c1005eb1d3d32e2c7665134dd"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
-    "sha256": "5270e568e2e16edf9856f697abf9371da63a346e95f83a527ee38d774aa9f2a4"
+    "sha256": "222bf0322d329d4c08cdebe6caf5ff30168c756d63bf78e10699f1131d9a1278"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
@@ -602,7 +612,7 @@
   "Sources/FaberConformance/InProcessStaticAuditor.swift": {
     "reason": "Collects native syntax and image observations, decodes typed findings and applies Rust desktop scope, skip, grading and strict exit decisions.",
     "role": "adapter",
-    "sha256": "2265acc72ec158bcf7c9d3cf4838819a752822df3ed87e545f0d7e540492d261"
+    "sha256": "32d29bd518835a2e64ecc197e1bcd7357cc3bb1fdaac400b8bc57edeefb01159"
   },
   "Sources/FaberConformance/ProjectAuditPolicy.swift": {
     "reason": "Finds native lock and project files, decodes rules and applies Rust source, era and binding decisions.",
@@ -622,7 +632,7 @@
   "Sources/FaberCore/AppleCompiler/AppleIconCompiler.swift": {
     "reason": "Invokes Apple SDK tools and encodes native slots from shared Rust catalog, appearance and fallback plans.",
     "role": "adapter",
-    "sha256": "a60c94a33da07245a4888cef8ebd9b9d279cc14a1566e32ddd90f983d235eb71"
+    "sha256": "b4b35e7702c80ef551e16413c520618ea43df2c52480e7e074814906a59c20d9"
   },
   "Sources/FaberCore/AppleCompiler/IconCompositor.swift": {
     "reason": "Executes CoreGraphics mask, layer, gradient, shadow and Dock rendering using Rust composition, fitting and mask plans.",
@@ -847,7 +857,7 @@
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks.",
     "role": "adapter",
-    "sha256": "2eed3fd2a036ef21e13e923239e2b74bcdb334815d2d971bf907031b7f19712b"
+    "sha256": "5ed59a3f1091e0659924f36a124dfa1faa165b7d226316bb0988def3c0ae8319"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
@@ -887,12 +897,12 @@
   "Sources/FaberDaemonCore/FaberDaemonClient.swift": {
     "reason": "Provides socket handshake deadlines for cold mobile subscriptions.",
     "role": "transport",
-    "sha256": "8f9327ebe34baa31f8c764042466bbe6d6e5cf7aeb517654cb228f2af01e566f"
+    "sha256": "f52dbd618bd278702c72fd65e8044b1a38d107b378df15c5b7b8604b77b16b6c"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "08b4bea7ca2c37a80f14bbb3f351f009166f48a62af6372950a1789fa5825a85"
+    "sha256": "335b253c1212d99e3cdb53478c64f641dae8abffeb5e6c6957b3f300eb506f22"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -957,7 +967,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames.",
     "role": "adapter",
-    "sha256": "9cb73a706f344ef6ab58118f1c6c46b540fa08fa2c8acca7675f70b14c2491f7"
+    "sha256": "44f40868d282aad31f54836d328beaba156201b844e75632f6b2f0f0ab9ff67e"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1037,12 +1047,12 @@
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native health evidence, manages locks and invokes canary effects. Rust decides cache use, proof sufficiency, identity and outcome.",
     "role": "adapter",
-    "sha256": "82952a22e4f726eecccdc8409203f1f582adad2179d70fc4b24410133cb148e4"
+    "sha256": "a62abf126b934aafbd1fea470cd981eb3a1c2787f5058bf7faf120b613842ecf"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "26d71335dfec34e4d1d8ba327a34a815d546bee2a00296930c34cd0909d557ea"
+    "sha256": "4ce8ee50b822f8236d5706e2a5f380f6dd8e42994baccd20d33fdd24540ebf04"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1117,7 +1127,7 @@
   "Sources/FaberProtocol/Act.swift": {
     "reason": "Action DTO and typed Rust outcome projection for dispatch, identity, settlement and effect.",
     "role": "contract",
-    "sha256": "3e2ab7d3e8051f94772267d5d0132d9ba3e9d632d6ba4556fd2f243ff4761ab2"
+    "sha256": "4df12cb883a37d2e00dc5e45a3d64a993bc452f879ad307da98efc6eb6ffc6ad"
   },
   "Sources/FaberProtocol/AdapterWorkflow.swift": {
     "reason": "Typed conversion between driver facts and the Rust adapter decision ABI.",
@@ -1187,7 +1197,7 @@
   "Sources/FaberProtocol/Inspect.swift": {
     "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "900051ffbb3d46f77fde3b789e24c5f6b33cf650308f646590250bca1bd40b0c"
+    "sha256": "c3e4a3a4d5fb3f034edf8161e1bdc29002bae8c7fdc1c2d9b5e86f0aa78b84da"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",
@@ -1294,6 +1304,11 @@
     "role": "adapter",
     "sha256": "5cc2d1f77c48c59a0d266a213ec0dcd3cea143b5c6f1c3d681d4c573f2c37d1b"
   },
+  "Sources/FaberProtocol/SnapshotDelta.swift": {
+    "reason": "Computes structural added/removed/modified node deltas between two InspectObservation snapshots.",
+    "role": "contract",
+    "sha256": "1886ecdcbdcdeb832da163e1dff561563b460d26c1ffc5f612d8ffda84b22abc"
+  },
   "Sources/FaberProtocol/StarterManifest.swift": {
     "reason": "Decodes the Rust starter template into native manifest fields.",
     "role": "adapter",
@@ -1367,12 +1382,12 @@
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
     "role": "adapter",
-    "sha256": "5c1f01aeace27d18c711a8acbe987adf240a5fc0be58bdb5c84c5d103c85171f"
+    "sha256": "6ffde6ae4bebc6edfd342dc2fd8bd0cf965661b0879caea4b876d734d6e54b41"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
     "role": "adapter",
-    "sha256": "f1b7b56c2d6f07ec2120389cab5463ece0e457110d90f18a019a567f6e48f402"
+    "sha256": "30f2c3560cf0dd922b0b3d312a40b2da4a57f8e886560b3fda017a6edb0e3dbb"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright daemon and browser IO. Rust handles engine identity and retirement acknowledgement.",
@@ -1382,7 +1397,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks.",
     "role": "adapter",
-    "sha256": "d25d2ef69d95a7a17766be9d90bf9adeca30159d2c83dd6af46c40bb3ab0de22"
+    "sha256": "7541920972ed31503c1c4f3db9d52add51292502cfddac72f801438b7b238736"
   },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
@@ -1392,7 +1407,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Runs native desktop commands with Rust isolation, scene identity and foreground checks.",
     "role": "adapter",
-    "sha256": "4cf382a829f9e3259d215e06b6c165da52b40888d6410c5afa15b9a42115c348"
+    "sha256": "5bd77e78329019b927b36e7f640ec21cebde04b47e2ca4c78c24ebc2115b6be6"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1407,7 +1422,7 @@
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
     "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
     "role": "adapter",
-    "sha256": "3be03e86df1e0668c43060e01d31357718c62441342e6542ee08ce0e8f8562f0"
+    "sha256": "dcadd247b68570aed26c0c902bbe1f737e727731b3ce07d0ff92ab009647b16e"
   },
   "Sources/FaberRuntime/Drivers/MobileVideo.swift": {
     "reason": "Reads WDA and simulator frame streams with Rust frame, freshness and readiness checks.",
@@ -1427,7 +1442,7 @@
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
     "reason": "Browser process and script transport. Rust validates scale, engine selection and session state.",
     "role": "adapter",
-    "sha256": "292282764351fcddc96b2e7bbd62d8988496e8facdcd9cffaf1432b9abe8b23f"
+    "sha256": "764ff4ca065004e9139fa322321c19a7313f078d0638c9b882d58a3f48a4aef2"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",
@@ -1437,7 +1452,7 @@
   "Sources/FaberRuntime/Drivers/SurfaceDriver.swift": {
     "reason": "Surface and web driver interfaces specify operations, defaults and transport failure types.",
     "role": "contract",
-    "sha256": "13731bf07f583bbb1588b97851feb5b30d20acb18e10af18a1cde0f9b406fa26"
+    "sha256": "a219996de20915fb1902dd399b8eab0ec5126f857aaaa43cdcce9aff892267bd"
   },
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
@@ -1452,7 +1467,7 @@
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter.",
     "role": "adapter",
-    "sha256": "a2c164f9b4b704bbc962d5d6abdbcda346ddb8e9ac6d0781a5c0b7ca875618e9"
+    "sha256": "b6c599afb6fe7d9844dfabf85af431484bb6fa4bcb7ccd9fc69f87c439053d28"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
     "reason": "vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath locate host data and bundle resources.",
@@ -1562,7 +1577,7 @@
   "Sources/FaberRuntime/Provisioning/TargetProvisioner.swift": {
     "reason": "Stages runtime tools including the linked guest policy and runs Rust-selected provisioning and verification steps. Probes existing desktop shells and reports Windows installation media staging separately from guest readiness.",
     "role": "adapter",
-    "sha256": "ca228895361e2e28e654f9532d61369dc671137f9f5ad8bff3c04fa11786456a"
+    "sha256": "aaab28e1d572136f1ecec3041a49c9a8f615a568a9f05a4b1e4a725a67d40626"
   },
   "Sources/FaberRuntime/RouteManifest.swift": {
     "reason": "Decodes routes and templates and binds URL, deep link, identifier and graph edge checks to Rust.",
@@ -1582,7 +1597,7 @@
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
     "reason": "Executes native processes and SSH commands and projects safe diagnostics for private invocations.",
     "role": "adapter",
-    "sha256": "141a287d67e899c826876e83436d53b83ac1364324c5be3e075ea68dd35bcc95"
+    "sha256": "51e5b5082658c5335c54611e785bae005046952ed60944c41b021c73b176d988"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions.",

@@ -14,10 +14,18 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
     private let harmony: HarmonyOSLiveAdapter
     private let harmonyDeployedDirectory: URL
+    private struct SessionMetadataCache: Sendable {
+        let device: String
+        let identityTag: String
+        var avdVerified: Bool = false
+        var density: Double? = nil
+    }
+
     private let streams = Mutex<[String: MobileVideo]>([:])
     // A declined permission or revoked stream must not open another dialog on
     // every preview tick. Starting a new session allows a fresh consent attempt.
     private let sampled = Mutex<Set<String>>([])
+    private let metadataCache = Mutex<[String: SessionMetadataCache]>([:])
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -31,8 +39,13 @@ public final class MobileObservationDriver: NativeObservationDriver {
 
     public func close(_ session: LiveSession) {
         _ = sampled.withLock { $0.remove(session.sessionId) }
+        _ = metadataCache.withLock { $0.removeValue(forKey: session.sessionId) }
         let removed = streams.withLock { $0.removeValue(forKey: session.sessionId) }
         withExtendedLifetime(removed) {}
+    }
+
+    public func invalidateMetadata(sessionId: String) {
+        _ = metadataCache.withLock { $0.removeValue(forKey: sessionId) }
     }
 
     /// Never echo a failed input command, process output or application text.
@@ -59,10 +72,33 @@ public final class MobileObservationDriver: NativeObservationDriver {
             guard let avd = session.metadata["avdName"],
                   faber_observe_device_bound_v1(local, AndroidLiveAdapter.isEmulatorSerial(device),
                                                session.metadata["serial"] == device, !avd.isEmpty) else { throw unavailable }
-            let name = try text(android(session).buildADBCommand(device: device, args: ["emu", "avd", "name"], host: nil))
-            let matched = AndroidLiveAdapter.runningAVDName(name) == avd
-            let booted = matched ? try text(android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)) == "1" : false
-            guard faber_observe_avd_verified_v1(matched, booted) else { throw unavailable }
+            let cachedVerified = metadataCache.withLock { map -> Bool in
+                guard let entry = map[session.sessionId],
+                      entry.device == device, entry.identityTag == avd else { return false }
+                return entry.avdVerified
+            }
+            if !cachedVerified {
+                do {
+                    let name = try text(android(session).buildADBCommand(device: device, args: ["emu", "avd", "name"], host: nil))
+                    let matched = AndroidLiveAdapter.runningAVDName(name) == avd
+                    let booted = matched ? try text(android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)) == "1" : false
+                    guard faber_observe_avd_verified_v1(matched, booted) else {
+                        invalidateMetadata(sessionId: session.sessionId)
+                        throw unavailable
+                    }
+                    metadataCache.withLock { map in
+                        var entry = map[session.sessionId]
+                        if entry?.device != device || entry?.identityTag != avd {
+                            entry = SessionMetadataCache(device: device, identityTag: avd)
+                        }
+                        entry?.avdVerified = true
+                        map[session.sessionId] = entry
+                    }
+                } catch {
+                    invalidateMetadata(sessionId: session.sessionId)
+                    throw error
+                }
+            }
         case .harmony:
             guard faber_observe_device_bound_v1(local, HarmonyOSLiveAdapter.isLocalEmulatorTarget(device),
                 session.metadata["target"] == device, session.metadata["emulatorName"]?.isEmpty == false) else { throw unavailable }
@@ -79,16 +115,38 @@ public final class MobileObservationDriver: NativeObservationDriver {
     private func scale(_ session: LiveSession, device: String) throws -> Double {
         let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         if meta.usesPointCoordinates { return 1 } // XCTest already reports points.
+        let identityTag = (session.platform == .android ? session.metadata["avdName"] : session.metadata["emulatorName"]) ?? ""
+        if let cached = metadataCache.withLock({ map -> Double? in
+            guard let entry = map[session.sessionId],
+                  entry.device == device, entry.identityTag == identityTag else { return nil }
+            return entry.density
+        }) {
+            return cached
+        }
         let density: Double?
-        if session.platform == .android {
-            let output = try text(android(session).buildADBCommand(device: device, args: ["shell", "wm", "density"], host: nil))
-            density = output.matches(of: /(?:Physical|Override) density:\s*([0-9]+)/).last.flatMap { Double($0.1) }
-        } else {
-            density = harmonyDensity(session)
+        do {
+            if session.platform == .android {
+                let output = try text(android(session).buildADBCommand(device: device, args: ["shell", "wm", "density"], host: nil))
+                density = output.matches(of: /(?:Physical|Override) density:\s*([0-9]+)/).last.flatMap { Double($0.1) }
+            } else {
+                density = harmonyDensity(session)
+            }
+        } catch {
+            invalidateMetadata(sessionId: session.sessionId)
+            throw error
         }
         let factor = faber_observe_density_v1(density ?? 0)
         guard factor > 0 else {
+            invalidateMetadata(sessionId: session.sessionId)
             throw LiveRuntimeError.ioFailed("Cannot verify the guest display density.")
+        }
+        metadataCache.withLock { map in
+            var entry = map[session.sessionId]
+            if entry?.device != device || entry?.identityTag != identityTag {
+                entry = SessionMetadataCache(device: device, identityTag: identityTag)
+            }
+            entry?.density = factor
+            map[session.sessionId] = entry
         }
         return factor
     }
@@ -285,6 +343,8 @@ public final class MobileObservationDriver: NativeObservationDriver {
             switch first.exitCode {
             case 0: tree = first.stdout
             case 137:
+                // Force a fresh AVD identity + boot verification after a killed UiAutomator process.
+                invalidateMetadata(sessionId: session.sessionId)
                 tree = try run(android(session).buildAXTreeCommand(device: bound(session), host: nil))
             default:
                 throw LiveRuntimeError.ioFailed("Android UI hierarchy unavailable (exit \(first.exitCode)).")
@@ -411,6 +471,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
         default: mapped = action
         }
         if case .posture = mapped {
+            invalidateMetadata(sessionId: session.sessionId)
             if session.platform == .android { _ = try android(session).input(action: mapped, session: session) }
             else { _ = try harmony.input(action: mapped, session: session) }
         } else if session.platform == .android {

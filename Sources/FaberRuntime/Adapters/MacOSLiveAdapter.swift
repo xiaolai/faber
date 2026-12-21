@@ -718,12 +718,29 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                     }
                 }
 
-                if activationSettleMilliseconds > 0 {
-                    Thread.sleep(forTimeInterval: Double(activationSettleMilliseconds) / 1000.0)
-                }
-
                 prefixCommands.append(resolveDisplay)
-                resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
+                if activationSettleMilliseconds > 0 {
+                    // Event-driven 50ms readiness poll bounded by activationSettleMilliseconds.
+                    let deadline = ContinuousClock.now + .milliseconds(activationSettleMilliseconds)
+                    var lastError: Error?
+                    while true {
+                        do {
+                            resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
+                            break
+                        } catch let err as LiveRuntimeError {
+                            lastError = err
+                            let remaining = ContinuousClock.now.duration(to: deadline)
+                            guard remaining > .zero else { break }
+                            let stepMs = min(50, max(1, Int(remaining.components.seconds * 1000) + Int(remaining.components.attoseconds / 1_000_000_000_000_000)))
+                            Thread.sleep(forTimeInterval: Double(stepMs) / 1000.0)
+                        }
+                    }
+                    if resolvedWindowID == nil, let lastError {
+                        throw lastError
+                    }
+                } else {
+                    resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
+                }
             }
         }
 
@@ -736,34 +753,20 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
 
         if let host = targetHost {
             let remoteTmp = "/tmp/faber-macos-cap-\(UUID().uuidString.lowercased()).png"
-            let capSpec = try buildCaptureCommand(outputPath: remoteTmp, host: host, windowID: resolvedWindowID)
-            let capOut = try executor.execute(capSpec)
-            if capOut.exitCode != 0 {
+            let combinedSpec = try buildRemoteOneShotCaptureCommand(
+                outputPath: remoteTmp,
+                host: host,
+                windowID: resolvedWindowID
+            )
+            let capOut = try executor.execute(combinedSpec)
+            if capOut.exitCode != 0 || capOut.stdout.isEmpty {
                 throw LiveRuntimeError.commandFailed(
-                    command: capSpec.displayString,
+                    command: combinedSpec.displayString,
                     exitCode: capOut.exitCode,
                     stderr: capOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
                 )
             }
-            let catSpec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "/bin/cat", arguments: [remoteTmp]),
-                host: host
-            )
-            let catOut = try executor.execute(catSpec)
-            let rmSpec = try SSHCommandBuilder.wrap(
-                RuntimeCommandSpec(executable: "/bin/rm", arguments: ["-f", remoteTmp]),
-                host: host
-            )
-            _ = try? executor.execute(rmSpec)
-
-            if catOut.exitCode != 0 || catOut.stdout.isEmpty {
-                throw LiveRuntimeError.commandFailed(
-                    command: catSpec.displayString,
-                    exitCode: catOut.exitCode,
-                    stderr: catOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-                )
-            }
-            try catOut.stdout.write(to: outURL, options: .atomic)
+            try capOut.stdout.write(to: outURL, options: .atomic)
             return LiveCaptureReceipt(
                 ok: true,
                 platform: .macos,
@@ -771,9 +774,9 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 theme: session?.metadata["theme"].flatMap(LiveTheme.parse),
                 fixture: session?.metadata["fixture"],
                 outputPath: outURL.path,
-                bytes: catOut.stdout.count,
-                commands: prefixCommands + [capSpec.displayString, catSpec.displayString],
-                note: "Captured macOS frame via remote host '\(host)' screencapture\(targetNoteSuffix)."
+                bytes: capOut.stdout.count,
+                commands: prefixCommands + [combinedSpec.displayString],
+                note: "Captured macOS frame via remote host '\(host)' screencapture (1-call SSH)\(targetNoteSuffix)."
             )
         }
 
@@ -1007,6 +1010,27 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             arguments: args
         )
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    /// Collapses remote `screencapture` + `cat` + `rm` into a single multiplexed SSH invocation
+    /// with `trap 'rm -f ...' EXIT` so temporary PNGs are always cleaned up on failure or completion.
+    public func buildRemoteOneShotCaptureCommand(
+        outputPath: String,
+        host: String,
+        windowID: Int? = nil
+    ) throws -> RuntimeCommandSpec {
+        let target = try SSHConnectionSpec.parse(host)
+        let quotedTmp = SSHCommandBuilder.shellQuote(outputPath)
+        var capArgs = ["/usr/sbin/screencapture", "-x"]
+        if let windowID {
+            guard windowID > 0 else {
+                throw LiveRuntimeError.invalidInput("Invalid macOS CGWindowID '\(windowID)': must be a positive integer.")
+            }
+            capArgs += ["-o", "-l", "\(windowID)"]
+        }
+        capArgs += ["-t", "png", "\"$tmp\""]
+        let remoteScript = "tmp=\(quotedTmp); trap 'rm -f \"$tmp\"' EXIT; \(capArgs.joined(separator: " ")) && /bin/cat \"$tmp\""
+        return SSHCommandBuilder.wrapRawCommand(remoteScript, target: target)
     }
 
     public func buildAXTreeCommand(

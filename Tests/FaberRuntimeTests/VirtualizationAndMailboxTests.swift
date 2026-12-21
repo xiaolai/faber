@@ -471,7 +471,10 @@ struct VirtualizationAndMailboxTests {
         #expect(cap.bytes == fakePNG.count)
         #expect(cap.note?.contains("bundleId=com.lixiaolai.mochie") == true)
         #expect(cap.note?.contains("windowID=4821") == true)
-        #expect(remoteMock.executedSpecs.contains(where: { $0.arguments.last?.contains("'-l' '4821'") == true }))
+        #expect(remoteMock.executedSpecs.contains(where: {
+            let cmd = $0.arguments.last ?? ""
+            return cmd.contains("-l 4821") && cmd.contains("trap 'rm -f \"$tmp\"' EXIT")
+        }))
     }
 
     @Test("LiveSessionManager.captureMatrix supports --bundle-id, --settle-ms, and emits state-matrix.json")

@@ -7,8 +7,104 @@ import Foundation
 
 // MARK: - MCP JSON-RPC 2.0 Stdio Transport & Framing
 
+enum MCPTargetLanes {
+    private static let lock = NSLock()
+    private nonisolated(unsafe) static var lanes: [String: (queue: DispatchQueue, lock: NSLock, users: Int)] = [:]
+
+    /// Serializes synchronous calls targeting the same lane key while allowing unrelated targets to run concurrently.
+    static func withLane<T>(_ key: String?, _ body: () -> T) -> T {
+        guard let key else { return body() }
+        let laneLock: NSLock = lock.withLock {
+            var entry = lanes[key] ?? (
+                queue: DispatchQueue(label: "review.faber.mcp.lane.\(key)", qos: .userInitiated),
+                lock: NSLock(),
+                users: 0
+            )
+            entry.users += 1
+            lanes[key] = entry
+            return entry.lock
+        }
+        defer {
+            lock.withLock {
+                lanes[key]?.users -= 1
+                if lanes[key]?.users == 0 { lanes[key] = nil }
+            }
+        }
+        return laneLock.withLock(body)
+    }
+
+    /// Dispatches work strictly FIFO within `key` (preserving read-after-write ordering for bursts on one target/store)
+    /// while executing distinct lanes concurrently on `concurrentQueue`.
+    static func enqueue(lane key: String?, on concurrentQueue: DispatchQueue, _ work: @escaping @Sendable () -> Void) {
+        guard let key else {
+            concurrentQueue.async(execute: work)
+            return
+        }
+        let queue: DispatchQueue = lock.withLock {
+            var entry = lanes[key] ?? (
+                queue: DispatchQueue(label: "review.faber.mcp.lane.\(key)", qos: .userInitiated),
+                lock: NSLock(),
+                users: 0
+            )
+            entry.users += 1
+            lanes[key] = entry
+            return entry.queue
+        }
+        queue.async {
+            defer {
+                lock.withLock {
+                    lanes[key]?.users -= 1
+                    if lanes[key]?.users == 0 { lanes[key] = nil }
+                }
+            }
+            work()
+        }
+    }
+
+    /// Computes a per-target/per-store lock lane key from an MCP `tools/call` JSON-RPC frame, or `nil`
+    /// for stateless / read-only tools that can execute completely in parallel.
+    static func laneKey(forToolCall data: Data) -> String? {
+        guard let rawObject = try? JSONSerialization.jsonObject(with: data),
+              let request = rawObject as? [String: Any],
+              request["method"] as? String == "tools/call",
+              let params = request["params"] as? [String: Any],
+              let name = params["name"] as? String
+        else {
+            return nil
+        }
+        let args = params["arguments"] as? [String: Any] ?? [:]
+        switch name {
+        case "faber_act", "faber_inspect", "faber_target", "faber_app":
+            if let target = (args["target"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
+                return "target:\(target)"
+            }
+            if let id = (args["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                return "target:\(id)"
+            }
+            if let session = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !session.isEmpty {
+                return "target:\(session)"
+            }
+            return nil
+        case "faber_pins":
+            let project = (args["project"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "pins:\(project?.isEmpty == false ? project! : "default")"
+        case "faber_baseline":
+            let dir = (args["dir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "baseline:\(dir?.isEmpty == false ? dir! : "default")"
+        case "faber_icon":
+            if let op = args["op"] as? String, ["init", "edit", "build", "import-foreground", "sample-background"].contains(op),
+               let path = (args["input"] ?? args["dir"] ?? args["out"]) as? String, !path.isEmpty {
+                return "icon:\(path)"
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+}
+
 enum MCPTransport {
-    private static let toolQueue = DispatchQueue(label: "review.faber.mcp.tools", qos: .userInitiated)
+    private static let toolQueue = DispatchQueue(label: "review.faber.mcp.tools", qos: .userInitiated, attributes: .concurrent)
     private static let controlQueue = DispatchQueue(label: "review.faber.mcp.control", qos: .userInitiated, attributes: .concurrent)
 
     struct ExtractedFrame: Sendable {
@@ -18,9 +114,8 @@ enum MCPTransport {
 
     /// Runs the JSON-RPC 2.0 stdio loop until EOF on stdin.
     /// Fast protocol methods (`initialize`, `ping`, `tools/list`) respond immediately on the reader loop.
-    /// Fast control-plane `tools/call` requests (`faber_design_read`, `faber_review_read`, `faber_design_run(op=cancel)`, `faber_status`)
-    /// execute on a dedicated concurrent control queue so they NEVER block behind slow build/verify jobs
-    /// running on `toolQueue`.
+    /// `tools/call` executes concurrently across distinct targets while preserving strict FIFO order
+    /// within each target/store lane (`MCPTargetLanes`), mirroring `DaemonRouter.lanes`.
     static func runStdio(
         input: FileHandle = .standardInput,
         output: FileHandle = .standardOutput,
@@ -39,8 +134,10 @@ enum MCPTransport {
         func dispatchFrame(_ frame: ExtractedFrame) {
             if isToolCallFrame(frame.payload) {
                 group.enter()
-                let targetQueue = isFastControlToolCallFrame(frame.payload) ? controlQueue : toolQueue
-                targetQueue.async {
+                let isControl = isFastControlToolCallFrame(frame.payload)
+                let targetQueue = isControl ? controlQueue : toolQueue
+                let lane = isControl ? nil : MCPTargetLanes.laneKey(forToolCall: frame.payload)
+                MCPTargetLanes.enqueue(lane: lane, on: targetQueue) {
                     defer { group.leave() }
                     if let responseData = handler(frame.payload) {
                         send(responseData, frame.usedContentLength)

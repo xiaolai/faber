@@ -77,8 +77,76 @@ public struct DaemonCallResult: Sendable, Equatable {
     }
 }
 
-/// Blocking RPCs use independent connections. Call from a background task,
-/// including when reading a media stream. A call is never retransmitted.
+/// Thread-safe bounded pool of persistent Unix domain sockets keyed by socket path.
+/// Reuses connections accepted by `DaemonServer.serveControl` while discarding dead sockets pre-write.
+final class UnixSocketPool: @unchecked Sendable {
+    static let shared = UnixSocketPool(maxIdlePerPath: 8)
+
+    private let maxIdlePerPath: Int
+    private let lock = NSLock()
+    private var idle: [String: [UnixSocket]] = [:]
+
+    init(maxIdlePerPath: Int) {
+        self.maxIdlePerPath = max(1, maxIdlePerPath)
+    }
+
+    func checkout(path: String, timeout: TimeInterval) -> UnixSocket? {
+        while true {
+            let candidate: UnixSocket? = lock.withLock {
+                guard var list = idle[path], !list.isEmpty else { return nil }
+                let socket = list.removeLast()
+                idle[path] = list.isEmpty ? nil : list
+                return socket
+            }
+            guard let socket = candidate else { return nil }
+            // Discard sockets closed by peer before sending any request bytes.
+            if socket.hasReachedEOF {
+                socket.close()
+                continue
+            }
+            do {
+                try socket.setTimeout(timeout)
+                return socket
+            } catch {
+                socket.close()
+                continue
+            }
+        }
+    }
+
+    func checkin(_ socket: UnixSocket, path: String) {
+        guard !socket.hasReachedEOF else {
+            socket.close()
+            return
+        }
+        let drop: Bool = lock.withLock {
+            var list = idle[path] ?? []
+            guard list.count < maxIdlePerPath else { return true }
+            list.append(socket)
+            idle[path] = list
+            return false
+        }
+        if drop {
+            socket.close()
+        }
+    }
+
+    func drain(path: String? = nil) {
+        let sockets: [UnixSocket] = lock.withLock {
+            if let path {
+                return idle.removeValue(forKey: path) ?? []
+            }
+            let all = idle.values.flatMap { $0 }
+            idle.removeAll()
+            return all
+        }
+        for s in sockets { s.close() }
+    }
+}
+
+/// Persistent pooled RPCs reuse idle control sockets when healthy.
+/// Call from a background task, including when reading a media stream.
+/// A mutating `act` call is never retransmitted once written.
 public struct FaberDaemonClient: Sendable {
     public let paths: DaemonPaths
     public let timeout: TimeInterval
@@ -127,6 +195,28 @@ public struct FaberDaemonClient: Sendable {
         // One source of truth whenever faberd owns the session. Do not retry a
         // failed RPC in local mode, even if the socket disappears mid-command.
         return isControlSocketPresent(environment: environment) ? "daemon" : "local"
+    }
+
+    private static let safeIdempotentRetryMethods: Set<String> = [
+        "daemon.health",
+        "daemon.logs",
+        "runtime.capabilities",
+        "session.list",
+        "doctor",
+        "workbench.state",
+        "console.inventory",
+        "hig.query",
+    ]
+
+    private func checkoutConnection(
+        autoLaunch: Bool = true,
+        timeout overrideTimeout: TimeInterval? = nil
+    ) throws -> (socket: UnixSocket, recycled: Bool) {
+        let effectiveTimeout = overrideTimeout ?? timeout
+        if let pooled = UnixSocketPool.shared.checkout(path: paths.controlURL.path, timeout: effectiveTimeout) {
+            return (pooled, true)
+        }
+        return (try connection(autoLaunch: autoLaunch, timeout: overrideTimeout), false)
     }
 
     private func connection(autoLaunch: Bool = true, timeout overrideTimeout: TimeInterval? = nil) throws -> UnixSocket {
@@ -179,19 +269,59 @@ public struct FaberDaemonClient: Sendable {
     ) throws -> JSONValue {
         let id: JSONValue = .string(UUID().uuidString)
         let data = try JSONRPCCodec.encode(.request(id: id, method: method, params: params))
-        let socket = try connection(autoLaunch: autoLaunch, timeout: overrideTimeout)
+        let effectiveTimeout = overrideTimeout ?? timeout
+        let (socket, recycled) = try checkoutConnection(autoLaunch: autoLaunch, timeout: effectiveTimeout)
+        var shouldReturnToPool = false
+        defer {
+            if shouldReturnToPool {
+                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path)
+            } else {
+                socket.close()
+            }
+        }
         do {
             try socket.write(data)
-            switch try socket.readRPC() {
+            let message = try socket.readRPC()
+            shouldReturnToPool = true
+            switch message {
             case .result(id, let result): return result
             case .error(id, let error):
                 if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
                 throw error
-            default: throw POSIXError(.EPROTO)
+            default:
+                shouldReturnToPool = false
+                throw POSIXError(.EPROTO)
             }
-        } catch let error as JSONRPCError { throw error }
-          catch let error as AgentFailure { throw error }
-          catch {
+        } catch let error as JSONRPCError {
+            throw error
+        } catch let error as AgentFailure {
+            throw error
+        } catch {
+            // If a recycled idle socket died on an idempotent read-only RPC, discard & reconnect once.
+            if recycled, Self.safeIdempotentRetryMethods.contains(method) {
+                socket.close()
+                let fresh = try connection(autoLaunch: autoLaunch, timeout: effectiveTimeout)
+                var freshHealthy = false
+                defer {
+                    if freshHealthy {
+                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path)
+                    } else {
+                        fresh.close()
+                    }
+                }
+                try fresh.write(data)
+                let message = try fresh.readRPC()
+                freshHealthy = true
+                switch message {
+                case .result(id, let result): return result
+                case .error(id, let error):
+                    if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
+                    throw error
+                default:
+                    freshHealthy = false
+                    throw POSIXError(.EPROTO)
+                }
+            }
             guard method == "act" else { throw error }
             var actionId: String?
             if case .object(let fields) = params, case .string(let value) = fields["actionId"] { actionId = value }
@@ -220,7 +350,15 @@ public struct FaberDaemonClient: Sendable {
         }
         var frame = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
         frame.append(payload)
-        let socket = try connection(autoLaunch: autoLaunch)
+        let (socket, recycled) = try checkoutConnection(autoLaunch: autoLaunch)
+        var shouldReturnToPool = false
+        defer {
+            if shouldReturnToPool {
+                UnixSocketPool.shared.checkin(socket, path: paths.controlURL.path)
+            } else {
+                socket.close()
+            }
+        }
         do {
             try socket.write(frame)
             let responseFrame = try socket.readControlFrame()
@@ -232,10 +370,28 @@ public struct FaberDaemonClient: Sendable {
                 default: throw POSIXError(.EPROTO)
                 }
             }
+            shouldReturnToPool = true
             return responseBody
         } catch let failure as AgentFailure {
             throw failure
         } catch {
+            if recycled, actionId == nil, Self.safeIdempotentRetryMethods.contains(method) {
+                socket.close()
+                let fresh = try connection(autoLaunch: autoLaunch)
+                var freshHealthy = false
+                defer {
+                    if freshHealthy {
+                        UnixSocketPool.shared.checkin(fresh, path: paths.controlURL.path)
+                    } else {
+                        fresh.close()
+                    }
+                }
+                try fresh.write(frame)
+                let responseFrame = try fresh.readControlFrame()
+                let responseBody = Data(responseFrame.dropFirst(JSONRPCCodec.headerSize))
+                freshHealthy = true
+                return responseBody
+            }
             guard let actionId else { throw error }
             throw AgentFailure(code: .outcomeUnknown, message: "No valid reply after dispatch.", actionId: actionId)
         }

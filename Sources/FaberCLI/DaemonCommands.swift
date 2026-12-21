@@ -434,15 +434,29 @@ func listDaemonSessions() throws -> [DaemonSessionSummary] {
 }
 
 func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummary {
+    if let cached = MCPSessionCache.shared.get(targetOrSession: targetOrSession) {
+        return cached
+    }
     let sessions = try listDaemonSessions()
     let exact = sessions.last { $0.session == targetOrSession }
     let matches = sessions.filter { $0.targetId == targetOrSession }
     switch faber_cmd_session_v1(exact != nil, matches.count > 1, !matches.isEmpty) {
-    case 1: if let exact { return exact }
-    case 2: throw CLIError.usage("Multiple sessions match this target. Pass the session id.")
-    case 3: if let session = matches.first { return session }
-    default: break
+    case 1:
+        if let exact {
+            MCPSessionCache.shared.store(exact, key: targetOrSession)
+            return exact
+        }
+    case 2:
+        throw CLIError.usage("Multiple sessions match this target. Pass the session id.")
+    case 3:
+        if let session = matches.first {
+            MCPSessionCache.shared.store(session, key: targetOrSession)
+            return session
+        }
+    default:
+        break
     }
+    MCPSessionCache.shared.invalidate(targetOrSession: targetOrSession)
     throw CLIError.infra("No active daemon session found for target '\(targetOrSession)'.")
 }
 

@@ -16,6 +16,12 @@ struct InspectCommand: Equatable, Sendable {
     var depth: UInt?
     var limit: Int
     var json: Bool
+    var mode: String? = nil
+    var includeImage: Bool? = nil
+    var imageFormat: String? = nil
+    var scale: Double? = nil
+    var roi: [Double]? = nil
+    var sinceSnapshot: String? = nil
 }
 
 struct ActCommand: Equatable, Sendable {
@@ -37,6 +43,7 @@ struct ActCommand: Equatable, Sendable {
     var thenInspect: Bool
     var timeoutMs: UInt
     var json: Bool
+    var mode: String? = nil
 }
 
 struct MatrixCommand: Equatable, Sendable {
@@ -215,6 +222,12 @@ extension OrthogonalCommands {
                 "timeoutMs": 10_000,
             ]
             if let depth = command.depth { params["depth"] = depth }
+            if let mode = command.mode { params["mode"] = mode }
+            if let includeImage = command.includeImage { params["includeImage"] = includeImage }
+            if let imageFormat = command.imageFormat { params["imageFormat"] = imageFormat }
+            if let scale = command.scale { params["scale"] = scale }
+            if let roi = command.roi { params["roi"] = roi }
+            if let sinceSnapshot = command.sinceSnapshot { params["sinceSnapshot"] = sinceSnapshot }
             if command.logs {
                 var cursor: [String: Any] = ["limit": command.limit]
                 if let after = command.after { cursor["after"] = after }
@@ -267,7 +280,8 @@ extension OrthogonalCommands {
                 action: action,
                 expect: command.expectRoute.map { ActRequest.Expectation(route: $0) },
                 timeoutMs: command.timeoutMs,
-                thenInspect: command.thenInspect ? true : nil
+                thenInspect: command.thenInspect ? true : nil,
+                mode: command.mode
             )
             let encoded = try JSONEncoder().encode(actRequest)
             guard let params = try JSONSerialization.jsonObject(with: encoded) as? [String: Any] else {

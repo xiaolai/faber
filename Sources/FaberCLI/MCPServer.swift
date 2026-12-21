@@ -57,6 +57,7 @@ enum MCPServer {
         output: FileHandle = .standardOutput,
         profile: DesignBuildProfile = .macDesignEnabled
     ) {
+        MCPSessionCache.shared.setEnabled(true)
         let session = MCPServerSession(profile: profile)
         MCPTransport.runStdio(input: input, output: output) { payload in
             handleMessageData(payload, session: session)
@@ -209,11 +210,89 @@ enum MCPServer {
                 throw MCPDispatchError("Unknown tool '\(name)'.", code: "UNKNOWN_TOOL",
                                        hint: "Call tools/list to inspect the \(allowedTools.count) available Faber MCP tools.")
             }
+            // Batch/macro execution on faber_act (keeps 14/18 MCP tool catalog invariant intact).
+            if name == "faber_act", let rawSteps = arguments["steps"] {
+                guard let target = MCPTransport.nonEmptyString(arguments["target"]) else {
+                    throw MCPDispatchError("Missing target.", hint: "Provide 'target' for batch faber_act.")
+                }
+                guard let steps = rawSteps as? [[String: Any]] else {
+                    throw MCPDispatchError("Argument 'steps' must be an array of step objects.")
+                }
+                let mode = MCPTransport.nonEmptyString(arguments["mode"]) ?? "fast"
+                guard mode == "fast" || mode == "evidence" else {
+                    throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
+                }
+                let returnOnlyFinal = (arguments["returnOnlyFinal"] as? Bool) ?? true
+                let extract = arguments["extract"] as? [String] ?? []
+                let stopOnError = (arguments["stopOnError"] as? Bool) ?? true
+                return MCPBatchRunner.run(
+                    target: target,
+                    steps: steps,
+                    mode: mode,
+                    returnOnlyFinal: returnOnlyFinal,
+                    extract: extract,
+                    stopOnError: stopOnError,
+                    includeStructuredContent: includeStructuredContent
+                )
+            }
+
+            // Short-TTL idempotent read cache for faber_inspect and non-deep faber_doctor.
+            let cacheEntry: (key: String, scope: String, ttlMs: Int)? = {
+                if name == "faber_inspect", let target = MCPTransport.nonEmptyString(arguments["target"]) {
+                    let ttl = MCPTransport.intArg(arguments["cacheTtlMs"]) ?? 2_500
+                    if ttl > 0 {
+                        return (MCPReadCache.inspectKey(target: target, arguments: arguments), "inspect:\(target)", min(30_000, ttl))
+                    }
+                } else if name == "faber_doctor", (arguments["deep"] as? Bool) != true, (arguments["fix"] as? Bool) != true {
+                    return (MCPReadCache.doctorKey(arguments: arguments), "doctor", 5_000)
+                }
+                return nil
+            }()
+            if let cacheEntry, let hit = MCPReadCache.shared.get(key: cacheEntry.key) {
+                return hit
+            }
+
+            // Invalidate caches immediately before any mutating target/app/act dispatch.
+            if name == "faber_act", let target = MCPTransport.nonEmptyString(arguments["target"]) {
+                MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
+            } else if name == "faber_target" {
+                let op = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
+                if ["up", "down", "set", "input", "console.input", "restore", "suspend", "resume"].contains(op) {
+                    if let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) {
+                        MCPReadCache.shared.invalidate(scope: "inspect:\(id)")
+                        if ["up", "down", "set", "restore", "suspend", "resume"].contains(op) {
+                            MCPSessionCache.shared.invalidate(targetOrSession: id)
+                        }
+                    } else {
+                        MCPReadCache.shared.invalidateAll()
+                        MCPSessionCache.shared.invalidateAll()
+                    }
+                }
+            } else if name == "faber_app" {
+                let op = MCPTransport.nonEmptyString(arguments["op"]) ?? ""
+                if ["launch", "kill", "route"].contains(op), let target = MCPTransport.nonEmptyString(arguments["target"]) {
+                    MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
+                    MCPSessionCache.shared.invalidate(targetOrSession: target)
+                }
+            }
+
             let command = try buildCommand(name: name, arguments: arguments, profile: profile)
-            return MCPTransport.toolResult(
+            let result = MCPTransport.toolResult(
                 CLIRunner.execute(command, wantsJSON: true),
                 includeStructuredContent: includeStructuredContent
             )
+            if (result["isError"] as? Bool) == true,
+               let target = MCPTransport.nonEmptyString(arguments["target"] ?? arguments["id"]),
+               let content = result["content"] as? [[String: Any]],
+               let text = content.first?["text"] as? String,
+               (text.contains("STALE_REF") || text.contains("Unknown session") || text.contains("Session stopped")) {
+                MCPSessionCache.shared.invalidate(targetOrSession: target)
+                MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
+            }
+            if let cacheEntry {
+                MCPReadCache.shared.set(key: cacheEntry.key, scope: cacheEntry.scope, result: result, ttlMs: cacheEntry.ttlMs)
+            }
+            return result
         } catch let error as ParityCommands.InvalidRequest {
             return MCPTransport.toolResult(ParityCommands.output(error.receipt), includeStructuredContent: includeStructuredContent)
         } catch let error as ReviewCommands.Failure {
@@ -352,6 +431,32 @@ enum MCPServer {
             guard let target = MCPTransport.nonEmptyString(arguments["target"]) else {
                 throw MCPDispatchError("Missing target.", hint: "Provide 'target' id from faber_target(op='list').")
             }
+            let mode = MCPTransport.nonEmptyString(arguments["mode"])
+            if let mode, mode != "fast", mode != "evidence" {
+                throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
+            }
+            let imageFormat = MCPTransport.nonEmptyString(arguments["imageFormat"])
+            if let imageFormat, !["png", "jpeg", "webp"].contains(imageFormat) {
+                throw MCPDispatchError("Argument 'imageFormat' must be 'png', 'jpeg', or 'webp'.")
+            }
+            let roi: [Double]?
+            if let rawROI = arguments["roi"] {
+                guard let arr = rawROI as? [Any], arr.count == 4 else {
+                    throw MCPDispatchError("Argument 'roi' must be [x, y, width, height].")
+                }
+                let nums = try arr.map { elem -> Double in
+                    guard let d = MCPTransport.numberArg(elem), d.isFinite else {
+                        throw MCPDispatchError("Argument 'roi' entries must be finite numbers.")
+                    }
+                    return d
+                }
+                guard nums[2] > 0, nums[3] > 0 else {
+                    throw MCPDispatchError("Argument 'roi' width and height must be positive.")
+                }
+                roi = nums
+            } else {
+                roi = nil
+            }
             return .inspect(InspectCommand(
                 target: target,
                 interactive: (arguments["interactive"] as? Bool) == true,
@@ -360,14 +465,24 @@ enum MCPServer {
                 after: MCPTransport.uint64Arg(arguments["after"]),
                 depth: MCPTransport.uintArg(arguments["depth"]),
                 limit: MCPTransport.intArg(arguments["limit"]) ?? 50,
-                json: true
+                json: true,
+                mode: mode,
+                includeImage: arguments["includeImage"] as? Bool,
+                imageFormat: imageFormat,
+                scale: MCPTransport.numberArg(arguments["scale"]),
+                roi: roi,
+                sinceSnapshot: MCPTransport.nonEmptyString(arguments["sinceSnapshot"])
             ))
 
         case "faber_act":
             guard let target = MCPTransport.nonEmptyString(arguments["target"]),
                   let op = MCPTransport.nonEmptyString(arguments["op"])
             else {
-                throw MCPDispatchError("Missing target or op.", hint: "Provide 'target' and 'op' (tap, type, key, swipe, scroll, back, wait).")
+                throw MCPDispatchError("Missing target or op.", hint: "Provide 'target' and 'op' (tap, type, key, swipe, scroll, back, wait) or 'steps'.")
+            }
+            let mode = MCPTransport.nonEmptyString(arguments["mode"])
+            if let mode, mode != "fast", mode != "evidence" {
+                throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
             }
             return .act(ActCommand(
                 target: target,
@@ -387,7 +502,8 @@ enum MCPServer {
                 expectRoute: MCPTransport.nonEmptyString(arguments["expectRoute"]),
                 thenInspect: (arguments["thenInspect"] as? Bool) == true,
                 timeoutMs: MCPTransport.uintArg(arguments["timeoutMs"]) ?? 5_000,
-                json: true
+                json: true,
+                mode: mode
             ))
 
         case "faber_matrix":

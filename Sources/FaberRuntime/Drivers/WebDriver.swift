@@ -19,7 +19,13 @@ public actor WebDriver: SurfaceDriver {
     private var ledger: [String: (fingerprint: SHA256.Digest, result: Stored)] = [:]
     private var changes: [String: UUID] = [:]
     private var snapshotSerial: UInt64 = 0
+    private var persistBuffers: [String: (clean: Data, cleanSHA256: String, som: Data?, somSHA256: String?, px: [Int])] = [:]
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
+
+    /// Consumes pre-hashed PNG bytes retained in memory during `inspect` so callers avoid disk re-reads and re-hashing.
+    package func takePersistBuffer(session: String, snapshot: String) -> (clean: Data, cleanSHA256: String, som: Data?, somSHA256: String?, px: [Int])? {
+        persistBuffers.removeValue(forKey: "\(session)|\(snapshot)")
+    }
 
     public init(transport: any WebContextTransport, artifacts: URL, now: @escaping @Sendable () -> Date = { Date() }) {
         self.transport = transport
@@ -97,7 +103,14 @@ public actor WebDriver: SurfaceDriver {
         guard request.epoch == current.epoch else {
             throw AgentFailure(code: .staleRef, message: "epoch \(request.epoch) does not match \(current.epoch)")
         }
-        let page = try await transport.snapshot(session: request.session)
+        let options = WebSnapshotOptions(
+            mode: request.mode ?? "evidence",
+            includeImage: true,
+            imageFormat: request.imageFormat ?? "png",
+            scale: request.scale,
+            roi: request.roi
+        )
+        let page = try await transport.snapshot(session: request.session, options: options)
         guard var session = sessions[request.session],
               BrowserRuntime.current(known: changes[request.session] == nil, epoch: session.epoch == request.epoch,
                                      generation: session.inputGeneration == current.inputGeneration,
@@ -125,17 +138,25 @@ public actor WebDriver: SurfaceDriver {
         let lifetime = AdapterWorkflow.Limit.lifetime.value
         let cleanURL = directory.appendingPathComponent("clean-\(serial).png")
         try page.png.write(to: cleanURL)
+        let cleanSHA256 = SHA256.hash(data: page.png).map { String(format: "%02x", $0) }.joined()
         var somImage: InspectImage?
+        var somBytes: Data?
+        var somSHA256: String?
         if request.som == true { lastPills = [] }
         if request.som == true && !nodes.isEmpty {
             let rendered = try renderer.render(cleanPNG: page.png, nodes: nodes, toPx: toPx)
             lastPills = rendered.pills
             let somURL = directory.appendingPathComponent("som-\(serial).png")
             try rendered.png.write(to: somURL)
+            somBytes = rendered.png
+            somSHA256 = SHA256.hash(data: rendered.png).map { String(format: "%02x", $0) }.joined()
             somImage = try InspectImage(image: somURL.path, px: px)
         }
         snapshotSerial = serial
         let snapshot = "p\(snapshotSerial)"
+        // Keep bounded in-memory buffer for immediate daemon persist (zero disk re-read / re-hash).
+        if persistBuffers.count > 16 { persistBuffers.removeAll(keepingCapacity: true) }
+        persistBuffers["\(request.session)|\(snapshot)"] = (page.png, cleanSHA256, somBytes, somSHA256, px)
         let binding = Binding(
             epoch: session.epoch,
             snapshot: snapshot,
@@ -173,6 +194,61 @@ public actor WebDriver: SurfaceDriver {
             viewport: try AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
             logs: logs
         )
+    }
+
+    /// Fast DOM/a11y-only inspection (`includeImage: false`) skipping screenshot capture and disk persistence.
+    package func inspectTreeOnly(_ request: InspectRequest) async throws -> (
+        snapshot: String,
+        epoch: UInt64,
+        revision: UInt64,
+        routeObserved: String?,
+        settle: ActReceipt.Settle,
+        nodes: [InspectNode],
+        logs: InspectLogs?
+    ) {
+        guard let current = sessions[request.session] else {
+            throw AgentFailure(code: .staleRef, message: "unknown session \(request.session)")
+        }
+        guard request.epoch == current.epoch else {
+            throw AgentFailure(code: .staleRef, message: "epoch \(request.epoch) does not match \(current.epoch)")
+        }
+        let page = try await transport.snapshot(
+            session: request.session,
+            options: WebSnapshotOptions(mode: request.mode ?? "fast", includeImage: false)
+        )
+        guard var session = sessions[request.session],
+              BrowserRuntime.current(known: changes[request.session] == nil, epoch: session.epoch == request.epoch,
+                                     generation: session.inputGeneration == current.inputGeneration,
+                                     latest: session.latest?.snapshot == current.latest?.snapshot) else {
+            throw AgentFailure(code: .staleRef, message: "Web session changed during inspection.")
+        }
+        append(page, to: &session)
+        let tree = try AXNormalizer.normalize(page.nodes)
+        let nodes = AXNormalizer.filtered(tree, for: request)
+        guard let serial = BrowserRuntime.epoch(current: snapshotSerial, supplied: nil),
+              let revision = BrowserRuntime.epoch(current: session.latest?.revision ?? 0, supplied: nil) else {
+            throw AgentContractError.invalid("Web snapshot sequence exhausted")
+        }
+        let lifetime = AdapterWorkflow.Limit.lifetime.value
+        snapshotSerial = serial
+        let snapshot = "p\(snapshotSerial)"
+        let scale = (page.devicePixelRatio.isFinite && page.devicePixelRatio > 0) ? page.devicePixelRatio : 1
+        let existingPX = current.latest?.px ?? [0, 0]
+        session.latest = Binding(
+            epoch: session.epoch,
+            snapshot: snapshot,
+            expiresAt: now().addingTimeInterval(Double(lifetime)),
+            nodes: nodes,
+            identities: AXIdentityIndex(tree),
+            px: existingPX,
+            scale: scale,
+            revision: revision,
+            settings: page.observedSettings
+        )
+        let logs = try logPage(request.logs, session: session)
+        sessions[request.session] = session
+        let settle: ActReceipt.Settle = BrowserRuntime.settled(page.quietFrames) ? .stable : .timeout
+        return (snapshot, session.epoch, revision, Self.route(from: page.href), settle, nodes, logs)
     }
 
     static func consoleAction(_ request: PreviewInputRequest, scale: Double) throws -> ActRequest.Action {
@@ -257,14 +333,18 @@ public actor WebDriver: SurfaceDriver {
         let unknown = AgentFailure(code: .outcomeUnknown, message: "Web input or follow-up capture was not acknowledged.",
                                    actionId: request.actionId)
         ledger[request.actionId] = (fingerprint, .failure(unknown))
-        guard let probe = try? await transport.snapshot(session: request.session),
+        let fastMode = request.mode == "fast"
+        let probeOptions = WebSnapshotOptions(mode: fastMode ? "fast" : "evidence", includeImage: !fastMode)
+        guard let probe = try? await transport.snapshot(session: request.session, options: probeOptions),
               var session = sessions[request.session], session.epoch == request.epoch else { throw stale() }
         append(probe, to: &session)
         sessions[request.session] = session
+        let frameOK = fastMode
+            ? (probe.devicePixelRatio == binding.scale)
+            : (pixelSize(of: probe.png) == binding.px && probe.devicePixelRatio == binding.scale)
         guard InteractionPolicy.allowsInput(
             sessionMatches: session.epoch == request.epoch,
-            frameMatches: session.latest?.snapshot == binding.snapshot && now() < binding.expiresAt
-                && pixelSize(of: probe.png) == binding.px && probe.devicePixelRatio == binding.scale,
+            frameMatches: session.latest?.snapshot == binding.snapshot && now() < binding.expiresAt && frameOK,
             inputMatches: session.inputGeneration == current.inputGeneration && canDispatch(request.session)
         ) else { throw stale() }
         let action = request.action

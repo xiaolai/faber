@@ -226,6 +226,10 @@ extension MCPServer {
             return .assetAudit(AssetAuditCommand(path: assetPath, platform: MCPTransport.nonEmptyString(arguments["platform"]), json: true))
         }
         let explicitPlatform = MCPTransport.nonEmptyString(arguments["platform"])
+        let auditMode = MCPTransport.nonEmptyString(arguments["mode"])
+        if let auditMode, auditMode != "fast", auditMode != "evidence" {
+            throw MCPDispatchError("Argument 'mode' must be 'fast' or 'evidence'.")
+        }
         let manifestTarget = scope == 4 && (arguments["live"] as? Bool) != true
         return .higAudit(HIGAuditCommand(
             targetPath: path,
@@ -243,7 +247,8 @@ extension MCPServer {
             strict: (arguments["strict"] as? Bool) == true,
             changedOnly: (arguments["changedOnly"] as? Bool) == true,
             baseline: MCPTransport.nonEmptyString(arguments["baseline"]),
-            json: true
+            json: true,
+            mode: auditMode
         ))
     }
 

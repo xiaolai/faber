@@ -109,8 +109,9 @@ struct DesktopObservationTests {
     @Test("Windows uses interactive guest screen coordinates and round-trips UIA pixels through DIPs")
     func windowsGuest() throws {
         let dpi = response(#"{"ok":true,"dpiScale":1.5,"osVersion":"11","arch":"arm64","theme":"dark","dotnetVersion":"8"}"#)
-        let guest = try Guest([dpi, response(image.base64EncodedString()), dpi, tree("Button"), dpi, response("{}"),
-                               dpi, tree("Button", offscreen: true), response("12:00 #12 Info test\r\n")])
+        // dpiScale is cached per session: only the initial frame queries health.
+        let guest = try Guest([dpi, response(image.base64EncodedString()), tree("Button"), response("{}"),
+                               tree("Button", offscreen: true), response("12:00 #12 Info test\r\n")])
         let driver = DesktopObservationDriver(executor: guest)
         let live = session(.windows, host: "guest.invalid:2300", metadata: ["process": "ExampleApp"])
         let frame = try driver.frame(live)
@@ -122,12 +123,12 @@ struct DesktopObservationTests {
         #expect(!hidden.interactive && hidden.visible == false)
         #expect(try driver.logs(live).first?.message == "12:00 #12 Info test")
         let calls = guest.history
-        #expect(calls.count == 9 && calls.allSatisfy { $0.arguments.contains("2300") })
+        #expect(calls.count == 6 && calls.allSatisfy { $0.arguments.contains("2300") })
         let capture = try powershell(calls[1])
         #expect(capture.contains("'capture'") && !capture.contains("--process"))
-        #expect(try powershell(calls[3]).contains("'ax-tree' '--process' 'ExampleApp'"))
-        #expect(try powershell(calls[5]).contains("'tap' '--target' '90,75'"))
-        #expect(try powershell(calls[8]).contains("'logs'"))
+        #expect(try powershell(calls[2]).contains("'ax-tree' '--process' 'ExampleApp'"))
+        #expect(try powershell(calls[3]).contains("'tap' '--target' '90,75'"))
+        #expect(try powershell(calls[5]).contains("'logs'"))
     }
 
     @Test("No host desktop, local pwsh, invalid VM, or unsupported platform fallback")

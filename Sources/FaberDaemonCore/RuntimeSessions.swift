@@ -857,6 +857,57 @@ struct RuntimeSessions: SessionRuntime {
         }
     }
 
+    func inspectTreeOnly(_ request: InspectRequest, session: Session) throws -> TreeOnlySnapshot {
+        guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
+        let manager = manager(for: session)
+        if platform == .web {
+            guard let live = manager.activeSession(for: .web, sessionId: session.session) else {
+                throw JSONRPCError.offline("Missing live web session")
+            }
+            let pool = webPool
+            return try RuntimeSync.wait {
+                if live.metadata["w3cSessionId"] != nil {
+                    try await pool.rehydrateW3CSessionIfNeeded(from: live)
+                }
+                let result = try await pool.inspectTreeOnly(request: request, fallbackURL: live.metadata["currentURL"] ?? live.metadata["baseURL"] ?? "http://127.0.0.1:3000", fallbackWidth: Int(live.metadata["viewportWidth"] ?? "") ?? 1440, fallbackHeight: Int(live.metadata["viewportHeight"] ?? "") ?? 900, fallbackTheme: live.metadata["theme"], sessionEpoch: session.epoch)
+                return TreeOnlySnapshot(
+                    session: request.session,
+                    epoch: result.epoch,
+                    snapshot: result.snapshot,
+                    revision: result.revision,
+                    platform: session.platform,
+                    routeObserved: result.routeObserved,
+                    settle: result.settle,
+                    nodes: result.nodes,
+                    logs: result.logs
+                )
+            }
+        }
+        let live = try nativeGuest(session)
+        let result = try native.inspectTreeOnly(request, live: live)
+        return TreeOnlySnapshot(
+            session: request.session,
+            epoch: result.epoch,
+            snapshot: result.snapshot,
+            revision: result.revision,
+            platform: session.platform,
+            routeObserved: result.routeObserved,
+            settle: result.settle,
+            nodes: result.nodes,
+            logs: result.logs
+        )
+    }
+
+    func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer? {
+        if let buf = native.takePersistBuffer(session: session, snapshot: snapshot) {
+            return PersistBuffer(clean: buf.clean, cleanSHA256: buf.cleanSHA256, som: buf.som, somSHA256: buf.somSHA256, px: buf.px)
+        }
+        if let buf = webPool.takePersistBuffer(session: session, snapshot: snapshot) {
+            return PersistBuffer(clean: buf.clean, cleanSHA256: buf.cleanSHA256, som: buf.som, somSHA256: buf.somSHA256, px: buf.px)
+        }
+        return nil
+    }
+
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation {
         guard let platform = LivePlatform(rawValue: session.platform.rawValue) else { throw JSONRPCError.invalid() }
         let manager = manager(for: session)
@@ -1227,6 +1278,36 @@ private final class WebDriverPool: @unchecked Sendable {
         } catch {
             throw JSONRPCError.offline("Web navigation failed: \(error.localizedDescription)")
         }
+    }
+
+    func takePersistBuffer(session: String, snapshot: String) -> (clean: Data, cleanSHA256: String, som: Data?, somSHA256: String?, px: [Int])? {
+        guard let driver = lock.withLock({ driverInstance }) else { return nil }
+        return try? RuntimeSync.wait {
+            await driver.takePersistBuffer(session: session, snapshot: snapshot)
+        }
+    }
+
+    func inspectTreeOnly(
+        request: InspectRequest,
+        fallbackURL: String,
+        fallbackWidth: Int,
+        fallbackHeight: Int,
+        fallbackTheme: String?,
+        sessionEpoch: UInt64
+    ) async throws -> (snapshot: String, epoch: UInt64, revision: UInt64, routeObserved: String?, settle: ActReceipt.Settle, nodes: [InspectNode], logs: InspectLogs?) {
+        let driver = try ensureDriver()
+        if await driver.epoch(of: request.session) == nil {
+            let saved = lock.withLock { contexts[request.session] }
+            try await driver.navigate(
+                session: request.session,
+                url: saved?.url ?? fallbackURL,
+                width: saved?.width ?? fallbackWidth,
+                height: saved?.height ?? fallbackHeight,
+                theme: saved?.theme ?? fallbackTheme,
+                epoch: sessionEpoch
+            )
+        }
+        return try await driver.inspectTreeOnly(request)
     }
 
     func inspect(

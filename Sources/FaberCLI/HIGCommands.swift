@@ -23,6 +23,7 @@ struct HIGAuditCommand: Equatable, Sendable {
     var changedOnly: Bool
     var baseline: String?
     var json: Bool
+    var mode: String? = nil
 }
 
 enum HIGVerb: Equatable, Sendable {
@@ -89,6 +90,66 @@ extension OrthogonalCommands {
                 narrowed.targetPath = onlyDir.path
                 return try higAudit(narrowed)
             }
+        }
+
+        // Fast in-process static audit path when explicitly requested (`mode: "fast"`) or when
+        // `conformance/audit.py` is unavailable (e.g. App Sandbox / standalone bundle) and no pinned pack applies.
+        let hasConformanceAuditScript = (try? ConformanceProcessRunner().resolveScript(named: "audit.py")) != nil
+        let useInProcessStatic = command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence
+            && !command.changedOnly && command.baseline == nil
+            && (command.mode == "fast" || !hasConformanceAuditScript)
+        if useInProcessStatic,
+           let baseDir = resolvedBaseDir,
+           let platform = FaberPlatform(rawValue: command.platform.lowercased() == "harmonyos" ? "harmony" : command.platform.lowercased()),
+           InProcessStaticAuditor.isEligibleForUnpinnedStaticAudit(target: baseDir, platform: platform) {
+            let inProc = try InProcessStaticAuditor().auditProject(at: baseDir, platform: platform)
+            let unifiedFindings: [UnifiedAuditFinding] = inProc.receipt.findings.map { item in
+                UnifiedAuditFinding(
+                    ruleId: item.ruleId,
+                    legacyAlias: item.legacyAlias,
+                    source: "static",
+                    tier: item.tier.rawValue,
+                    severity: (command.strict && item.confidence == .measured && item.severity == .warning) ? "error" : item.severity.rawValue,
+                    confidence: item.confidence.rawValue,
+                    message: item.message,
+                    path: item.path ?? "",
+                    line: item.line ?? 0,
+                    snippet: item.snippet ?? "",
+                    elementId: item.ref ?? "",
+                    officialCitation: item.officialCitation,
+                    nativeFix: item.nativeFix
+                )
+            }
+            let measured = unifiedFindings.filter { $0.confidence == "measured" }.count
+            let inferred = unifiedFindings.filter { $0.confidence == "inferred" }.count
+            let advisory = unifiedFindings.filter { $0.confidence == "advisory" }.count
+            let hasBlocking = unifiedFindings.contains { $0.severity == "error" && $0.confidence == "measured" }
+            let verdict: AuditVerdict = hasBlocking ? .fail : .pass
+            let exitCode = hasBlocking ? 1 : 0
+            let receipt = UnifiedAuditReceipt(
+                verdict: verdict,
+                exitCode: exitCode,
+                platform: platform.rawValue,
+                strict: command.strict,
+                modes: .init(staticEnabled: true, liveEnabled: false, rubricEnabled: false),
+                summary: .init(
+                    totalFindings: unifiedFindings.count,
+                    measuredCount: measured,
+                    inferredCount: inferred,
+                    advisoryCount: advisory,
+                    suppressedCount: 0,
+                    filesScanned: inProc.sourceFilesScanned + inProc.assetFilesScanned,
+                    elementsInspected: 0
+                ),
+                findings: unifiedFindings,
+                reason: "In-process static + asset audit (zero subprocess spawn)."
+            )
+            return emit(
+                receipt,
+                exit: Int32(exitCode),
+                json: command.json,
+                plain: "\(verdict.rawValue) exit \(exitCode) (\(inProc.sourceFilesScanned) source, \(inProc.assetFilesScanned) asset files, in-process)"
+            )
         }
 
         if FaberDaemonClient.controlMode() == "daemon" && !suppliedEvidence {

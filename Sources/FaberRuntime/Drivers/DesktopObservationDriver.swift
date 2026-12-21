@@ -1,6 +1,7 @@
 import FaberRust
 import FaberProtocol
 import Foundation
+import Synchronization
 
 /// Resolution result when decoding a `NativeSceneExpectation` from `LiveSession.metadata`.
 public enum NativeSceneExpectationResolution: Equatable, Sendable {
@@ -28,10 +29,42 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         "tinted",
     ]
 
+    private final class DPICache: Sendable {
+        struct Entry: Sendable {
+            let endpointKey: String
+            let scale: Double
+        }
+        private let entries = Mutex<[String: Entry]>([:])
+
+        func get(sessionId: String, endpointKey: String) -> Double? {
+            entries.withLock { map in
+                guard let entry = map[sessionId], entry.endpointKey == endpointKey else { return nil }
+                return entry.scale
+            }
+        }
+
+        func set(sessionId: String, endpointKey: String, scale: Double) {
+            entries.withLock { $0[sessionId] = Entry(endpointKey: endpointKey, scale: scale) }
+        }
+
+        func invalidate(sessionId: String) {
+            _ = entries.withLock { $0.removeValue(forKey: sessionId) }
+        }
+    }
+
     private let executor: any RuntimeCommandExecutor
+    private let dpiCache = DPICache()
 
     public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
         self.executor = executor
+    }
+
+    public func close(_ session: LiveSession) {
+        dpiCache.invalidate(sessionId: session.sessionId)
+    }
+
+    public func invalidateMetadata(sessionId: String) {
+        dpiCache.invalidate(sessionId: sessionId)
     }
 
     public func frame(_ session: LiveSession) throws -> NativeFrame {
@@ -77,12 +110,18 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             scale = 1 // grim -s 1 matches AT-SPI layout coordinates.
         case .windows:
             let target = try windows(session)
-            scale = try dpi(target)
+            scale = try dpi(target, session: session)
             command = try WindowsLiveAdapter().buildCaptureCommand(
                 host: target.host, port: target.port, proxyJump: target.proxyJump)
         default: throw unsupported(session)
         }
-        let output = try run(command)
+        let output: Data
+        do {
+            output = try run(command)
+        } catch {
+            dpiCache.invalidate(sessionId: session.sessionId)
+            throw error
+        }
         let png = session.platform == .windows ? try WindowsLiveAdapter.decodeCapturedPNG(output) : output
         guard png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
             throw LiveRuntimeError.ioFailed("Desktop guest did not return a PNG frame.")
@@ -128,11 +167,16 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             }
         case .windows:
             let target = try windows(session)
-            scale = try dpi(target)
+            scale = try dpi(target, session: session)
             let command = try WindowsLiveAdapter().buildAXTreeCommand(
                 process: process, title: title, maxDepth: 16,
                 host: target.host, port: target.port, proxyJump: target.proxyJump)
-            root = try WindowsLiveAdapter.parseAXTreeJSON(run(command))
+            do {
+                root = try WindowsLiveAdapter.parseAXTreeJSON(run(command))
+            } catch {
+                dpiCache.invalidate(sessionId: session.sessionId)
+                throw error
+            }
         default: throw unsupported(session)
         }
         return [node(root, scale: scale)]
@@ -178,7 +222,10 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             let target = try windows(session)
             let scale: Double
             switch mappedAction {
-            case .tap, .swipe: scale = try dpi(target)
+            case .tap, .swipe: scale = try dpi(target, session: session)
+            case .posture:
+                dpiCache.invalidate(sessionId: session.sessionId)
+                scale = 1
             default: scale = 1
             }
             command = try WindowsLiveAdapter().buildInputCommand(
@@ -186,7 +233,13 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 host: target.host, port: target.port, proxyJump: target.proxyJump)
         default: throw unsupported(session)
         }
-        let result = try run(command)
+        let result: Data
+        do {
+            result = try run(command)
+        } catch {
+            dpiCache.invalidate(sessionId: session.sessionId)
+            throw error
+        }
         if session.platform == .macos, String(decoding: result, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) != "ok" {
             throw LiveRuntimeError.ioFailed("No input acknowledgement from the macOS guest. Check the installed helper.")
         }
@@ -516,13 +569,19 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         return try SSHConnectionSpec.parse(target, explicitPort: port, explicitProxyJump: jump)
     }
 
-    private func dpi(_ target: SSHConnectionSpec) throws -> Double {
+    private func dpi(_ target: SSHConnectionSpec, session: LiveSession) throws -> Double {
+        let key = "\(target.canonicalHostString)|\(target.proxyJump ?? "")"
+        if let cached = dpiCache.get(sessionId: session.sessionId, endpointKey: key) {
+            return cached
+        }
         let command = try WindowsLiveAdapter().buildHealthCommand(
             host: target.host, port: target.port, proxyJump: target.proxyJump)
         let health = try WindowsLiveAdapter.parseHealthJSON(run(command))
         guard health.ok, (0.5...8).contains(health.dpiScale) else {
+            dpiCache.invalidate(sessionId: session.sessionId)
             throw LiveRuntimeError.ioFailed("The guest did not report a valid display scale.")
         }
+        dpiCache.set(sessionId: session.sessionId, endpointKey: key, scale: health.dpiScale)
         return health.dpiScale
     }
 

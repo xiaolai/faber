@@ -457,12 +457,50 @@ public struct SSHConnectionSpec: Codable, Equatable, Hashable, Sendable {
 
 /// Safely wraps any `RuntimeCommandSpec` for execution on a remote SSH host via `ssh -o BatchMode=yes`.
 public enum SSHCommandBuilder {
+    /// Default SSH ControlMaster socket directory template (expanded by OpenSSH).
+    public static let controlPathTemplate = "~/.faber/ssh/%C"
+    public static let controlPersistDuration = "10m"
+
+    private static let controlDirLock = NSLock()
+    private nonisolated(unsafe) static var ensuredControlDir = false
+
+    /// Ensures `~/.faber/ssh` exists with mode `0o700` for OpenSSH ControlMaster multiplexing.
+    public static func ensureControlDirectory(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) {
+        let isDefaultHome = (homeDirectory.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL)
+        if isDefaultHome {
+            controlDirLock.lock()
+            if ensuredControlDir {
+                controlDirLock.unlock()
+                return
+            }
+            controlDirLock.unlock()
+        }
+        let dir = homeDirectory.appendingPathComponent(".faber/ssh", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            _ = chmod(dir.path, 0o700)
+            if isDefaultHome {
+                controlDirLock.lock()
+                ensuredControlDir = true
+                controlDirLock.unlock()
+            }
+        } catch {
+            // Leave ensuredControlDir false so a subsequent call can retry; SSH degrades cleanly if unavailable.
+        }
+    }
+
     /// Strict POSIX single-quote escaping: `'foo'\''bar'`.
     public static func shellQuote(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// Wraps `spec` in `ssh -o BatchMode=yes -o ConnectTimeout=8 [-p <port>] [-J <jump>] -- <host> <quoted-cmd>` when `host` is non-nil.
+    /// Wraps `spec` in `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPersist=10m -o ControlPath=~/.faber/ssh/%C [-p <port>] [-J <jump>] -- <host> <quoted-cmd>` when `host` is non-nil.
     public static func wrap(
         _ spec: RuntimeCommandSpec,
         host: String?,
@@ -493,14 +531,18 @@ public enum SSHCommandBuilder {
     }
 
     /// Wraps a pre-formatted remote command string (e.g. `powershell.exe -EncodedCommand <b64>`)
-    /// in `ssh -o BatchMode=yes -o ConnectTimeout=8 [-p <port>] [-J <jump>] -- <host> <remoteCommand>`.
+    /// in `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPersist=10m -o ControlPath=~/.faber/ssh/%C [-p <port>] [-J <jump>] -- <host> <remoteCommand>`.
     public static func wrapRawCommand(
         _ remoteCommand: String,
         target: SSHConnectionSpec
     ) -> RuntimeCommandSpec {
+        ensureControlDirectory()
         var args: [String] = [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=8",
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPersist=\(controlPersistDuration)",
+            "-o", "ControlPath=\(controlPathTemplate)",
         ]
         if let port = target.port {
             args += ["-p", "\(port)"]

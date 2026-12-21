@@ -63,11 +63,35 @@ public enum WebTransportFault: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Per-call options controlling fast vs evidence mode, image omission, format, downscale, and ROI crop.
+public struct WebSnapshotOptions: Sendable, Equatable {
+    public var mode: String
+    public var includeImage: Bool
+    public var imageFormat: String
+    public var scale: Double?
+    public var roi: [Double]?
+
+    public init(
+        mode: String = "evidence",
+        includeImage: Bool = true,
+        imageFormat: String = "png",
+        scale: Double? = nil,
+        roi: [Double]? = nil
+    ) {
+        self.mode = mode
+        self.includeImage = includeImage
+        self.imageFormat = imageFormat
+        self.scale = scale
+        self.roi = roi
+    }
+}
+
 public protocol WebContextTransport: Sendable {
     func open(session: String, url: String, width: Int, height: Int) async throws
     func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws
     func close(session: String) async
     func snapshot(session: String) async throws -> WebPageSnapshot
+    func snapshot(session: String, options: WebSnapshotOptions) async throws -> WebPageSnapshot
     func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot
     func launches() async -> Int
     func dispatches() async -> Int
@@ -78,6 +102,10 @@ public protocol WebContextTransport: Sendable {
 public extension WebContextTransport {
     func navigate(session: String, url: String, width: Int, height: Int, theme: String?) async throws {
         try await open(session: session, url: url, width: width, height: height)
+    }
+
+    func snapshot(session: String, options: WebSnapshotOptions) async throws -> WebPageSnapshot {
+        try await snapshot(session: session)
     }
 
     func close(session: String) async {}

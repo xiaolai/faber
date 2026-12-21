@@ -211,6 +211,12 @@ struct CLIMCPParityGateTests {
                 #expect(items["type"] as? String == "number", "\(path) requires numeric coordinates")
                 #expect(property["minItems"] as? Int == 2)
                 #expect(property["maxItems"] as? Int == 2)
+            } else if path == "faber_inspect.roi" || path == "faber_act.steps.roi" {
+                #expect(items["type"] as? String == "number", "\(path) requires numeric [x,y,w,h]")
+                #expect(property["minItems"] as? Int == 4)
+                #expect(property["maxItems"] as? Int == 4)
+            } else if path == "faber_act.steps" {
+                try checkClosedObject(items, path: path)
             } else {
                 #expect(items["type"] as? String == "string", "\(path) array items.type must be 'string'")
             }

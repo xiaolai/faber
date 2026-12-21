@@ -35,11 +35,37 @@ public struct InspectRequest: Codable, Hashable, Sendable {
     public let timeoutMs: UInt
     /// Opt in so strict legacy clients continue receiving the original wire shape.
     public let includeURLDigest: Bool?
+    /// Optional execution mode (`"fast"` skips double-bracket SSIM/3x DOM walks; `"evidence"` preserves strict verification).
+    public let mode: String?
+    /// When `false`, requests an AX/DOM-only snapshot without capturing or persisting a screenshot.
+    public let includeImage: Bool?
+    /// Optional image encoding format (`"png"`, `"jpeg"`, `"webp"`) for fast exploration captures.
+    public let imageFormat: String?
+    /// Optional downscale factor in `(0.1, 2.0]` for lightweight exploration captures.
+    public let scale: Double?
+    /// Optional logical crop region `[x, y, width, height]`.
+    public let roi: [Double]?
+    /// Optional previous snapshot ID for computing delta responses.
+    public let sinceSnapshot: String?
 
     public init(session: String, epoch: UInt64, interactive: Bool? = nil, depth: UInt? = nil,
-                som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt, includeURLDigest: Bool? = nil) throws {
+                som: Bool? = nil, logs: LogCursor? = nil, timeoutMs: UInt, includeURLDigest: Bool? = nil,
+                mode: String? = nil, includeImage: Bool? = nil, imageFormat: String? = nil,
+                scale: Double? = nil, roi: [Double]? = nil, sinceSnapshot: String? = nil) throws {
         guard faber_inspect_request_v1(!session.isEmpty, UInt64(timeoutMs), Int64(logs?.limit ?? 1)) else {
             throw AgentContractError.invalid("inspect requires a session, positive timeout and a log limit of 1...200")
+        }
+        if let mode, mode != "fast", mode != "evidence" {
+            throw AgentContractError.invalid("inspect mode must be 'fast' or 'evidence'")
+        }
+        if let imageFormat, imageFormat != "png", imageFormat != "jpeg", imageFormat != "webp" {
+            throw AgentContractError.invalid("inspect imageFormat must be 'png', 'jpeg', or 'webp'")
+        }
+        if let scale, !(scale.isFinite && scale >= 0.1 && scale <= 2.0) {
+            throw AgentContractError.invalid("inspect scale must be within 0.1...2.0")
+        }
+        if let roi, !(roi.count == 4 && roi.allSatisfy(\.isFinite) && roi[2] > 0 && roi[3] > 0) {
+            throw AgentContractError.invalid("inspect roi must be [x, y, width, height] with positive size")
         }
         self.session = session
         self.epoch = epoch
@@ -49,6 +75,12 @@ public struct InspectRequest: Codable, Hashable, Sendable {
         self.logs = logs
         self.timeoutMs = timeoutMs
         self.includeURLDigest = includeURLDigest
+        self.mode = mode
+        self.includeImage = includeImage
+        self.imageFormat = imageFormat
+        self.scale = scale
+        self.roi = roi
+        self.sinceSnapshot = sinceSnapshot
     }
 
     public init(from decoder: Decoder) throws {
@@ -57,7 +89,13 @@ public struct InspectRequest: Codable, Hashable, Sendable {
                       interactive: c.decodeIfPresent(Bool.self, forKey: .interactive), depth: c.decodeIfPresent(UInt.self, forKey: .depth),
                       som: c.decodeIfPresent(Bool.self, forKey: .som), logs: c.decodeIfPresent(LogCursor.self, forKey: .logs),
                       timeoutMs: c.decode(UInt.self, forKey: .timeoutMs),
-                      includeURLDigest: c.decodeIfPresent(Bool.self, forKey: .includeURLDigest))
+                      includeURLDigest: c.decodeIfPresent(Bool.self, forKey: .includeURLDigest),
+                      mode: c.decodeIfPresent(String.self, forKey: .mode),
+                      includeImage: c.decodeIfPresent(Bool.self, forKey: .includeImage),
+                      imageFormat: c.decodeIfPresent(String.self, forKey: .imageFormat),
+                      scale: c.decodeIfPresent(Double.self, forKey: .scale),
+                      roi: c.decodeIfPresent([Double].self, forKey: .roi),
+                      sinceSnapshot: c.decodeIfPresent(String.self, forKey: .sinceSnapshot))
     }
 }
 

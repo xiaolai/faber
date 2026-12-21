@@ -27,6 +27,7 @@ public struct TargetProvisioner: Sendable {
     public var windowsISOResolver: WindowsISOResolver
     public var resolveOfficialISO: (@Sendable () throws -> WindowsISOResolution)?
     public var loadESDCatalog: (@Sendable () throws -> String)?
+    public var playwrightCacheDirectories: [URL]?
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -36,7 +37,8 @@ public struct TargetProvisioner: Sendable {
         runnersConfigURL: URL? = nil,
         availableBytes: (@Sendable () -> Int64)? = nil,
         clock: (@Sendable () -> String)? = nil,
-        windowsISOResolver: WindowsISOResolver = WindowsISOResolver()
+        windowsISOResolver: WindowsISOResolver = WindowsISOResolver(),
+        playwrightCacheDirectories: [URL]? = nil
     ) {
         self.executor = executor
         let selectedRoot = (vmRoot ?? LocalVMManager.defaultVMRootDirectory).standardizedFileURL
@@ -53,6 +55,7 @@ public struct TargetProvisioner: Sendable {
         self.windowsISOResolver = windowsISOResolver
         self.resolveOfficialISO = nil
         self.loadESDCatalog = nil
+        self.playwrightCacheDirectories = playwrightCacheDirectories
     }
 
     public static func requiredHeadroomBytes(platform: String, activeHeavyClones: Int) -> Int64 {
@@ -217,6 +220,48 @@ public struct TargetProvisioner: Sendable {
 
     // MARK: - Platforms
 
+    /// Detects cached Playwright browser installations under `PLAYWRIGHT_BROWSERS_PATH`,
+    /// `~/Library/Caches/ms-playwright`, and `~/.cache/ms-playwright`.
+    public static func detectCachedPlaywrightBrowsers(
+        searchDirectories: [URL]? = nil
+    ) -> (chromium: Bool, webkit: Bool, matchedDirectory: String?) {
+        let fm = FileManager.default
+        let home: URL = {
+            if let envHome = ProcessInfo.processInfo.environment["HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !envHome.isEmpty {
+                return URL(fileURLWithPath: envHome, isDirectory: true)
+            }
+            return fm.homeDirectoryForCurrentUser
+        }()
+        let bases: [URL] = searchDirectories ?? {
+            var list: [URL] = []
+            if let env = ProcessInfo.processInfo.environment["PLAYWRIGHT_BROWSERS_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !env.isEmpty, env != "0" {
+                list.append(URL(fileURLWithPath: env, isDirectory: true))
+            }
+            list.append(home.appendingPathComponent("Library/Caches/ms-playwright", isDirectory: true))
+            list.append(home.appendingPathComponent(".cache/ms-playwright", isDirectory: true))
+            return list
+        }()
+
+        var hasChromium = false
+        var hasWebKit = false
+        var matched: String?
+        for base in bases {
+            guard let items = try? fm.contentsOfDirectory(atPath: base.path) else { continue }
+            for name in items {
+                if name.hasPrefix("chromium-") || name.hasPrefix("chromium_headless_shell-") {
+                    hasChromium = true
+                    matched = matched ?? base.path
+                } else if name.hasPrefix("webkit-") {
+                    hasWebKit = true
+                    matched = matched ?? base.path
+                }
+            }
+        }
+        return (hasChromium, hasWebKit, matched)
+    }
+
     private func provisionWeb(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
         guard let root = sourceRoot else {
             return make(status: "infra", platform: "web", name: name, channel: channel, source: "pins", steps: [],
@@ -232,12 +277,38 @@ public struct TargetProvisioner: Sendable {
                         remediation: "stacks/web/pins.lock.json has no runtimePins.playwright.", exitCode: 3)
         }
         let version = playwright.hasPrefix("v") ? String(playwright.dropFirst()) : playwright
+        let cached = Self.detectCachedPlaywrightBrowsers(searchDirectories: playwrightCacheDirectories)
+        var missing: [String] = []
+        if !cached.chromium { missing.append("chromium") }
+        if !cached.webkit { missing.append("webkit") }
+        if missing.isEmpty {
+            let step = TargetProvisionStep(
+                id: "playwright-cache-hit",
+                detail: "Reusing cached Playwright Chromium and WebKit from \(cached.matchedDirectory ?? "ms-playwright").",
+                command: nil,
+                state: execute ? "done" : "planned"
+            )
+            return make(
+                status: execute ? "provisioned" : "planned",
+                platform: "web", name: name, channel: channel, source: "cache", steps: [step],
+                artifact: "playwright@\(version)", remediation: nil,
+                exitCode: 0
+            )
+        }
         let spec = RuntimeCommandSpec(
             executable: "npx",
-            arguments: ["--yes", "playwright@\(version)", "install", "chromium", "webkit"]
+            arguments: ["--yes", "playwright@\(version)", "install"] + missing
         )
         var steps: [TargetProvisionStep] = []
-        let ok = perform(spec, id: "playwright-install", detail: "Install pinned Playwright Chromium and WebKit \(version).", steps: &steps, execute: execute)
+        if cached.chromium || cached.webkit {
+            steps.append(TargetProvisionStep(
+                id: "playwright-cache-hit",
+                detail: "Reusing cached \(cached.chromium ? "Chromium" : "WebKit") from \(cached.matchedDirectory ?? "ms-playwright").",
+                command: nil,
+                state: "done"
+            ))
+        }
+        let ok = perform(spec, id: "playwright-install", detail: "Install pinned Playwright \(missing.joined(separator: ", ")) \(version).", steps: &steps, execute: execute)
         return make(
             status: ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "web", name: name, channel: channel, source: "pins", steps: steps,

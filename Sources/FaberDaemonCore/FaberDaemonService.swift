@@ -214,6 +214,29 @@ struct TargetUpdate {
     let perform: () throws -> Void
 }
 
+struct PersistBuffer: Sendable {
+    let clean: Data
+    let cleanSHA256: String
+    let som: Data?
+    let somSHA256: String?
+    let px: [Int]
+}
+
+struct TreeOnlySnapshot: Codable, Sendable {
+    let session: String
+    let epoch: UInt64
+    let snapshot: String
+    let revision: UInt64
+    let platform: FaberPlatform
+    let routeObserved: String?
+    let settle: ActReceipt.Settle
+    let nodes: [InspectNode]
+    let logs: InspectLogs?
+    var includeImage: Bool = false
+    var imageOmitted: Bool = true
+    var consistency: InspectObservation.Consistency = .instrumented
+}
+
 /// A driver returns the actual runtime identity. It must throw on unverified
 /// shutdown and must never re-dispatch input after a lost acknowledgement.
 protocol SessionRuntime: Sendable {
@@ -223,6 +246,8 @@ protocol SessionRuntime: Sendable {
     func discardStart(_ live: LiveSession) throws
     func stop(_ session: Session) throws -> StopOutcome
     func inspect(_ request: InspectRequest, session: Session) throws -> InspectObservation
+    func inspectTreeOnly(_ request: InspectRequest, session: Session) throws -> TreeOnlySnapshot
+    func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer?
     func act(_ request: ActRequest, session: Session, previous: InspectObservation) throws -> ActReceipt
     func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate
 }
@@ -235,6 +260,23 @@ extension SessionRuntime {
     func checkpoint(_ operation: CheckpointOperation, session: Session, tag: String) throws {
         throw JSONRPCError.offline("The driver does not support this checkpoint operation.")
     }
+
+    func inspectTreeOnly(_ request: InspectRequest, session: Session) throws -> TreeOnlySnapshot {
+        let obs = try inspect(request, session: session)
+        return TreeOnlySnapshot(
+            session: obs.session,
+            epoch: obs.epoch,
+            snapshot: obs.snapshot,
+            revision: obs.revision,
+            platform: obs.platform,
+            routeObserved: obs.routeObserved,
+            settle: obs.settle,
+            nodes: obs.nodes,
+            logs: obs.logs
+        )
+    }
+
+    func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer? { nil }
 
     // Drivers with no separate runtime registry need no compensating write.
     func discardStart(_ live: LiveSession) throws {}
@@ -281,8 +323,47 @@ final class DaemonRouter: Sendable {
     let linuxRefreshErrors = Mutex<[String: String]>([:])
     let evictionError = Mutex<String?>(nil)
     let mobileIdentity = MobileRuntimeIdentity()
+    private struct RecentSnapshot: Sendable {
+        let snapshot: String
+        let routeObserved: String?
+        let nodes: [InspectNode]
+    }
     private let previewing = Mutex<Set<String>>([])
+    // Tracks queued/active agent RPCs per session so Live Wall preview yields cleanly.
+    private let activeAgentRequests = Mutex<[String: Int]>([:])
+    // Bounded ring of recent snapshots per session for `sinceSnapshot` delta responses.
+    private let recentSnapshots = Mutex<[String: [RecentSnapshot]]>([:])
     private let boot = DispatchTime.now().uptimeNanoseconds
+
+    func withAgentPriority<T>(_ sessionId: String, _ body: () throws -> T) rethrows -> T {
+        activeAgentRequests.withLock { $0[sessionId, default: 0] += 1 }
+        defer {
+            activeAgentRequests.withLock { map in
+                let next = (map[sessionId] ?? 1) - 1
+                if next <= 0 { map.removeValue(forKey: sessionId) } else { map[sessionId] = next }
+            }
+        }
+        return try body()
+    }
+
+    func hasActiveAgentRequest(_ sessionId: String) -> Bool {
+        activeAgentRequests.withLock { ($0[sessionId] ?? 0) > 0 }
+    }
+
+    private func recordSnapshot(sessionId: String, snapshot: String, routeObserved: String?, nodes: [InspectNode]) {
+        recentSnapshots.withLock { map in
+            var list = map[sessionId] ?? []
+            list.append(RecentSnapshot(snapshot: snapshot, routeObserved: routeObserved, nodes: nodes))
+            if list.count > 8 { list.removeFirst(list.count - 8) }
+            map[sessionId] = list
+        }
+    }
+
+    private func findSnapshot(sessionId: String, snapshot: String) -> RecentSnapshot? {
+        recentSnapshots.withLock { map in
+            map[sessionId]?.last(where: { $0.snapshot == snapshot })
+        }
+    }
     // Serialize changes to one surface without holding a global lock during I/O.
     private let lanes = Mutex<[String: (lock: NSLock, users: Int)]>([:])
     // Two session IDs can name the same VM. Keep the last-owner decision
@@ -656,7 +737,8 @@ final class DaemonRouter: Sendable {
             // Includes idempotent replays and previously registered session-owned frames.
             return try ledger.captureDesignEvidence(request, artifactStore: artifacts)
         }
-        return try serialized(id) {
+        return try withAgentPriority(id) {
+            try serialized(id) {
             guard try ledger.designCaptureBinding(request) == id else {
                 return try ledger.captureDesignEvidence(request, artifactStore: artifacts)
             }
@@ -675,7 +757,8 @@ final class DaemonRouter: Sendable {
                     defer { governor.touch(governorGuestKey(forSession: id)) }
                     let inspect = try InspectRequest(session: id, epoch: live.epoch, timeoutMs: 10_000)
                     let observation = try runtime.inspect(inspect, session: live)
-                    try persist(observation, in: live)
+                    let buffered = runtime.takePersistBuffer(session: id, snapshot: observation.snapshot)
+                    try persist(observation, in: live, buffer: buffered)
                     ref = observation.snapshot
                 } catch {
                     throw DesignContractError.domain(code: .missingEvidence, message: "Live inspection failed.",
@@ -684,6 +767,7 @@ final class DaemonRouter: Sendable {
             }
             return try ledger.captureDesignEvidence(request, artifactStore: artifacts,
                 liveSnapshot: .init(session: id, epoch: live.epoch, ref: ref))
+            }
         }
     }
 
@@ -927,7 +1011,8 @@ final class DaemonRouter: Sendable {
               ["this", "single", "visible", "all"].contains(try fields["scope"]?.decode(String.self) ?? "single")
         else { throw JSONRPCError.invalid("Unsupported target setting or scope") }
         let posture = try fields["posture"]?.decode(FaberPosture.self)
-        return try serialized(id) {
+        return try withAgentPriority(id) {
+            try serialized(id) {
             defer { governor.touch(governorGuestKey(forSession: id)) }
             guard let current = try ledger.sessions().first(where: { $0.session == id }) else {
                 throw JSONRPCError.invalid("Unknown session")
@@ -966,7 +1051,9 @@ final class DaemonRouter: Sendable {
                 pending = Self.unverifiedMobileSettings(pending, fields: fields, observation: observation,
                     session: updated, bundleID: guest.metadata["bundleId"])
             }
-            return (observation, try persist(observation, in: updated), pending, linux)
+            let buffered = runtime.takePersistBuffer(session: id, snapshot: observation.snapshot)
+            return (observation, try persist(observation, in: updated, buffer: buffered), pending, linux)
+            }
         }
     }
 
@@ -998,8 +1085,20 @@ final class DaemonRouter: Sendable {
     }
 
     private func withSession(_ id: String, method: String, value: JSONValue) throws -> JSONValue {
-        try serialized(id) {
-            defer { governor.touch(governorGuestKey(forSession: id)) }
+        let isInteractiveAgentMethod = ["act", "inspect", "console.input", "preview.input"].contains(method)
+        let execute: () throws -> JSONValue = {
+            try self.serialized(id) {
+                defer { self.governor.touch(self.governorGuestKey(forSession: id)) }
+                return try self.withSessionLocked(id, method: method, value: value)
+            }
+        }
+        if isInteractiveAgentMethod {
+            return try withAgentPriority(id, execute)
+        }
+        return try execute()
+    }
+
+    private func withSessionLocked(_ id: String, method: String, value: JSONValue) throws -> JSONValue {
             // Resolve durable outcomes even for stopped sessions. A new action
             // cannot be reserved without a live, current snapshot.
             if method == "act" {
@@ -1126,12 +1225,54 @@ final class DaemonRouter: Sendable {
                 let request = try value.decode(InspectRequest.self)
                 guard request.epoch == current.epoch else { throw AgentFailure(code: .staleRef, message: "Epoch changed.") }
                 try requireCapability(.inspect, for: current)
+                if request.includeImage == false {
+                    let treeOnly = try runtime.inspectTreeOnly(request, session: current)
+                    let base = request.sinceSnapshot.flatMap { findSnapshot(sessionId: id, snapshot: $0) }
+                    recordSnapshot(sessionId: id, snapshot: treeOnly.snapshot, routeObserved: treeOnly.routeObserved, nodes: treeOnly.nodes)
+                    if let since = request.sinceSnapshot, let base {
+                        let delta = SnapshotDelta.compute(
+                            baseSnapshot: since,
+                            baseRoute: base.routeObserved,
+                            baseNodes: base.nodes,
+                            snapshot: treeOnly.snapshot,
+                            epoch: treeOnly.epoch,
+                            routeObserved: treeOnly.routeObserved,
+                            currentNodes: treeOnly.nodes
+                        )
+                        return try JSONValue(encoding: delta)
+                    }
+                    var encoded = try JSONValue(encoding: treeOnly)
+                    if request.sinceSnapshot != nil, case .object(var dict) = encoded {
+                        dict["deltaFallback"] = .string("base_not_found")
+                        encoded = .object(dict)
+                    }
+                    return encoded
+                }
                 let observation = try runtime.inspect(request, session: current)
-                try persist(observation, in: current)
-                return try JSONValue(encoding: observation)
+                let buffered = runtime.takePersistBuffer(session: id, snapshot: observation.snapshot)
+                try persist(observation, in: current, buffer: buffered)
+                let base = request.sinceSnapshot.flatMap { findSnapshot(sessionId: id, snapshot: $0) }
+                recordSnapshot(sessionId: id, snapshot: observation.snapshot, routeObserved: observation.routeObserved, nodes: observation.nodes)
+                if let since = request.sinceSnapshot, let base {
+                    let delta = SnapshotDelta.compute(
+                        baseSnapshot: since,
+                        baseRoute: base.routeObserved,
+                        baseNodes: base.nodes,
+                        snapshot: observation.snapshot,
+                        epoch: observation.epoch,
+                        routeObserved: observation.routeObserved,
+                        currentNodes: observation.nodes
+                    )
+                    return try JSONValue(encoding: delta)
+                }
+                var encoded = try JSONValue(encoding: observation)
+                if request.sinceSnapshot != nil, case .object(var dict) = encoded {
+                    dict["deltaFallback"] = .string("base_not_found")
+                    encoded = .object(dict)
+                }
+                return encoded
             default: throw JSONRPCError(code: -32601, message: "Method not found")
             }
-        }
     }
 
     // Managed Linux clients also change independently of daemon input (dialogs,
@@ -1182,6 +1323,11 @@ final class DaemonRouter: Sendable {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var failures = 0
             while let self {
+                // Yield immediately to queued/active agent `act` or `inspect` RPCs.
+                if self.hasActiveAgentRequest(id) {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    continue
+                }
                 do {
                     let sampled = try self.serialized(id) { () throws -> Bool? in
                         guard self.media.hasSubscribers(session: id), let sessions = self.runtime as? RuntimeSessions,
@@ -1224,22 +1370,50 @@ final class DaemonRouter: Sendable {
     }
 
     @discardableResult
-    private func persist(_ observation: InspectObservation, in session: Session, previewOnly: Bool = false) throws -> String {
+    private func persist(_ observation: InspectObservation, in session: Session, previewOnly: Bool = false, buffer: PersistBuffer? = nil) throws -> String {
         guard faber_capture_identity_v1(observation.session == session.session, !observation.snapshot.isEmpty,
               observation.epoch == session.epoch, observation.platform == session.platform, true) else { throw JSONRPCError.offline("Mismatched capture identity") }
         let frame = observation.frame
-        let bytes = try Data(contentsOf: URL(fileURLWithPath: frame.clean.image))
-        guard bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.payloadTooLarge }
-        guard let size = LayerNormalizer.rasterDimensions(from: bytes),
-              let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
-              [Int(width), Int(height)] == frame.clean.px,
-              bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
-            throw JSONRPCError.offline("Invalid capture or frame dimensions")
+        let bytes: Data
+        let cleanDigest: String
+        let width: UInt16
+        let height: UInt16
+        if let buffer, buffer.px == frame.clean.px {
+            bytes = buffer.clean
+            cleanDigest = buffer.cleanSHA256
+            guard bytes.count <= MediaFrameHeader.maxPayloadSize,
+                  let w = UInt16(exactly: buffer.px[0]), let h = UInt16(exactly: buffer.px[1]),
+                  bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                throw JSONRPCError.offline("Invalid capture or frame dimensions")
+            }
+            width = w
+            height = h
+        } else {
+            bytes = try Data(contentsOf: URL(fileURLWithPath: frame.clean.image))
+            guard bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.payloadTooLarge }
+            guard let size = LayerNormalizer.rasterDimensions(from: bytes),
+                  let w = UInt16(exactly: size.width), let h = UInt16(exactly: size.height),
+                  [Int(w), Int(h)] == frame.clean.px,
+                  bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                throw JSONRPCError.offline("Invalid capture or frame dimensions")
+            }
+            width = w
+            height = h
+            cleanDigest = ArtifactStore.sha256(bytes)
         }
         try ledger.recordCaptureKind(frame.captureKind, session: session)
-        let clean = try artifacts.put(bytes)
+        let clean = try artifacts.put(bytes, knownDigest: cleanDigest)
         if !previewOnly {
-            let som = try frame.som.map { try artifacts.put(Data(contentsOf: URL(fileURLWithPath: $0.image))) }
+            let som: String?
+            if let somFrame = frame.som {
+                if let buffer, let somBytes = buffer.som, let somSHA = buffer.somSHA256 {
+                    som = try artifacts.put(somBytes, knownDigest: somSHA)
+                } else {
+                    som = try artifacts.put(Data(contentsOf: URL(fileURLWithPath: somFrame.image)))
+                }
+            } else {
+                som = nil
+            }
             let tree = try artifacts.put(JSONEncoder().encode(observation))
             try ledger.saveSnapshot(observation, cleanSHA256: clean, somSHA256: som, treeSHA256: tree)
         }

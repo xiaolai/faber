@@ -231,9 +231,12 @@ struct WindowsLiveAdapterTests {
             proxyJump: "m4-runner"
         )
         #expect(cmd.executable == "/usr/bin/ssh")
-        #expect(cmd.arguments.prefix(10) == [
+        #expect(cmd.arguments.prefix(16) == [
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=8",
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPersist=10m",
+            "-o", "ControlPath=~/.faber/ssh/%C",
             "-p", "2222",
             "-J", "m4-runner",
             "--", "faber@127.0.0.1",
