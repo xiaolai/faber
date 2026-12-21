@@ -375,7 +375,19 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
             dpr = (reported.isFinite && reported > 0) ? reported : 1
         } else if allowClipped {
             let base = (reported.isFinite && reported > 0) ? reported : 1
-            dpr = base * ((effectiveScale.isFinite && effectiveScale > 0) ? effectiveScale : 1)
+            let resolvedScale = (effectiveScale.isFinite && effectiveScale > 0) ? effectiveScale : 1
+            let targetDPR = base * resolvedScale
+            if let roi = (object["roi"] as? [Any])?.compactMap(doubleValue), roi.count == 4 {
+                guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+                      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                      let px = properties[kCGImagePropertyPixelWidth] as? Int,
+                      let py = properties[kCGImagePropertyPixelHeight] as? Int,
+                      abs(Double(px) - roi[2] * targetDPR) <= 2.5,
+                      abs(Double(py) - roi[3] * targetDPR) <= 2.5 else {
+                    throw WebTransportFault.unavailable("Web ROI capture dimensions do not match requested ROI.")
+                }
+            }
+            dpr = targetDPR
         } else {
             switch AdapterWorkflow.bridgeGeometry(
                 width: object["cssWidth"] != nil, height: object["cssHeight"] != nil,
@@ -772,10 +784,10 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     async function describe(entry, opts = {}) {
       const sample = await sampleDOM(entry.page, (o) => grab(entry, o), opts);
       const cookies = await entry.context.cookies();
-      const clipped = (Array.isArray(opts.roi) && opts.roi.length === 4) ||
-        (typeof opts.scale === 'number' && opts.scale > 0 && opts.scale !== 1);
+      const roi = Array.isArray(opts.roi) && opts.roi.length === 4 ? opts.roi : null;
+      const clipped = roi !== null || (typeof opts.scale === 'number' && opts.scale > 0 && opts.scale !== 1);
       const captureScale = (typeof opts.scale === 'number' && opts.scale > 0) ? opts.scale : 1;
-      return { ok: true, ...sample, clipped, captureScale, cookies, ...entry.drainLogs(), launches };
+      return { ok: true, ...sample, clipped, captureScale, roi, cookies, ...entry.drainLogs(), launches };
     }
     async function handle(msg) {
       if (msg.op === 'stats') return { ok: true, launches, clicks };

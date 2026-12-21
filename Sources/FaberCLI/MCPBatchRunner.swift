@@ -266,9 +266,16 @@ enum MCPBatchRunner {
                 }
             }
             if isError {
-                summary["error"] = errorMessage(from: parsed, fallback: "action failed")
+                let errText = errorMessage(from: parsed, fallback: "action failed")
+                summary["error"] = errText
+                if errText.contains("Unknown session") || errText.contains("Session stopped") || errText.contains("No active daemon session") {
+                    currentSnapshot = nil
+                    currentEpoch = nil
+                    lastObservation = nil
+                    MCPSessionCache.shared.invalidate(targetOrSession: target)
+                }
                 allOK = false
-                haltedReason = summary["error"] as? String
+                haltedReason = errText
             }
             summaries.append(summary)
             if isError && stopOnError { break }

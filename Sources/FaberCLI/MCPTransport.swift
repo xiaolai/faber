@@ -9,6 +9,7 @@ import Foundation
 
 enum MCPTargetLanes {
     private static let lock = NSLock()
+    private static let globalBarrierQueue = DispatchQueue(label: "review.faber.mcp.global-barrier", qos: .userInitiated)
     private nonisolated(unsafe) static var lanes: [String: (queue: DispatchQueue, lock: NSLock, users: Int)] = [:]
 
     /// Serializes synchronous calls targeting the same lane key while allowing unrelated targets to run concurrently.
@@ -34,10 +35,26 @@ enum MCPTargetLanes {
     }
 
     /// Dispatches work strictly FIFO within `key` (preserving read-after-write ordering for bursts on one target/store)
-    /// while executing distinct lanes concurrently on `concurrentQueue`.
+    /// while executing distinct target lanes concurrently on `concurrentQueue`.
+    /// When `key == "global:mutating"` or `"target:__default__"`, acts as a barrier waiting for in-flight lanes to drain.
     static func enqueue(lane key: String?, on concurrentQueue: DispatchQueue, _ work: @escaping @Sendable () -> Void) {
         guard let key else {
             concurrentQueue.async(execute: work)
+            return
+        }
+        if key == "global:mutating" || key == "target:__default__" {
+            let pendingQueues: [DispatchQueue] = lock.withLock {
+                lanes.values.map(\.queue)
+            }
+            globalBarrierQueue.async {
+                let drain = DispatchGroup()
+                for q in pendingQueues {
+                    drain.enter()
+                    q.async { drain.leave() }
+                }
+                drain.wait()
+                work()
+            }
             return
         }
         let queue: DispatchQueue = lock.withLock {

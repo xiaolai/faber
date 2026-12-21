@@ -467,7 +467,7 @@
   "Sources/FaberCLI/MCPBatchRunner.swift": {
     "reason": "Sequences declarative MCP batch steps over existing faber_act and faber_inspect dispatches with zero retry on OUTCOME_UNKNOWN.",
     "role": "transport",
-    "sha256": "57512dd2de7deb2c58b0275e39d7642679514019492d0b201d4f54a9d1f1cca5"
+    "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
@@ -477,12 +477,12 @@
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
     "role": "adapter",
-    "sha256": "a848604beb7bdd2457dee0ea24dac65c57b3e095531e88935ffad8134dc43589"
+    "sha256": "b90a3bb7efb8df5cafae2a8b5011f961cf9a4cccdfcc4db20f9896a6d0b3f3e8"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
     "role": "transport",
-    "sha256": "55ac5345b43f8c592dcb82ff95ac96d0cca89412610e77860c28793e546b67d9"
+    "sha256": "4fe2f349f9f3395f72ec92c958b0e084ab88dbe7d812e3df3c16a0724b6f0145"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
@@ -492,7 +492,7 @@
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
-    "sha256": "24d5548d20a12c255b49ffbb01f4eebe1958a731aa42b061b231eb042f3a580e"
+    "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
@@ -1442,7 +1442,7 @@
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
     "reason": "Browser process and script transport. Rust validates scale, engine selection and session state.",
     "role": "adapter",
-    "sha256": "c634bb0cddfd56c50b5f0bb8a6c2e782d42993bdd14638ba0976484a4d3705ae"
+    "sha256": "f852d09eb9f2786f3d4b4c0e1d2411af88c5019d3ff0b853dda4fafde5bdefe2"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",

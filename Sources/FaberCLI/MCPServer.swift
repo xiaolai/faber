@@ -285,7 +285,7 @@ enum MCPServer {
                let target = MCPTransport.nonEmptyString(arguments["target"] ?? arguments["id"]),
                let content = result["content"] as? [[String: Any]],
                let text = content.first?["text"] as? String,
-               (text.contains("STALE_REF") || text.contains("Unknown session") || text.contains("Session stopped")) {
+               (text.contains("STALE_REF") || text.contains("Unknown session") || text.contains("Session stopped") || text.contains("No active daemon session")) {
                 MCPSessionCache.shared.invalidate(targetOrSession: target)
                 MCPReadCache.shared.invalidate(scope: "inspect:\(target)")
             }

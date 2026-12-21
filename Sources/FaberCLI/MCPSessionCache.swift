@@ -16,7 +16,7 @@ final class MCPSessionCache: @unchecked Sendable {
     private var entries: [String: Entry] = [:]
     private let defaultTTL: Duration
 
-    init(defaultTTL: Duration = .seconds(5)) {
+    init(defaultTTL: Duration = .seconds(2)) {
         self.defaultTTL = defaultTTL
     }
 
@@ -57,8 +57,11 @@ final class MCPSessionCache: @unchecked Sendable {
     func invalidate(targetOrSession: String) {
         lock.withLock {
             let removed = entries.removeValue(forKey: targetOrSession)
-            if let session = removed?.summary.session {
-                entries = entries.filter { $0.value.summary.session != session }
+            let sessionToClear = removed?.summary.session
+            entries = entries.filter { key, entry in
+                if let sessionToClear, entry.summary.session == sessionToClear { return false }
+                if entry.summary.session == targetOrSession || entry.summary.targetId == targetOrSession { return false }
+                return key != targetOrSession
             }
         }
     }
