@@ -20,11 +20,15 @@ public actor WebDriver: SurfaceDriver {
     private var changes: [String: UUID] = [:]
     private var snapshotSerial: UInt64 = 0
     private var persistBuffers: [String: (clean: Data, cleanSHA256: String, som: Data?, somSHA256: String?, px: [Int])] = [:]
+    private var persistBufferOrder: [String] = []
+    private static let maxPersistBuffers = 8
     public private(set) var lastPills: [SetOfMarkRenderer.Pill] = []
 
     /// Consumes pre-hashed PNG bytes retained in memory during `inspect` so callers avoid disk re-reads and re-hashing.
     package func takePersistBuffer(session: String, snapshot: String) -> (clean: Data, cleanSHA256: String, som: Data?, somSHA256: String?, px: [Int])? {
-        persistBuffers.removeValue(forKey: "\(session)|\(snapshot)")
+        let key = "\(session)|\(snapshot)"
+        persistBufferOrder.removeAll { $0 == key }
+        return persistBuffers.removeValue(forKey: key)
     }
 
     public init(transport: any WebContextTransport, artifacts: URL, now: @escaping @Sendable () -> Date = { Date() }) {
@@ -67,6 +71,9 @@ public actor WebDriver: SurfaceDriver {
     public func close(session: String) async {
         changes[session] = nil
         sessions.removeValue(forKey: session)
+        let prefix = "\(session)|"
+        persistBuffers = persistBuffers.filter { !$0.key.hasPrefix(prefix) }
+        persistBufferOrder.removeAll { $0.hasPrefix(prefix) }
         await transport.close(session: session)
     }
 
@@ -128,7 +135,11 @@ public actor WebDriver: SurfaceDriver {
         // Assign refs before filtering. The live probe always walks the full tree.
         let tree = try AXNormalizer.normalize(page.nodes)
         let nodes = AXNormalizer.filtered(tree, for: request)
-        let toPx = [scale, 0, 0, scale, 0, 0]
+        let toPx: [Double] = if let roi = request.roi, roi.count == 4 {
+            [scale, 0, 0, scale, -roi[0] * scale, -roi[1] * scale]
+        } else {
+            [scale, 0, 0, scale, 0, 0]
+        }
         let directory = artifacts.appendingPathComponent(request.session, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let serial = BrowserRuntime.epoch(current: snapshotSerial, supplied: nil),
@@ -154,9 +165,15 @@ public actor WebDriver: SurfaceDriver {
         }
         snapshotSerial = serial
         let snapshot = "p\(snapshotSerial)"
-        // Keep bounded in-memory buffer for immediate daemon persist (zero disk re-read / re-hash).
-        if persistBuffers.count > 16 { persistBuffers.removeAll(keepingCapacity: true) }
-        persistBuffers["\(request.session)|\(snapshot)"] = (page.png, cleanSHA256, somBytes, somSHA256, px)
+        // FIFO-bounded in-memory buffer for immediate daemon persist (zero disk re-read / re-hash).
+        let bufKey = "\(request.session)|\(snapshot)"
+        persistBufferOrder.removeAll { $0 == bufKey }
+        persistBufferOrder.append(bufKey)
+        persistBuffers[bufKey] = (page.png, cleanSHA256, somBytes, somSHA256, px)
+        while persistBufferOrder.count > Self.maxPersistBuffers {
+            let evicted = persistBufferOrder.removeFirst()
+            persistBuffers.removeValue(forKey: evicted)
+        }
         let binding = Binding(
             epoch: session.epoch,
             snapshot: snapshot,

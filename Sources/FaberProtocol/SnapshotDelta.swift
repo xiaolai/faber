@@ -73,6 +73,22 @@ public struct SnapshotDelta: Codable, Equatable, Sendable {
         return "\(node.role)|\(node.name)"
     }
 
+    /// Assigns strictly unique keys across a node list using per-base-key occurrence ordinals
+    /// so duplicate `role|name` nodes never collide or mask removals.
+    private static func keyedNodes(_ nodes: [InspectNode]) -> [(key: String, node: InspectNode)] {
+        var counts: [String: Int] = [:]
+        var result: [(String, InspectNode)] = []
+        result.reserveCapacity(nodes.count)
+        for node in nodes {
+            let base = identityKey(for: node)
+            let occurrence = counts[base, default: 0]
+            counts[base] = occurrence + 1
+            let uniqueKey = occurrence == 0 ? base : "\(base)#\(occurrence)"
+            result.append((uniqueKey, node))
+        }
+        return result
+    }
+
     /// Computes a deterministic delta from `base` nodes/route to `current` nodes/route.
     public static func compute(
         baseSnapshot: String,
@@ -83,24 +99,26 @@ public struct SnapshotDelta: Codable, Equatable, Sendable {
         routeObserved: String?,
         currentNodes: [InspectNode]
     ) -> SnapshotDelta {
+        let keyedBase = keyedNodes(baseNodes)
+        let keyedCurrent = keyedNodes(currentNodes)
+
         var baseMap: [String: InspectNode] = [:]
-        baseMap.reserveCapacity(baseNodes.count)
-        for node in baseNodes {
-            baseMap[identityKey(for: node)] = node
+        baseMap.reserveCapacity(keyedBase.count)
+        for entry in keyedBase {
+            baseMap[entry.key] = entry.node
         }
 
-        var currentMap: [String: InspectNode] = [:]
-        currentMap.reserveCapacity(currentNodes.count)
-        for node in currentNodes {
-            currentMap[identityKey(for: node)] = node
+        var currentKeys = Set<String>()
+        currentKeys.reserveCapacity(keyedCurrent.count)
+        for entry in keyedCurrent {
+            currentKeys.insert(entry.key)
         }
 
         var added: [InspectNode] = []
         var modified: [InspectNodeChange] = []
         var unchanged = 0
 
-        for node in currentNodes {
-            let key = identityKey(for: node)
+        for (key, node) in keyedCurrent {
             guard let prev = baseMap[key] else {
                 added.append(node)
                 continue
@@ -129,9 +147,8 @@ public struct SnapshotDelta: Codable, Equatable, Sendable {
             }
         }
 
-        let removed = baseNodes.compactMap { node -> String? in
-            let key = identityKey(for: node)
-            return currentMap[key] == nil ? key : nil
+        let removed = keyedBase.compactMap { key, _ in
+            currentKeys.contains(key) ? nil : key
         }
 
         return SnapshotDelta(

@@ -369,8 +369,13 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         let dpr: Double
         let width = doubleValue(object["cssWidth"]), height = doubleValue(object["cssHeight"])
         let reported = doubleValue(object["dpr"]) ?? 1
+        let allowClipped = (object["clipped"] as? Bool) == true
+        let effectiveScale = doubleValue(object["captureScale"]) ?? 1
         if allowEmptyImage {
             dpr = (reported.isFinite && reported > 0) ? reported : 1
+        } else if allowClipped {
+            let base = (reported.isFinite && reported > 0) ? reported : 1
+            dpr = base * ((effectiveScale.isFinite && effectiveScale > 0) ? effectiveScale : 1)
         } else {
             switch AdapterWorkflow.bridgeGeometry(
                 width: object["cssWidth"] != nil, height: object["cssHeight"] != nil,
@@ -767,7 +772,10 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     async function describe(entry, opts = {}) {
       const sample = await sampleDOM(entry.page, (o) => grab(entry, o), opts);
       const cookies = await entry.context.cookies();
-      return { ok: true, ...sample, cookies, ...entry.drainLogs(), launches };
+      const clipped = (Array.isArray(opts.roi) && opts.roi.length === 4) ||
+        (typeof opts.scale === 'number' && opts.scale > 0 && opts.scale !== 1);
+      const captureScale = (typeof opts.scale === 'number' && opts.scale > 0) ? opts.scale : 1;
+      return { ok: true, ...sample, clipped, captureScale, cookies, ...entry.drainLogs(), launches };
     }
     async function handle(msg) {
       if (msg.op === 'stats') return { ok: true, launches, clicks };
@@ -852,18 +860,28 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
       try { if (browser) await browser.close().catch(() => {}); } catch (e) {}
       process.exit(0);
     });
-    // Per-session Promise chains eliminate cross-session head-of-line blocking.
+    // Per-session Promise chains eliminate cross-session head-of-line blocking,
+    // while session-less global ops act as a barrier over all active session chains.
     const sessionChains = new Map();
+    let globalBarrier = Promise.resolve();
     rl.on('line', (line) => {
       let msg;
       try { msg = JSON.parse(line); }
       catch (err) { send({ id: null, ok: false, message: String(err) }); return; }
-      const laneKey = msg.session || '__global__';
-      const prev = sessionChains.get(laneKey) || Promise.resolve();
-      const next = prev.then(async () => {
+      const runMsg = async () => {
         try { const result = await handle(msg); result.id = msg.id; send(result); }
         catch (err) { send({ id: msg.id, ok: false, message: String(err && err.message || err), launches }); }
-      }).finally(() => {
+      };
+      if (!msg.session) {
+        const prevBarrier = globalBarrier;
+        const active = Array.from(sessionChains.values());
+        const barrier = Promise.all([prevBarrier, ...active]).then(runMsg);
+        globalBarrier = barrier;
+        return;
+      }
+      const laneKey = msg.session;
+      const prev = sessionChains.get(laneKey) || Promise.resolve();
+      const next = Promise.all([prev, globalBarrier]).then(runMsg).finally(() => {
         if (sessionChains.get(laneKey) === next) sessionChains.delete(laneKey);
       });
       sessionChains.set(laneKey, next);

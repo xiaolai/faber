@@ -16,7 +16,7 @@ final class MCPSessionCache: @unchecked Sendable {
     private var entries: [String: Entry] = [:]
     private let defaultTTL: Duration
 
-    init(defaultTTL: Duration = .seconds(15)) {
+    init(defaultTTL: Duration = .seconds(5)) {
         self.defaultTTL = defaultTTL
     }
 

@@ -392,7 +392,7 @@
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and maps Rust identity, liveness, cached evidence, exit status, session and drift decisions.",
     "role": "adapter",
-    "sha256": "8c2105fdba952297c1d424df6ec32a1a49347adb308f1a40994337efefc0e5ca"
+    "sha256": "3719924fa484b48e478a202d21c439761094691708c2def6330a04997b5d3c20"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
@@ -422,7 +422,7 @@
   "Sources/FaberCLI/HIGCommands.swift": {
     "reason": "Collects measurements and formats the Rust audit scope, evidence and occurrence pairing results.",
     "role": "adapter",
-    "sha256": "56dff27750c9886467d90d5b7f76f30f3c4468aed08e5398a1484a4c6f8141d6"
+    "sha256": "124266685d1dd2f0af45cbc761e1bf55f31c0c7dc7146963220d549b009a70af"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
@@ -437,7 +437,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission.",
     "role": "adapter",
-    "sha256": "3f6dbb2236daa4d4af489399a937e155dd6419be17bc688b1d98d5bcc4696813"
+    "sha256": "78077856682b292f74e0a4c505ac8fc4985755771de8d255616c582092733ed0"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -467,7 +467,7 @@
   "Sources/FaberCLI/MCPBatchRunner.swift": {
     "reason": "Sequences declarative MCP batch steps over existing faber_act and faber_inspect dispatches with zero retry on OUTCOME_UNKNOWN.",
     "role": "transport",
-    "sha256": "d7f4e574c366c8c0cc83f8e1cb0cb070bdd971ab1077370e61155589b68bc88f"
+    "sha256": "57512dd2de7deb2c58b0275e39d7642679514019492d0b201d4f54a9d1f1cca5"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
@@ -482,7 +482,7 @@
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
     "role": "transport",
-    "sha256": "771057c587004b57b5f91ef1bc5d1c1c5273eec887f9b240625d9bddc45e0362"
+    "sha256": "55ac5345b43f8c592dcb82ff95ac96d0cca89412610e77860c28793e546b67d9"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
@@ -492,7 +492,7 @@
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
-    "sha256": "222bf0322d329d4c08cdebe6caf5ff30168c756d63bf78e10699f1131d9a1278"
+    "sha256": "24d5548d20a12c255b49ffbb01f4eebe1958a731aa42b061b231eb042f3a580e"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
@@ -632,7 +632,7 @@
   "Sources/FaberCore/AppleCompiler/AppleIconCompiler.swift": {
     "reason": "Invokes Apple SDK tools and encodes native slots from shared Rust catalog, appearance and fallback plans.",
     "role": "adapter",
-    "sha256": "b4b35e7702c80ef551e16413c520618ea43df2c52480e7e074814906a59c20d9"
+    "sha256": "aecc52387bd9df29169483dcd7179a9e2997028db58af384cc812a6745bcca67"
   },
   "Sources/FaberCore/AppleCompiler/IconCompositor.swift": {
     "reason": "Executes CoreGraphics mask, layer, gradient, shadow and Dock rendering using Rust composition, fitting and mask plans.",
@@ -857,7 +857,7 @@
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks.",
     "role": "adapter",
-    "sha256": "5ed59a3f1091e0659924f36a124dfa1faa165b7d226316bb0988def3c0ae8319"
+    "sha256": "ac3576636c270161d49d41b0fc12ed24d9930617f16b241f4d8f2fea89b16440"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
@@ -897,7 +897,7 @@
   "Sources/FaberDaemonCore/FaberDaemonClient.swift": {
     "reason": "Provides socket handshake deadlines for cold mobile subscriptions.",
     "role": "transport",
-    "sha256": "f52dbd618bd278702c72fd65e8044b1a38d107b378df15c5b7b8604b77b16b6c"
+    "sha256": "bc6057617bf64b25f39b1b41c92e07c56f8cd054f502321096e069c4983aef23"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
@@ -1307,7 +1307,7 @@
   "Sources/FaberProtocol/SnapshotDelta.swift": {
     "reason": "Computes structural added/removed/modified node deltas between two InspectObservation snapshots.",
     "role": "contract",
-    "sha256": "1886ecdcbdcdeb832da163e1dff561563b460d26c1ffc5f612d8ffda84b22abc"
+    "sha256": "4a42e011a9643ed069556fbc1c769ede84bfc7fac139dffc59a6be1fc94e5798"
   },
   "Sources/FaberProtocol/StarterManifest.swift": {
     "reason": "Decodes the Rust starter template into native manifest fields.",
@@ -1382,12 +1382,12 @@
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
     "role": "adapter",
-    "sha256": "6ffde6ae4bebc6edfd342dc2fd8bd0cf965661b0879caea4b876d734d6e54b41"
+    "sha256": "53c0501fc20175b953c620e10a3eaeab4a7b23d8f88521f795603706fb4fc899"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane.",
     "role": "adapter",
-    "sha256": "30f2c3560cf0dd922b0b3d312a40b2da4a57f8e886560b3fda017a6edb0e3dbb"
+    "sha256": "a76ef7002a2d8c542302d1982c054714a5b3437f5af91a42ad20f5f265e53159"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright daemon and browser IO. Rust handles engine identity and retirement acknowledgement.",
@@ -1422,7 +1422,7 @@
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
     "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
     "role": "adapter",
-    "sha256": "dcadd247b68570aed26c0c902bbe1f737e727731b3ce07d0ff92ab009647b16e"
+    "sha256": "642bf7691812d635ef276d64f674c4db836508d9320731ee9cffb08faf99e7da"
   },
   "Sources/FaberRuntime/Drivers/MobileVideo.swift": {
     "reason": "Reads WDA and simulator frame streams with Rust frame, freshness and readiness checks.",
@@ -1442,7 +1442,7 @@
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
     "reason": "Browser process and script transport. Rust validates scale, engine selection and session state.",
     "role": "adapter",
-    "sha256": "764ff4ca065004e9139fa322321c19a7313f078d0638c9b882d58a3f48a4aef2"
+    "sha256": "c634bb0cddfd56c50b5f0bb8a6c2e782d42993bdd14638ba0976484a4d3705ae"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",
@@ -1467,7 +1467,7 @@
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter.",
     "role": "adapter",
-    "sha256": "b6c599afb6fe7d9844dfabf85af431484bb6fa4bcb7ccd9fc69f87c439053d28"
+    "sha256": "932b6e90e5428b37454ff99f9248931ce2505dfe228f0f00c110ae40cbacc1d9"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
     "reason": "vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath locate host data and bundle resources.",

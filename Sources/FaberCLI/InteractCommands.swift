@@ -96,11 +96,12 @@ extension OrthogonalCommands {
                 if let forwarded = try forward(method: "session.start", params: params) { return forwarded }
             case "route":
                 guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
-                let resolved = try resolveDaemonSession(targetOrSession: target)
+                let resolved = try resolveDaemonSession(targetOrSession: target, allowCache: false)
                 if let forwarded = try forward(method: "target.set", params: ["session": resolved.session, "routeId": route]) { return forwarded }
             case "kill":
                 guard let target else { throw CLIError.usage("app kill requires --target") }
-                let resolved = try resolveDaemonSession(targetOrSession: target)
+                let resolved = try resolveDaemonSession(targetOrSession: target, allowCache: false)
+                MCPSessionCache.shared.invalidate(targetOrSession: target)
                 if let forwarded = try forward(method: "session.stop", params: ["session": resolved.session]) { return forwarded }
             default:
                 break

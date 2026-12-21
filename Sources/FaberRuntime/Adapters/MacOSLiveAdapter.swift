@@ -720,14 +720,28 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
 
                 prefixCommands.append(resolveDisplay)
                 if activationSettleMilliseconds > 0 {
-                    // Event-driven 50ms readiness poll bounded by activationSettleMilliseconds.
+                    // Event-driven 50ms readiness poll bounded by activationSettleMilliseconds:
+                    // require 2 consecutive identical window IDs so transient launch windows cannot pass early.
                     let deadline = ContinuousClock.now + .milliseconds(activationSettleMilliseconds)
                     var lastError: Error?
+                    var previousWindowID: Int?
                     while true {
                         do {
-                            resolvedWindowID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
-                            break
+                            let currentID = try resolveWindowID(bundleId: targetBundleId, host: targetHost)
+                            if let prev = previousWindowID, prev == currentID {
+                                resolvedWindowID = currentID
+                                break
+                            }
+                            previousWindowID = currentID
+                            let remaining = ContinuousClock.now.duration(to: deadline)
+                            if remaining <= .zero {
+                                resolvedWindowID = currentID
+                                break
+                            }
+                            let stepMs = min(50, max(1, Int(remaining.components.seconds * 1000) + Int(remaining.components.attoseconds / 1_000_000_000_000_000)))
+                            Thread.sleep(forTimeInterval: Double(stepMs) / 1000.0)
                         } catch let err as LiveRuntimeError {
+                            previousWindowID = nil
                             lastError = err
                             let remaining = ContinuousClock.now.duration(to: deadline)
                             guard remaining > .zero else { break }

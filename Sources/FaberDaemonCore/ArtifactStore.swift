@@ -58,10 +58,11 @@ public struct ArtifactStore: Sendable {
         try put(data, knownDigest: Self.sha256(data))
     }
 
-    /// Stores `data` using a caller-supplied precomputed SHA-256 digest (skipping re-hashing on new objects).
+    /// Internal fast path storing `data` with a digest already computed from the same bytes.
     /// Always verifies integrity of any pre-existing object so corrupt files fail closed.
     @discardableResult
-    public func put(_ data: Data, knownDigest digest: String) throws -> String {
+    func put(_ data: Data, knownDigest digest: String) throws -> String {
+        assert(Self.sha256(data) == digest, "knownDigest mismatch in ArtifactStore.put")
         try withDirectory(for: digest, create: true) { directory in
             let staging = ".\(UUID().uuidString)"
             let fd = openat(directory, staging, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o400)

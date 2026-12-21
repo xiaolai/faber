@@ -209,11 +209,15 @@ public struct FaberDaemonClient: Sendable {
     ]
 
     private func checkoutConnection(
+        method: String,
         autoLaunch: Bool = true,
         timeout overrideTimeout: TimeInterval? = nil
     ) throws -> (socket: UnixSocket, recycled: Bool) {
         let effectiveTimeout = overrideTimeout ?? timeout
-        if let pooled = UnixSocketPool.shared.checkout(path: paths.controlURL.path, timeout: effectiveTimeout) {
+        // Only pool/reuse sockets for explicitly idempotent read-only methods so non-idempotent
+        // calls never hit an idle-close race after the pre-write EOF probe.
+        if Self.safeIdempotentRetryMethods.contains(method),
+           let pooled = UnixSocketPool.shared.checkout(path: paths.controlURL.path, timeout: effectiveTimeout) {
             return (pooled, true)
         }
         return (try connection(autoLaunch: autoLaunch, timeout: overrideTimeout), false)
@@ -270,7 +274,7 @@ public struct FaberDaemonClient: Sendable {
         let id: JSONValue = .string(UUID().uuidString)
         let data = try JSONRPCCodec.encode(.request(id: id, method: method, params: params))
         let effectiveTimeout = overrideTimeout ?? timeout
-        let (socket, recycled) = try checkoutConnection(autoLaunch: autoLaunch, timeout: effectiveTimeout)
+        let (socket, recycled) = try checkoutConnection(method: method, autoLaunch: autoLaunch, timeout: effectiveTimeout)
         var shouldReturnToPool = false
         defer {
             if shouldReturnToPool {
@@ -282,14 +286,15 @@ public struct FaberDaemonClient: Sendable {
         do {
             try socket.write(data)
             let message = try socket.readRPC()
-            shouldReturnToPool = true
             switch message {
-            case .result(id, let result): return result
+            case .result(id, let result):
+                shouldReturnToPool = Self.safeIdempotentRetryMethods.contains(method)
+                return result
             case .error(id, let error):
+                shouldReturnToPool = Self.safeIdempotentRetryMethods.contains(method)
                 if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
                 throw error
             default:
-                shouldReturnToPool = false
                 throw POSIXError(.EPROTO)
             }
         } catch let error as JSONRPCError {
@@ -311,14 +316,15 @@ public struct FaberDaemonClient: Sendable {
                 }
                 try fresh.write(data)
                 let message = try fresh.readRPC()
-                freshHealthy = true
                 switch message {
-                case .result(id, let result): return result
+                case .result(id, let result):
+                    freshHealthy = true
+                    return result
                 case .error(id, let error):
+                    freshHealthy = true
                     if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
                     throw error
                 default:
-                    freshHealthy = false
                     throw POSIXError(.EPROTO)
                 }
             }
@@ -338,9 +344,11 @@ public struct FaberDaemonClient: Sendable {
         autoLaunch: Bool = false
     ) throws -> Data {
         let actionId = method == "act" ? params["actionId"] as? String : nil
+        let requestUUID = UUID().uuidString
+        let expectedID: JSONValue = (id == .integer(1)) ? .integer(1) : .string(requestUUID)
         let body: [String: Any] = [
             "jsonrpc": "2.0",
-            "id": id == .integer(1) ? 1 : UUID().uuidString,
+            "id": id == .integer(1) ? 1 : requestUUID,
             "method": method,
             "params": params,
         ]
@@ -350,7 +358,7 @@ public struct FaberDaemonClient: Sendable {
         }
         var frame = withUnsafeBytes(of: UInt32(payload.count).bigEndian) { Data($0) }
         frame.append(payload)
-        let (socket, recycled) = try checkoutConnection(autoLaunch: autoLaunch)
+        let (socket, recycled) = try checkoutConnection(method: method, autoLaunch: autoLaunch)
         var shouldReturnToPool = false
         defer {
             if shouldReturnToPool {
@@ -369,8 +377,17 @@ public struct FaberDaemonClient: Sendable {
                 case .result(.integer(1), .object(let receipt)) where receipt["actionId"] == .string(actionId): break
                 default: throw POSIXError(.EPROTO)
                 }
+            } else if Self.safeIdempotentRetryMethods.contains(method),
+                      let msg = try? JSONDecoder().decode(JSONRPCMessage.self, from: responseBody) {
+                switch msg {
+                case .result(let respId, _), .error(let respId, _):
+                    if respId == expectedID {
+                        shouldReturnToPool = true
+                    }
+                default:
+                    break
+                }
             }
-            shouldReturnToPool = true
             return responseBody
         } catch let failure as AgentFailure {
             throw failure

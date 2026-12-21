@@ -62,7 +62,7 @@ enum MCPTargetLanes {
     }
 
     /// Computes a per-target/per-store lock lane key from an MCP `tools/call` JSON-RPC frame, or `nil`
-    /// for stateless / read-only tools that can execute completely in parallel.
+    /// only for explicitly stateless / read-only tools that can execute completely in parallel.
     static func laneKey(forToolCall data: Data) -> String? {
         guard let rawObject = try? JSONSerialization.jsonObject(with: data),
               let request = rawObject as? [String: Any],
@@ -73,18 +73,32 @@ enum MCPTargetLanes {
             return nil
         }
         let args = params["arguments"] as? [String: Any] ?? [:]
+        func canonicalTarget(_ raw: String) -> String {
+            if let cached = MCPSessionCache.shared.get(targetOrSession: raw) {
+                return "target:\(cached.targetId)"
+            }
+            return "target:\(raw)"
+        }
         switch name {
-        case "faber_act", "faber_inspect", "faber_target", "faber_app":
-            if let target = (args["target"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
-                return "target:\(target)"
-            }
-            if let id = (args["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
-                return "target:\(id)"
-            }
-            if let session = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !session.isEmpty {
-                return "target:\(session)"
+        case "faber_status", "faber_doctor", "faber_hig", "faber_spec", "faber_diff", "faber_design_read", "faber_review_read":
+            return nil
+        case "faber_audit":
+            if (args["live"] as? Bool) == true,
+               let target = (args["target"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
+                return canonicalTarget(target)
             }
             return nil
+        case "faber_act", "faber_inspect", "faber_target", "faber_app":
+            if let target = (args["target"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !target.isEmpty {
+                return canonicalTarget(target)
+            }
+            if let id = (args["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+                return canonicalTarget(id)
+            }
+            if let session = (args["session"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !session.isEmpty {
+                return canonicalTarget(session)
+            }
+            return "target:__default__"
         case "faber_pins":
             let project = (args["project"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             return "pins:\(project?.isEmpty == false ? project! : "default")"
@@ -97,8 +111,10 @@ enum MCPTargetLanes {
                 return "icon:\(path)"
             }
             return nil
+        case "faber_matrix", "faber_design_run", "faber_design_source", "faber_review_run":
+            return "global:mutating"
         default:
-            return nil
+            return "global:mutating"
         }
     }
 }

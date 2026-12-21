@@ -92,13 +92,10 @@ extension OrthogonalCommands {
             }
         }
 
-        // Fast in-process static audit path when explicitly requested (`mode: "fast"`) or when
-        // `conformance/audit.py` is unavailable (e.g. App Sandbox / standalone bundle) and no pinned pack applies.
-        let hasConformanceAuditScript = (try? ConformanceProcessRunner().resolveScript(named: "audit.py")) != nil
-        let useInProcessStatic = command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence
-            && !command.changedOnly && command.baseline == nil
-            && (command.mode == "fast" || !hasConformanceAuditScript)
-        if useInProcessStatic,
+        // Fast in-process static audit path ONLY when explicitly requested via `mode: "fast"`
+        // and no pinned project rule pack, live/rubric mode, or git/baseline filters apply.
+        if command.mode == "fast" && command.staticAudit && !command.liveAudit && !command.rubric && !suppliedEvidence
+            && !command.changedOnly && command.baseline == nil,
            let baseDir = resolvedBaseDir,
            let platform = FaberPlatform(rawValue: command.platform.lowercased() == "harmonyos" ? "harmony" : command.platform.lowercased()),
            InProcessStaticAuditor.isEligibleForUnpinnedStaticAudit(target: baseDir, platform: platform) {

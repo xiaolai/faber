@@ -433,8 +433,8 @@ func listDaemonSessions() throws -> [DaemonSessionSummary] {
     return decoded.sessions
 }
 
-func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummary {
-    if let cached = MCPSessionCache.shared.get(targetOrSession: targetOrSession) {
+func resolveDaemonSession(targetOrSession: String, allowCache: Bool = true) throws -> DaemonSessionSummary {
+    if allowCache, let cached = MCPSessionCache.shared.get(targetOrSession: targetOrSession) {
         return cached
     }
     let sessions = try listDaemonSessions()
@@ -447,6 +447,7 @@ func resolveDaemonSession(targetOrSession: String) throws -> DaemonSessionSummar
             return exact
         }
     case 2:
+        MCPSessionCache.shared.invalidate(targetOrSession: targetOrSession)
         throw CLIError.usage("Multiple sessions match this target. Pass the session id.")
     case 3:
         if let session = matches.first {

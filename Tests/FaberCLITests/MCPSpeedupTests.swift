@@ -28,10 +28,11 @@ struct MCPSpeedupTests {
         group.wait()
         #expect(maxSame.withLock { $0 } == 1)
 
-        // Distinct targets run concurrently (both reach semaphore barrier together).
+        // Distinct targets run concurrently: both MUST reach the rendezvous barrier before timeout.
         let barrier = DispatchSemaphore(value: 0)
         let entered = Mutex(0)
         let sawParallel = Mutex(false)
+        let timedOut = Mutex(false)
         for lane in ["target:ios", "target:android"] {
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async {
@@ -42,13 +43,16 @@ struct MCPSpeedupTests {
                         barrier.signal()
                         barrier.signal()
                     } else {
-                        _ = barrier.wait(timeout: .now() + .seconds(2))
+                        if barrier.wait(timeout: .now() + .seconds(2)) == .timedOut {
+                            timedOut.withLock { $0 = true }
+                        }
                     }
                 }
                 group.leave()
             }
         }
         group.wait()
+        #expect(timedOut.withLock { !$0 })
         #expect(sawParallel.withLock { $0 })
     }
 
@@ -170,6 +174,72 @@ struct MCPSpeedupTests {
         #expect(delta.modified.count == 1)
         #expect(delta.modified[0].changedFields == ["bounds"])
         #expect(delta.changedCount == 3)
+
+        // Duplicate role|name keys without ref/nativeId must never collide or drop removals.
+        let dupBase = [
+            InspectNode(ref: nil, role: "cell", name: "", bounds: r1, interactive: false, enabled: true),
+            InspectNode(ref: nil, role: "cell", name: "", bounds: r1, interactive: false, enabled: true),
+            InspectNode(ref: nil, role: "cell", name: "", bounds: r1, interactive: false, enabled: true),
+        ]
+        let dupCur = [
+            InspectNode(ref: nil, role: "cell", name: "", bounds: r1, interactive: false, enabled: true),
+        ]
+        let dupDelta = SnapshotDelta.compute(
+            baseSnapshot: "p1",
+            baseRoute: "/list",
+            baseNodes: dupBase,
+            snapshot: "p2",
+            epoch: 1,
+            routeObserved: "/list",
+            currentNodes: dupCur
+        )
+        #expect(dupDelta.unchangedCount == 1)
+        #expect(dupDelta.removed == ["cell|#1", "cell|#2"])
+        #expect(dupDelta.added.isEmpty)
+    }
+
+    @Test("MCPBatchRunner clears pre-action state when action omits observation and rejects empty wait_for")
+    func batchRunnerInvalidatesPreActionStateAndValidatesWaitFor() throws {
+        let inspectCount = Mutex(0)
+        let result = MCPBatchRunner.run(
+            target: "web",
+            steps: [
+                ["op": "inspect", "includeImage": false],
+                ["op": "tap", "ref": "@e1"],
+                ["op": "assert", "expression": "contains:After"],
+            ],
+            mode: "fast",
+            returnOnlyFinal: true,
+            extract: ["route"],
+            stopOnError: true,
+            includeStructuredContent: true
+        ) { toolName, _ in
+            if toolName == "faber_inspect" {
+                let n = inspectCount.withLock { v -> Int in v += 1; return v }
+                let text = n == 1
+                    ? #"{"epoch":1,"snapshot":"p1","routeObserved":"/before","nodes":[{"ref":"@e1","role":"button","name":"Before","text":"Before","visible":true}]}"#
+                    : #"{"epoch":2,"snapshot":"p2","routeObserved":"/after","nodes":[{"ref":"@e1","role":"staticText","name":"After","text":"After","visible":true}]}"#
+                return ["content": [["type": "text", "text": text]], "isError": false]
+            }
+            return ["content": [["type": "text", "text": #"{"effect":"sent","settle":"stable"}"#]], "isError": false]
+        }
+        #expect(result["isError"] as? Bool == false)
+        #expect(inspectCount.withLock { $0 } == 2)
+        let structured = try #require(result["structuredContent"] as? [String: Any])
+        #expect((structured["extracted"] as? [String: Any])?["routeObserved"] as? String == "/after")
+
+        let badWait = MCPBatchRunner.run(
+            target: "web",
+            steps: [["op": "wait_for", "timeoutMs": 100]],
+            mode: "fast",
+            returnOnlyFinal: true,
+            extract: [],
+            stopOnError: true,
+            includeStructuredContent: false
+        ) { _, _ in
+            ["content": [["type": "text", "text": "{}"]], "isError": false]
+        }
+        #expect(badWait["isError"] as? Bool == true)
     }
 
     @Test("MCPSessionCache and MCPReadCache hit and invalidate immediately")

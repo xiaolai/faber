@@ -115,6 +115,15 @@ enum MCPBatchRunner {
             }
 
             if op == "wait_for" {
+                let hasPredicate = ["expectRoute", "ref", "element", "text"].contains { MCPTransport.nonEmptyString(step[$0]) != nil }
+                guard hasPredicate else {
+                    let msg = "wait_for step \(index) requires at least one of: expectRoute, ref, element, text."
+                    summaries.append(["index": index, "op": op, "ok": false, "error": msg, "durationMs": elapsedMs(since: stepStart)])
+                    allOK = false
+                    haltedReason = msg
+                    if stopOnError { break }
+                    continue
+                }
                 let timeoutMs = min(60_000, max(100, MCPTransport.intArg(step["timeoutMs"]) ?? 5_000))
                 let deadline = ContinuousClock.now.advanced(by: .milliseconds(timeoutMs))
                 var matched = false
@@ -130,6 +139,8 @@ enum MCPBatchRunner {
                     if (result["isError"] as? Bool) == true {
                         lastErr = errorMessage(from: parsed, fallback: "wait_for inspect failed")
                     } else if let parsed {
+                        // Clear prior transient errors once a live probe succeeds.
+                        lastErr = nil
                         if let e = (parsed["epoch"] as? NSNumber)?.uint64Value { currentEpoch = e }
                         if let s = parsed["snapshot"] as? String { currentSnapshot = s }
                         lastObservation = parsed
@@ -237,10 +248,19 @@ enum MCPBatchRunner {
                     if !returnOnlyFinal {
                         summary["observation"] = obs
                     }
+                } else {
+                    // Action mutated the UI without returning a fresh observation: clear prior snapshot/observation
+                    // so subsequent assert/tap/final never operate on pre-action state.
+                    currentSnapshot = nil
+                    currentEpoch = nil
+                    lastObservation = nil
                 }
                 if let code = parsed["code"] as? String {
                     summary["code"] = code
                     if code == "STALE_REF" {
+                        currentSnapshot = nil
+                        currentEpoch = nil
+                        lastObservation = nil
                         MCPSessionCache.shared.invalidate(targetOrSession: target)
                     }
                 }
@@ -270,7 +290,7 @@ enum MCPBatchRunner {
             "steps": summaries,
         ]
         if let haltedReason {
-            payload["error"] = haltedReason
+            payload["error"] = stopOnError ? haltedReason : "One or more batch steps failed: \(haltedReason)"
         }
         if let currentSnapshot {
             payload["snapshot"] = currentSnapshot

@@ -173,6 +173,30 @@ public enum AppleIconCompiler {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    private static let actoolStampLock = NSLock()
+    private nonisolated(unsafe) static var cachedActoolStamp: (key: String, value: String)?
+
+    /// Captures the active Xcode / `actool` version identity (honoring `DEVELOPER_DIR` and `xcode-select`),
+    /// instead of only the `/usr/bin/xcrun` shim binary.
+    private static func actoolToolchainStamp() -> String {
+        let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"] ?? ""
+        actoolStampLock.lock()
+        if let cached = cachedActoolStamp, cached.key == devDir {
+            actoolStampLock.unlock()
+            return cached.value
+        }
+        actoolStampLock.unlock()
+        let selected = (try? runProcess(executablePath: "/usr/bin/xcode-select", arguments: ["-p"], toolName: "xcode-select"))?.stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown"
+        let version = (try? runProcess(executablePath: "/usr/bin/xcrun", arguments: ["actool", "--version"], toolName: "xcrun actool --version"))?.stdout
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? "unknown"
+        let stamp = "dev=\(devDir)|sel=\(selected)|ver=\(version)"
+        actoolStampLock.lock()
+        cachedActoolStamp = (devDir, stamp)
+        actoolStampLock.unlock()
+        return stamp
+    }
+
     private static func executableStamp(at path: String) -> String {
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: path) else { return "missing" }
         let size = (attrs[.size] as? NSNumber)?.int64Value ?? 0
@@ -180,8 +204,8 @@ public enum AppleIconCompiler {
         return "\(path):\(size):\(Int64(mtime))"
     }
 
-    /// Compiles an `.icon` bundle into `Assets.car` via `xcrun actool` (with content-hash caching)
-    /// and verifies `Assets.car` is non-empty.
+    /// Compiles an `.icon` bundle into `Assets.car` via `xcrun actool` (with content-hash caching of ALL
+    /// output files produced by `actool`) and verifies `Assets.car` is non-empty.
     @discardableResult
     public static func compileAssetsCar(
         iconBundleURL: URL,
@@ -197,18 +221,23 @@ public enum AppleIconCompiler {
 
         let cacheKey = try? bundleContentDigest(
             iconBundleURL: iconBundleURL,
-            salt: ["actool-v1", appIconName, minimumDeploymentTarget, executableStamp(at: "/usr/bin/xcrun")]
+            salt: ["actool-v2", appIconName, minimumDeploymentTarget, actoolToolchainStamp()]
         )
         let cacheEntryDir = cacheKey.map { iconCacheDirectory().appendingPathComponent("actool-\($0)", isDirectory: true) }
         if let cacheEntryDir {
-            let cachedCar = cacheEntryDir.appendingPathComponent("Assets.car")
-            let cachedPlist = cacheEntryDir.appendingPathComponent("assetcatalog_generated_info.plist")
-            if let carSize = try? verifyNonEmptyFile(at: cachedCar),
-               fm.fileExists(atPath: cachedPlist.path) {
-                try? fm.removeItem(at: assetsCarURL)
-                try? fm.removeItem(at: partialPlistURL)
-                try fm.copyItem(at: cachedCar, to: assetsCarURL)
-                try fm.copyItem(at: cachedPlist, to: partialPlistURL)
+            let manifestURL = cacheEntryDir.appendingPathComponent("manifest.json")
+            if let manifestData = try? Data(contentsOf: manifestURL),
+               let fileNames = try? JSONDecoder().decode([String].self, from: manifestData),
+               fileNames.contains("Assets.car"),
+               fileNames.contains("assetcatalog_generated_info.plist"),
+               fileNames.allSatisfy({ !$0.contains("/") && !$0.contains("..") && fm.fileExists(atPath: cacheEntryDir.appendingPathComponent($0).path) }),
+               let carSize = try? verifyNonEmptyFile(at: cacheEntryDir.appendingPathComponent("Assets.car")) {
+                for name in fileNames {
+                    let dst = outputDir.appendingPathComponent(name, isDirectory: false)
+                    let src = cacheEntryDir.appendingPathComponent(name, isDirectory: false)
+                    try? fm.removeItem(at: dst)
+                    try fm.copyItem(at: src, to: dst)
+                }
                 return AssetsCarCompileResult(
                     assetsCarURL: assetsCarURL,
                     partialInfoPlistURL: partialPlistURL,
@@ -219,33 +248,56 @@ public enum AppleIconCompiler {
             }
         }
 
+        // Compile into a clean staging directory so we cache every output file produced by actool
+        // (e.g. Assets.car, partial plist, companion .icns) without picking up unrelated files in outputDir.
+        let stagingDir = fm.temporaryDirectory.appendingPathComponent("faber-actool-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: stagingDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: stagingDir) }
+
+        let stagedPlistURL = stagingDir.appendingPathComponent("assetcatalog_generated_info.plist", isDirectory: false)
         let args = [
             "actool",
             iconBundleURL.path,
-            "--compile", outputDir.path,
+            "--compile", stagingDir.path,
             "--platform", "macosx",
             "--minimum-deployment-target", minimumDeploymentTarget,
             "--app-icon", appIconName,
-            "--output-partial-info-plist", partialPlistURL.path,
+            "--output-partial-info-plist", stagedPlistURL.path,
         ]
 
         let output = try runProcess(executablePath: "/usr/bin/xcrun", arguments: args, toolName: "xcrun actool")
-        let size = try verifyNonEmptyFile(at: assetsCarURL)
+        let stagedCarURL = stagingDir.appendingPathComponent("Assets.car", isDirectory: false)
+        let size = try verifyNonEmptyFile(at: stagedCarURL)
 
-        if let cacheEntryDir {
+        let producedFiles = ((try? fm.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: [.isRegularFileKey])) ?? [])
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+            .map(\.lastPathComponent)
+            .sorted()
+
+        for name in producedFiles {
+            let dst = outputDir.appendingPathComponent(name, isDirectory: false)
+            let src = stagingDir.appendingPathComponent(name, isDirectory: false)
+            try? fm.removeItem(at: dst)
+            try fm.copyItem(at: src, to: dst)
+        }
+
+        if let cacheEntryDir, let manifestBytes = try? JSONEncoder().encode(producedFiles) {
             try? fm.createDirectory(at: cacheEntryDir, withIntermediateDirectories: true)
-            let tmpCar = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-Assets.car")
-            let tmpPlist = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-info.plist")
-            let finalCar = cacheEntryDir.appendingPathComponent("Assets.car")
-            let finalPlist = cacheEntryDir.appendingPathComponent("assetcatalog_generated_info.plist")
-            do {
-                try fm.copyItem(at: assetsCarURL, to: tmpCar)
-                try fm.copyItem(at: partialPlistURL, to: tmpPlist)
-                if Darwin.rename(tmpPlist.path, finalPlist.path) != 0 { try? fm.removeItem(at: tmpPlist) }
-                if Darwin.rename(tmpCar.path, finalCar.path) != 0 { try? fm.removeItem(at: tmpCar) }
-            } catch {
-                try? fm.removeItem(at: tmpCar)
-                try? fm.removeItem(at: tmpPlist)
+            for name in producedFiles {
+                let src = stagingDir.appendingPathComponent(name, isDirectory: false)
+                let tmp = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-\(name)")
+                let final = cacheEntryDir.appendingPathComponent(name, isDirectory: false)
+                do {
+                    try fm.copyItem(at: src, to: tmp)
+                    if Darwin.rename(tmp.path, final.path) != 0 { try? fm.removeItem(at: tmp) }
+                } catch {
+                    try? fm.removeItem(at: tmp)
+                }
+            }
+            let tmpManifest = cacheEntryDir.appendingPathComponent(".tmp-\(UUID().uuidString)-manifest.json")
+            let finalManifest = cacheEntryDir.appendingPathComponent("manifest.json")
+            if (try? manifestBytes.write(to: tmpManifest, options: .atomic)) != nil {
+                if Darwin.rename(tmpManifest.path, finalManifest.path) != 0 { try? fm.removeItem(at: tmpManifest) }
             }
         }
 

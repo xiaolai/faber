@@ -14,11 +14,15 @@ public final class MobileObservationDriver: NativeObservationDriver {
     }
     private let harmony: HarmonyOSLiveAdapter
     private let harmonyDeployedDirectory: URL
+    private static let metadataTTL: Duration = .seconds(10)
+
     private struct SessionMetadataCache: Sendable {
         let device: String
         let identityTag: String
         var avdVerified: Bool = false
+        var avdVerifiedAt: ContinuousClock.Instant? = nil
         var density: Double? = nil
+        var densityAt: ContinuousClock.Instant? = nil
     }
 
     private let streams = Mutex<[String: MobileVideo]>([:])
@@ -72,9 +76,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
             guard let avd = session.metadata["avdName"],
                   faber_observe_device_bound_v1(local, AndroidLiveAdapter.isEmulatorSerial(device),
                                                session.metadata["serial"] == device, !avd.isEmpty) else { throw unavailable }
+            let now = ContinuousClock.now
             let cachedVerified = metadataCache.withLock { map -> Bool in
                 guard let entry = map[session.sessionId],
-                      entry.device == device, entry.identityTag == avd else { return false }
+                      entry.device == device, entry.identityTag == avd,
+                      let verifiedAt = entry.avdVerifiedAt,
+                      verifiedAt.duration(to: now) < Self.metadataTTL else { return false }
                 return entry.avdVerified
             }
             if !cachedVerified {
@@ -86,12 +93,14 @@ public final class MobileObservationDriver: NativeObservationDriver {
                         invalidateMetadata(sessionId: session.sessionId)
                         throw unavailable
                     }
+                    let stampedAt = ContinuousClock.now
                     metadataCache.withLock { map in
                         var entry = map[session.sessionId]
                         if entry?.device != device || entry?.identityTag != avd {
                             entry = SessionMetadataCache(device: device, identityTag: avd)
                         }
                         entry?.avdVerified = true
+                        entry?.avdVerifiedAt = stampedAt
                         map[session.sessionId] = entry
                     }
                 } catch {
@@ -116,9 +125,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let meta = PlatformCapabilityMetadata.descriptor(for: session.platform)
         if meta.usesPointCoordinates { return 1 } // XCTest already reports points.
         let identityTag = (session.platform == .android ? session.metadata["avdName"] : session.metadata["emulatorName"]) ?? ""
+        let now = ContinuousClock.now
         if let cached = metadataCache.withLock({ map -> Double? in
             guard let entry = map[session.sessionId],
-                  entry.device == device, entry.identityTag == identityTag else { return nil }
+                  entry.device == device, entry.identityTag == identityTag,
+                  let stampedAt = entry.densityAt,
+                  stampedAt.duration(to: now) < Self.metadataTTL else { return nil }
             return entry.density
         }) {
             return cached
@@ -140,12 +152,14 @@ public final class MobileObservationDriver: NativeObservationDriver {
             invalidateMetadata(sessionId: session.sessionId)
             throw LiveRuntimeError.ioFailed("Cannot verify the guest display density.")
         }
+        let stampedAt = ContinuousClock.now
         metadataCache.withLock { map in
             var entry = map[session.sessionId]
             if entry?.device != device || entry?.identityTag != identityTag {
                 entry = SessionMetadataCache(device: device, identityTag: identityTag)
             }
             entry?.density = factor
+            entry?.densityAt = stampedAt
             map[session.sessionId] = entry
         }
         return factor

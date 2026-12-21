@@ -374,18 +374,26 @@ enum LinuxPreviewGuest {
             continue
         if evidence():
             # Event-driven 50ms readiness polling bounded by the prior fixed settle budget.
+            # Requires two consecutive matching evidence snapshots (scene, pid, width, height)
+            # and enforces a 0.25s minimum floor on native GNOME so async Preferences can open.
+            settle_start = time.monotonic()
             settle_budget = 1.5 if native and desktop == "gnome" else (0.6 if scene == "prefs" else 0.15)
-            settle_deadline = time.monotonic() + settle_budget
+            min_settle = 0.25 if native and desktop == "gnome" else 0.05
+            settle_deadline = settle_start + settle_budget
+            def same_evidence(a, b):
+                if not a or not b:
+                    return False
+                return all(a.get(k) == b.get(k) for k in ("scene", "pid", "width", "height"))
             result = evidence()
             while True:
-                if result:
-                    # For prefs scenes, return early once visible and stable across consecutive 50ms probes.
-                    if scene != "prefs" or result.get("scene") == "prefs":
-                        time.sleep(0.05)
-                        confirm = evidence()
-                        if confirm:
-                            result = confirm
-                            break
+                elapsed = time.monotonic() - settle_start
+                if result and elapsed >= min_settle and (scene != "prefs" or result.get("scene") == "prefs"):
+                    time.sleep(0.05)
+                    confirm = evidence()
+                    if same_evidence(result, confirm):
+                        result = confirm
+                        break
+                    result = confirm
                 if time.monotonic() >= settle_deadline:
                     break
                 time.sleep(0.05)
