@@ -129,6 +129,14 @@ enum ProjectLoader {
         for appearance in IconAppearance.allCases {
             if case .fullBleedImage(let path) = project.appearanceBackgrounds[appearance] { append(path) }
         }
+        if let tex = project.backgroundTexture, tex.kind == .customImage, let path = tex.assetPath {
+            append(path)
+        }
+        for appearance in IconAppearance.allCases {
+            if let tex = project.appearanceBackgroundTextures?[appearance], tex.kind == .customImage, let path = tex.assetPath {
+                append(path)
+            }
+        }
         if case .customAsset(let path) = project.trayIcon.source { append(path, tray: true) }
         var indices = [Int](repeating: 0, count: refs.count)
         let count = faber_icon_loader_references_v1(refs, refs.count, requireTrayAsset, &indices)

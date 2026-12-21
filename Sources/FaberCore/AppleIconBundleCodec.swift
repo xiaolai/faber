@@ -35,11 +35,12 @@ public struct AppleIconFillSpecialization: Codable, Equatable, Hashable, Sendabl
 }
 
 /// Appearance-specific boolean specialization (e.g. `hidden-specializations`) in Apple Icon Composer `icon.json`.
+/// Omit `appearance` (`nil`) to specify the default value across all appearances.
 public struct AppleIconBoolSpecialization: Codable, Equatable, Hashable, Sendable {
-    public var appearance: String
+    public var appearance: String?
     public var value: Bool
 
-    public init(appearance: String, value: Bool) {
+    public init(appearance: String? = nil, value: Bool) {
         self.appearance = appearance
         self.value = value
     }
@@ -132,6 +133,7 @@ public struct AppleIconGroup: Codable, Equatable, Hashable, Sendable {
     public var specular: Bool
     public var shadow: AppleIconShadow
     public var translucency: AppleIconTranslucency
+    public var hidden: Bool?
     public var hiddenSpecializations: [AppleIconBoolSpecialization]?
 
     enum CodingKeys: String, CodingKey {
@@ -140,6 +142,7 @@ public struct AppleIconGroup: Codable, Equatable, Hashable, Sendable {
         case specular
         case shadow
         case translucency
+        case hidden
         case hiddenSpecializations = "hidden-specializations"
     }
 
@@ -149,6 +152,7 @@ public struct AppleIconGroup: Codable, Equatable, Hashable, Sendable {
         specular: Bool = false,
         shadow: AppleIconShadow = AppleIconShadow(),
         translucency: AppleIconTranslucency = AppleIconTranslucency(),
+        hidden: Bool? = nil,
         hiddenSpecializations: [AppleIconBoolSpecialization]? = nil
     ) {
         self.name = name
@@ -156,6 +160,7 @@ public struct AppleIconGroup: Codable, Equatable, Hashable, Sendable {
         self.specular = specular
         self.shadow = shadow
         self.translucency = translucency
+        self.hidden = hidden
         self.hiddenSpecializations = hiddenSpecializations
     }
 }
@@ -415,8 +420,15 @@ public enum AppleIconBundleCodec {
 
         // Full-bleed background group ALWAYS last.
         // Never allow a colliding foreground asset name (including case-insensitive matches) to replace a generated background.
-        // Hide the light background plate in Dark / Clear / Tinted renditions so Apple's `ictool`
-        // and macOS 26/27 Liquid Glass can reveal `fill-specializations` and native glass translucency.
+        // Hide the light background plate in Dark / Tinted renditions so Apple's `ictool`
+        // and macOS 26/27 Liquid Glass reveal the baked dark plate or native glass translucency.
+        // Note: Xcode 26/27 `actool`/`ictool` rejects `"appearance": "clear"` in `hidden-specializations`
+        // and uses `{ "value": true }` (omitted `appearance`) as the default for dark-only groups.
+        let hasActiveTexture = (project.backgroundTexture?.intensity ?? 0) > 0
+            || (project.appearanceBackgroundTextures?[.dark].map { $0.intensity > 0 } ?? false)
+        let hasDarkOverride = project.appearanceBackgrounds[.dark] != nil
+            || project.appearanceBackgroundTextures?[.dark] != nil
+        let needsDarkBakedPlate = hasActiveTexture || hasDarkOverride
         let backgroundHiddenSpecializations = [
             AppleIconBoolSpecialization(appearance: "dark", value: true),
             AppleIconBoolSpecialization(appearance: "tinted", value: true),
@@ -427,6 +439,38 @@ public enum AppleIconBundleCodec {
             let occupied = preset ? resolvedAssets[preferred] != nil : resolvedAssets.keys.contains { $0.lowercased() == name }
             return faber_icon_reserve_v1(preset, foregroundAssetNamesLower.contains(name), occupied)
         }
+        if needsDarkBakedPlate {
+            let darkSpec = project.appearanceBackgrounds[.dark] ?? project.background
+            let darkTex = project.effectiveBackgroundTexture(for: .dark)
+            let rawDarkImage = try MaterialPresets.renderBackground(
+                spec: darkSpec,
+                texture: darkTex,
+                assets: resolvedAssets,
+                canvasSize: project.canvasSize
+            )
+            let darkImage = project.appearanceBackgrounds[.dark] != nil
+                ? rawDarkImage
+                : try IconCompositor.applyDarkBackgroundTreatment(to: rawDarkImage, canvasSize: project.canvasSize)
+            let darkPreferred = "__faber_bg_dark.png"
+            let darkName = reservation(darkPreferred) == 2
+                ? Self.uniqueAssetName(preferred: "__faber_bg_dark.png", avoiding: Set(resolvedAssets.keys))
+                : darkPreferred
+            resolvedAssets[darkName] = try LayerNormalizer.pngData(from: darkImage)
+            let darkGroup = AppleIconGroup(
+                name: "Background (Dark)",
+                layers: [
+                    AppleIconLayer(name: "Dark Background", imageName: darkName, glass: false)
+                ],
+                specular: false,
+                shadow: AppleIconShadow(kind: .none, opacity: 0.0),
+                translucency: AppleIconTranslucency(enabled: false, value: 0.0),
+                hiddenSpecializations: [
+                    AppleIconBoolSpecialization(appearance: nil, value: true),
+                    AppleIconBoolSpecialization(appearance: "dark", value: false),
+                ]
+            )
+            groups.append(darkGroup)
+        }
         switch project.background {
         case .proceduralMaterial(let preset):
             let preferredName = preset.defaultAssetName
@@ -435,11 +479,14 @@ public enum AppleIconBundleCodec {
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_\(preferredName)", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            if action != 0 {
-                resolvedAssets[assetName] = try MaterialPresets.generatePNGData(
-                    preset: preset,
+            if project.backgroundTexture != nil || action != 0 {
+                let image = try MaterialPresets.renderBackground(
+                    spec: project.background,
+                    texture: project.backgroundTexture,
+                    assets: resolvedAssets,
                     canvasSize: project.canvasSize
                 )
+                resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
             }
             backgroundGroup = AppleIconGroup(
                 name: "Background",
@@ -452,14 +499,16 @@ public enum AppleIconBundleCodec {
                 hiddenSpecializations: backgroundHiddenSpecializations
             )
 
-        case .gradient(let gradientSpec):
+        case .gradient:
             let preferredName = "bg_gradient.png"
             let collides = reservation(preferredName) == 2
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_gradient.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            let image = try MaterialPresets.generateGradientImage(
-                spec: gradientSpec,
+            let image = try MaterialPresets.renderBackground(
+                spec: project.background,
+                texture: project.backgroundTexture,
+                assets: resolvedAssets,
                 canvasSize: project.canvasSize
             )
             resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
@@ -474,14 +523,16 @@ public enum AppleIconBundleCodec {
                 hiddenSpecializations: backgroundHiddenSpecializations
             )
 
-        case .solid(let color):
+        case .solid:
             let preferredName = "bg_solid.png"
             let collides = reservation(preferredName) == 2
             let assetName = collides
                 ? Self.uniqueAssetName(preferred: "__faber_bg_solid.png", avoiding: Set(resolvedAssets.keys))
                 : preferredName
-            let image = try MaterialPresets.generateSolidImage(
-                color: color,
+            let image = try MaterialPresets.renderBackground(
+                spec: project.background,
+                texture: project.backgroundTexture,
+                assets: resolvedAssets,
                 canvasSize: project.canvasSize
             )
             resolvedAssets[assetName] = try LayerNormalizer.pngData(from: image)
@@ -497,10 +548,26 @@ public enum AppleIconBundleCodec {
             )
 
         case .fullBleedImage(let assetPath):
+            let resolvedLayerAsset: String
+            if let texture = project.backgroundTexture, texture.intensity > 0 {
+                let preferredName = "__faber_bg_light.png"
+                resolvedLayerAsset = reservation(preferredName) == 2
+                    ? Self.uniqueAssetName(preferred: "__faber_bg_light.png", avoiding: Set(resolvedAssets.keys))
+                    : preferredName
+                let image = try MaterialPresets.renderBackground(
+                    spec: project.background,
+                    texture: texture,
+                    assets: resolvedAssets,
+                    canvasSize: project.canvasSize
+                )
+                resolvedAssets[resolvedLayerAsset] = try LayerNormalizer.pngData(from: image)
+            } else {
+                resolvedLayerAsset = assetPath
+            }
             backgroundGroup = AppleIconGroup(
                 name: "Background",
                 layers: [
-                    AppleIconLayer(name: "Background Image", imageName: assetPath, glass: false)
+                    AppleIconLayer(name: "Background Image", imageName: resolvedLayerAsset, glass: false)
                 ],
                 specular: false,
                 shadow: AppleIconShadow(kind: .none, opacity: 0.0),
@@ -616,8 +683,15 @@ public enum AppleIconBundleCodec {
             foregroundGroups = groups[...]
         }
 
+        var appearanceBackgrounds: [IconAppearance: BackgroundSpec] = [:]
         var foregroundLayers: [ForegroundLayer] = []
         for group in foregroundGroups {
+            if group.name == "Background (Dark)", group.layers.count == 1,
+               let darkLayer = group.layers.first,
+               group.hidden == true || group.hiddenSpecializations?.contains(where: { $0.appearance == nil && $0.value == true }) == true {
+                appearanceBackgrounds[.dark] = .fullBleedImage(assetPath: darkLayer.imageName)
+                continue
+            }
             for layer in group.layers {
                 let translation = layer.position?.translationInPoints ?? []
                 let pose = faber_icon_loader_pose_v1(translation.count, translation.first ?? 0,
@@ -645,7 +719,8 @@ public enum AppleIconBundleCodec {
             name: name,
             canvasSize: canvasSize,
             background: backgroundSpec,
-            foregroundLayers: foregroundLayers
+            foregroundLayers: foregroundLayers,
+            appearanceBackgrounds: appearanceBackgrounds
         )
     }
 

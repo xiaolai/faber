@@ -287,3 +287,9 @@ FaberAutosaveOutcomePlan faber_icon_autosave_outcome_v1(
     bool doc_gen_matches_snapshot,
     bool has_external_conflict
 );
+
+// Additive composable background texture overlay exports (`core/icon/src/material.rs`).
+// Kinds: 1 paper-grain, 2 frosted-ceramic, 3 brushed-titanium, 4 custom-image.
+uint8_t faber_icon_texture_validate_v1(uint8_t kind, double intensity, bool has_asset, bool safe_asset);
+FaberPaint faber_icon_texture_overlay_v1(uint8_t kind, size_t size, double intensity);
+bool faber_icon_texture_cells_v1(uint8_t kind, size_t size, uint64_t seed, uint8_t *out, size_t len);

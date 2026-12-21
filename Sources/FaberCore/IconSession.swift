@@ -41,6 +41,14 @@ public enum IconSession {
                 names.append(bgPath)
             }
         }
+        if let tex = project.backgroundTexture, tex.kind == .customImage, let texPath = tex.assetPath {
+            names.append(texPath)
+        }
+        for (_, tex) in (project.appearanceBackgroundTextures ?? [:]).sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+            if tex.kind == .customImage, let texPath = tex.assetPath {
+                names.append(texPath)
+            }
+        }
         if case .customAsset(let trayPath) = project.trayIcon.source {
             names.append(trayPath)
         }

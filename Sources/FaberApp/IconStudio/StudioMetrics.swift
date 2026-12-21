@@ -146,6 +146,7 @@ enum StudioMetrics {
     static let fillTextureGridColumns: Int = 3
     static let fillSwatchHeight: CGFloat = 24
     static let fillTextureSwatchHeight: CGFloat = 28
+    static let texturePercentageMinWidth: CGFloat = 34
     static let fillSwatchSelectionRingWidth: CGFloat = 2
     static let fillSwatchSelectionRingInset: CGFloat = -2
     static let fillSwatchStrokeOpacity: Double = 0.16

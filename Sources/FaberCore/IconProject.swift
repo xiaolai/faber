@@ -133,12 +133,144 @@ public enum MaterialPresetID: String, Codable, CaseIterable, Sendable, Hashable 
     }
 }
 
+/// Composable background texture overlay kinds rendered above any base fill.
+public enum BackgroundTextureKind: String, Codable, CaseIterable, Sendable, Hashable {
+    case paperGrain = "paper-grain"
+    case frostedCeramic = "frosted-ceramic"
+    case brushedTitanium = "brushed-titanium"
+    case customImage = "custom-image"
+
+    public var displayName: String {
+        switch self {
+        case .paperGrain: return "Editorial Paper Grain"
+        case .frostedCeramic: return "Frosted Ceramic"
+        case .brushedTitanium: return "Brushed Titanium"
+        case .customImage: return "Custom Image"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .paperGrain: return "Paper"
+        case .frostedCeramic: return "Ceramic"
+        case .brushedTitanium: return "Titanium"
+        case .customImage: return "Custom"
+        }
+    }
+
+    var rustKind: UInt8 {
+        switch self {
+        case .paperGrain: 1
+        case .frostedCeramic: 2
+        case .brushedTitanium: 3
+        case .customImage: 4
+        }
+    }
+}
+
+/// Optional texture overlay specification composed over any `BackgroundSpec`.
+public struct BackgroundTextureSpec: Codable, Equatable, Hashable, Sendable {
+    public static let validIntensityRange: ClosedRange<Double> = 0.0...1.0
+    public static let defaultIntensity: Double = 0.45
+
+    public var kind: BackgroundTextureKind
+    /// Overlay strength in `0.0...1.0` (`0.0` is an exact no-op).
+    public var intensity: Double
+    /// Required only when `kind == .customImage`; validated via `AppleIconBundleCodec.isSafeAssetName`.
+    public var assetPath: String?
+    /// Optional deterministic seed override (`nil` uses the preset default seed).
+    public var seed: UInt64?
+
+    public init(
+        kind: BackgroundTextureKind,
+        intensity: Double = Self.defaultIntensity,
+        assetPath: String? = nil,
+        seed: UInt64? = nil
+    ) {
+        self.kind = kind
+        self.intensity = intensity
+        self.assetPath = assetPath
+        self.seed = seed
+    }
+}
+
 /// Full-bleed background specification for an `IconProject`.
 public enum BackgroundSpec: Codable, Equatable, Hashable, Sendable {
     case solid(SRGBColor)
     case gradient(GradientSpec)
     case proceduralMaterial(MaterialPresetID)
     case fullBleedImage(assetPath: String)
+
+    /// Promotes a legacy `.proceduralMaterial` preset to its pass-0 base fill plus equivalent texture overlay.
+    public func decomposedBaseAndTexture() -> (base: BackgroundSpec, texture: BackgroundTextureSpec?) {
+        switch self {
+        case .solid, .gradient, .fullBleedImage:
+            return (self, nil)
+        case .proceduralMaterial(let preset):
+            switch preset {
+            case .editorialPaper:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 0.972, green: 0.968, blue: 0.949),
+                        endColor: SRGBColor(red: 0.945, green: 0.937, blue: 0.906),
+                        angleDegrees: 45.0,
+                        kind: .linear
+                    )),
+                    BackgroundTextureSpec(kind: .paperGrain, intensity: BackgroundTextureSpec.defaultIntensity)
+                )
+            case .liquidGlassCeramic:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 0.968, green: 0.976, blue: 0.992),
+                        endColor: SRGBColor(red: 0.847, green: 0.875, blue: 0.922),
+                        angleDegrees: 45.0,
+                        kind: .linear
+                    )),
+                    nil
+                )
+            case .obsidian:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 0.114, green: 0.125, blue: 0.157),
+                        endColor: SRGBColor(red: 0.031, green: 0.035, blue: 0.047),
+                        angleDegrees: 0.0,
+                        kind: .linear
+                    )),
+                    nil
+                )
+            case .emeraldGlow:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 0.024, green: 0.306, blue: 0.231),
+                        endColor: SRGBColor(red: 0.008, green: 0.173, blue: 0.133),
+                        angleDegrees: 0.0,
+                        kind: .linear
+                    )),
+                    nil
+                )
+            case .crispWhite:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 1.0, green: 1.0, blue: 1.0),
+                        endColor: SRGBColor(red: 0.969, green: 0.973, blue: 0.980),
+                        angleDegrees: 0.0,
+                        kind: .linear
+                    )),
+                    nil
+                )
+            case .brushedTitanium:
+                return (
+                    .gradient(GradientSpec(
+                        startColor: SRGBColor(red: 0.835, green: 0.851, blue: 0.875),
+                        endColor: SRGBColor(red: 0.588, green: 0.612, blue: 0.647),
+                        angleDegrees: 45.0,
+                        kind: .linear
+                    )),
+                    BackgroundTextureSpec(kind: .brushedTitanium, intensity: BackgroundTextureSpec.defaultIntensity)
+                )
+            }
+        }
+    }
 
     /// Fallback sRGB color for Apple `icon.json`'s top-level `"fill.solid"`.
     public var fallbackFillColor: SRGBColor {
@@ -444,6 +576,10 @@ public struct IconProject: Codable, Equatable, Sendable {
     /// Defaults to empty so every OS follows its official HIG (freeform transparent foreground on Windows & Linux;
     /// full-bleed background plate on Apple, Android Adaptive, HarmonyOS NEXT, and Web PWA).
     public var platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle]
+    /// Optional composable texture overlay applied above `background`.
+    public var backgroundTexture: BackgroundTextureSpec?
+    /// Optional per-appearance texture overlay overrides (e.g. `.dark`).
+    public var appearanceBackgroundTextures: [IconAppearance: BackgroundTextureSpec]?
 
     public init(
         schemaVersion: Int = IconProject.currentSchemaVersion,
@@ -455,7 +591,9 @@ public struct IconProject: Codable, Equatable, Sendable {
         appearanceBackgrounds: [IconAppearance: BackgroundSpec] = [:],
         targets: [PlatformTarget] = PlatformTarget.allCases,
         trayIcon: TrayIconSpec = .default,
-        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:]
+        platformBackgroundStyles: [PlatformTarget: PlatformBackgroundStyle] = [:],
+        backgroundTexture: BackgroundTextureSpec? = nil,
+        appearanceBackgroundTextures: [IconAppearance: BackgroundTextureSpec]? = nil
     ) {
         self.schemaVersion = schemaVersion
         self.name = name
@@ -467,6 +605,8 @@ public struct IconProject: Codable, Equatable, Sendable {
         self.targets = targets
         self.trayIcon = trayIcon
         self.platformBackgroundStyles = platformBackgroundStyles
+        self.backgroundTexture = backgroundTexture
+        self.appearanceBackgroundTextures = appearanceBackgroundTextures
     }
 
     enum CodingKeys: String, CodingKey {
@@ -480,6 +620,8 @@ public struct IconProject: Codable, Equatable, Sendable {
         case targets
         case trayIcon
         case platformBackgroundStyles
+        case backgroundTexture
+        case appearanceBackgroundTextures
     }
 
     public init(from decoder: Decoder) throws {
@@ -497,6 +639,35 @@ public struct IconProject: Codable, Equatable, Sendable {
             [PlatformTarget: PlatformBackgroundStyle].self,
             forKey: .platformBackgroundStyles
         ) ?? [:]
+        self.backgroundTexture = try container.decodeIfPresent(BackgroundTextureSpec.self, forKey: .backgroundTexture)
+        let decodedTextures = try container.decodeIfPresent(
+            [IconAppearance: BackgroundTextureSpec].self,
+            forKey: .appearanceBackgroundTextures
+        )
+        self.appearanceBackgroundTextures = decodedTextures?.isEmpty == true ? nil : decodedTextures
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(schemaVersion, forKey: .schemaVersion)
+        try container.encode(name, forKey: .name)
+        try container.encodeIfPresent(bundleIdentifier, forKey: .bundleIdentifier)
+        try container.encode(canvasSize, forKey: .canvasSize)
+        try container.encode(background, forKey: .background)
+        try container.encode(foregroundLayers, forKey: .foregroundLayers)
+        try container.encode(appearanceBackgrounds, forKey: .appearanceBackgrounds)
+        try container.encode(targets, forKey: .targets)
+        try container.encode(trayIcon, forKey: .trayIcon)
+        try container.encode(platformBackgroundStyles, forKey: .platformBackgroundStyles)
+        try container.encodeIfPresent(backgroundTexture, forKey: .backgroundTexture)
+        if let appearanceBackgroundTextures, !appearanceBackgroundTextures.isEmpty {
+            try container.encode(appearanceBackgroundTextures, forKey: .appearanceBackgroundTextures)
+        }
+    }
+
+    /// Returns the effective composable background texture overlay for `appearance`.
+    public func effectiveBackgroundTexture(for appearance: IconAppearance) -> BackgroundTextureSpec? {
+        appearanceBackgroundTextures?[appearance] ?? backgroundTexture
     }
 
     /// Resolves whether `target` should bake an opaque background plate (`true`) or render as a
@@ -573,7 +744,33 @@ public struct IconProject: Codable, Equatable, Sendable {
         if tray & 4 != 0 {
             issues.append("trayIcon.alphaThreshold (\(trayIcon.alphaThreshold)) must be in \(TrayIconSpec.validAlphaThresholdRange)")
         }
+        if let backgroundTexture {
+            Self.validateTexture(backgroundTexture, label: "backgroundTexture", issues: &issues)
+        }
+        if let appearanceBackgroundTextures {
+            for (appearance, spec) in appearanceBackgroundTextures.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
+                Self.validateTexture(spec, label: "appearanceBackgroundTextures.\(appearance.rawValue)", issues: &issues)
+            }
+        }
         return issues
+    }
+
+    private static func validateTexture(_ spec: BackgroundTextureSpec, label: String, issues: inout [String]) {
+        let hasAsset = spec.assetPath != nil
+        let safeAsset = spec.assetPath.map(AppleIconBundleCodec.isSafeAssetName) ?? true
+        let mask = faber_icon_texture_validate_v1(spec.kind.rustKind, spec.intensity, hasAsset, safeAsset)
+        if mask & 1 != 0 {
+            issues.append("\(label).kind '\(spec.kind.rawValue)' is invalid")
+        }
+        if mask & 2 != 0 {
+            issues.append("\(label).intensity (\(spec.intensity)) must be finite and in \(BackgroundTextureSpec.validIntensityRange)")
+        }
+        if mask & 4 != 0 {
+            issues.append("\(label).assetPath is required for custom-image textures")
+        }
+        if mask & 8 != 0 {
+            issues.append("\(label).assetPath '\(spec.assetPath ?? "")' is invalid or contains path traversal")
+        }
     }
 
     private static func backgroundFacts(_ spec: BackgroundSpec) -> FaberProjectCheck {

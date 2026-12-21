@@ -297,4 +297,40 @@ struct IconStudioLiveReloadTests {
         #expect(vm.project.name == linkedName)
         #expect(vm.project.foregroundLayers.first?.id == linkedLayerID)
     }
+
+    @Test("Test #9: External backgroundTexture update reloads live without restart")
+    func externalBackgroundTextureReloadsLive() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-lr9-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let seeded = try seedSession(dir, scale: 0.74)
+
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: true,
+            sessionAutosaveDebounceNanoseconds: 300_000_000,
+            sessionDirectoryURL: dir,
+            enableLiveFileWatch: true
+        )
+        vm.resumeStandaloneIconMode()
+        defer { vm.stopLiveFileWatch() }
+        #expect(vm.project.backgroundTexture == nil)
+
+        var updated = seeded.project
+        updated.background = .gradient(GradientSpec(
+            startColor: SRGBColor(red: 0.176, green: 0.549, blue: 1.0),
+            endColor: SRGBColor(red: 0.039, green: 0.239, blue: 0.569),
+            angleDegrees: 45.0,
+            kind: .linear
+        ))
+        updated.backgroundTexture = BackgroundTextureSpec(kind: .brushedTitanium, intensity: 0.6)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try SafeFileIO.writeRegularFileAtomically(encoder.encode(updated), to: dir.appendingPathComponent("faber.json"))
+
+        let reloaded = await waitUntil { vm.project.backgroundTexture?.kind == .brushedTitanium }
+        #expect(reloaded)
+        #expect(vm.project.backgroundTexture?.intensity == 0.6)
+        #expect(vm.backgroundFillMode == .gradient)
+        #expect(vm.isTextureEnabled == true)
+    }
 }

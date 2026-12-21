@@ -1,11 +1,12 @@
 import FaberCore
 import SwiftUI
 
-/// Active fill-type mode for the compact left-sidebar Background Fill Studio.
+/// Active base fill-type mode for the compact left-sidebar Background Fill Studio.
+/// Texture overlays compose orthogonally across all three base fill modes.
 enum BackgroundFillMode: String, CaseIterable, Identifiable, Sendable {
     case solid
     case gradient
-    case texture
+    case image
 
     var id: String { rawValue }
 
@@ -13,7 +14,7 @@ enum BackgroundFillMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .solid: return "Solid"
         case .gradient: return "Gradient"
-        case .texture: return "Texture"
+        case .image: return "Image"
         }
     }
 }
@@ -101,9 +102,9 @@ struct GradientSwatchPreset: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Compact procedural material / texture swatch.
-struct TextureSwatchPreset: Identifiable, Equatable, Sendable {
-    let id: MaterialPresetID
+/// Composable texture overlay swatch orthogonal to Solid / Gradient / Image base fills.
+struct TextureOverlaySwatchPreset: Identifiable, Equatable, Sendable {
+    let id: BackgroundTextureKind
     let shortLabel: String
     let tooltip: String
     let previewTop: SRGBColor
@@ -258,25 +259,25 @@ enum BackgroundFillPalette {
         ),
     ]
 
-    static let textureSwatches: [TextureSwatchPreset] = [
-        TextureSwatchPreset(
-            id: .editorialPaper,
+    static let textureOverlaySwatches: [TextureOverlaySwatchPreset] = [
+        TextureOverlaySwatchPreset(
+            id: .paperGrain,
             shortLabel: "Paper",
-            tooltip: "Editorial Paper Grain — Warm archival paper with subtle tactile grain",
+            tooltip: "Archival Paper Grain — Subtle warm stipple overlay",
             previewTop: SRGBColor(red: 0.972, green: 0.968, blue: 0.949),
             previewBottom: SRGBColor(red: 0.929, green: 0.918, blue: 0.882)
         ),
-        TextureSwatchPreset(
-            id: .liquidGlassCeramic,
+        TextureOverlaySwatchPreset(
+            id: .frostedCeramic,
             shortLabel: "Ceramic",
-            tooltip: "Liquid Glass Ceramic — Pearlescent frosted ceramic finish",
+            tooltip: "Frosted Ceramic — Fine pearlescent micro-grain overlay",
             previewTop: SRGBColor(red: 0.968, green: 0.976, blue: 0.992),
             previewBottom: SRGBColor(red: 0.847, green: 0.875, blue: 0.922)
         ),
-        TextureSwatchPreset(
+        TextureOverlaySwatchPreset(
             id: .brushedTitanium,
             shortLabel: "Titanium",
-            tooltip: "Brushed Titanium — Satin metallic grain finish",
+            tooltip: "Brushed Titanium — Horizontal satin brush streaks + diagonal sheen",
             previewTop: SRGBColor(red: 0.835, green: 0.851, blue: 0.875),
             previewBottom: SRGBColor(red: 0.588, green: 0.612, blue: 0.647)
         ),

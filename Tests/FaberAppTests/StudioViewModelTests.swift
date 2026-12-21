@@ -361,7 +361,7 @@ struct StudioViewModelTests {
         #expect(vm.activeMaskOverflow == nil)
     }
 
-    @Test("Background Fill Studio switches cleanly across Solid, Gradient, and Texture with curated palettes and undo")
+    @Test("Background Fill Studio composes Base Fill (Solid | Gradient | Image) orthogonally with Texture overlay and Undo")
     @MainActor
     func backgroundFillStudioModeSwitchingAndUndo() throws {
         let undoManager = UndoManager()
@@ -370,8 +370,10 @@ struct StudioViewModelTests {
 
         #expect(BackgroundFillPalette.solidSwatches.count == 12)
         #expect(BackgroundFillPalette.gradientSwatches.count == 12)
-        #expect(BackgroundFillPalette.textureSwatches.count == 3)
+        #expect(BackgroundFillPalette.textureOverlaySwatches.count == 3)
+        #expect(BackgroundFillMode.allCases == [.solid, .gradient, .image])
         #expect(vm.backgroundFillMode == .solid)
+        #expect(vm.isTextureEnabled == false)
 
         // 1. Select a curated solid swatch (Cobalt)
         let cobalt = try #require(BackgroundFillPalette.solidSwatches.first { $0.id == "cobalt" })
@@ -384,42 +386,62 @@ struct StudioViewModelTests {
         let solidCenter = pixelRGB(x: solidBG.width / 2, y: solidBG.height / 2, in: solidBG)
         #expect(solidCenter.b > solidCenter.r && solidCenter.b > 0.8)
 
-        // 2. Switch to Gradient mode & apply Sunset Coral
+        // 2. Switch to Gradient mode & apply macOS Sapphire
+        let sapphire = try #require(BackgroundFillPalette.gradientSwatches.first { $0.id == "macos-sapphire" })
         undoManager.beginUndoGrouping()
-        vm.setBackgroundFillMode(.gradient, undoManager: undoManager)
+        vm.selectGradientSwatch(sapphire, undoManager: undoManager)
         undoManager.endUndoGrouping()
         #expect(vm.backgroundFillMode == .gradient)
-        if case .gradient = vm.project.background {
-            // Expected
-        } else {
-            Issue.record("Expected gradient background after switching to .gradient mode")
-        }
+        #expect(vm.project.background == .gradient(sapphire.spec))
 
-        let sunset = try #require(BackgroundFillPalette.gradientSwatches.first { $0.id == "sunset-coral" })
+        // 3. Toggle Texture ON -> select Brushed Titanium -> drag intensity to 0.7; base gradient stays sapphire
         undoManager.beginUndoGrouping()
-        vm.selectGradientSwatch(sunset, undoManager: undoManager)
+        vm.setTextureEnabled(true, undoManager: undoManager)
         undoManager.endUndoGrouping()
-        #expect(vm.project.background == .gradient(sunset.spec))
+        #expect(vm.isTextureEnabled == true)
+        #expect(vm.project.background == .gradient(sapphire.spec))
 
-        // 3. Switch to Texture mode & apply Brushed Titanium
         undoManager.beginUndoGrouping()
-        vm.setBackgroundFillMode(.texture, undoManager: undoManager)
+        vm.selectTextureKind(.brushedTitanium, undoManager: undoManager)
         undoManager.endUndoGrouping()
-        #expect(vm.backgroundFillMode == .texture)
-        undoManager.beginUndoGrouping()
-        vm.selectPreset(.brushedTitanium, undoManager: undoManager)
-        undoManager.endUndoGrouping()
-        #expect(vm.project.background == .proceduralMaterial(.brushedTitanium))
+        #expect(vm.project.backgroundTexture?.kind == .brushedTitanium)
+        #expect(vm.project.background == .gradient(sapphire.spec))
 
-        // 4. Undo restores previous background step-by-step cleanly
+        undoManager.beginUndoGrouping()
+        vm.setTextureIntensity(0.7, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        #expect(vm.project.backgroundTexture?.intensity == 0.7)
+        #expect(vm.project.background == .gradient(sapphire.spec))
+
+        // 4. Undo reverses intensity -> kind -> toggle while preserving macOS Sapphire
         #expect(undoManager.canUndo == true)
         undoManager.undo()
-        #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
+        #expect(vm.project.backgroundTexture?.kind == .brushedTitanium)
+        #expect(vm.project.backgroundTexture?.intensity == BackgroundTextureSpec.defaultIntensity)
+        #expect(vm.project.background == .gradient(sapphire.spec))
         undoManager.undo()
-        #expect(vm.backgroundFillMode == .gradient)
-        #expect(vm.project.background == .gradient(sunset.spec))
+        #expect(vm.project.backgroundTexture?.kind == .paperGrain)
+        #expect(vm.project.background == .gradient(sapphire.spec))
+        undoManager.undo()
+        #expect(vm.project.backgroundTexture == nil)
+        #expect(vm.project.background == .gradient(sapphire.spec))
 
-        // 5. SidebarView renders cleanly across all 3 fill modes
+        // 5. Legacy proceduralMaterial decomposes cleanly when Texture is toggled
+        vm.selectPreset(.editorialPaper)
+        #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
+        undoManager.beginUndoGrouping()
+        vm.setTextureEnabled(true, undoManager: undoManager)
+        undoManager.endUndoGrouping()
+        if case .gradient = vm.project.background {} else {
+            Issue.record("Expected legacy editorialPaper to promote to gradient base")
+        }
+        #expect(vm.project.backgroundTexture?.kind == .paperGrain)
+        undoManager.undo()
+        #expect(vm.project.background == .proceduralMaterial(.editorialPaper))
+        #expect(vm.project.backgroundTexture == nil)
+
+        // 6. SidebarView renders cleanly across all 3 base fill modes with texture ON
+        vm.setTextureEnabled(true)
         for mode in BackgroundFillMode.allCases {
             vm.setBackgroundFillMode(mode)
             _ = SidebarView(viewModel: vm).body

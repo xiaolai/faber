@@ -1474,6 +1474,20 @@ private struct StudioDialogsModifier: ViewModifier {
                 }
             }
             .fileImporter(
+                isPresented: $viewModel.isImportingTextureOverlay,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        viewModel.importTextureOverlay(from: url, undoManager: undoManager)
+                    }
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .fileImporter(
                 isPresented: $viewModel.isImportingCustomTray,
                 allowedContentTypes: [.image],
                 allowsMultipleSelection: false

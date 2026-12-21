@@ -174,26 +174,30 @@ public struct IconExportSource: @unchecked Sendable {
             }
         }
 
-        let resolveBackground: (BackgroundSpec) throws -> CGImage = { style in
-            switch style {
-            case .solid(let color):
-                return try MaterialPresets.generateSolidImage(color: color, canvasSize: canvasSize)
-            case .gradient(let spec):
-                return try MaterialPresets.generateGradientImage(spec: spec, canvasSize: canvasSize)
-            case .proceduralMaterial(let preset):
-                return try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
-            case .fullBleedImage(let assetPath):
-                let data = try loadAsset(assetPath)
-                let decoded = try LayerNormalizer.cgImage(from: data)
-                return try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
+        let resolveBackground: (BackgroundSpec, BackgroundTextureSpec?) throws -> CGImage = { style, texture in
+            var bgAssets: [String: Data] = [:]
+            if case .fullBleedImage(let assetPath) = style {
+                bgAssets[assetPath] = try loadAsset(assetPath)
             }
+            if let texture, texture.kind == .customImage, let assetPath = texture.assetPath {
+                bgAssets[assetPath] = try loadAsset(assetPath)
+            }
+            return try MaterialPresets.renderBackground(
+                spec: style,
+                texture: texture,
+                assets: bgAssets,
+                canvasSize: canvasSize
+            )
         }
 
-        let resolvedBackground = try resolveBackground(project.background)
+        let resolvedBackground = try resolveBackground(project.background, project.backgroundTexture)
         let resolvedDarkBackground: CGImage?
         let dark = project.appearanceBackgrounds[.dark]
+        let darkTexture = project.effectiveBackgroundTexture(for: .dark)
         if faber_icon_variant_v1(0, dark != nil, false) == 1, let darkStyle = dark {
-            resolvedDarkBackground = try resolveBackground(darkStyle)
+            resolvedDarkBackground = try resolveBackground(darkStyle, darkTexture)
+        } else if darkTexture != nil {
+            resolvedDarkBackground = try? resolveBackground(.solid(.obsidianBase), darkTexture)
         } else {
             resolvedDarkBackground = try? MaterialPresets.generateSolidImage(
                 color: .obsidianBase,

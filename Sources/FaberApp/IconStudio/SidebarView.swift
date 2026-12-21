@@ -143,7 +143,7 @@ struct SidebarView: View {
         .help(icon.relativePath)
     }
 
-    // MARK: - Compact Background Fill Studio (Solid | Gradient | Texture)
+    // MARK: - Composable Background Fill Studio (Solid | Gradient | Image + Orthogonal Texture)
 
     private var backgroundSection: some View {
         VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
@@ -169,9 +169,13 @@ struct SidebarView: View {
                 solidFillControls
             case .gradient:
                 gradientFillControls
-            case .texture:
-                textureFillControls
+            case .image:
+                imageFillControls
             }
+
+            Divider()
+
+            textureOverlayControls
         }
     }
 
@@ -310,88 +314,161 @@ struct SidebarView: View {
         }
     }
 
-    private var textureFillControls: some View {
-        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
-            LazyVGrid(
-                columns: Array(
-                    repeating: GridItem(.flexible(), spacing: StudioMetrics.spaceSMTight),
-                    count: StudioMetrics.fillTextureGridColumns
-                ),
-                spacing: StudioMetrics.spaceSMTight
-            ) {
-                ForEach(BackgroundFillPalette.textureSwatches) { texture in
-                    let selected = isPresetSelected(texture.id)
-                    Button {
-                        viewModel.selectPreset(texture.id, undoManager: undoManager)
-                    } label: {
-                        VStack(spacing: StudioMetrics.spaceXS) {
-                            RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [texture.topColor, texture.bottomColor],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
-                                        .strokeBorder(
-                                            Color.primary.opacity(StudioMetrics.fillSwatchStrokeOpacity),
-                                            lineWidth: StudioMetrics.fillSwatchInnerBorderWidth
-                                        )
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
-                                        .inset(by: StudioMetrics.fillSwatchSelectionRingInset)
-                                        .stroke(
-                                            selected ? Color.accentColor : Color.clear,
-                                            lineWidth: StudioMetrics.fillSwatchSelectionRingWidth
-                                        )
-                                )
-                                .frame(height: StudioMetrics.fillTextureSwatchHeight)
-
-                            Text(texture.shortLabel)
-                                .font(.caption2.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(selected ? .primary : .secondary)
-                                .lineLimit(1)
-                        }
-                        .contentShape(Rectangle())
-                        .accessibilityLabel(texture.id.displayName)
-                    }
-                    .buttonStyle(.plain)
-                    .help(texture.tooltip)
-                }
+    private var imageFillControls: some View {
+        HStack(spacing: StudioMetrics.spaceSM) {
+            if let sampledName = viewModel.sampledTextureName {
+                Label(sampledName, systemImage: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            } else {
+                Text("Custom Image")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             }
 
+            Spacer(minLength: 0)
+
+            Button {
+                viewModel.isSamplingBackground = true
+            } label: {
+                Image(systemName: "eyedropper.halffull")
+                    .frame(width: StudioMetrics.controlIconWidth)
+                    .contentShape(Rectangle())
+                    .accessibilityLabel("Import or Sample Background Image")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .help(
+                viewModel.sampledTextureName.map { "Sampled Image: \($0) — Click to resample (⇧⌘I)" }
+                    ?? "Import / Sample Full-Bleed Background from Image… (⇧⌘I)"
+            )
+        }
+    }
+
+    private var textureOverlayControls: some View {
+        VStack(alignment: .leading, spacing: StudioMetrics.spaceSM) {
             HStack(spacing: StudioMetrics.spaceSM) {
-                if let sampledName = viewModel.sampledTextureName {
-                    Label(sampledName, systemImage: "checkmark.circle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                } else {
-                    Text("Custom Image")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+                Text("Texture")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.primary)
 
                 Spacer(minLength: 0)
 
-                Button {
-                    viewModel.isSamplingBackground = true
-                } label: {
-                    Image(systemName: "eyedropper.halffull")
-                        .frame(width: StudioMetrics.controlIconWidth)
-                        .contentShape(Rectangle())
-                        .accessibilityLabel("Import or Sample Background Texture")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(
-                    viewModel.sampledTextureName.map { "Sampled Texture: \($0) — Click to resample (⇧⌘I)" }
-                        ?? "Import / Sample Full-Bleed Background Texture from Image… (⇧⌘I)"
+                Toggle(
+                    "Texture",
+                    isOn: Binding(
+                        get: { viewModel.isTextureEnabled },
+                        set: { viewModel.setTextureEnabled($0, undoManager: undoManager) }
+                    )
                 )
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .controlSize(.small)
+                .accessibilityLabel("Enable Background Texture")
+            }
+
+            if viewModel.isTextureEnabled {
+                LazyVGrid(
+                    columns: Array(
+                        repeating: GridItem(.flexible(), spacing: StudioMetrics.spaceSMTight),
+                        count: StudioMetrics.fillTextureGridColumns
+                    ),
+                    spacing: StudioMetrics.spaceSMTight
+                ) {
+                    ForEach(BackgroundFillPalette.textureOverlaySwatches) { texture in
+                        let selected = viewModel.project.backgroundTexture?.kind == texture.id
+                        Button {
+                            viewModel.selectTextureKind(texture.id, undoManager: undoManager)
+                        } label: {
+                            VStack(spacing: StudioMetrics.spaceXS) {
+                                RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [texture.topColor, texture.bottomColor],
+                                            startPoint: .topLeading,
+                                            endPoint: .bottomTrailing
+                                        )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                                            .strokeBorder(
+                                                Color.primary.opacity(StudioMetrics.fillSwatchStrokeOpacity),
+                                                lineWidth: StudioMetrics.fillSwatchInnerBorderWidth
+                                            )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: StudioMetrics.radiusSM)
+                                            .inset(by: StudioMetrics.fillSwatchSelectionRingInset)
+                                            .stroke(
+                                                selected ? Color.accentColor : Color.clear,
+                                                lineWidth: StudioMetrics.fillSwatchSelectionRingWidth
+                                            )
+                                    )
+                                    .frame(height: StudioMetrics.fillTextureSwatchHeight)
+
+                                Text(texture.shortLabel)
+                                    .font(.caption2.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? .primary : .secondary)
+                                    .lineLimit(1)
+                            }
+                            .contentShape(Rectangle())
+                            .accessibilityLabel(texture.id.displayName)
+                        }
+                        .buttonStyle(.plain)
+                        .help(texture.tooltip)
+                    }
+                }
+
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    Text("Intensity")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Slider(
+                        value: Binding(
+                            get: { viewModel.activeTextureIntensity },
+                            set: { viewModel.setTextureIntensity($0, undoManager: undoManager) }
+                        ),
+                        in: StudioMetrics.opacityRange
+                    )
+                    .controlSize(.small)
+                    .accessibilityLabel("Texture Intensity")
+
+                    Text(viewModel.activeTextureIntensity.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: StudioMetrics.texturePercentageMinWidth, alignment: .trailing)
+                }
+
+                HStack(spacing: StudioMetrics.spaceSM) {
+                    if let overlayName = viewModel.activeCustomOverlayLabel {
+                        Label(overlayName, systemImage: "checkmark.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    } else {
+                        Text("Custom Overlay")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        viewModel.isImportingTextureOverlay = true
+                    } label: {
+                        Image(systemName: "photo.badge.plus")
+                            .frame(width: StudioMetrics.controlIconWidth)
+                            .contentShape(Rectangle())
+                            .accessibilityLabel("Import Custom Texture Overlay")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .help("Import custom texture overlay image blended with soft-light")
+                }
             }
         }
     }
@@ -731,13 +808,6 @@ struct SidebarView: View {
     private func isGradientSwatchSelected(_ swatch: GradientSwatchPreset) -> Bool {
         if case .gradient(let current) = viewModel.project.background {
             return BackgroundFillPalette.gradientsApproximatelyEqual(current, swatch.spec)
-        }
-        return false
-    }
-
-    private func isPresetSelected(_ preset: MaterialPresetID) -> Bool {
-        if case .proceduralMaterial(let current) = viewModel.project.background {
-            return current == preset
         }
         return false
     }

@@ -354,11 +354,20 @@ extension CLIParser {
 
 extension CLIRunner {
     private struct Edit: Decodable {
-        enum Operation: String, Decodable { case transform, reset, delete, move }
+        enum Operation: String, Decodable {
+            case transform, reset, delete, move
+            case backgroundTexture = "background-texture"
+        }
         let op: Operation
-        let id: UUID
+        let id: UUID?
         let destination: Int?
         let scale, offsetX, offsetY, rotationDegrees, opacity: Double?
+        let enabled: Bool?
+        let kind: BackgroundTextureKind?
+        let intensity: Double?
+        let assetPath: String?
+        let seed: UInt64?
+        let appearance: IconAppearance?
     }
 
     /// A deterministic JSON filter. When `write` is true, atomically replaces the target file
@@ -396,38 +405,78 @@ extension CLIRunner {
             fileMode = st.st_mode & 0o777
         }
         var project = try decoder.decode(IconProject.self, from: bytes)
-        let op: UInt8 = switch edit.op {
-        case .transform: 1
-        case .reset: 2
-        case .delete: 3
-        case .move: 4
-        }
-        let layers = project.foregroundLayers
-        var rows = layers.enumerated().map { i, layer in
-            FaberEditRow(id: layer.id.uuid, values: (layer.scale, layer.offsetX, layer.offsetY,
-                         layer.rotationDegrees, layer.opacity), slot: i)
-        }
-        let fields = [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity]
-        let mask = fields.enumerated().reduce(UInt8(0)) { bits, pair in
-            pair.element == nil ? bits : bits | (1 << pair.offset)
-        }
-        let request = FaberEditRow(id: edit.id.uuid,
-            values: (edit.scale ?? 0, edit.offsetX ?? 0, edit.offsetY ?? 0,
-                     edit.rotationDegrees ?? 0, edit.opacity ?? 0), slot: 0)
-        let gap = edit.destination.flatMap { UInt64(exactly: $0) } ?? .max
-        switch faber_icon_command_v1(&rows, layers.count, op, gap, mask, request) {
-        case 0: break
-        case 1: throw CLIError.validationFailed(["Unknown layer ID."])
-        case 2: throw CLIError.usage("Transform requires at least one transform field.")
-        case 3: throw CLIError.usage("Move requires a valid destination.")
-        case 5: throw CLIError.validationFailed(["Invalid layer transform."])
-        default: throw CLIError.validationFailed(["Cannot apply layer edit."])
-        }
-        project.foregroundLayers = rows.compactMap { row in
-            guard row.slot != layers.count else { return nil }
-            var layer = layers[row.slot]
-            (layer.scale, layer.offsetX, layer.offsetY, layer.rotationDegrees, layer.opacity) = rows[row.slot].values
-            return layer
+        if edit.op == .backgroundTexture {
+            guard let enabled = edit.enabled else {
+                throw CLIError.usage("background-texture requires boolean 'enabled'.")
+            }
+            if !enabled {
+                if let appearance = edit.appearance {
+                    var map = project.appearanceBackgroundTextures ?? [:]
+                    map.removeValue(forKey: appearance)
+                    project.appearanceBackgroundTextures = map.isEmpty ? nil : map
+                } else {
+                    project.backgroundTexture = nil
+                }
+            } else {
+                let existing = edit.appearance.flatMap { project.appearanceBackgroundTextures?[$0] } ?? project.backgroundTexture
+                guard let resolvedKind = edit.kind ?? existing?.kind else {
+                    throw CLIError.usage("background-texture with enabled=true requires 'kind'.")
+                }
+                let resolvedIntensity = edit.intensity ?? existing?.intensity ?? BackgroundTextureSpec.defaultIntensity
+                let resolvedAssetPath = edit.assetPath ?? (resolvedKind == .customImage ? existing?.assetPath : nil)
+                let resolvedSeed = edit.seed ?? existing?.seed
+                let spec = BackgroundTextureSpec(
+                    kind: resolvedKind,
+                    intensity: resolvedIntensity,
+                    assetPath: resolvedAssetPath,
+                    seed: resolvedSeed
+                )
+                if let appearance = edit.appearance {
+                    var map = project.appearanceBackgroundTextures ?? [:]
+                    map[appearance] = spec
+                    project.appearanceBackgroundTextures = map
+                } else {
+                    project.backgroundTexture = spec
+                }
+            }
+        } else {
+            guard let targetID = edit.id else {
+                throw CLIError.usage("Layer operation '\(edit.op.rawValue)' requires 'id'.")
+            }
+            let op: UInt8 = switch edit.op {
+            case .transform: 1
+            case .reset: 2
+            case .delete: 3
+            case .move: 4
+            case .backgroundTexture: 0
+            }
+            let layers = project.foregroundLayers
+            var rows = layers.enumerated().map { i, layer in
+                FaberEditRow(id: layer.id.uuid, values: (layer.scale, layer.offsetX, layer.offsetY,
+                             layer.rotationDegrees, layer.opacity), slot: i)
+            }
+            let fields = [edit.scale, edit.offsetX, edit.offsetY, edit.rotationDegrees, edit.opacity]
+            let mask = fields.enumerated().reduce(UInt8(0)) { bits, pair in
+                pair.element == nil ? bits : bits | (1 << pair.offset)
+            }
+            let request = FaberEditRow(id: targetID.uuid,
+                values: (edit.scale ?? 0, edit.offsetX ?? 0, edit.offsetY ?? 0,
+                         edit.rotationDegrees ?? 0, edit.opacity ?? 0), slot: 0)
+            let gap = edit.destination.flatMap { UInt64(exactly: $0) } ?? .max
+            switch faber_icon_command_v1(&rows, layers.count, op, gap, mask, request) {
+            case 0: break
+            case 1: throw CLIError.validationFailed(["Unknown layer ID."])
+            case 2: throw CLIError.usage("Transform requires at least one transform field.")
+            case 3: throw CLIError.usage("Move requires a valid destination.")
+            case 5: throw CLIError.validationFailed(["Invalid layer transform."])
+            default: throw CLIError.validationFailed(["Cannot apply layer edit."])
+            }
+            project.foregroundLayers = rows.compactMap { row in
+                guard row.slot != layers.count else { return nil }
+                var layer = layers[row.slot]
+                (layer.scale, layer.offsetX, layer.offsetY, layer.rotationDegrees, layer.opacity) = rows[row.slot].values
+                return layer
+            }
         }
         let issues = project.validate()
         guard issues.isEmpty else { throw CLIError.validationFailed(issues) }

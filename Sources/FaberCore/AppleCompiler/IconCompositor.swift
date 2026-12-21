@@ -217,13 +217,15 @@ public enum IconCompositor {
         context.interpolationQuality = .high
 
         let explicitAppearanceBG = project.appearanceBackgrounds[appearance]
+        let effectiveTexture = project.effectiveBackgroundTexture(for: appearance)
         let source = faber_icon_bg_source_v1(foregroundOnly, explicitAppearanceBG != nil)
         if source == 0 {
             context.clear(bounds)
         } else {
             let effectiveBackground = source == 2 ? (explicitAppearanceBG ?? project.background) : project.background
-            let bgImage = try renderBackgroundImage(
+            let bgImage = try MaterialPresets.renderBackground(
                 spec: effectiveBackground,
+                texture: effectiveTexture,
                 assets: assets,
                 canvasSize: size
             )
@@ -238,7 +240,7 @@ public enum IconCompositor {
             }
             let treatment = faber_icon_treatment_v1(id, explicitAppearanceBG != nil)
             if treatment != 0 {
-                applyBackgroundAppearanceTreatment(
+                Self.applyBackgroundAppearanceTreatment(
                     treatment: treatment,
                     tintColor: tintColor,
                     in: context,
@@ -794,25 +796,35 @@ public enum IconCompositor {
 
     // MARK: - Internal Helpers
 
-    private static func renderBackgroundImage(
-        spec: BackgroundSpec,
-        assets: [String: Data],
-        canvasSize: Int
-    ) throws -> CGImage {
-        switch spec {
-        case .solid(let color):
-            return try MaterialPresets.generateSolidImage(color: color, canvasSize: canvasSize)
-        case .gradient(let gradientSpec):
-            return try MaterialPresets.generateGradientImage(spec: gradientSpec, canvasSize: canvasSize)
-        case .proceduralMaterial(let preset):
-            return try MaterialPresets.generateImage(preset: preset, canvasSize: canvasSize)
-        case .fullBleedImage(let assetPath):
-            guard let data = assets[assetPath] else {
-                throw IconCompositorError.missingAsset(assetPath)
-            }
-            let decoded = try LayerNormalizer.cgImage(from: data)
-            return try LayerNormalizer.normalizeFullBleedBackground(cgImage: decoded, canvasSize: canvasSize)
+    package static func applyDarkBackgroundTreatment(to image: CGImage, canvasSize: Int) throws -> CGImage {
+        guard canvasSize > 0 else {
+            throw IconCompositorError.invalidCanvasSize(canvasSize)
         }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: canvasSize,
+            height: canvasSize,
+            bitsPerComponent: 8,
+            bytesPerRow: canvasSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            throw IconCompositorError.contextCreationFailed
+        }
+        let bounds = CGRect(x: 0, y: 0, width: CGFloat(canvasSize), height: CGFloat(canvasSize))
+        context.draw(image, in: bounds)
+        applyBackgroundAppearanceTreatment(
+            treatment: 1,
+            tintColor: defaultTintColor,
+            in: context,
+            bounds: bounds,
+            colorSpace: colorSpace
+        )
+        guard let result = context.makeImage() else {
+            throw IconCompositorError.imageCreationFailed
+        }
+        return result
     }
 
     private static func applyBackgroundAppearanceTreatment(

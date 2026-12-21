@@ -653,9 +653,15 @@ extension IconWorkspace {
         lastSampledTextureAssetPath = name
     }
 
+    package func storeTextureOverlay(_ name: String, payload: Data) {
+        assets[name] = payload
+    }
+
     package struct BackgroundUndo {
         package let generation: UInt64
         package let spec: BackgroundSpec
+        package let texture: BackgroundTextureSpec?
+        package let darkTexture: BackgroundTextureSpec?
         package let sampledName: String?
     }
 
@@ -670,18 +676,87 @@ extension IconWorkspace {
 
     package func setBackground(_ background: BackgroundSpec, sampledName: String?, modeChanged: Bool,
                                expected: UInt64?) -> BackgroundUndo? {
-        let changed = IconSession.shouldRegisterUndo(from: project.background, to: background, modeChanged: modeChanged)
+        applyBackgroundState(
+            background,
+            texture: project.backgroundTexture,
+            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            sampledName: sampledName,
+            modeChanged: modeChanged,
+            expected: expected,
+            updatingTexture: false
+        )
+    }
+
+    package func applyBackgroundState(
+        _ background: BackgroundSpec,
+        texture: BackgroundTextureSpec?,
+        darkTexture: BackgroundTextureSpec?,
+        sampledName: String?,
+        modeChanged: Bool,
+        expected: UInt64?,
+        updatingTexture: Bool = true
+    ) -> BackgroundUndo? {
+        let bgChanged = IconSession.shouldRegisterUndo(from: project.background, to: background, modeChanged: modeChanged)
+        let currentDarkTex = project.appearanceBackgroundTextures?[.dark]
+        let texChanged = updatingTexture && (project.backgroundTexture != texture || currentDarkTex != darkTexture)
+        let changed = bgChanged || texChanged
         let path: String?
         if case .fullBleedImage(let assetPath) = background { path = assetPath } else { path = nil }
         let action = faber_icon_background_v1(generation, expected ?? generation, changed, path != nil,
             path.flatMap { assets[$0] }?.isEmpty == false)
         guard action != 0, path == nil || action == 2 else { return nil }
-        let previous = BackgroundUndo(generation: generation, spec: project.background, sampledName: sampledTextureName)
+        if updatingTexture {
+            if let texture, texture.kind == .customImage {
+                guard let assetPath = texture.assetPath,
+                      AppleIconBundleCodec.isSafeAssetName(assetPath),
+                      assets[assetPath]?.isEmpty == false else {
+                    return nil
+                }
+            }
+            if let darkTexture, darkTexture.kind == .customImage {
+                guard let assetPath = darkTexture.assetPath,
+                      AppleIconBundleCodec.isSafeAssetName(assetPath),
+                      assets[assetPath]?.isEmpty == false else {
+                    return nil
+                }
+            }
+        }
+        let previous = BackgroundUndo(
+            generation: generation,
+            spec: project.background,
+            texture: project.backgroundTexture,
+            darkTexture: currentDarkTex,
+            sampledName: sampledTextureName
+        )
         project.background = background
+        if updatingTexture {
+            project.backgroundTexture = texture
+            var nextMap = project.appearanceBackgroundTextures ?? [:]
+            if let darkTexture {
+                nextMap[.dark] = darkTexture
+            } else {
+                nextMap.removeValue(forKey: .dark)
+            }
+            project.appearanceBackgroundTextures = nextMap.isEmpty ? nil : nextMap
+        }
         sampledTextureName = sampledName
         if action == 2 { lastSampledTextureAssetPath = path }
         if case .proceduralMaterial = background { lastSampledTextureAssetPath = nil }
         return previous
+    }
+
+    package static func textureOverlay(from url: URL) async throws -> (assetName: String, pngData: Data, displayName: String) {
+        return try await Task.detached(priority: .userInitiated) {
+            let data = try Data(contentsOf: url)
+            let source = try LayerNormalizer.cgImage(from: data)
+            let normalized = try LayerNormalizer.normalizeFullBleedBackground(
+                cgImage: source,
+                canvasSize: IconProject.defaultCanvasSize
+            )
+            let png = try LayerNormalizer.pngData(from: normalized)
+            let uniqueName = "bg_overlay_\(UUID().uuidString.prefix(8).lowercased()).png"
+            return (uniqueName, png, url.deletingPathExtension().lastPathComponent)
+        }.value
     }
 
     package func restoreUpdate(from directory: URL, allowSamePID: Bool) -> Bool {
@@ -1051,9 +1126,10 @@ private final class WorkspaceGenerations {
 }
 
 extension IconWorkspace {
-    package enum ArtworkInput: UInt8 { case texture = 1, foreground, tray }
+    package enum ArtworkInput: UInt8 { case texture = 1, foreground, tray, textureOverlay }
     package enum ArtworkChange {
         case texture(path: String, name: String)
+        case textureOverlay(path: String, name: String)
         case foreground(name: String, method: SubjectCutoutMethod)
         case tray(name: String)
         case failure(Error)
@@ -1064,10 +1140,11 @@ extension IconWorkspace {
                                completion: @escaping @MainActor (ArtworkChange) -> Void) {
         let accessed = url.startAccessingSecurityScopedResource()
         let ticket = generation
+        let rustKind: UInt8 = input == .textureOverlay ? ArtworkInput.texture.rawValue : input.rawValue
         Task {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             @MainActor func effect(_ ok: Bool) -> UInt8 {
-                faber_icon_job_v1(generations.handle, ticket, input.rawValue, ok)
+                faber_icon_job_v1(generations.handle, ticket, rustKind, ok)
             }
             do {
                 switch input {
@@ -1076,6 +1153,11 @@ extension IconWorkspace {
                     guard effect(true) == 1 else { return }
                     storeTexture(result.assetName, payload: result.pngData)
                     completion(.texture(path: result.assetName, name: result.displayName))
+                case .textureOverlay:
+                    let result = try await Self.textureOverlay(from: url)
+                    guard effect(true) == 1 else { return }
+                    storeTextureOverlay(result.assetName, payload: result.pngData)
+                    completion(.textureOverlay(path: result.assetName, name: result.displayName))
                 case .foreground:
                     let result = try await Self.foreground(from: url)
                     guard effect(true) == 2 else { return }

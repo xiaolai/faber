@@ -182,11 +182,13 @@ struct FaberUpdateControllerTests {
         )
         originalVM.project.name = "My Unexported Icon"
         originalVM.selectPreset(.emeraldGlow)
+        originalVM.setTextureEnabled(true)
         let firstID = try #require(originalVM.project.foregroundLayers.first?.id)
         originalVM.toggleLayerVisibility(firstID)
         #expect(originalVM.project.foregroundLayers.count == 1)
         #expect(originalVM.visibleProject.foregroundLayers.isEmpty)
-        #expect(originalVM.backgroundFillMode == .texture)
+        #expect(originalVM.backgroundFillMode == .gradient)
+        #expect(originalVM.isTextureEnabled == true)
 
         // Active export must block saving recovery snapshot / terminating.
         originalVM.isExporting = true
@@ -216,7 +218,8 @@ struct FaberUpdateControllerTests {
         #expect(relaunchedVM.project.foregroundLayers.count == 1)
         #expect(relaunchedVM.isLayerVisible(firstID) == false)
         #expect(relaunchedVM.visibleProject.foregroundLayers.isEmpty)
-        #expect(relaunchedVM.backgroundFillMode == .texture)
+        #expect(relaunchedVM.backgroundFillMode == .gradient)
+        #expect(relaunchedVM.isTextureEnabled == true)
         #expect(!FileManager.default.fileExists(atPath: recoveryDir.path))
     }
 }

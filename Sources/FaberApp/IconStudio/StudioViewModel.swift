@@ -388,10 +388,20 @@ final class StudioViewModel {
             backgroundFillMode = .solid
         case .gradient:
             backgroundFillMode = .gradient
-        case .proceduralMaterial, .fullBleedImage:
-            backgroundFillMode = .texture
+        case .proceduralMaterial:
+            backgroundFillMode = .gradient
+        case .fullBleedImage:
+            backgroundFillMode = .image
         }
         syncBackgroundEditorControls(with: spec)
+        if let texture = project.backgroundTexture {
+            if texture.kind != .customImage {
+                lastTextureKind = texture.kind
+            }
+            if texture.intensity.isFinite {
+                lastTextureIntensity = min(max(texture.intensity, 0.0), 1.0)
+            }
+        }
     }
 
     // MARK: - Stage & Appearance State
@@ -467,6 +477,18 @@ final class StudioViewModel {
     var gradientEndColor: Color = BackgroundFillPalette.defaultGradientSwatch.endColor
     var gradientDirection: GradientDirectionPreset = BackgroundFillPalette.defaultGradientSwatch.direction
     var lastTexturePreset: MaterialPresetID = BackgroundFillPalette.defaultTexturePreset
+    var lastTextureKind: BackgroundTextureKind = .paperGrain
+    var lastTextureIntensity: Double = BackgroundTextureSpec.defaultIntensity
+    var customOverlayName: String?
+
+    var isTextureEnabled: Bool { project.backgroundTexture != nil }
+    var activeTextureIntensity: Double {
+        project.backgroundTexture?.intensity ?? lastTextureIntensity
+    }
+    var activeCustomOverlayLabel: String? {
+        guard project.backgroundTexture?.kind == .customImage else { return nil }
+        return customOverlayName ?? project.backgroundTexture?.assetPath
+    }
 
     // MARK: - Preview & Sync Telemetry
     /// Dock-padded `(100, 100, 824, 824)` macOS icon strictly for in-app `MacOSContextView` & sidebar previews
@@ -509,6 +531,7 @@ final class StudioViewModel {
     // MARK: - Sheet / Importer Presentation State
     var isImportingForeground: Bool = false
     var isSamplingBackground: Bool = false
+    var isImportingTextureOverlay: Bool = false
     var isImportingCustomTray: Bool = false
     var isImportingComparisonIcons: Bool = false
     var isShowingExportSheet: Bool = false
@@ -655,12 +678,106 @@ final class StudioViewModel {
                 undoManager: undoManager,
                 actionName: "Switch Background to Gradient"
             )
-        case .texture:
-            applyBackgroundTransition(
-                to: workspace.texture(fallback: lastTexturePreset), fillMode: .texture,
-                sampledName: sampledTextureName, undoManager: undoManager, actionName: "Switch Background to Texture"
-            )
+        case .image:
+            if let path = lastSampledTextureAssetPath, assets[path]?.isEmpty == false {
+                applyBackgroundTransition(
+                    to: .fullBleedImage(assetPath: path),
+                    fillMode: .image,
+                    sampledName: sampledTextureName,
+                    undoManager: undoManager,
+                    actionName: "Switch Background to Image"
+                )
+            } else {
+                backgroundFillMode = .image
+            }
         }
+    }
+
+    func setTextureEnabled(_ enabled: Bool, undoManager: UndoManager? = nil) {
+        let currentBase = project.background
+        let decomposed = currentBase.decomposedBaseAndTexture()
+        let isLegacyMaterial: Bool = {
+            if case .proceduralMaterial = currentBase { return true }
+            return false
+        }()
+        let targetBase = isLegacyMaterial ? decomposed.base : currentBase
+        let targetMode: BackgroundFillMode = isLegacyMaterial ? .gradient : backgroundFillMode
+        let targetTexture: BackgroundTextureSpec?
+        if enabled {
+            if let existing = project.backgroundTexture {
+                targetTexture = existing
+            } else if isLegacyMaterial, let legacyOverlay = decomposed.texture {
+                targetTexture = legacyOverlay
+            } else {
+                targetTexture = BackgroundTextureSpec(kind: lastTextureKind, intensity: lastTextureIntensity)
+            }
+            if let targetTexture, targetTexture.kind != .customImage {
+                lastTextureKind = targetTexture.kind
+            }
+        } else {
+            targetTexture = nil
+        }
+        applyBackgroundStateTransition(
+            to: targetBase,
+            texture: targetTexture,
+            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            fillMode: targetMode,
+            sampledName: isLegacyMaterial ? nil : sampledTextureName,
+            undoManager: undoManager,
+            actionName: enabled ? "Enable Background Texture" : "Disable Background Texture"
+        )
+    }
+
+    func selectTextureKind(_ kind: BackgroundTextureKind, undoManager: UndoManager? = nil) {
+        if kind == .customImage,
+           project.backgroundTexture?.kind != .customImage || project.backgroundTexture?.assetPath == nil {
+            isImportingTextureOverlay = true
+            return
+        }
+        let currentBase = project.background
+        let isLegacyMaterial: Bool = {
+            if case .proceduralMaterial = currentBase { return true }
+            return false
+        }()
+        let targetBase = isLegacyMaterial ? currentBase.decomposedBaseAndTexture().base : currentBase
+        let targetMode: BackgroundFillMode = isLegacyMaterial ? .gradient : backgroundFillMode
+        let intensity = project.backgroundTexture?.intensity ?? lastTextureIntensity
+        let assetPath = kind == .customImage ? project.backgroundTexture?.assetPath : nil
+        lastTextureKind = kind
+        applyBackgroundStateTransition(
+            to: targetBase,
+            texture: BackgroundTextureSpec(kind: kind, intensity: intensity, assetPath: assetPath),
+            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            fillMode: targetMode,
+            sampledName: isLegacyMaterial ? nil : sampledTextureName,
+            undoManager: undoManager,
+            actionName: "Change Background Texture"
+        )
+    }
+
+    func setTextureIntensity(_ intensity: Double, undoManager: UndoManager? = nil) {
+        let clamped = intensity.isFinite ? min(max(intensity, 0.0), 1.0) : lastTextureIntensity
+        lastTextureIntensity = clamped
+        let currentBase = project.background
+        let decomposed = currentBase.decomposedBaseAndTexture()
+        let isLegacyMaterial: Bool = {
+            if case .proceduralMaterial = currentBase { return true }
+            return false
+        }()
+        let targetBase = isLegacyMaterial ? decomposed.base : currentBase
+        let targetMode: BackgroundFillMode = isLegacyMaterial ? .gradient : backgroundFillMode
+        let activeKind = project.backgroundTexture?.kind ?? decomposed.texture?.kind ?? lastTextureKind
+        let assetPath = activeKind == .customImage ? project.backgroundTexture?.assetPath : nil
+        let seed = project.backgroundTexture?.seed
+        applyBackgroundStateTransition(
+            to: targetBase,
+            texture: BackgroundTextureSpec(kind: activeKind, intensity: clamped, assetPath: assetPath, seed: seed),
+            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            fillMode: targetMode,
+            sampledName: isLegacyMaterial ? nil : sampledTextureName,
+            undoManager: undoManager,
+            actionName: "Adjust Texture Intensity"
+        )
     }
 
     func selectSolidSwatch(_ swatch: SolidSwatchPreset, undoManager: UndoManager? = nil) {
@@ -721,7 +838,7 @@ final class StudioViewModel {
         lastTexturePreset = preset
         applyBackgroundTransition(
             to: .proceduralMaterial(preset),
-            fillMode: .texture,
+            fillMode: .gradient,
             sampledName: nil,
             undoManager: undoManager,
             actionName: "Set Background Texture"
@@ -745,17 +862,52 @@ final class StudioViewModel {
         actionName: String,
         expected: UInt64? = nil
     ) {
+        applyBackgroundStateTransition(
+            to: newBackground,
+            texture: project.backgroundTexture,
+            darkTexture: project.appearanceBackgroundTextures?[.dark],
+            fillMode: newMode,
+            sampledName: newSampledName,
+            undoManager: undoManager,
+            actionName: actionName,
+            expected: expected,
+            updatingTexture: false
+        )
+    }
+
+    private func applyBackgroundStateTransition(
+        to newBackground: BackgroundSpec,
+        texture newTexture: BackgroundTextureSpec?,
+        darkTexture newDarkTexture: BackgroundTextureSpec?,
+        fillMode newMode: BackgroundFillMode,
+        sampledName newSampledName: String?,
+        undoManager: UndoManager?,
+        actionName: String,
+        expected: UInt64? = nil,
+        updatingTexture: Bool = true
+    ) {
         let previousMode = backgroundFillMode
-        guard let inverse = workspace.setBackground(newBackground, sampledName: newSampledName,
-            modeChanged: previousMode != newMode, expected: expected) else { return }
+        guard let inverse = workspace.applyBackgroundState(
+            newBackground,
+            texture: newTexture,
+            darkTexture: newDarkTexture,
+            sampledName: newSampledName,
+            modeChanged: previousMode != newMode,
+            expected: expected,
+            updatingTexture: updatingTexture
+        ) else { return }
         if let undoManager {
             undoManager.registerUndo(withTarget: self) { target in
-                target.applyBackgroundTransition(
+                target.applyBackgroundStateTransition(
                     to: inverse.spec,
+                    texture: inverse.texture,
+                    darkTexture: inverse.darkTexture,
                     fillMode: previousMode,
                     sampledName: inverse.sampledName,
                     undoManager: undoManager,
-                    actionName: actionName, expected: inverse.generation
+                    actionName: actionName,
+                    expected: inverse.generation,
+                    updatingTexture: true
                 )
             }
             undoManager.setActionName(actionName)
@@ -763,6 +915,10 @@ final class StudioViewModel {
 
         backgroundFillMode = newMode
         syncBackgroundEditorControls(with: newBackground)
+        if let activeTex = project.backgroundTexture {
+            if activeTex.kind != .customImage { lastTextureKind = activeTex.kind }
+            if activeTex.intensity.isFinite { lastTextureIntensity = min(max(activeTex.intensity, 0.0), 1.0) }
+        }
         errorMessage = nil
         scheduleLiveRender()
     }
@@ -777,14 +933,24 @@ final class StudioViewModel {
             gradientDirection = GradientDirectionPreset.matching(grad)
         case .proceduralMaterial(let preset):
             lastTexturePreset = preset
+            if case .gradient(let grad) = spec.decomposedBaseAndTexture().base {
+                gradientStartColor = BackgroundFillPalette.color(from: grad.startColor)
+                gradientEndColor = BackgroundFillPalette.color(from: grad.endColor)
+                gradientDirection = GradientDirectionPreset.matching(grad)
+            }
         case .fullBleedImage(let assetPath):
             lastSampledTextureAssetPath = assetPath
         }
     }
 
     func sampleBackground(from url: URL, undoManager: UndoManager? = nil) {
-        presentImport(.texture, from: url, status: "Sampling background texture…",
+        presentImport(.texture, from: url, status: "Sampling background image…",
                       errorLabel: "Background sampling failed", undoManager: undoManager)
+    }
+
+    func importTextureOverlay(from url: URL, undoManager: UndoManager? = nil) {
+        presentImport(.textureOverlay, from: url, status: "Importing texture overlay…",
+                      errorLabel: "Texture overlay import failed", undoManager: undoManager)
     }
 
     func importForeground(from url: URL) {
@@ -800,9 +966,29 @@ final class StudioViewModel {
             guard let self else { return }
             switch change {
             case .texture(let path, let name):
-                self.applyBackgroundTransition(to: .fullBleedImage(assetPath: path), fillMode: .texture,
-                    sampledName: name, undoManager: undoManager, actionName: "Sample Background Texture")
-                self.statusMessage = "Sampled texture from \(name)"
+                self.applyBackgroundTransition(to: .fullBleedImage(assetPath: path), fillMode: .image,
+                    sampledName: name, undoManager: undoManager, actionName: "Sample Background Image")
+                self.statusMessage = "Sampled background from \(name)"
+            case .textureOverlay(let path, let name):
+                let currentBase = self.project.background
+                let isLegacy: Bool = {
+                    if case .proceduralMaterial = currentBase { return true }
+                    return false
+                }()
+                let targetBase = isLegacy ? currentBase.decomposedBaseAndTexture().base : currentBase
+                let targetMode: BackgroundFillMode = isLegacy ? .gradient : self.backgroundFillMode
+                self.customOverlayName = name
+                let overlay = BackgroundTextureSpec(kind: .customImage, intensity: self.activeTextureIntensity, assetPath: path)
+                self.applyBackgroundStateTransition(
+                    to: targetBase,
+                    texture: overlay,
+                    darkTexture: self.project.appearanceBackgroundTextures?[.dark],
+                    fillMode: targetMode,
+                    sampledName: isLegacy ? nil : self.sampledTextureName,
+                    undoManager: undoManager,
+                    actionName: "Import Texture Overlay"
+                )
+                self.statusMessage = "Applied texture overlay from \(name)"
             case .foreground(let name, let method):
                 self.statusMessage = self.cutoutSummary(for: name, method: method)
                 self.scheduleLiveRender()

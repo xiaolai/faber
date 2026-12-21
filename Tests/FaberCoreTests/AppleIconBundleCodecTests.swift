@@ -247,6 +247,65 @@ struct AppleIconBundleCodecTests {
         #expect(bundle.assets["mark.svg"] == svgData)
     }
 
+    @Test("Apple .icon bundle bakes textured gradient Light and Dark plates while keeping Clear/Tinted hidden")
+    func texturedGradientBundleBakesLightAndDarkPlates() throws {
+        let fgPNG = try makeSquarePNG(size: 128, r: 1.0, g: 1.0, b: 1.0, a: 1.0)
+        let sapphire = GradientSpec(
+            startColor: SRGBColor(red: 0.176, green: 0.549, blue: 1.000),
+            endColor: SRGBColor(red: 0.039, green: 0.239, blue: 0.569),
+            angleDegrees: 45.0,
+            kind: .linear
+        )
+        let texture = BackgroundTextureSpec(kind: .brushedTitanium, intensity: 0.55)
+        var project = IconProject(
+            name: "TexturedBundle",
+            canvasSize: 128,
+            background: .gradient(sapphire),
+            foregroundLayers: [
+                ForegroundLayer(name: "Mark", assetPath: "fg_mark.png", scale: 0.72)
+            ]
+        )
+        project.backgroundTexture = texture
+
+        let bundle = try AppleIconBundleCodec.makeBundle(from: project, assets: ["fg_mark.png": fgPNG])
+        let lightBGGroup = try #require(bundle.manifest.groups.last)
+        #expect(lightBGGroup.name == "Background")
+        let lightBGName = try #require(lightBGGroup.layers.first?.imageName)
+        let lightBGData = try #require(bundle.assets[lightBGName])
+        let lightBGImage = try LayerNormalizer.cgImage(from: lightBGData)
+        let expectedLight = try MaterialPresets.renderBackground(
+            spec: .gradient(sapphire),
+            texture: texture,
+            assets: [:],
+            canvasSize: 128
+        )
+        #expect(lightBGImage.width == 128 && lightBGImage.height == 128)
+        #expect(lightBGData == (try LayerNormalizer.pngData(from: expectedLight)))
+
+        let lightHidden = Dictionary(uniqueKeysWithValues: (lightBGGroup.hiddenSpecializations ?? []).compactMap { spec in
+            spec.appearance.map { ($0, spec.value) }
+        })
+        #expect(lightHidden["dark"] == true)
+        #expect(lightHidden["tinted"] == true)
+        #expect(lightHidden["clear"] == nil)
+
+        // Dark textured specialization group emitted before Background so groups.last remains Light Background.
+        let darkBGGroup = try #require(bundle.manifest.groups.first { $0.name == "Background (Dark)" })
+        #expect(darkBGGroup.hidden == nil)
+        let darkSpecs = darkBGGroup.hiddenSpecializations ?? []
+        #expect(darkSpecs.contains(AppleIconBoolSpecialization(appearance: nil, value: true)))
+        #expect(darkSpecs.contains(AppleIconBoolSpecialization(appearance: "dark", value: false)))
+        let darkBGName = try #require(darkBGGroup.layers.first?.imageName)
+        #expect(darkBGName == "__faber_bg_dark.png")
+        #expect(bundle.assets[darkBGName] != nil)
+
+        // Re-importing the baked .icon bundle preserves foreground stack without turning Background (Dark) into a foreground layer.
+        let reconstructed = AppleIconBundleCodec.reconstructProject(from: bundle, name: "Reimported", canvasSize: 128)
+        #expect(reconstructed.foregroundLayers.count == 1)
+        #expect(reconstructed.background == .fullBleedImage(assetPath: lightBGName))
+        #expect(reconstructed.appearanceBackgrounds[.dark] == .fullBleedImage(assetPath: darkBGName))
+    }
+
     // MARK: - Helpers
 
     private func makeSquarePNG(size: Int, r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) throws -> Data {

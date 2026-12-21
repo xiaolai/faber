@@ -248,3 +248,170 @@ fn material_order() {
     assert!(unsafe { faber_icon_grain_v1(6, 16, bytes.as_mut_ptr(), 16) });
     assert_eq!(bytes, [0, 2, 2, 0, 0, 1, 0, 2, 0, 0, 0, 1, 0, 0, 0, 0]);
 }
+
+// MARK: - Additive Composable Background Texture Overlay Exports
+
+/// Validates a composable background texture specification.
+/// Kinds: `1` = paper-grain, `2` = frosted-ceramic, `3` = brushed-titanium, `4` = custom-image.
+/// Returns a bitmask (`0` = valid):
+/// - bit `1`: invalid kind
+/// - bit `2`: non-finite or out-of-range intensity (`0.0..=1.0`)
+/// - bit `4`: `custom-image` missing `assetPath`
+/// - bit `8`: unsafe `assetPath`
+#[no_mangle]
+pub extern "C" fn faber_icon_texture_validate_v1(
+    kind: u8,
+    intensity: f64,
+    has_asset: bool,
+    safe_asset: bool,
+) -> u8 {
+    let mut mask: u8 = 0;
+    if !(1..=4).contains(&kind) {
+        mask |= 1;
+    }
+    if !intensity.is_finite() || !(0.0..=1.0).contains(&intensity) {
+        mask |= 2;
+    }
+    if kind == 4 && !has_asset {
+        mask |= 4;
+    }
+    if has_asset && !safe_asset {
+        mask |= 8;
+    }
+    mask
+}
+
+/// Returns soft-light overlay paint parameters for a composable background texture pass.
+/// For `brushed-titanium` (`kind == 3`), `c` holds the diagonal `.screen` sheen color/alpha.
+#[no_mangle]
+pub extern "C" fn faber_icon_texture_overlay_v1(kind: u8, size: usize, intensity: f64) -> Paint {
+    if size == 0 || size > crate::MAX_CANVAS as usize || !intensity.is_finite() || intensity <= 0.0
+    {
+        return Paint::default();
+    }
+    let t = intensity.clamp(0.0, 1.0);
+    match kind {
+        1 => {
+            // Archival paper grain (`#6B6457` / `#FFFFFF`), cell >= 2px to avoid 16x16 moire.
+            let step = (size / 256).max(2);
+            Paint {
+                a: [107.0 / 255.0, 100.0 / 255.0, 87.0 / 255.0, 0.20 * t],
+                b: [1.0, 1.0, 1.0, 0.20 * 0.85 * t],
+                width: step,
+                height: step,
+                ..Default::default()
+            }
+        }
+        2 => {
+            // Frosted pearlescent ceramic isotropic micro-grain (`#D8E0EB` / `#FFFFFF`).
+            let step = (size / 512).max(1);
+            Paint {
+                a: [216.0 / 255.0, 224.0 / 255.0, 235.0 / 255.0, 0.16 * t],
+                b: [1.0, 1.0, 1.0, 0.16 * t],
+                width: step,
+                height: step,
+                ..Default::default()
+            }
+        }
+        3 => {
+            // Horizontal brushed titanium streaks (`#474C57` / `#FFFFFF`) + diagonal screen sheen.
+            Paint {
+                a: [71.0 / 255.0, 76.0 / 255.0, 87.0 / 255.0, 0.14 * t],
+                b: [1.0, 1.0, 1.0, 0.14 * t],
+                c: [1.0, 1.0, 1.0, 0.08 * t],
+                width: size,
+                height: (size / 256).max(1),
+                ..Default::default()
+            }
+        }
+        4 => Paint {
+            a: [1.0, 1.0, 1.0, t],
+            ..Default::default()
+        },
+        _ => Paint::default(),
+    }
+}
+
+/// Fills `out` with deterministic cell buckets (`0`, `1`, `2`) for a procedural texture overlay.
+/// Passing `seed == 0` selects the canonical preset seed for `kind`.
+///
+/// # Safety
+/// Output must hold exactly `len` writable bytes without aliases.
+#[no_mangle]
+pub unsafe extern "C" fn faber_icon_texture_cells_v1(
+    kind: u8,
+    size: usize,
+    seed: u64,
+    out: *mut u8,
+    len: usize,
+) -> bool {
+    if !(1..=3).contains(&kind) || out.is_null() {
+        return false;
+    }
+    let plan = faber_icon_texture_overlay_v1(kind, size, 1.0);
+    if plan.width == 0 || plan.height == 0 {
+        return false;
+    }
+    let expected = match size
+        .div_ceil(plan.width)
+        .checked_mul(size.div_ceil(plan.height))
+    {
+        Some(n) => n,
+        None => return false,
+    };
+    if len != expected {
+        return false;
+    }
+    let default_seed: u64 = match kind {
+        1 => 0x5EED_1024,
+        2 => 0xCE4A_2026_1102,
+        _ => 0x717A_4100_2026,
+    };
+    let mut state = if seed == 0 { default_seed } else { seed };
+    for byte in std::slice::from_raw_parts_mut(out, len) {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        *byte = grain(state >> 56, kind == 3);
+    }
+    true
+}
+
+#[test]
+fn texture_overlay_exports() {
+    assert_eq!(faber_icon_texture_validate_v1(1, 0.45, false, true), 0);
+    assert_eq!(faber_icon_texture_validate_v1(4, 0.5, true, true), 0);
+    assert_eq!(faber_icon_texture_validate_v1(0, 0.5, false, true) & 1, 1);
+    assert_eq!(faber_icon_texture_validate_v1(1, -0.1, false, true) & 2, 2);
+    assert_eq!(faber_icon_texture_validate_v1(1, 1.2, false, true) & 2, 2);
+    assert_eq!(
+        faber_icon_texture_validate_v1(1, f64::NAN, false, true) & 2,
+        2
+    );
+    assert_eq!(faber_icon_texture_validate_v1(4, 0.5, false, true) & 4, 4);
+    assert_eq!(faber_icon_texture_validate_v1(4, 0.5, true, false) & 8, 8);
+
+    assert_eq!(faber_icon_texture_overlay_v1(1, 1024, 0.0), Paint::default());
+    let paper = faber_icon_texture_overlay_v1(1, 1024, 0.5);
+    assert_eq!(paper.width, 4);
+    assert_eq!(paper.height, 4);
+    assert!((paper.a[3] - 0.10).abs() < 1e-9);
+    let ceramic = faber_icon_texture_overlay_v1(2, 1024, 1.0);
+    assert_eq!(ceramic.width, 2);
+    assert_eq!(ceramic.height, 2);
+    let titanium = faber_icon_texture_overlay_v1(3, 1024, 0.5);
+    assert_eq!(titanium.width, 1024);
+    assert_eq!(titanium.height, 4);
+    assert!((titanium.c[3] - 0.04).abs() < 1e-9);
+
+    let mut cells_a = [0u8; 64];
+    let mut cells_b = [0u8; 64];
+    let mut cells_alt = [0u8; 64];
+    assert!(unsafe { faber_icon_texture_cells_v1(1, 16, 0, cells_a.as_mut_ptr(), 64) });
+    assert!(unsafe { faber_icon_texture_cells_v1(1, 16, 0, cells_b.as_mut_ptr(), 64) });
+    assert!(unsafe { faber_icon_texture_cells_v1(1, 16, 42, cells_alt.as_mut_ptr(), 64) });
+    assert_eq!(cells_a, cells_b);
+    assert_ne!(cells_a, cells_alt);
+    assert!(!unsafe { faber_icon_texture_cells_v1(4, 16, 0, cells_a.as_mut_ptr(), 64) });
+    assert!(!unsafe { faber_icon_texture_cells_v1(1, 16, 0, cells_a.as_mut_ptr(), 63) });
+}

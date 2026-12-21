@@ -15,6 +15,13 @@ struct IconEditTests {
         #expect(ProjectLoader.assetPlan(project, requireTrayAsset: true) == ["é.png", "mark.svg", "back.png", "tray.png"])
         project.trayIcon.source = .customAsset(assetPath: "mark.svg")
         #expect(ProjectLoader.assetPlan(project, requireTrayAsset: true) == ["é.png", "mark.svg", "back.png"])
+
+        project.backgroundTexture = BackgroundTextureSpec(kind: .customImage, intensity: 0.4, assetPath: "overlay_light.png")
+        project.appearanceBackgroundTextures = [
+            .dark: BackgroundTextureSpec(kind: .customImage, intensity: 0.5, assetPath: "overlay_dark.png"),
+            .clear: BackgroundTextureSpec(kind: .customImage, intensity: 0.5, assetPath: "../bad.png"),
+        ]
+        #expect(ProjectLoader.assetPlan(project, requireTrayAsset: true) == ["é.png", "mark.svg", "back.png", "overlay_light.png", "overlay_dark.png"])
     }
 
     @Test func editRoundTrip() throws {
@@ -119,5 +126,61 @@ struct IconEditTests {
         let symRun = CLIRunner.run(arguments: ["icon-edit", link.path, op, "--write", "--json"])
         #expect(symRun.exitCode != 0)
         #expect(try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file)).foregroundLayers.first?.scale == 0.33)
+    }
+
+    @Test func backgroundTextureEditSupportsEnableDisableDarkOverrideAndRejectsInvalidInputs() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-tex-edit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("faber.json")
+        let initial = IconProject(
+            name: "TexEditTest",
+            background: .gradient(GradientSpec(
+                startColor: SRGBColor(red: 0.176, green: 0.549, blue: 1.0),
+                endColor: SRGBColor(red: 0.039, green: 0.239, blue: 0.569),
+                angleDegrees: 45.0,
+                kind: .linear
+            ))
+        )
+        try JSONEncoder().encode(initial).write(to: file)
+
+        let enableOp = #"{"op":"background-texture","enabled":true,"kind":"brushed-titanium","intensity":0.6}"#
+        let runEnable = CLIRunner.run(arguments: ["icon-edit", file.path, enableOp, "--write", "--json"])
+        #expect(runEnable.exitCode == 0)
+        let afterEnable = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterEnable.backgroundTexture?.kind == .brushedTitanium)
+        #expect(afterEnable.backgroundTexture?.intensity == 0.6)
+        #expect(afterEnable.background == initial.background)
+
+        let darkOp = #"{"op":"background-texture","enabled":true,"kind":"paper-grain","intensity":0.35,"appearance":"dark"}"#
+        let mcpDark = MCPServer.callTool(
+            name: "faber_icon",
+            arguments: ["op": "edit", "input": file.path, "edit": darkOp, "write": true],
+            includeStructuredContent: true
+        )
+        #expect(mcpDark["isError"] as? Bool == false)
+        let afterDark = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterDark.appearanceBackgroundTextures?[.dark]?.kind == .paperGrain)
+        #expect(afterDark.appearanceBackgroundTextures?[.dark]?.intensity == 0.35)
+
+        // Invalid intensity & unsafe customImage assetPath fail closed.
+        let badLow = #"{"op":"background-texture","enabled":true,"kind":"paper-grain","intensity":-0.1}"#
+        let badHigh = #"{"op":"background-texture","enabled":true,"kind":"paper-grain","intensity":1.2}"#
+        let badAsset = #"{"op":"background-texture","enabled":true,"kind":"custom-image","intensity":0.5,"assetPath":"../evil.png"}"#
+        let missingAsset = #"{"op":"background-texture","enabled":true,"kind":"custom-image","intensity":0.5}"#
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, badLow, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, badHigh, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, badAsset, "--json"]).exitCode != 0)
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, missingAsset, "--json"]).exitCode != 0)
+
+        // Disable primary texture leaves base gradient intact.
+        let disableOp = #"{"op":"background-texture","enabled":false}"#
+        let runDisable = CLIRunner.run(arguments: ["icon-edit", file.path, disableOp, "--write", "--json"])
+        #expect(runDisable.exitCode == 0)
+        let afterDisable = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
+        #expect(afterDisable.backgroundTexture == nil)
+        #expect(afterDisable.background == initial.background)
+        #expect(afterDisable.appearanceBackgroundTextures?[.dark]?.kind == .paperGrain)
     }
 }
