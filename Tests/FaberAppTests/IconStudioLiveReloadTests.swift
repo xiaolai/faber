@@ -141,13 +141,42 @@ struct IconStudioLiveReloadTests {
         #expect(!fail.update_last_disk_digest && !fail.clear_local_dirty && !fail.record_self_digest)
 
         let conflict = faber_icon_autosave_outcome_v1(true, true, true)
-        #expect(!conflict.update_last_disk_digest && !conflict.clear_local_dirty && !conflict.record_self_digest)
+        #expect(conflict.update_last_disk_digest && !conflict.clear_local_dirty && conflict.record_self_digest)
 
         let newerEdit = faber_icon_autosave_outcome_v1(true, false, false)
         #expect(newerEdit.update_last_disk_digest && !newerEdit.clear_local_dirty && newerEdit.record_self_digest)
 
         let clean = faber_icon_autosave_outcome_v1(true, true, false)
         #expect(clean.update_last_disk_digest && clean.clear_local_dirty && clean.record_self_digest)
+    }
+
+    @Test("Test #3b: Cancelled dirty autosave stays protected across subsequent external writes")
+    func dirtyEditRemainsProtectedAfterPauseOrCorrupt() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-lr3b-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let seeded = try seedSession(dir, scale: 0.74)
+
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: true,
+            sessionAutosaveDebounceNanoseconds: 400_000_000,
+            sessionDirectoryURL: dir,
+            enableLiveFileWatch: false
+        )
+        vm.resumeStandaloneIconMode()
+        vm.updateSelectedLayer { $0.scale = 0.60 }
+
+        // First external write pauses conflict and cancels pending autosave.
+        try writeScale(0.42, in: dir, project: seeded.project)
+        vm.reloadFromDiskNow()
+        #expect(vm.externalConflictPending)
+        #expect(vm.project.foregroundLayers.first?.scale == 0.60)
+
+        // Second external write after pending autosave was cancelled must STILL protect 0.60!
+        try writeScale(0.30, in: dir, project: seeded.project)
+        vm.reloadFromDiskNow()
+        #expect(vm.externalConflictPending)
+        #expect(vm.project.foregroundLayers.first?.scale == 0.60)
     }
 
     @Test("Test #5: Corrupt/partial write preserves canvas and auto-recovers")

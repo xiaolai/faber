@@ -49,7 +49,7 @@ pub extern "C" fn faber_icon_external_event_v1(
             error_kind: 0,
         };
     }
-    if has_pending_autosave && autosave_is_dirty_doc {
+    if autosave_is_dirty_doc {
         return FaberExternalReloadPlan {
             action: 2,
             cancel_autosave: true,
@@ -81,7 +81,7 @@ pub extern "C" fn faber_icon_autosave_outcome_v1(
     doc_gen_matches_snapshot: bool,
     has_external_conflict: bool,
 ) -> FaberAutosaveOutcomePlan {
-    if !write_ok || has_external_conflict {
+    if !write_ok {
         return FaberAutosaveOutcomePlan {
             update_last_disk_digest: false,
             clear_local_dirty: false,
@@ -90,7 +90,7 @@ pub extern "C" fn faber_icon_autosave_outcome_v1(
     }
     FaberAutosaveOutcomePlan {
         update_last_disk_digest: true,
-        clear_local_dirty: doc_gen_matches_snapshot,
+        clear_local_dirty: doc_gen_matches_snapshot && !has_external_conflict,
         record_self_digest: true,
     }
 }
@@ -121,7 +121,7 @@ mod tests {
                 assert_eq!(plan.action, 0);
                 assert!(!plan.cancel_autosave && !plan.render_preview_only && plan.clear_error);
                 assert_eq!(plan.error_kind, 0);
-            } else if pending && dirty {
+            } else if dirty {
                 assert_eq!(plan.action, 2);
                 assert!(plan.cancel_autosave && !plan.render_preview_only && !plan.clear_error);
                 assert_eq!(plan.error_kind, 2);
@@ -141,7 +141,7 @@ mod tests {
             let gen_match = mask & 2 != 0;
             let conflict = mask & 1 != 0;
             let plan = faber_icon_autosave_outcome_v1(ok, gen_match, conflict);
-            if !ok || conflict {
+            if !ok {
                 assert_eq!(
                     plan,
                     FaberAutosaveOutcomePlan {
@@ -155,7 +155,7 @@ mod tests {
                     plan,
                     FaberAutosaveOutcomePlan {
                         update_last_disk_digest: true,
-                        clear_local_dirty: gen_match,
+                        clear_local_dirty: gen_match && !conflict,
                         record_self_digest: true,
                     }
                 );

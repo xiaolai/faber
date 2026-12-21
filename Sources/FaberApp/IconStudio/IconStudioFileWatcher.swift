@@ -13,6 +13,7 @@ final class IconStudioFileWatcher: @unchecked Sendable {
     }
 
     private let queue = DispatchQueue(label: "review.faber.icon-studio.watcher", qos: .utility)
+    private let queueKey = DispatchSpecificKey<Void>()
     private let onChange: @MainActor (Target) -> Void
     private let debounceInterval: TimeInterval
     private let fallbackPollInterval: TimeInterval
@@ -35,29 +36,48 @@ final class IconStudioFileWatcher: @unchecked Sendable {
         self.debounceInterval = debounceInterval
         self.fallbackPollInterval = fallbackPollInterval
         self.onChange = onChange
+        queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
-        stop()
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            target = nil
+            tearDownLocked()
+        } else {
+            queue.sync {
+                target = nil
+                tearDownLocked()
+            }
+        }
     }
 
     func updateTarget(_ newTarget: Target?) {
-        queue.sync {
+        let apply = {
             if self.target == newTarget { return }
-            tearDownLocked()
+            self.tearDownLocked()
             self.target = newTarget
             guard let newTarget else { return }
             self.lastStatFingerprint = Self.statFingerprint(for: newTarget)
-            armParentLocked(for: newTarget)
-            armAssetsLocked(for: newTarget)
-            armFallbackTimerLocked(for: newTarget)
+            self.armParentLocked(for: newTarget)
+            self.armAssetsLocked(for: newTarget)
+            self.armFallbackTimerLocked(for: newTarget)
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            apply()
+        } else {
+            queue.sync(execute: apply)
         }
     }
 
     func stop() {
-        queue.sync {
-            target = nil
-            tearDownLocked()
+        let apply = {
+            self.target = nil
+            self.tearDownLocked()
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            apply()
+        } else {
+            queue.sync(execute: apply)
         }
     }
 

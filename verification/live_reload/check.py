@@ -24,11 +24,11 @@ ICON_MUTATIONS = {
         "if !digest_changed_from_disk {",
     ),
     "dirtyConflict": (
+        "if autosave_is_dirty_doc {",
         "if has_pending_autosave && autosave_is_dirty_doc {",
-        "if has_pending_autosave || autosave_is_dirty_doc {",
     ),
     "dirtyConflictBypass": (
-        "if has_pending_autosave && autosave_is_dirty_doc {",
+        "if autosave_is_dirty_doc {",
         "if false {",
     ),
     "reloadCancelsPending": (
@@ -52,16 +52,16 @@ ICON_MUTATIONS = {
         "cancel_autosave: false,\n            render_preview_only: false,\n            clear_error: false,\n            error_kind: 1,",
     ),
     "autosaveWriteFail": (
-        "if !write_ok || has_external_conflict {",
-        "if !write_ok && has_external_conflict {",
+        "if !write_ok {",
+        "if write_ok {",
     ),
     "autosaveConflictGuard": (
-        "if !write_ok || has_external_conflict {",
-        "if !write_ok {",
+        "clear_local_dirty: doc_gen_matches_snapshot && !has_external_conflict,",
+        "clear_local_dirty: doc_gen_matches_snapshot,",
     ),
     "autosaveClearDirty": (
-        "clear_local_dirty: doc_gen_matches_snapshot,",
-        "clear_local_dirty: true,",
+        "clear_local_dirty: doc_gen_matches_snapshot && !has_external_conflict,",
+        "clear_local_dirty: !has_external_conflict,",
     ),
 }
 

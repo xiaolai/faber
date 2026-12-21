@@ -178,7 +178,7 @@ public enum WorkbenchStateStore {
         }
         defer { _ = flock(lockFD, LOCK_UN) }
 
-        let currentSeq = (try? readIfPresent(from: url))?.seq ?? 0
+        let currentSeq = try readIfPresent(from: url)?.seq ?? 0
         let nextSeq = currentSeq == UInt64.max ? UInt64.max : currentSeq + 1
         let record = WorkbenchStateRecord(
             schemaVersion: 1,

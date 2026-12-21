@@ -1214,6 +1214,7 @@ struct FaberMainWindowView: View {
         }
         .onAppear {
             guard !fixtureMode else { return }
+            studioViewModel.rebindLiveFileWatch()
             checkPendingWorkbenchSwitch()
             if workbenchStateWatcher == nil {
                 let watcher = WorkbenchStateWatcher(stateURL: workbenchViewModel.workbenchStateURL) {
@@ -1309,6 +1310,11 @@ struct FaberMainWindowView: View {
         let priorContext = workbenchViewModel.projectContext
         workbenchViewModel.loadProject(at: url)
         guard workbenchViewModel.projectLoadError == nil || workbenchViewModel.projectContext != priorContext else {
+            let reason = workbenchViewModel.projectLoadError ?? "invalid manifest"
+            workbenchViewModel.lastStaticAuditSummary = "Rejected project switch: \(reason)"
+            if fromExternal, let requestSeq {
+                workbenchViewModel.markSwitchApplied(seq: requestSeq)
+            }
             return
         }
         workbenchViewModel.pngReview = nil

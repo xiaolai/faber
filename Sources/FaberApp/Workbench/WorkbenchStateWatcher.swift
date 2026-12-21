@@ -5,6 +5,7 @@ import Foundation
 /// Survives atomic rename swaps and initial file creation, with 75 ms debounce and 1.0 s fallback stat poll.
 final class WorkbenchStateWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "review.faber.workbench.state-watcher", qos: .utility)
+    private let queueKey = DispatchSpecificKey<Void>()
     private let stateURL: URL
     private let debounceInterval: TimeInterval
     private let fallbackPollInterval: TimeInterval
@@ -27,34 +28,57 @@ final class WorkbenchStateWatcher: @unchecked Sendable {
         self.debounceInterval = debounceInterval
         self.fallbackPollInterval = fallbackPollInterval
         self.onChange = onChange
+        queue.setSpecific(key: queueKey, value: ())
     }
 
     deinit {
-        stop()
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            started = false
+            tearDownLocked()
+        } else {
+            queue.sync {
+                started = false
+                tearDownLocked()
+            }
+        }
     }
 
     func start() {
-        queue.sync {
-            guard !started else { return }
-            started = true
-            lastSignature = Self.statSignature(for: stateURL)
-            armParentLocked()
-            armFallbackTimerLocked()
+        let apply = {
+            guard !self.started else { return }
+            self.started = true
+            self.lastSignature = Self.statSignature(for: self.stateURL)
+            self.armParentLocked()
+            self.armFallbackTimerLocked()
+        }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            apply()
+        } else {
+            queue.sync(execute: apply)
         }
     }
 
     func stop() {
-        queue.sync {
-            started = false
-            debounceWorkItem?.cancel()
-            debounceWorkItem = nil
-            fallbackTimer?.cancel()
-            fallbackTimer = nil
-            parentSource?.cancel()
-            parentSource = nil
-            parentFD = -1
-            lastSignature = nil
+        let apply = {
+            self.started = false
+            self.tearDownLocked()
         }
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            apply()
+        } else {
+            queue.sync(execute: apply)
+        }
+    }
+
+    private func tearDownLocked() {
+        debounceWorkItem?.cancel()
+        debounceWorkItem = nil
+        fallbackTimer?.cancel()
+        fallbackTimer = nil
+        parentSource?.cancel()
+        parentSource = nil
+        parentFD = -1
+        lastSignature = nil
     }
 
     private func armParentLocked() {

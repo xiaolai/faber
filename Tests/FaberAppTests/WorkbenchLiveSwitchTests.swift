@@ -111,5 +111,15 @@ struct WorkbenchLiveSwitchTests {
         // Once review clears, seq=5 applies (4)
         vm.pngReview = nil
         #expect(vm.evaluateExternalSwitch(r5) == 4)
+
+        // Corrupt state file fails closed on publish (never resets seq to 1)
+        try Data("{corrupt".utf8).write(to: stateURL)
+        #expect(throws: (any Error).self) {
+            try WorkbenchStateStore.publish(
+                manifestPath: repoB.appendingPathComponent("faber.yaml").path,
+                source: "cli",
+                to: stateURL
+            )
+        }
     }
 }

@@ -72,7 +72,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "aa4d6fd594a1cf377f464421177fb9458c2fcffcd91b4f2edfbca7b0683be544"
+    "sha256": "99257789306fc4459ef68c82770d501101d2b8fc4aa729d9e8f1bff908f8e29c"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -132,7 +132,7 @@
   "Sources/FaberApp/IconStudio/IconStudioFileWatcher.swift": {
     "role": "adapter",
     "reason": "Parent-directory and Assets DispatchSource watcher with debounce and stat fallback; delegates reload decisions to Rust.",
-    "sha256": "b23a6e50a18e4a238a4b5f2cd8be92dc5549d49a8fd3ddc60817bf26e4081eb3"
+    "sha256": "381881ec2095cd505ad7dd56422e8f48cdfe00052d18d9f52d2e38fef81e003f"
   },
   "Sources/FaberApp/IconStudio/InspectorView.swift": {
     "reason": "SwiftUI controls and bindings to Studio edits, including metadata and platform appearance.",
@@ -362,7 +362,7 @@
   "Sources/FaberApp/Workbench/WorkbenchStateWatcher.swift": {
     "role": "adapter",
     "reason": "Parent-directory DispatchSource watcher for workbench-state.json with debounce and stat fallback; delegates switch decisions to Rust.",
-    "sha256": "84a7ce882739cee8e39c1060789d5560e52094b16f164fa46611769ebbcddc1c"
+    "sha256": "bd88bb74f288f8a9ba296ebb3736d70750d332f548b75a602c978de5cda01a58"
   },
   "Sources/FaberApp/Workbench/WorkbenchViewModel.swift": {
     "reason": "Holds visible tile presentation caches and exposes Rust-backed 13-surface matrix profiles and iPhone Duo target bindings.",
@@ -437,7 +437,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission.",
     "role": "adapter",
-    "sha256": "17b8a907b32316f4feb75d0e7f03109780884222d9693b8323d16044d7b225de"
+    "sha256": "6776a27c7469c04e8631c7a3e6736ee25ac55bb409b5060661ffafe9ef05fd6a"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -727,7 +727,7 @@
   "Sources/FaberCore/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
     "role": "adapter",
-    "sha256": "f3580dfb7de1fa2f8a516e4c6d0d51af94b40bc083e1458ac927acb97bf974fa"
+    "sha256": "d12b68ba82ea472c322ed046aa37c12cdce0f7e5eb64e033f513fb486885e045"
   },
   "Sources/FaberCore/LayerNormalizer.swift": {
     "reason": "Raster and ImageIO adapter executing Rust placement, crop and normalization plans.",
@@ -827,7 +827,7 @@
   "Sources/FaberCore/WorkbenchStateStore.swift": {
     "role": "adapter",
     "reason": "Profile-isolated atomic store for live Workbench project switching with exclusive flock and monotonic sequence persistence.",
-    "sha256": "d6bba7a2175869e9e61dc35afc8ba566741366d90315fc8fa5318129672f5fbf"
+    "sha256": "565bec6db62380889c8e114a45e924696fe25901adfc5eafe49535bedf4666fc"
   },
   "Sources/FaberDaemon/main.swift": {
     "reason": "Daemon entry point selects the home directory, sets process defaults, installs signal handlers and starts the service.",

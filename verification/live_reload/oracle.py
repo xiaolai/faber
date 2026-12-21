@@ -29,15 +29,15 @@ def icon_external_event_ref(active_mode, valid_read, digest_changed, self_echo, 
         return [3, 1, 0, 0, 1]
     if not digest_changed or self_echo:
         return [0, 0, 0, 1, 0]
-    if pending_autosave and autosave_dirty:
+    if autosave_dirty:
         return [2, 1, 0, 0, 2]
     return [1, int(bool(pending_autosave)), 1, 1, 0]
 
 
 def icon_autosave_outcome_ref(write_ok, doc_gen_matches, has_conflict):
-    if not write_ok or has_conflict:
+    if not write_ok:
         return [0, 0, 0]
-    return [1, int(bool(doc_gen_matches)), 1]
+    return [1, int(bool(doc_gen_matches) and not bool(has_conflict)), 1]
 
 
 def workbench_switch_ref(has_valid_manifest, incoming_seq, last_applied_seq, is_self_origin, can_replace_review):

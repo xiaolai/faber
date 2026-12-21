@@ -153,13 +153,24 @@ extension OrthogonalCommands {
             var params: [String: Any] = ["manifestPath": canonicalPath, "source": source]
             if let workspace { params["workspace"] = workspace }
             if let lens { params["lens"] = lens }
-            if let forwarded = try? forward(method: "workbench.open", params: params) {
-                if json { return forwarded }
-                return CLIOutput(
-                    stdout: "Requested Workbench open '\(loaded.project.name)' at \(canonicalPath)\n",
-                    stderr: "",
-                    exitCode: forwarded.exitCode
-                )
+            do {
+                if let forwarded = try forward(method: "workbench.open", params: params) {
+                    if json { return forwarded }
+                    return CLIOutput(
+                        stdout: "Requested Workbench open '\(loaded.project.name)' at \(canonicalPath)\n",
+                        stderr: "",
+                        exitCode: forwarded.exitCode
+                    )
+                }
+            } catch CLIError.infra(let message) {
+                let lower = message.lowercased()
+                let unreachable = lower.contains("connection refused")
+                    || lower.contains("no such file or directory")
+                    || lower.contains("not running")
+                    || lower.contains("socket")
+                if !unreachable || lower.contains("timeout") || lower.contains("timed out") {
+                    throw CLIError.infra(message)
+                }
             }
         }
 

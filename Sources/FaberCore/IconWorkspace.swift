@@ -932,7 +932,7 @@ extension IconWorkspace {
             digestChanged,
             isSelfEcho,
             hasPendingAutosave,
-            autosaveIsDirtyDoc
+            localDirty || autosaveIsDirtyDoc
         )
 
         switch plan.action {
