@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 @testable import FaberPluginIconStudio
 

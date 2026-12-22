@@ -3,6 +3,7 @@
   "id": "faber.ui-visual",
   "version": "1.0.0",
   "displayName": "UI & Visual",
+  "uiTier": "tier2_native",
   "transport": {
     "kind": "stdio-jsonrpc",
     "command": ["python3", "conformance/blades/ui_visual/blade.py"],
@@ -32,5 +33,48 @@
     "network": false,
     "exec": false
   },
-  "conformanceProfiles": ["hig-visual", "ssim-diff", "contrast-check"]
+  "conformanceProfiles": ["hig-visual", "ssim-diff", "contrast-check"],
+  "inspectorSchema": {
+    "schemaVersion": "1.0",
+    "title": "UI Capture Properties",
+    "sections": [
+      {
+        "id": "frame",
+        "title": "Captured Frame",
+        "fields": [
+          {"key": "width", "label": "Width", "kind": "number", "readOnly": true, "unit": "px", "min": 1},
+          {"key": "height", "label": "Height", "kind": "number", "readOnly": true, "unit": "px", "min": 1},
+          {"key": "scaleMode", "label": "Scale Mode", "kind": "enum", "readOnly": false, "options": ["fit", "1:1"]},
+          {"key": "overlay", "label": "Overlay", "kind": "enum", "readOnly": false, "options": ["off", "insets", "hitTargets", "typography"]}
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "ui.inspect",
+      "label": "Inspect Captured Frame",
+      "hook": "inspect",
+      "description": "Validate PNG header, dimensions, and visual drift against baseline.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "ui.compare",
+      "label": "Compare Target Frames",
+      "hook": "render",
+      "shortcut": "cmd+2",
+      "description": "Open side-by-side Live Wall or browser parity comparison view.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "ui.diff",
+      "label": "Run Pixel & SSIM Diff",
+      "hook": "inspect",
+      "description": "Compute premultiplied RGBA8 pixel delta and SSIM similarity via the shared visual engine.",
+      "dryRunDefault": true,
+      "destructive": false
+    }
+  ]
 }

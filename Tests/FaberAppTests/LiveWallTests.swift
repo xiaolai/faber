@@ -4,6 +4,8 @@ import FaberProtocol
 import FaberRuntime
 import Foundation
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 private func isolatedAndroidReply(_ spec: RuntimeCommandSpec) -> RuntimeCommandOutput? {

@@ -1,0 +1,691 @@
+import FaberPluginHostUI
+import FaberCore
+import FaberProtocol
+import FaberRust
+import Foundation
+import Observation
+
+// MARK: - Faber Operate Workbench ViewModel
+
+@Observable
+@MainActor
+final class WorkbenchViewModel {
+    static let lastOpenedManifestKey = "faber.workbench.lastOpenedRepoPath"
+    static let lastAppliedSwitchSeqKey = "faber.workbench.lastAppliedSwitchSeq"
+    static let standardScenarios: [String] = ["Empty", "Typical", "Stress", "Error"]
+
+    // MARK: - Project & Targets
+    // A reopen at the same URL must invalidate outstanding daemon responses.
+    var projectGeneration = UUID()
+    @ObservationIgnored var capabilityTicket = UUID()
+    @ObservationIgnored var syncTicket = UUID()
+    struct ProjectContext: Equatable {
+        let generation: UUID
+        let url: URL?
+        let project: String
+    }
+    var projectContext: ProjectContext {
+        ProjectContext(generation: projectGeneration, url: sessionManifestURL, project: manifest.project.id)
+    }
+    var projectURL: URL?
+    var openedManifestURL: URL?
+    var sessionManifestURL: URL? {
+        openedManifestURL ?? projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath)
+    }
+    var manifest: FaberManifest
+    var projectLoadError: String?
+    var isShowingProjectImporter = false {
+        didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
+    }
+    #if DirectStudio
+    var sharingDestination: SharingDestination? {
+        didSet { if sharingDestination != nil { focusedGuestKeys = nil } }
+    }
+    #endif
+
+    // The window's onKeyPress can see keystrokes while its sheet is editing text.
+    var stageInputSuspended: Bool {
+        #if DirectStudio
+        if sharingDestination != nil { return true }
+        #endif
+        return isShowingProjectImporter
+    }
+
+    var pngReview: PNGReviewSession?
+    var canReplaceReview: Bool { pngReview?.canLeave ?? true }
+    var targets: [WorkbenchTargetState] = []
+    var iPhoneDuoBinding: IPhoneDuoBinding?
+
+    /// Canonical 13-surface matrix backed by Rust `faber_surface_profile_v1`.
+    var allSurfaceProfiles: [FaberSurfaceDescriptor] {
+        FaberSurfaceDescriptor.allProfiles
+    }
+
+    /// Resolves the canonical 13-surface profile for a given target (promoting `iPad`, `Apple Watch`, `Apple TV`, and `iPhone Duo` to first-class surfaces).
+    func surfaceProfile(for target: WorkbenchTargetState) -> FaberSurfaceDescriptor {
+        let lowerID = target.id.lowercased()
+        let tokens = Set(lowerID.split { $0 == "-" || $0 == "_" || $0 == "." || $0 == " " }.map(String.init))
+        if target.sessionId?.hasPrefix("rfb-") == true
+            || lowerID == "real-machine"
+            || lowerID.hasPrefix("real-machine-")
+            || lowerID.hasPrefix("real-machine_")
+            || tokens.contains("rfb")
+            || tokens.contains("vnc") {
+            return FaberSurfaceID.realMachine.profile
+        }
+        switch target.platform {
+        case .macos: return FaberSurfaceID.macos.profile
+        case .windows: return FaberSurfaceID.windows.profile
+        case .linux: return target.desktop == .kde ? FaberSurfaceID.linuxKDE.profile : FaberSurfaceID.linuxGNOME.profile
+        case .web: return FaberSurfaceID.web.profile
+        case .android: return FaberSurfaceID.android.profile
+        case .harmony: return FaberSurfaceID.harmony.profile
+        case .ios:
+            if let binding = iPhoneDuoBinding, binding.isValid,
+               binding.primaryTargetID == target.id || binding.secondaryTargetID == target.id {
+                return FaberSurfaceID.iphoneDuo.profile
+            }
+            if tokens.contains("duo") || lowerID == "iphoneduo" {
+                return FaberSurfaceID.iphoneDuo.profile
+            }
+            if tokens.contains("watch") || tokens.contains("watchos") {
+                return FaberSurfaceID.appleWatch.profile
+            }
+            if tokens.contains("tv") || tokens.contains("tvos") {
+                return FaberSurfaceID.appleTV.profile
+            }
+            if target.posture == .tablet || tokens.contains("ipad") || tokens.contains("ipados") {
+                return FaberSurfaceID.ipad.profile
+            }
+            return FaberSurfaceID.iphone.profile
+        }
+    }
+
+    /// Binds two distinct iPhone iOS simulator targets as a paired `iPhone Duo` side-by-side session.
+    @discardableResult
+    func bindIPhoneDuo(primaryTargetId: String, secondaryTargetId: String) -> IPhoneDuoBinding? {
+        guard let primary = targetState(id: primaryTargetId),
+              let secondary = targetState(id: secondaryTargetId),
+              primary.platform == .ios, secondary.platform == .ios else {
+            return nil
+        }
+        let primarySurface = surfaceProfile(for: primary).id
+        let secondarySurface = surfaceProfile(for: secondary).id
+        guard (primarySurface == .iphone || primarySurface == .iphoneDuo),
+              (secondarySurface == .iphone || secondarySurface == .iphoneDuo) else {
+            return nil
+        }
+        let primaryUDID = primary.sessionDevice ?? primary.id
+        let secondaryUDID = secondary.sessionDevice ?? secondary.id
+        let binding = IPhoneDuoBinding(
+            primaryUDID: primaryUDID,
+            secondaryUDID: secondaryUDID,
+            primaryTargetID: primary.id,
+            secondaryTargetID: secondary.id,
+            bothRunning: primary.isRunning && secondary.isRunning
+        )
+        guard binding.isValid else { return nil }
+        iPhoneDuoBinding = binding
+        compareTargetIds = [primary.id, secondary.id]
+        return binding
+    }
+
+    // MARK: - Stage Lenses & Selection
+    var activeLens: WorkbenchLens = .focus
+    var compareKind: WorkbenchCompareKind = .devices
+    var isBrowserCompareActive: Bool {
+        activeLens == .compare && compareKind == .browsers
+    }
+    let browserParity: BrowserParityViewModel
+
+    var suggestedBrowserURL: String? {
+        manifest.targets.sorted { $0.key < $1.key }.first { $0.value.platform == .web }?.value.app
+    }
+    var selectedDeviceClass: WorkbenchDeviceClass = .desktop
+    var focusedTargetId: String = "" {
+        didSet {
+            previewQueue.invalidate(context: focusedTargetId != oldValue)
+            if focusedConsole?.blocksInput == true {
+                focusedGuestKeys = nil
+                focusFrozenConsole(focusedTargetId, userInitiated: false)
+            }
+        }
+    }
+    var compareTargetIds: [String] = []
+    var allowCrossClassCompare: Bool = false
+    var compareOverflowRequests: [String] = []
+    var scaleMode: StageScaleMode = .fit
+    var inspectionOverlay: InspectionOverlayMode = .off
+    var isLiveFrameHeld: Bool = false {
+        didSet { previewQueue.invalidate(held: isLiveFrameHeld) }
+    }
+    @ObservationIgnored var previewQueue = PreviewPayloads<PreviewInputSource>()
+    @ObservationIgnored var previewDispatch: Task<Void, Never>?
+
+    // MARK: - Inspector Broadcast & Scenario Controls
+    private var preferredScreenID = ""
+    private var selectionScope: [String] = []
+    var selectedScreenId: String {
+        get {
+            WorkbenchWorkflow.selected(preferredScreenID, sameScope: selectionScope == targetIDsForScope(),
+                                       routes: scopedRoutes)
+        }
+        set {
+            if preferredScreenID != newValue { hover = nil }
+            preferredScreenID = newValue
+            selectionScope = targetIDsForScope()
+        }
+    }
+
+    var canBroadcastSelectedScreen: Bool {
+        !targets.isEmpty && (manifest.routes.isEmpty || targets.allSatisfy {
+            manifest.routes[selectedScreenId]?.targets[$0.id] != nil
+        })
+    }
+    var selectedLinuxViewport: [Int]?
+    var selectedScenarioName: String = "Typical"
+    var selectedAppearance: ScenarioAppearance = .light
+    var selectedTypeScale: ScenarioTypeScale = .default
+    var selectedLocale: String = "en-US"
+    var selectedPosture: FaberPosture = .phone
+    var applyScope: ApplyScope = .thisPlatform
+    var isApplyingScenario: Bool = false
+
+    // MARK: - Hover Measure
+    struct Hover {
+        let project: ProjectContext
+        let revision: UInt64
+        let target: String
+        let session: String?
+        let epoch: UInt64
+        let snapshot: String
+        let route: String?
+        let node: InspectNode?
+        let gap: Double?
+    }
+
+    var hover: Hover?
+    private var visibleHover: Hover? {
+        guard let hover, hover.project == projectContext, let target = focusedTarget, target.id == hover.target,
+              target.latestObservation?.revision == hover.revision, console(for: target)?.blocksInput != true,
+              target.epoch == hover.epoch, target.sessionId == hover.session, !target.isApplying,
+              target.appliedRouteID == hover.route, target.latestObservation?.snapshot == hover.snapshot else { return nil }
+        return hover
+    }
+    var hoveredNode: InspectNode? { visibleHover?.node }
+    var hoveredSiblingGapPt: Double? { visibleHover?.gap }
+
+    // MARK: - Review & Diff
+    var reviewCells: [ReviewScenarioCell] = []
+    var activeDiffState: DiffComparisonState?
+    /// When true, Review keeps the diff overlay inline instead of jumping to Focus.
+    var reviewKeepsDiffInline: Bool = false
+    /// Platforms whose target era was adopted. New findings on these platforms read `era-shift`.
+    var eraShiftPlatformKeys: Set<String> = []
+    var higAtlasNeedsAttention: Bool = false
+
+    // MARK: - Confirm-First Smart Pins
+    var isPinModeEnabled: Bool = false {
+        didSet { previewQueue.invalidate(pin: isPinModeEnabled) }
+    }
+    @ObservationIgnored var focusedGuestKeys: PreviewInputSource?
+    var previousConsoles: [String: [ConsolePresentation]] = [:]
+    var consoles: [String: ConsolePresentation] = [:]
+    @ObservationIgnored var pinInspections: [String: UUID] = [:]
+    var pendingPinDraft: PendingPinDraft?
+    var pins: [PinRecord] = []
+    var unsyncedPinIDs: Set<String> = []
+    var selectedPinId: String?
+    var lastPinFeedback: String?
+
+    static var pendingUpdatePinsURL: URL {
+        FaberRuntimeProfile.current.dataDir
+            .appendingPathComponent("pending-update-workbench-pins.json", isDirectory: false)
+    }
+
+    static func clearPendingUpdatePinsSnapshot(at url: URL = WorkbenchViewModel.pendingUpdatePinsURL) {
+        WorkbenchWorkflow.discardSnapshot(at: url)
+    }
+
+    func savePendingUpdatePinsSnapshot(to url: URL = WorkbenchViewModel.pendingUpdatePinsURL) throws {
+        try WorkbenchWorkflow.saveSnapshot(at: url, pins: pins, pending: &unsyncedPinIDs)
+    }
+
+    @discardableResult
+    func restorePendingUpdatePinsIfPresent(
+        from url: URL = WorkbenchViewModel.pendingUpdatePinsURL, allowSamePIDForTesting: Bool = false
+    ) -> Bool {
+        WorkbenchWorkflow.loadSnapshot(at: url, allowSame: allowSamePIDForTesting,
+                                       pins: &pins, pending: &unsyncedPinIDs)
+    }
+
+    // MARK: - Daemon Sync, In-Process Static Audit & Run Ledger
+    var daemonConnected: Bool = false
+    var daemonError: String?
+    var liveRuntimeGuidanceBanner: String?
+    var isRunningStaticAudit: Bool = false
+    var lastStaticAuditSummary: String?
+    var runLedger: [RunLedgerEntry] = []
+
+    let daemonClient: any AppDaemonBridgeProtocol
+    let userDefaults: UserDefaults
+    let permissionsManager: FaberPermissionsManager?
+    var workbenchStateURL: URL
+    private(set) var lastAppliedSwitchSeq: UInt64 = 0
+    var pendingSwitchRecord: WorkbenchStateRecord?
+    @ObservationIgnored private var localRequestIds: [String] = []
+    var mediaConsumerTask: Task<Void, Never>?
+
+    init(
+        manifest: FaberManifest? = nil,
+        daemonClient: (any AppDaemonBridgeProtocol)? = nil,
+        userDefaults: UserDefaults = .standard,
+        permissionsManager: FaberPermissionsManager? = nil,
+        workbenchStateURL: URL? = nil
+    ) {
+        let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
+        self.manifest = initialManifest
+        #if DirectStudio
+        let resolvedDaemon = daemonClient ?? AppDaemonBridge()
+        #else
+        let resolvedDaemon = daemonClient ?? SandboxedAppDaemonBridge()
+        #endif
+        self.daemonClient = resolvedDaemon
+        self.browserParity = BrowserParityViewModel { try await resolvedDaemon.parity($0) }
+        self.userDefaults = userDefaults
+        self.permissionsManager = permissionsManager
+        self.workbenchStateURL = workbenchStateURL ?? WorkbenchStateStore.defaultURL
+        if let rawSeq = userDefaults.string(forKey: Self.lastAppliedSwitchSeqKey),
+           let parsedSeq = UInt64(rawSeq) {
+            self.lastAppliedSwitchSeq = parsedSeq
+        }
+
+        rebuildFromManifest(initialManifest)
+
+        restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
+        refreshEraAttention()
+    }
+
+    @discardableResult
+    func recordLocalProjectOpen(
+        manifestURL: URL,
+        workspace: WorkbenchMode?,
+        lens: WorkbenchLens?
+    ) throws -> WorkbenchStateRecord {
+        let requestId = UUID().uuidString
+        localRequestIds.append(requestId)
+        if localRequestIds.count > 16 {
+            localRequestIds.removeFirst(localRequestIds.count - 16)
+        }
+        let doc = ProjectDocument(manifestURL)
+        let canonical = (doc.source ?? doc.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
+        return try WorkbenchStateStore.publish(
+            manifestPath: canonical,
+            workspace: workspace?.rawValue,
+            lens: lens?.rawValue,
+            source: "gui",
+            requestId: requestId,
+            projectId: manifest.project.id,
+            projectName: manifest.project.name,
+            to: workbenchStateURL
+        )
+    }
+
+    func evaluateExternalSwitch(_ record: WorkbenchStateRecord) -> UInt8 {
+        let isSelfOrigin = localRequestIds.contains(record.requestId)
+        let hasValidManifest = (try? ProjectDocument(URL(fileURLWithPath: record.manifestPath)).load()) != nil
+        return faber_workbench_switch_v1(
+            hasValidManifest,
+            record.seq,
+            lastAppliedSwitchSeq,
+            isSelfOrigin,
+            canReplaceReview
+        )
+    }
+
+    func markSwitchApplied(seq: UInt64) {
+        guard seq > lastAppliedSwitchSeq else { return }
+        lastAppliedSwitchSeq = seq
+        userDefaults.set(String(seq), forKey: Self.lastAppliedSwitchSeqKey)
+    }
+
+    func markSelfAck(seq: UInt64) {
+        markSwitchApplied(seq: seq)
+    }
+
+    /// Phone compare order: iOS, Android, HarmonyOS, then Web phone. Desktop keeps manifest order.
+    func comparisonPlan(for deviceClass: WorkbenchDeviceClass, cross: Bool = false) -> WorkbenchWorkflow.ComparePlan {
+        WorkbenchWorkflow.comparison(targets.map {
+            ($0.platform, $0.deviceClass == .phone, $0.id == focusedTargetId, $0.lastGoodFrame != nil, $0.sessionId != nil)
+        }, phone: deviceClass == .phone, cross: cross)
+    }
+
+    func orderedCompareCandidates(for deviceClass: WorkbenchDeviceClass) -> [WorkbenchTargetState] {
+        comparisonPlan(for: deviceClass).candidates.map { targets[$0] }
+    }
+
+    var phoneClassCompareCaption: String {
+        orderedCompareCandidates(for: .phone).map(\.platform.displayTitle).joined(separator: " · ")
+    }
+
+    private func postureScope(_ target: WorkbenchTargetState) -> WorkbenchPolicy.Scope {
+        WorkbenchPolicy.scope(platform: target.platform, declared: target.declaredFoldablePostures.count)
+    }
+
+    func disclosesPosture(for target: WorkbenchTargetState) -> Bool {
+        postureScope(target) == .broadcast
+    }
+
+    func postureForBroadcast(to target: WorkbenchTargetState) -> FaberPosture? {
+        WorkbenchPolicy.broadcast(scope: postureScope(target), selected: selectedPosture, current: target.posture)
+    }
+
+    // MARK: - Computed Projections
+
+    var projectDisplayName: String {
+        manifest.project.name
+    }
+
+    var primaryBundleIdentifier: String? {
+        let ranked: [(rank: UInt8, app: String)] = manifest.targets.keys.sorted().compactMap { id in
+            guard let spec = manifest.targets[id], let app = spec.app?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let rank = WorkbenchWorkflow.appRank(spec.platform, value: app) else { return nil }
+            return (rank, app)
+        }
+        return ranked.min(by: { $0.rank < $1.rank })?.app
+    }
+
+    var desktopTargets: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == .desktop }
+    }
+
+    var mobileTargets: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == .phone }
+    }
+
+    func targetDisplayTitle(for target: WorkbenchTargetState) -> String {
+        if target.platform == .web && target.deviceClass == .phone {
+            return "Web Phone"
+        }
+        return target.displayTitle
+    }
+
+    var focusedTarget: WorkbenchTargetState? {
+        targets.first(where: { $0.id == focusedTargetId }) ?? targets.first
+    }
+
+    var filteredTargetsForActiveClass: [WorkbenchTargetState] {
+        targets.filter { $0.deviceClass == selectedDeviceClass }
+    }
+
+    /// All non-focused targets in canonical 7-OS order so the Focus filmstrip shows every OS.
+    var focusPeerTargets: [WorkbenchTargetState] {
+        targets.filter { $0.id != focusedTarget?.id }
+    }
+
+    var orderedCompareTargets: [WorkbenchTargetState] {
+        compareTargetIds.compactMap { targetState(id: $0) }
+    }
+
+    var linuxCompareIDs: [String] {
+        let gnome = desktopTargets.first { $0.desktop == .gnome }
+        let kde = desktopTargets.first { $0.desktop == .kde }
+        guard WorkbenchWorkflow.linuxPair(gnome: gnome != nil, kde: kde != nil, validRoute: true) != .unavailable
+        else { return [] }
+        return [gnome?.id, kde?.id].compactMap { $0 }
+    }
+
+    func compareLinuxDesktops() {
+        let pair = linuxCompareIDs
+        guard let first = pair.first else { return }
+        compareKind = .devices
+        selectLens(.compare)
+        focusTarget(first)
+        compareTargetIds = pair
+        applyScope = .visiblePeers
+        if WorkbenchWorkflow.linuxPair(gnome: true, kde: true, validRoute: orderedRouteIDs.contains(selectedScreenId)) == .reset {
+            selectedScreenId = defaultScreenID
+        }
+    }
+
+    var linuxPreviewScope: [WorkbenchTargetState] {
+        let scoped = targetIDsForScope().compactMap { targetState(id: $0) }
+        return scoped.allSatisfy { $0.desktop != nil } ? scoped : []
+    }
+
+    var linuxViewportOptions: [[Int]] {
+        let declared = linuxPreviewScope.compactMap { manifest.targets[$0.id]?.viewport }
+        let current = linuxPreviewScope.map(\.viewport) + [selectedLinuxViewport].compactMap { $0 }
+        return (declared + current + WorkbenchMetrics.linuxViewports).reduce(into: []) { options, size in
+            if WorkbenchWorkflow.option(valid: WorkbenchMetrics.supportsLinuxViewport(size), duplicate: options.contains(size)) { options.append(size) }
+        }
+    }
+
+    var linuxViewport: [Int] {
+        WorkbenchWorkflow.viewport(chosen: selectedLinuxViewport, current: linuxPreviewScope.first?.viewport,
+                                   fallback: WorkbenchMetrics.linuxDefaultViewport)
+    }
+
+    private var scopedRoutes: (ids: [String], preferred: String) {
+        WorkbenchWorkflow.routes(manifest, targets: targetIDsForScope(), desktops: linuxPreviewScope.map(\.id))
+    }
+
+    var defaultScreenID: String { scopedRoutes.preferred }
+    var orderedRouteIDs: [String] { scopedRoutes.ids }
+
+    var orderedScenarioOptions: [String] {
+        var list = Self.standardScenarios
+        for key in manifest.fixtures.keys.sorted() {
+            let cap = key.prefix(1).uppercased() + key.dropFirst()
+            if WorkbenchWorkflow.option(valid: !cap.isEmpty, duplicate: list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame })) {
+                list.append(cap)
+            }
+        }
+        if WorkbenchWorkflow.option(valid: !selectedScenarioName.isEmpty, duplicate: list.contains(selectedScenarioName)) {
+            list.append(selectedScenarioName)
+        }
+        return list
+    }
+
+    var declaredMatrixScenarios: [(id: String, scenario: FaberManifest.Scenario)] {
+        manifest.matrix.keys.sorted().compactMap { key in
+            manifest.matrix[key].map { (key, $0) }
+        }
+    }
+
+    var availableLocales: [WorkbenchLocaleOption] {
+        var options = WorkbenchLocaleOption.defaultLocales
+        for cell in manifest.matrix.values {
+            if let loc = cell.locale, WorkbenchWorkflow.option(valid: !loc.isEmpty, duplicate: options.contains(where: { $0.code == loc })) {
+                options.append(WorkbenchLocaleOption(code: loc, displayName: loc, isPinned: false))
+            }
+        }
+        return options
+    }
+
+    /// Posture is disclosed strictly when focused target is Android or HarmonyOS and declares foldable postures.
+    var shouldDisclosePostureControl: Bool {
+        guard let target = focusedTarget else { return false }
+        return postureScope(target) != .hidden
+    }
+
+    var projectPins: [PinRecord] {
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id)
+    }
+
+    var openPins: [PinRecord] {
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .open)
+    }
+
+    var resolvedPins: [PinRecord] {
+        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .resolved)
+    }
+
+    var allTargetsApplyEstimateCount: Int {
+        targets.count
+    }
+
+    func screenDisplayTitle(for routeId: String) -> String {
+        manifest.routes[routeId]?.title ?? routeId
+    }
+
+    func targetState(id: String) -> WorkbenchTargetState? {
+        targets.first(where: { $0.id == id })
+    }
+
+    /// Quiet stage tile header strictly matching `Platform · Scenario · StatusWord`.
+    /// Never exposes raw session IDs, hostnames, or bundle IDs.
+    func quietTileHeader(for targetId: String) -> String {
+        guard let target = targetState(id: targetId) else {
+            return "Target · \(selectedScenarioName) · Offline"
+        }
+        if target.desktop != nil {
+            return "\(target.displayTitle) · Desktop preview · \(target.statusWord.rawValue)"
+        }
+        return "\(target.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
+    }
+
+    /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).
+    func formattedContrastRatio(_ ratio: Double?, status: String?) -> String {
+        if let status, status.uppercased() == "UNVERIFIABLE" {
+            return "Skipped (High Variance)"
+        }
+        guard let ratio else {
+            return "Unmeasured"
+        }
+        return String(format: "%.1f : 1", ratio)
+    }
+
+    // MARK: - Lens, Device Class, Focus & Compare Actions
+
+    /// A Finder event alone must not grant local agents access to a new file.
+    @discardableResult
+    func openPNGIfSelected(_ url: URL, fromPicker: Bool) -> Bool {
+        guard WorkbenchWorkflow.reopen(local: url.host?.isEmpty != false, file: url.isFileURL && !url.hasDirectoryPath,
+            png: url.pathExtension.lowercased() == "png", replace: canReplaceReview) else { return false }
+        pngReview = PNGReviewSession(file: url, daemon: daemonClient, enableReview: fromPicker)
+        selectLens(.focus)
+        return true
+    }
+
+    func selectLens(_ lens: WorkbenchLens) {
+        activeLens = lens
+        if lens == .review {
+            // Review lens never wakes sleeping guests.
+            populateReviewCellsFromManifestIfEmpty()
+        }
+    }
+
+    func selectDeviceClass(_ deviceClass: WorkbenchDeviceClass) {
+        selectedDeviceClass = deviceClass
+        let plan = comparisonPlan(for: deviceClass, cross: allowCrossClassCompare)
+        if let focus = plan.focus, targets[focus].id != focusedTargetId {
+            focusTarget(targets[focus].id)
+        }
+        if let columns = plan.columns { compareTargetIds = columns.map { targets[$0].id } }
+    }
+
+    func focusTarget(_ targetId: String) {
+        let target = targetState(id: targetId)
+        let action = faber_workbench_focus_target_v1(target != nil, target?.posture != nil)
+        guard action != 0, let target else { return }
+        focusedTargetId = target.id
+        selectedDeviceClass = target.deviceClass
+        if action == 2, let posture = target.posture {
+            selectedPosture = posture
+        }
+        hover = nil
+    }
+
+    /// Adds a column in Compare view. Enforces same-device-class unless `allowCrossClassCompare` is opted-in,
+    /// and returns an overflow target ID when already at 3 columns so UI opens it in a separate window.
+    @discardableResult
+    func addCompareTarget(_ targetId: String) -> String? {
+        guard let target = targetState(id: targetId) else { return nil }
+        switch WorkbenchPolicy.admission(
+            count: compareTargetIds.count, duplicate: compareTargetIds.contains(targetId),
+            sameClass: target.deviceClass == selectedDeviceClass, crossClass: allowCrossClassCompare
+        ) {
+        case .reject:
+            return nil
+        case .append:
+            compareTargetIds.append(targetId)
+            return nil
+        case .overflow:
+            compareOverflowRequests.append(targetId)
+            return targetId
+        }
+    }
+
+    func removeCompareTarget(_ targetId: String) {
+        guard WorkbenchWorkflow.removeColumn(count: compareTargetIds.count, member: compareTargetIds.contains(targetId)) else { return }
+        compareTargetIds.removeAll { $0 == targetId }
+    }
+
+    func selectOverlay(_ mode: InspectionOverlayMode) {
+        inspectionOverlay = mode
+    }
+
+    func toggleHoldLiveFrame() {
+        isLiveFrameHeld.toggle()
+    }
+
+    /// `Esc` clears active transient controls in priority order: popover -> pin mode -> overlay -> diff.
+    func clearTransientState() {
+        switch WorkbenchWorkflow.dismiss(draft: pendingPinDraft != nil, pin: isPinModeEnabled,
+                                         overlay: inspectionOverlay != .off, diff: activeDiffState != nil) {
+        case .none: break
+        case .draft: pendingPinDraft = nil
+        case .pin: isPinModeEnabled = false
+        case .overlay: inspectionOverlay = .off
+        case .diff:
+            activeDiffState = nil
+            isLiveFrameHeld = false
+            reviewKeepsDiffInline = false
+        }
+    }
+
+    // MARK: - Review & Diff Actions
+
+    func previewReviewDiff(_ cellId: String) { showReviewDiff(cellId, inline: true) }
+    func openReviewCellInDiff(_ cellId: String) { showReviewDiff(cellId, inline: false) }
+
+    private func showReviewDiff(_ cellId: String, inline: Bool) {
+        let cell = reviewCells.first(where: { $0.id == cellId })
+        let plan = WorkbenchWorkflow.diff(found: cell != nil, inline: inline,
+            target: cell.flatMap { targetState(id: $0.targetId) } != nil)
+        guard plan != .none, let cell else { return }
+        if plan == .focus {
+            focusTarget(cell.targetId)
+            selectedScreenId = cell.screenId
+            selectedScenarioName = cell.scenarioName
+            selectedAppearance = cell.appearance
+            isLiveFrameHeld = true
+        }
+        reviewKeepsDiffInline = plan == .inline
+        activeLens = plan == .inline ? .review : .focus
+        activeDiffState = DiffComparisonState(cell: cell)
+    }
+
+    func toggleReviewHeatmap() {
+        activeDiffState?.showHeatmap.toggle()
+    }
+
+    func toggleReviewStructuralBounds() {
+        activeDiffState?.showStructuralBounds.toggle()
+    }
+
+    func recordLedgerEntry(kind: String, verdict: String, detail: String,
+                           evidenceCells: [ReviewScenarioCell] = [], captureOnly: Bool = false) {
+        let entry = RunLedgerEntry(
+            id: UUID().uuidString,
+            timestamp: ISO8601DateFormatter().string(from: Date()),
+            kind: kind,
+            verdict: verdict,
+            detail: detail,
+            evidenceCells: evidenceCells,
+            captureOnly: captureOnly
+        )
+        runLedger.insert(entry, at: 0)
+    }
+}

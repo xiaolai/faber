@@ -2,6 +2,8 @@ import FaberConformance
 import FaberProtocol
 import Foundation
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 @Suite("Permissions Settings, Security-Scoped Bookmarks & MAS Full Workbench (#2180)")

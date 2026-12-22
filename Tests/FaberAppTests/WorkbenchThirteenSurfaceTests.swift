@@ -1,3 +1,5 @@
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 import FaberProtocol
 import Foundation

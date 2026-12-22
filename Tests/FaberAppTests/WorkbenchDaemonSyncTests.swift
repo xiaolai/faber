@@ -7,6 +7,8 @@ import FaberRuntime
 import Foundation
 import Synchronization
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 /// Minimal real AF_UNIX server speaking the locked `faberd` JSON-RPC 2.0 (4B-BE) + token-bound `FBM1` (48B-LE) wire protocol.

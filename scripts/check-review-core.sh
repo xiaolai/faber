@@ -62,7 +62,29 @@ syms = {line.split()[-1].lstrip("_") for line in out.splitlines() if line.strip(
 for req in ("faber_review_apply_v1", "faber_anchor_validate_v2", "faber_blade_magic_gate_v2", "faber_sql_open_v1"):
     if req not in syms:
         sys.exit(f"libfaber_kernel_bridge.a missing required kernel symbol: {req}")
-forbidden_prefixes = ("faber_icon_", "faber_parity_", "faber_design_projection_", "faber_design_writer_", "faber_project_", "faber_visual_compare_", "faber_optical_", "faber_audit_blocks_")
+forbidden_prefixes = (
+    "faber_icon_",
+    "faber_parity_",
+    "faber_design_projection_",
+    "faber_design_writer_",
+    "faber_project_",
+    "faber_visual_",
+    "faber_optical_",
+    "faber_audit_blocks_",
+    "faber_audit_result_",
+    "faber_spec_freshness_",
+    "faber_desktop_",
+    "faber_compare_admit_",
+    "faber_posture_",
+    "faber_admission_",
+    "faber_evict",
+    "faber_linux_",
+    "faber_windows_",
+    "faber_rfb_",
+    "faber_shm_",
+    "faber_ui_craft_",
+    "faber_conformance_",
+)
 leaked = sorted(s for s in syms if s.startswith(forbidden_prefixes))
 if leaked:
     sys.exit(f"libfaber_kernel_bridge.a leaked plugin symbols: {leaked[:10]}")

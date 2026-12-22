@@ -1,11 +1,12 @@
 import AppKit
 import FaberCore
+import FaberPluginHostUI
 import SwiftUI
 
 /// Native macOS Settings (`⌘,`) for Faber Review (`Permissions` + `Updates` tabs).
 struct FaberSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
-    @Bindable var workbenchViewModel: WorkbenchViewModel
+    let workbenchHost: any FaberWorkbenchHostUI
     #if DirectStudio
     @Bindable var updateController: FaberUpdateController
     #endif
@@ -22,7 +23,7 @@ struct FaberSettingsView: View {
         TabView(selection: $selectedTab) {
             FaberPermissionsSettingsView(
                 permissionsManager: permissionsManager,
-                workbenchViewModel: workbenchViewModel
+                workbenchHost: workbenchHost
             )
             .tabItem {
                 Label("Permissions", systemImage: "lock.shield")
@@ -39,7 +40,7 @@ struct FaberSettingsView: View {
         #else
         FaberPermissionsSettingsView(
             permissionsManager: permissionsManager,
-            workbenchViewModel: workbenchViewModel
+            workbenchHost: workbenchHost
         )
         .frame(minWidth: 600, minHeight: 540)
         #endif
@@ -52,7 +53,7 @@ struct FaberSettingsView: View {
 /// 3. Companion Runtime (`review.faber.daemon` — Direct live status / MAS Companion CLI guidance)
 struct FaberPermissionsSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
-    @Bindable var workbenchViewModel: WorkbenchViewModel
+    let workbenchHost: any FaberWorkbenchHostUI
 
     @Environment(\.scenePhase) private var scenePhase
 
@@ -66,7 +67,7 @@ struct FaberPermissionsSettingsView: View {
         .task {
             permissionsManager.restoreGrantedFolders()
             permissionsManager.refreshSystemPermissions()
-            await permissionsManager.refreshCompanionStatus(using: workbenchViewModel.daemonClient)
+            await permissionsManager.refreshCompanionStatus(using: workbenchHost.companionHealthProvider)
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -96,7 +97,7 @@ struct FaberPermissionsSettingsView: View {
                 Spacer(minLength: WorkbenchMetrics.spaceSM)
                 Button {
                     if let url = permissionsManager.presentAddFolderPanel() {
-                        workbenchViewModel.loadProject(at: url)
+                        workbenchHost.loadProject(at: url)
                     }
                 } label: {
                     Label("Add Folder…", systemImage: "folder.badge.plus")
@@ -149,7 +150,7 @@ struct FaberPermissionsSettingsView: View {
 
                         if folder.isReadable {
                             Button("Open") {
-                                workbenchViewModel.loadProject(at: URL(fileURLWithPath: folder.path, isDirectory: true))
+                                workbenchHost.loadProject(at: URL(fileURLWithPath: folder.path, isDirectory: true))
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
@@ -309,8 +310,8 @@ struct FaberPermissionsSettingsView: View {
 
                 Button {
                     Task {
-                        await workbenchViewModel.connectAndSyncWithDaemon()
-                        await permissionsManager.refreshCompanionStatus(using: workbenchViewModel.daemonClient)
+                        await workbenchHost.connectAndSyncWithDaemon()
+                        await permissionsManager.refreshCompanionStatus(using: workbenchHost.companionHealthProvider)
                     }
                 } label: {
                     Label("Re-check", systemImage: "arrow.clockwise")

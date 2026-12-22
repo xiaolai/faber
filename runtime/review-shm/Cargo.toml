@@ -7,6 +7,9 @@ description = "Zone 2 runtime: BLAKE3 64 KiB .b3t Merkle CAS, 128B-aligned SPSC 
 license = "MIT"
 repository = "https://github.com/xiaolai/faber"
 
+[lib]
+crate-type = ["staticlib", "rlib"]
+
 [dependencies]
 faber-review-core = { path = "../../core/review" }
 review-anchor = { path = "../../core/anchor" }

@@ -1,6 +1,7 @@
 #if DirectStudio
 import FaberDaemonCore
 #endif
+import FaberPluginHostUI
 import FaberProtocol
 import Foundation
 import Observation
@@ -39,7 +40,7 @@ enum UniversalReviewEngineSource: Equatable, Sendable {
 @Observable
 @MainActor
 final class UniversalReviewModel {
-    let daemonClient: any AppDaemonBridgeProtocol
+    let transport: any FaberReviewV2Transport
     let projectRootURL: URL?
 
     var engineSource: UniversalReviewEngineSource = .loading
@@ -75,8 +76,8 @@ final class UniversalReviewModel {
     /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
     private var daemonOfflineUntil: Date = .distantPast
 
-    init(daemonClient: any AppDaemonBridgeProtocol, projectRootURL: URL? = nil) {
-        self.daemonClient = daemonClient
+    init(transport: any FaberReviewV2Transport, projectRootURL: URL? = nil) {
+        self.transport = transport
         self.projectRootURL = projectRootURL
     }
 
@@ -403,16 +404,14 @@ final class UniversalReviewModel {
         #if DirectStudio
         // Fast-path to local ReviewV2Engine when no daemon socket exists or after a recent offline probe,
         // avoiding multi-second timeout stalls on every sequential RPC (`blades` -> `list` -> `packet`).
-        let socketURL = AppDaemonBridge.resolvePaths().controlURL
-        let hasSocket = FileManager.default.fileExists(atPath: socketURL.path)
-        let shouldTryDaemon = !(daemonClient is AppDaemonBridge) || (hasSocket && Date() >= daemonOfflineUntil)
+        let shouldTryDaemon = !transport.usesLiveDaemonSocket || (transport.controlSocketExists && Date() >= daemonOfflineUntil)
         #else
         let shouldTryDaemon = Date() >= daemonOfflineUntil
         #endif
 
         if shouldTryDaemon {
             do {
-                let receipt = try await daemonClient.reviewV2(request)
+                let receipt = try await transport.reviewV2(request)
                 if receipt.code != "unsupported" {
                     daemonOfflineUntil = .distantPast
                     engineSource = .daemon
@@ -447,8 +446,8 @@ final class UniversalReviewModel {
 struct UniversalReviewView: View {
     @State private var model: UniversalReviewModel
 
-    init(daemonClient: any AppDaemonBridgeProtocol, projectRootURL: URL? = nil) {
-        _model = State(initialValue: UniversalReviewModel(daemonClient: daemonClient, projectRootURL: projectRootURL))
+    init(transport: any FaberReviewV2Transport, projectRootURL: URL? = nil) {
+        _model = State(initialValue: UniversalReviewModel(transport: transport, projectRootURL: projectRootURL))
     }
 
     var body: some View {

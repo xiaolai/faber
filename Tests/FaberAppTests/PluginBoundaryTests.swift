@@ -1,10 +1,12 @@
+import FaberPluginConformance
 import FaberPluginHostUI
 @testable import FaberPluginIconStudio
+@testable import FaberPluginUICraft
 import FaberProtocol
 import Foundation
 import Testing
 
-@Suite("Faber Plugin Wave 1 Architecture Boundary & IconStudio Plugin Tests")
+@Suite("Faber Plugin Wave 1 & 2 Architecture Boundary Tests")
 struct PluginBoundaryTests {
     private static let repoRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -34,12 +36,13 @@ struct PluginBoundaryTests {
         }
     }
 
-    @Test("FaberApp shell holds zero direct Icon Studio imports or concrete UI symbols")
-    func faberAppShellIsolatesIconStudio() throws {
+    @Test("FaberApp shell holds zero direct plugin imports or concrete Icon Studio / LiveWall / UICraft symbols")
+    func faberAppShellIsolatesAllPlugins() throws {
         let appFiles = Self.swiftFiles(under: "Sources/FaberApp")
         #expect(!appFiles.isEmpty)
 
         let forbiddenPatterns: [(label: String, pattern: String)] = [
+            // Icon Studio (#1)
             ("import FaberPluginIconStudio", #"\bimport\s+FaberPluginIconStudio\b"#),
             ("StudioViewModel", #"\bStudioViewModel\b"#),
             ("SidebarView(", #"\bSidebarView\s*\("#),
@@ -53,9 +56,29 @@ struct PluginBoundaryTests {
             ("IconProject", #"\bIconProject\b"#),
             ("IconWorkspace", #"\bIconWorkspace\b"#),
             ("OpticalCraftAuditor", #"\bOpticalCraftAuditor\b"#),
+            // Conformance (#2a)
+            ("import FaberPluginConformance", #"\bimport\s+FaberPluginConformance\b"#),
+            ("ConformancePlugin", #"\bConformancePlugin\b"#),
+            ("ScarPromoterService", #"\bScarPromoterService\b"#),
+            // UI-Craft / LiveWall / Workbench (#2b)
+            ("import FaberPluginUICraft", #"\bimport\s+FaberPluginUICraft\b"#),
+            ("LiveWallView", #"\bLiveWallView\b"#),
+            ("LiveWallViewModel", #"\bLiveWallViewModel\b"#),
+            ("MediaSocketFrameView", #"\bMediaSocketFrameView\b"#),
+            ("AppDaemonBridge", #"\bAppDaemonBridge\b"#),
+            ("BrowserParityViewModel", #"\bBrowserParityViewModel\b"#),
+            ("ScreenSharingSheet", #"\bScreenSharingSheet\b"#),
+            ("FocusStageView", #"\bFocusStageView\b"#),
+            ("CompareStageView", #"\bCompareStageView\b"#),
+            ("ReviewStageView", #"\bReviewStageView\b"#),
+            ("FaberWorkbenchSidebarView", #"\bFaberWorkbenchSidebarView\b"#),
+            ("FaberWorkbenchStageView", #"\bFaberWorkbenchStageView\b"#),
+            ("WorkbenchViewModel", #"\bWorkbenchViewModel\b"#),
         ]
 
-        var pluginImporters: [String] = []
+        var iconImporters: [String] = []
+        var conformanceImporters: [String] = []
+        var uiCraftImporters: [String] = []
         var violations: [String] = []
 
         for file in appFiles {
@@ -64,21 +87,29 @@ struct PluginBoundaryTests {
             let active = Self.codeLines(source).joined(separator: "\n")
 
             if active.range(of: #"\bimport\s+FaberPluginIconStudio\b"#, options: .regularExpression) != nil {
-                pluginImporters.append(rel)
+                iconImporters.append(rel)
+            }
+            if active.range(of: #"\bimport\s+FaberPluginConformance\b"#, options: .regularExpression) != nil {
+                conformanceImporters.append(rel)
+            }
+            if active.range(of: #"\bimport\s+FaberPluginUICraft\b"#, options: .regularExpression) != nil {
+                uiCraftImporters.append(rel)
             }
             guard rel != "Sources/FaberApp/PluginBootstrap.swift" else {
                 continue
             }
             for (label, pattern) in forbiddenPatterns where active.range(of: pattern, options: .regularExpression) != nil {
-                violations.append("\(rel) contains forbidden Icon Studio symbol '\(label)'")
+                violations.append("\(rel) contains forbidden plugin symbol '\(label)'")
             }
         }
 
-        #expect(pluginImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
+        #expect(iconImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
+        #expect(conformanceImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
+        #expect(uiCraftImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
         #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
     }
 
-    @Test("FaberPluginIconStudio stays isolated from daemon, SQLite ledger, runtime, and conformance")
+    @Test("FaberPluginIconStudio stays isolated from daemon, SQLite ledger, runtime, conformance, and UI-Craft")
     func iconStudioPluginIsIsolated() throws {
         let pluginFiles = Self.swiftFiles(under: "Sources/FaberPluginIconStudio")
         #expect(!pluginFiles.isEmpty)
@@ -87,6 +118,8 @@ struct PluginBoundaryTests {
             "import FaberDaemonCore",
             "import FaberRuntime",
             "import FaberConformance",
+            "import FaberPluginConformance",
+            "import FaberPluginUICraft",
             "import SQLite3",
             "SQLiteLedger",
             "sqlite3_",
@@ -96,7 +129,66 @@ struct PluginBoundaryTests {
             let rel = file.path.replacingOccurrences(of: Self.repoRoot.path + "/", with: "")
             let active = Self.codeLines(try String(contentsOf: file, encoding: .utf8)).joined(separator: "\n")
             for token in forbidden where active.contains(token) {
-                violations.append("\(rel) references forbidden host/sibling dependency '\(token)'")
+                violations.append("\(rel) references forbidden dependency '\(token)'")
+            }
+        }
+        #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
+    }
+
+    @Test("FaberPluginConformance (#2a) is strictly VM-free with zero LiveWall, QEMU, RFB, VM, or SQLite imports")
+    func conformancePluginIsVMFree() throws {
+        let pluginFiles = Self.swiftFiles(under: "Sources/FaberPluginConformance")
+        #expect(!pluginFiles.isEmpty)
+
+        let forbiddenTokens = [
+            "import FaberRuntime",
+            "import FaberDaemonCore",
+            "import FaberPluginIconStudio",
+            "import FaberPluginUICraft",
+            "import FaberShm",
+            "import Virtualization",
+            "import SQLite3",
+            "SQLiteLedger",
+            "sqlite3_",
+            "LiveWall",
+            "MediaSocketFrameView",
+            "AppDaemonBridge",
+            "QEMU",
+            "QMPCheckpoint",
+            "RealMachineRFB",
+            "RFB",
+            "TartBackend",
+            "LimaBackend",
+        ]
+        var violations: [String] = []
+        for file in pluginFiles {
+            let rel = file.path.replacingOccurrences(of: Self.repoRoot.path + "/", with: "")
+            let active = Self.codeLines(try String(contentsOf: file, encoding: .utf8)).joined(separator: "\n")
+            for token in forbiddenTokens where active.contains(token) {
+                violations.append("\(rel) violates VM-free boundary with '\(token)'")
+            }
+        }
+        #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
+    }
+
+    @Test("FaberPluginUICraft (#2b) stays isolated from Icon Studio and SQLiteLedger")
+    func uiCraftPluginIsIsolated() throws {
+        let pluginFiles = Self.swiftFiles(under: "Sources/FaberPluginUICraft")
+        #expect(!pluginFiles.isEmpty)
+
+        let forbidden = [
+            "import FaberPluginIconStudio",
+            "import FaberPluginConformance",
+            "import SQLite3",
+            "SQLiteLedger",
+            "sqlite3_",
+        ]
+        var violations: [String] = []
+        for file in pluginFiles {
+            let rel = file.path.replacingOccurrences(of: Self.repoRoot.path + "/", with: "")
+            let active = Self.codeLines(try String(contentsOf: file, encoding: .utf8)).joined(separator: "\n")
+            for token in forbidden where active.contains(token) {
+                violations.append("\(rel) references forbidden dependency '\(token)'")
             }
         }
         #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
@@ -104,7 +196,7 @@ struct PluginBoundaryTests {
 
     @Test("FaberWorkbenchView no longer contains dead App Icon ContentUnavailableView stub")
     func workbenchRemovesDeadAppIconStub() throws {
-        let url = Self.repoRoot.appendingPathComponent("Sources/FaberApp/Workbench/FaberWorkbenchView.swift")
+        let url = Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift")
         let source = try String(contentsOf: url, encoding: .utf8)
         #expect(!source.contains("ContentUnavailableView(\n                        \"App Icon\""))
         #expect(!source.contains("studioViewModel:"))
@@ -130,10 +222,9 @@ struct PluginBoundaryTests {
         #expect(mounted.plugin.manifest.uiTier == .tier2Native)
         #expect(mounted.plugin.anchorSchemes == [.asset])
         #expect(mounted.plugin.inspectorSchema?.sections.count == 2)
-        #expect((mounted.plugin.actions).count >= 5)
+        #expect(mounted.plugin.actions.count >= 5)
         #expect(!mounted.plugin.cliCommands.isEmpty)
 
-        // Verify dry-run action routes through real IconStudioEditEngine with zero disk mutation.
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-plugin-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
@@ -175,10 +266,8 @@ struct PluginBoundaryTests {
         #expect(receipt.ok)
         #expect(receipt.patch?.dryRun == true)
         #expect(receipt.patch?.baseDigest != receipt.patch?.candidateDigest)
-        // Confirm zero silent mutation on disk!
         #expect(try String(contentsOf: iconJSON, encoding: .utf8) == original)
 
-        // Confirm spoofed .png is rejected fail-closed.
         let spoofPNG = tmpDir.appendingPathComponent("evil.png")
         try Data("not a png at all".utf8).write(to: spoofPNG)
         #expect(!mounted.plugin.match(path: spoofPNG).matches)
@@ -186,8 +275,37 @@ struct PluginBoundaryTests {
         #expect(insp.status == .fail)
     }
 
+    @Test("ConformancePlugin (#2a) and UICraftPlugin (#2b) mount cleanly and reject invalid inputs")
+    @MainActor
+    func conformanceAndUICraftPluginsMountCleanly() async throws {
+        let conformance = ConformancePlugin()
+        #expect(conformance.id == "faber.conformance")
+        #expect(conformance.manifest.uiTier == .tier0IR)
+        #expect(!conformance.cliCommands.isEmpty)
+
+        let uiRegistry = FaberPluginUIRegistry()
+        let uiCraft = UICraftPluginUI()
+        uiRegistry.register(uiCraft)
+        let mounted = try #require(uiRegistry.plugin(forLensID: "focus"))
+        #expect(mounted.plugin.id == "faber.ui-visual")
+        #expect(mounted.plugin.manifest.uiTier == .tier2Native)
+        #expect(mounted.plugin.anchorSchemes == [.ui])
+
+        // Reject polyglot PNG+PDF fail-closed.
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-uicraft-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let poly = tmpDir.appendingPathComponent("poly.png")
+        let polyBytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]
+            + Array("IHDR".utf8)
+            + [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10]
+            + Array("%PDF-1.7".utf8)
+        try Data(polyBytes).write(to: poly)
+        #expect(!mounted.plugin.match(path: poly).matches)
+    }
+
     @Test("conformance/blades/icon_asset/blade.json matches IconStudioPlugin manifest metadata")
-    func bladeManifestMatchesPluginManifest() throws {
+    func bladeManifestMatchesIconPluginManifest() throws {
         let url = Self.repoRoot.appendingPathComponent("conformance/blades/icon_asset/blade.json")
         let data = try Data(contentsOf: url)
         let decoded = try JSONDecoder().decode(BladeManifestV1.self, from: data)
@@ -195,5 +313,16 @@ struct PluginBoundaryTests {
         #expect(decoded.uiTier == .tier2Native)
         #expect(decoded.inspectorSchema == IconStudioPlugin.canonicalManifest.inspectorSchema)
         #expect(decoded.actions == IconStudioPlugin.canonicalManifest.actions)
+    }
+
+    @Test("conformance/blades/ui_visual/blade.json matches UICraftPlugin manifest metadata")
+    func bladeManifestMatchesUICraftPluginManifest() throws {
+        let url = Self.repoRoot.appendingPathComponent("conformance/blades/ui_visual/blade.json")
+        let data = try Data(contentsOf: url)
+        let decoded = try JSONDecoder().decode(BladeManifestV1.self, from: data)
+        #expect(decoded.id == UICraftPlugin.pluginID)
+        #expect(decoded.uiTier == .tier2Native)
+        #expect(decoded.inspectorSchema == UICraftPlugin.canonicalManifest.inspectorSchema)
+        #expect(decoded.actions == UICraftPlugin.canonicalManifest.actions)
     }
 }

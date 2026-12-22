@@ -403,7 +403,12 @@ final class DaemonRouter: Sendable {
         self.governor = governor ?? ResourceGovernor(volume: paths == .standard
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
-        self.media = MediaHub(allowsListeners: true, logsDirectory: paths.logsURL)
+        let shmDir = paths.rootURL.appendingPathComponent("review-shm", isDirectory: true)
+        self.media = MediaHub(
+            allowsListeners: true,
+            logsDirectory: paths.logsURL,
+            shmChannel: try? ReviewShmChannel(rootURL: shmDir)
+        )
         self.runtime = runtime
         self.rfbClient = rfbClient
         self.designProfile = designProfile

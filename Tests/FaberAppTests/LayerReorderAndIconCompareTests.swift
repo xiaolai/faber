@@ -5,6 +5,8 @@ import ImageIO
 import SwiftUI
 import Testing
 import UniformTypeIdentifiers
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 @testable import FaberPluginIconStudio
 

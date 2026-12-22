@@ -1,3 +1,3 @@
 [workspace]
-members = ["review-shm", "review-bench"]
+members = ["review-shm", "review-bench", "host-bridge"]
 resolver = "2"

@@ -3,4 +3,4 @@ name = "faber-visual"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Portable RGBA visual comparison"
+description = "Shared pure premultiplied RGBA8 pixel-diff utility (faber-pixel-util) and visual comparison policy"

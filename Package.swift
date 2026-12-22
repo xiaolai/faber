@@ -4,14 +4,14 @@ import Foundation
 
 // The wrapper supplies content-addressed archives for custom scratch paths.
 // Kernel (`FABER_KERNEL_ARCHIVE`) and plugin (`FABER_PLUGIN_ARCHIVE`) crates build
-// cleanly into separate staticlibs; Wave 0 links the collision-free umbrella
-// (`libfaber_bridge.a`) so Waves 1 & 2 can peel plugins out independently.
+// cleanly into separate staticlibs; host binaries link the single collision-free
+// `libfaber_host_bridge.a` (combining `core/bridge` + Zone-2 `runtime/review-shm`).
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let suppliedCore = Context.environment["FABER_CORE_ARCHIVE"]
 let suppliedKernel = Context.environment["FABER_KERNEL_ARCHIVE"]
 let suppliedPlugin = Context.environment["FABER_PLUGIN_ARCHIVE"]
 let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberSpecRegistry/destination/RustCore")
-let archive = suppliedCore ?? pluginRoot.appending(path: "target/release/libfaber_bridge.a").path
+let archive = suppliedCore ?? pluginRoot.appending(path: "runtime-target/release/libfaber_host_bridge.a").path
 let _ = (suppliedKernel, suppliedPlugin)
 
 let directStudio = TargetDependencyCondition.when(traits: ["DirectStudio"])
@@ -30,6 +30,8 @@ let package = Package(
         .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
         .library(name: "FaberPluginIconStudio", targets: ["FaberPluginIconStudio"]),
+        .library(name: "FaberPluginConformance", targets: ["FaberPluginConformance"]),
+        .library(name: "FaberPluginUICraft", targets: ["FaberPluginUICraft"]),
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
         .executable(name: "FaberPortableProbe", targets: ["FaberPortableProbe"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
@@ -43,6 +45,7 @@ let package = Package(
     targets: [
         .plugin(name: "RustCore", capability: .buildTool()),
         .systemLibrary(name: "FaberRust", path: "Sources/FaberRust"),
+        .systemLibrary(name: "FaberShm", path: "Sources/FaberShm"),
         .binaryTarget(
             name: "Sparkle",
             url: "https://github.com/sparkle-project/Sparkle/releases/download/2.11.0/Sparkle-for-Swift-Package-Manager.zip",
@@ -75,7 +78,7 @@ let package = Package(
         ),
         .target(
             name: "FaberPluginHostUI",
-            dependencies: ["FaberProtocol"],
+            dependencies: ["FaberRust", "FaberProtocol"],
             path: "Sources/FaberPluginHostUI"
         ),
         .target(
@@ -84,8 +87,13 @@ let package = Package(
             path: "Sources/FaberConformance"
         ),
         .target(
+            name: "FaberPluginConformance",
+            dependencies: ["FaberRust", "FaberProtocol", "FaberSpecRegistry", "FaberConformance"],
+            path: "Sources/FaberPluginConformance"
+        ),
+        .target(
             name: "FaberRuntime",
-            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
+            dependencies: ["FaberRust", "FaberShm", "FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
             path: "Sources/FaberRuntime"
         ),
         .target(
@@ -106,6 +114,20 @@ let package = Package(
             dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
             path: "Sources/FaberDaemonCore"
         ),
+        .target(
+            name: "FaberPluginUICraft",
+            dependencies: [
+                "FaberRust",
+                "FaberProtocol",
+                "FaberPluginHostUI",
+                "FaberSpecRegistry",
+                "FaberCore",
+                "FaberConformance",
+                .target(name: "FaberRuntime", condition: directStudio),
+                .target(name: "FaberDaemonCore", condition: directStudio),
+            ],
+            path: "Sources/FaberPluginUICraft"
+        ),
         .executableTarget(
             name: "FaberDaemon",
             dependencies: ["FaberDaemonCore", "FaberProtocol"],
@@ -119,6 +141,7 @@ let package = Package(
                 "FaberProtocol",
                 "FaberCore",
                 "FaberPluginIconStudio",
+                "FaberPluginConformance",
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
@@ -135,7 +158,8 @@ let package = Package(
                 "FaberPluginHostUI",
                 "FaberCore",
                 "FaberPluginIconStudio",
-                "FaberConformance",
+                "FaberPluginConformance",
+                "FaberPluginUICraft",
                 .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
@@ -188,7 +212,8 @@ let package = Package(
                 "FaberPluginHostUI",
                 "FaberCore",
                 "FaberPluginIconStudio",
-                "FaberConformance",
+                "FaberPluginConformance",
+                "FaberPluginUICraft",
                 .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),

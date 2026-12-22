@@ -2,6 +2,7 @@
 //! immutable sealed `mmap` slab, and typed `SurfaceTransport`.
 
 pub mod cas;
+pub mod ffi;
 pub mod ring;
 pub mod slab;
 pub mod transport;

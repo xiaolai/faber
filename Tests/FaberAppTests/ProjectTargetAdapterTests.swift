@@ -1,6 +1,8 @@
 import FaberCore
 import FaberProtocol
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 @Suite("Manifest defaults in the workbench")

@@ -270,7 +270,91 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "faber-bridge"
+version = "0.1.0"
+dependencies = [
+ "faber-kernel-bridge",
+ "faber-plugin-bridge",
+]
+
+[[package]]
+name = "faber-conformance"
+version = "0.1.0"
+dependencies = [
+ "faber-icon",
+]
+
+[[package]]
+name = "faber-evidence"
+version = "0.1.0"
+
+[[package]]
+name = "faber-host-bridge"
+version = "0.1.0"
+dependencies = [
+ "faber-bridge",
+ "review-shm",
+]
+
+[[package]]
+name = "faber-icon"
+version = "0.1.0"
+
+[[package]]
+name = "faber-kernel-bridge"
+version = "0.1.0"
+dependencies = [
+ "faber-review-core",
+ "review-anchor",
+ "review-blade-abi",
+]
+
+[[package]]
+name = "faber-parity"
+version = "0.1.0"
+
+[[package]]
+name = "faber-plugin-bridge"
+version = "0.1.0"
+dependencies = [
+ "faber-conformance",
+ "faber-evidence",
+ "faber-icon",
+ "faber-parity",
+ "faber-policy",
+ "faber-project",
+ "faber-resources",
+ "faber-review-core",
+ "faber-visual",
+ "faber-workbench",
+]
+
+[[package]]
+name = "faber-policy"
+version = "0.1.0"
+dependencies = [
+ "faber-conformance",
+ "faber-icon",
+]
+
+[[package]]
+name = "faber-project"
+version = "0.1.0"
+
+[[package]]
+name = "faber-resources"
+version = "0.1.0"
+
+[[package]]
 name = "faber-review-core"
+version = "0.1.0"
+
+[[package]]
+name = "faber-visual"
+version = "0.1.0"
+
+[[package]]
+name = "faber-workbench"
 version = "0.1.0"
 
 [[package]]

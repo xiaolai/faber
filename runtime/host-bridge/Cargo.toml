@@ -1,0 +1,15 @@
+[package]
+name = "faber-host-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Single collision-free staticlib linking core faber-bridge and Zone-2 runtime review-shm for Faber hosts"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+faber-bridge = { path = "../../core/bridge" }
+review-shm = { path = "../review-shm" }

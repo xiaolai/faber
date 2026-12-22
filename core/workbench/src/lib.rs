@@ -1,26 +1,30 @@
 //! Review console, guest display and comparison policies. The host supplies identity and UI.
+//!
+//! Wave 2 boundary split:
+//! - `kernel`: domain-agnostic review state machines, pin/record/session/workflow/surface policies.
+//! - `ui_craft`: browser/console/desktop/editor/host/runtime/sharing/QEMU/RFB/Windows guest policies (`FaberPluginUICraft`).
 pub mod desktop;
-mod sharing;
+pub mod sharing;
 pub use desktop::*;
 pub use sharing::*;
-mod browser;
-mod console;
-mod editor;
+pub mod browser;
+pub mod console;
+pub mod editor;
 pub mod rfb;
 pub use console::*;
 pub use editor::*;
-mod runtime;
+pub mod runtime;
 pub use browser::*;
 pub use runtime::*;
-mod host;
+pub mod host;
 pub use host::*;
-mod pin;
+pub mod pin;
 pub use pin::*;
-mod effects;
+pub mod effects;
 pub use effects::*;
-mod session;
+pub mod session;
 pub use session::*;
-mod workflow;
+pub mod workflow;
 pub use workflow::*;
 pub const COLUMNS: u64 = 3;
 pub const POSTURES: u64 = 6;
@@ -106,11 +110,11 @@ mod tests {
     }
 }
 
-mod record;
+pub mod record;
 pub use record::*;
 
 pub mod linux_qemu;
-mod qemu_display;
+pub mod qemu_display;
 
 pub mod windows_account;
 pub mod windows_qemu;
@@ -120,3 +124,20 @@ pub mod surface;
 pub use surface::*;
 pub mod live_switch;
 pub use live_switch::*;
+
+/// Domain-agnostic workbench comparison, pin, record, session, surface, and state-machine cores.
+pub mod kernel {
+    pub use crate::{
+        effects, faber_compare_admit_v1, faber_compare_columns_v1, faber_posture_broadcast_v1,
+        faber_posture_count_v1, faber_posture_scope_v1, live_switch, pin, record, session,
+        surface, workbench_sm, workflow, COLUMNS, POSTURES,
+    };
+}
+
+/// UI-Craft browser, console, desktop, editor, host, runtime, sharing, QEMU, RFB, and Windows guest policies.
+pub mod ui_craft {
+    pub use crate::{
+        browser, console, desktop, editor, host, linux_qemu, qemu_display, rfb, runtime, sharing,
+        windows_account, windows_qemu,
+    };
+}

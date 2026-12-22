@@ -1,5 +1,6 @@
 import Dispatch
 import FaberProtocol
+import FaberRuntime
 import FaberRust
 import Foundation
 import Synchronization
@@ -7,10 +8,13 @@ import Synchronization
 /// Subscribers own their backlog from the moment the control reply is
 /// issued. Media connections may arrive later, in any order.
 public final class MediaHub: Sendable {
+    public static let shmFrameThresholdBytes = ReviewShmChannel.defaultThresholdBytes
+
     private struct Stream {
         let generation: UInt64
         let seq: UInt64
         let keyframe: MediaFrame?
+        let shmRef: ReviewShmFrameRef?
     }
 
     private struct State {
@@ -30,9 +34,32 @@ public final class MediaHub: Sendable {
 
     let allowsListeners: Bool
     let logsDirectory: URL?
-    public init(allowsListeners: Bool = false, logsDirectory: URL? = nil) {
+    public let shmChannel: ReviewShmChannel?
+    public init(
+        allowsListeners: Bool = false,
+        logsDirectory: URL? = nil,
+        shmChannel: ReviewShmChannel? = nil
+    ) {
         self.allowsListeners = allowsListeners
         self.logsDirectory = logsDirectory
+        self.shmChannel = shmChannel
+    }
+
+    public func shmFrameRef(session: String, generation: UInt64) -> ReviewShmFrameRef? {
+        let hash = MediaFrameHeader.sessionHash(session)
+        return state.withLock { state in
+            guard let ref = state.streams[hash]?.shmRef, ref.viewEpoch == generation else {
+                return nil
+            }
+            return ref
+        }
+    }
+
+    public func readShmFrame(session: String, generation: UInt64) throws -> Data? {
+        guard let channel = shmChannel, let ref = shmFrameRef(session: session, generation: generation) else {
+            return nil
+        }
+        return try channel.readFullFrame(ref: ref, verifyDigest: true)
     }
 
     func hasSubscribers(session: String) -> Bool {
@@ -57,6 +84,11 @@ public final class MediaHub: Sendable {
             ]
             if live { row["liveSeq"] = stream.map { .unsigned($0.seq) } }
             if active { row["frozenSeq"] = frozen.map { .unsigned($0.seq) } }
+            if live, let shmRef = stream?.shmRef {
+                row["shmBacked"] = .bool(true)
+                row["shmSha256"] = .string(shmRef.sha256Hex)
+                row["shmPayloadBytes"] = .unsigned(shmRef.payloadLength)
+            }
             return .object(row)
         }
     }
@@ -138,9 +170,24 @@ public final class MediaHub: Sendable {
         }
     }
 
-    public func publish(_ frame: MediaFrame) throws {
+    public func publish(_ frame: MediaFrame, preferShm: Bool = false) throws {
         let header = frame.header
         guard header.payloadLen == frame.payload.count else { throw WireCodecError.invalidLength }
+        let publishedShmRef: ReviewShmFrameRef?
+        if let channel = shmChannel, preferShm || frame.payload.count > Self.shmFrameThresholdBytes {
+            publishedShmRef = try? channel.publishFrame(
+                frame.payload,
+                viewEpoch: header.generation,
+                fenceValue: header.seq,
+                width: UInt32(header.width),
+                height: UInt32(header.height),
+                pixelFormat: UInt32(header.codec.rawValue),
+                flags: UInt32(header.flags.rawValue),
+                timestampNs: header.ptsNs
+            )
+        } else {
+            publishedShmRef = nil
+        }
         state.withLock { state in
             let previous = state.streams[header.sessionHash]
             let plan = faber_stream_publish_v1(previous != nil, header.generation, header.seq,
@@ -152,7 +199,13 @@ public final class MediaHub: Sendable {
             case 3: keyframe = nil
             default: return
             }
-            state.streams[header.sessionHash] = Stream(generation: header.generation, seq: header.seq, keyframe: keyframe)
+            let effectiveShmRef = publishedShmRef ?? previous?.shmRef
+            state.streams[header.sessionHash] = Stream(
+                generation: header.generation,
+                seq: header.seq,
+                keyframe: keyframe,
+                shmRef: effectiveShmRef
+            )
             for subscriber in state.subscriptions.values where subscriber.hash == header.sessionHash {
                 subscriber.enqueue(frame)
             }

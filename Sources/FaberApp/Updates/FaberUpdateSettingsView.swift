@@ -1,5 +1,6 @@
 #if DirectStudio
 import FaberCore
+import FaberPluginHostUI
 import SwiftUI
 
 /// Native macOS Settings window for Direct builds showing Faber version and 1-click Update & Restart (Decision #272).

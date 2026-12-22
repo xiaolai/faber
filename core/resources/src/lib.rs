@@ -1,4 +1,8 @@
 //! Deterministic host resource decisions. The caller holds the inventory lock.
+//!
+//! Wave 2 boundary split:
+//! - `kernel`: generic admission, eviction, budget, interaction, and scheduling cores.
+//! - `ui_craft`: VM/guest lease workflow, stop/rollback lifecycle, and startup projection (`FaberPluginUICraft`).
 pub mod budget;
 pub mod interaction;
 pub mod lease_workflow;
@@ -6,6 +10,19 @@ pub mod lifecycle;
 pub mod scheduling;
 pub mod startup;
 pub use lifecycle::*;
+
+/// Domain-agnostic resource admission, budget, interaction, and scheduling cores.
+pub mod kernel {
+    pub use crate::{
+        budget, faber_admission_v1, faber_evict_before_v1, faber_evictable_v1, interaction,
+        scheduling,
+    };
+}
+
+/// VM/guest lease lifecycle, stop/rollback planning, and startup projection (`FaberPluginUICraft`).
+pub mod ui_craft {
+    pub use crate::{lease_workflow, lifecycle, startup};
+}
 #[no_mangle]
 pub extern "C" fn faber_admission_v1(
     pressure: u8,

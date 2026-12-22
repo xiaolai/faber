@@ -1,0 +1,4 @@
+module FaberShm {
+    header "include/FaberShm.h"
+    export *
+}

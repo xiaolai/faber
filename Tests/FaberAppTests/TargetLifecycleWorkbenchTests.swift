@@ -4,6 +4,8 @@ import FaberRuntime
 import Foundation
 import Synchronization
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 private final class MockTargetLifecycleBridge: AppDaemonBridgeProtocol, @unchecked Sendable {

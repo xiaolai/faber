@@ -1,6 +1,8 @@
 import FaberProtocol
 import Foundation
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 private final class MockReviewV2Bridge: AppDaemonBridgeProtocol, @unchecked Sendable {
@@ -104,7 +106,7 @@ struct UniversalReviewModelTests {
             default: return .failure("unexpected", "Unexpected op \(req.op.rawValue)")
             }
         }
-        let model = UniversalReviewModel(daemonClient: bridge)
+        let model = UniversalReviewModel(transport: bridge)
         await model.refreshAll()
         #expect(model.engineSource == .daemon)
         #expect(model.packets.isEmpty)
@@ -163,7 +165,7 @@ struct UniversalReviewModelTests {
                 return ReviewV2Receipt(packets: [pkt])
             }
         }
-        let model = UniversalReviewModel(daemonClient: bridge)
+        let model = UniversalReviewModel(transport: bridge)
         await model.openArtifact(at: URL(fileURLWithPath: "/tmp/notes.md"))
         #expect(model.packets.count == 1)
         #expect(model.activeView?.title == "notes.md")

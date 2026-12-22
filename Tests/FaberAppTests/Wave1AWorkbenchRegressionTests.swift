@@ -2,6 +2,8 @@ import FaberCore
 import FaberProtocol
 import Foundation
 import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
 @testable import FaberApp
 
 @Suite("Wave 1A Workbench & Studio P1 Regressions")

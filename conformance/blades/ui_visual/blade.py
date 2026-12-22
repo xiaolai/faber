@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""UI & Visual Blade (`faber.ui-visual`): wraps PNG visual checks & pin overlays (read-only)."""
+"""UI & Visual Blade (`faber.ui-visual`): routes visual checks/diffs through the Faber UI-Craft engine."""
 
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 _ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT) not in sys.path:
@@ -29,12 +32,45 @@ MANIFEST = json.loads((Path(__file__).with_name("blade.json")).read_text(encodin
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
+def _find_faber_bin() -> Optional[str]:
+    for cand in (
+        _ROOT / ".build" / "debug" / "faber",
+        _ROOT / ".build" / "release" / "faber",
+        _ROOT / ".build" / "arm64-apple-macosx" / "debug" / "faber",
+        _ROOT / ".build" / "arm64-apple-macosx" / "release" / "faber",
+        Path.home() / ".local" / "bin" / "faber",
+    ):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return shutil.which("faber")
+
+
 def _png_dimensions(path: Path) -> tuple[int, int]:
     head = read_header(path, 64)
     if len(head) < 24 or not head.startswith(PNG_MAGIC) or head[12:16] != b"IHDR":
         raise BladeError("invalidMedia", "Not a valid PNG image (magic header mismatch).")
     w, h = struct.unpack(">II", head[16:24])
     return int(w), int(h)
+
+
+def _run_native_diff(baseline: Path, after: Path) -> Optional[Dict[str, Any]]:
+    faber_bin = _find_faber_bin()
+    if not faber_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [faber_bin, "diff", str(baseline), str(after), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        if proc.stdout.strip():
+            parsed = json.loads(proc.stdout)
+            if isinstance(parsed, dict):
+                return parsed
+    except Exception:
+        return None
+    return None
 
 
 def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -44,7 +80,13 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
         return {"matches": False, "confidence": 0, "mediaType": ""}
     head = read_header(p, 64)
     # Reject polyglot PNG+PDF or PNG+script fail-closed.
-    if head.startswith(PNG_MAGIC) and b"%PDF-" not in head and b"<script" not in head.lower():
+    if (
+        len(head) >= 24
+        and head.startswith(PNG_MAGIC)
+        and head[12:16] == b"IHDR"
+        and b"%PDF-" not in head
+        and b"<script" not in head.lower()
+    ):
         return {"matches": True, "confidence": 98, "mediaType": "image/png"}
     return {"matches": False, "confidence": 0, "mediaType": ""}
 
@@ -58,10 +100,29 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     if w < 16 or h < 16:
         findings.append({
             "id": "UI-TINY-FRAME",
-            "anchor": f"ui:host:frame@0.0,0.0,1.0,1.0",
+            "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
             "severity": "blocking",
             "detail": f"Frame {w}x{h} is smaller than 16x16 minimum.",
         })
+    base = params.get("baselinePath")
+    engine = "builtin-header"
+    if base:
+        bp = is_safe_input_file(str(base))
+        if bp and bp.is_file():
+            native = _run_native_diff(bp, p)
+            if native is not None:
+                engine = "faber-diff"
+                if native.get("passed") is False or (native.get("changedPixels") or 0) > 0:
+                    ssim = native.get("ssim")
+                    detail = (
+                        f"Native visual diff reported drift (changedPixels={native.get('changedPixels')}, ssim={ssim})."
+                    )
+                    findings.append({
+                        "id": "UI-VISUAL-DRIFT",
+                        "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
+                        "severity": "advisory",
+                        "detail": detail,
+                    })
     try:
         from PIL import Image, ImageStat  # type: ignore
 
@@ -75,9 +136,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                     "severity": "advisory",
                     "detail": "Captured frame appears visually uniform (possible blank render).",
                 })
-            # Compare against baseline digest/path if provided.
-            base = params.get("baselinePath")
-            if base:
+            if base and engine != "faber-diff":
                 bp = is_safe_input_file(str(base))
                 if bp and bp.is_file():
                     from conformance import dhash as dhash_mod
@@ -93,7 +152,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     except Exception:
         pass
     status = "FAIL" if any(f["severity"] == "blocking" for f in findings) else "PASS"
-    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=f"PNG {w}x{h}")
+    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=f"PNG {w}x{h} ({engine})")
 
 
 def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
