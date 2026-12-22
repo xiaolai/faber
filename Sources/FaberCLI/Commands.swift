@@ -1,3 +1,4 @@
+import FaberPluginIconStudio
 import FaberRust
 import CoreGraphics
 import Foundation
@@ -195,8 +196,8 @@ enum CLIRunner {
                     json: json
                 )
 
-            case .iconEdit(let path, let operation, let write):
-                return try runIconEdit(path: path, operation: operation, write: write)
+            case .iconEdit(let path, let operation, let write, let preview, let expectedBaseDigest):
+                return try runIconEdit(path: path, operation: operation, write: write, preview: preview, expectedBaseDigest: expectedBaseDigest)
             case .iconCompare(let action, let args, let statePath, let json):
                 return try runIconCompare(action: action, args: args, statePath: statePath, json: json)
             case .validate(let inputPath, let json):

@@ -1,3 +1,4 @@
+import FaberCore
 import FaberRust
 import CoreGraphics
 import Foundation

@@ -138,7 +138,7 @@ final class NativeObservations: Sendable {
 
     private func dimensions(_ frame: NativeFrame) throws -> [Int] {
         guard frame.scale.isFinite, frame.scale > 0, frame.png.count <= MediaFrameHeader.maxPayloadSize,
-              let size = LayerNormalizer.rasterDimensions(from: frame.png),
+              let size = RasterImageCodec.rasterDimensions(from: frame.png),
               (1...65535).contains(size.width), (1...65535).contains(size.height), size.width * size.height <= 33_554_432 else {
             throw JSONRPCError.offline("Invalid native frame or display scale.")
         }
@@ -147,8 +147,8 @@ final class NativeObservations: Sendable {
 
     private func similar(_ first: Data, _ second: Data, px: [Int]) throws -> Bool {
         if first == second { return true }
-        let a = try LayerNormalizer.cgImage(from: first)
-        let b = try LayerNormalizer.cgImage(from: second)
+        let a = try RasterImageCodec.cgImage(from: first)
+        let b = try RasterImageCodec.cgImage(from: second)
         let w = px[0], h = px[1]
         let lhs = try VisualDiffEngine.renderRGBA(image: a, canvasWidth: w, canvasHeight: h)
         let rhs = try VisualDiffEngine.renderRGBA(image: b, canvasWidth: w, canvasHeight: h)

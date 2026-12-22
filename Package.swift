@@ -25,9 +25,11 @@ let package = Package(
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
         .library(name: "FaberPortableCore", targets: ["FaberPortableCore"]),
         .library(name: "FaberProtocol", targets: ["FaberProtocol"]),
+        .library(name: "FaberPluginHostUI", targets: ["FaberPluginHostUI"]),
         .library(name: "FaberConformance", targets: ["FaberConformance"]),
         .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
+        .library(name: "FaberPluginIconStudio", targets: ["FaberPluginIconStudio"]),
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
         .executable(name: "FaberPortableProbe", targets: ["FaberPortableProbe"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
@@ -72,6 +74,11 @@ let package = Package(
             path: "Sources/FaberProtocol"
         ),
         .target(
+            name: "FaberPluginHostUI",
+            dependencies: ["FaberProtocol"],
+            path: "Sources/FaberPluginHostUI"
+        ),
+        .target(
             name: "FaberConformance",
             dependencies: ["FaberRust", "FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
             path: "Sources/FaberConformance"
@@ -85,6 +92,14 @@ let package = Package(
             name: "FaberCore",
             dependencies: ["FaberRust", "FaberProtocol"],
             path: "Sources/FaberCore"
+        ),
+        .target(
+            name: "FaberPluginIconStudio",
+            dependencies: ["FaberRust", "FaberProtocol", "FaberPluginHostUI", "FaberCore"],
+            path: "Sources/FaberPluginIconStudio",
+            resources: [
+                .process("Resources"),
+            ]
         ),
         .target(
             name: "FaberDaemonCore",
@@ -103,6 +118,7 @@ let package = Package(
                 "FaberSpecRegistry",
                 "FaberProtocol",
                 "FaberCore",
+                "FaberPluginIconStudio",
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
@@ -116,16 +132,15 @@ let package = Package(
             name: "FaberApp",
             dependencies: [
                 "FaberProtocol",
+                "FaberPluginHostUI",
                 "FaberCore",
+                "FaberPluginIconStudio",
                 "FaberConformance",
                 .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),
                 .target(name: "FaberDaemonCore", condition: directStudio),
             ],
             path: "Sources/FaberApp",
-            resources: [
-                .process("Resources"),
-            ],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"], .when(traits: ["DirectStudio"])),
             ]
@@ -157,12 +172,12 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberCoreTests",
-            dependencies: ["FaberCore", "FaberProtocol"],
+            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberProtocol"],
             path: "Tests/FaberCoreTests"
         ),
         .testTarget(
             name: "FaberCLITests",
-            dependencies: ["FaberCore", "FaberCLI", "FaberRuntime", "FaberDaemonCore"],
+            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberCLI", "FaberRuntime", "FaberDaemonCore"],
             path: "Tests/FaberCLITests"
         ),
         .testTarget(
@@ -170,7 +185,9 @@ let package = Package(
             dependencies: [
                 "FaberApp",
                 "FaberProtocol",
+                "FaberPluginHostUI",
                 "FaberCore",
+                "FaberPluginIconStudio",
                 "FaberConformance",
                 .target(name: "Sparkle", condition: directStudio),
                 .target(name: "FaberRuntime", condition: directStudio),

@@ -82,7 +82,7 @@ struct FaberUpdateSettingsView: View {
         }
         .formStyle(.grouped)
         .frame(width: 440)
-        .padding(.vertical, 8)
+        .padding(.vertical, WorkbenchMetrics.spaceSM)
     }
 
     private var versionLabel: String {

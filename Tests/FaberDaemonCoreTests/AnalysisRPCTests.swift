@@ -20,7 +20,7 @@ struct AnalysisRPCTests {
         ctx.setFillColor(gray: shade, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
         let file = root.appendingPathComponent(name)
-        try LayerNormalizer.pngData(from: #require(ctx.makeImage())).write(to: file)
+        try RasterImageCodec.pngData(from: #require(ctx.makeImage())).write(to: file)
         return file
     }
 

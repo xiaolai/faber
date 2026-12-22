@@ -63,7 +63,7 @@ def check_local():
         domain="policy",
         bin_name="faber-policy",
         cli_args=["--json"],
-        source_rel="core/policy/src/lib.rs",
+        source_rel="core/icon/src/optical_rules.rs",
         vectors_sha256=oracle_receipt["vectorsSha256"],
         stdin_data=stdin_data,
         expected=expected,

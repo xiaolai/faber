@@ -188,7 +188,7 @@ extension DaemonRouter {
         guard let bytes = try? artifacts.read(tree),
               let observed = try? JSONDecoder().decode(InspectObservation.self, from: bytes),
               let frame = try? artifacts.read(clean),
-              let size = LayerNormalizer.rasterDimensions(from: frame),
+              let size = RasterImageCodec.rasterDimensions(from: frame),
               faber_capture_identity_v1(observed.session == id, observed.snapshot == ref, observed.epoch == session.epoch,
                   observed.platform == session.platform, [Int(size.width), Int(size.height)] == observed.frame.clean.px) else {
             throw JSONRPCError.offline("Missing, corrupt or mismatched observation artifacts.")

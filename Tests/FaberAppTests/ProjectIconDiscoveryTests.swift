@@ -4,6 +4,7 @@ import FaberCore
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Project Icon Auto-Discovery & Dock Invariance Tests")
 struct ProjectIconDiscoveryTests {

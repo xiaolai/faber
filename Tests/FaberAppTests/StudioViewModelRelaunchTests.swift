@@ -2,6 +2,7 @@ import FaberCore
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @MainActor
 struct StudioViewModelRelaunchTests {

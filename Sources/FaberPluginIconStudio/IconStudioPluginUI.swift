@@ -1,0 +1,474 @@
+import AppKit
+import FaberCore
+import FaberPluginHostUI
+import FaberProtocol
+import Foundation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Validation error thrown when an unknown design scene, fixture, or appearance is supplied.
+public enum FaberDesignFixtureLaunchError: Error, Equatable, LocalizedError {
+    case unknownSceneOrFixture(String)
+    case unknownAppearance(String)
+    case invalidSelection
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownSceneOrFixture(let raw):
+            return "Unknown design scene/fixture '\(raw)'. Expected '\(FaberDesignFixtureLaunchConfig.canonicalExportSheetSceneID)'."
+        case .invalidSelection: return "Invalid design fixture selection."
+        case .unknownAppearance(let raw):
+            return "Unknown design fixture appearance '\(raw)'. Expected one of: default-light, light, dark, clear, tinted."
+        }
+    }
+}
+
+/// Restricted fixture launch configuration parsed from CLI flags (`--design-scene` / `--design-fixture`)
+/// or environment (`FABER_DESIGN_SCENE` / `FABER_DESIGN_FIXTURE`). Owned by `FaberPluginIconStudio`.
+public struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
+    public static let canonicalExportSheetSceneID = "icon-studio.export-sheet"
+    public static let canonicalExportFixtureAppName = "Faber Export Fixture"
+
+    public let fixtureID: String?
+    public let canonicalSceneID: String?
+    public let syntheticAppName: String
+    public let appearance: IconAppearance
+    public let selectedTargets: Set<PlatformTarget>
+    public let failure: FaberDesignFixtureLaunchError?
+    public var validationError: String? { failure?.localizedDescription }
+
+    public var isExportSheetFixture: Bool {
+        validationError == nil && canonicalSceneID == Self.canonicalExportSheetSceneID
+    }
+
+    public static func current() -> FaberDesignFixtureLaunchConfig {
+        parse(
+            arguments: ProcessInfo.processInfo.arguments,
+            environment: ProcessInfo.processInfo.environment
+        )
+    }
+
+    public static func parseStrict(
+        arguments: [String],
+        environment: [String: String]
+    ) throws -> FaberDesignFixtureLaunchConfig {
+        let parsed = parse(arguments: arguments, environment: environment)
+        if let error = parsed.failure { throw error }
+        return parsed
+    }
+
+    public static func parse(
+        arguments: [String],
+        environment: [String: String]
+    ) -> FaberDesignFixtureLaunchConfig {
+        let options = IconFixturePolicy.options(arguments, environment: environment)
+        let fixtureID = options.scene
+        let appName = options.name
+        let rawAppearance = options.appearance?.lowercased()
+        let plan = IconFixturePolicy.launch(
+            scene: fixtureID?.lowercased() ?? "",
+            appearance: rawAppearance ?? "",
+            targets: options.selection
+        )
+        let failure: FaberDesignFixtureLaunchError? = switch plan.status {
+        case 0: nil
+        case 2: .unknownAppearance(rawAppearance ?? "")
+        case 3: .invalidSelection
+        default: .unknownSceneOrFixture(fixtureID ?? "")
+        }
+        return FaberDesignFixtureLaunchConfig(
+            fixtureID: fixtureID,
+            canonicalSceneID: plan.active ? Self.canonicalExportSheetSceneID : nil,
+            syntheticAppName: appName,
+            appearance: plan.appearance,
+            selectedTargets: plan.targets,
+            failure: failure
+        )
+    }
+
+    /// Creates an ephemeral isolated `UserDefaults` domain for fixture launches.
+    public static func makeIsolatedDefaults(suiteName: String? = nil) -> (suiteName: String, defaults: UserDefaults) {
+        let resolvedSuite = suiteName ?? "review.faber.fixture.\(ProcessInfo.processInfo.processIdentifier).\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: resolvedSuite) ?? UserDefaults()
+        defaults.removePersistentDomain(forName: resolvedSuite)
+        return (resolvedSuite, defaults)
+    }
+
+    @MainActor
+    func applyIfActive(to studioViewModel: StudioViewModel) {
+        guard isExportSheetFixture else { return }
+        studioViewModel.project.name = syntheticAppName
+        studioViewModel.selectedAppearance = appearance
+        studioViewModel.presentIsolatedExportFixture()
+    }
+}
+
+/// Tier-2 compile-time SwiftUI mounting adapter for `FaberPluginIconStudio`.
+@MainActor
+public final class IconStudioPluginUI: FaberPluginUI {
+    public let plugin: any FaberPlugin
+    public let lensID: String = IconStudioPlugin.lensID
+    public let displayName: String = "App Icon"
+    public let symbolName: String = "app.dashed"
+
+    private(set) var viewModel: StudioViewModel
+    private var fixtureConfig: FaberDesignFixtureLaunchConfig = .current()
+
+    public init(fixtureMode: Bool = false) {
+        self.plugin = IconStudioPlugin()
+        self.viewModel = StudioViewModel(fixtureMode: fixtureMode)
+    }
+
+    public var isStandaloneMode: Bool { viewModel.isStandaloneIconMode }
+    public var usedNativePreview: Bool { viewModel.usedNativeIctool }
+    public var previewImage: CGImage? { viewModel.studioPreviewImage ?? viewModel.previewImage }
+
+    public func configureFixtureMode(_ isFixtureMode: Bool) {
+        viewModel = StudioViewModel(fixtureMode: isFixtureMode)
+    }
+
+    public func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome {
+        let parsed = FaberDesignFixtureLaunchConfig.parse(arguments: arguments, environment: environment)
+        fixtureConfig = parsed
+        return FaberPluginFixtureOutcome(
+            active: parsed.isExportSheetFixture,
+            sceneID: parsed.canonicalSceneID,
+            validationError: parsed.validationError,
+            targetLensID: parsed.isExportSheetFixture ? lensID : nil
+        )
+    }
+
+    public func makeIsolatedFixtureDefaults() -> UserDefaults? {
+        FaberDesignFixtureLaunchConfig.makeIsolatedDefaults().defaults
+    }
+
+    public func applyFixtureIfActive() {
+        fixtureConfig.applyIfActive(to: viewModel)
+    }
+
+    public func applyStartupPolicy(
+        hasProject: Bool,
+        restoredPendingUpdate: Bool,
+        projectName: String,
+        bundleIdentifier: String?,
+        projectURL: URL?
+    ) {
+        let startup = IconFixturePolicy.startup(project: hasProject, restored: restoredPendingUpdate)
+        switch startup {
+        case .sync, .reload:
+            guard let projectURL else { return }
+            viewModel.syncFromWorkbenchProject(
+                name: projectName,
+                bundleIdentifier: bundleIdentifier,
+                projectURL: projectURL,
+                forceReloadIcons: startup == .reload
+            )
+        case .standalone:
+            viewModel.resumeStandaloneIconMode()
+        case .keep:
+            break
+        }
+    }
+
+    public func syncFromHostProject(
+        name: String,
+        bundleIdentifier: String?,
+        projectURL: URL?,
+        forceReload: Bool
+    ) {
+        viewModel.syncFromWorkbenchProject(
+            name: name,
+            bundleIdentifier: bundleIdentifier,
+            projectURL: projectURL,
+            forceReloadIcons: forceReload
+        )
+    }
+
+    public func savePendingUpdateSnapshot() throws {
+        try viewModel.savePendingUpdateRecoverySnapshot()
+    }
+
+    public func restorePendingUpdateSnapshotIfPresent() -> Bool {
+        viewModel.restorePendingUpdateRecoverySnapshotIfPresent()
+    }
+
+    public func clearPendingUpdateSnapshot() {
+        StudioViewModel.clearPendingUpdateRecoverySnapshot()
+    }
+
+    public func startLiveWatch() {
+        viewModel.rebindLiveFileWatch()
+    }
+
+    public func stopLiveWatch() {
+        viewModel.stopLiveFileWatch()
+    }
+
+    public func makeSidebarView() -> AnyView {
+        AnyView(SidebarView(viewModel: viewModel))
+    }
+
+    public func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView {
+        AnyView(IconLensStageHeaderView(viewModel: viewModel, host: host))
+    }
+
+    public func makeStageView() -> AnyView {
+        AnyView(CenterStageView(viewModel: viewModel))
+    }
+
+    public func makeInspectorView() -> AnyView {
+        AnyView(InspectorView(viewModel: viewModel))
+    }
+
+    public func attachDialogs(to content: AnyView, fixtureMode: Bool) -> AnyView {
+        AnyView(content.modifier(StudioDialogsModifier(viewModel: viewModel, fixtureMode: fixtureMode)))
+    }
+
+    public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
+        let vm = viewModel
+        return [
+            FaberPluginCommandSection(
+                id: "faber.icon-asset.file",
+                placement: .afterNewItem,
+                items: [
+                    .divider(id: "icon-file-divider"),
+                    FaberPluginCommandItem(
+                        id: "icon.import-foreground",
+                        title: "Import Foreground…",
+                        shortcutKey: "i",
+                        shortcutModifiers: .command
+                    ) {
+                        host.switchToWorkbenchMode()
+                        host.activateHostLens(IconStudioPlugin.lensID)
+                        vm.isImportingForeground = true
+                    },
+                    FaberPluginCommandItem(
+                        id: "icon.sample-background",
+                        title: "Sample Background Texture…",
+                        shortcutKey: "b",
+                        shortcutModifiers: [.command, .shift]
+                    ) {
+                        host.switchToWorkbenchMode()
+                        host.activateHostLens(IconStudioPlugin.lensID)
+                        vm.isSamplingBackground = true
+                    },
+                    FaberPluginCommandItem(
+                        id: "icon.export-all",
+                        title: "Export All Platforms…",
+                        shortcutKey: "e",
+                        shortcutModifiers: .command
+                    ) {
+                        host.switchToWorkbenchMode()
+                        host.activateHostLens(IconStudioPlugin.lensID)
+                        vm.isShowingExportSheet = true
+                    },
+                ]
+            ),
+            FaberPluginCommandSection(
+                id: "faber.icon-asset.view",
+                placement: .afterToolbar,
+                items: [
+                    .divider(id: "icon-view-divider"),
+                    FaberPluginCommandItem(
+                        id: "icon.compare",
+                        title: "Compare Icons",
+                        shortcutKey: "9",
+                        shortcutModifiers: .command
+                    ) {
+                        host.switchToWorkbenchMode()
+                        host.activateHostLens(IconStudioPlugin.lensID)
+                        vm.contextMode = .compare
+                    },
+                    FaberPluginCommandItem(
+                        id: "icon.move-layer-up",
+                        title: "Move Layer Up",
+                        shortcutKey: .upArrow,
+                        shortcutModifiers: [.command, .option],
+                        isDisabled: vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                    ) {
+                        vm.moveSelectedLayer(by: -1, undoManager: vm.activeUndoManager)
+                    },
+                    FaberPluginCommandItem(
+                        id: "icon.move-layer-down",
+                        title: "Move Layer Down",
+                        shortcutKey: .downArrow,
+                        shortcutModifiers: [.command, .option],
+                        isDisabled: vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                    ) {
+                        vm.moveSelectedLayer(by: 1, undoManager: vm.activeUndoManager)
+                    },
+                    .divider(id: "icon-grid-divider"),
+                    FaberPluginCommandItem(
+                        id: "icon.keyline-grid",
+                        title: "Show Apple Keyline Grid",
+                        shortcutKey: "g",
+                        shortcutModifiers: .command,
+                        isOn: Binding(
+                            get: { vm.showKeylineGrid },
+                            set: { vm.showKeylineGrid = $0 }
+                        )
+                    ),
+                ]
+            ),
+        ]
+    }
+
+    public func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage? {
+        guard let svgData = StarterArtwork.loadIconTemplateSVGData(),
+              let cgImage = try? SVGRasterizer.rasterize(data: svgData, canvasSize: Int(pointSize * 2))
+        else {
+            return nil
+        }
+        let image = NSImage(cgImage: cgImage, size: NSSize(width: pointSize, height: pointSize))
+        image.isTemplate = true
+        return image
+    }
+}
+
+private struct IconLensStageHeaderView: View {
+    @Bindable var viewModel: StudioViewModel
+    let host: FaberPluginHostActions
+
+    private var isLinkedToWorkbenchProject: Bool {
+        host.projectURL() != nil && !viewModel.isStandaloneIconMode
+    }
+
+    var body: some View {
+        HStack(spacing: StudioMetrics.spaceMD) {
+            Menu {
+                if isLinkedToWorkbenchProject {
+                    Text("Linked to \(host.projectDisplayName())")
+                    Divider()
+                } else if let projectURL = host.projectURL() {
+                    Button {
+                        viewModel.syncFromWorkbenchProject(
+                            name: host.projectDisplayName(),
+                            bundleIdentifier: host.primaryBundleIdentifier(),
+                            projectURL: projectURL,
+                            forceReloadIcons: true
+                        )
+                    } label: {
+                        Label("Link to \(host.projectDisplayName())", systemImage: "link")
+                    }
+                    Divider()
+                }
+                Button {
+                    viewModel.enterStandaloneIconMode()
+                } label: {
+                    Label("New Standalone Icon", systemImage: "app.dashed")
+                }
+                Button {
+                    host.openProjectImporter()
+                } label: {
+                    Label("Open Project or PNG…", systemImage: "folder.badge.plus")
+                }
+                .disabled(!host.canReplaceReview())
+            } label: {
+                HStack(spacing: StudioMetrics.spaceXS) {
+                    Image(systemName: isLinkedToWorkbenchProject ? "link" : "app.dashed")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(isLinkedToWorkbenchProject ? Color.accentColor : Color.secondary)
+                    Text(isLinkedToWorkbenchProject ? host.projectDisplayName() : "Standalone Icon")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+            }
+            .menuStyle(.borderedButton)
+            .controlSize(.small)
+            .fixedSize()
+            .help(
+                isLinkedToWorkbenchProject
+                    ? "Linked to \(host.projectDisplayName()) — switch to Standalone Icon or open another project"
+                    : "Standalone Icon — link to a Workbench project or start a new standalone icon"
+            )
+
+            ContextNavigatorBar(viewModel: viewModel)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, StudioMetrics.spaceLG)
+        .frame(height: StudioMetrics.stageEnvironmentBarHeight)
+        .background(.bar)
+    }
+}
+
+private struct StudioDialogsModifier: ViewModifier {
+    @Bindable var viewModel: StudioViewModel
+    var fixtureMode: Bool = false
+    @Environment(\.undoManager) private var undoManager
+
+    func body(content: Content) -> some View {
+        content
+            .fileImporter(
+                isPresented: $viewModel.isImportingForeground,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        viewModel.importForeground(from: url)
+                    }
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .fileImporter(
+                isPresented: $viewModel.isSamplingBackground,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        viewModel.sampleBackground(from: url, undoManager: undoManager)
+                    }
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .fileImporter(
+                isPresented: $viewModel.isImportingTextureOverlay,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        viewModel.importTextureOverlay(from: url, undoManager: undoManager)
+                    }
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .fileImporter(
+                isPresented: $viewModel.isImportingCustomTray,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    if let url = urls.first {
+                        viewModel.importCustomTray(from: url)
+                    }
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .fileImporter(
+                isPresented: $viewModel.isImportingComparisonIcons,
+                allowedContentTypes: [.image],
+                allowsMultipleSelection: true
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    _ = viewModel.addComparisonIcons(from: urls)
+                case .failure(let error):
+                    viewModel.errorMessage = error.localizedDescription
+                }
+            }
+            .sheet(isPresented: $viewModel.isShowingExportSheet) {
+                ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)
+            }
+    }
+}

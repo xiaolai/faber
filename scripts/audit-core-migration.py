@@ -23,8 +23,8 @@ REQUIRED_BRIDGED_HOST_FILES = {
     "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift",
     "Sources/FaberApp/Workbench/ConsoleSurface.swift",
     "Sources/FaberApp/Workbench/WorkbenchModels.swift",
-    "Sources/FaberApp/IconStudio/StudioViewModel.swift",
-    "Sources/FaberCore/IconWorkspace.swift",
+    "Sources/FaberPluginIconStudio/UI/StudioViewModel.swift",
+    "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift",
 }
 
 

@@ -18,7 +18,7 @@ struct ReviewHistoryTests {
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(gray: 0, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
-        try LayerNormalizer.pngData(from: #require(context.makeImage())).write(to: image, options: .atomic)
+        try RasterImageCodec.pngData(from: #require(context.makeImage())).write(to: image, options: .atomic)
 
         func run(_ request: ReviewRequest) throws -> ReviewReceipt {
             try daemon.handle("review.run", JSONValue(encoding: request)).decode(ReviewReceipt.self)

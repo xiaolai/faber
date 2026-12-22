@@ -35,7 +35,7 @@ enum FaberStageGeometryCalculator {
         trailingSlotWidth: Double,
         titlebarHeight: Double = defaultTitlebarHeight,
         includeFilmstrip: Bool = false,
-        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minWindowWidth: Double = Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
         minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight)
     ) -> FaberWindowRect {
         let safeLeading = leadingSlotWidth.isFinite ? max(0, leadingSlotWidth) : 0
@@ -43,7 +43,7 @@ enum FaberStageGeometryCalculator {
         let safeTitlebar = (titlebarHeight.isFinite && titlebarHeight >= minValidTitlebarHeight && titlebarHeight <= maxValidTitlebarHeight)
             ? titlebarHeight
             : defaultTitlebarHeight
-        let safeMinW = minWindowWidth.isFinite ? max(0, minWindowWidth) : Double(StudioMetrics.sidebarCollapsedMinWindowWidth)
+        let safeMinW = minWindowWidth.isFinite ? max(0, minWindowWidth) : Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth)
         let safeMinH = minWindowHeight.isFinite ? max(0, minWindowHeight) : Double(WorkbenchMetrics.windowMinHeight)
 
         let chromeW = safeLeading + safeTrailing + focusHorizontalInset
@@ -55,7 +55,7 @@ enum FaberStageGeometryCalculator {
         let maxWinW = (screenW * screenWidthOccupancyCap).rounded()
         let maxWinH = (screenH * screenHeightOccupancyCap).rounded()
 
-        let minCanvasW = max(0, Double(StudioMetrics.sidebarMinCenterWidth) - focusHorizontalInset)
+        let minCanvasW = max(0, Double(FaberShellMetrics.sidebarMinCenterWidth) - focusHorizontalInset)
         let availCanvasW = max(minCanvasW, min(idealCanvasWidth, maxWinW - chromeW))
         let availCanvasH = max(Double(WorkbenchMetrics.focusStageMinHeight), maxWinH - chromeH)
 
@@ -89,11 +89,11 @@ enum FaberStageGeometryCalculator {
         visibleScreen: FaberWindowRect,
         leftSidebarVisible: Bool,
         rightInspectorVisible: Bool,
-        leadingSlotWidth: Double = Double(WorkbenchMetrics.sidebarWidth + StudioMetrics.sidebarDividerWidth),
-        trailingSlotWidth: Double = Double(WorkbenchMetrics.inspectorWidth + StudioMetrics.sidebarDividerWidth),
+        leadingSlotWidth: Double = Double(WorkbenchMetrics.sidebarWidth + FaberShellMetrics.sidebarDividerWidth),
+        trailingSlotWidth: Double = Double(WorkbenchMetrics.inspectorWidth + FaberShellMetrics.sidebarDividerWidth),
         titlebarHeight: Double = defaultTitlebarHeight,
         includeFilmstrip: Bool = false,
-        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minWindowWidth: Double = Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
         minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight)
     ) -> FaberWindowRect {
         defaultWindowFrame(
@@ -114,8 +114,8 @@ enum FaberStageGeometryCalculator {
         visibleScreen: FaberWindowRect?,
         leadingSlotWidth: Double,
         trailingSlotWidth: Double,
-        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
-        minCenterWidth: Double = Double(StudioMetrics.sidebarMinCenterWidth)
+        minWindowWidth: Double = Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
+        minCenterWidth: Double = Double(FaberShellMetrics.sidebarMinCenterWidth)
     ) -> FaberWindowRect {
         let safeLeading = leadingSlotWidth.isFinite ? max(0, leadingSlotWidth) : 0
         let safeTrailing = trailingSlotWidth.isFinite ? max(0, trailingSlotWidth) : 0

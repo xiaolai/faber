@@ -6,6 +6,7 @@ import SwiftUI
 import Testing
 import UniformTypeIdentifiers
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("GUI Drag-and-Drop Layer Reordering & Multi-Icon Comparison Tests (#2432)")
 struct LayerReorderAndIconCompareTests {

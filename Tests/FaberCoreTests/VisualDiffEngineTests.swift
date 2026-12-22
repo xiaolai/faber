@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("VisualDiffEngine Tests (G-05)")
 struct VisualDiffEngineTests {

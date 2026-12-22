@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("Review PNG input")
 struct ReviewPNGTests {

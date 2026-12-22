@@ -104,7 +104,7 @@ struct FaberPermissionsSettingsView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
 
             if let error = permissionsManager.lastErrorMessage, !error.isEmpty {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
@@ -120,7 +120,7 @@ struct FaberPermissionsSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, WorkbenchMetrics.spaceXS)
             } else {
                 ForEach(permissionsManager.grantedFolders) { folder in
                     HStack(spacing: WorkbenchMetrics.spaceSM) {
@@ -172,7 +172,7 @@ struct FaberPermissionsSettingsView: View {
                         .buttonStyle(.bordered)
                         .controlSize(.small)
                     }
-                    .padding(.vertical, 2)
+                    .padding(.vertical, WorkbenchMetrics.spaceXXS)
                 }
             }
         } header: {
@@ -214,7 +214,7 @@ struct FaberPermissionsSettingsView: View {
                 .controlSize(.small)
                 .disabled(permissionsManager.isRefreshingPermissions)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
 
             ForEach(FaberSystemPermissionID.allCases) { perm in
                 let status = permissionsManager.status(for: perm)
@@ -255,7 +255,7 @@ struct FaberPermissionsSettingsView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, WorkbenchMetrics.spaceXXS)
             }
 
             HStack {
@@ -318,7 +318,7 @@ struct FaberPermissionsSettingsView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
         } header: {
             Text("Companion Runtime")
         } footer: {
@@ -354,8 +354,8 @@ struct FaberPermissionsSettingsView: View {
         Text(label)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(color)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(.horizontal, WorkbenchMetrics.spaceSMTight)
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
             .background(color.opacity(0.14), in: Capsule())
     }
 

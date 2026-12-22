@@ -24,7 +24,7 @@ struct PinRPCTests {
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.setFillColor(gray: 1, alpha: 1)
         ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 320))
-        let png = try LayerNormalizer.pngData(from: #require(ctx.makeImage()))
+        let png = try RasterImageCodec.pngData(from: #require(ctx.makeImage()))
         let frame = try InspectFrame(clean: .init(image: "already-removed.png", px: [400, 320]), unit: unit,
                                      toPx: [2, 0, 0, 2, 0, 0], captureKind: .settledStill)
         let rect = try AgentRect(x: 2, y: 2, width: width, height: width)
@@ -188,9 +188,9 @@ struct PinRPCTests {
         let saved = try pin(daemon, fields)
         #expect(saved.node == node && saved.status == .open)
         let crop = try daemon.artifacts.read(#require(saved.beforeSha256))
-        #expect(LayerNormalizer.rasterDimensions(from: crop) == CGSize(width: 36, height: 36))
+        #expect(RasterImageCodec.rasterDimensions(from: crop) == CGSize(width: 36, height: 36))
         let context = try Data(contentsOf: URL(fileURLWithPath: saved.contextCrop))
-        #expect(LayerNormalizer.rasterDimensions(from: context) == CGSize(width: 256, height: 256))
+        #expect(RasterImageCodec.rasterDimensions(from: context) == CGSize(width: 256, height: 256))
 
         let reopened = try router()
         let pinId = JSONValue.string(saved.pinId)

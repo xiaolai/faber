@@ -63,7 +63,7 @@ enum OSWallpaperKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Resolves and caches curated bundled OS wallpapers (`Resources/Wallpapers/*.jpg`)
-/// across both SwiftPM (`Bundle.module`) and packaged `.app` bundles (`Faber_FaberApp.bundle`),
+/// across both SwiftPM (`Bundle.module`) and packaged `.app` bundles (`Faber_FaberPluginIconStudio.bundle`),
 /// and provides asynchronous live macOS desktop wallpaper loading via `NSWorkspace`.
 @MainActor
 final class WallpaperProvider {
@@ -140,6 +140,10 @@ final class WallpaperProvider {
 
     private func candidateResourceBundles() -> [Bundle] {
         var bundles: [Bundle] = []
+        if let pluginBundleURL = Bundle.main.resourceURL?.appendingPathComponent("Faber_FaberPluginIconStudio.bundle"),
+           let pluginResourceBundle = Bundle(url: pluginBundleURL) {
+            bundles.append(pluginResourceBundle)
+        }
         if let appBundleURL = Bundle.main.resourceURL?.appendingPathComponent("Faber_FaberApp.bundle"),
            let appResourceBundle = Bundle(url: appBundleURL) {
             bundles.append(appResourceBundle)

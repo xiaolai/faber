@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("Shared icon workflows")
 struct IconExportWorkflowTests {

@@ -1,3 +1,4 @@
+import FaberPluginIconStudio
 import CoreGraphics
 import Darwin
 import FaberCore

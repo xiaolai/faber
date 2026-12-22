@@ -206,7 +206,7 @@ final class FaberSidebarWindowCoordinator {
                         leadingSlotWidth: initialLeadingSlot,
                         trailingSlotWidth: initialTrailingSlot,
                         includeFilmstrip: false,
-                        minWindowWidth: Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+                        minWindowWidth: Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
                         minWindowHeight: minWindowHeight,
                         animate: false
                     )
@@ -264,7 +264,7 @@ final class FaberSidebarWindowCoordinator {
         leadingSlotWidth: Double,
         trailingSlotWidth: Double,
         includeFilmstrip: Bool = false,
-        minWindowWidth: Double = Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+        minWindowWidth: Double = Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
         minWindowHeight: Double = Double(WorkbenchMetrics.windowMinHeight),
         animate: Bool = true
     ) {
@@ -368,7 +368,7 @@ final class FaberSidebarWindowCoordinator {
         isVisible: Bool,
         sidebarWidth: Double,
         otherSidebarSlotWidth: Double,
-        duration: Double = StudioMetrics.sidebarAnimationDuration,
+        duration: Double = FaberShellMetrics.sidebarAnimationDuration,
         reduceMotion: Bool
     ) {
         switch edge {
@@ -465,7 +465,7 @@ final class FaberSidebarWindowCoordinator {
         let isFullScreen = window.styleMask.contains(.fullScreen)
         let isZoomed = window.isZoomed
         let isResizable = window.styleMask.contains(.resizable)
-        let dividerWidth = Double(StudioMetrics.sidebarDividerWidth)
+        let dividerWidth = Double(FaberShellMetrics.sidebarDividerWidth)
 
         let existingDelta = committedDeltaByEdge[edge] ?? .zero
         let baseFrame: FaberWindowRect
@@ -498,7 +498,7 @@ final class FaberSidebarWindowCoordinator {
             : 0
         let contentWidth = max(0, targetSlotWidth - dividerWidth)
         let preservedCenterWidth = max(
-            Double(StudioMetrics.sidebarMinCenterWidth),
+            Double(FaberShellMetrics.sidebarMinCenterWidth),
             baseFrame.width - otherSidebarSlotWidth
         )
 
@@ -560,7 +560,7 @@ final class FaberSidebarWindowCoordinator {
         let isFullScreen = window.styleMask.contains(.fullScreen)
         let isZoomed = window.isZoomed
         let isResizable = window.styleMask.contains(.resizable)
-        let dividerWidth = Double(StudioMetrics.sidebarDividerWidth)
+        let dividerWidth = Double(FaberShellMetrics.sidebarDividerWidth)
         let fullSlotWidth = (sidebarWidth + dividerWidth).rounded()
         let startSlotWidth = wasAnimatingSameEdge
             ? max(0, min(existingRevealedSlot, fullSlotWidth))
@@ -572,7 +572,7 @@ final class FaberSidebarWindowCoordinator {
             from: currentRect,
             slotWidthToRemove: startSlotWidth,
             appliedDelta: appliedDelta,
-            minWindowWidth: Double(StudioMetrics.sidebarCollapsedMinWindowWidth),
+            minWindowWidth: Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth),
             visibleScreen: visibleScreen,
             isFullScreen: isFullScreen,
             isZoomed: isZoomed,
@@ -581,7 +581,7 @@ final class FaberSidebarWindowCoordinator {
 
         let contentWidth = max(0, fullSlotWidth - dividerWidth)
         let preservedCenterWidth = max(
-            Double(StudioMetrics.sidebarMinCenterWidth),
+            Double(FaberShellMetrics.sidebarMinCenterWidth),
             plan.targetFrame.width - otherSidebarSlotWidth
         )
 
@@ -703,7 +703,7 @@ final class FaberSidebarWindowCoordinator {
         let nextRect = FaberWindowRect(
             x: (currentRect.x + stepDX).rounded(),
             y: currentRect.y,
-            width: max(Double(StudioMetrics.sidebarCollapsedMinWindowWidth), (currentRect.width + stepDW).rounded()),
+            width: max(Double(FaberShellMetrics.sidebarCollapsedMinWindowWidth), (currentRect.width + stepDW).rounded()),
             height: currentRect.height
         )
 

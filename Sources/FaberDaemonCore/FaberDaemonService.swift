@@ -1167,7 +1167,7 @@ final class DaemonRouter: Sendable {
                 try ledger.expireSnapshots(for: current)
                 do {
                     let (bytes, kind) = try sessions.sendPreviewInput(request, session: current)
-                    guard let size = LayerNormalizer.rasterDimensions(from: bytes),
+                    guard let size = RasterImageCodec.rasterDimensions(from: bytes),
                           let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height),
                           bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.invalidLength }
                     let now = DispatchTime.now().uptimeNanoseconds
@@ -1299,7 +1299,7 @@ final class DaemonRouter: Sendable {
         let jpeg = frame.png.starts(with: [0xff, 0xd8])
         guard jpeg || frame.png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
               frame.png.count <= MediaFrameHeader.maxPayloadSize,
-              let size = LayerNormalizer.rasterDimensions(from: frame.png),
+              let size = RasterImageCodec.rasterDimensions(from: frame.png),
               let width = UInt16(exactly: size.width), let height = UInt16(exactly: size.height) else {
             throw JSONRPCError.offline("Invalid guest preview")
         }
@@ -1397,7 +1397,7 @@ final class DaemonRouter: Sendable {
         } else {
             bytes = try Data(contentsOf: URL(fileURLWithPath: frame.clean.image))
             guard bytes.count <= MediaFrameHeader.maxPayloadSize else { throw WireCodecError.payloadTooLarge }
-            guard let size = LayerNormalizer.rasterDimensions(from: bytes),
+            guard let size = RasterImageCodec.rasterDimensions(from: bytes),
                   let w = UInt16(exactly: size.width), let h = UInt16(exactly: size.height),
                   [Int(w), Int(h)] == frame.clean.px,
                   bytes.starts(with: [0xff, 0xd8]) || bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {

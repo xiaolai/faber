@@ -1,3 +1,4 @@
+import FaberPluginIconStudio
 import FaberConformance
 import FaberProtocol
 import Foundation
@@ -71,7 +72,7 @@ enum CLICommand: Equatable, Sendable {
         grainStrength: Double,
         json: Bool
     )
-    case iconEdit(path: String, operation: String, write: Bool)
+    case iconEdit(path: String, operation: String, write: Bool, preview: Bool = false, expectedBaseDigest: String? = nil)
     case iconCompare(action: String, args: [String], statePath: String?, json: Bool)
     case validate(
         inputPath: String,

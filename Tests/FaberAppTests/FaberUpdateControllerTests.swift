@@ -3,6 +3,7 @@ import Foundation
 import FaberCore
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 #if DirectStudio
 @Suite("FaberApp Update Controller — Dock & Menu Bar Red-Dot Badges (Decision #272)")

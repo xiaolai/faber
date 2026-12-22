@@ -7,9 +7,11 @@ extensions and filenames never grant trust on their own.
 
 from __future__ import annotations
 
-import copy
 import json
+import os
+import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -26,7 +28,6 @@ from conformance.blades.protocol import (
     is_safe_input_file,
     read_header,
     run_stdio_blade,
-    sha256_bytes,
     stage_b_scar_check,
 )
 
@@ -247,6 +248,20 @@ def _resolve_icon_json(p: Path) -> Path | None:
     return None
 
 
+def _run_faber_validate(target: Path) -> Optional[Dict[str, Any]]:
+    faber_bin = _resolve_faber_cli()
+    if faber_bin is None:
+        return None
+    if target.name != "faber.json" and target.suffix.lower() != ".icon":
+        return None
+    proc = subprocess.run([faber_bin, "validate", str(target), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+    try:
+        data = json.loads(proc.stdout)
+        return data if isinstance(data, dict) else None
+    except json.JSONDecodeError:
+        return None
+
+
 def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("path") or ""))
     if p is None:
@@ -287,6 +302,19 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                 "metric": chk.get("metric"),
             })
     exit_code = int(report.get("exitCode", 1))
+    # Also run real `faber validate --json` when inspecting a project manifest or .icon bundle.
+    engine_target = p if (p.name == "faber.json" or p.suffix.lower() == ".icon") else _resolve_icon_json(p)
+    if engine_target is not None:
+        val = _run_faber_validate(engine_target)
+        if val is not None and val.get("valid") is False:
+            for idx, issue in enumerate(val.get("issues") or []):
+                findings.append({
+                    "id": f"ICON-ENGINE-{idx + 1}",
+                    "anchor": "asset:macos:default@0.0,0.0,1.0,1.0",
+                    "severity": "blocking",
+                    "detail": str(issue),
+                })
+            exit_code = 1
     status = "PASS" if exit_code == 0 else ("SKIPPED" if exit_code == 3 else "FAIL")
     return build_receipt(source="faber.icon-asset", status=status, findings=findings, summary=f"asset_gate exit {exit_code}")
 
@@ -335,60 +363,112 @@ def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+def _resolve_faber_cli() -> Optional[str]:
+    """Locate the real `faber` CLI backed by `FaberPluginIconStudio` + `core/icon`."""
+    explicit = os.environ.get("FABER_CLI_BIN", "").strip()
+    if explicit and Path(explicit).is_file() and os.access(explicit, os.X_OK):
+        return explicit
+    for candidate in (
+        _ROOT / ".build" / "out" / "Products" / "Debug" / "faber",
+        _ROOT / ".build" / "out" / "Products" / "Release" / "faber",
+        _ROOT / ".build" / "debug" / "faber",
+        _ROOT / ".build" / "release" / "faber",
+        _ROOT / ".build" / "arm64-apple-macosx" / "debug" / "faber",
+        _ROOT / ".build" / "arm64-apple-macosx" / "release" / "faber",
+        Path.home() / ".local" / "bin" / "faber",
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return shutil.which("faber")
+
+
+def _translate_edit_operation(params: Dict[str, Any]) -> Dict[str, Any]:
+    op = str(params.get("op") or "setScale")
+    layer_name = str(params.get("layerName") or "")
+    layer_id = str(params.get("id") or params.get("layerId") or "")
+    value = params.get("value")
+
+    if op in ("setScale", "icon.set-scale"):
+        payload: Dict[str, Any] = {"op": "transform", "scale": float(value)}
+    elif op in ("setOpacity", "icon.set-opacity"):
+        payload = {"op": "transform", "opacity": float(value)}
+    elif op in ("transform", "icon.transform", "reset", "delete", "move", "background-texture", "icon.background-texture"):
+        normalized_op = op.removeprefix("icon.")
+        payload = {"op": normalized_op}
+        for key in (
+            "scale",
+            "offsetX",
+            "offsetY",
+            "rotationDegrees",
+            "opacity",
+            "destination",
+            "enabled",
+            "kind",
+            "intensity",
+            "assetPath",
+            "seed",
+            "appearance",
+            "platform",
+            "resetPlatform",
+        ):
+            if key in params and params[key] is not None:
+                payload[key] = params[key]
+    else:
+        raise BladeError("invalidRequest", f"Unsupported icon edit op '{op}'.", exit_code=2)
+
+    if layer_id:
+        payload["id"] = layer_id
+    if layer_name:
+        payload["layerName"] = layer_name
+    return payload
+
+
 def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
-    """Optional reversible dry-run patch on icon.json / faber.json layer transform."""
+    """Route icon edits strictly through the real `faber icon-edit` engine (`FaberPluginIconStudio` + `core/icon`).
+
+    Dry-run by default (`mutatedSource: False`); never duplicates naive JSON mutation logic in Python.
+    """
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
     icon_json = _resolve_icon_json(p) if p else None
     if icon_json is None:
         raise BladeError("invalidTarget", "Icon edit requires a structurally valid icon.json or faber.json bundle.", exit_code=1)
-    base_bytes = icon_json.read_bytes()
-    actual_digest = sha256_bytes(base_bytes)
+
+    faber_bin = _resolve_faber_cli()
+    if faber_bin is None:
+        raise BladeError(
+            "toolUnavailable",
+            "Real Icon Studio engine CLI ('faber') not found; set FABER_CLI_BIN or build 'faber'.",
+            exit_code=3,
+        )
+
     expected = str(params.get("baseDigest") or "")
-    if expected and expected != actual_digest:
-        raise BladeError("conflict", f"Stale baseDigest ({expected[:12]} != {actual_digest[:12]}).", exit_code=4)
-    op = str(params.get("op") or "setScale")
-    value = params.get("value")
-    layer_name = str(params.get("layerName") or "")
-    doc = json.loads(base_bytes.decode("utf-8"))
-    before = copy.deepcopy(doc)
-    changed = False
-    for group in doc.get("groups") or []:
-        for layer in group.get("layers") or []:
-            name = str(layer.get("name") or layer.get("image-name") or "")
-            if layer_name and name != layer_name:
-                continue
-            if op == "setScale":
-                scale = float(value)
-                if not (0.2 <= scale <= 1.5):
-                    raise BladeError("invalidRequest", "Scale must be between 0.2 and 1.5.", exit_code=2)
-                layer.setdefault("position", {})["scale"] = round(scale, 4)
-                changed = True
-                break
-            elif op == "setOpacity":
-                opacity = float(value)
-                if not (0.0 <= opacity <= 1.0):
-                    raise BladeError("invalidRequest", "Opacity must be between 0.0 and 1.0.", exit_code=2)
-                layer["opacity"] = round(opacity, 4)
-                changed = True
-                break
-        if changed:
-            break
-    if not changed:
-        raise BladeError("notFound", f"No matching layer '{layer_name}' for op '{op}'.", exit_code=1)
-    after_bytes = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
-    before_bytes = (json.dumps(before, indent=2) + "\n").encode("utf-8")
-    candidate_digest = sha256_bytes(after_bytes)
-    return {
-        "ok": True,
-        "valid": True,
-        "dryRun": bool(params.get("dryRun", True)),
-        "mutatedSource": False,
-        "baseDigest": actual_digest,
-        "candidateDigest": candidate_digest,
-        "forwardPatch": {"op": op, "layerName": layer_name, "value": value, "afterText": after_bytes.decode("utf-8")},
-        "inversePatch": {"op": "restore", "beforeText": before_bytes.decode("utf-8")},
-        "previewSummary": f"{op} on '{layer_name or 'first layer'}' -> {value}",
-    }
+    try:
+        op_payload = _translate_edit_operation(params)
+    except (TypeError, ValueError) as exc:
+        raise BladeError("invalidRequest", f"Invalid edit parameter: {exc}", exit_code=2) from exc
+
+    target_path = str(p if p.is_dir() else icon_json)
+    cmd = [faber_bin, "icon-edit", target_path, json.dumps(op_payload), "--preview", "--json"]
+    if expected:
+        cmd.extend(["--expected-digest", expected])
+
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+    if proc.returncode != 0:
+        err_text = (proc.stderr or proc.stdout or "faber icon-edit failed").strip()
+        if "Stale baseDigest" in err_text or "conflict" in err_text.lower():
+            raise BladeError("conflict", err_text, exit_code=4)
+        if "No matching layer" in err_text or "Unknown layer" in err_text:
+            raise BladeError("notFound", err_text, exit_code=1)
+        raise BladeError("invalidRequest", err_text, exit_code=proc.returncode)
+
+    try:
+        envelope = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise BladeError("engineError", f"Invalid JSON envelope from 'faber icon-edit': {exc}", exit_code=1) from exc
+
+    envelope["dryRun"] = True
+    envelope["mutatedSource"] = False
+    return envelope
 
 
 def handle_scar(params: Dict[str, Any]) -> Dict[str, Any]:

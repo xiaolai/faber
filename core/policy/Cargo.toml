@@ -8,3 +8,4 @@ description = "Portable optical craft decisions for Faber icons"
 
 [dependencies]
 faber-conformance = { path = "../conformance" }
+faber-icon = { path = "../icon" }

@@ -57,7 +57,7 @@ extension DaemonRouter {
                 throw JSONRPCError.invalid("No saved frame for this session, epoch and token.")
             }
             let image = try artifacts.read(first.digest)
-            guard let size = LayerNormalizer.rasterDimensions(from: image) else { throw SQLiteLedger.Failure.corruptRecord }
+            guard let size = RasterImageCodec.rasterDimensions(from: image) else { throw SQLiteLedger.Failure.corruptRecord }
             return try JSONValue(encoding: ConsoleOverlayState(session: id, epoch: request.epoch,
                 token: first.token, seq: first.seq, image: image, width: Int(size.width), height: Int(size.height), notes: notes))
         default:
@@ -94,7 +94,7 @@ extension DaemonRouter {
         case 2:
             // Leave headroom for base64 and the bounded journal in the control reply.
             guard let frame, frame.payload.count <= 8 * 1_024 * 1_024,
-                  let size = LayerNormalizer.rasterDimensions(from: frame.payload),
+                  let size = RasterImageCodec.rasterDimensions(from: frame.payload),
                   Int(size.width) == Int(frame.header.width), Int(size.height) == Int(frame.header.height) else {
                 throw JSONRPCError.invalid("A complete PNG or JPEG frame up to 8 MiB is required.")
             }

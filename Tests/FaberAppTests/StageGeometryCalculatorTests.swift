@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Faber 16:9 Stage Geometry & Retina 1:1 Calculator Tests (#2100)")
 struct StageGeometryCalculatorTests {

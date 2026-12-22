@@ -6,6 +6,7 @@ import Foundation
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Faber 1.0 Operate Workbench Tests (Wave 1, #2072)")
 struct WorkbenchTests {
@@ -741,7 +742,7 @@ struct WorkbenchTests {
         }
 
         let workbenchVM = WorkbenchViewModel()
-        let studioVM = StudioViewModel()
+        let iconPlugin = IconStudioPluginUI()
         let atlasVM = HIGAtlasViewModel()
         var leftVisible = true
         var inspectorVisible = true
@@ -751,7 +752,7 @@ struct WorkbenchTests {
             let mainView = FaberMainWindowView(
                 activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
                 workbenchViewModel: workbenchVM,
-                studioViewModel: studioVM,
+                iconPlugin: iconPlugin,
                 atlasViewModel: atlasVM,
                 leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
                 isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })
@@ -830,6 +831,7 @@ struct WorkbenchTests {
         #expect(studio.project.bundleIdentifier == nil)
 
         // Smoke check FaberMainWindowView body with App Icon lens active
+        let iconPlugin = IconStudioPluginUI()
         let atlasVM = HIGAtlasViewModel()
         var activeMode: WorkbenchMode = .workbench
         var leftVisible = true
@@ -837,7 +839,7 @@ struct WorkbenchTests {
         let mainView = FaberMainWindowView(
             activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
             workbenchViewModel: wb,
-            studioViewModel: studio,
+            iconPlugin: iconPlugin,
             atlasViewModel: atlasVM,
             leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
             isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })

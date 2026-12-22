@@ -13,13 +13,23 @@ enum StarterArtwork {
     /// Loads Faber's bundled Apple Icon Template vector SVG (`FaberIconTemplate.svg`) so
     /// first-launch Studio immediately showcases Faber's own dogfooded studio icon.
     static func loadIconTemplateSVGData() -> Data? {
-        guard let url = Bundle.module.url(forResource: "FaberIconTemplate", withExtension: "svg"),
-              let data = try? Data(contentsOf: url),
-              SafeFileIO.isValidSVGData(data)
-        else {
-            return nil
+        var candidates: [URL] = []
+        if let pluginBundleURL = Bundle.main.resourceURL?.appendingPathComponent("Faber_FaberPluginIconStudio.bundle"),
+           let pluginBundle = Bundle(url: pluginBundleURL),
+           let url = pluginBundle.url(forResource: "FaberIconTemplate", withExtension: "svg") {
+            candidates.append(url)
         }
-        return data
+        #if SWIFT_PACKAGE
+        if let url = Bundle.module.url(forResource: "FaberIconTemplate", withExtension: "svg") {
+            candidates.append(url)
+        }
+        #endif
+        for url in candidates {
+            if let data = try? Data(contentsOf: url), SafeFileIO.isValidSVGData(data) {
+                return data
+            }
+        }
+        return nil
     }
 
     /// Synthesizes a minimalist obsidian-graphite geometric "F" studio monogram on a transparent

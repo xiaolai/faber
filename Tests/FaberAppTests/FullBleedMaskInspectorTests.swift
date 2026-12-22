@@ -3,6 +3,7 @@ import FaberCore
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Full-Bleed → OS Mask Inspector Tests (Wave 1-C, #1643)")
 struct FullBleedMaskInspectorTests {

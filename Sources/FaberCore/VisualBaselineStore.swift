@@ -189,7 +189,7 @@ public struct VisualBaselineStore: Sendable {
         }
 
         let imageData = try Data(contentsOf: resolvedSource)
-        let cgImage = try LayerNormalizer.cgImage(from: imageData)
+        let cgImage = try RasterImageCodec.cgImage(from: imageData)
         let dhashValue = try VisualDiffEngine.computeDHash64(image: cgImage)
         let digest = SHA256.hash(data: imageData)
         let shaHex = digest.map { String(format: "%02x", $0) }.joined()

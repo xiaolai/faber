@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("Tray Icon Core & Compiler Tests")
 struct TrayIconCompilerTests {

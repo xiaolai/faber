@@ -23,7 +23,7 @@ struct ReviewLedgerTests {
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.setFillColor(gray: gray, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
-        let data = try LayerNormalizer.pngData(from: #require(context.makeImage()))
+        let data = try RasterImageCodec.pngData(from: #require(context.makeImage()))
         try data.write(to: file ?? image, options: .atomic)
         return data
     }

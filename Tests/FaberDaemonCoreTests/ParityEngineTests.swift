@@ -1,3 +1,4 @@
+import CoreGraphics
 import FaberCore
 import FaberProtocol
 import Foundation
@@ -361,8 +362,37 @@ struct ParityEngineTests {
         init(unavailable: ParityBrowser? = nil, beforeFirefoxClose: @escaping @Sendable () async -> Void = {}) throws {
             self.beforeFirefoxClose = beforeFirefoxClose
             self.unavailable = unavailable
-            original = try MaterialPresets.generatePNGData(preset: .crispWhite, canvasSize: 320)
-            changed = try MaterialPresets.generatePNGData(preset: .obsidian, canvasSize: 320)
+            original = try Self.solidPNG(r: 255, g: 255, b: 255, size: 320)
+            changed = try Self.solidPNG(r: 20, g: 24, b: 32, size: 320)
+        }
+
+        private static func solidPNG(r: UInt8, g: UInt8, b: UInt8, size: Int) throws -> Data {
+            var bytes = [UInt8](repeating: 255, count: size * size * 4)
+            for idx in stride(from: 0, to: bytes.count, by: 4) {
+                bytes[idx] = r
+                bytes[idx + 1] = g
+                bytes[idx + 2] = b
+                bytes[idx + 3] = 255
+            }
+            let space = CGColorSpaceCreateDeviceRGB()
+            guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+                  let image = CGImage(
+                      width: size,
+                      height: size,
+                      bitsPerComponent: 8,
+                      bitsPerPixel: 32,
+                      bytesPerRow: size * 4,
+                      space: space,
+                      bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      provider: provider,
+                      decode: nil,
+                      shouldInterpolate: false,
+                      intent: .defaultIntent
+                  )
+            else {
+                throw LayerNormalizerError.imageCreationFailed
+            }
+            return try RasterImageCodec.pngData(from: image)
         }
 
         func recover() { unavailable = nil }

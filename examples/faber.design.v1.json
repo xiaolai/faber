@@ -15,7 +15,7 @@
     "excludeRandomLayerIDs": true
   },
   "spacingBinding": {
-    "file": "Sources/FaberApp/IconStudio/ExportSheetView.swift",
+    "file": "Sources/FaberPluginIconStudio/UI/ExportSheetView.swift",
     "line": 152,
     "symbol": "StudioMetrics.spaceXS",
     "defaultPoints": 4,

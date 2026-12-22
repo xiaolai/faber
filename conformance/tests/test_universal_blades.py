@@ -351,3 +351,77 @@ def test_icon_asset_blade_magic_byte_sniffing_and_spoof_rejection(tmp_path: Path
     evil_json.write_text('{"groups": [], "x": "<script>alert(1)</script>"}', encoding="utf-8")
     assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(evil_json)})["matches"]
 
+
+def test_icon_asset_blade_edit_routes_to_real_faber_engine(tmp_path: Path) -> None:
+    import os
+    import shutil
+
+    cmd = ["python3", "conformance/blades/icon_asset/blade.py"]
+    valid_icon = tmp_path / "EngineEdit.icon"
+    (valid_icon / "Assets").mkdir(parents=True)
+    icon_json = valid_icon / "icon.json"
+    original = json.dumps(
+        {
+            "fill": {"solid": "srgb:1.00000,1.00000,1.00000,1.00000"},
+            "groups": [
+                {
+                    "name": "foreground",
+                    "layers": [
+                        {
+                            "name": "fg",
+                            "image-name": "fg.png",
+                            "glass": False,
+                            "position": {"scale": 0.7, "translation-in-points": [0, 0]},
+                        }
+                    ],
+                    "specular": False,
+                    "shadow": {"kind": "none", "opacity": 0.0},
+                    "translucency": {"enabled": False, "value": 0.0},
+                }
+            ],
+            "supported-platforms": {"circles": ["watchOS"], "squares": "shared"},
+        },
+        indent=2,
+    )
+    icon_json.write_text(original, encoding="utf-8")
+    _write_valid_png(valid_icon / "Assets" / "fg.png")
+
+    faber_bin = None
+    for cand in (
+        ROOT / ".build" / "debug" / "faber",
+        ROOT / ".build" / "release" / "faber",
+        ROOT / ".build" / "arm64-apple-macosx" / "debug" / "faber",
+        Path.home() / ".local" / "bin" / "faber",
+    ):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            faber_bin = str(cand)
+            break
+    faber_bin = faber_bin or shutil.which("faber")
+    if faber_bin:
+        digest = protocol.sha256_file(icon_json)
+        res = sdk._rpc_call(
+            cmd,
+            ROOT,
+            "edit",
+            {"sourcePath": str(valid_icon), "baseDigest": digest, "op": "setScale", "layerName": "fg", "value": 0.85, "dryRun": True},
+        )
+        assert res["ok"] and res["dryRun"] and not res["mutatedSource"], res
+        assert res["sourceFormat"] == "apple.icon"
+        assert res["baseDigest"] == digest and res["candidateDigest"] != digest
+        assert "0.85" in res["forwardPatch"]["afterText"]
+        # Zero silent mutation on disk.
+        assert icon_json.read_text(encoding="utf-8") == original
+
+        # Stale baseDigest MUST fail with conflict.
+        try:
+            sdk._rpc_call(
+                cmd,
+                ROOT,
+                "edit",
+                {"sourcePath": str(valid_icon), "baseDigest": "0" * 64, "op": "setScale", "layerName": "fg", "value": 0.85},
+            )
+            raise AssertionError("Expected conflict on stale baseDigest")
+        except Exception as exc:
+            assert "conflict" in str(exc).lower() or "stale" in str(exc).lower()
+
+

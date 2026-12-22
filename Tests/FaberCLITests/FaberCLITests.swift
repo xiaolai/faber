@@ -1,3 +1,4 @@
+@testable import FaberPluginIconStudio
 import CoreGraphics
 import Foundation
 import FaberCore

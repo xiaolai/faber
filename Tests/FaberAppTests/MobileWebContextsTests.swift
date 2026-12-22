@@ -4,6 +4,7 @@ import FaberCore
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("FaberApp Mobile & Web Contexts Tests")
 struct MobileWebContextsTests {

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("Data Backward-Compatibility Migration Tests (#2585)")
 struct DataBackwardCompatibilityTests {

@@ -2,6 +2,7 @@ import FaberCore
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("CenterStage Context Navigation & Titlebar Clearance Regression Tests")
 struct ContextNavigationRegressionTests {

@@ -1,5 +1,22 @@
 //! Asset measurements from uncompressed RGBA or alpha planes supplied by the host codec.
-use crate::grading::{bits, number};
+fn number(text: &str) -> Option<f64> {
+    text.parse::<f64>().ok().filter(|x| x.is_finite())
+}
+
+fn bits<const N: usize>(args: &[&str]) -> Option<[bool; N]> {
+    if args.len() != N {
+        return None;
+    }
+    let mut out = [false; N];
+    for (bit, s) in out.iter_mut().zip(args) {
+        *bit = match *s {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+    }
+    Some(out)
+}
 const TRIM: u8 = 12;
 pub fn template(ink: bool, color: bool) -> bool {
     ink && !color

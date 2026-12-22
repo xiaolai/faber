@@ -47,8 +47,8 @@ for package in packages:
 PY
 "${clean[@]}" cargo test --frozen
 "${clean[@]}" cargo build --release --frozen
-"${clean[@]}" cargo package --workspace --exclude faber-bridge --exclude faber-kernel-bridge --exclude faber-plugin-bridge --exclude faber-policy --allow-dirty --frozen
-# The private bridges and faber-policy link local workspace crates directly without crates.io versions.
+"${clean[@]}" cargo package --workspace --exclude faber-bridge --exclude faber-kernel-bridge --exclude faber-plugin-bridge --exclude faber-policy --exclude faber-conformance --allow-dirty --frozen
+# The private bridges, faber-policy, and faber-conformance link local workspace crates directly without crates.io versions.
 test -s target/release/libfaber_kernel_bridge.a
 test -s target/release/libfaber_plugin_bridge.a
 test -s target/release/libfaber_bridge.a

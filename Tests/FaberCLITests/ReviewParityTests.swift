@@ -4,6 +4,7 @@ import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberCLI
+@testable import FaberPluginIconStudio
 
 @Suite("Local review CLI and MCP parity")
 struct ReviewParityTests {

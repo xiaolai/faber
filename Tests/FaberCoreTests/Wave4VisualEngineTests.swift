@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("Wave 4 Visual Engine Tests (SSIM, Baselines, Grid Contact Sheet)")
 struct Wave4VisualEngineTests {

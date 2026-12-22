@@ -3,6 +3,7 @@ import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Wave 4A App-Layer Fault-Injection & Parity Regressions")
 @MainActor

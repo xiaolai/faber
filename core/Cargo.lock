@@ -13,6 +13,9 @@ dependencies = [
 [[package]]
 name = "faber-conformance"
 version = "0.1.0"
+dependencies = [
+ "faber-icon",
+]
 
 [[package]]
 name = "faber-evidence"
@@ -56,6 +59,7 @@ name = "faber-policy"
 version = "0.1.0"
 dependencies = [
  "faber-conformance",
+ "faber-icon",
 ]
 
 [[package]]

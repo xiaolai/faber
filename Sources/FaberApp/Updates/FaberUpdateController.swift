@@ -1,6 +1,7 @@
 #if DirectStudio
 import AppKit
 import FaberCore
+import FaberPluginHostUI
 import FaberRust
 import FaberDaemonCore
 import FaberProtocol
@@ -290,11 +291,10 @@ final class FaberUpdateController {
 
     static func loadTrayTemplateImage() -> NSImage {
         let pointSize = NSSize(width: trayIconPointSize, height: trayIconPointSize)
-        if let svgData = StarterArtwork.loadIconTemplateSVGData(),
-           let cgImage = try? SVGRasterizer.rasterize(data: svgData, canvasSize: Int(trayIconPointSize * 2)) {
-            let image = NSImage(cgImage: cgImage, size: pointSize)
-            image.isTemplate = true
-            return image
+        if let pluginImage = FaberPluginUIRegistry.shared
+            .plugin(id: "faber.icon-asset")?
+            .makeTrayTemplateImage(pointSize: trayIconPointSize) {
+            return pluginImage
         }
         let fallback = NSImage(
             systemSymbolName: "hammer.fill",

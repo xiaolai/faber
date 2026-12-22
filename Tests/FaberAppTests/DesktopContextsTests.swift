@@ -3,6 +3,7 @@ import Foundation
 import FaberCore
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Desktop Contexts & Real macOS SystemIconProvider Tests")
 struct DesktopContextsTests {

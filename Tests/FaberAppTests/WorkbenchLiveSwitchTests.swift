@@ -3,6 +3,7 @@ import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Live Workbench switching & seq/review guards")
 @MainActor

@@ -860,20 +860,26 @@ struct NativeSceneEvidenceTests {
             contentsOf: repoRoot.appendingPathComponent("Sources/FaberApp/FaberApp.swift"),
             encoding: .utf8
         )
-        #expect(faberAppSource.contains("--design-fixture"))
-        #expect(faberAppSource.contains("FABER_DESIGN_FIXTURE"))
-        #expect(faberAppSource.contains("icon-studio.export-sheet"))
-        #expect(faberAppSource.contains("Faber Export Fixture"))
-        #expect(faberAppSource.contains("makeIsolatedDefaults"))
+        let iconPluginUISource = try String(
+            contentsOf: repoRoot.appendingPathComponent("Sources/FaberPluginIconStudio/IconStudioPluginUI.swift"),
+            encoding: .utf8
+        )
+        #expect(iconPluginUISource.contains("--design-fixture"))
+        #expect(iconPluginUISource.contains("FABER_DESIGN_FIXTURE"))
+        #expect(iconPluginUISource.contains("icon-studio.export-sheet"))
+        #expect(iconPluginUISource.contains("Faber Export Fixture"))
+        #expect(iconPluginUISource.contains("makeIsolatedDefaults"))
+        #expect(iconPluginUISource.contains("ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)"))
         #expect(faberAppSource.contains(".defaultAppStorage("))
-        #expect(faberAppSource.contains("ExportSheetView(viewModel: viewModel, fixtureMode: fixtureMode)"))
+        #expect(faberAppSource.contains("parseFixtureLaunch("))
+        #expect(faberAppSource.contains("applyFixtureIfActive()"))
         #expect(nativeObsSource.contains("MISSING_EVIDENCE"))
         #expect(nativeObsSource.contains("inspectEnforcedScene("))
         #expect(nativeObsSource.contains("func cleanLaunch("))
         #expect(nativeObsSource.contains("func cleanQuit("))
 
         let exportSheetSource = try String(
-            contentsOf: repoRoot.appendingPathComponent("Sources/FaberApp/IconStudio/ExportSheetView.swift"),
+            contentsOf: repoRoot.appendingPathComponent("Sources/FaberPluginIconStudio/UI/ExportSheetView.swift"),
             encoding: .utf8
         )
         #expect(exportSheetSource.contains("faber.route"))
@@ -1027,7 +1033,7 @@ struct NativeSceneEvidenceTests {
         let line = try #require(binding["line"] as? Int)
         let symbol = try #require(binding["symbol"] as? String)
 
-        #expect(file == "Sources/FaberApp/IconStudio/ExportSheetView.swift")
+        #expect(file == "Sources/FaberPluginIconStudio/UI/ExportSheetView.swift")
         #expect(line > 0)
         #expect(symbol == "StudioMetrics.spaceXS")
 

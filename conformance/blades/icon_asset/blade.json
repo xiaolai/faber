@@ -3,6 +3,7 @@
   "id": "faber.icon-asset",
   "version": "1.0.0",
   "displayName": "Icon & Asset",
+  "uiTier": "tier2_native",
   "transport": {
     "kind": "stdio-jsonrpc",
     "command": ["python3", "conformance/blades/icon_asset/blade.py"],
@@ -23,6 +24,88 @@
     "scar": true,
     "stream": true
   },
+  "inspectorSchema": {
+    "schemaVersion": "1.0",
+    "title": "Icon Layer Properties",
+    "sections": [
+      {
+        "id": "transform",
+        "title": "Transform",
+        "fields": [
+          { "key": "scale", "label": "Scale", "kind": "number", "readOnly": false, "min": 0.2, "max": 1.5 },
+          { "key": "offsetX", "label": "Offset X", "kind": "number", "readOnly": false, "unit": "px", "min": -512, "max": 512 },
+          { "key": "offsetY", "label": "Offset Y", "kind": "number", "readOnly": false, "unit": "px", "min": -512, "max": 512 },
+          { "key": "rotationDegrees", "label": "Rotation", "kind": "number", "readOnly": false, "unit": "deg", "min": -180, "max": 180 },
+          { "key": "opacity", "label": "Opacity", "kind": "number", "readOnly": false, "min": 0.0, "max": 1.0 }
+        ]
+      },
+      {
+        "id": "surface",
+        "title": "Surface & Texture",
+        "fields": [
+          {
+            "key": "backgroundTexture.kind",
+            "label": "Texture",
+            "kind": "enum",
+            "readOnly": false,
+            "options": ["paper-grain", "frosted-ceramic", "brushed-titanium", "custom-image"]
+          },
+          { "key": "backgroundTexture.intensity", "label": "Intensity", "kind": "number", "readOnly": false, "min": 0.0, "max": 1.0 }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "icon.transform",
+      "label": "Transform Layer",
+      "hook": "edit",
+      "description": "Adjust scale, offset, rotation, or opacity on a foreground layer (dry-run by default).",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "icon.set-scale",
+      "label": "Set Layer Scale",
+      "hook": "edit",
+      "description": "Set scale for a named or indexed foreground layer via the Icon Studio engine.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "icon.set-opacity",
+      "label": "Set Layer Opacity",
+      "hook": "edit",
+      "description": "Set opacity for a named or indexed foreground layer via the Icon Studio engine.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "icon.background-texture",
+      "label": "Configure Background Texture",
+      "hook": "edit",
+      "description": "Enable, configure, or disable procedural or custom background texture overlays.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "icon.export",
+      "label": "Export All Platforms",
+      "hook": "render",
+      "shortcut": "cmd+e",
+      "description": "Compile Apple .icon/Assets.car/.icns, Android, Windows, Linux, HarmonyOS, and Web icon outputs.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "icon.validate",
+      "label": "Validate Icon Project",
+      "hook": "inspect",
+      "description": "Validate icon project metadata, layers, optical metrics, and platform constraints.",
+      "dryRunDefault": true,
+      "destructive": false
+    }
+  ],
   "quotaPolicy": {
     "maxArtifactBytes": 67108864,
     "maxFolderBytes": 2147483648

@@ -155,7 +155,7 @@ extension DaemonRouter {
               let hashes = try ledger.snapshotHashes(session: id, snapshot: ref),
               let tree = hashes.tree, let clean = hashes.clean,
               let observation = try? JSONDecoder().decode(InspectObservation.self, from: artifacts.read(tree)),
-              let bytes = try? artifacts.read(clean), let image = try? LayerNormalizer.cgImage(from: bytes),
+              let bytes = try? artifacts.read(clean), let image = try? RasterImageCodec.cgImage(from: bytes),
               faber_capture_identity_v1(observation.session == id, observation.snapshot == ref, observation.epoch == session.epoch,
                   observation.platform == session.platform, [image.width, image.height] == observation.frame.clean.px) else {
             throw JSONRPCError.offline("Inspect the target to obtain a current, intact capture.")
@@ -279,6 +279,6 @@ private struct PinEvidence {
         guard !rect.isEmpty, let crop = image.cropping(to: rect) else {
             throw JSONRPCError.invalid("Selection has no visible pixels.")
         }
-        return try store.put(LayerNormalizer.pngData(from: crop))
+        return try store.put(RasterImageCodec.pngData(from: crop))
     }
 }

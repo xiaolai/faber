@@ -293,3 +293,10 @@ FaberAutosaveOutcomePlan faber_icon_autosave_outcome_v1(
 uint8_t faber_icon_texture_validate_v1(uint8_t kind, double intensity, bool has_asset, bool safe_asset);
 FaberPaint faber_icon_texture_overlay_v1(uint8_t kind, size_t size, double intensity);
 bool faber_icon_texture_cells_v1(uint8_t kind, size_t size, uint64_t seed, uint8_t *out, size_t len);
+
+// Optical craft thresholds & warning mask rules (`core/icon/src/optical_rules.rs`).
+// 0 ink, 1 stroke, 2 overflow, 3 contrast. Unknown indices return NaN.
+double faber_optical_limit_v1(uint8_t index);
+// Bit i corresponds to argument i. Zero contrast denotes an unavailable background.
+uint8_t faber_optical_warnings_v1(double coverage, double survival, double android,
+                                  double pwa, double light, double dark);

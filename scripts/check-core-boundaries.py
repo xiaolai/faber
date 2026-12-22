@@ -22,8 +22,8 @@ REQUIRED_RUST_FFI_FILES = (
     "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift",
     "Sources/FaberApp/Workbench/ConsoleSurface.swift",
     "Sources/FaberApp/Workbench/WorkbenchModels.swift",
-    "Sources/FaberApp/IconStudio/StudioViewModel.swift",
-    "Sources/FaberCore/IconWorkspace.swift",
+    "Sources/FaberPluginIconStudio/UI/StudioViewModel.swift",
+    "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift",
 )
 RUST_FFI_CALL = re.compile(r"\bfaber_[a-z0-9_]+_v[0-9]+\s*\(")
 RATTLE_DEP = re.compile(r"\b(?:rattle|antt)\b", re.IGNORECASE)

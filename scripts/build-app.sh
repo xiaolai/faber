@@ -236,6 +236,9 @@ cp "${COMPILED_DIR}/AppIcon.icns" "${STAGED_BUNDLE}/Contents/Resources/AppIcon.i
 if [[ -d "${APP_BIN_DIR}/Faber_FaberApp.bundle" ]]; then
     cp -R "${APP_BIN_DIR}/Faber_FaberApp.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
 fi
+if [[ -d "${APP_BIN_DIR}/Faber_FaberPluginIconStudio.bundle" ]]; then
+    cp -R "${APP_BIN_DIR}/Faber_FaberPluginIconStudio.bundle" "${STAGED_BUNDLE}/Contents/Resources/"
+fi
 
 # Keep the standalone CLI and app on exactly the same set of versioned assets.
 SPARKLE_FRAMEWORK="${STAGED_BUNDLE}/Contents/Frameworks/Sparkle.framework"

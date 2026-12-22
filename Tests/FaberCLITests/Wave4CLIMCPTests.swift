@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberCLI
+@testable import FaberPluginIconStudio
 import FaberCore
 
 @Suite("Wave 4 CLI & Real End-to-End MCP Server Tests")

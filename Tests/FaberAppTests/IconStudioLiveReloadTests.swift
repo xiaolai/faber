@@ -4,6 +4,7 @@ import FaberRust
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Icon Studio live file reload & race invariants", .serialized)
 @MainActor

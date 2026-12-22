@@ -6,7 +6,7 @@ import Foundation
 public enum SVGRasterizer {
     public static func rasterize(
         data: Data,
-        canvasSize: Int = IconProject.defaultCanvasSize
+        canvasSize: Int = RasterImageCodec.defaultCanvasSize
     ) throws -> CGImage {
         guard faber_icon_layer_v1(1, 1, Int64(canvasSize), false).error == 0 else {
             throw LayerNormalizerError.invalidCanvasSize(canvasSize)

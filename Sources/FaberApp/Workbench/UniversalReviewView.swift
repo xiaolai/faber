@@ -535,10 +535,10 @@ struct UniversalReviewView: View {
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
             }
-            Text("\(model.blades.count) blades")
+            Text("\(model.blades.count) \(model.blades.count == 1 ? "blade" : "blades")")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
-            Text("\(model.packets.count) artifacts")
+            Text("\(model.packets.count) \(model.packets.count == 1 ? "artifact" : "artifacts")")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 0)

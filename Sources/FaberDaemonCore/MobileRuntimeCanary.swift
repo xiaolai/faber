@@ -127,7 +127,7 @@ struct MobileRuntimeCanary {
         let frame = try driver.frame(live)
         let source = frame.captureKind == kind
         let scale = frame.scale.isFinite && frame.scale > 0
-        let image = source && scale ? try? LayerNormalizer.cgImage(from: frame.png) : nil
+        let image = source && scale ? try? RasterImageCodec.cgImage(from: frame.png) : nil
         let raster = image.map { $0.width > 0 && $0.height > 0 } ?? false
         let tree = raster ? try !AXNormalizer.normalize(driver.tree(live)).isEmpty : false
         guard faber_resource_canary_frame_v1(source, scale, raster, tree) else {

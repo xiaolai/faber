@@ -1,3 +1,4 @@
+import FaberCore
 import CoreGraphics
 import Foundation
 import Observation

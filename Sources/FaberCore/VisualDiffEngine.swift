@@ -381,14 +381,14 @@ public enum VisualDiffEngine {
 
         let beforeImage: CGImage
         do {
-            beforeImage = try LayerNormalizer.cgImage(from: beforeData)
+            beforeImage = try RasterImageCodec.cgImage(from: beforeData)
         } catch {
             throw VisualDiffError.imageDecodingFailed(resolvedBefore.path)
         }
 
         let afterImage: CGImage
         do {
-            afterImage = try LayerNormalizer.cgImage(from: afterData)
+            afterImage = try RasterImageCodec.cgImage(from: afterData)
         } catch {
             throw VisualDiffError.imageDecodingFailed(resolvedAfter.path)
         }
@@ -425,7 +425,7 @@ public enum VisualDiffEngine {
             let resolvedHeatmap = heatmapOutputURL.standardizedFileURL
             let hm = try makeCGImage(fromRGBA: heatmapRGBA, width: canvasWidth, height: canvasHeight)
             cachedHeatmapImage = hm
-            let pngBytes = try LayerNormalizer.pngData(from: hm)
+            let pngBytes = try RasterImageCodec.pngData(from: hm)
             try fm.createDirectory(at: resolvedHeatmap.deletingLastPathComponent(), withIntermediateDirectories: true)
             try pngBytes.write(to: resolvedHeatmap, options: .atomic)
             writtenHeatmapPath = resolvedHeatmap.path
@@ -445,7 +445,7 @@ public enum VisualDiffEngine {
                 after: afterImage,
                 heatmap: heatmapImage
             )
-            let pngBytes = try LayerNormalizer.pngData(from: contactSheet)
+            let pngBytes = try RasterImageCodec.pngData(from: contactSheet)
             try fm.createDirectory(at: resolvedOut.deletingLastPathComponent(), withIntermediateDirectories: true)
             try pngBytes.write(to: resolvedOut, options: .atomic)
             writtenContactSheetPath = resolvedOut.path
@@ -700,7 +700,7 @@ public enum VisualDiffEngine {
             let data = try Data(contentsOf: resolved)
             let cgImage: CGImage
             do {
-                cgImage = try LayerNormalizer.cgImage(from: data)
+                cgImage = try RasterImageCodec.cgImage(from: data)
             } catch {
                 throw VisualDiffError.imageDecodingFailed(resolved.path)
             }
@@ -864,7 +864,7 @@ public enum VisualDiffEngine {
         guard let sheetImage = ctx.makeImage() else {
             throw VisualDiffError.imageCreationFailed
         }
-        let pngBytes = try LayerNormalizer.pngData(from: sheetImage)
+        let pngBytes = try RasterImageCodec.pngData(from: sheetImage)
         try fm.createDirectory(at: resolvedOut.deletingLastPathComponent(), withIntermediateDirectories: true)
         try pngBytes.write(to: resolvedOut, options: .atomic)
 

@@ -20,7 +20,7 @@ struct ReviewMutationPolicyTests {
         func paint(_ gray: CGFloat) throws -> Data {
             canvas.setFillColor(gray: gray, alpha: 1)
             canvas.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-            return try LayerNormalizer.pngData(from: #require(canvas.makeImage()))
+            return try RasterImageCodec.pngData(from: #require(canvas.makeImage()))
         }
         let first = try paint(0)
         try first.write(to: file)

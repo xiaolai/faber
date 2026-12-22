@@ -4,6 +4,7 @@ import FaberProtocol
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 #if DirectStudio
 @Suite("FaberApp Dev Profile Isolation — Update Guard, Title & Tray Indicator (Decision #279)")

@@ -1,0 +1,226 @@
+import AppKit
+import CoreGraphics
+import FaberProtocol
+import Foundation
+import SwiftUI
+
+/// Outcome of inspecting process launch arguments for a plugin-owned design fixture scene.
+public struct FaberPluginFixtureOutcome: Equatable, Sendable {
+    public var active: Bool
+    public var sceneID: String?
+    public var validationError: String?
+    public var targetLensID: String?
+
+    public init(
+        active: Bool = false,
+        sceneID: String? = nil,
+        validationError: String? = nil,
+        targetLensID: String? = nil
+    ) {
+        self.active = active
+        self.sceneID = sceneID
+        self.validationError = validationError
+        self.targetLensID = targetLensID
+    }
+
+    public static let inactive = FaberPluginFixtureOutcome()
+}
+
+/// Narrow host callbacks passed to a mounted `FaberPluginUI` so plugins never couple to `WorkbenchViewModel`.
+@MainActor
+public struct FaberPluginHostActions {
+    public var projectDisplayName: () -> String
+    public var projectURL: () -> URL?
+    public var primaryBundleIdentifier: () -> String?
+    public var canReplaceReview: () -> Bool
+    public var openProjectImporter: () -> Void
+    public var activateHostLens: (_ lensID: String) -> Void
+    public var switchToWorkbenchMode: () -> Void
+
+    public init(
+        projectDisplayName: @escaping () -> String,
+        projectURL: @escaping () -> URL?,
+        primaryBundleIdentifier: @escaping () -> String?,
+        canReplaceReview: @escaping () -> Bool,
+        openProjectImporter: @escaping () -> Void,
+        activateHostLens: @escaping (_ lensID: String) -> Void,
+        switchToWorkbenchMode: @escaping () -> Void
+    ) {
+        self.projectDisplayName = projectDisplayName
+        self.projectURL = projectURL
+        self.primaryBundleIdentifier = primaryBundleIdentifier
+        self.canReplaceReview = canReplaceReview
+        self.openProjectImporter = openProjectImporter
+        self.activateHostLens = activateHostLens
+        self.switchToWorkbenchMode = switchToWorkbenchMode
+    }
+}
+
+/// Menu placement slot inside the host app's `.commands`.
+public enum FaberPluginCommandPlacement: String, Sendable {
+    case afterNewItem
+    case afterToolbar
+}
+
+/// Declarative menu command entry contributed by a `FaberPluginUI`.
+@MainActor
+public struct FaberPluginCommandItem: Identifiable {
+    public enum Kind {
+        case button(action: () -> Void)
+        case toggle(isOn: Binding<Bool>)
+        case divider
+    }
+
+    public let id: String
+    public let title: String
+    public let shortcutKey: KeyEquivalent?
+    public let shortcutModifiers: EventModifiers
+    public let isDisabled: Bool
+    public let kind: Kind
+
+    public init(
+        id: String,
+        title: String,
+        shortcutKey: KeyEquivalent? = nil,
+        shortcutModifiers: EventModifiers = .command,
+        isDisabled: Bool = false,
+        action: @escaping () -> Void
+    ) {
+        self.id = id
+        self.title = title
+        self.shortcutKey = shortcutKey
+        self.shortcutModifiers = shortcutModifiers
+        self.isDisabled = isDisabled
+        self.kind = .button(action: action)
+    }
+
+    public init(
+        id: String,
+        title: String,
+        shortcutKey: KeyEquivalent? = nil,
+        shortcutModifiers: EventModifiers = .command,
+        isDisabled: Bool = false,
+        isOn: Binding<Bool>
+    ) {
+        self.id = id
+        self.title = title
+        self.shortcutKey = shortcutKey
+        self.shortcutModifiers = shortcutModifiers
+        self.isDisabled = isDisabled
+        self.kind = .toggle(isOn: isOn)
+    }
+
+    public static func divider(id: String) -> Self {
+        Self(id: id, title: "", kind: .divider)
+    }
+
+    private init(id: String, title: String, kind: Kind) {
+        self.id = id
+        self.title = title
+        self.shortcutKey = nil
+        self.shortcutModifiers = []
+        self.isDisabled = false
+        self.kind = kind
+    }
+}
+
+/// Group of plugin-contributed menu items placed in a host menu slot.
+@MainActor
+public struct FaberPluginCommandSection: Identifiable {
+    public let id: String
+    public let placement: FaberPluginCommandPlacement
+    public let items: [FaberPluginCommandItem]
+
+    public init(id: String, placement: FaberPluginCommandPlacement, items: [FaberPluginCommandItem]) {
+        self.id = id
+        self.placement = placement
+        self.items = items
+    }
+}
+
+/// Tier-2 compile-time SwiftUI plugin mounting contract.
+///
+/// Strictly isolated from `SQLiteLedger`, `FaberDaemonCore`, and sibling plugins.
+/// Host shells (`FaberApp.swift`, `FaberWorkbenchView.swift`) interact with first-party
+/// interactive studios exclusively through this protocol and `FaberPluginUIRegistry`.
+@MainActor
+public protocol FaberPluginUI: AnyObject {
+    var plugin: any FaberPlugin { get }
+    var lensID: String { get }
+    var displayName: String { get }
+    var symbolName: String { get }
+    var isStandaloneMode: Bool { get }
+    var usedNativePreview: Bool { get }
+    var previewImage: CGImage? { get }
+
+    func configureFixtureMode(_ isFixtureMode: Bool)
+    func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome
+    func makeIsolatedFixtureDefaults() -> UserDefaults?
+    func applyFixtureIfActive()
+
+    func applyStartupPolicy(
+        hasProject: Bool,
+        restoredPendingUpdate: Bool,
+        projectName: String,
+        bundleIdentifier: String?,
+        projectURL: URL?
+    )
+    func syncFromHostProject(
+        name: String,
+        bundleIdentifier: String?,
+        projectURL: URL?,
+        forceReload: Bool
+    )
+    func savePendingUpdateSnapshot() throws
+    func restorePendingUpdateSnapshotIfPresent() -> Bool
+    func clearPendingUpdateSnapshot()
+    func startLiveWatch()
+    func stopLiveWatch()
+
+    func makeSidebarView() -> AnyView
+    func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView
+    func makeStageView() -> AnyView
+    func makeInspectorView() -> AnyView
+    func attachDialogs(to content: AnyView, fixtureMode: Bool) -> AnyView
+    func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection]
+    func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage?
+}
+
+/// Main-actor host registry for statically linked Tier-2 `FaberPluginUI` modules.
+@MainActor
+public final class FaberPluginUIRegistry {
+    public static let shared = FaberPluginUIRegistry()
+
+    private var pluginsByID: [String: any FaberPluginUI] = [:]
+    private var pluginsByLensID: [String: any FaberPluginUI] = [:]
+
+    public init() {}
+
+    public func register(_ pluginUI: any FaberPluginUI) {
+        pluginsByID[pluginUI.plugin.id] = pluginUI
+        pluginsByLensID[pluginUI.lensID] = pluginUI
+        FaberPluginRegistry.shared.register(pluginUI.plugin)
+    }
+
+    public func plugin(id: String) -> (any FaberPluginUI)? {
+        pluginsByID[id]
+    }
+
+    public func plugin(forLensID lensID: String) -> (any FaberPluginUI)? {
+        pluginsByLensID[lensID]
+    }
+
+    public func allPlugins() -> [any FaberPluginUI] {
+        pluginsByID.values.sorted { lhs, rhs in
+            if lhs.plugin.manifest.match.priority != rhs.plugin.manifest.match.priority {
+                return lhs.plugin.manifest.match.priority > rhs.plugin.manifest.match.priority
+            }
+            return lhs.plugin.id < rhs.plugin.id
+        }
+    }
+
+    public func resetForTesting() {
+        pluginsByID.removeAll()
+        pluginsByLensID.removeAll()
+    }
+}

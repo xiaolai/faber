@@ -1,3 +1,4 @@
+import FaberPluginHostUI
 import FaberProtocol
 import SwiftUI
 import UniformTypeIdentifiers
@@ -5,7 +6,7 @@ import UniformTypeIdentifiers
 /// Left sidebar for the Operate Workbench mode inside the unified single-window shell.
 struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
-    var studioViewModel: StudioViewModel? = nil
+    var iconPlugin: (any FaberPluginUI)? = nil
     @State private var hoveredTargetId: String?
 
     var body: some View {
@@ -134,7 +135,7 @@ struct FaberWorkbenchSidebarView: View {
             cornerRadius: WorkbenchMetrics.projectIconCornerRadius,
             style: .continuous
         )
-        if let cgImage = studioViewModel?.studioPreviewImage ?? studioViewModel?.previewImage {
+        if let cgImage = iconPlugin?.previewImage {
             let image = Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(.high)
@@ -144,7 +145,7 @@ struct FaberWorkbenchSidebarView: View {
                     height: WorkbenchMetrics.projectIconThumbSize
                 )
             Group {
-                if studioViewModel?.usedNativeIctool == true {
+                if iconPlugin?.usedNativePreview == true {
                     image
                 } else {
                     image.clipShape(thumbShape)
@@ -476,11 +477,11 @@ struct FaberWorkbenchStageView: View {
                 case .review:
                     ReviewStageView(viewModel: viewModel)
                 case .icon:
-                    ContentUnavailableView(
-                        "App Icon",
-                        systemImage: "app.dashed",
-                        description: Text("Design and export all-platform app icons inside Faber Workbench.")
-                    )
+                    if let iconPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.icon.rawValue) {
+                        iconPlugin.makeStageView()
+                    } else {
+                        EmptyView()
+                    }
                 case .artifacts:
                     UniversalReviewView(daemonClient: viewModel.daemonClient, projectRootURL: viewModel.projectURL)
                 }

@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("Faber Outward-Expanding Sidebars & HIG Toolbar Tests (#2094)")
 struct SidebarWindowCalculatorTests {

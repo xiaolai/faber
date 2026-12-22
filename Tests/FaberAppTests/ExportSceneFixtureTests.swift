@@ -2,6 +2,7 @@ import FaberCore
 import Foundation
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("WI-001 ExportSceneFixture Tests")
 struct ExportSceneFixtureTests {

@@ -1,3 +1,4 @@
+import FaberCore
 import Darwin
 import Foundation
 import ImageIO

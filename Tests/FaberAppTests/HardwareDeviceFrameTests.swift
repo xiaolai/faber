@@ -2,6 +2,7 @@ import CoreGraphics
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("FaberApp Hardware Chassis & OS Vector Icon Catalog Tests")
 struct HardwareDeviceFrameTests {

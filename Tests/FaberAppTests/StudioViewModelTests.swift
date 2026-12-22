@@ -4,6 +4,7 @@ import FaberCore
 import SwiftUI
 import Testing
 @testable import FaberApp
+@testable import FaberPluginIconStudio
 
 @Suite("FaberApp StudioViewModel Tests")
 struct StudioViewModelTests {

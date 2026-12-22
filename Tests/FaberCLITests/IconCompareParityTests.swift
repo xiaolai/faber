@@ -2,6 +2,7 @@ import FaberCore
 import Foundation
 import Testing
 @testable import FaberCLI
+@testable import FaberPluginIconStudio
 
 struct IconCompareParityTests {
     @Test func usageErrorsDoNotCreateAStateDirectory() throws {

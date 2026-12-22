@@ -3,6 +3,7 @@ import CryptoKit
 import Foundation
 import Testing
 @testable import FaberCore
+@testable import FaberPluginIconStudio
 
 @Suite("MaterialPresets & IconProject Tests")
 struct MaterialPresetsTests {
