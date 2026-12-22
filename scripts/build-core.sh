@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 out=$1
 mkdir -p "$out"
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.cargo/bin"
+if [[ "$(uname -s)" == Darwin ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
+fi
 host_cargo_home="${CARGO_HOME:-$HOME/.cargo}"
 CARGO_HOME="$out/cargo-home" cargo build --frozen --release --manifest-path core/Cargo.toml --target-dir "$out/target" \
     -p faber-kernel-bridge -p faber-plugin-bridge -p faber-bridge >&2

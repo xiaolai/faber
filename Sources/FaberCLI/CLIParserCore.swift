@@ -173,6 +173,7 @@ enum CLICommand: Equatable, Sendable {
     case reviewV2(ReviewV2Request)
     case reviewBlade(args: [String])
     case reviewServe(outputId: String?, port: UInt16)
+    case plugin(args: [String])
 }
 
 enum CLIParser {
@@ -268,6 +269,10 @@ enum CLIParser {
             return try parseMCP(Array(arguments.dropFirst()))
         case "review":
             return try ReviewCommands.parse(Array(arguments.dropFirst()))
+        case "plugin":
+            return try PluginCommands.parse(Array(arguments.dropFirst()))
+        case "blade":
+            return try PluginCommands.parse(Array(arguments.dropFirst()))
         case "design":
             return try DesignCommands.parse(Array(arguments.dropFirst()))
         case "skill":

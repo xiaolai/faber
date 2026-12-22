@@ -1,0 +1,4 @@
+FABER-PLUGIN-V1
+name: sample-artifact
+status: ready
+note: Clean sample artifact for conformance verification.

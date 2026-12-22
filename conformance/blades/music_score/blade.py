@@ -23,6 +23,7 @@ from conformance.blades.protocol import (
     build_review_view,
     check_zip_ratio,
     is_safe_input_file,
+    is_valid_json_object_file,
     read_header,
     run_stdio_blade,
     sha256_bytes,
@@ -196,6 +197,8 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
     if head.startswith(MIDI_MAGIC):
         return {"matches": True, "confidence": 99, "mediaType": "audio/midi"}
     if p.name.endswith(".score.json"):
+        if not is_valid_json_object_file(p):
+            return {"matches": False, "confidence": 0, "mediaType": ""}
         return {"matches": True, "confidence": 99, "mediaType": "application/vnd.ludus.score+json"}
     if p.suffix.lower() == ".mxl" and head.startswith(b"PK\x03\x04"):
         return {"matches": True, "confidence": 96, "mediaType": "application/vnd.recordare.musicxml"}

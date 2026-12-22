@@ -1,0 +1,4 @@
+FABER-PLUGIN-V1
+name: sample-rust-artifact
+status: ready
+note: Clean sample artifact for Rust plugin conformance verification.

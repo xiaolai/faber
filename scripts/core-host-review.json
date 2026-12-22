@@ -32,22 +32,22 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
     "role": "presentation",
-    "sha256": "b3660a3ad86dfa44483250286082835058d4496e92bdfd18c3941626c8157771"
+    "sha256": "db4f5aef8aebf6302ba792d23719413f503114e0a254ffe8be93d8ab130eda41"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
     "role": "transport",
-    "sha256": "a85aeeb60f9db4f3516b99b688c9987878258e560ec37f028cfd7d4cc979dbef"
+    "sha256": "b76c96b273d4ac02ede8a0f3ef80b4289ce7c4f1eca652aab376c974a36d166d"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "8c1618f0aea24feafb613db0a904ca9c7e925af926570d6feba7ef087afb8966"
+    "sha256": "78d51683a4ee7d83a8971c2cec18b9b6ad185ea6aece3c07686e9040b80dac92"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "3314e2d12a4b03b4d2a1e1c0a51d88c4a79591c76c66c96c07b89c49a67125ab"
+    "sha256": "14faab9a2c0589bf1a72b87de9334ad254d5307fac226701cde5ef5662e9dd7e"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -152,7 +152,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
     "role": "transport",
-    "sha256": "31fe175fce5ddf5f68a4d6c1e1237c373cf05ba352e6806b042218c8a6a11816"
+    "sha256": "d32b9baf56be14b0f0ed2971e3e4d34899709fb970d61506a8d7211f90f7c532"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -174,6 +174,11 @@
     "role": "adapter",
     "sha256": "579678d1518c4c9dbf20e79f0a514ac60f0b617b356cbcd7df48f615cbca2d65"
   },
+  "Sources/FaberCLI/PluginCommands.swift": {
+    "role": "adapter",
+    "reason": "CLI adapter forwarding `faber plugin` and backward-compatible `faber blade` alias to conformance/blades/sdk.py.",
+    "sha256": "432d75fdbf4165447eeb00d3a01b6bb0482b4388caa19a59861d69841e2734fa"
+  },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
     "role": "adapter",
@@ -192,7 +197,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "d41119c810891507d7f4609412ad8e75044fe6d5874e9c3d5e78ec63698177f6"
+    "sha256": "9c3ef3a112d68f08b06283ab906429557e2218f946e139f4e04c864b3489b11a"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",
@@ -2002,12 +2007,12 @@
   "conformance/blades/code_diff/blade.py": {
     "reason": "Code & Diff blade parsing unified diffs/source files with secret hygiene checks and reversible line-range patches.",
     "role": "adapter",
-    "sha256": "41cb565d46fde4e3f8d3b28f7fe47a2da93a71a82049153eb772c47f7c869d7c"
+    "sha256": "04c5d293eb916bebf9daad196638bbd15c44c67abcd2a00a5188ad6c3e066a09"
   },
   "conformance/blades/doc_v1/blade.py": {
     "reason": "Document doc.v1 blade parsing Markdown/Mermaid/doc.json/PDF metadata with content-hashed anchors and reversible node patches.",
     "role": "adapter",
-    "sha256": "52633f3524ce7d2642fcb1774c99b83c9a24c6dbc6b67cb95ed8dfbd354f0cf8"
+    "sha256": "3f4c2094ccbb5c00b9b0a79f30592b66f0c975600a97ec3fa058ad64852f553a"
   },
   "conformance/blades/icon_asset/blade.py": {
     "reason": "Icon & Asset blade wrapping asset_gate.py and reversible dry-run icon.json/faber.json layer patches.",
@@ -2017,22 +2022,42 @@
   "conformance/blades/media/blade.py": {
     "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
     "role": "adapter",
-    "sha256": "930bebd076c829254620e68fac162443a71979b089990ada9df50e57dd3f00ec"
+    "sha256": "af78ee02d7f5e0ea9496e834d7e709d9037e324c9b92829296804e4fcaeeda7a"
   },
   "conformance/blades/music_score/blade.py": {
     "reason": "Music Score blade handling MusicXML, bomb-guarded MXL, MIDI, and Ludus score-v1 with rational beat anchors.",
     "role": "adapter",
-    "sha256": "a3e339c4a7e5727881ff8c05c2da4688d0e2dcd9f8c8b3a92793c951a128761c"
+    "sha256": "cb7eaaf769932ece6b34ccd28d7029a3dd03392bbf7c946897f4ab15f087a9a0"
   },
   "conformance/blades/protocol.py": {
     "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, and Stage B scar helper.",
     "role": "contract",
-    "sha256": "c38accb2428be0cf50ca646f8f9cdd71e0d7069a29aa153a368974a58d4963d2"
+    "sha256": "19f03958a84fb1a33e0f3728caccb75e8f87a42a99f04fd80b2a87f6bfe1aa09"
   },
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI for scaffolding, validating, and conformance-testing external stdio blades.",
     "role": "adapter",
-    "sha256": "3cdd88065faacf6a5f2c29976951334be27208c8fe6123d1dfced92fa1991b1a"
+    "sha256": "b2e5819da408d6a2f853770fb1a9fce790fdfe039c10e4b7d610d4d39d3aded4"
+  },
+  "conformance/blades/templates/python/blade.py": {
+    "role": "adapter",
+    "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template implementing all 5 universal hooks.",
+    "sha256": "8c206b9eca67bdaf0e60ed3463cbff6f6925183fd817ae66aac23db594f7594f"
+  },
+  "conformance/blades/templates/rust/src/main.rs": {
+    "role": "adapter",
+    "reason": "Zero-dependency Rust stdio-jsonrpc plugin template implementing all 5 universal hooks with FIPS 180-4 SHA-256.",
+    "sha256": "86747f8211dd3253a6e7201c9df0703efc5e3f273542f8da701e5116c59dcc9d"
+  },
+  "conformance/blades/templates/swift/Package.swift": {
+    "role": "contract",
+    "reason": "SwiftPM manifest template for compile-time Tier-2 FaberPlugin implementations.",
+    "sha256": "1d83000559b07ad47044a165b5d234f5febfd3f39c254315f1ef34510860c450"
+  },
+  "conformance/blades/templates/swift/Sources/TemplateSwiftPlugin/TemplateSwiftPlugin.swift": {
+    "role": "adapter",
+    "reason": "Compile-time Tier-2 Swift FaberPlugin template implementing all 5 universal hooks.",
+    "sha256": "12a29d977b77dfa6df317fea13eb03ccbe388fb717baf7d73d097ea88327992a"
   },
   "conformance/blades/ui_visual/blade.py": {
     "reason": "UI & Visual blade wrapping PNG header/polyglot rejection, dimensions, blank-frame check, and dHash drift.",
@@ -2042,7 +2067,7 @@
   "conformance/blades/video_timeline/blade.py": {
     "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",
     "role": "adapter",
-    "sha256": "f87da49ce0ffa41d5a3c2fcfb7a15d6338c5fb7146f93adfcd0e6ffab221b403"
+    "sha256": "de12f2a1b63abf1944c97d0f97f2fdd6e09ef8d9c8633f9d54282a8c063668c7"
   },
   "conformance/color_contrast.py": {
     "reason": "Image sampling, color extraction, measured result aggregation and messages using Rust eligibility, metric and threshold outcomes.",

@@ -335,7 +335,9 @@ enum CLIRunner {
             case .reviewV2(let request):
                 return ReviewCommands.runV2(request)
             case .reviewBlade(let args):
-                return ReviewCommands.runBladeSDK(args)
+                return PluginCommands.run(args)
+            case .plugin(let args):
+                return PluginCommands.run(args)
             case .reviewServe(let outputId, let port):
                 return ReviewCommands.runServe(outputId: outputId, port: port)
             case .logs(let options):

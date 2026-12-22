@@ -18,7 +18,9 @@ from conformance.blades.protocol import (
     build_receipt,
     build_review_view,
     check_scar_regex,
+    is_binary_spoof,
     is_safe_input_file,
+    is_valid_json_object_file,
     read_header,
     run_stdio_blade,
     sha256_bytes,
@@ -139,11 +141,19 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
         if b"PK\x03\x04" in head or b"\x89PNG" in head:
             return {"matches": False, "confidence": 0, "mediaType": ""}
         return {"matches": True, "confidence": 96, "mediaType": "application/pdf"}
+    if is_binary_spoof(head):
+        return {"matches": False, "confidence": 0, "mediaType": ""}
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"matches": False, "confidence": 0, "mediaType": ""}
     if ext in (".md", ".markdown"):
         return {"matches": True, "confidence": 95, "mediaType": "text/markdown"}
     if ext == ".mmd":
         return {"matches": True, "confidence": 95, "mediaType": "text/vnd.mermaid"}
     if p.name.endswith(".doc.json"):
+        if not is_valid_json_object_file(p):
+            return {"matches": False, "confidence": 0, "mediaType": ""}
         return {"matches": True, "confidence": 98, "mediaType": "application/vnd.faber.doc+json"}
     return {"matches": False, "confidence": 0, "mediaType": ""}
 

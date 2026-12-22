@@ -25,9 +25,11 @@ enum ReviewCommands {
           faber review open /absolute/path/to/artifact.{md,pdf,diff,icon,musicxml,score.json,otio,wav} --json
           faber review blades --json
           faber review packet --request '{"outputId":"OUT"}' --json
+          faber review blade new <name> [--template python|rust|swift] [--dir <path>] [--name <label>] [--json]
           faber review blade init <id> --dir <path> [--name <label>]
           faber review blade validate <blade.json>
-          faber review blade test <blade-dir> [--sample <file>]
+          faber review blade test <blade-dir> [--sample <file>] [--json]
+          faber review blade check <blade-dir> [--sample <file>] [--json]
           faber review serve [--output <id>] [--port <n>] --json
           faber review <op> [--request <json|->] --json
 

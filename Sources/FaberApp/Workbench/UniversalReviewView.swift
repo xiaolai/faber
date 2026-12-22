@@ -66,6 +66,7 @@ final class UniversalReviewModel {
     var scarStatusText: String?
     var pendingPatch: ReviewPatchRecord?
     var lastError: String?
+    var daemonBladesFallbackNotice: String?
     var statusBanner: String?
     var statusIsError: Bool = false
     var lastChipJSON: String?
@@ -75,10 +76,16 @@ final class UniversalReviewModel {
     private var sourcePathsByOutputId: [String: String] = [:]
     /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
     private var daemonOfflineUntil: Date = .distantPast
+    private let localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])?
 
-    init(transport: any FaberReviewV2Transport, projectRootURL: URL? = nil) {
+    init(
+        transport: any FaberReviewV2Transport,
+        projectRootURL: URL? = nil,
+        localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])? = nil
+    ) {
         self.transport = transport
         self.projectRootURL = projectRootURL
+        self.localBladesFallbackProvider = localBladesFallbackProvider
     }
 
     var activePacket: ReviewPacketV2? {
@@ -127,7 +134,19 @@ final class UniversalReviewModel {
         do {
             let bladesReceipt = try await execute(ReviewV2Request(op: .blades, projectRoot: projectRoot))
             if bladesReceipt.ok {
-                blades = bladesReceipt.blades
+                if engineSource == .daemon && bladesReceipt.blades.isEmpty {
+                    let localBlades = await loadLocalBundledBlades(projectRoot: projectRoot)
+                    if !localBlades.isEmpty {
+                        blades = localBlades
+                        daemonBladesFallbackNotice = "Daemon reports 0 blades — showing local bundled blades."
+                    } else {
+                        blades = []
+                        daemonBladesFallbackNotice = "Daemon reports 0 blades."
+                    }
+                } else {
+                    blades = bladesReceipt.blades
+                    daemonBladesFallbackNotice = nil
+                }
             }
             let listReceipt = try await execute(ReviewV2Request(op: .list))
             if listReceipt.ok {
@@ -400,6 +419,26 @@ final class UniversalReviewModel {
         statusIsError = isError
     }
 
+    private func loadLocalBundledBlades(projectRoot: String?) async -> [BladeManifestV1] {
+        if let localBladesFallbackProvider {
+            return await localBladesFallbackProvider(projectRoot)
+        }
+        #if DirectStudio
+        let local = try? await Task.detached(priority: .userInitiated) {
+            let profile = FaberRuntimeProfile.current
+            let dataDir = profile.dataDir
+            let ledger = try SQLiteLedger(url: dataDir.appendingPathComponent("ledger.sqlite"))
+            let artifacts = ArtifactStore(root: dataDir.appendingPathComponent("artifacts"))
+            return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(
+                ReviewV2Request(op: .blades, projectRoot: projectRoot)
+            )
+        }.value
+        return local?.ok == true ? (local?.blades ?? []) : []
+        #else
+        return []
+        #endif
+    }
+
     private func execute(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
         #if DirectStudio
         // Fast-path to local ReviewV2Engine when no daemon socket exists or after a recent offline probe,
@@ -602,10 +641,17 @@ struct UniversalReviewView: View {
 
     private var registeredBladesGrid: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            Text("Registered Blades")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .textCase(.uppercase)
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Text("Registered Blades")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if let notice = model.daemonBladesFallbackNotice {
+                    Label(notice, systemImage: "info.circle")
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                }
+            }
             LazyVGrid(
                 columns: [GridItem(.adaptive(minimum: WorkbenchMetrics.reviewCellMinWidth), spacing: WorkbenchMetrics.spaceSM)],
                 spacing: WorkbenchMetrics.spaceSM

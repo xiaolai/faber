@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "1.0",
+  "id": "template.swift",
+  "version": "1.0.0",
+  "displayName": "Template Swift Plugin",
+  "transport": {
+    "kind": "builtin",
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".custom"],
+    "mediaTypes": ["application/x-faber-custom"],
+    "priority": 70
+  },
+  "anchorSchemes": ["ext"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural"],
+    "edit": true,
+    "scar": true,
+    "stream": false
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 16777216,
+    "maxFolderBytes": 268435456
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "uiTier": "tier2_native",
+  "inspectorSchema": {
+    "schemaVersion": "1.0",
+    "title": "Swift Custom Artifact",
+    "sections": [
+      {
+        "id": "summary",
+        "title": "Summary",
+        "fields": [
+          { "key": "lineCount", "label": "Lines", "kind": "number", "readOnly": true, "min": 0 },
+          { "key": "status", "label": "Status", "kind": "badge", "readOnly": true }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "template.swift.append-note",
+      "label": "Append Review Note",
+      "hook": "edit",
+      "description": "Preview adding a note without mutating disk until confirmed.",
+      "dryRunDefault": true,
+      "destructive": false
+    }
+  ],
+  "conformanceProfiles": ["custom-v1"]
+}

@@ -76,10 +76,17 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
         return {"matches": True, "confidence": 98, "mediaType": "audio/wav"}
     if head.startswith(b"fLaC"):
         return {"matches": True, "confidence": 98, "mediaType": "audio/flac"}
-    if head.startswith(b"ID3") or p.suffix.lower() == ".mp3":
-        return {"matches": True, "confidence": 85, "mediaType": "audio/mpeg"}
-    if p.suffix.lower() == ".aac":
-        return {"matches": True, "confidence": 80, "mediaType": "audio/aac"}
+    ext = p.suffix.lower()
+    if ext == ".mp3" and (
+        head.startswith(b"ID3")
+        or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)
+    ):
+        return {"matches": True, "confidence": 88, "mediaType": "audio/mpeg"}
+    if ext == ".aac" and (
+        (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xF6) == 0xF0)
+        or (len(head) >= 12 and head[4:8] == b"ftyp")
+    ):
+        return {"matches": True, "confidence": 88, "mediaType": "audio/aac"}
     return {"matches": False, "confidence": 0, "mediaType": ""}
 
 

@@ -108,6 +108,8 @@ enum MCPToolRegistry {
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper
         "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
+        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 18-tool MCP lock)
+        "blade",          // Backward-compatible alias for `faber plugin`
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]

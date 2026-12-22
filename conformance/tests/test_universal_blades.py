@@ -145,7 +145,7 @@ def test_custom_blade_sdk_init_validate_and_test(tmp_path: Path) -> None:
     init = sdk.init_blade("acme.cad-check", dest, "Acme CAD")
     assert init["ok"], init
     sample = tmp_path / "assy.custom"
-    sample.write_text("cad", encoding="utf-8")
+    sample.write_text("FABER-PLUGIN-V1\ncad\n", encoding="utf-8")
     tested = sdk.test_blade(dest, sample)
     assert tested["ok"], tested
 

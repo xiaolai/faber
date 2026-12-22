@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0",
   "id": "example.checklist",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "displayName": "Example Custom Checklist Blade",
   "transport": {
     "kind": "stdio-jsonrpc",
@@ -18,8 +18,8 @@
     "inspect": true,
     "renderIR": "review-view.v1",
     "diff": ["structural"],
-    "edit": false,
-    "scar": false,
+    "edit": true,
+    "scar": true,
     "stream": false
   },
   "quotaPolicy": {
@@ -31,5 +31,30 @@
     "network": false,
     "exec": false
   },
+  "uiTier": "tier0_ir",
+  "inspectorSchema": {
+    "schemaVersion": "1.0",
+    "title": "Checklist Properties",
+    "sections": [
+      {
+        "id": "progress",
+        "title": "Progress",
+        "fields": [
+          { "key": "openItems", "label": "Open Items", "kind": "number", "readOnly": true, "min": 0 },
+          { "key": "totalItems", "label": "Total Items", "kind": "number", "readOnly": true, "min": 0 }
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "example.checklist.check-first",
+      "label": "Check First Open Item",
+      "hook": "edit",
+      "description": "Dry-run preview marking the first open checkbox complete.",
+      "dryRunDefault": true,
+      "destructive": false
+    }
+  ],
   "conformanceProfiles": ["example-checklist-v1"]
 }

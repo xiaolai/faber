@@ -1,0 +1,9 @@
+[package]
+name = "template-rust-blade"
+version = "1.0.0"
+edition = "2021"
+
+# Zero external dependencies so scaffolded plugins build cleanly offline.
+# Inside the Faber workspace, you may additionally depend on `faber-blade-abi`
+# for `Fbm2Slot`, `FBC2` frame headers, and `capability_gate` zero-copy helpers.
+[dependencies]

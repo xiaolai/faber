@@ -18,7 +18,9 @@ from conformance.blades.protocol import (
     build_receipt,
     build_review_view,
     check_scar_regex,
+    is_binary_spoof,
     is_safe_input_file,
+    read_header,
     run_stdio_blade,
     safe_rel_path,
     sha256_bytes,
@@ -70,6 +72,13 @@ def _parse_diff_hunks(text: str, blob_sha: str) -> List[Dict[str, Any]]:
 def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("path") or ""))
     if p is None or not p.is_file():
+        return {"matches": False, "confidence": 0, "mediaType": ""}
+    head = read_header(p, 512)
+    if is_binary_spoof(head):
+        return {"matches": False, "confidence": 0, "mediaType": ""}
+    try:
+        head.decode("utf-8")
+    except UnicodeDecodeError:
         return {"matches": False, "confidence": 0, "mediaType": ""}
     ext = p.suffix.lower()
     if ext in (".diff", ".patch"):

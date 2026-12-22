@@ -28,6 +28,7 @@ stamp_archive_from() {
 }
 inputs=$(source_digest)
 if [[ "$(uname -s)" == Darwin ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-26.0}"
     bash "$root/scripts/build-guest-policy.sh"
 fi
 target="$root/core/target"

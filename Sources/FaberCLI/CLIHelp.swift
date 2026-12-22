@@ -10,6 +10,8 @@ extension CLIParser {
         switch subcommand?.lowercased() {
         case "review":
             return ReviewCommands.helpText()
+        case "plugin", "blade":
+            return PluginCommands.helpText()
         case "logs":
             return LogsCommand.helpText()
         case "design":
@@ -320,6 +322,7 @@ extension CLIParser {
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Operate Runtime & Verification Commands:
+              faber plugin new | test | check | validate [options] (alias: faber blade)
               faber review <op> [--request <json|->] [--json]
               faber status [--json]
               faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]

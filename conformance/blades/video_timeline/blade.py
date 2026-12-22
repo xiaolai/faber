@@ -19,6 +19,7 @@ from conformance.blades.protocol import (
     build_receipt,
     build_review_view,
     is_safe_input_file,
+    is_valid_json_object_file,
     read_header,
     run_stdio_blade,
     sha256_bytes,
@@ -127,8 +128,12 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
         return {"matches": False, "confidence": 0, "mediaType": ""}
     ext = p.suffix.lower()
     if ext == ".otio":
+        if not is_valid_json_object_file(p, ("OTIO_SCHEMA",)):
+            return {"matches": False, "confidence": 0, "mediaType": ""}
         return {"matches": True, "confidence": 99, "mediaType": "application/vnd.otio+json"}
     if p.name.endswith(".scene.json"):
+        if not is_valid_json_object_file(p):
+            return {"matches": False, "confidence": 0, "mediaType": ""}
         return {"matches": True, "confidence": 96, "mediaType": "application/vnd.faber.scene+json"}
     head = read_header(p, 32)
     if ext in (".mp4", ".mov") and len(head) >= 12 and head[4:8] == b"ftyp":

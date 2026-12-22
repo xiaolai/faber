@@ -180,4 +180,36 @@ struct UniversalReviewModelTests {
         #expect(model.statusBanner == "Approved")
         #expect(bridge.calls.map(\.op) == [.open, .packet, .mark, .packet, .approve, .packet])
     }
+
+    @MainActor
+    @Test("Connected daemon reporting 0 blades falls back gracefully to local bundled blades with honest notice")
+    func staleDaemonZeroBladesFallsBackToLocal() async {
+        let bundledDoc = BladeManifestV1(
+            id: "faber.doc-v1",
+            version: "1.0.0",
+            displayName: "Document",
+            transport: .init(kind: "stdio-jsonrpc", command: ["python3", "blade.py"]),
+            match: .init(extensions: [".md"], priority: 100),
+            anchorSchemes: ["doc.v1"],
+            capabilities: .init(inspect: true, edit: true, scar: true, stream: false),
+            quotaPolicy: .init(maxArtifactBytes: 4096, maxFolderBytes: 8192),
+            permissions: .init(fs: "read-packet-only", network: false, exec: false),
+            uiTier: .tier0IR
+        )
+        let staleBridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .blades: return ReviewV2Receipt(blades: [])
+            case .list: return ReviewV2Receipt(packets: [])
+            default: return .failure("unexpected", "Unexpected op \(req.op.rawValue)")
+            }
+        }
+        let model = UniversalReviewModel(
+            transport: staleBridge,
+            localBladesFallbackProvider: { _ in [bundledDoc] }
+        )
+        await model.refreshAll()
+        #expect(model.engineSource == .daemon)
+        #expect(model.blades.map(\.id) == ["faber.doc-v1"])
+        #expect(model.daemonBladesFallbackNotice == "Daemon reports 0 blades — showing local bundled blades.")
+    }
 }

@@ -315,6 +315,79 @@ def build_review_view(
     return doc
 
 
+def is_binary_spoof(head: bytes) -> bool:
+    """Return True if header bytes look like a binary/executable/polyglot spoof rather than text/JSON."""
+    if not head:
+        return True
+    if b"\x00" in head:
+        return True
+    binary_prefixes = (
+        b"\x7fELF",
+        b"\x89PNG\r\n\x1a\n",
+        b"%PDF-",
+        b"GIF8",
+        b"\xff\xd8\xff",
+        b"PK\x03\x04",
+        b"\xfe\xed\xfa\xce",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xcf\xfa\xed\xfe",
+        b"\xca\xfe\xba\xbe",
+        b"icns",
+        b"RIFF",
+        b"fLaC",
+        b"MThd",
+    )
+    if head.startswith(binary_prefixes):
+        return True
+    if head.startswith(b"MZ") and len(head) >= 4:
+        return True
+    # Reject PNG/PDF polyglot markers embedded in early header bytes.
+    if b"%PDF-" in head[:128] or b"\x89PNG\r\n\x1a\n" in head[:128]:
+        return True
+    return False
+
+
+def is_valid_json_object_file(path: Path, required_any_keys: Sequence[str] = ()) -> bool:
+    """Verify a JSON artifact is UTF-8 text (no binary spoof) and parses as a dict matching required keys."""
+    head = read_header(path, 512)
+    if is_binary_spoof(head):
+        return False
+    low = head.lower()
+    if b"<script" in low:
+        return False
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError):
+        return False
+    if not isinstance(doc, dict):
+        return False
+    if required_any_keys and not any(k in doc for k in required_any_keys):
+        return False
+    return True
+
+
+def compute_trust_digest(blade_dir: Path, manifest: Dict[str, Any], base_root: Optional[Path] = None) -> Optional[str]:
+    """Compute SHA-256 trust digest for the blade's transport executable matching BladeRegistry."""
+    transport = manifest.get("transport") or {}
+    cmd = transport.get("command") or []
+    if transport.get("kind") != "stdio-jsonrpc" or not cmd:
+        return None
+    entry = str(cmd[-1])
+    root = base_root or blade_dir
+    candidates: List[Path] = []
+    if entry.startswith("/"):
+        candidates.append(Path(entry))
+    else:
+        candidates.append(root / entry)
+        candidates.append(blade_dir / entry)
+        candidates.append(blade_dir / Path(entry).name)
+    for cand in candidates:
+        if cand.is_file():
+            return sha256_file(cand)
+    return None
+
+
 def read_header(path: Path, limit: int = 4096) -> bytes:
     with path.open("rb") as handle:
         return handle.read(limit)
