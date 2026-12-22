@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.dev/schemas/faber-review-config.v1.schema.json",
+  "title": "Faber Review Sidecar Config (faber-review.yaml)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion"],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "blades": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "manifestPath"],
+        "properties": {
+          "id": { "type": "string" },
+          "manifestPath": { "type": "string" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "enabled": { "type": "boolean" }
+        }
+      }
+    },
+    "scarsDir": { "type": "string" },
+    "quotaOverrides": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "maxArtifactBytes": { "type": "integer", "minimum": 1024 },
+          "maxFolderBytes": { "type": "integer", "minimum": 1024 }
+        }
+      }
+    }
+  }
+}

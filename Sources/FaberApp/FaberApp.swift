@@ -313,6 +313,9 @@ struct FaberApp: App {
                     navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
+                } else if ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"] != nil {
+                    navigationState.select(.workbench)
+                    workbenchViewModel.selectLens(.artifacts)
                 } else {
                     var restoredStudio = false
                     #if DirectStudio
@@ -1536,6 +1539,7 @@ private extension WorkbenchLens {
         case .compare: "Compare Lens (⌘2)"
         case .review: "Review Lens (⌘3)"
         case .icon: "App Icon Lens (⌘4 / ⇧⌘I)"
+        case .artifacts: "Universal Artifact Reviewer (⌘5)"
         }
     }
 }

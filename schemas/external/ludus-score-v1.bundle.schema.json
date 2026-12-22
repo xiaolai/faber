@@ -1,0 +1,385 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://8puzi.cn/schema/score-v1/bundle.schema.json",
+  "title": "Ludus Score Bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "bundleId",
+    "manifestDigest",
+    "work",
+    "arrangement",
+    "capabilities",
+    "timing",
+    "parts",
+    "phrases",
+    "events",
+    "artifacts"
+  ],
+  "definitions": {
+    "rational": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["num", "den"],
+      "properties": {
+        "num": { "type": "integer", "minimum": -9007199254740991, "maximum": 9007199254740991 },
+        "den": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "nonNegativeRational": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["num", "den"],
+      "properties": {
+        "num": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "den": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "stringDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stringNumber", "openMidi", "capo", "fretCount"],
+      "properties": {
+        "stringNumber": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "openMidi": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "capo": { "type": "integer", "minimum": 0, "maximum": 24 },
+        "fretCount": { "type": "integer", "minimum": 0, "maximum": 36 },
+        "scaleLengthMm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "pitchDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tonicMidi",
+        "writtenDegree",
+        "writtenOctaveOffset",
+        "accidental",
+        "nominalMidi",
+        "soundingMidi",
+        "provenance",
+        "jianpu"
+      ],
+      "properties": {
+        "tonicMidi": { "type": "integer", "minimum": 0, "maximum": 115 },
+        "writtenDegree": { "type": "integer", "minimum": 1, "maximum": 7 },
+        "writtenOctaveOffset": { "type": "integer", "minimum": -4, "maximum": 4 },
+        "accidental": { "type": "integer", "enum": [-1, 0, 1] },
+        "nominalMidi": { "type": "integer", "minimum": 1, "maximum": 126 },
+        "soundingMidi": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "provenance": { "type": "string", "enum": ["written", "inferred", "unknown"] },
+        "jianpu": { "type": "string", "minLength": 1, "maxLength": 16 }
+      }
+    },
+    "frettingNote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stringNumber", "fret"],
+      "properties": {
+        "stringNumber": { "type": "integer", "minimum": 1, "maximum": 24 },
+        "fret": { "type": "integer", "minimum": 0, "maximum": 36 },
+        "finger": { "type": "integer", "minimum": 0, "maximum": 5 }
+      }
+    }
+  },
+  "properties": {
+    "schemaVersion": { "const": "score-v1" },
+    "bundleId": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$"
+    },
+    "manifestDigest": { "$ref": "#/definitions/digest" },
+    "work": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workId", "title", "artist", "performanceId", "performanceLabel", "rights"],
+      "properties": {
+        "workId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "artist": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "performanceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "performanceLabel": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "rights": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["status", "notice", "allowPreview", "allowAudio"],
+          "properties": {
+            "status": { "type": "string", "enum": ["original", "cleared"] },
+            "notice": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "allowPreview": { "type": "boolean" },
+            "allowAudio": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "arrangement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["arrangementId", "label", "revisionId"],
+      "properties": {
+        "arrangementId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "revisionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "parentRevisionId": { "type": ["string", "null"], "maxLength": 128 },
+        "difficulty": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required", "supported", "notationModes"],
+      "properties": {
+        "required": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "uniqueItems": true
+        },
+        "supported": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "uniqueItems": true
+        },
+        "notationModes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "enum": ["jianpu", "tab", "lyrics", "percussion", "chord-grid", "staff"]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["metered", "free"] },
+        "bpm": { "type": "integer", "minimum": 20, "maximum": 300 },
+        "timeSignature": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["numerator", "denominator"],
+          "properties": {
+            "numerator": { "type": "integer", "minimum": 1, "maximum": 32 },
+            "denominator": { "type": "integer", "minimum": 1, "maximum": 32 }
+          }
+        },
+        "meterChanges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["measure", "numerator", "denominator"],
+            "properties": {
+              "measure": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+              "numerator": { "type": "integer", "minimum": 1, "maximum": 32 },
+              "denominator": { "type": "integer", "minimum": 1, "maximum": 32 }
+            }
+          }
+        }
+      }
+    },
+    "audioMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sampleRate", "durationSamples", "anchors"],
+      "properties": {
+        "sampleRate": { "type": "integer", "minimum": 8000, "maximum": 192000 },
+        "durationSamples": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "anchors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["eventId", "sampleStart", "sampleEnd"],
+            "properties": {
+              "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "sampleStart": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "sampleEnd": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "confidence": { "type": "string", "enum": ["verified", "inferred", "unknown"] }
+            }
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["partId", "name", "role", "instrument", "pitched"],
+        "properties": {
+          "partId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "role": { "type": "string", "enum": ["guitar", "vocal", "percussion", "bass", "piano", "other"] },
+          "instrument": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "pitched": { "type": "boolean" },
+          "stringConfig": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["defaultCapo", "strings"],
+            "properties": {
+              "defaultCapo": { "type": "integer", "minimum": 0, "maximum": 12 },
+              "shapeKey": { "type": "string", "minLength": 1, "maxLength": 16 },
+              "soundingKey": { "type": "string", "minLength": 1, "maxLength": 16 },
+              "tonicMidi": { "type": "integer", "minimum": 0, "maximum": 115 },
+              "strings": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 24,
+                "items": { "$ref": "#/definitions/stringDef" }
+              }
+            }
+          },
+          "percussionLegend": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["label", "technique"],
+              "properties": {
+                "label": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "technique": { "type": "string", "minLength": 1, "maxLength": 128 },
+                "midiKey": { "type": "integer", "minimum": 0, "maximum": 127 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "phrases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["phraseId", "label", "occurrences"],
+        "properties": {
+          "phraseId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "occurrences": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["occurrenceId", "index"],
+              "properties": {
+                "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+                "index": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+                "startBeat": { "$ref": "#/definitions/rational" },
+                "endBeat": { "$ref": "#/definitions/rational" },
+                "startMs": { "type": "number", "minimum": 0 },
+                "endMs": { "type": "number", "minimum": 0 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["eventId", "partId", "occurrenceId", "kind", "onset"],
+        "allOf": [
+          {
+            "if": { "properties": { "kind": { "const": "percussion" } } },
+            "then": { "required": ["percussion"] }
+          },
+          {
+            "if": { "properties": { "kind": { "const": "note" } } },
+            "then": {
+              "anyOf": [{ "required": ["pitch"] }, { "required": ["fretting"] }]
+            }
+          }
+        ],
+        "properties": {
+          "eventId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "partId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "occurrenceId": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "kind": { "type": "string", "enum": ["note", "chord", "rest", "percussion"] },
+          "onset": {
+            "type": "object",
+            "additionalProperties": false,
+            "anyOf": [{ "required": ["beat"] }, { "required": ["timeMs"] }],
+            "properties": {
+              "beat": { "$ref": "#/definitions/rational" },
+              "measure": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+              "timeMs": { "type": "number", "minimum": 0 }
+            }
+          },
+          "duration": { "$ref": "#/definitions/nonNegativeRational" },
+          "durationMs": { "type": "number", "minimum": 0 },
+          "tie": { "type": "string", "enum": ["none", "start", "continue", "end"] },
+          "pitch": { "$ref": "#/definitions/pitchDef" },
+          "fretting": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/definitions/frettingNote" }
+          },
+          "lyric": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["text"],
+            "properties": {
+              "text": { "type": "string", "maxLength": 64 },
+              "syllableIndex": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "melisma": { "type": "boolean" }
+            }
+          },
+          "percussion": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["action"],
+            "properties": {
+              "action": { "type": "string", "minLength": 1, "maxLength": 64 },
+              "technique": { "type": "string", "maxLength": 128 },
+              "intensity": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          },
+          "audioRef": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sampleStart", "sampleEnd"],
+            "properties": {
+              "sampleStart": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "sampleEnd": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "midiPitch": { "type": ["integer", "null"], "minimum": 0, "maximum": 127 },
+              "velocity": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          },
+          "articulation": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1, "maxLength": 64 }
+          }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "digest", "mimeType"],
+        "properties": {
+          "role": { "type": "string", "enum": ["score-bundle", "preview-svg", "reference-audio", "pdf", "midi"] },
+          "digest": { "$ref": "#/definitions/digest" },
+          "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "bytes": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+        }
+      }
+    }
+  }
+}

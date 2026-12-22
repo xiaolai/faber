@@ -481,12 +481,14 @@ struct FaberWorkbenchStageView: View {
                         systemImage: "app.dashed",
                         description: Text("Design and export all-platform app icons inside Faber Workbench.")
                     )
+                case .artifacts:
+                    UniversalReviewView(initialScene: ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"])
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            if viewModel.activeLens != .review && viewModel.activeLens != .icon && !viewModel.isBrowserCompareActive {
+            if viewModel.activeLens != .review && viewModel.activeLens != .icon && viewModel.activeLens != .artifacts && !viewModel.isBrowserCompareActive {
                 floatingStageHUD
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
             }

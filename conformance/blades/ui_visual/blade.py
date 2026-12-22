@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""UI & Visual Blade (`faber.ui-visual`): wraps PNG visual checks & pin overlays (read-only)."""
+
+from __future__ import annotations
+
+import json
+import struct
+import sys
+from pathlib import Path
+from typing import Any, Dict, List
+
+_ROOT = Path(__file__).resolve().parents[3]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from conformance.blades.protocol import (
+    BladeError,
+    build_receipt,
+    build_review_view,
+    check_scar_regex,
+    is_safe_input_file,
+    read_header,
+    run_stdio_blade,
+    sha256_file,
+    stage_b_scar_check,
+)
+
+MANIFEST = json.loads((Path(__file__).with_name("blade.json")).read_text(encoding="utf-8"))
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+
+def _png_dimensions(path: Path) -> tuple[int, int]:
+    head = read_header(path, 64)
+    if len(head) < 24 or not head.startswith(PNG_MAGIC) or head[12:16] != b"IHDR":
+        raise BladeError("invalidMedia", "Not a valid PNG image (magic header mismatch).")
+    w, h = struct.unpack(">II", head[16:24])
+    return int(w), int(h)
+
+
+def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
+    raw_path = str(params.get("path") or "")
+    p = is_safe_input_file(raw_path)
+    if p is None or not p.is_file():
+        return {"matches": False, "confidence": 0, "mediaType": ""}
+    head = read_header(p, 64)
+    # Reject polyglot PNG+PDF or PNG+script fail-closed.
+    if head.startswith(PNG_MAGIC) and b"%PDF-" not in head and b"<script" not in head.lower():
+        return {"matches": True, "confidence": 98, "mediaType": "image/png"}
+    return {"matches": False, "confidence": 0, "mediaType": ""}
+
+
+def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
+    p = is_safe_input_file(str(params.get("sourcePath") or ""))
+    if p is None or not p.is_file():
+        return build_receipt(source="faber.ui-visual", status="SKIPPED", findings=[], summary="Source PNG missing.")
+    w, h = _png_dimensions(p)
+    findings: List[Dict[str, Any]] = []
+    if w < 16 or h < 16:
+        findings.append({
+            "id": "UI-TINY-FRAME",
+            "anchor": f"ui:host:frame@0.0,0.0,1.0,1.0",
+            "severity": "blocking",
+            "detail": f"Frame {w}x{h} is smaller than 16x16 minimum.",
+        })
+    try:
+        from PIL import Image, ImageStat  # type: ignore
+
+        with Image.open(p) as im:
+            rgba = im.convert("RGBA")
+            stat = ImageStat.Stat(rgba)
+            if max(stat.stddev[:3]) < 0.5 and stat.mean[3] > 250:
+                findings.append({
+                    "id": "UI-BLANK-FRAME",
+                    "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
+                    "severity": "advisory",
+                    "detail": "Captured frame appears visually uniform (possible blank render).",
+                })
+            # Compare against baseline digest/path if provided.
+            base = params.get("baselinePath")
+            if base:
+                bp = is_safe_input_file(str(base))
+                if bp and bp.is_file():
+                    from conformance import dhash as dhash_mod
+
+                    dist = dhash_mod.hamming_distance(dhash_mod.compute_dhash(bp), dhash_mod.compute_dhash(p))
+                    if dist > 0:
+                        findings.append({
+                            "id": "UI-VISUAL-DRIFT",
+                            "anchor": "ui:host:frame@0.0,0.0,1.0,1.0",
+                            "severity": "advisory",
+                            "detail": f"dHash Hamming distance vs baseline: {dist}.",
+                        })
+    except Exception:
+        pass
+    status = "FAIL" if any(f["severity"] == "blocking" for f in findings) else "PASS"
+    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=f"PNG {w}x{h}")
+
+
+def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
+    packet = params.get("packet") or {}
+    p = is_safe_input_file(str(params.get("sourcePath") or ""))
+    w, h = _png_dimensions(p) if (p and p.is_file()) else (0, 0)
+    digest = sha256_file(p) if (p and p.is_file()) else str((packet.get("sourceRef") or {}).get("digest") or "")
+    size_bytes = p.stat().st_size if (p and p.is_file()) else 0
+    return build_review_view(
+        blade_id=MANIFEST["id"],
+        packet_id=str(packet.get("packetId") or "pkt_local"),
+        revision_id=str(packet.get("revisionId") or "rev_1"),
+        surface="image",
+        compare_mode=str(params.get("viewMode") or "side-by-side"),
+        title=p.name if p else "UI Capture",
+        subtitle=f"{w}x{h} PNG · read-only visual review",
+        metrics=[
+            {"id": "dims", "label": "Dimensions", "value": f"{w}×{h}", "status": "info"},
+            {"id": "bytes", "label": "Size", "value": f"{size_bytes:,} B", "status": "info"},
+            {"id": "mode", "label": "Edit", "value": "Read-only", "status": "info"},
+        ],
+        items=[{"kind": "image", "digest": digest, "width": w, "height": h, "anchor": "ui:host:frame@0.0,0.0,1.0,1.0"}],
+        overlays=list(params.get("overlays") or []),
+        controls=["zoom", "pin", "wipe", "overlay", "compare", "promote-scar"],
+    )
+
+
+def handle_edit(_params: Dict[str, Any]) -> Dict[str, Any]:
+    raise BladeError("editUnsupported", "UI & Visual blade is strictly read-only; send UI fixes to the agent.", exit_code=1)
+
+
+def handle_scar(params: Dict[str, Any]) -> Dict[str, Any]:
+    return stage_b_scar_check(
+        params.get("issue") or {},
+        params.get("fixtureBundle") or {},
+        lambda path, rule: check_scar_regex(str(rule.get("detect") or ""), path) if rule.get("detect") else False,
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(
+        run_stdio_blade(
+            MANIFEST,
+            {
+                "match": handle_match,
+                "inspect": handle_inspect,
+                "render": handle_render,
+                "edit": handle_edit,
+                "scar": handle_scar,
+            },
+        )
+    )

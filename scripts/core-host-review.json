@@ -72,7 +72,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "ff780abacd10fdc1dfb6287cb5849f22689a00b4d2eb8812bc68f3f91cc0ba13"
+    "sha256": "838db53e58ca04d0ac117bce016980040b71db8d2b0678120d08e30df4e16eef"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -287,7 +287,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator.",
     "role": "presentation",
-    "sha256": "a790962ac9d6fb4ec5d3ca2a0ab7805f467e5d0a81309ad13318e26acc8111da"
+    "sha256": "e9fe6986080bcc2a99d2d08998903f2e11db9238ffa0c1326199a1357a92bb1b"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -329,6 +329,11 @@
     "role": "presentation",
     "sha256": "999721cbf34594485772d1254ae2cd9f0430662a12265182c9a28c13500b51b2"
   },
+  "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
+    "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
+    "role": "presentation",
+    "sha256": "52b032048a33893f0871cbba3731d9a12ed880dee2b670e9465c37caf786ddf2"
+  },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
     "role": "adapter",
@@ -342,12 +347,12 @@
   "Sources/FaberApp/Workbench/WorkbenchMetrics.swift": {
     "reason": "Stores visual note measurements.",
     "role": "presentation",
-    "sha256": "acaecd8bfe72e896bfbebbdd1462d4d4826561a7be48a0b9af76d97a6aead350"
+    "sha256": "ea87c41ef76ea3a11f4edb4d32cc4b0045c5fb5e74857d24782fb0250a21cabd"
   },
   "Sources/FaberApp/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data and Codable models. Session resets, class selection and summaries follow shared Workbench policy. Identifies multiple Web tiles by manifest target.",
     "role": "contract",
-    "sha256": "39e2758eee2292cf01dc1708aea281ef5cb1c293b609dfcb912c2458b2d1d7d8"
+    "sha256": "fbc7550095e3999930baf073e9b6300a499521f3f3da9f0383000ce1b105e12b"
   },
   "Sources/FaberApp/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them.",
@@ -377,12 +382,12 @@
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "d3bc0905ca978c1ab0997000100837c8a87a8018b6b065d539615706d0e14b41"
+    "sha256": "29cb8a58bc445d66f8a345862f70c20e1cfb08529e4f2abefaa3f58556da4396"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "581482bf40925ac8ce9b0c1969b9cb2b06bf6bff614287c69d4e72530b81563d"
+    "sha256": "60a304f90671c25ace567ba95553e297159bbe66762b4b01ce9d2bda253d58d4"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -477,7 +482,7 @@
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
     "role": "adapter",
-    "sha256": "b90a3bb7efb8df5cafae2a8b5011f961cf9a4cccdfcc4db20f9896a6d0b3f3e8"
+    "sha256": "c54a0c5c01e222c3a6a593a42e68ef13a92994ef1af94ae6601aabcb4b4ad37f"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
@@ -487,7 +492,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
     "role": "transport",
-    "sha256": "ee4c2871ddf32d4e4b14fe07a62439bc3b14a49c1005eb1d3d32e2c7665134dd"
+    "sha256": "31fe175fce5ddf5f68a4d6c1e1237c373cf05ba352e6806b042218c8a6a11816"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -527,7 +532,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "5860de752f2270f34646f4a6a4bdc8bf2616fa52aa0f7c709dd58ba8b194156b"
+    "sha256": "d41119c810891507d7f4609412ad8e75044fe6d5874e9c3d5e78ec63698177f6"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",
@@ -859,6 +864,11 @@
     "role": "adapter",
     "sha256": "ac3576636c270161d49d41b0fc12ed24d9930617f16b241f4d8f2fea89b16440"
   },
+  "Sources/FaberDaemonCore/BladeRegistry.swift": {
+    "reason": "Discovers built-in, user, and SHA-256 trust-pinned project blades and executes them out-of-process via sanitized stdio JSON-RPC.",
+    "role": "adapter",
+    "sha256": "4fd928842659bbb6369466b6f0be3fe8e8f3e77b39339ee1f9896a928557b2d1"
+  },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
     "role": "adapter",
@@ -902,7 +912,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "bf4ec1133c29a24371acf520b0908eebf1bdf2615b53e6b28f9e2489baa4482f"
+    "sha256": "0209d4657c6584426ac481d50681634e9c74826af88dc37950381f262bb15fe8"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -1034,6 +1044,11 @@
     "role": "adapter",
     "sha256": "a2968c9deeac5d4e1928260e849de0e0f9a68cbe627bedc1a2ca68a37224108c"
   },
+  "Sources/FaberDaemonCore/ReviewServeServer.swift": {
+    "reason": "Loopback 127.0.0.1 HTTP/Range streaming bridge with constant-time 256-bit bearer auth, strict CSP sandbox shell, and MochieAnchorChip event endpoints.",
+    "role": "transport",
+    "sha256": "d030d43d972ae3f4e0337f86ba7a04b8fd3dd058018871c66bfd8ea50025acc3"
+  },
   "Sources/FaberDaemonCore/ReviewStatement.swift": {
     "reason": "Maps statement identifiers to the SQL text supplied by Rust.",
     "role": "contract",
@@ -1043,6 +1058,11 @@
     "reason": "Wraps Rust transaction callbacks, row decoding, parameter lifetimes and service status translation.",
     "role": "adapter",
     "sha256": "c964e93f86e80c902768c1678a1a0939f4f673d87374ca3e36d210a95c676110"
+  },
+  "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
+    "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run CAS patches, and scar promotion while delegating SQL, anchor validation, and silent-mutation gates to Rust.",
+    "role": "adapter",
+    "sha256": "0b2a6a9c27c0c703105d1f86ca6283176691047667541b6433ef7965034ef698"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native health evidence, manages locks and invokes canary effects. Rust decides cache use, proof sufficiency, identity and outcome.",
@@ -1298,6 +1318,11 @@
     "reason": "ImageIO and filesystem probes, Rust viewport, badge and aggregate decisions, native string formatting.",
     "role": "adapter",
     "sha256": "11b57c0ae26a37779e35402585553a1a427c234a7b8b62d5566ce72d8b778d7e"
+  },
+  "Sources/FaberProtocol/ReviewV2Contract.swift": {
+    "reason": "Codable review.v2, review-view.v1, blade.v1, and mochie-anchor-chip.v1 contracts delegating anchor and access checks to Rust C-ABI.",
+    "role": "contract",
+    "sha256": "aa684d72175f2ef12a7aa2236d6c9a82ef2763b55b558ee91366408736db293d"
   },
   "Sources/FaberProtocol/SecretRedactor.swift": {
     "reason": "Runs native regular expressions with the Rust pattern and replacement table, then takes the Rust UTF-8 prefix.",
@@ -1662,7 +1687,7 @@
   "Sources/FaberRust/include/FaberExports.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",
     "role": "contract",
-    "sha256": "2efb40859070b3d06602388d4ed0b353b9c6a4601a20490aabeb962cc63a1d59"
+    "sha256": "3b245b290fefad607e2416f59d629f851f962bc7a88627627e0258187b5d9591"
   },
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
@@ -1708,6 +1733,11 @@
     "reason": "Declares the desktop decisions, typed VNC address and authenticated relay ABI.",
     "role": "contract",
     "sha256": "b8107f51945741720ea2f5726059b0da950fc29013910f8c03cb8aa67d49fb37"
+  },
+  "Sources/FaberRust/include/FaberUniversalReview.h": {
+    "reason": "C-ABI declarations for Universal Artifact Reviewer Rust exports (no executable bodies).",
+    "role": "contract",
+    "sha256": "acb4f10c7fa599a8e6a1e90db479d0af86e07a096e2e274ec54c7b8180f97cf1"
   },
   "Sources/FaberRust/include/FaberUpdatePolicy.h": {
     "reason": "C function declarations and ABI layouts for the Rust bridge.",
@@ -1862,12 +1892,62 @@
   "conformance/asset_gate.py": {
     "reason": "Pillow, SVG and bundle decoding for Rust layer, ink, scale and platform gate outcomes.",
     "role": "adapter",
-    "sha256": "66def6d2ace90918597b8b2084e6cc837099bd10de409473864c62ac0d1d1779"
+    "sha256": "de45c8dbca9d439a6cd533302a339e3f0285430024fded1ddb3ec197d954e197"
   },
   "conformance/audit.py": {
     "reason": "Collects findings and formats Rust occurrence pairing, baseline, provenance and severity decisions.",
     "role": "adapter",
     "sha256": "0c981e72da5668b3d373441d53e23cc6886cbc79aab63d278646af487e6f8a99"
+  },
+  "conformance/blades/__init__.py": {
+    "reason": "Exports shared blade protocol constants and validation helpers.",
+    "role": "contract",
+    "sha256": "ab8b44fa6e16ca70ddd00b80dbc40bafbee5ca259eca60af61a7f5a9b8f27136"
+  },
+  "conformance/blades/code_diff/blade.py": {
+    "reason": "Code & Diff blade parsing unified diffs/source files with secret hygiene checks and reversible line-range patches.",
+    "role": "adapter",
+    "sha256": "41cb565d46fde4e3f8d3b28f7fe47a2da93a71a82049153eb772c47f7c869d7c"
+  },
+  "conformance/blades/doc_v1/blade.py": {
+    "reason": "Document doc.v1 blade parsing Markdown/Mermaid/doc.json/PDF metadata with content-hashed anchors and reversible node patches.",
+    "role": "adapter",
+    "sha256": "52633f3524ce7d2642fcb1774c99b83c9a24c6dbc6b67cb95ed8dfbd354f0cf8"
+  },
+  "conformance/blades/icon_asset/blade.py": {
+    "reason": "Icon & Asset blade wrapping asset_gate.py and reversible dry-run icon.json/faber.json layer patches.",
+    "role": "adapter",
+    "sha256": "24a7082d03f7ce50b2569ecea9365794494d87e11f216103a440aa32365839b5"
+  },
+  "conformance/blades/media/blade.py": {
+    "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
+    "role": "adapter",
+    "sha256": "930bebd076c829254620e68fac162443a71979b089990ada9df50e57dd3f00ec"
+  },
+  "conformance/blades/music_score/blade.py": {
+    "reason": "Music Score blade handling MusicXML, bomb-guarded MXL, MIDI, and Ludus score-v1 with rational beat anchors.",
+    "role": "adapter",
+    "sha256": "a3e339c4a7e5727881ff8c05c2da4688d0e2dcd9f8c8b3a92793c951a128761c"
+  },
+  "conformance/blades/protocol.py": {
+    "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, and Stage B scar helper.",
+    "role": "contract",
+    "sha256": "2ff569464253333ce66f9c39356a3c49f11dbac9e4a4987bf5302d4c30a023f3"
+  },
+  "conformance/blades/sdk.py": {
+    "reason": "Custom Blade SDK CLI for scaffolding, validating, and conformance-testing external stdio blades.",
+    "role": "adapter",
+    "sha256": "3cdd88065faacf6a5f2c29976951334be27208c8fe6123d1dfced92fa1991b1a"
+  },
+  "conformance/blades/ui_visual/blade.py": {
+    "reason": "UI & Visual blade wrapping PNG header/polyglot rejection, dimensions, blank-frame check, and dHash drift.",
+    "role": "adapter",
+    "sha256": "795039c9dead1bacad8fc8f12d0dc7c423a8ddc5d9b7b6a5b300f5252e7eb403"
+  },
+  "conformance/blades/video_timeline/blade.py": {
+    "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",
+    "role": "adapter",
+    "sha256": "f87da49ce0ffa41d5a3c2fcfb7a15d6338c5fb7146f93adfcd0e6ffab221b403"
   },
   "conformance/color_contrast.py": {
     "reason": "Image sampling, color extraction, measured result aggregation and messages using Rust eligibility, metric and threshold outcomes.",
@@ -1917,7 +1997,7 @@
   "conformance/hig_flywheel.py": {
     "reason": "Fixture and YAML edits following Rust candidate selection, probe and promotion rules.",
     "role": "adapter",
-    "sha256": "6232ea22beb500d528c263f7e8b81a31054bd567df8d6fb93332fa391a6d74f8"
+    "sha256": "1e77bcdaae207417aee79cabe73cb19013ee23ab299d4ab8be5ec4e11ba25f39"
   },
   "conformance/provenance.py": {
     "reason": "Walks files, hashes and translates YAML and lock records into Rust schema decisions and reports.",

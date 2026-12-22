@@ -36,8 +36,10 @@ struct ReviewParityTests {
     @Test("The catalog and dispatch agree on operation names, authority and queue selection")
     func catalog() throws {
         #expect(Set(ReviewOp.allCases.map(\.rawValue)) == Set(read + run + humanOnly))
+        let v2Read = ["blades", "packet", "patchPreview"]
+        let v2Run = ["patch"]
         let tools = MCPServer.toolDefinitions(includeOutputSchema: true)
-        for (name, ops, readOnly) in [("faber_review_read", read, true), ("faber_review_run", run, false)] {
+        for (name, ops, readOnly) in [("faber_review_read", read + v2Read, true), ("faber_review_run", run + v2Run, false)] {
             let tool = try #require(tools.first { $0["name"] as? String == name })
             let annotations = try #require(tool["annotations"] as? [String: Bool])
             #expect(annotations["readOnlyHint"] == readOnly)

@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.dev/schemas/faber-review.v2.schema.json",
+  "title": "Faber Universal Review Packet & Action Contract v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "packetId",
+    "outputId",
+    "revisionId",
+    "sequence",
+    "parentRevisionIds",
+    "bladeId",
+    "slot",
+    "round",
+    "sourceRef",
+    "derivedArtifacts",
+    "checkReceipts",
+    "constraints"
+  ],
+  "properties": {
+    "schema": { "const": "review-packet.v2" },
+    "packetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "outputId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "revisionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "sequence": { "type": "integer", "minimum": 1 },
+    "parentRevisionIds": { "type": "array", "items": { "type": "string" } },
+    "bladeId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "slot": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "round": { "type": "integer", "minimum": 1 },
+    "sourceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "digest", "mediaType", "bytes"],
+      "properties": {
+        "kind": { "const": "sha256" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "mediaType": { "type": "string" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "baselineRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revisionId", "digest"],
+      "properties": {
+        "revisionId": { "type": "string" },
+        "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "derivedArtifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "digest", "mediaType"],
+        "properties": {
+          "role": { "type": "string" },
+          "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "mediaType": { "type": "string" },
+          "bytes": { "type": "integer", "minimum": 0 },
+          "stream": { "type": "string" }
+        }
+      }
+    },
+    "checkReceipts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["source", "status", "blocking", "advisory", "digest"],
+        "properties": {
+          "source": { "type": "string" },
+          "status": { "enum": ["PASS", "FAIL", "SKIPPED"] },
+          "blocking": { "type": "integer", "minimum": 0 },
+          "advisory": { "type": "integer", "minimum": 0 },
+          "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        }
+      }
+    },
+    "constraints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "text", "origin", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "text": { "type": "string" },
+          "origin": { "enum": ["human", "spec", "scar"] },
+          "status": { "enum": ["active", "resolved", "waived"] }
+        }
+      }
+    },
+    "metadata": { "type": "object" }
+  }
+}

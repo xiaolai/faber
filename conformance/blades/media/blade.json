@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.media",
+  "version": "1.0.0",
+  "displayName": "Standalone Media",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/media/blade.py"],
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".wav", ".flac", ".aac", ".mp3"],
+    "mediaTypes": ["audio/wav", "audio/flac", "audio/aac", "audio/mpeg"],
+    "magicBytes": ["52494646", "664c6143"],
+    "priority": 85
+  },
+  "anchorSchemes": ["media"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["waveform", "sample-rate"],
+    "edit": false,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 268435456,
+    "maxFolderBytes": 4294967296
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["audio-sample-rate", "clipping-check"]
+}

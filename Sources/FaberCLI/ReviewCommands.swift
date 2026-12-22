@@ -22,6 +22,13 @@ enum ReviewCommands {
         Usage
           faber review describe --json
           faber review open /absolute/path/to/artwork.png --json
+          faber review open /absolute/path/to/artifact.{md,pdf,diff,icon,musicxml,score.json,otio,wav} --json
+          faber review blades --json
+          faber review packet --request '{"outputId":"OUT"}' --json
+          faber review blade init <id> --dir <path> [--name <label>]
+          faber review blade validate <blade.json>
+          faber review blade test <blade-dir> [--sample <file>]
+          faber review serve [--output <id>] [--port <n>] --json
           faber review <op> [--request <json|->] --json
 
         Use - for a single JSON object on stdin (up to 64 KiB). Omit op in the
@@ -29,11 +36,15 @@ enum ReviewCommands {
         The open shorthand creates one automatically. Only a local producer may open
         or revoke access. Agents use outputId and never supply a file path.
 
-        Available operations
+        Available v1 operations
           \(ReviewOp.allCases.map(\.rawValue).joined(separator: ", "))
+
+        Available v2 universal operations (schema: "review.v2")
+          \(ReviewV2Op.allCases.map(\.rawValue).joined(separator: ", "))
 
         Examples
           faber review list --json
+          faber review blades --json
           faber review events --request '{"outputId":"OUTPUT","after":0}' --json
           faber review mark --request '{"operationId":"mark-1","outputId":"OUTPUT","revisionId":"REV","note":"Move higher","x":0.3,"y":0.7}' --json
         """
@@ -43,9 +54,37 @@ enum ReviewCommands {
         if arguments.contains("--help") || arguments.contains("-h") || arguments.first == "help" {
             return .help(subcommand: "review")
         }
-        guard let first = arguments.first, let op = ReviewOp(rawValue: first) else {
+        guard let first = arguments.first else {
             throw Failure.invalid("Missing or unknown review operation.")
         }
+
+        // Custom Blade SDK subcommands: `faber review blade init|validate|test ...`
+        if first == "blade" {
+            return .reviewBlade(args: Array(arguments.dropFirst()))
+        }
+
+        // Mochie Canvas Dual Hosting & browser preview bridge: `faber review serve ...`
+        if first == "serve" {
+            var outputId: String?
+            var port: UInt16 = 0
+            var idx = 1
+            while idx < arguments.count {
+                switch arguments[idx] {
+                case "--output" where idx + 1 < arguments.count:
+                    outputId = arguments[idx + 1]
+                    idx += 2
+                case "--port" where idx + 1 < arguments.count:
+                    port = UInt16(arguments[idx + 1]) ?? 0
+                    idx += 2
+                case "--json":
+                    idx += 1
+                default:
+                    throw Failure.invalid("Unknown serve option '\(arguments[idx])'.")
+                }
+            }
+            return .reviewServe(outputId: outputId, port: port)
+        }
+
         let args = arguments.dropFirst().filter { $0 != "--json" }
         var fields: [String: Any] = [:]
         if args.count == 2, args[0] == "--request" {
@@ -63,13 +102,56 @@ enum ReviewCommands {
                 throw Failure.invalid("Request op must match the review subcommand.")
             }
             fields = object
-        } else if args.count == 1, op == .open, args[0].hasPrefix("/") {
-            fields = ["operationId": UUID().uuidString, "path": args[0]]
+        } else if args.count == 1, first == "open", args[0].hasPrefix("/") {
+            let ext = URL(fileURLWithPath: args[0]).pathExtension.lowercased()
+            if ext == "png" {
+                fields = ["operationId": UUID().uuidString, "path": args[0]]
+            } else {
+                fields = ["schema": "review.v2", "operationId": UUID().uuidString, "path": args[0]]
+            }
         } else if !args.isEmpty {
             throw Failure.invalid("Use --request with one JSON object or - for stdin.")
         }
         fields["op"] = first
+
+        if isV2Fields(fields) {
+            return .reviewV2(try decodeV2(fields))
+        }
         return .review(try decode(fields))
+    }
+
+    static func isV2Fields(_ fields: [String: Any]) -> Bool {
+        if (fields["schema"] as? String) == "review.v2" { return true }
+        if let op = fields["op"] as? String, ReviewOp(rawValue: op) == nil, ReviewV2Op(rawValue: op) != nil {
+            return true
+        }
+        return false
+    }
+
+    static func decodeV2(_ fields: [String: Any], tool: String? = nil) throws -> ReviewV2Request {
+        guard let raw = fields["op"] as? String, let op = ReviewV2Op(rawValue: raw) else {
+            throw Failure.invalid("Missing or unknown review.v2 operation.")
+        }
+        if let tool {
+            let access = op.accessClass
+            guard access != 0 else {
+                throw Failure(.failure("denied", "Only the local producer can run '\(raw)'.",
+                                       recovery: "Run locally from CLI or Faber.app."))
+            }
+            let expected = access == 1 ? "faber_review_read" : "faber_review_run"
+            guard tool == expected else {
+                throw Failure.invalid("Use \(expected) for \(raw).")
+            }
+        }
+        guard JSONSerialization.isValidJSONObject(fields),
+              let data = try? JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes)
+        else { throw Failure.invalid("Expected a JSON object.") }
+        guard data.count <= requestLimit else { throw Failure.invalid("Review request exceeds 64 KiB.") }
+        do {
+            return try JSONDecoder().decode(ReviewV2Request.self, from: data)
+        } catch {
+            throw Failure.invalid("Invalid review.v2 field or type.")
+        }
     }
 
     /// Both transports use the same object, type checks and domain validation.
@@ -119,9 +201,85 @@ enum ReviewCommands {
         }
     }
 
+    static func runV2(_ request: ReviewV2Request) -> CLIOutput {
+        // Offline read-only discovery works even when faberd isn't started yet.
+        if request.op == .blades {
+            let registry = BladeRegistry()
+            let manifests = registry.discover(projectRoot: request.projectRoot.map { URL(fileURLWithPath: $0) }).map(\.manifest)
+            return outputV2(ReviewV2Receipt(blades: manifests))
+        }
+        let client = daemonClientOverride ?? FaberDaemonClient.forEnvironment()
+        do {
+            let result = try client.call("review.v2.run", params: JSONValue(encoding: request), autoLaunch: false)
+            return outputV2(try result.decode(ReviewV2Receipt.self))
+        } catch {
+            // Fall back cleanly to local in-process engine when daemon is offline or older.
+            do {
+                let profile = FaberRuntimeProfile.current
+                let storeURL = profile.dataDir.appendingPathComponent("ledger.sqlite")
+                let artifactRoot = profile.dataDir.appendingPathComponent("artifacts")
+                let ledger = try SQLiteLedger(url: storeURL)
+                let artifacts = ArtifactStore(root: artifactRoot)
+                let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
+                return outputV2(receipt)
+            } catch {
+                return outputV2(.failure("gap", "Unable to execute review.v2 locally: \(error.localizedDescription)"))
+            }
+        }
+    }
+
+    static func runBladeSDK(_ args: [String]) -> CLIOutput {
+        guard let root = BladeRegistry.detectBuiltInRepoRoot() else {
+            return CLIOutput(stdout: "{\"ok\":false,\"code\":\"gap\",\"message\":\"Blade SDK script not found.\"}\n", stderr: "", exitCode: 3)
+        }
+        let script = root.appendingPathComponent("conformance/blades/sdk.py")
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3", script.path] + args
+        let out = Pipe()
+        let err = Pipe()
+        proc.standardOutput = out
+        proc.standardError = err
+        do {
+            try proc.run()
+            proc.waitUntilExit()
+            let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return CLIOutput(stdout: stdout, stderr: stderr, exitCode: proc.terminationStatus)
+        } catch {
+            return CLIOutput(stdout: "", stderr: "\(error.localizedDescription)\n", exitCode: 1)
+        }
+    }
+
+    static func runServe(outputId: String?, port: UInt16) -> CLIOutput {
+        do {
+            let profile = FaberRuntimeProfile.current
+            let ledger = try SQLiteLedger(url: profile.dataDir.appendingPathComponent("ledger.sqlite"))
+            let artifacts = ArtifactStore(root: profile.dataDir.appendingPathComponent("artifacts"))
+            let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+            try engine.ensureSchema()
+            let server = ReviewServeServer(engine: engine, artifacts: artifacts)
+            try server.start(port: port)
+            var desc = server.sessionDescriptor()
+            if let outputId { desc["outputId"] = outputId }
+            let json = (try? CLIRunner.encodeJSON(desc)) ?? "{}"
+            server.stop()
+            return CLIOutput(stdout: json + "\n", stderr: "", exitCode: 0)
+        } catch {
+            return CLIOutput(stdout: "", stderr: "Failed to start review serve bridge: \(error.localizedDescription)\n", exitCode: 1)
+        }
+    }
+
     static func output(_ receipt: ReviewReceipt) -> CLIOutput {
         guard let text = try? CLIRunner.encodeJSON(receipt) else {
             return CLIOutput(stdout: "", stderr: "Failed to encode the review receipt.\n", exitCode: 5)
+        }
+        return CLIOutput(stdout: text + "\n", stderr: "", exitCode: receipt.exitCode)
+    }
+
+    static func outputV2(_ receipt: ReviewV2Receipt) -> CLIOutput {
+        guard let text = try? CLIRunner.encodeJSON(receipt) else {
+            return CLIOutput(stdout: "", stderr: "Failed to encode the review.v2 receipt.\n", exitCode: 5)
         }
         return CLIOutput(stdout: text + "\n", stderr: "", exitCode: receipt.exitCode)
     }

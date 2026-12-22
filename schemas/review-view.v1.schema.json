@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.dev/schemas/review-view.v1.schema.json",
+  "title": "Faber Declarative Review View IR v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "bladeId", "packetId", "revisionId", "surface", "compareMode", "title", "metrics", "overlays", "controls"],
+  "properties": {
+    "schema": { "const": "review-view.v1" },
+    "bladeId": { "type": "string" },
+    "packetId": { "type": "string" },
+    "revisionId": { "type": "string" },
+    "surface": {
+      "enum": ["image", "icon-layers", "document", "diff-hunks", "score-staves", "timeline-lanes", "waveform", "generic"]
+    },
+    "compareMode": { "enum": ["single", "side-by-side", "overlay", "wipe", "a-b-audio", "structural", "playback"] },
+    "title": { "type": "string" },
+    "subtitle": { "type": "string" },
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "label", "value", "status"],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "value": { "type": "string" },
+          "status": { "enum": ["pass", "fail", "skipped", "info"] }
+        }
+      }
+    },
+    "items": { "type": "array", "items": { "type": "object" } },
+    "overlays": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "anchor", "label", "severity"],
+        "properties": {
+          "id": { "type": "string" },
+          "anchor": { "type": "string" },
+          "label": { "type": "string" },
+          "detail": { "type": "string" },
+          "ruleId": { "type": "string" },
+          "severity": { "enum": ["blocking", "advisory", "taste", "info"] }
+        }
+      }
+    },
+    "controls": { "type": "array", "items": { "type": "string" } },
+    "patchPreview": { "type": "object" },
+    "webBundle": { "type": "string" }
+  }
+}

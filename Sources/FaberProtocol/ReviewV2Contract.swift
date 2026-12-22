@@ -1,0 +1,673 @@
+import FaberRust
+import Foundation
+
+// MARK: - Universal Artifact Reviewer v2 Contracts (`review.v2` + `review-view.v1` + `blade.v1`)
+
+public enum ReviewAnchorScheme: String, Codable, CaseIterable, Sendable {
+    case ui
+    case docV1 = "doc.v1"
+    case code
+    case asset
+    case score
+    case video
+    case media
+    case ext
+
+    public static func fromTag(_ tag: UInt32) -> ReviewAnchorScheme? {
+        switch tag {
+        case 1: .ui
+        case 2: .docV1
+        case 3: .code
+        case 4: .asset
+        case 5: .score
+        case 6: .video
+        case 7: .media
+        case 8: .ext
+        default: nil
+        }
+    }
+}
+
+public enum ReviewAnchorValidator {
+    /// Delegates 8-scheme URI syntax, traversal denial, and rational-time validation to Rust `core/anchor`.
+    public static func validate(_ uri: String) -> ReviewAnchorScheme? {
+        let bytes = Array(uri.utf8)
+        guard !bytes.isEmpty else { return nil }
+        let tag = bytes.withUnsafeBufferPointer { buf in
+            faber_anchor_validate_v2(buf.baseAddress, buf.count)
+        }
+        return ReviewAnchorScheme.fromTag(tag)
+    }
+
+    public static func isValidApproval(
+        sameSHA: Bool,
+        sameAnchor: Bool,
+        reanchorState: UInt64,
+        humanActor: Bool
+    ) -> Bool {
+        faber_anchor_approval_valid_v2(
+            sameSHA ? 1 : 0, 1,
+            sameAnchor ? 1 : 0, 1,
+            reanchorState,
+            humanActor ? 1 : 0
+        ) == 1
+    }
+}
+
+public enum ReviewV2Op: String, Codable, CaseIterable, Sendable {
+    case blades
+    case packet
+    case patchPreview
+    case approve
+    case requestChanges
+    case prefer
+    case patch
+    case promoteScar
+    case open
+    case mark
+    case list
+    case context
+
+    public var tag: UInt8 {
+        switch self {
+        case .list: 2
+        case .context: 6
+        case .open: 8
+        case .mark: 13
+        case .blades: 20
+        case .packet: 21
+        case .patchPreview: 22
+        case .approve: 23
+        case .requestChanges: 24
+        case .prefer: 25
+        case .patch: 26
+        case .promoteScar: 27
+        }
+    }
+
+    /// `0=local-only`, `1=faber_review_read`, `2=faber_review_run`.
+    public var accessClass: UInt8 { faber_review_v2_op_access(tag) }
+    public var isReadOnly: Bool { accessClass == 1 }
+    public var isLocalOnly: Bool { accessClass == 0 }
+}
+
+public enum ReviewCheckStatus: String, Codable, Sendable {
+    case pass = "PASS"
+    case fail = "FAIL"
+    case skipped = "SKIPPED"
+}
+
+public struct ReviewArtifactRef: Codable, Equatable, Sendable {
+    public var kind: String = "sha256"
+    public var digest: String
+    public var mediaType: String
+    public var bytes: Int
+
+    public init(digest: String, mediaType: String, bytes: Int) {
+        self.kind = "sha256"
+        self.digest = digest
+        self.mediaType = mediaType
+        self.bytes = bytes
+    }
+}
+
+public struct ReviewDerivedArtifact: Codable, Equatable, Sendable {
+    public var role: String
+    public var digest: String
+    public var mediaType: String
+    public var bytes: Int?
+    public var stream: String?
+
+    public init(role: String, digest: String, mediaType: String, bytes: Int? = nil, stream: String? = nil) {
+        self.role = role
+        self.digest = digest
+        self.mediaType = mediaType
+        self.bytes = bytes
+        self.stream = stream
+    }
+}
+
+public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
+    public var source: String
+    public var status: ReviewCheckStatus
+    public var blocking: Int
+    public var advisory: Int
+    public var digest: String
+    public var summary: String?
+
+    public init(source: String, status: ReviewCheckStatus, blocking: Int, advisory: Int, digest: String, summary: String? = nil) {
+        self.source = source
+        self.status = status
+        self.blocking = blocking
+        self.advisory = advisory
+        self.digest = digest
+        self.summary = summary
+    }
+}
+
+public struct ReviewConstraintV2: Codable, Equatable, Sendable {
+    public var id: String
+    public var text: String
+    public var origin: String
+    public var status: String
+
+    public init(id: String, text: String, origin: String = "human", status: String = "active") {
+        self.id = id
+        self.text = text
+        self.origin = origin
+        self.status = status
+    }
+}
+
+public struct ReviewPacketV2: Codable, Equatable, Sendable {
+    public var schema: String = "review-packet.v2"
+    public var packetId: String
+    public var outputId: String
+    public var revisionId: String
+    public var sequence: Int
+    public var parentRevisionIds: [String]
+    public var bladeId: String
+    public var slot: String
+    public var round: Int
+    public var sourceRef: ReviewArtifactRef
+    public var sourceTitle: String?
+    public var derivedArtifacts: [ReviewDerivedArtifact]
+    public var checkReceipts: [ReviewCheckReceiptV2]
+    public var constraints: [ReviewConstraintV2]
+
+    public init(
+        packetId: String,
+        outputId: String,
+        revisionId: String,
+        sequence: Int,
+        parentRevisionIds: [String] = [],
+        bladeId: String,
+        slot: String = "main",
+        round: Int = 1,
+        sourceRef: ReviewArtifactRef,
+        sourceTitle: String? = nil,
+        derivedArtifacts: [ReviewDerivedArtifact] = [],
+        checkReceipts: [ReviewCheckReceiptV2] = [],
+        constraints: [ReviewConstraintV2] = []
+    ) {
+        self.schema = "review-packet.v2"
+        self.packetId = packetId
+        self.outputId = outputId
+        self.revisionId = revisionId
+        self.sequence = sequence
+        self.parentRevisionIds = parentRevisionIds
+        self.bladeId = bladeId
+        self.slot = slot
+        self.round = round
+        self.sourceRef = sourceRef
+        self.sourceTitle = sourceTitle
+        self.derivedArtifacts = derivedArtifacts
+        self.checkReceipts = checkReceipts
+        self.constraints = constraints
+    }
+}
+
+public struct ReviewAnchorRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { anchorId }
+    public var anchorId: String
+    public var outputId: String
+    public var packetId: String
+    public var revisionId: String
+    public var scheme: String
+    public var uri: String
+    public var note: String
+    public var kind: String // "taste" | "ruleViolation"
+    public var status: String // "open" | "resolved" | "scar"
+    public var createdAtMs: Int64
+
+    public init(
+        anchorId: String,
+        outputId: String,
+        packetId: String,
+        revisionId: String,
+        scheme: String,
+        uri: String,
+        note: String,
+        kind: String = "taste",
+        status: String = "open",
+        createdAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.anchorId = anchorId
+        self.outputId = outputId
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.scheme = scheme
+        self.uri = uri
+        self.note = note
+        self.kind = kind
+        self.status = status
+        self.createdAtMs = createdAtMs
+    }
+}
+
+public struct ReviewPatchRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { patchId }
+    public var patchId: String
+    public var outputId: String
+    public var baseRevisionId: String
+    public var baseDigest: String
+    public var candidateDigest: String?
+    public var anchorUri: String
+    public var opName: String
+    public var dryRun: Bool
+    public var committed: Bool
+    public var mutatedSource: Bool
+    public var previewSummary: String
+    public var beforeSnippet: String?
+    public var afterSnippet: String?
+
+    public init(
+        patchId: String,
+        outputId: String,
+        baseRevisionId: String,
+        baseDigest: String,
+        candidateDigest: String? = nil,
+        anchorUri: String,
+        opName: String,
+        dryRun: Bool = true,
+        committed: Bool = false,
+        mutatedSource: Bool = false,
+        previewSummary: String,
+        beforeSnippet: String? = nil,
+        afterSnippet: String? = nil
+    ) {
+        self.patchId = patchId
+        self.outputId = outputId
+        self.baseRevisionId = baseRevisionId
+        self.baseDigest = baseDigest
+        self.candidateDigest = candidateDigest
+        self.anchorUri = anchorUri
+        self.opName = opName
+        self.dryRun = dryRun
+        self.committed = committed
+        self.mutatedSource = mutatedSource
+        self.previewSummary = previewSummary
+        self.beforeSnippet = beforeSnippet
+        self.afterSnippet = afterSnippet
+    }
+}
+
+public struct ReviewScarRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { scarId }
+    public var scarId: String
+    public var outputId: String
+    public var bladeId: String
+    public var issueId: String
+    public var ruleTier: String // "project_rule" | "spec_rule"
+    public var ruleId: String
+    public var status: String // "CANDIDATE" | "PROMOTABLE" | "PROMOTED" | "REJECTED" | "ADVISORY" | "STALE_CITATION"
+    public var detail: String
+    public var appliedTo: String?
+
+    public init(
+        scarId: String,
+        outputId: String,
+        bladeId: String,
+        issueId: String,
+        ruleTier: String,
+        ruleId: String,
+        status: String,
+        detail: String,
+        appliedTo: String? = nil
+    ) {
+        self.scarId = scarId
+        self.outputId = outputId
+        self.bladeId = bladeId
+        self.issueId = issueId
+        self.ruleTier = ruleTier
+        self.ruleId = ruleId
+        self.status = status
+        self.detail = detail
+        self.appliedTo = appliedTo
+    }
+}
+
+public struct ReviewDecisionRecord: Codable, Equatable, Identifiable, Sendable {
+    public var id: String { decisionId }
+    public var decisionId: String
+    public var outputId: String
+    public var packetId: String
+    public var revisionId: String
+    public var action: String // "approve" | "requestChanges" | "prefer"
+    public var actor: String
+    public var note: String
+    public var round: Int
+    public var createdAtMs: Int64
+
+    public init(
+        decisionId: String,
+        outputId: String,
+        packetId: String,
+        revisionId: String,
+        action: String,
+        actor: String = "human",
+        note: String = "",
+        round: Int = 1,
+        createdAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
+    ) {
+        self.decisionId = decisionId
+        self.outputId = outputId
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.action = action
+        self.actor = actor
+        self.note = note
+        self.round = round
+        self.createdAtMs = createdAtMs
+    }
+}
+
+public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
+    public struct Transport: Codable, Equatable, Sendable {
+        public var kind: String
+        public var command: [String]?
+        public var timeoutMs: Int?
+    }
+    public struct MatchRules: Codable, Equatable, Sendable {
+        public var extensions: [String]?
+        public var mediaTypes: [String]?
+        public var magicBytes: [String]?
+        public var filenamePatterns: [String]?
+        public var priority: Int
+    }
+    public struct Capabilities: Codable, Equatable, Sendable {
+        public var inspect: Bool
+        public var renderIR: String
+        public var renderWebBundle: String?
+        public var diff: [String]?
+        public var edit: Bool
+        public var scar: Bool
+        public var stream: Bool
+    }
+    public struct QuotaPolicy: Codable, Equatable, Sendable {
+        public var maxArtifactBytes: UInt64
+        public var maxFolderBytes: UInt64
+    }
+    public struct Permissions: Codable, Equatable, Sendable {
+        public var fs: String
+        public var network: Bool
+        public var exec: Bool
+    }
+
+    public var schemaVersion: String
+    public var id: String
+    public var version: String
+    public var displayName: String
+    public var transport: Transport
+    public var match: MatchRules
+    public var anchorSchemes: [String]
+    public var capabilities: Capabilities
+    public var quotaPolicy: QuotaPolicy
+    public var permissions: Permissions
+    public var conformanceProfiles: [String]?
+}
+
+// MARK: - Declarative View IR (`review-view.v1`)
+
+public struct ReviewViewMetric: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var label: String
+    public var value: String
+    public var status: String // "pass" | "fail" | "skipped" | "info"
+
+    public init(id: String, label: String, value: String, status: String) {
+        self.id = id
+        self.label = label
+        self.value = value
+        self.status = status
+    }
+}
+
+public struct ReviewViewOverlay: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var anchor: String
+    public var label: String
+    public var detail: String?
+    public var ruleId: String?
+    public var severity: String // "blocking" | "advisory" | "taste" | "info"
+
+    public init(id: String, anchor: String, label: String, detail: String? = nil, ruleId: String? = nil, severity: String = "taste") {
+        self.id = id
+        self.anchor = anchor
+        self.label = label
+        self.detail = detail
+        self.ruleId = ruleId
+        self.severity = severity
+    }
+}
+
+public struct ReviewViewIR: Codable, Equatable, Sendable {
+    public var schema: String = "review-view.v1"
+    public var bladeId: String
+    public var packetId: String
+    public var revisionId: String
+    public var surface: String
+    public var compareMode: String
+    public var title: String
+    public var subtitle: String?
+    public var metrics: [ReviewViewMetric]
+    public var items: [[String: JSONValue]]
+    public var overlays: [ReviewViewOverlay]
+    public var controls: [String]
+    public var patchPreview: [String: JSONValue]?
+    public var webBundle: String?
+
+    public init(
+        bladeId: String,
+        packetId: String,
+        revisionId: String,
+        surface: String,
+        compareMode: String,
+        title: String,
+        subtitle: String? = nil,
+        metrics: [ReviewViewMetric] = [],
+        items: [[String: JSONValue]] = [],
+        overlays: [ReviewViewOverlay] = [],
+        controls: [String] = [],
+        patchPreview: [String: JSONValue]? = nil,
+        webBundle: String? = nil
+    ) {
+        self.schema = "review-view.v1"
+        self.bladeId = bladeId
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.surface = surface
+        self.compareMode = compareMode
+        self.title = title
+        self.subtitle = subtitle
+        self.metrics = metrics
+        self.items = items
+        self.overlays = overlays
+        self.controls = controls
+        self.patchPreview = patchPreview
+        self.webBundle = webBundle
+    }
+}
+
+/// Bidirectional `Left Chat ↔ Right Faber Reviewer` anchor chip payload for Mochie Canvas hosting.
+public struct MochieAnchorChip: Codable, Equatable, Sendable {
+    public var schema: String = "mochie-anchor-chip.v1"
+    public var packetId: String
+    public var revisionId: String
+    public var bladeId: String
+    public var anchor: String
+    public var excerpt: String
+    public var note: String?
+
+    public init(packetId: String, revisionId: String, bladeId: String, anchor: String, excerpt: String, note: String? = nil) {
+        self.schema = "mochie-anchor-chip.v1"
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.bladeId = bladeId
+        self.anchor = anchor
+        self.excerpt = excerpt
+        self.note = note
+    }
+}
+
+public struct ReviewV2Request: Codable, Equatable, Sendable {
+    public var schema: String? = "review.v2"
+    public var op: ReviewV2Op
+    public var operationId: String?
+    public var outputId: String?
+    public var packetId: String?
+    public var revisionId: String?
+    public var issueId: String?
+    public var bladeId: String?
+    public var path: String?
+    public var anchor: String?
+    public var note: String?
+    public var kind: String?
+    public var dryRun: Bool?
+    public var confirm: Bool?
+    public var baseDigest: String?
+    public var patchOp: String?
+    public var patchParams: [String: JSONValue]?
+    public var ruleTier: String?
+    public var ruleId: String?
+    public var detect: String?
+    public var rationale: String?
+    public var projectRoot: String?
+    public var officialCitation: String?
+    public var citationSha256: String?
+    public var badPath: String?
+    public var goodPath: String?
+    public var cleanPath: String?
+    public var apply: Bool?
+    public var viewMode: String?
+
+    public init(
+        op: ReviewV2Op,
+        operationId: String? = nil,
+        outputId: String? = nil,
+        packetId: String? = nil,
+        revisionId: String? = nil,
+        issueId: String? = nil,
+        bladeId: String? = nil,
+        path: String? = nil,
+        anchor: String? = nil,
+        note: String? = nil,
+        kind: String? = nil,
+        dryRun: Bool? = nil,
+        confirm: Bool? = nil,
+        baseDigest: String? = nil,
+        patchOp: String? = nil,
+        patchParams: [String: JSONValue]? = nil,
+        ruleTier: String? = nil,
+        ruleId: String? = nil,
+        detect: String? = nil,
+        rationale: String? = nil,
+        projectRoot: String? = nil,
+        officialCitation: String? = nil,
+        citationSha256: String? = nil,
+        badPath: String? = nil,
+        goodPath: String? = nil,
+        cleanPath: String? = nil,
+        apply: Bool? = nil,
+        viewMode: String? = nil
+    ) {
+        self.schema = "review.v2"
+        self.op = op
+        self.operationId = operationId
+        self.outputId = outputId
+        self.packetId = packetId
+        self.revisionId = revisionId
+        self.issueId = issueId
+        self.bladeId = bladeId
+        self.path = path
+        self.anchor = anchor
+        self.note = note
+        self.kind = kind
+        self.dryRun = dryRun
+        self.confirm = confirm
+        self.baseDigest = baseDigest
+        self.patchOp = patchOp
+        self.patchParams = patchParams
+        self.ruleTier = ruleTier
+        self.ruleId = ruleId
+        self.detect = detect
+        self.rationale = rationale
+        self.projectRoot = projectRoot
+        self.officialCitation = officialCitation
+        self.citationSha256 = citationSha256
+        self.badPath = badPath
+        self.goodPath = goodPath
+        self.cleanPath = cleanPath
+        self.apply = apply
+        self.viewMode = viewMode
+    }
+}
+
+public struct ReviewV2Receipt: Codable, Equatable, Sendable {
+    public var schema: String = "review.v2"
+    public var ok: Bool
+    public var code: String
+    public var message: String
+    public var retry: Bool
+    public var recovery: String
+    public var blades: [BladeManifestV1]
+    public var packet: ReviewPacketV2?
+    public var packets: [ReviewPacketV2]
+    public var view: ReviewViewIR?
+    public var anchors: [ReviewAnchorRecord]
+    public var decisions: [ReviewDecisionRecord]
+    public var patch: ReviewPatchRecord?
+    public var patches: [ReviewPatchRecord]
+    public var scar: ReviewScarRecord?
+    public var scars: [ReviewScarRecord]
+    public var anchorChip: MochieAnchorChip?
+    public var repairHint: String?
+
+    public init(
+        ok: Bool = true,
+        code: String = "ok",
+        message: String = "",
+        retry: Bool = false,
+        recovery: String = "",
+        blades: [BladeManifestV1] = [],
+        packet: ReviewPacketV2? = nil,
+        packets: [ReviewPacketV2] = [],
+        view: ReviewViewIR? = nil,
+        anchors: [ReviewAnchorRecord] = [],
+        decisions: [ReviewDecisionRecord] = [],
+        patch: ReviewPatchRecord? = nil,
+        patches: [ReviewPatchRecord] = [],
+        scar: ReviewScarRecord? = nil,
+        scars: [ReviewScarRecord] = [],
+        anchorChip: MochieAnchorChip? = nil,
+        repairHint: String? = nil
+    ) {
+        self.schema = "review.v2"
+        self.ok = ok
+        self.code = code
+        self.message = message
+        self.retry = retry
+        self.recovery = recovery
+        self.blades = blades
+        self.packet = packet
+        self.packets = packets
+        self.view = view
+        self.anchors = anchors
+        self.decisions = decisions
+        self.patch = patch
+        self.patches = patches
+        self.scar = scar
+        self.scars = scars
+        self.anchorChip = anchorChip
+        self.repairHint = repairHint
+    }
+
+    public static func failure(_ code: String, _ message: String, retry: Bool = false, recovery: String = "") -> Self {
+        Self(ok: false, code: code, message: message, retry: retry, recovery: recovery)
+    }
+
+    public var exitCode: Int32 {
+        faber_review_exit_v1(ok, code == "invalidRequest" || code == "invalid",
+                             code == "gap", code == "conflict")
+    }
+}

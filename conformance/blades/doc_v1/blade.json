@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.doc-v1",
+  "version": "1.0.0",
+  "displayName": "Document (doc.v1)",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/doc_v1/blade.py"],
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".md", ".markdown", ".mmd", ".pdf", ".doc.json"],
+    "mediaTypes": ["text/markdown", "text/vnd.mermaid", "application/pdf", "application/vnd.faber.doc+json"],
+    "magicBytes": ["255044462d"],
+    "priority": 90
+  },
+  "anchorSchemes": ["doc.v1"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural", "semantic-ast"],
+    "edit": true,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 134217728,
+    "maxFolderBytes": 2147483648
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["doc-v1-ast", "heading-hierarchy", "mermaid-balance", "pdf-safety"]
+}

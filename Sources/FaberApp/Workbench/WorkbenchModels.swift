@@ -70,12 +70,13 @@ enum WorkbenchCompareKind: String, CaseIterable, Hashable {
     case browsers = "Browsers"
 }
 
-/// Four Stage Lenses in Faber Workbench (`⌘1`, `⌘2`, `⌘3`, `⌘4` / `⇧⌘I`).
+/// Five Stage Lenses in Faber Workbench (`⌘1`–`⌘5` / `⇧⌘I`).
 enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
     case focus
     case compare
     case review
     case icon
+    case artifacts
 
     var id: String { rawValue }
 
@@ -85,6 +86,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .compare: "Compare"
         case .review: "Review"
         case .icon: "App Icon"
+        case .artifacts: "Artifacts"
         }
     }
 
@@ -94,6 +96,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .compare: "rectangle.split.2x1"
         case .review: "square.grid.3x2"
         case .icon: "app.dashed"
+        case .artifacts: "doc.viewfinder"
         }
     }
 
@@ -103,6 +106,7 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .compare: "2"
         case .review: "3"
         case .icon: "4"
+        case .artifacts: "5"
         }
     }
 }

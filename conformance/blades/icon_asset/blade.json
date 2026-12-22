@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.icon-asset",
+  "version": "1.0.0",
+  "displayName": "Icon & Asset",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/icon_asset/blade.py"],
+    "timeoutMs": 15000
+  },
+  "match": {
+    "extensions": [".icon", ".icns", ".ico", ".appiconset"],
+    "filenamePatterns": ["icon.json", "faber.json"],
+    "mediaTypes": ["application/vnd.faber.icon+json", "application/vnd.apple.icon"],
+    "priority": 120
+  },
+  "anchorSchemes": ["asset"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural", "optical-ink", "mask-wipe"],
+    "edit": true,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 67108864,
+    "maxFolderBytes": 2147483648
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["apple-dock-ink", "android-safe-circle", "windows-unplated", "linux-hicolor-svg"]
+}

@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.dev/schemas/blade.v1.schema.json",
+  "title": "Faber Blade Manifest v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "version",
+    "displayName",
+    "transport",
+    "match",
+    "anchorSchemes",
+    "capabilities",
+    "quotaPolicy",
+    "permissions"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "1.0" },
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{1,63}$" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$" },
+    "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "transport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["builtin", "stdio-jsonrpc"] },
+        "command": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1
+        },
+        "timeoutMs": { "type": "integer", "minimum": 100, "maximum": 60000 }
+      }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["priority"],
+      "properties": {
+        "extensions": { "type": "array", "items": { "type": "string" } },
+        "mediaTypes": { "type": "array", "items": { "type": "string" } },
+        "magicBytes": { "type": "array", "items": { "type": "string" } },
+        "filenamePatterns": { "type": "array", "items": { "type": "string" } },
+        "priority": { "type": "integer", "minimum": 0, "maximum": 1000 }
+      }
+    },
+    "anchorSchemes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "enum": ["ui", "doc.v1", "code", "asset", "score", "video", "media", "ext"] }
+    },
+    "capabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inspect", "renderIR", "edit", "scar", "stream"],
+      "properties": {
+        "inspect": { "type": "boolean" },
+        "renderIR": { "const": "review-view.v1" },
+        "renderWebBundle": { "type": "string" },
+        "diff": { "type": "array", "items": { "type": "string" } },
+        "edit": { "type": "boolean" },
+        "scar": { "type": "boolean" },
+        "stream": { "type": "boolean" }
+      }
+    },
+    "quotaPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxArtifactBytes", "maxFolderBytes"],
+      "properties": {
+        "maxArtifactBytes": { "type": "integer", "minimum": 1024 },
+        "maxFolderBytes": { "type": "integer", "minimum": 1024 }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fs", "network", "exec"],
+      "properties": {
+        "fs": { "enum": ["read-packet-only", "none"] },
+        "network": { "type": "boolean" },
+        "exec": { "type": "boolean" }
+      }
+    },
+    "conformanceProfiles": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

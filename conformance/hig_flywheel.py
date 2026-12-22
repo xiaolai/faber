@@ -39,7 +39,14 @@ def _quote(value: Any) -> str:
 
 
 def _emit_yaml(payload: Dict[str, Any]) -> str:
-    lines = [f"{key}: {_quote(payload.get(key))}" for key in (
+    keys = (
+        "id", "rule_id", "platform", "tier", "rule_tier", "blade_id",
+        "origin_issue_id", "rationale", "confidence", "title",
+        "official_citation", "citation_sha256", "observed_sha256",
+        "threshold", "since", "until", "native_fix", "golden_snippet",
+        "detect", "bad", "good", "clean", "note", "status",
+    )
+    lines = [f"{key}: {_quote(payload.get(key))}" for key in keys if payload.get(key) not in ("", None) or key in (
         "id", "rule_id", "platform", "tier", "confidence", "title",
         "official_citation", "citation_sha256", "observed_sha256",
         "threshold", "since", "until", "native_fix", "golden_snippet",
@@ -87,9 +94,15 @@ def learn(
     golden_snippet: str = "",
     detect: str = "",
     confidence: str = "measured",
+    rule_tier: str = "spec_rule",
+    blade_id: str = "",
+    origin_issue_id: str = "",
+    rationale: str = "",
 ) -> Dict[str, Any]:
     if not evaluate("scar-id", quote(scar_id or "") or "-"):
         raise ValueError("Scar id must be a short token.")
+    if rule_tier not in ("spec_rule", "project_rule"):
+        raise ValueError("rule_tier must be 'spec_rule' or 'project_rule'.")
     inbox.mkdir(parents=True, exist_ok=True)
     bundle = inbox / scar_id
     bundle.mkdir(parents=True, exist_ok=True)
@@ -101,6 +114,10 @@ def learn(
         "rule_id": rule_id,
         "platform": platform,
         "tier": tier,
+        "rule_tier": rule_tier,
+        "blade_id": blade_id,
+        "origin_issue_id": origin_issue_id,
+        "rationale": rationale,
         "confidence": confidence,
         "title": title or note,
         "official_citation": official_citation,
@@ -148,14 +165,139 @@ def _static_hits(root: Path, pattern: str) -> bool:
     return False
 
 
+def _blade_scar_check(blade_id: str, rule: Dict[str, Any], bad: Path, good: Path, clean: Optional[Path]) -> Dict[str, Any]:
+    blade_map = {
+        "faber.ui-visual": "ui_visual",
+        "faber.icon-asset": "icon_asset",
+        "faber.doc-v1": "doc_v1",
+        "faber.code-diff": "code_diff",
+        "ludus.music-score": "music_score",
+        "faber.video-timeline": "video_timeline",
+        "faber.media": "media",
+    }
+    sub = blade_map.get(blade_id)
+    if not sub:
+        return {"ok": False, "status": "REJECTED", "detail": f"Unknown blade_id '{blade_id}'."}
+    script = _ROOT / "conformance" / "blades" / sub / "blade.py"
+    if not script.is_file():
+        return {"ok": False, "status": "REJECTED", "detail": f"Missing blade entrypoint for '{blade_id}'."}
+    import subprocess
+    req = json.dumps({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "scar",
+        "params": {
+            "issue": {"id": rule.get("origin_issue_id") or "", "ruleId": rule.get("rule_id") or ""},
+            "fixtureBundle": {
+                "mode": "check",
+                "rule": rule,
+                "badPath": str(bad),
+                "goodPath": str(good),
+                "cleanPath": str(clean) if clean else "",
+            },
+        },
+    }) + "\n"
+    proc = subprocess.run([sys.executable, str(script)], input=req, text=True, capture_output=True, timeout=15, check=False)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {"ok": False, "status": "REJECTED", "detail": proc.stderr.strip() or "Blade scar check failed."}
+    payload = json.loads(proc.stdout.splitlines()[0])
+    if "error" in payload:
+        return {"ok": False, "status": "REJECTED", "detail": str(payload["error"].get("message") or "Blade error")}
+    return payload["result"]
+
+
+def _append_project_rule(rules_path: Path, candidate: Dict[str, Any]) -> None:
+    rules_path.parent.mkdir(parents=True, exist_ok=True)
+    block = (
+        "schema_version: \"1.0\"\n"
+        "rule_tier: \"project_rule\"\n"
+        f"id: {_quote(candidate.get('id'))}\n"
+        f"rule_id: {_quote(candidate.get('rule_id'))}\n"
+        f"blade_id: {_quote(candidate.get('blade_id'))}\n"
+        f"tier: {_quote(candidate.get('tier'))}\n"
+        f"platform: {_quote(candidate.get('platform') or 'all')}\n"
+        f"title: {_quote(candidate.get('title') or candidate.get('rule_id'))}\n"
+        f"origin_issue_id: {_quote(candidate.get('origin_issue_id') or '')}\n"
+        f"rationale: {_quote(candidate.get('rationale') or candidate.get('note') or '')}\n"
+        f"detect: {_quote(candidate.get('detect') or '')}\n"
+        f"threshold: {_quote(candidate.get('threshold') or '')}\n"
+    )
+    rules_path.write_text(block, encoding="utf-8")
+
+
 def promote(
     scar_id: str,
     *,
     inbox: Path,
     apply: bool = False,
     rules_path: Optional[Path] = None,
+    project_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     candidate = _load_candidate(inbox, scar_id)
+    rule_tier = str(candidate.get("rule_tier") or "spec_rule")
+    if rule_tier not in ("spec_rule", "project_rule"):
+        return _result(candidate, False, "REJECTED", f"Invalid rule_tier '{rule_tier}'.", 1)
+
+    tier = str(candidate.get("tier") or "")
+    pattern = str(candidate.get("detect") or "")
+    bundle = inbox / scar_id
+    platform = str(candidate.get("platform") or "macos")
+    rule_id = str(candidate.get("rule_id") or "")
+    bad = bundle / str(candidate.get("bad") or "bad")
+    good = bundle / str(candidate.get("good") or "good")
+    clean_name = candidate.get("clean") or ""
+    clean = bundle / str(clean_name) if clean_name else None
+
+    if rule_tier == "project_rule":
+        # Project-local taste rules skip external official_citation, but MUST still pass Stage B.
+        if not rule_id:
+            return _result(candidate, False, "REJECTED", "Missing required field: rule_id", 1)
+        if tier == "blade":
+            blade_id = str(candidate.get("blade_id") or "")
+            verdict = _blade_scar_check(blade_id, candidate, bad, good, clean)
+            if not verdict.get("ok"):
+                return _result(candidate, False, str(verdict.get("status") or "REJECTED"), str(verdict.get("detail") or "Stage B failed."), 1)
+        elif tier == "static":
+            if not pattern:
+                return _result(candidate, False, "REJECTED", "Static project scars need a detect pattern.", 1)
+            bad_hit = _static_hits(bad, pattern)
+            good_hit = bad_hit and _static_hits(good, pattern)
+            has_clean = clean is not None and any(clean.rglob("*"))
+            clean_hit = evaluate("clean-probe", has_clean, bad_hit, good_hit) and _static_hits(clean, pattern)
+            action = evaluate("promote", bad_hit, good_hit, has_clean, clean_hit, False, False)
+            if action < 4:
+                msgs = ("bad fixture did not match the detect pattern.", "good fixture still matches the detect pattern.",
+                        "A clean corpus is required for 0 false positives.", "clean corpus false positive: detect pattern matched.")
+                return _result(candidate, False, "REJECTED", msgs[action], 1)
+        elif tier == "assets":
+            bad_ids = _asset_ids(bad, platform)
+            good_ids = _asset_ids(good, platform)
+            bad_hit, good_hit = rule_id in bad_ids, bool(good_ids)
+            has_clean = clean is not None and clean.exists()
+            clean_ids = _asset_ids(clean, platform) if evaluate("clean-probe", has_clean, bad_hit, good_hit) else []
+            clean_hit = bool(clean_ids)
+            action = evaluate("promote", bad_hit, good_hit, has_clean, clean_hit, False, False)
+            if action < 4:
+                msgs = (f"bad fixture did not fail {rule_id} (got {bad_ids})", f"good fixture failed: {good_ids}",
+                        "A clean corpus is required for 0 false positives.", f"clean corpus false positives: {clean_ids}")
+                return _result(candidate, False, "REJECTED", msgs[action], 1)
+        else:
+            return _result(candidate, False, "REJECTED", f"Unsupported tier '{tier}'.", 1)
+        applied = ""
+        if apply:
+            dest = rules_path
+            if dest is None and project_root is not None:
+                blade_slug = str(candidate.get("blade_id") or platform).replace("/", "_")
+                dest = project_root / ".faber" / "scars" / blade_slug / f"{scar_id}.yaml"
+            if dest is None:
+                return _result(candidate, False, "REJECTED", "--apply for project_rule requires --rules or --project-root.", 1)
+            _append_project_rule(dest, candidate)
+            applied = str(dest)
+        _mark(Path(candidate["_path"]), "promoted" if apply else "promotable")
+        res = _result(candidate, apply, "PROMOTED" if apply else "PROMOTABLE", "Stage B gate passed (project_rule).", 0, applied)
+        res["ruleTier"] = "project_rule"
+        return res
+
     missing = [key for key in REQUIRED if not candidate.get(key)]
     confidence = str(candidate.get("confidence") or "measured")
     citation = str(candidate.get("official_citation") or "")
@@ -164,8 +306,6 @@ def promote(
         candidate.get("observed_sha256"),
         verified=bool(candidate.get("citation_sha256")),
     )
-    tier = str(candidate.get("tier") or "")
-    pattern = str(candidate.get("detect") or "")
     plan = evaluate("candidate-plan", confidence == "advisory", bool(citation), status == "STALE_CITATION",
                     bool(missing), tier == "assets", tier == "static", bool(pattern))
     if plan == 0:
@@ -177,13 +317,6 @@ def promote(
 
     if plan == 6:
         return _result(candidate, False, "REJECTED", "Static scars need a detect pattern.", 1)
-    bundle = inbox / scar_id
-    platform = str(candidate["platform"])
-    rule_id = str(candidate["rule_id"])
-    bad = bundle / str(candidate.get("bad") or "bad")
-    good = bundle / str(candidate.get("good") or "good")
-    clean_name = candidate.get("clean") or ""
-    clean = bundle / str(clean_name) if clean_name else None
 
     if plan == 3:
         bad_ids = _asset_ids(bad, platform)
@@ -289,6 +422,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--golden", default="")
     parser.add_argument("--detect", default="")
     parser.add_argument("--confidence", default="measured")
+    parser.add_argument("--rule-tier", default="spec_rule", choices=("spec_rule", "project_rule"))
+    parser.add_argument("--blade-id", default="")
+    parser.add_argument("--origin-issue-id", default="")
+    parser.add_argument("--rationale", default="")
+    parser.add_argument("--project-root", type=Path)
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--rules", type=Path)
     parser.add_argument("--json", action="store_true")
@@ -304,12 +442,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 citation_sha256=args.citation_sha256, observed_sha256=args.observed_sha256,
                 threshold=args.threshold, since=args.since, native_fix=args.native_fix,
                 golden_snippet=args.golden, detect=args.detect, confidence=args.confidence,
+                rule_tier=args.rule_tier, blade_id=args.blade_id,
+                origin_issue_id=args.origin_issue_id, rationale=args.rationale,
             )
         else:
             scar_id = args.id
             if not scar_id:
                 raise ValueError("--id is required.")
-            report = promote(scar_id, inbox=args.inbox, apply=args.apply, rules_path=args.rules)
+            report = promote(scar_id, inbox=args.inbox, apply=args.apply, rules_path=args.rules, project_root=args.project_root)
     except ValueError as error:
         report = {"schemaVersion": "1.0", "ok": False, "status": "USAGE", "detail": str(error), "exitCode": 2}
     if args.json:

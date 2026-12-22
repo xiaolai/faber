@@ -251,6 +251,12 @@ def discover(root: Path) -> Dict[str, List[Path]]:
         return found
     root_resolved = root.resolve()
     cfg = load_faber_yaml_config(root_resolved)
+    # Preserve the bundle directory segment (e.g. Tonus.icon/) when --path targets a bundle directly.
+    rel_base = (
+        root_resolved.parent
+        if root_resolved.suffix.lower() in (".icon", ".appiconset")
+        else root_resolved
+    )
     web_seen: set[Path] = set()
 
     def add_web(p: Path) -> None:
@@ -260,7 +266,7 @@ def discover(root: Path) -> Dict[str, List[Path]]:
             found["web"].append(p)
 
     for path in walk_files(root_resolved, extra_excludes=cfg["exclude"], manifest_dir=cfg["manifest_dir"]):
-        rel = _rel(path, root_resolved)
+        rel = _rel(path, rel_base)
         family = evaluate("asset-family", quote(rel))
         if family == "manifest":
             for icon_path in _manifest_web_icons(path, root_resolved):

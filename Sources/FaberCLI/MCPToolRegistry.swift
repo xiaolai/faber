@@ -48,9 +48,19 @@ enum MCPToolRegistry {
             .filter(\.enabled)
             .map { CLIOpMapping(command: "design", op: $0.op.rawValue, tool: $0.tool.rawValue) }
         guard profile == .macDesignEnabled || profile == .macDesignPilot else { return design }
-        return design + ReviewOp.allCases.compactMap { op in
+        let v1Mappings = ReviewOp.allCases.compactMap { op in
             reviewTool(for: op).map { CLIOpMapping(command: "review", op: op.rawValue, tool: $0) }
         }
+        let v1Ops = Set(ReviewOp.allCases.map(\.rawValue))
+        let v2Mappings = ReviewV2Op.allCases.compactMap { op -> CLIOpMapping? in
+            guard !v1Ops.contains(op.rawValue) else { return nil }
+            switch op.accessClass {
+            case 1: return CLIOpMapping(command: "review", op: op.rawValue, tool: "faber_review_read")
+            case 2: return CLIOpMapping(command: "review", op: op.rawValue, tool: "faber_review_run")
+            default: return nil
+            }
+        }
+        return design + v1Mappings + v2Mappings
     }
 
     /// Maps `(command, op)` pairs for multi-tool CLI commands in the default active profile.
@@ -144,11 +154,19 @@ enum MCPToolRegistry {
     private static func reviewToolDefinitions() -> [[String: Any]] {
         reviewToolNames.map { name in
             let read = name == "faber_review_read"
-            let ops = ReviewOp.allCases.filter { reviewTool(for: $0) == name }.map(\.rawValue)
+            let v1Ops = ReviewOp.allCases.filter { reviewTool(for: $0) == name }.map(\.rawValue)
+            let v2Ops = ReviewV2Op.allCases.filter {
+                $0.accessClass == (read ? 1 : 2) && !v1Ops.contains($0.rawValue)
+            }.map(\.rawValue)
+            let ops = v1Ops + v2Ops
             var properties: [String: [String: Any]] = [
+                "schema": enumProp(["review.v1", "review.v2"], "Optional review schema selector (defaults to review.v1)."),
                 "op": enumProp(ops, "Review operation."),
                 "outputId": stringProp("Identifier of an output already granted by the producer."),
+                "packetId": stringProp("Optional immutable review.v2 packet identifier."),
                 "revisionId": stringProp("Immutable revision identifier."),
+                "bladeId": stringProp("Optional blade identifier for polymorphic review.v2 calls."),
+                "anchor": stringProp("Optional 8-scheme rational Anchor URI (review.v2)."),
             ]
             if read {
                 properties["after"] = intProp("Events cursor from the previous receipt.", min: 0)
@@ -164,6 +182,7 @@ enum MCPToolRegistry {
                 properties["digest"] = stringProp("Lowercase SHA-256 digest of the delivered PNG.")
                 properties["foreground"] = ["type": "boolean", "description": "Follow only while clients poll status."]
                 properties["zoom"] = numberProp("Review magnification.", min: 1, max: 8)
+                properties["dryRun"] = boolProp("Preview patch without committing (review.v2 defaults to true).", defaultValue: true)
             }
             return tool(
                 name,

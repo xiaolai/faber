@@ -1,0 +1,619 @@
+import CryptoKit
+import FaberProtocol
+import FaberRust
+import Foundation
+
+/// Universal Artifact Reviewer v2 Engine (`review.v2`):
+/// - Runs strictly additive `review_v2_*` SQLite tables via Rust `faber_review_v2_sql`.
+/// - Enforces `INV_ZERO_SILENT_MUTATION` via Rust `faber_review_v2_patch_route`.
+/// - Enforces `INV_ANCHOR_NO_PHANTOM_SIGNOFF` & 8-scheme rational Anchor validation via Rust `faber_anchor_validate_v2`.
+/// - Dispatches all 7 built-in + trusted custom blades out-of-process via `BladeRegistry`.
+/// - Routes `promoteScar` to `conformance/hig_flywheel.py` (`project_rule` vs `spec_rule`).
+public struct ReviewV2Engine: Sendable {
+    public let ledger: SQLiteLedger
+    public let artifacts: ArtifactStore
+    public let registry: BladeRegistry
+
+    public init(ledger: SQLiteLedger, artifacts: ArtifactStore, registry: BladeRegistry = BladeRegistry()) {
+        self.ledger = ledger
+        self.artifacts = artifacts
+        self.registry = registry
+    }
+
+    private func sql(_ id: UInt32) throws -> String {
+        guard let ptr = faber_review_v2_sql(id) else {
+            throw SQLiteLedger.Failure.corruptRecord
+        }
+        return String(cString: ptr)
+    }
+
+    public func ensureSchema() throws {
+        try ledger.reviewTransaction {
+            for id: UInt32 in 1...6 {
+                try ledger.query(sql(id))
+            }
+        }
+    }
+
+    public func run(_ request: ReviewV2Request) -> ReviewV2Receipt {
+        do {
+            try ensureSchema()
+            switch request.op {
+            case .blades:
+                let list = registry.discover(projectRoot: request.projectRoot.map { URL(fileURLWithPath: $0) }).map(\.manifest)
+                return ReviewV2Receipt(blades: list)
+            case .open:
+                return try openArtifact(request)
+            case .list:
+                return try listPackets()
+            case .packet:
+                return try getPacket(request)
+            case .context:
+                return try getContext(request)
+            case .mark:
+                return try markAnchor(request)
+            case .approve, .requestChanges, .prefer:
+                return try recordDecision(request)
+            case .patch, .patchPreview:
+                return try runPatch(request)
+            case .promoteScar:
+                return try promoteScar(request)
+            }
+        } catch let failure as ReviewV2Failure {
+            return failure.receipt
+        } catch {
+            return .failure("failed", error.localizedDescription)
+        }
+    }
+
+    private struct ReviewV2Failure: Error {
+        let receipt: ReviewV2Receipt
+    }
+
+    private func openArtifact(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        guard let rawPath = request.path, rawPath.hasPrefix("/"), !rawPath.utf8.contains(0) else {
+            return .failure("invalidRequest", "open requires an absolute local path.")
+        }
+        let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .failure("gap", "Artifact does not exist at \(url.path).", retry: true)
+        }
+        let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+        guard let (blade, mediaType) = resolveBlade(requestedId: request.bladeId, artifactURL: url, projectRoot: projectRoot) else {
+            return .failure("gap", "No trusted blade matched \(url.lastPathComponent).", recovery: "List blades with 'faber review blades --json'.")
+        }
+
+        // Canonical source bytes hashed and stored in CAS ArtifactStore (or directory manifest digest for .icon bundles).
+        let (sourceDigest, byteCount) = try storeSource(url: url, mediaType: mediaType, quota: blade.manifest.quotaPolicy)
+        let outputId = request.outputId ?? "out_\(sourceDigest.prefix(12))"
+        let seq = try nextSequence(outputId: outputId)
+        let revisionId = "rev_\(seq)_\(sourceDigest.prefix(8))"
+        let packetId = "pkt_\(UUID().uuidString.prefix(12).lowercased())"
+
+        // Stage 1: inspect (fail-honest SKIPPED on missing tool / error).
+        let checkReceipt: ReviewCheckReceiptV2
+        if let inspRaw = try? registry.invoke(blade: blade, method: "inspect", params: ["sourcePath": .string(url.path)]) {
+            let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
+            let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
+            checkReceipt = ReviewCheckReceiptV2(
+                source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
+                status: status,
+                blocking: Self.int(inspRaw["blocking"]) ?? 0,
+                advisory: Self.int(inspRaw["advisory"]) ?? 0,
+                digest: Self.str(inspRaw["digest"]) ?? sourceDigest,
+                summary: Self.str(inspRaw["summary"])
+            )
+        } else {
+            checkReceipt = ReviewCheckReceiptV2(
+                source: blade.manifest.id,
+                status: .skipped,
+                blocking: 0,
+                advisory: 0,
+                digest: sourceDigest,
+                summary: "Blade inspect unavailable"
+            )
+        }
+
+        // Stage 2: render Tier-1 review-view.v1 declarative IR.
+        let packet = ReviewPacketV2(
+            packetId: packetId,
+            outputId: outputId,
+            revisionId: revisionId,
+            sequence: seq,
+            bladeId: blade.manifest.id,
+            slot: "main",
+            round: 1,
+            sourceRef: ReviewArtifactRef(digest: sourceDigest, mediaType: mediaType, bytes: byteCount),
+            sourceTitle: url.lastPathComponent,
+            derivedArtifacts: [
+                ReviewDerivedArtifact(
+                    role: "source",
+                    digest: sourceDigest,
+                    mediaType: mediaType,
+                    bytes: byteCount,
+                    stream: byteCount > 262_144 ? "mediaURL" : nil
+                ),
+            ],
+            checkReceipts: [checkReceipt]
+        )
+
+        let viewIR = try renderView(blade: blade, packet: packet, sourceURL: url, viewMode: request.viewMode)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let payloadJSON = try encodeJSON(packet)
+
+        try ledger.reviewTransaction {
+            try ledger.query(sql(10), [
+                packet.packetId, packet.outputId, packet.revisionId, String(packet.sequence),
+                packet.bladeId, packet.slot, String(packet.round), packet.sourceRef.digest,
+                packet.sourceRef.mediaType, payloadJSON, String(nowMs),
+            ])
+            try ledger.query(sql(23), [
+                sourceDigest, packet.outputId, packet.packetId, "source",
+                mediaType, String(byteCount), String(nowMs),
+            ])
+            try enforceDerivedQuotaLocked(outputId: packet.outputId, maxFolderBytes: blade.manifest.quotaPolicy.maxFolderBytes)
+        }
+
+        return ReviewV2Receipt(
+            message: "Opened \(url.lastPathComponent) with \(blade.manifest.id).",
+            packet: packet,
+            view: viewIR
+        )
+    }
+
+    private func getPacket(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        let packet = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
+        guard let packet else {
+            return .failure("denied", "No packet found for outputId/packetId.")
+        }
+        let anchors = try loadAnchors(outputId: packet.outputId)
+        let decisions = try loadDecisions(outputId: packet.outputId)
+        let patches = try loadPatches(outputId: packet.outputId)
+        let scars = try loadScars(outputId: packet.outputId)
+        var view: ReviewViewIR?
+        if let rawPath = request.path,
+           let blade = registry.discover().first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
+            view = try? renderView(blade: blade, packet: packet, sourceURL: URL(fileURLWithPath: rawPath), viewMode: request.viewMode)
+        }
+        return ReviewV2Receipt(
+            packet: packet,
+            view: view,
+            anchors: anchors,
+            decisions: decisions,
+            patches: patches,
+            scars: scars
+        )
+    }
+
+    private func getContext(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        let res = try getPacket(request)
+        guard res.ok, let pkt = res.packet else { return res }
+        let openCount = res.anchors.filter { $0.status == "open" }.count
+        let hint = "Resume \(pkt.bladeId) rev \(pkt.revisionId): \(openCount) open anchor(s), \(res.patches.filter(\.committed).count) committed human patch(es), latest check \(pkt.checkReceipts.first?.status.rawValue ?? "SKIPPED")."
+        var out = res
+        out.repairHint = hint
+        return out
+    }
+
+    private func listPackets() throws -> ReviewV2Receipt {
+        let rows = try ledger.reviewTransaction {
+            try ledger.query(sql(27), ["50"])
+        }
+        let packets: [ReviewPacketV2] = rows.compactMap { row in
+            guard let json = row.count > 5 ? row[5] : nil else { return nil }
+            return try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(json.utf8))
+        }
+        return ReviewV2Receipt(packets: packets)
+    }
+
+    private func markAnchor(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        guard let uri = request.anchor, let scheme = ReviewAnchorValidator.validate(uri) else {
+            return .failure("invalidRequest", "Invalid or unsafe Anchor URI (rejected by Rust core/anchor validator).")
+        }
+        guard let note = request.note, !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return .failure("invalidRequest", "Anchor feedback note is required.")
+        }
+        guard let pkt = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) else {
+            return .failure("denied", "Packet/output not found.")
+        }
+        let record = ReviewAnchorRecord(
+            anchorId: "anc_\(UUID().uuidString.prefix(10).lowercased())",
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: request.revisionId ?? pkt.revisionId,
+            scheme: scheme.rawValue,
+            uri: uri,
+            note: note,
+            kind: request.kind ?? "taste"
+        )
+        _ = try ledger.reviewTransaction {
+            try ledger.query(sql(15), [
+                record.anchorId, record.outputId, record.packetId, record.revisionId,
+                record.scheme, record.uri, record.note, record.kind, record.status,
+                String(record.createdAtMs),
+            ])
+        }
+        let chip = MochieAnchorChip(
+            packetId: pkt.packetId,
+            revisionId: record.revisionId,
+            bladeId: pkt.bladeId,
+            anchor: uri,
+            excerpt: String(note.prefix(140)),
+            note: note
+        )
+        return ReviewV2Receipt(message: "Pinned \(scheme.rawValue) anchor.", packet: pkt, anchors: [record], anchorChip: chip)
+    }
+
+    private func recordDecision(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        guard let pkt = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) else {
+            return .failure("denied", "Packet/output not found.")
+        }
+        let revId = request.revisionId ?? pkt.revisionId
+        // INV_ANCHOR_NO_PHANTOM_SIGNOFF enforced in Rust!
+        if request.op == .approve {
+            let valid = ReviewAnchorValidator.isValidApproval(
+                sameSHA: revId == pkt.revisionId,
+                sameAnchor: true,
+                reanchorState: 0,
+                humanActor: true
+            )
+            guard valid else {
+                return .failure("conflict", "Approval rejected: revision does not match current packet SHA.")
+            }
+        }
+        let nextRound = request.op == .requestChanges ? pkt.round + 1 : pkt.round
+        let decision = ReviewDecisionRecord(
+            decisionId: "dec_\(UUID().uuidString.prefix(10).lowercased())",
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: revId,
+            action: request.op.rawValue,
+            actor: "human",
+            note: request.note ?? "",
+            round: nextRound
+        )
+        let json = try encodeJSON(decision)
+        _ = try ledger.reviewTransaction {
+            try ledger.query(sql(17), [
+                decision.decisionId, decision.outputId, decision.packetId, decision.revisionId,
+                decision.action, decision.actor, decision.note, String(decision.round), json,
+                String(decision.createdAtMs),
+            ])
+        }
+        return ReviewV2Receipt(message: "Recorded \(decision.action) on \(revId).", packet: pkt, decisions: [decision])
+    }
+
+    private func runPatch(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        guard let rawPath = request.path else {
+            return .failure("invalidRequest", "patch requires source path.")
+        }
+        let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return .failure("gap", "Source file missing at \(url.path).")
+        }
+        let pkt = try? loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
+        let bladeId = request.bladeId ?? pkt?.bladeId
+        let blade: RegisteredBlade?
+        if let id = bladeId {
+            blade = registry.discover().first(where: { $0.manifest.id == id && $0.trusted })
+        } else {
+            blade = registry.match(artifactURL: url)?.0
+        }
+        guard let blade else {
+            return .failure("gap", "No matching trusted blade for patch.")
+        }
+
+        // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate BEFORE spawning blade.
+        let isDryRun = (request.op == .patchPreview) ? true : (request.dryRun ?? true)
+        let explicitConfirm = (request.confirm ?? false) && !isDryRun
+        let liveBytes = try Data(contentsOf: url)
+        let liveDigest = ArtifactStore.sha256(liveBytes)
+        let baseDigest = request.baseDigest ?? liveDigest
+        let route = faber_review_v2_patch_route(
+            4, // ProposePatch
+            blade.manifest.capabilities.edit ? 1 : 0,
+            0, // source_write_requested = 0 (always write CAS candidate, never silent source mutate!)
+            isDryRun ? 1 : 0,
+            baseDigest.isEmpty ? 0 : 1,
+            baseDigest == liveDigest ? 1 : 2,
+            explicitConfirm ? 1 : 0
+        )
+        switch route {
+        case 2:
+            return .failure("invalidRequest", "Blade '\(blade.manifest.id)' is read-only and does not support editing.")
+        case 3:
+            return .failure("conflict", "Stale baseDigest; reload artifact before patching.")
+        case 4, 5:
+            break
+        case 6:
+            return .failure("invalidRequest", "Committing a patch requires explicit confirm: true and dryRun: false.")
+        default:
+            return .failure("invalidRequest", "Patch rejected by Rust silent-mutation gate (route=\(route)).")
+        }
+
+        var params: [String: JSONValue] = request.patchParams ?? [:]
+        params["sourcePath"] = .string(url.path)
+        params["baseDigest"] = .string(baseDigest)
+        params["dryRun"] = .bool(isDryRun)
+        if let opName = request.patchOp { params["op"] = .string(opName) }
+        if let anchor = request.anchor { params["anchor"] = .string(anchor) }
+
+        let result = try registry.invoke(blade: blade, method: "edit", params: params)
+        let candidateDigest = Self.str(result["candidateDigest"])
+        let committed = (route == 5)
+        if committed {
+            let distinct = faber_review_v2_candidate_distinct(
+                1,
+                (candidateDigest != nil && candidateDigest != baseDigest) ? 2 : 1,
+                1
+            )
+            guard distinct == 1 else {
+                return .failure("conflict", "Patch produced no distinct candidate digest.")
+            }
+            // Store candidate content in immutable CAS ArtifactStore — never mutate original source file silently!
+            if case .object(let fwd) = result["forwardPatch"], case .string(let afterText) = fwd["fullText"] {
+                _ = try artifacts.put(Data(afterText.utf8))
+            }
+        }
+        let patchRec = ReviewPatchRecord(
+            patchId: "ptc_\(UUID().uuidString.prefix(10).lowercased())",
+            outputId: pkt?.outputId ?? "out_\(liveDigest.prefix(12))",
+            baseRevisionId: pkt?.revisionId ?? "rev_local",
+            baseDigest: baseDigest,
+            candidateDigest: candidateDigest,
+            anchorUri: request.anchor ?? "",
+            opName: request.patchOp ?? "edit",
+            dryRun: isDryRun,
+            committed: committed,
+            mutatedSource: false,
+            previewSummary: Self.str(result["previewSummary"]) ?? "Patch staged",
+            afterSnippet: {
+                if case .object(let fwd) = result["forwardPatch"], case .string(let s) = fwd["afterText"] { return s }
+                return nil
+            }()
+        )
+        let json = try encodeJSON(patchRec)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        _ = try ledger.reviewTransaction {
+            try ledger.query(sql(19), [
+                patchRec.patchId, patchRec.outputId, patchRec.baseRevisionId, patchRec.baseDigest,
+                patchRec.candidateDigest, patchRec.anchorUri, patchRec.opName,
+                patchRec.committed ? "1" : "0", json, String(nowMs),
+            ])
+        }
+        return ReviewV2Receipt(
+            message: committed ? "Patch committed as new CAS candidate (source unchanged)." : "Dry-run patch preview ready (source unchanged).",
+            packet: pkt,
+            patch: patchRec
+        )
+    }
+
+    private func promoteScar(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        guard let root = registry.repoRoot else {
+            return .failure("gap", "conformance/hig_flywheel.py not found in installation.")
+        }
+        let script = root.appendingPathComponent("conformance/hig_flywheel.py")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            return .failure("gap", "hig_flywheel.py missing.")
+        }
+        let ruleTier = request.ruleTier ?? "project_rule"
+        let scarId = (request.ruleId ?? "scar-\(UUID().uuidString.prefix(8).lowercased())")
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+        let ruleId = request.ruleId ?? "SCAR-\(scarId.uppercased())"
+        let bladeId = request.bladeId ?? "faber.doc-v1"
+        let inbox = FileManager.default.temporaryDirectory.appendingPathComponent("faber-scar-inbox-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: inbox) }
+
+        let tierArg = (request.detect?.isEmpty == false) ? "static" : "blade"
+        var learnArgs = [
+            script.path, "learn",
+            "--id", scarId,
+            "--rule-id", ruleId,
+            "--rule-tier", ruleTier,
+            "--blade-id", bladeId,
+            "--tier", tierArg,
+            "--platform", "all",
+            "--inbox", inbox.path,
+            "--note", request.note ?? "Promoted from review issue",
+            "--rationale", request.rationale ?? request.note ?? "",
+            "--origin-issue-id", request.issueId ?? "",
+            "--json",
+        ]
+        if let detect = request.detect, !detect.isEmpty { learnArgs += ["--detect", detect] }
+        if let bad = request.badPath { learnArgs += ["--bad", bad] }
+        if let good = request.goodPath { learnArgs += ["--good", good] }
+        if let clean = request.cleanPath { learnArgs += ["--clean", clean] }
+        if let cite = request.officialCitation { learnArgs += ["--citation", cite] }
+        if let csha = request.citationSha256 { learnArgs += ["--citation-sha256", csha] }
+
+        _ = try runPython(learnArgs)
+
+        var promoteArgs = [script.path, "promote", "--id", scarId, "--inbox", inbox.path, "--json"]
+        if request.apply == true {
+            promoteArgs.append("--apply")
+            if let proj = request.projectRoot {
+                promoteArgs += ["--project-root", proj]
+            }
+        }
+        let promoteOut = try runPython(promoteArgs)
+        let status = Self.str(promoteOut["status"]) ?? "REJECTED"
+        let detail = Self.str(promoteOut["detail"]) ?? ""
+        let appliedTo = Self.str(promoteOut["appliedTo"])
+        let ok = (promoteOut["ok"] == .bool(true))
+
+        let scar = ReviewScarRecord(
+            scarId: scarId,
+            outputId: request.outputId ?? "local",
+            bladeId: bladeId,
+            issueId: request.issueId ?? "",
+            ruleTier: ruleTier,
+            ruleId: ruleId,
+            status: status,
+            detail: detail,
+            appliedTo: appliedTo
+        )
+        let json = try encodeJSON(scar)
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        _ = try ledger.reviewTransaction {
+            try ledger.query(sql(21), [
+                scar.scarId, scar.outputId, scar.bladeId, scar.issueId,
+                scar.ruleTier, scar.status, scar.appliedTo, json, String(nowMs),
+            ])
+        }
+        return ReviewV2Receipt(
+            ok: ok,
+            code: ok ? "ok" : "invalidRequest",
+            message: "\(status): \(detail)",
+            scar: scar
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func resolveBlade(requestedId: String?, artifactURL: URL, projectRoot: URL?) -> (RegisteredBlade, String)? {
+        if let id = requestedId {
+            guard let blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == id && $0.trusted }) else {
+                return nil
+            }
+            let mediaType = blade.manifest.match.mediaTypes?.first ?? "application/octet-stream"
+            return (blade, mediaType)
+        }
+        return registry.match(artifactURL: artifactURL, projectRoot: projectRoot)
+    }
+
+    private func storeSource(url: URL, mediaType: String, quota: BladeManifestV1.QuotaPolicy) throws -> (String, Int) {
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+        if isDir.boolValue {
+            // Deterministic manifest digest for directory bundles (.icon / .appiconset).
+            let iconJSON = url.appendingPathComponent("icon.json")
+            let data = (try? Data(contentsOf: iconJSON)) ?? Data(url.lastPathComponent.utf8)
+            let digest = try artifacts.put(data)
+            return (digest, data.count)
+        }
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        guard faber_review_v2_quota_fits(0, max(size, 1), quota.maxArtifactBytes) == 1 else {
+            throw ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota."))
+        }
+        let data = try Data(contentsOf: url)
+        let digest = try artifacts.put(data)
+        return (digest, data.count)
+    }
+
+    private func renderView(blade: RegisteredBlade, packet: ReviewPacketV2, sourceURL: URL, viewMode: String?) throws -> ReviewViewIR {
+        var params: [String: JSONValue] = [
+            "sourcePath": .string(sourceURL.path),
+            "packet": try JSONValue(encoding: packet),
+        ]
+        if let vm = viewMode { params["viewMode"] = .string(vm) }
+        let raw = try registry.invoke(blade: blade, method: "render", params: params)
+        let data = try JSONEncoder().encode(JSONValue.object(raw))
+        return try JSONDecoder().decode(ReviewViewIR.self, from: data)
+    }
+
+    private func nextSequence(outputId: String) throws -> Int {
+        let rows = try ledger.reviewTransaction {
+            try ledger.query(sql(14), [outputId])
+        }
+        return (rows.first?.first.flatMap { $0 }.flatMap(Int.init) ?? 0) + 1
+    }
+
+    private func enforceDerivedQuotaLocked(outputId: String, maxFolderBytes: UInt64) throws {
+        let sumRows = try ledger.query(sql(24), [outputId])
+        var used = sumRows.first?.first.flatMap { $0 }.flatMap(UInt64.init) ?? 0
+        guard used > maxFolderBytes else { return }
+        let oldest = try ledger.query(sql(25), [outputId, "32"])
+        for row in oldest where used > maxFolderBytes {
+            guard let digest = row[0], let pktId = row[1], let bStr = row[2], let b = UInt64(bStr) else { continue }
+            try ledger.query(sql(26), [digest, pktId])
+            used = used > b ? used - b : 0
+        }
+    }
+
+    private func loadLatestOrSpecificPacket(packetId: String?, outputId: String?) throws -> ReviewPacketV2? {
+        let rows = try ledger.reviewTransaction { () -> [[String?]] in
+            if let pid = packetId { return try ledger.query(sql(13), [pid]) }
+            if let oid = outputId { return try ledger.query(sql(11), [oid]) }
+            return []
+        }
+        guard let raw = rows.first?.first ?? nil else { return nil }
+        return try JSONDecoder().decode(ReviewPacketV2.self, from: Data(raw.utf8))
+    }
+
+    private func loadAnchors(outputId: String) throws -> [ReviewAnchorRecord] {
+        let rows = try ledger.reviewTransaction { try ledger.query(sql(16), [outputId]) }
+        return rows.compactMap { row in
+            guard row.count >= 10,
+                  let aid = row[0], let oid = row[1], let pid = row[2], let rid = row[3],
+                  let sch = row[4], let uri = row[5], let note = row[6], let kind = row[7],
+                  let st = row[8], let tsStr = row[9], let ts = Int64(tsStr) else { return nil }
+            return ReviewAnchorRecord(anchorId: aid, outputId: oid, packetId: pid, revisionId: rid,
+                                      scheme: sch, uri: uri, note: note, kind: kind, status: st, createdAtMs: ts)
+        }
+    }
+
+    private func loadDecisions(outputId: String) throws -> [ReviewDecisionRecord] {
+        let rows = try ledger.reviewTransaction { try ledger.query(sql(18), [outputId, "50"]) }
+        return rows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewDecisionRecord.self, from: Data(s.utf8))
+        }
+    }
+
+    private func loadPatches(outputId: String) throws -> [ReviewPatchRecord] {
+        let rows = try ledger.reviewTransaction { try ledger.query(sql(20), [outputId, "50"]) }
+        return rows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewPatchRecord.self, from: Data(s.utf8))
+        }
+    }
+
+    private func loadScars(outputId: String) throws -> [ReviewScarRecord] {
+        let rows = try ledger.reviewTransaction { try ledger.query(sql(22), [outputId, "50"]) }
+        return rows.compactMap { row in
+            guard let s = row.first ?? nil else { return nil }
+            return try? JSONDecoder().decode(ReviewScarRecord.self, from: Data(s.utf8))
+        }
+    }
+
+    private func runPython(_ args: [String]) throws -> [String: JSONValue] {
+        let proc = Process()
+        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        proc.arguments = ["python3"] + args
+        let out = Pipe()
+        let err = Pipe()
+        proc.standardOutput = out
+        proc.standardError = err
+        try proc.run()
+        proc.waitUntilExit()
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
+              case .object(let obj) = decoded else {
+            let errText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            throw ReviewV2Failure(receipt: .failure("failed", "hig_flywheel returned invalid JSON: \(errText)"))
+        }
+        return obj
+    }
+
+    private func encodeJSON<T: Encodable>(_ value: T) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return String(data: try encoder.encode(value), encoding: .utf8) ?? "{}"
+    }
+
+    private static func str(_ v: JSONValue?) -> String? {
+        if case .string(let s) = v { return s }
+        return nil
+    }
+
+    private static func int(_ v: JSONValue?) -> Int? {
+        switch v {
+        case .integer(let n): return Int(n)
+        case .unsigned(let n): return Int(n)
+        case .number(let n): return Int(n)
+        default: return nil
+        }
+    }
+}

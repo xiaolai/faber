@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1.0",
+  "id": "example.checklist",
+  "version": "1.0.0",
+  "displayName": "Example Custom Checklist Blade",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "blade.py"],
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".checklist"],
+    "mediaTypes": ["text/plain"],
+    "priority": 40
+  },
+  "anchorSchemes": ["ext"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural"],
+    "edit": false,
+    "scar": false,
+    "stream": false
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 16777216,
+    "maxFolderBytes": 268435456
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["example-checklist-v1"]
+}

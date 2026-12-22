@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.video-timeline",
+  "version": "1.0.0",
+  "displayName": "Video Timeline (OTIO / Scene)",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/video_timeline/blade.py"],
+    "timeoutMs": 15000
+  },
+  "match": {
+    "extensions": [".otio", ".scene.json", ".mp4", ".mov"],
+    "mediaTypes": ["application/vnd.otio+json", "application/vnd.faber.scene+json", "video/mp4", "video/quicktime"],
+    "priority": 100
+  },
+  "anchorSchemes": ["video", "media"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural", "cut-wipe"],
+    "edit": true,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 536870912,
+    "maxFolderBytes": 4294967296
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["otio-1.0", "subtitle-cps", "pacing-bounds"]
+}

@@ -501,6 +501,12 @@ final class DaemonRouter: Sendable {
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
             case "review.run": return try review(value)
+            case "review.v2.run":
+                guard let req = try? value.decode(ReviewV2Request.self) else {
+                    return try JSONValue(encoding: ReviewV2Receipt.failure("invalidRequest", "Invalid review.v2 request."))
+                }
+                let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(req)
+                return try JSONValue(encoding: receipt)
             case "workbench.open": return try workbenchOpen(value)
             case "workbench.state": return try workbenchState()
             case "parity.run":

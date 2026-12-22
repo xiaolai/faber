@@ -16,6 +16,8 @@ dependencies = [
  "faber-review-core",
  "faber-visual",
  "faber-workbench",
+ "review-anchor",
+ "review-blade-abi",
 ]
 
 [[package]]

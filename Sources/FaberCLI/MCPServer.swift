@@ -559,6 +559,9 @@ enum MCPServer {
             return try buildSpecCommand(arguments)
 
         case "faber_review_read", "faber_review_run":
+            if ReviewCommands.isV2Fields(arguments) {
+                return .reviewV2(try ReviewCommands.decodeV2(arguments, tool: name))
+            }
             return .review(try ReviewCommands.decode(arguments, tool: name))
 
         case "faber_design_read":

@@ -169,6 +169,9 @@ enum CLICommand: Equatable, Sendable {
     case logs(LogsOptions)
     case design(DesignCommand)
     case review(ReviewRequest)
+    case reviewV2(ReviewV2Request)
+    case reviewBlade(args: [String])
+    case reviewServe(outputId: String?, port: UInt16)
 }
 
 enum CLIParser {

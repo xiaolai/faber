@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.code-diff",
+  "version": "1.0.0",
+  "displayName": "Code & Diff",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/code_diff/blade.py"],
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".diff", ".patch", ".swift", ".rs", ".py", ".ts", ".js", ".go", ".c", ".h"],
+    "mediaTypes": ["text/x-diff", "text/x-patch", "text/plain"],
+    "priority": 80
+  },
+  "anchorSchemes": ["code"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["unified", "side-by-side"],
+    "edit": true,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 67108864,
+    "maxFolderBytes": 2147483648
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["secret-hygiene", "unsafe-unwrap", "hunk-size"]
+}

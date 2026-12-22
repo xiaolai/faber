@@ -12,6 +12,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 faber-review-core = { path = "../review" }
+review-anchor = { path = "../anchor" }
+review-blade-abi = { path = "../blade-abi" }
 faber-policy = { path = "../policy" }
 faber-visual = { path = "../visual" }
 faber-resources = { path = "../resources" }

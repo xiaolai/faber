@@ -150,4 +150,16 @@ enum WorkbenchMetrics {
     static let typeScaleDefault: Double = 1.0
     static let typeScaleLarge: Double = 1.2
     static let typeScaleLarger: Double = 1.45
+
+    // MARK: - Universal Artifact Reviewer
+    static let universalSheetMinWidth: CGFloat = 520
+    static let universalSheetIdealWidth: CGFloat = 600
+    static let universalSheetMinHeight: CGFloat = 380
+    static let universalSheetIdealHeight: CGFloat = 440
+    static let universalLaneHeight: CGFloat = 34
+    static let universalStaffRowHeight: CGFloat = 28
+    static let universalWaveformHeight: CGFloat = 96
+    static let universalWaveformBarWidth: CGFloat = 6
+    static let universalNoteEditorHeight: CGFloat = 76
+    static let universalClipMinWidth: CGFloat = 72
 }

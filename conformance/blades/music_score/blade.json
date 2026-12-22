@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "id": "ludus.music-score",
+  "version": "1.0.0",
+  "displayName": "Music Score (MusicXML / MIDI / score-v1)",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/music_score/blade.py"],
+    "timeoutMs": 15000
+  },
+  "match": {
+    "extensions": [".musicxml", ".mxl", ".xml", ".mid", ".midi", ".score.json"],
+    "mediaTypes": ["application/vnd.recordare.musicxml+xml", "application/vnd.recordare.musicxml", "audio/midi", "application/vnd.ludus.score+json"],
+    "magicBytes": ["4d546864", "504b0304"],
+    "priority": 100
+  },
+  "anchorSchemes": ["score", "media"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": ["structural", "audio-stem"],
+    "edit": true,
+    "scar": true,
+    "stream": true
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 268435456,
+    "maxFolderBytes": 4294967296
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["musicxml-4.0", "ludus-score-v1", "voice-leading-basic", "instrument-range"]
+}
