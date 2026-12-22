@@ -1,0 +1,448 @@
+// Formal model for Faber Universal Human Artifact Reviewer (Wave 1, T2_FORMAL).
+// Five invariants:
+//   1. INV_ANCHOR_NO_PHANTOM_SIGNOFF  (kinds 0, 1, 2)
+//   2. INV_ZERO_SILENT_MUTATION       (kinds 3, 4, 5)
+//   3. INV_SHM_RING_NO_TEAR_NO_SIGBUS (kinds 6, 7, 8, 9)
+//   4. INV_CAS_IMMUTABILITY_AND_BINDING (kinds 10, 11)
+//   5. INV_CAPABILITY_FAIL_CLOSED     (kinds 12, 13)
+
+// ---------------------------------------------------------------------------
+// 1. INV_ANCHOR_NO_PHANTOM_SIGNOFF
+// Re-anchor state: 0=EXACT, 1=RELOCATED_CANDIDATE, 2=ORPHANED
+// ---------------------------------------------------------------------------
+
+#[total]
+pub fn anchor_reanchor_state(same_digest: u64, exact_match: u64, content_fp_match: u64, ambiguous: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { 0 < ambiguous → result ≡ 2 }
+    ensures { (same_digest ≡ 1) → (exact_match ≡ 1) → (ambiguous ≡ 0) → result ≡ 0 }
+    ensures { (same_digest ≡ 1) → (exact_match ≡ 0) → result ≡ 2 }
+    ensures { (same_digest ≡ 0) → (content_fp_match ≡ 1) → (ambiguous ≡ 0) → result ≡ 1 }
+    ensures { (same_digest ≡ 0) → (content_fp_match ≡ 0) → result ≡ 2 }
+    ensures { result ≡ 0 → (same_digest ≡ 1) × (exact_match ≡ 1) × (ambiguous ≡ 0) }
+    ensures { result ≡ 1 → (same_digest ≡ 0) × (content_fp_match ≡ 1) × (ambiguous ≡ 0) }
+{
+    if ambiguous != 0 { 2 }
+    else if same_digest == 1 {
+        if exact_match == 1 { 0 } else { 2 }
+    }
+    else if same_digest == 0 {
+        if content_fp_match == 1 { 1 } else { 2 }
+    }
+    else { 2 }
+}
+
+// Human approval binds strictly to (artifact_sha256, anchor_id) in EXACT state.
+// Approvals never auto-transfer across digests, anchors, or relocated states.
+#[total]
+pub fn anchor_approval_valid(approved_sha: u64, current_sha: u64, approved_anchor: u64, current_anchor: u64, reanchor_state: u64, human_actor: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { approved_sha ≡ 0 → result ≡ 0 }
+    ensures { approved_anchor ≡ 0 → result ≡ 0 }
+    ensures { human_actor ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (0 < approved_sha) × (0 < approved_anchor) }
+    ensures { result ≡ 1 → (approved_sha ≡ current_sha) × (approved_anchor ≡ current_anchor) }
+    ensures { result ≡ 1 → (reanchor_state ≡ 0) × (human_actor ≡ 1) }
+    ensures { (0 < approved_sha) → (approved_sha ≡ current_sha) → (0 < approved_anchor) → (approved_anchor ≡ current_anchor) → (reanchor_state ≡ 0) → (human_actor ≡ 1) → result ≡ 1 }
+{
+    if approved_sha == 0 { 0 }
+    else if approved_sha != current_sha { 0 }
+    else if approved_anchor == 0 { 0 }
+    else if approved_anchor != current_anchor { 0 }
+    else if reanchor_state != 0 { 0 }
+    else if human_actor != 1 { 0 }
+    else { 1 }
+}
+
+// Remap decision: 0=REJECT, 1=REMAP_COMMENT_ONLY, 2=REMAP_WITH_FRESH_SIGNOFF
+#[total]
+pub fn anchor_remap_decision(reanchor_state: u64, human_confirmed: u64, new_approval_signed: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { reanchor_state ≡ 2 → result ≡ 0 }
+    ensures { human_confirmed ≡ 0 → result ≡ 0 }
+    ensures { reanchor_state ≡ 1 → human_confirmed ≡ 1 → new_approval_signed ≡ 0 → result ≡ 1 }
+    ensures { reanchor_state ≡ 1 → human_confirmed ≡ 1 → new_approval_signed ≡ 1 → result ≡ 2 }
+    ensures { result ≡ 2 → (reanchor_state ≡ 1) × (human_confirmed ≡ 1) × (new_approval_signed ≡ 1) }
+    ensures { result ≡ 1 → (reanchor_state ≡ 1) × (human_confirmed ≡ 1) × (new_approval_signed ≡ 0) }
+{
+    if reanchor_state != 1 { 0 }
+    else if human_confirmed != 1 { 0 }
+    else if new_approval_signed == 1 { 2 }
+    else if new_approval_signed == 0 { 1 }
+    else { 0 }
+}
+
+// ---------------------------------------------------------------------------
+// 2. INV_ZERO_SILENT_MUTATION
+// op: 0=OPEN_WATCH, 1=INSPECT, 2=RENDER, 3=COMMENT, 4=PROPOSE_PATCH
+// route: 0=ALLOW_READ_ONLY, 1=DENY_SILENT_WRITE, 2=DENY_NO_EDIT_CAP,
+//        3=DENY_STALE_BASE, 4=STAGE_CAS_DRY_RUN, 5=COMMIT_NEW_CAS_CANDIDATE,
+//        6=DENY_MISSING_CONFIRM, 7=DENY_INVALID_OP
+// ---------------------------------------------------------------------------
+
+#[total]
+pub fn patch_op_route(op: u64, blade_has_edit_cap: u64, source_write_requested: u64, dry_run: u64, base_sha: u64, live_sha: u64, explicit_human_commit: u64) -> u64
+    ensures { result ≤ 7 }
+    ensures { source_write_requested ≡ 1 → result ≡ 1 }
+    ensures { 4 < op → source_write_requested ≡ 0 → result ≡ 7 }
+    ensures { op ≤ 3 → source_write_requested ≡ 0 → result ≡ 0 }
+    ensures { op ≡ 4 → source_write_requested ≡ 0 → blade_has_edit_cap ≡ 0 → result ≡ 2 }
+    ensures { op ≡ 4 → source_write_requested ≡ 0 → blade_has_edit_cap ≡ 1 → base_sha ≡ 0 → result ≡ 3 }
+    ensures { result ≡ 4 → (op ≡ 4) × (source_write_requested ≡ 0) × (blade_has_edit_cap ≡ 1) × (dry_run ≡ 1) }
+    ensures { result ≡ 5 → (op ≡ 4) × (source_write_requested ≡ 0) × (blade_has_edit_cap ≡ 1) × (dry_run ≡ 0) × (explicit_human_commit ≡ 1) }
+    ensures { result ≡ 5 → (0 < base_sha) × (base_sha ≡ live_sha) }
+    ensures { result ≡ 4 → (0 < base_sha) × (base_sha ≡ live_sha) }
+{
+    if source_write_requested == 1 { 1 }
+    else if source_write_requested != 0 { 1 }
+    else if op > 4 { 7 }
+    else if op <= 3 { 0 }
+    else if blade_has_edit_cap != 1 { 2 }
+    else if base_sha == 0 { 3 }
+    else if base_sha != live_sha { 3 }
+    else if dry_run == 1 { 4 }
+    else if dry_run != 0 { 6 }
+    else if explicit_human_commit == 1 { 5 }
+    else { 6 }
+}
+
+// Committed candidate must carry a distinct non-zero SHA-256 from base.
+#[total]
+pub fn patch_candidate_distinct(base_sha: u64, candidate_sha: u64, committed: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { committed ≡ 0 → result ≡ 0 }
+    ensures { base_sha ≡ 0 → result ≡ 0 }
+    ensures { candidate_sha ≡ 0 → result ≡ 0 }
+    ensures { base_sha ≡ candidate_sha → result ≡ 0 }
+    ensures { result ≡ 1 → (committed ≡ 1) × (0 < base_sha) × (0 < candidate_sha) }
+    ensures { result ≡ 1 → (base_sha < candidate_sha) ⊎ (candidate_sha < base_sha) }
+{
+    if committed != 1 { 0 }
+    else if base_sha == 0 { 0 }
+    else if candidate_sha == 0 { 0 }
+    else if base_sha == candidate_sha { 0 }
+    else { 1 }
+}
+
+// Frame header echo verification:
+// 0=REJECT_ZERO_SHA, 1=REJECT_STALE_REVISION, 2=REJECT_STALE_EPOCH, 3=ACCEPT_FRAME
+#[total]
+pub fn frame_header_accept(header_sha: u64, expected_sha: u64, frame_epoch: u64, view_epoch: u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { header_sha ≡ 0 → result ≡ 0 }
+    ensures { expected_sha ≡ 0 → result ≡ 0 }
+    ensures { (0 < header_sha) → (0 < expected_sha) → (header_sha < expected_sha ⊎ expected_sha < header_sha) → result ≡ 1 }
+    ensures { (0 < header_sha) → (header_sha ≡ expected_sha) → (frame_epoch < view_epoch ⊎ view_epoch < frame_epoch) → result ≡ 2 }
+    ensures { result ≡ 3 → (0 < header_sha) × (header_sha ≡ expected_sha) × (frame_epoch ≡ view_epoch) }
+    ensures { (0 < header_sha) → (header_sha ≡ expected_sha) → (frame_epoch ≡ view_epoch) → result ≡ 3 }
+{
+    if header_sha == 0 { 0 }
+    else if expected_sha == 0 { 0 }
+    else if header_sha != expected_sha { 1 }
+    else if frame_epoch != view_epoch { 2 }
+    else { 3 }
+}
+
+// ---------------------------------------------------------------------------
+// 3. INV_SHM_RING_NO_TEAR_NO_SIGBUS
+// Triple-buffered SPSC slot indices {0, 1, 2}.
+// action: 0=DENY_INVALID_TOPOLOGY, 1=ABORT_STALE_EPOCH,
+//         2=FALLBACK_LAST_COMMITTED_TIMEOUT, 3=DENY_FUTURE_EPOCH,
+//         4=COMMIT_SWAP_SPARE
+// ---------------------------------------------------------------------------
+
+#[total]
+pub fn ring_commit_action(producer_slot: u64, consumer_slot: u64, spare_slot: u64, fence_elapsed_us: u64, fence_timeout_us: u64, frame_epoch: u64, live_epoch: u64) -> u64
+    ensures { result ≤ 4 }
+    ensures { producer_slot ≡ consumer_slot → result ≡ 0 }
+    ensures { producer_slot ≡ spare_slot → result ≡ 0 }
+    ensures { consumer_slot ≡ spare_slot → result ≡ 0 }
+    ensures { 2 < producer_slot → result ≡ 0 }
+    ensures { 2 < consumer_slot → result ≡ 0 }
+    ensures { 2 < spare_slot → result ≡ 0 }
+    ensures { result ≡ 4 → (producer_slot ≤ 2) × (consumer_slot ≤ 2) × (spare_slot ≤ 2) }
+    ensures { result ≡ 4 → (producer_slot < consumer_slot ⊎ consumer_slot < producer_slot) }
+    ensures { result ≡ 4 → (producer_slot < spare_slot ⊎ spare_slot < producer_slot) }
+    ensures { result ≡ 4 → (consumer_slot < spare_slot ⊎ spare_slot < consumer_slot) }
+    ensures { result ≡ 4 → (0 < fence_timeout_us) × (fence_elapsed_us < fence_timeout_us) × (frame_epoch ≡ live_epoch) }
+{
+    if producer_slot > 2 { 0 }
+    else if consumer_slot > 2 { 0 }
+    else if spare_slot > 2 { 0 }
+    else if producer_slot == consumer_slot { 0 }
+    else if producer_slot == spare_slot { 0 }
+    else if consumer_slot == spare_slot { 0 }
+    else if frame_epoch < live_epoch { 1 }
+    else if fence_timeout_us == 0 { 2 }
+    else if fence_elapsed_us >= fence_timeout_us { 2 }
+    else if frame_epoch > live_epoch { 3 }
+    else { 4 }
+}
+
+// Verify atomic producer<->spare swap preserves triple-buffer slot disjointness.
+#[total]
+pub fn ring_swap_disjoint(producer_slot: u64, consumer_slot: u64, spare_slot: u64, do_swap: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { 2 < producer_slot → result ≡ 0 }
+    ensures { 2 < consumer_slot → result ≡ 0 }
+    ensures { 2 < spare_slot → result ≡ 0 }
+    ensures { producer_slot ≡ consumer_slot → result ≡ 0 }
+    ensures { producer_slot ≡ spare_slot → result ≡ 0 }
+    ensures { consumer_slot ≡ spare_slot → result ≡ 0 }
+    ensures { do_swap ≡ 1 → result ≡ 1 → (spare_slot < consumer_slot ⊎ consumer_slot < spare_slot) }
+    ensures { result ≡ 1 → (producer_slot ≤ 2) × (consumer_slot ≤ 2) × (spare_slot ≤ 2) }
+{
+    if producer_slot > 2 { 0 }
+    else if consumer_slot > 2 { 0 }
+    else if spare_slot > 2 { 0 }
+    else if producer_slot == consumer_slot { 0 }
+    else if producer_slot == spare_slot { 0 }
+    else if consumer_slot == spare_slot { 0 }
+    else {
+        let next_p = if do_swap == 1 { spare_slot } else { producer_slot };
+        let next_s = if do_swap == 1 { producer_slot } else { spare_slot };
+        if (next_p != consumer_slot) & (next_p != next_s) & (next_s != consumer_slot) { 1 } else { 0 }
+    }
+}
+
+// Monotonic non-wrapping seek/view epoch progression.
+#[total]
+pub fn seek_epoch_next(current_epoch: u64, incoming_epoch: u64) -> u64
+    ensures { current_epoch ≤ result }
+    ensures { incoming_epoch ≤ result }
+    ensures { incoming_epoch ≤ current_epoch → result ≡ current_epoch }
+    ensures { current_epoch < incoming_epoch → result ≡ incoming_epoch }
+{
+    if incoming_epoch > current_epoch { incoming_epoch } else { current_epoch }
+}
+
+// Sealed fixed-size slab mmap read guard (prevents SIGBUS and integer wrap).
+// 0=DENY_UNSEALED_SLAB, 1=DENY_EMPTY_SLAB, 2=DENY_OUT_OF_BOUNDS, 3=ALLOW_MMAP_READ
+#[total]
+pub fn slab_bounds_safe(shrink_sealed: u64, grow_sealed: u64, slab_size: u64, offset: u64, length: u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { shrink_sealed ≡ 0 → result ≡ 0 }
+    ensures { grow_sealed ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 3 → (shrink_sealed ≡ 1) × (grow_sealed ≡ 1) × (0 < slab_size) }
+    ensures { result ≡ 3 → (offset ≤ slab_size) × (length ≤ slab_size - offset) }
+    ensures { shrink_sealed ≡ 1 → grow_sealed ≡ 1 → slab_size ≡ 0 → result ≡ 1 }
+    ensures { shrink_sealed ≡ 1 → grow_sealed ≡ 1 → 0 < slab_size → slab_size < offset → result ≡ 2 }
+{
+    if shrink_sealed != 1 { 0 }
+    else if grow_sealed != 1 { 0 }
+    else if slab_size == 0 { 1 }
+    else if offset > slab_size { 2 }
+    else if length > slab_size - offset { 2 }
+    else { 3 }
+}
+
+// ---------------------------------------------------------------------------
+// 4. INV_CAS_IMMUTABILITY_AND_BINDING
+// 0=UNREACHABLE_UNSTAGED, 1=UNREACHABLE_PENDING_FSYNC,
+// 2=QUARANTINE_DIGEST_MISMATCH, 3=DEDUP_ALREADY_IMMUTABLE,
+// 4=REJECT_IDENTITY_COLLISION, 5=PUBLISH_IMMUTABLE
+// b3t_present proves internal .b3t Merkle index never forks canonical SHA256 identity.
+// ---------------------------------------------------------------------------
+
+#[total]
+pub fn cas_publish_state(staged: u64, fsync_ok: u64, digest_matches: u64, target_exists: u64, existing_sha_matches: u64, b3t_present: u64) -> u64
+    ensures { result ≤ 5 }
+    ensures { staged ≡ 0 → result ≡ 0 }
+    ensures { staged ≡ 1 → fsync_ok ≡ 0 → result ≡ 1 }
+    ensures { staged ≡ 1 → fsync_ok ≡ 1 → digest_matches ≡ 0 → result ≡ 2 }
+    ensures { target_exists ≡ 1 → staged ≡ 1 → fsync_ok ≡ 1 → digest_matches ≡ 1 → existing_sha_matches ≡ 0 → result ≡ 4 }
+    ensures { target_exists ≡ 1 → staged ≡ 1 → fsync_ok ≡ 1 → digest_matches ≡ 1 → existing_sha_matches ≡ 1 → result ≡ 3 }
+    ensures { result ≡ 5 → (staged ≡ 1) × (fsync_ok ≡ 1) × (digest_matches ≡ 1) × (target_exists ≡ 0) }
+    ensures { result ≡ 3 → (staged ≡ 1) × (fsync_ok ≡ 1) × (digest_matches ≡ 1) × (target_exists ≡ 1) × (existing_sha_matches ≡ 1) }
+{
+    if staged != 1 { 0 }
+    else if fsync_ok != 1 { 1 }
+    else if digest_matches != 1 { 2 }
+    else if target_exists == 1 {
+        if existing_sha_matches == 1 { 3 } else { 4 }
+    }
+    else if target_exists == 0 { 5 }
+    else { 4 }
+}
+
+// Derived cache key strictly binds (source_sha256, transformer_version, params_hash).
+// b3t_differs never alters cache hit/miss decision.
+#[total]
+pub fn cas_cache_lookup(req_sha: u64, cached_sha: u64, req_ver: u64, cached_ver: u64, req_params: u64, cached_params: u64, b3t_differs: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { req_sha ≡ 0 → result ≡ 0 }
+    ensures { req_ver ≡ 0 → result ≡ 0 }
+    ensures { req_params ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (0 < req_sha) × (req_sha ≡ cached_sha) × (0 < req_ver) × (req_ver ≡ cached_ver) }
+    ensures { result ≡ 1 → (0 < req_params) × (req_params ≡ cached_params) }
+    ensures { (0 < req_sha) → (req_sha ≡ cached_sha) → (0 < req_ver) → (req_ver ≡ cached_ver) → (0 < req_params) → (req_params ≡ cached_params) → result ≡ 1 }
+{
+    if req_sha == 0 { 0 }
+    else if req_sha != cached_sha { 0 }
+    else if req_ver == 0 { 0 }
+    else if req_ver != cached_ver { 0 }
+    else if req_params == 0 { 0 }
+    else if req_params != cached_params { 0 }
+    else { 1 }
+}
+
+// ---------------------------------------------------------------------------
+// 5. INV_CAPABILITY_FAIL_CLOSED
+// Magic-byte sniffing only; extension never grants classification or trust.
+// 0=DENY_UNKNOWN, 1=DENY_POLYGLOT, 2=CLASSIFIED_MAGIC_ONLY
+// ---------------------------------------------------------------------------
+
+#[total]
+pub fn magic_classify(magic_known: u64, polyglot_flag: u64, ext_matches: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { magic_known ≡ 0 → result ≡ 0 }
+    ensures { magic_known ≡ 1 → polyglot_flag ≡ 1 → result ≡ 1 }
+    ensures { magic_known ≡ 1 → polyglot_flag ≡ 0 → result ≡ 2 }
+    ensures { result ≡ 2 → (magic_known ≡ 1) × (polyglot_flag ≡ 0) }
+{
+    if magic_known != 1 { 0 }
+    else if polyglot_flag != 0 { 1 }
+    else { 2 }
+}
+
+// Capability lattice T0 < T1 < T2 (0=T0, 1=T1, 2=T2) + fail-closed sandbox.
+// 0=DENY_MAGIC_REJECTED, 1=DENY_INVALID_TIER, 2=DENY_TIER_INSUFFICIENT,
+// 3=DENY_SANDBOX_FAILURE, 4=DENY_UNTRUSTED_T2, 5=ALLOW_RENDER
+#[total]
+pub fn capability_gate(magic_class: u64, required_tier: u64, granted_tier: u64, sandbox_ok: u64, producer_trust_pin: u64) -> u64
+    ensures { result ≤ 5 }
+    ensures { magic_class ≡ 0 → result ≡ 0 }
+    ensures { magic_class ≡ 1 → result ≡ 0 }
+    ensures { 2 < required_tier → magic_class ≡ 2 → result ≡ 1 }
+    ensures { 2 < granted_tier → magic_class ≡ 2 → result ≡ 1 }
+    ensures { result ≡ 5 → (magic_class ≡ 2) × (required_tier ≤ 2) × (granted_tier ≤ 2) }
+    ensures { result ≡ 5 → (required_tier ≤ granted_tier) × (sandbox_ok ≡ 1) }
+    ensures { required_tier ≡ 2 → result ≡ 5 → producer_trust_pin ≡ 1 }
+{
+    if magic_class != 2 { 0 }
+    else if required_tier > 2 { 1 }
+    else if granted_tier > 2 { 1 }
+    else if granted_tier < required_tier { 2 }
+    else if sandbox_ok != 1 { 3 }
+    else if (required_tier == 2) & (producer_trust_pin != 1) { 4 }
+    else { 5 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let kind: u64 = fields.next().unwrap().parse().unwrap();
+        if kind == 0 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("0 {}", anchor_reanchor_state(a, b, c, d));
+        } else if kind == 1 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("1 {}", anchor_approval_valid(a, b, c, d, e, f));
+        } else if kind == 2 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("2 {}", anchor_remap_decision(a, b, c));
+        } else if kind == 3 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("3 {}", patch_op_route(a, b, c, d, e, f, g));
+        } else if kind == 4 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("4 {}", patch_candidate_distinct(a, b, c));
+        } else if kind == 5 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("5 {}", frame_header_accept(a, b, c, d));
+        } else if kind == 6 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("6 {}", ring_commit_action(a, b, c, d, e, f, g));
+        } else if kind == 7 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("7 {}", ring_swap_disjoint(a, b, c, d));
+        } else if kind == 8 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("8 {}", seek_epoch_next(a, b));
+        } else if kind == 9 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("9 {}", slab_bounds_safe(a, b, c, d, e));
+        } else if kind == 10 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("10 {}", cas_publish_state(a, b, c, d, e, f));
+        } else if kind == 11 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("11 {}", cas_cache_lookup(a, b, c, d, e, f, g));
+        } else if kind == 12 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("12 {}", magic_classify(a, b, c));
+        } else {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("13 {}", capability_gate(a, b, c, d, e));
+        }
+    }
+}

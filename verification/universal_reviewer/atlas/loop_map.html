@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Faber Universal Reviewer — Stage 1 Formal Atlas (Wave 1)</title>
+<style>
+:root { color-scheme: light dark; }
+body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; margin: 24px auto; max-width: 1020px; line-height: 1.45; color: #1d1d1f; background: #f5f5f7; padding: 0 16px; }
+section { background: #fff; border-radius: 12px; padding: 18px 22px; margin: 16px 0; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+pre { background: #f2f2f7; padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 12.5px; line-height: 1.4; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid #e5e5ea; vertical-align: top; }
+code { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; background: #f2f2f7; padding: 1px 5px; border-radius: 4px; }
+.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin: 12px 0; }
+.card { background: #f2f2f7; border-radius: 10px; padding: 12px 14px; }
+.card strong { display: block; font-size: 20px; }
+@media (prefers-color-scheme: dark) {
+  body { background: #111; color: #f5f5f7; }
+  section { background: #1c1c1e; box-shadow: none; border: 1px solid #2c2c2e; }
+  pre, code, .card { background: #2c2c2e; color: #f5f5f7; }
+  th, td { border-bottom-color: #38383a; }
+}
+</style>
+</head>
+<body>
+<h1>Faber Universal Human Artifact Reviewer — Wave 1 Formal Atlas</h1>
+<p>Stage 1 (<code>PREDESIGN_FROZEN</code>) Rattle/AnTT proof &amp; oracle artifact for Task <code>#2755</code>. Rattle commit <code>3237c1496bb7566637d2bacf51c67d8c984d4e56</code>, Bazel <code>9.3.1</code>, model binary SHA-256 <code>ab46336805ecb827ae67f3837cd393d69d4dd4bce3bc76f6dc1cea95f6f6f5ea</code>.</p>
+
+<div class="kpi">
+  <div class="card"><strong>14</strong><code>#[total]</code> pure functions</div>
+  <div class="card"><strong>107</strong>AnTT <code>ensures</code> clauses</div>
+  <div class="card"><strong>0</strong>Proof escapes</div>
+  <div class="card"><strong>12 / 12</strong>AnTT mutants caught</div>
+  <div class="card"><strong>2698</strong>Frozen vectors (5 traces)</div>
+</div>
+
+<section>
+<h2>1. Loop Map — Two-Zone Hybrid Split &amp; 5 Invariant Gates</h2>
+<pre>
+Untrusted Artifact Bytes
+   │
+   ▼  [INV-5: INV_CAPABILITY_FAIL_CLOSED]
+magic_classify(magic_known, polyglot_flag, ext_matches)  ── ext NEVER trusted
+   ├─ DENY_UNKNOWN (0) / DENY_POLYGLOT (1) ──► DENY_RENDER
+   └─ CLASSIFIED_MAGIC_ONLY (2)
+         │
+         ▼
+capability_gate(class, req_tier, granted_tier, sandbox_ok, producer_trust_pin)
+   ├─ T0 &lt; T1 &lt; T2 lattice + mandatory sandbox_ok=1 + T2 trust pin
+   └─ ALLOW_RENDER (5)
+         │
+         ▼  [INV-4: INV_CAS_IMMUTABILITY_AND_BINDING]
+Out-of-process Sandboxed Ingest ──► staging ──(fsync + SHA256 digest match)──►
+cas_publish_state(staged, fsync_ok, digest_matches, target_exists, existing_match, b3t_present)
+   ├─ Immutable SHA256 CAS (.b3t Merkle index NEVER forks identity)
+   └─ cas_cache_lookup(src_sha, cached_sha, ver, cached_ver, params, cached_params, b3t_differs)
+         │
+         ▼  [INV-3: INV_SHM_RING_NO_TEAR_NO_SIGBUS]
+slab_bounds_safe(F_SEAL_SHRINK=1, F_SEAL_GROW=1, size, offset, len) ── overflow-free mmap
+   │
+   ▼
+ring_commit_action(P, C, S, fence_us, timeout_us, frame_ep, live_ep)
+   ├─ Distinct {0,1,2} slots + monotonic seek_epoch_next(cur, inc)
+   ├─ 2 ms fence timeout ──► FALLBACK_LAST_COMMITTED_TIMEOUT (2)
+   └─ COMMIT_SWAP_SPARE (4) ──► ring_swap_disjoint(P, C, S, 1)
+         │
+         ▼  [INV-2: INV_ZERO_SILENT_MUTATION]
+frame_header_accept(header_sha, expected_sha, frame_ep, view_ep) ── rejects stale rev/epoch
+patch_op_route(op, cap, source_write_req, dry_run, base_sha, live_sha, human_commit)
+   ├─ source_write_req != 0 ──► DENY_SILENT_WRITE (1)
+   ├─ dry_run=1 ──► STAGE_CAS_DRY_RUN (4)
+   └─ dry_run=0 + human_commit=1 ──► patch_candidate_distinct(base, cand, 1) ──► new CAS rev
+         │
+         ▼  [INV-1: INV_ANCHOR_NO_PHANTOM_SIGNOFF]
+anchor_reanchor_state(same_digest, exact, content_fp, ambiguous)
+   ├─ ambiguous != 0 ──► ORPHANED (2)
+   ├─ same_digest=1 &amp; exact=1 ──► EXACT (0) ──► anchor_approval_valid(sha, cur, anc, cur, 0, human)
+   └─ same_digest=0 &amp; content_fp=1 ──► RELOCATED_CANDIDATE (1) ──► anchor_remap_decision (comment-only or fresh signoff)
+</pre>
+<p>Companion docs: <a href="escalation_matrix.md">escalation_matrix.md</a> · <a href="storyboards.md">storyboards.md</a> · Frozen vectors SHA-256: <code>965c7c2da2b3b0a24a5e058f88000ac3a087d08ba0cef46052ecad62cbdce222</code>.</p>
+</section>
+
+<section>
+<h2>2. Pure Function Catalog (2698 Frozen Vectors)</h2>
+<table>
+<tr><th>Kind</th><th>Function</th><th>Vectors</th><th>Return Codes</th></tr>
+<tr><td><code>0</code></td><td><code>anchor_reanchor_state</code></td><td>20</td><td>0:EXACT, 1:RELOCATED_CANDIDATE, 2:ORPHANED</td></tr><tr><td><code>1</code></td><td><code>anchor_approval_valid</code></td><td>210</td><td>0:INVALID, 1:VALID_EXACT_HUMAN</td></tr><tr><td><code>2</code></td><td><code>anchor_remap_decision</code></td><td>36</td><td>0:REJECT, 1:REMAP_COMMENT_ONLY, 2:REMAP_WITH_FRESH_SIGNOFF</td></tr><tr><td><code>3</code></td><td><code>patch_op_route</code></td><td>451</td><td>0:ALLOW_READ_ONLY, 1:DENY_SILENT_WRITE, 2:DENY_NO_EDIT_CAP, 3:DENY_STALE_BASE, 4:STAGE_CAS_DRY_RUN, 5:COMMIT_NEW_CAS_CANDIDATE, 6:DENY_MISSING_CONFIRM, 7:DENY_INVALID_OP</td></tr><tr><td><code>4</code></td><td><code>patch_candidate_distinct</code></td><td>75</td><td>0:REJECT, 1:VALID_NEW_CANDIDATE</td></tr><tr><td><code>5</code></td><td><code>frame_header_accept</code></td><td>256</td><td>0:REJECT_ZERO_SHA, 1:REJECT_STALE_REVISION, 2:REJECT_STALE_EPOCH, 3:ACCEPT_FRAME</td></tr><tr><td><code>6</code></td><td><code>ring_commit_action</code></td><td>324</td><td>0:DENY_INVALID_TOPOLOGY, 1:ABORT_STALE_EPOCH, 2:FALLBACK_LAST_COMMITTED_TIMEOUT, 3:DENY_FUTURE_EPOCH, 4:COMMIT_SWAP_SPARE</td></tr><tr><td><code>7</code></td><td><code>ring_swap_disjoint</code></td><td>128</td><td>0:DENY_ALIAS_OR_OOB, 1:DISJOINT_PRESERVED</td></tr><tr><td><code>8</code></td><td><code>seek_epoch_next</code></td><td>36</td><td>max(cur, inc)</td></tr><tr><td><code>9</code></td><td><code>slab_bounds_safe</code></td><td>702</td><td>0:DENY_UNSEALED_SLAB, 1:DENY_EMPTY_SLAB, 2:DENY_OUT_OF_BOUNDS, 3:ALLOW_MMAP_READ</td></tr><tr><td><code>10</code></td><td><code>cas_publish_state</code></td><td>66</td><td>0:UNREACHABLE_UNSTAGED, 1:UNREACHABLE_PENDING_FSYNC, 2:QUARANTINE_DIGEST_MISMATCH, 3:DEDUP_ALREADY_IMMUTABLE, 4:REJECT_IDENTITY_COLLISION, 5:PUBLISH_IMMUTABLE</td></tr><tr><td><code>11</code></td><td><code>cas_cache_lookup</code></td><td>128</td><td>0:CACHE_MISS, 1:CACHE_HIT</td></tr><tr><td><code>12</code></td><td><code>magic_classify</code></td><td>10</td><td>0:DENY_UNKNOWN, 1:DENY_POLYGLOT, 2:CLASSIFIED_MAGIC_ONLY</td></tr><tr><td><code>13</code></td><td><code>capability_gate</code></td><td>256</td><td>0:DENY_MAGIC_REJECTED, 1:DENY_INVALID_TIER, 2:DENY_TIER_INSUFFICIENT, 3:DENY_SANDBOX_FAILURE, 4:DENY_UNTRUSTED_T2, 5:ALLOW_RENDER</td></tr>
+</table>
+</section>
+
+<section>
+<h2>3. AnTT Negative Controls (12/12 Caught)</h2>
+<table>
+<tr><th>Mutant</th><th>Target Function</th><th>Prover Result</th></tr>
+<tr><td><code>inv1_phantom_signoff</code></td><td><code>anchor_approval_valid</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv1_relocated_auto_approve</code></td><td><code>anchor_remap_decision</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv2_silent_source_write</code></td><td><code>patch_op_route</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv2_stale_frame_accept</code></td><td><code>frame_header_accept</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv1_ambiguous_fail_open</code></td><td><code>anchor_reanchor_state</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv3_ring_alias_tear</code></td><td><code>ring_commit_action</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv3_fence_deadlock</code></td><td><code>ring_commit_action</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv3_unsealed_slab_sigbus</code></td><td><code>slab_bounds_safe</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv4_publish_before_fsync</code></td><td><code>cas_publish_state</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv4_cache_ignores_params</code></td><td><code>cas_cache_lookup</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv5_polyglot_allowed</code></td><td><code>magic_classify</code></td><td>Caught (rc=1)</td></tr><tr><td><code>inv5_sandbox_fail_open</code></td><td><code>capability_gate</code></td><td>Caught (rc=1)</td></tr>
+</table>
+</section>
+</body>
+</html>
