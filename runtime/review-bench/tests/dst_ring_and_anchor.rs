@@ -16,7 +16,7 @@ use review_shm::SpscRing;
 
 fn simulate_seed(seed: u64, steps: usize) {
     let mut rng = Rng::new(seed);
-    let ring = SpscRing::new();
+    let mut ring = SpscRing::new();
     let mut tracked_epoch: u64 = 0;
     let mut live_artifact_sha: u64 = 1;
     let mut approved_sha: u64 = 1;

@@ -108,9 +108,16 @@ impl SurfaceTransport for MacOsXpcSurfaceTransport {
 pub struct LinuxMemfdDmaBufTransport;
 
 impl LinuxMemfdDmaBufTransport {
-    /// Creates a real sealed `memfd` on Linux (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL`).
+    /// Creates a real immutable sealed `memfd` on Linux (`F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE | F_SEAL_SEAL`)
+    /// populated with `initial_bytes`.
     #[cfg(target_os = "linux")]
     pub fn create_sealed_memfd(name: &std::ffi::CStr, initial_bytes: &[u8]) -> Result<i32, TransportError> {
+        use std::io::Write;
+        use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd};
+
+        if libc::off_t::try_from(initial_bytes.len()).is_err() {
+            return Err(TransportError::InvalidDimensions);
+        }
         // SAFETY: Valid C string pointer and well-defined Linux syscall constants.
         let fd = unsafe {
             libc::memfd_create(
@@ -121,21 +128,18 @@ impl LinuxMemfdDmaBufTransport {
         if fd < 0 {
             return Err(TransportError::UnsealedSurface);
         }
-        // SAFETY: `fd` is valid and exclusively owned here.
-        let rc = unsafe {
-            libc::ftruncate(fd, initial_bytes.len() as libc::off_t)
-        };
-        if rc != 0 {
-            unsafe { libc::close(fd) };
-            return Err(TransportError::UnsealedSurface);
+        // SAFETY: `fd` is valid and exclusively owned; `File` guarantees close on any error path.
+        let mut file = unsafe { std::fs::File::from_raw_fd(fd) };
+        if !initial_bytes.is_empty() {
+            file.write_all(initial_bytes)
+                .map_err(|_| TransportError::UnsealedSurface)?;
         }
-        let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_SEAL;
-        let seal_rc = unsafe { libc::fcntl(fd, libc::F_ADD_SEALS, seals) };
+        let seals = libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE | libc::F_SEAL_SEAL;
+        let seal_rc = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, seals) };
         if seal_rc != 0 {
-            unsafe { libc::close(fd) };
             return Err(TransportError::UnsealedSurface);
         }
-        Ok(fd)
+        Ok(file.into_raw_fd())
     }
 
     #[cfg(not(target_os = "linux"))]

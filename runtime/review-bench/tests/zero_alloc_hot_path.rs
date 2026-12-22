@@ -66,7 +66,7 @@ fn zero_alloc_hot_paths() {
     use review_shm::SpscRing;
 
     // Pre-warm all structures outside tracking window.
-    let ring = SpscRing::new();
+    let mut ring = SpscRing::new();
     let mut tb = TripleBufferState::new();
     let ui_anchor = AnchorLocator::parse_uri("ui:macos:main@0.1,0.2,0.5,0.5#@e1").unwrap();
     let video_anchor =

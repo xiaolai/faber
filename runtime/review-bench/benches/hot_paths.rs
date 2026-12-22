@@ -5,7 +5,7 @@ use review_shm::{B3tMerkleTree, SpscRing};
 use std::hint::black_box;
 
 fn bench_ring_and_seek(c: &mut Criterion) {
-    let ring = SpscRing::new();
+    let mut ring = SpscRing::new();
     let mut epoch = 0u64;
     c.bench_function("ring_commit_consume_cycle", |b| {
         b.iter(|| {

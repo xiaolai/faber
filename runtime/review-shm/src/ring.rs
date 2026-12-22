@@ -3,16 +3,35 @@
 //! Zero heap allocations on steady-state `begin_write`, `try_commit`, `acquire_read`,
 //! and `advance_seek`. Disjoint slot ownership is enforced by Zone-1
 //! `ring_commit_action` and `ring_swap_disjoint`.
+//!
+//! Rust soundness:
+//! - Single-threaded callers use `&mut SpscRing` methods (no aliased `&mut Fbm2Slot`).
+//! - Cross-thread SPSC callers use [`SpscRing::split`], producing exclusive `!Sync`
+//!   [`SpscProducer`] and [`SpscConsumer`] handles.
+//! - `(spare_slot, dirty_bit, consumer_slot, seq)` are packed into a single atomic
+//!   `u64` (`cs_state`) so producer topology validation never observes a torn
+//!   `(consumer, spare)` pair during a concurrent consumer swap.
 
 use core::cell::UnsafeCell;
+use core::marker::PhantomData;
 use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use faber_review_core::universal::{
     ring_commit_action, ring_swap_disjoint, seek_epoch_next, RingCommitAction,
 };
 use review_blade_abi::{Fbm2Slot, SlotState};
 
-const SPARE_IDX_MASK: u64 = 0b11;
+const IDX_MASK: u64 = 0b11;
 const SPARE_DIRTY_BIT: u64 = 1 << 2;
+const CONSUMER_SHIFT: u32 = 3;
+const SEQ_SHIFT: u32 = 5;
+
+#[inline]
+const fn pack_cs(spare: u8, dirty: bool, consumer: u8, seq: u64) -> u64 {
+    (spare as u64 & IDX_MASK)
+        | (if dirty { SPARE_DIRTY_BIT } else { 0 })
+        | ((consumer as u64 & IDX_MASK) << CONSUMER_SHIFT)
+        | (seq << SEQ_SHIFT)
+}
 
 #[repr(C, align(128))]
 struct PaddedAtomicU8(AtomicU8);
@@ -20,22 +39,41 @@ struct PaddedAtomicU8(AtomicU8);
 #[repr(C, align(128))]
 struct PaddedAtomicU64(AtomicU64);
 
-/// Lock-free / wait-free triple-buffered SPSC ring with 128-byte aligned slots and atomics.
+/// Lock-free triple-buffered SPSC ring with 128-byte aligned slots and atomics.
 pub struct SpscRing {
     slots: [UnsafeCell<Fbm2Slot>; 3],
     producer_slot: PaddedAtomicU8,
-    consumer_slot: PaddedAtomicU8,
-    /// Packs `(spare_index & 0b11) | (dirty_bit << 2) | (seq << 3)`.
-    spare_state: PaddedAtomicU64,
+    /// Atomically packs `(spare & 0b11) | (dirty << 2) | ((consumer & 0b11) << 3) | (seq << 5)`.
+    cs_state: PaddedAtomicU64,
     live_epoch: PaddedAtomicU64,
     last_committed_slot: PaddedAtomicU8,
     last_committed_epoch: PaddedAtomicU64,
 }
 
-// SAFETY: `SpscRing` enforces strict disjoint slot ownership `{producer, consumer, spare} == {0, 1, 2}`
-// with Acquire/Release publication edges across `spare_state`.
+// SAFETY: `SpscRing` only exposes `&self` access to atomic fields; mutable slot access
+// requires either `&mut SpscRing` or an exclusive `SpscProducer` / `SpscConsumer` pair
+// produced by `split(&mut self)`.
 unsafe impl Send for SpscRing {}
 unsafe impl Sync for SpscRing {}
+
+/// Exclusive producer endpoint (`Send`, `!Sync`).
+pub struct SpscProducer<'a> {
+    ring: &'a SpscRing,
+    _not_sync: PhantomData<UnsafeCell<()>>,
+}
+
+/// Exclusive consumer endpoint (`Send`, `!Sync`).
+pub struct SpscConsumer<'a> {
+    ring: &'a SpscRing,
+    _not_sync: PhantomData<UnsafeCell<()>>,
+}
+
+// SAFETY: `split(&mut SpscRing)` guarantees at most one `SpscProducer` and one
+// `SpscConsumer` exist simultaneously, and each endpoint is `!Sync` and requires `&mut self`
+// for slot access. Disjoint slot ownership `{producer, consumer, spare} == {0, 1, 2}` is
+// preserved across `AcqRel` CAS edges on `cs_state`.
+unsafe impl Send for SpscProducer<'_> {}
+unsafe impl Send for SpscConsumer<'_> {}
 
 impl Default for SpscRing {
     fn default() -> Self {
@@ -52,12 +90,26 @@ impl SpscRing {
                 UnsafeCell::new(Fbm2Slot::empty(2)),
             ],
             producer_slot: PaddedAtomicU8(AtomicU8::new(0)),
-            consumer_slot: PaddedAtomicU8(AtomicU8::new(1)),
-            spare_state: PaddedAtomicU64(AtomicU64::new(2)),
+            cs_state: PaddedAtomicU64(AtomicU64::new(pack_cs(2, false, 1, 0))),
             live_epoch: PaddedAtomicU64(AtomicU64::new(0)),
             last_committed_slot: PaddedAtomicU8(AtomicU8::new(1)),
             last_committed_epoch: PaddedAtomicU64(AtomicU64::new(0)),
         }
+    }
+
+    /// Split into compile-time exclusive `(producer, consumer)` handles for two-thread SPSC use.
+    #[inline]
+    pub fn split(&mut self) -> (SpscProducer<'_>, SpscConsumer<'_>) {
+        (
+            SpscProducer {
+                ring: self,
+                _not_sync: PhantomData,
+            },
+            SpscConsumer {
+                ring: self,
+                _not_sync: PhantomData,
+            },
+        )
     }
 
     #[inline]
@@ -87,32 +139,68 @@ impl SpscRing {
         }
     }
 
-    /// Producer obtains mutable access to its exclusively owned write slot (zero alloc).
+    /// Single-threaded producer helper; borrow of `&mut self` prevents aliased `&mut Fbm2Slot`.
     #[inline]
-    pub fn begin_write(&self) -> (u8, &mut Fbm2Slot) {
+    pub fn begin_write(&mut self) -> (u8, &mut Fbm2Slot) {
+        self.begin_write_unchecked()
+    }
+
+    /// Single-threaded commit helper; cannot run while a `&mut Fbm2Slot` borrow is live.
+    #[inline]
+    pub fn try_commit(
+        &mut self,
+        fence_elapsed_us: u64,
+        fence_timeout_us: u64,
+        frame_epoch: u64,
+    ) -> RingCommitAction {
+        self.try_commit_unchecked(fence_elapsed_us, fence_timeout_us, frame_epoch)
+    }
+
+    /// Single-threaded consumer helper.
+    #[inline]
+    pub fn acquire_read(&mut self) -> (u8, Fbm2Slot) {
+        self.acquire_read_unchecked()
+    }
+
+    #[inline]
+    pub fn last_committed_epoch(&self) -> u64 {
+        self.last_committed_epoch.0.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn slot_indices(&self) -> (u8, u8, u8) {
+        let p = self.producer_slot.0.load(Ordering::Acquire);
+        let cs = self.cs_state.0.load(Ordering::Acquire);
+        let s = (cs & IDX_MASK) as u8;
+        let c = ((cs >> CONSUMER_SHIFT) & IDX_MASK) as u8;
+        (p, c, s)
+    }
+
+    /// Internal: caller must guarantee sole producer access and no live `&mut Fbm2Slot`.
+    #[inline]
+    fn begin_write_unchecked(&self) -> (u8, &mut Fbm2Slot) {
         let idx = self.producer_slot.0.load(Ordering::Relaxed);
         debug_assert!(idx <= 2);
-        // SAFETY: Only the single producer accesses `slots[producer_slot]`; `producer_slot`
-        // is disjoint from `consumer_slot` and `spare_state & 0b11`.
+        // SAFETY: Sole producer exclusively owns `slots[producer_slot]`; `producer_slot`
+        // is disjoint from both `consumer` and `spare` stored in `cs_state`.
         let slot = unsafe { &mut *self.slots[idx as usize].get() };
         slot.slot_index = idx;
         slot.state = SlotState::Writing as u8;
         (idx, slot)
     }
 
-    /// Producer attempts to publish its current slot into `spare` with fence-timeout safety.
-    /// Zero heap allocations.
+    /// Internal: caller must guarantee sole producer access and no live `&mut Fbm2Slot`.
     #[inline]
-    pub fn try_commit(
+    fn try_commit_unchecked(
         &self,
         fence_elapsed_us: u64,
         fence_timeout_us: u64,
         frame_epoch: u64,
     ) -> RingCommitAction {
-        let p = self.producer_slot.0.load(Ordering::Acquire);
-        let c = self.consumer_slot.0.load(Ordering::Acquire);
-        let packed_spare = self.spare_state.0.load(Ordering::Acquire);
-        let s = (packed_spare & SPARE_IDX_MASK) as u8;
+        let p = self.producer_slot.0.load(Ordering::Relaxed);
+        let mut cs = self.cs_state.0.load(Ordering::Acquire);
+        let s = (cs & IDX_MASK) as u8;
+        let c = ((cs >> CONSUMER_SHIFT) & IDX_MASK) as u8;
         let live = self.live_epoch.0.load(Ordering::Acquire);
 
         let decision = ring_commit_action(
@@ -130,58 +218,111 @@ impl SpscRing {
             2 => RingCommitAction::FallbackLastCommittedTimeout,
             3 => RingCommitAction::DenyFutureEpoch,
             _ => {
-                debug_assert_eq!(ring_swap_disjoint(p as u64, c as u64, s as u64, 1), 1);
-                // SAFETY: `p` is still exclusively owned by producer until the swap below.
+                // SAFETY: `p` is still exclusively owned by producer until the CAS below succeeds.
                 unsafe {
                     let slot = &mut *self.slots[p as usize].get();
                     slot.state = SlotState::Committed as u8;
                     slot.view_epoch = frame_epoch;
                 }
-                let next_seq = (packed_spare >> 3).wrapping_add(1);
-                let new_spare = (p as u64) | SPARE_DIRTY_BIT | (next_seq << 3);
-                let old_spare = self.spare_state.0.swap(new_spare, Ordering::AcqRel);
-                let new_p = (old_spare & SPARE_IDX_MASK) as u8;
-                self.producer_slot.0.store(new_p, Ordering::Release);
-                self.last_committed_slot.0.store(p, Ordering::Release);
-                self.last_committed_epoch
-                    .0
-                    .store(frame_epoch, Ordering::Release);
-                RingCommitAction::CommitSwapSpare
+                loop {
+                    let cur_s = (cs & IDX_MASK) as u8;
+                    let cur_c = ((cs >> CONSUMER_SHIFT) & IDX_MASK) as u8;
+                    if ring_swap_disjoint(p as u64, cur_c as u64, cur_s as u64, 1) != 1 {
+                        return RingCommitAction::DenyInvalidTopology;
+                    }
+                    let next_seq = (cs >> SEQ_SHIFT).wrapping_add(1);
+                    let new_cs = pack_cs(p, true, cur_c, next_seq);
+                    match self.cs_state.0.compare_exchange_weak(
+                        cs,
+                        new_cs,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => {
+                            self.producer_slot.0.store(cur_s, Ordering::Release);
+                            self.last_committed_slot.0.store(p, Ordering::Release);
+                            self.last_committed_epoch
+                                .0
+                                .store(frame_epoch, Ordering::Release);
+                            return RingCommitAction::CommitSwapSpare;
+                        }
+                        Err(observed) => cs = observed,
+                    }
+                }
             }
         }
     }
 
-    /// Consumer acquires the latest committed slot (or keeps reading its current slot).
-    /// Zero heap allocations.
+    /// Internal: caller must guarantee sole consumer access.
     #[inline]
-    pub fn acquire_read(&self) -> (u8, Fbm2Slot) {
-        let mut c = self.consumer_slot.0.load(Ordering::Relaxed);
-        let packed = self.spare_state.0.load(Ordering::Acquire);
-        if (packed & SPARE_DIRTY_BIT) != 0 {
-            let next_seq = (packed >> 3).wrapping_add(1);
-            let old = self
-                .spare_state
-                .0
-                .swap((c as u64) | (next_seq << 3), Ordering::AcqRel);
-            c = (old & SPARE_IDX_MASK) as u8;
-            self.consumer_slot.0.store(c, Ordering::Release);
-        }
-        // SAFETY: `c` is exclusively owned by consumer after the Acquire swap above.
+    fn acquire_read_unchecked(&self) -> (u8, Fbm2Slot) {
+        let mut cur = self.cs_state.0.load(Ordering::Acquire);
+        let c = loop {
+            let cur_s = (cur & IDX_MASK) as u8;
+            let cur_c = ((cur >> CONSUMER_SHIFT) & IDX_MASK) as u8;
+            if (cur & SPARE_DIRTY_BIT) == 0 {
+                break cur_c;
+            }
+            let next_seq = (cur >> SEQ_SHIFT).wrapping_add(1);
+            let new_cs = pack_cs(cur_c, false, cur_s, next_seq);
+            match self.cs_state.0.compare_exchange_weak(
+                cur,
+                new_cs,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break cur_s,
+                Err(observed) => cur = observed,
+            }
+        };
+        debug_assert!(c <= 2);
+        // SAFETY: `c` is exclusively owned by consumer after the Acquire edge above.
         let copy = unsafe { *self.slots[c as usize].get() };
         (c, copy)
     }
+}
 
+impl SpscProducer<'_> {
     #[inline]
-    pub fn last_committed_epoch(&self) -> u64 {
-        self.last_committed_epoch.0.load(Ordering::Acquire)
+    pub fn advance_seek(&self, incoming_epoch: u64) -> u64 {
+        self.ring.advance_seek(incoming_epoch)
     }
 
     #[inline]
-    pub fn slot_indices(&self) -> (u8, u8, u8) {
-        (
-            self.producer_slot.0.load(Ordering::Acquire),
-            self.consumer_slot.0.load(Ordering::Acquire),
-            (self.spare_state.0.load(Ordering::Acquire) & SPARE_IDX_MASK) as u8,
-        )
+    pub fn live_epoch(&self) -> u64 {
+        self.ring.live_epoch()
+    }
+
+    #[inline]
+    pub fn begin_write(&mut self) -> (u8, &mut Fbm2Slot) {
+        self.ring.begin_write_unchecked()
+    }
+
+    #[inline]
+    pub fn try_commit(
+        &mut self,
+        fence_elapsed_us: u64,
+        fence_timeout_us: u64,
+        frame_epoch: u64,
+    ) -> RingCommitAction {
+        self.ring
+            .try_commit_unchecked(fence_elapsed_us, fence_timeout_us, frame_epoch)
+    }
+}
+
+impl SpscConsumer<'_> {
+    #[inline]
+    pub fn advance_seek(&self, incoming_epoch: u64) -> u64 {
+        self.ring.advance_seek(incoming_epoch)
+    }
+
+    #[inline]
+    pub fn live_epoch(&self) -> u64 {
+        self.ring.live_epoch()
+    }
+
+    #[inline]
+    pub fn acquire_read(&mut self) -> (u8, Fbm2Slot) {
+        self.ring.acquire_read_unchecked()
     }
 }

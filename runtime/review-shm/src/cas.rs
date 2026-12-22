@@ -94,6 +94,14 @@ impl B3tMerkleTree {
         if leaf_size == 0 || leaf_count == 0 {
             return Err(CasError::CorruptB3t);
         }
+        let expected_leaves = if total_bytes == 0 {
+            1u64
+        } else {
+            total_bytes.div_ceil(leaf_size as u64)
+        };
+        if leaf_count as u64 != expected_leaves {
+            return Err(CasError::CorruptB3t);
+        }
         let expected_len = 52usize
             .checked_add(leaf_count.checked_mul(32).ok_or(CasError::CorruptB3t)?)
             .ok_or(CasError::CorruptB3t)?;
@@ -271,10 +279,17 @@ impl CasStore {
                 return Err(CasError::IdentityCollision);
             }
             _ => {
-                // Hardlink publish preserves immutability; fallback to rename if link fails on FS.
-                match fs::hard_link(&stage_path, &target) {
+                // Seal staged file read-only before publishing so `SealedSlab::open_immutable`
+                // verifies immutability and accidental in-process writes cannot truncate mapped slabs.
+                let mut perms = fs::metadata(&stage_path)?.permissions();
+                perms.set_readonly(true);
+                fs::set_permissions(&stage_path, perms)?;
+
+                // Hardlink publish preserves immutability; fallback only on Unsupported FS without overwriting.
+                let pub_state = match fs::hard_link(&stage_path, &target) {
                     Ok(()) => {
                         let _ = fs::remove_file(&stage_path);
+                        CasPublishState::PublishImmutable
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                         let _ = fs::remove_file(&stage_path);
@@ -282,13 +297,35 @@ impl CasStore {
                         if sha256_bytes(&existing) != expected_sha {
                             return Err(CasError::IdentityCollision);
                         }
-                        // Race dedup
+                        CasPublishState::DedupAlreadyImmutable
                     }
-                    Err(_) => {
-                        fs::rename(&stage_path, &target)?;
+                    Err(e) if e.kind() == std::io::ErrorKind::Unsupported => {
+                        if target.exists() {
+                            let _ = fs::remove_file(&stage_path);
+                            let existing = fs::read(&target)?;
+                            if sha256_bytes(&existing) != expected_sha {
+                                return Err(CasError::IdentityCollision);
+                            }
+                            CasPublishState::DedupAlreadyImmutable
+                        } else {
+                            if let Err(re) = fs::rename(&stage_path, &target) {
+                                let _ = fs::remove_file(&stage_path);
+                                return Err(CasError::Io(re));
+                            }
+                            CasPublishState::PublishImmutable
+                        }
+                    }
+                    Err(e) => {
+                        let _ = fs::remove_file(&stage_path);
+                        return Err(CasError::Io(e));
+                    }
+                };
+                if let Some(parent) = target.parent() {
+                    if let Ok(dir) = File::open(parent) {
+                        let _ = dir.sync_all();
                     }
                 }
-                CasPublishState::PublishImmutable
+                pub_state
             }
         };
 
@@ -307,7 +344,15 @@ impl CasStore {
             bf.write_all(&encoded)?;
             bf.sync_all()?;
             drop(bf);
+            let mut bperms = fs::metadata(&tmp_b3t)?.permissions();
+            bperms.set_readonly(true);
+            fs::set_permissions(&tmp_b3t, bperms)?;
             fs::rename(&tmp_b3t, &bp)?;
+            if let Some(parent) = bp.parent() {
+                if let Ok(dir) = File::open(parent) {
+                    let _ = dir.sync_all();
+                }
+            }
             Some(bp)
         } else {
             None
@@ -376,11 +421,11 @@ impl DerivedCacheIndex {
     }
 
     pub fn lookup(&self, key: &DerivedCacheKey, b3t_differs: bool) -> Option<[u8; 32]> {
-        for (cached_key, val) in &self.entries {
-            if key.matches(cached_key, b3t_differs) {
-                return Some(*val);
-            }
+        let (cached_key, val) = self.entries.get_key_value(key)?;
+        if key.matches(cached_key, b3t_differs) {
+            Some(*val)
+        } else {
+            None
         }
-        None
     }
 }

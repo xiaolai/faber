@@ -7,7 +7,7 @@ pub mod slab;
 pub mod transport;
 
 pub use cas::{sha256_bytes, B3tMerkleTree, CasError, CasStore, DerivedCacheIndex, PublishResult, B3T_LEAF_BYTES};
-pub use ring::SpscRing;
+pub use ring::{SpscConsumer, SpscProducer, SpscRing};
 pub use slab::{SealedSlab, SlabError};
 pub use transport::{
     LinuxMemfdDmaBufTransport, LoopbackRangeTransport, MacOsXpcSurfaceTransport, SurfaceHandle,
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn spsc_ring_disjoint_fence_timeout_and_monotonic_seek() {
-        let ring = SpscRing::new();
+        let mut ring = SpscRing::new();
         assert_eq!(ring.advance_seek(4), 4);
         assert_eq!(ring.advance_seek(2), 4);
 
@@ -148,5 +148,74 @@ mod tests {
                 &spec,
             )
             .is_err());
+    }
+
+    #[test]
+    fn sealed_slab_rejects_writable_file_and_b3t_rejects_spoofed_len() {
+        let dir = temp_dir("slab-seal");
+        let writable = dir.join("mutable.bin");
+        std::fs::write(&writable, b"hello world").unwrap();
+        assert!(matches!(
+            SealedSlab::open_immutable(&writable),
+            Err(SlabError::Unsealed)
+        ));
+
+        let tree = B3tMerkleTree::build(b"abc");
+        let mut raw = tree.to_bytes();
+        raw[8..16].copy_from_slice(&(9_999_999u64).to_le_bytes());
+        assert!(matches!(
+            B3tMerkleTree::from_bytes(&raw),
+            Err(CasError::CorruptB3t)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn spsc_ring_concurrent_split_zero_torn_zero_spurious_topology_error() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let mut ring = SpscRing::new();
+        let done = AtomicBool::new(false);
+        let (mut prod, mut cons) = ring.split();
+
+        std::thread::scope(|s| {
+            let p_handle = s.spawn(|| {
+                for epoch in 1..=20_000u64 {
+                    let ep = prod.advance_seek(epoch);
+                    let (_, slot) = prod.begin_write();
+                    slot.artifact_sha256 = [0xA5; 32];
+                    slot.seek_epoch = ep;
+                    slot.fence_value = ep;
+                    slot.payload_len = ep;
+                    let act = prod.try_commit(100, 2_000, ep);
+                    assert_eq!(act, RingCommitAction::CommitSwapSpare, "epoch {ep}");
+                }
+                done.store(true, Ordering::Release);
+            });
+
+            let c_handle = s.spawn(|| {
+                let mut prev_epoch = 0u64;
+                let mut seen = 0u64;
+                while !done.load(Ordering::Acquire) || seen == 0 {
+                    let (idx, slot) = cons.acquire_read();
+                    assert!(idx <= 2);
+                    if slot.view_epoch > 0 {
+                        assert_eq!(slot.artifact_sha256, [0xA5; 32]);
+                        assert_eq!(slot.seek_epoch, slot.view_epoch);
+                        assert_eq!(slot.fence_value, slot.view_epoch);
+                        assert_eq!(slot.payload_len, slot.view_epoch);
+                        assert!(slot.view_epoch >= prev_epoch);
+                        prev_epoch = slot.view_epoch;
+                        seen += 1;
+                    }
+                }
+                assert!(seen > 0);
+            });
+
+            p_handle.join().unwrap();
+            c_handle.join().unwrap();
+        });
+
+        let (p, c, sp) = ring.slot_indices();
+        assert!(p != c && p != sp && c != sp);
     }
 }

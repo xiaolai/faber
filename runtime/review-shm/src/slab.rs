@@ -20,7 +20,26 @@ impl From<io::Error> for SlabError {
     }
 }
 
-/// Read-only memory-mapped slab that refuses reads unless shrink/grow seals and bounds hold.
+fn check_file_seals(file: &File, meta: &std::fs::Metadata) -> (bool, bool) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `file` owns a valid open descriptor.
+        let seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
+        if seals >= 0 {
+            let shrink = (seals & libc::F_SEAL_SHRINK) != 0;
+            let grow = (seals & libc::F_SEAL_GROW) != 0;
+            if shrink && grow {
+                return (true, true);
+            }
+        }
+    }
+    let _ = file;
+    let ro = meta.permissions().readonly();
+    (ro, ro)
+}
+
+/// Read-only memory-mapped slab that refuses opens/reads unless shrink/grow seals and bounds hold.
 pub struct SealedSlab {
     mmap: Mmap,
     len: u64,
@@ -29,21 +48,29 @@ pub struct SealedSlab {
 }
 
 impl SealedSlab {
-    /// Open an immutable CAS object read-only. Callers must only pass files inside
-    /// an append-only immutable store (`CasStore`).
+    /// Open an immutable CAS object read-only. Verifies Linux memfd seals (`F_SEAL_SHRINK | F_SEAL_GROW`)
+    /// or POSIX read-only permissions (`0o444`) before mapping.
     pub fn open_immutable(path: &Path) -> Result<Self, SlabError> {
         let file = File::open(path)?;
-        let len = file.metadata()?.len();
+        let meta = file.metadata()?;
+        if !meta.is_file() {
+            return Err(SlabError::Unsealed);
+        }
+        let len = meta.len();
         if len == 0 {
             return Err(SlabError::Empty);
         }
-        // SAFETY: File resides in immutable CAS; read-only map cannot mutate backing bytes.
+        let (shrink_sealed, grow_sealed) = check_file_seals(&file, &meta);
+        if !shrink_sealed || !grow_sealed {
+            return Err(SlabError::Unsealed);
+        }
+        // SAFETY: Backing file is verified read-only or shrink/grow-sealed immutable CAS object.
         let mmap = unsafe { Mmap::map(&file)? };
         Ok(Self {
             mmap,
             len,
-            shrink_sealed: true,
-            grow_sealed: true,
+            shrink_sealed,
+            grow_sealed,
         })
     }
 
@@ -72,9 +99,10 @@ impl SealedSlab {
             1 => Err(SlabError::Empty),
             2 => Err(SlabError::OutOfBounds),
             _ => {
-                let start = offset as usize;
-                let end = start + (length as usize);
-                Ok(&self.mmap[start..end])
+                let start = usize::try_from(offset).map_err(|_| SlabError::OutOfBounds)?;
+                let len = usize::try_from(length).map_err(|_| SlabError::OutOfBounds)?;
+                let end = start.checked_add(len).ok_or(SlabError::OutOfBounds)?;
+                self.mmap.get(start..end).ok_or(SlabError::OutOfBounds)
             }
         }
     }
