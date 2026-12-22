@@ -1872,7 +1872,7 @@
   "conformance/analyzers/swift_ast.py": {
     "reason": "Extracts Swift syntax, literals and call sites for core source checks.",
     "role": "adapter",
-    "sha256": "c2c87cf54233158606928713158462fed5b156560200b19f5e8f9f77aafdf0a5"
+    "sha256": "ee0c5cf55c72e3f2f3810c31dfa61e9d6705ad63092219b1246a407bff790ba5"
   },
   "conformance/analyzers/ts_backend.py": {
     "reason": "Wraps optional tree-sitter loading and emits generic nodes, calls and strings to language analyzers.",
@@ -2017,7 +2017,7 @@
   "conformance/rules.py": {
     "reason": "Python rule data model and registry adapter for the Rust rule selections.",
     "role": "adapter",
-    "sha256": "f48a2ca861a0a5aec01d64dd67508dbb8b3576875bba1f20bd4a7e0f952335a4"
+    "sha256": "312aeca6c47b13ca3139f37249e5eb8cdde8122cf73ec7d392aea5cac7ce4883"
   },
   "conformance/runner.py": {
     "reason": "Dispatches the Rust phase sequence to native fixture, capture, evidence and reset operations, reporting Rust verdicts.",

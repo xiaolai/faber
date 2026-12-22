@@ -336,3 +336,52 @@ def test_canonical_rule_cannot_escape_platform_allowlist_scope(tmp_path: Path) -
     for directory, applies in [("ios", False), ("macos", True)]:
         finding = Finding("legacy", "tier1", "error", "control", path=str(tmp_path / directory / "App.swift"))
         assert _is_allowlisted(finding, entries, "canonical") is applies
+
+
+def test_sdk003_allows_macos_grouped_form_style_while_rejecting_inset_grouped_and_toolbar_bg(tmp_path: Path) -> None:
+    settings = tmp_path / "SettingsView.swift"
+    settings.write_text(
+        "import SwiftUI\n"
+        "struct SettingsView: View {\n"
+        "    @AppStorage(\"enabled\") private var enabled = true\n"
+        "    var body: some View {\n"
+        "        Form {\n"
+        "            Section(\"General\") {\n"
+        "                Toggle(\"Enabled\", isOn: $enabled)\n"
+        "            }\n"
+        "        }\n"
+        "        .formStyle(.grouped)\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    receipt_ok = run_gate(settings, strict=True, platform="macos")
+    assert receipt_ok["verdict"] == "PASS", f"Native macOS .formStyle(.grouped) should pass SDK-003: {receipt_ok['findings']}"
+
+    bad_list = tmp_path / "BadList.swift"
+    bad_list.write_text(
+        "import SwiftUI\n"
+        "struct BadList: View {\n"
+        "    var body: some View {\n"
+        "        List { Text(\"Item\") }.listStyle(.insetGrouped)\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    receipt_list = run_gate(bad_list, strict=True, platform="macos")
+    assert receipt_list["verdict"] == "FAIL"
+    assert any(f["rule_id"] == "SDK-003" for f in receipt_list["findings"])
+
+    bad_toolbar = tmp_path / "BadToolbar.swift"
+    bad_toolbar.write_text(
+        "import SwiftUI\n"
+        "struct BadToolbar: View {\n"
+        "    var body: some View {\n"
+        "        Text(\"Canvas\").toolbarBackground(.visible, for: .windowToolbar)\n"
+        "    }\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    receipt_toolbar = run_gate(bad_toolbar, strict=True, platform="macos")
+    assert receipt_toolbar["verdict"] == "FAIL"
+    assert any(f["rule_id"] == "SDK-003" for f in receipt_toolbar["findings"])

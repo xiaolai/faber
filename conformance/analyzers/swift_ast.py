@@ -530,7 +530,7 @@ APPKIT_OWNED_WINDOW_CONTROLLER_RE = re.compile(r":\s*NSWindowController\b")
 APPKIT_CONTENT_RECT_RE = re.compile(r"\bcontentRect\s*:")
 
 IOS_CHROME_ON_MACOS_RE = re.compile(
-    r"\.listStyle\s*\(\s*\.insetGrouped\s*\)|\.formStyle\s*\(\s*\.grouped\s*\)|\.toolbarBackground\s*\("
+    r"\.listStyle\s*\(\s*\.insetGrouped\s*\)|\.toolbarBackground\s*\("
 )
 
 SYSTEM_FONT_SIZE_CALL_RE = re.compile(r"^(?:Font\s*)?\.system\s*\(\s*size\s*:\s*([^,)]+)")

@@ -80,7 +80,7 @@ ALL_RULES: Dict[str, RuleSpec] = {
     "SDK-003": RuleSpec(
         "SDK-003", "SDK", "tier1", "error",
         "No iOS Grouped Chrome on macOS",
-        "Forbids .listStyle(.insetGrouped), .formStyle(.grouped), and .toolbarBackground overriding Liquid Glass.",
+        "Forbids .listStyle(.insetGrouped) and .toolbarBackground overriding Liquid Glass (native macOS .formStyle(.grouped) is allowed).",
     ),
     "SDK-004": RuleSpec(
         "SDK-004", "SDK", "tier1", "error",
