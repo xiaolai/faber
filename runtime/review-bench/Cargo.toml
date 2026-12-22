@@ -1,0 +1,24 @@
+[package]
+name = "review-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Real-target replay harness, DST, zero-alloc gate, torture corpus generator, and criterion micro-benchmarks"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
+
+[dependencies]
+faber-review-core = { path = "../../core/review" }
+review-anchor = { path = "../../core/anchor" }
+review-blade-abi = { path = "../../core/blade-abi" }
+review-shm = { path = "../review-shm" }
+serde_json = "1.0"
+sha2 = "0.10"
+hex = "0.4"
+
+[dev-dependencies]
+criterion = "0.8"
+
+[[bench]]
+name = "hot_paths"
+harness = false

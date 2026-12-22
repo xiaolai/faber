@@ -1,0 +1,8 @@
+[package]
+name = "review-blade-abi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "128-byte Fbm2Slot layout, FBC2 frame rules, magic-byte routing, and capability lattice"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"

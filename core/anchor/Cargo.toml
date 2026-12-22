@@ -1,0 +1,8 @@
+[package]
+name = "review-anchor"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Zero-float 8-scheme composite content-bound anchor codec and 3-state re-anchor FSM"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"

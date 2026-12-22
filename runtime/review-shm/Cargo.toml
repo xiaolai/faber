@@ -1,0 +1,18 @@
+[package]
+name = "review-shm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Zone 2 runtime: BLAKE3 64 KiB .b3t Merkle CAS, 128B-aligned SPSC ring, sealed mmap slab, and typed SurfaceTransport"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
+
+[dependencies]
+faber-review-core = { path = "../../core/review" }
+review-anchor = { path = "../../core/anchor" }
+review-blade-abi = { path = "../../core/blade-abi" }
+blake3 = "1.8"
+sha2 = "0.10"
+hex = "0.4"
+memmap2 = "0.9"
+libc = "0.2"

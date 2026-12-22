@@ -141,3 +141,74 @@ impl Receipt {
 pub mod contract;
 pub mod actions;
 pub mod services;
+pub mod universal;
+
+#[cfg(test)]
+mod universal_tests {
+    use super::universal::*;
+
+    #[test]
+    fn patch_default_is_dry_run_and_denies_silent_writes() {
+        let mut req = PatchRequest::default();
+        assert!(req.dry_run);
+        assert!(!req.source_write_requested);
+        assert!(!req.explicit_human_commit);
+        req.blade_has_edit_cap = true;
+        req.base_sha256 = [1; 32];
+        req.live_sha256 = [1; 32];
+        assert_eq!(req.route(), PatchRoute::StageCasDryRun);
+        req.source_write_requested = true;
+        assert_eq!(req.route(), PatchRoute::DenySilentWrite);
+        req.source_write_requested = false;
+        req.dry_run = false;
+        assert_eq!(req.route(), PatchRoute::DenyMissingConfirm);
+        req.explicit_human_commit = true;
+        assert_eq!(req.route(), PatchRoute::CommitNewCasCandidate);
+        assert!(!req.validate_candidate_digest(&[1; 32], true));
+        assert!(req.validate_candidate_digest(&[2; 32], true));
+    }
+
+    #[test]
+    fn cow_epoch_reclaims_only_unpinned_superseded_epochs() {
+        let mut table = CowEpochTable::new(1);
+        assert!(table.publish_epoch(2));
+        assert!(table.publish_epoch(3));
+        assert!(table.pin(2));
+        let mut reclaimed = [0u64; 8];
+        assert_eq!(table.reclaim_into(&mut reclaimed), 0);
+        assert!(table.unpin(2));
+        assert_eq!(table.reclaim_into(&mut reclaimed), 1);
+        assert_eq!(reclaimed[0], 2);
+        assert!(!table.publish_epoch(2));
+    }
+
+    #[test]
+    fn triple_buffer_and_cas_gates() {
+        let mut ring = TripleBufferState::new();
+        assert_eq!(ring.advance_seek(5), 5);
+        assert_eq!(ring.advance_seek(3), 5);
+        assert_eq!(
+            ring.try_commit(100, 2_000, 4),
+            RingCommitAction::AbortStaleEpoch
+        );
+        assert_eq!(
+            ring.try_commit(2_000, 2_000, 5),
+            RingCommitAction::FallbackLastCommittedTimeout
+        );
+        assert_eq!(
+            ring.try_commit(1_999, 2_000, 5),
+            RingCommitAction::CommitSwapSpare
+        );
+        assert!(ring.is_disjoint());
+        assert_eq!(
+            TripleBufferState::check_slab_read(true, true, 4096, u64::MAX, 1),
+            SlabAccessDecision::DenyOutOfBounds
+        );
+        let plan = CasBindingPlan::plan([9; 32], true, false, true, false, false, true);
+        assert_eq!(plan.state, CasPublishState::UnreachablePendingFsync);
+        assert_eq!(
+            CheckStatus::aggregate(&[CheckStatus::Pass, CheckStatus::Skipped]),
+            CheckStatus::Skipped
+        );
+    }
+}
