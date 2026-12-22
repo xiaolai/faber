@@ -38,7 +38,7 @@ public struct FaberSemver: Equatable, Comparable, Hashable, Sendable, CustomStri
 
 /// Identifies a Faber client build (`version` + optional monotonic `build` number).
 public struct FaberVersionIdentity: Equatable, Hashable, Sendable {
-    public static let fallbackVersion = "0.5.0"
+    public static let fallbackVersion = "0.5.1"
     public static let fallbackBuild = 0
 
     public let version: String
