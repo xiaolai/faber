@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Icon & Asset Blade (`faber.icon-asset`): wraps asset_gate.py (#2745 fixed) + dry-run layer patches."""
+"""Icon & Asset Blade (`faber.icon-asset`): wraps asset_gate.py (#2745 fixed) + dry-run layer patches.
+
+Enforces magic-byte & structural sniffing matching `core/blade-abi` (`INV_CAPABILITY_FAIL_CLOSED`):
+extensions and filenames never grant trust on their own.
+"""
 
 from __future__ import annotations
 
 import copy
 import json
+import struct
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 _ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT) not in sys.path:
@@ -19,22 +24,226 @@ from conformance.blades.protocol import (
     build_receipt,
     build_review_view,
     is_safe_input_file,
+    read_header,
     run_stdio_blade,
     sha256_bytes,
-    sha256_file,
     stage_b_scar_check,
 )
 
 MANIFEST = json.loads((Path(__file__).with_name("blade.json")).read_text(encoding="utf-8"))
 
+_PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+_ICNS_MAGIC = b"icns"
+_ICO_MAGIC = b"\x00\x00\x01\x00"
+_EXEC_MAGICS = (
+    b"\x7fELF",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"\xcf\xfa\xed\xfe",
+    b"\xca\xfe\xba\xbe",
+    b"MZ",
+    b"#!",
+)
+_POLYGLOT_MARKERS = (b"%PDF-", b"PK\x03\x04", b"<script", b"<SCRIPT")
+
+
+def _has_forbidden_header_markers(head: bytes) -> bool:
+    if any(head.startswith(sig) for sig in _EXEC_MAGICS):
+        return True
+    if any(marker in head for marker in _POLYGLOT_MARKERS):
+        return True
+    return False
+
+
+def _sniff_png(path: Path) -> bool:
+    head = read_header(path, 4096)
+    if len(head) < 24 or _has_forbidden_header_markers(head):
+        return False
+    if not head.startswith(_PNG_MAGIC):
+        return False
+    ihdr_len = struct.unpack(">I", head[8:12])[0]
+    if ihdr_len != 13 or head[12:16] != b"IHDR":
+        return False
+    width, height = struct.unpack(">II", head[16:24])
+    return width > 0 and height > 0
+
+
+def _sniff_icns(path: Path) -> bool:
+    head = read_header(path, 4096)
+    if len(head) < 8 or _has_forbidden_header_markers(head):
+        return False
+    if not head.startswith(_ICNS_MAGIC):
+        return False
+    declared_len = struct.unpack(">I", head[4:8])[0]
+    actual_size = path.stat().st_size
+    return 8 <= declared_len <= actual_size
+
+
+def _sniff_ico(path: Path) -> bool:
+    head = read_header(path, 4096)
+    if len(head) < 22 or _has_forbidden_header_markers(head):
+        return False
+    if not head.startswith(_ICO_MAGIC):
+        return False
+    count = struct.unpack("<H", head[4:6])[0]
+    return count >= 1 and path.stat().st_size >= 6 + 16 * count
+
+
+def _sniff_svg(path: Path) -> bool:
+    head = read_header(path, 4096)
+    if not head or _has_forbidden_header_markers(head):
+        return False
+    try:
+        text = head.decode("utf-8-sig").lstrip()
+    except UnicodeDecodeError:
+        return False
+    lower = text.lower()
+    if "javascript:" in lower:
+        return False
+    if lower.startswith("<svg"):
+        return True
+    if lower.startswith(("<?xml", "<!--", "<!doctype")) and "<svg" in lower:
+        return True
+    return False
+
+
+def _sniff_icon_image_file(path: Path) -> Optional[str]:
+    """Return canonical media type if `path` passes magic-byte sniffing, else None."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    if _sniff_png(path):
+        return "image/png"
+    if _sniff_icns(path):
+        return "image/icns"
+    if _sniff_ico(path):
+        return "image/vnd.microsoft.icon"
+    if _sniff_svg(path):
+        return "image/svg+xml"
+    return None
+
+
+def _sniff_json_object(path: Path) -> Optional[Dict[str, Any]]:
+    if path.is_symlink() or not path.is_file():
+        return None
+    head = read_header(path, 4096)
+    if not head or _has_forbidden_header_markers(head):
+        return None
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) > 8 * 1024 * 1024:
+        return None
+    try:
+        text = raw.decode("utf-8")
+        doc = json.loads(text)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+    return doc
+
+
+def _is_valid_icon_composer_json(doc: Dict[str, Any]) -> bool:
+    return (
+        isinstance(doc.get("groups"), list)
+        or "fill" in doc
+        or "fill-specializations" in doc
+    )
+
+
+def _is_valid_appiconset_json(doc: Dict[str, Any]) -> bool:
+    return isinstance(doc.get("images"), list)
+
+
+def _is_valid_faber_json(doc: Dict[str, Any]) -> bool:
+    return (
+        isinstance(doc.get("groups"), list)
+        or isinstance(doc.get("project"), dict)
+        or isinstance(doc.get("icon"), dict)
+    )
+
+
+def _validate_bundle_assets(bundle_dir: Path, subdir: Optional[str] = None) -> bool:
+    """Verify non-hidden asset files inside an icon bundle pass magic-byte sniffing."""
+    search_root = bundle_dir / subdir if subdir else bundle_dir
+    if not search_root.is_dir():
+        return True
+    for child in sorted(search_root.iterdir()):
+        if child.name.startswith("."):
+            continue
+        if child.is_symlink():
+            return False
+        if not child.is_file():
+            continue
+        if child.name in ("icon.json", "Contents.json", "faber.json"):
+            continue
+        if _sniff_icon_image_file(child) is None:
+            return False
+    return True
+
+
+def _sniff_icon_target(p: Path) -> Tuple[bool, int, str, str]:
+    """Magic-byte + structural classification (INV_CAPABILITY_FAIL_CLOSED).
+
+    Returns `(matches, confidence, media_type, reason)`.
+    """
+    if p.is_dir():
+        icon_json = p / "icon.json"
+        contents_json = p / "Contents.json"
+        faber_json = p / "faber.json"
+        if icon_json.exists() or icon_json.is_symlink():
+            doc = _sniff_json_object(icon_json)
+            if doc is None or not _is_valid_icon_composer_json(doc):
+                return False, 0, "", "Invalid or spoofed icon.json inside bundle."
+            if not _validate_bundle_assets(p, "Assets"):
+                return False, 0, "", "Bundle Assets/ contains invalid, symlinked, or polyglot files."
+            return True, 100, "application/vnd.apple.icon", "ok"
+        if contents_json.exists() or contents_json.is_symlink():
+            doc = _sniff_json_object(contents_json)
+            if doc is None or not _is_valid_appiconset_json(doc):
+                return False, 0, "", "Invalid or spoofed Contents.json inside appiconset."
+            if not _validate_bundle_assets(p):
+                return False, 0, "", "appiconset contains invalid, symlinked, or polyglot files."
+            return True, 98, "application/vnd.apple.appiconset", "ok"
+        if faber_json.exists() or faber_json.is_symlink():
+            doc = _sniff_json_object(faber_json)
+            if doc is None or not _is_valid_faber_json(doc):
+                return False, 0, "", "Invalid or spoofed faber.json inside directory."
+            return True, 95, "application/vnd.faber.icon+json", "ok"
+        return False, 0, "", "Directory lacks structurally valid icon.json, Contents.json, or faber.json."
+
+    if not p.is_file():
+        return False, 0, "", "Target is neither a regular file nor a directory."
+
+    # Single-file binary magic-byte sniffing (never trust extension alone!).
+    media = _sniff_icon_image_file(p)
+    if media is not None:
+        return True, 92 if media != "image/png" else 88, media, "ok"
+
+    # Structural JSON sniffing (rejects bogus/exec/polyglot bytes even when named icon.json).
+    doc = _sniff_json_object(p)
+    if doc is not None:
+        if _is_valid_icon_composer_json(doc):
+            return True, 96, "application/vnd.faber.icon+json", "ok"
+        if p.name == "faber.json" and _is_valid_faber_json(doc):
+            return True, 96, "application/vnd.faber.icon+json", "ok"
+        if p.name == "Contents.json" and _is_valid_appiconset_json(doc):
+            return True, 94, "application/vnd.apple.appiconset", "ok"
+        return False, 0, "", "JSON object does not match icon.json, Contents.json, or faber.json structure."
+
+    return False, 0, "", "File magic bytes rejected fail-closed (not a valid icon image or manifest)."
+
 
 def _resolve_icon_json(p: Path) -> Path | None:
-    if p.is_file() and p.name in ("icon.json", "faber.json"):
+    if p.is_file() and _sniff_json_object(p) is not None:
         return p
-    if p.is_dir() and (p / "icon.json").is_file():
-        return p / "icon.json"
-    if p.is_dir() and (p / "faber.json").is_file():
-        return p / "faber.json"
+    if p.is_dir():
+        for name, validator in (("icon.json", _is_valid_icon_composer_json), ("faber.json", _is_valid_faber_json)):
+            cand = p / name
+            doc = _sniff_json_object(cand)
+            if doc is not None and validator(doc):
+                return cand
     return None
 
 
@@ -42,17 +251,27 @@ def handle_match(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("path") or ""))
     if p is None:
         return {"matches": False, "confidence": 0, "mediaType": ""}
-    if p.is_dir() and p.suffix.lower() in (".icon", ".appiconset"):
-        return {"matches": True, "confidence": 100, "mediaType": "application/vnd.apple.icon"}
-    if p.is_file() and p.name in ("icon.json", "faber.json"):
-        return {"matches": True, "confidence": 96, "mediaType": "application/vnd.faber.icon+json"}
-    return {"matches": False, "confidence": 0, "mediaType": ""}
+    ok, conf, media_type, _ = _sniff_icon_target(p)
+    return {"matches": ok, "confidence": conf, "mediaType": media_type}
 
 
 def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
     if p is None:
         return build_receipt(source="faber.icon-asset", status="SKIPPED", findings=[], summary="Icon path missing.")
+    ok, _, _, reason = _sniff_icon_target(p)
+    if not ok:
+        return build_receipt(
+            source="faber.icon-asset",
+            status="FAIL",
+            findings=[{
+                "id": "ICON-MAGIC-REJECTED",
+                "anchor": "asset:macos:default@0.0,0.0,1.0,1.0",
+                "severity": "blocking",
+                "detail": reason,
+            }],
+            summary=f"Rejected fail-closed: {reason}",
+        )
     target_dir = p.parent if p.is_file() else p
     platform = params.get("platform")
     report = asset_gate.audit_assets(target_dir, platform=platform)
@@ -75,6 +294,10 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
 def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
     packet = params.get("packet") or {}
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
+    if p is not None:
+        ok, _, _, reason = _sniff_icon_target(p)
+        if not ok:
+            raise BladeError("invalidMedia", reason, exit_code=1)
     icon_json = _resolve_icon_json(p) if p else None
     items: List[Dict[str, Any]] = []
     metrics: List[Dict[str, Any]] = []
@@ -117,7 +340,7 @@ def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
     p = is_safe_input_file(str(params.get("sourcePath") or ""))
     icon_json = _resolve_icon_json(p) if p else None
     if icon_json is None:
-        raise BladeError("invalidTarget", "Icon edit requires an icon.json or faber.json bundle.", exit_code=1)
+        raise BladeError("invalidTarget", "Icon edit requires a structurally valid icon.json or faber.json bundle.", exit_code=1)
     base_bytes = icon_json.read_bytes()
     actual_digest = sha256_bytes(base_bytes)
     expected = str(params.get("baseDigest") or "")

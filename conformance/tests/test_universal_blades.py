@@ -224,3 +224,130 @@ def test_hig_flywheel_project_rule_and_stage_b_rejections(tmp_path: Path) -> Non
     )
     stale_res = hig_flywheel.promote("stale-spec", inbox=inbox)
     assert not stale_res["ok"] and stale_res["status"] == "STALE_CITATION"
+
+
+def test_blade_manifest_v1_extended_ui_tier_inspector_and_actions() -> None:
+    base = json.loads((BLADES_DIR / "doc_v1" / "blade.json").read_text(encoding="utf-8"))
+    # Backward compatibility: legacy manifest without new optional fields still passes.
+    assert not protocol.validate_blade_manifest(base)
+
+    extended = dict(base)
+    extended["uiTier"] = "tier2_native"
+    extended["inspectorSchema"] = {
+        "schemaVersion": "1.0",
+        "title": "Document Properties",
+        "sections": [
+            {
+                "id": "ast",
+                "title": "AST Summary",
+                "fields": [
+                    {"key": "nodeCount", "label": "Nodes", "kind": "number", "readOnly": True, "min": 0},
+                    {"key": "mode", "label": "Compare Mode", "kind": "enum", "options": ["structural", "raw"]},
+                ],
+            }
+        ],
+    }
+    extended["actions"] = [
+        {
+            "id": "doc.toggle-task",
+            "label": "Toggle Task",
+            "hook": "edit",
+            "shortcut": "cmd+shift+t",
+            "dryRunDefault": True,
+            "destructive": False,
+        }
+    ]
+    assert not protocol.validate_blade_manifest(extended)
+    for tier in ("tier0_ir", "tier1_html", "tier2_native"):
+        cand = dict(extended, uiTier=tier)
+        assert not protocol.validate_blade_manifest(cand)
+
+    # Reject invalid uiTier, malformed inspectorSchema field kind, and unknown action hook.
+    bad_tier = dict(extended, uiTier="tier99_dynamic_dylib")
+    assert any("uiTier" in e for e in protocol.validate_blade_manifest(bad_tier))
+    bad_inspector = json.loads(json.dumps(extended))
+    bad_inspector["inspectorSchema"]["sections"][0]["fields"][0]["kind"] = "arbitrary_js"
+    assert any("kind" in e for e in protocol.validate_blade_manifest(bad_inspector))
+    bad_action = json.loads(json.dumps(extended))
+    bad_action["actions"][0]["hook"] = "shell_exec"
+    assert any("hook" in e for e in protocol.validate_blade_manifest(bad_action))
+
+
+def _write_valid_png(path: Path) -> None:
+    img = Image.new("RGBA", (32, 32), (10, 60, 140, 255))
+    img.save(path, "PNG")
+
+
+def test_icon_asset_blade_magic_byte_sniffing_and_spoof_rejection(tmp_path: Path) -> None:
+    cmd = ["python3", "conformance/blades/icon_asset/blade.py"]
+
+    # 1. Valid .icon bundle passes.
+    valid_icon = tmp_path / "Valid.icon"
+    (valid_icon / "Assets").mkdir(parents=True)
+    (valid_icon / "icon.json").write_text(
+        json.dumps({"groups": [{"layers": [{"name": "fg", "image-name": "fg.png"}]}]}),
+        encoding="utf-8",
+    )
+    _write_valid_png(valid_icon / "Assets" / "fg.png")
+    ok_bundle = sdk._rpc_call(cmd, ROOT, "match", {"path": str(valid_icon)})
+    assert ok_bundle["matches"] and ok_bundle["mediaType"] == "application/vnd.apple.icon"
+
+    # 2. Valid .appiconset bundle passes.
+    valid_set = tmp_path / "AppIcon.appiconset"
+    valid_set.mkdir()
+    (valid_set / "Contents.json").write_text(json.dumps({"images": []}), encoding="utf-8")
+    _write_valid_png(valid_set / "icon-1024.png")
+    ok_set = sdk._rpc_call(cmd, ROOT, "match", {"path": str(valid_set)})
+    assert ok_set["matches"] and ok_set["mediaType"] == "application/vnd.apple.appiconset"
+
+    # 3. Valid standalone .icns and .png pass.
+    valid_icns = tmp_path / "valid.icns"
+    valid_icns.write_bytes(b"icns" + struct.pack(">I", 16) + b"ic07" + b"\x00" * 4)
+    assert sdk._rpc_call(cmd, ROOT, "match", {"path": str(valid_icns)})["matches"]
+    valid_png = tmp_path / "valid.png"
+    _write_valid_png(valid_png)
+    assert sdk._rpc_call(cmd, ROOT, "match", {"path": str(valid_png)})["matches"]
+
+    # 4. Spoofed .icon file with bogus bytes rejected fail-closed.
+    spoof_icon_file = tmp_path / "fake.icon"
+    spoof_icon_file.write_bytes(b"not an icon bundle at all")
+    assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(spoof_icon_file)})["matches"]
+
+    # 5. Spoofed .icon directory with bogus/empty/ELF icon.json rejected fail-closed.
+    for label, payload in (
+        ("bogus", b"totally bogus bytes"),
+        ("empty_obj", b"{}"),
+        ("elf", b"\x7fELF\x02\x01\x01\x00"),
+    ):
+        d = tmp_path / f"spoof-{label}.icon"
+        d.mkdir()
+        (d / "icon.json").write_bytes(payload)
+        assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(d)})["matches"], label
+
+    # 6. Spoofed .icon directory with valid icon.json but bogus Assets/fg.png rejected fail-closed.
+    smuggled = tmp_path / "Smuggled.icon"
+    (smuggled / "Assets").mkdir(parents=True)
+    (smuggled / "icon.json").write_text(json.dumps({"groups": []}), encoding="utf-8")
+    (smuggled / "Assets" / "fg.png").write_bytes(b"definitely-not-a-png")
+    assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(smuggled)})["matches"]
+    insp = sdk._rpc_call(cmd, ROOT, "inspect", {"sourcePath": str(smuggled)})
+    assert insp["status"] == "FAIL"
+    assert any(f["id"] == "ICON-MAGIC-REJECTED" for f in insp["findings"])
+
+    # 7. Spoofed .png (bogus bytes, PNG+PDF polyglot, ELF) and spoofed .icns rejected fail-closed.
+    for name, raw in (
+        ("bogus.png", b"hello world"),
+        ("poly.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01%PDF-1.7"),
+        ("elf.png", b"\x7fELF\x02\x01\x01\x00"),
+        ("fake.icns", b"NOPE\x00\x00\x00\x10\x00\x00\x00\x00\x00\x00\x00\x00"),
+        ("fake.ico", b"\x00\x00\x02\x00\x01\x00" + b"\x00" * 16),
+    ):
+        fp = tmp_path / name
+        fp.write_bytes(raw)
+        assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(fp)})["matches"], name
+
+    # 8. Spoofed icon.json with embedded <script> or %PDF- rejected fail-closed.
+    evil_json = tmp_path / "icon.json"
+    evil_json.write_text('{"groups": [], "x": "<script>alert(1)</script>"}', encoding="utf-8")
+    assert not sdk._rpc_call(cmd, ROOT, "match", {"path": str(evil_json)})["matches"]
+

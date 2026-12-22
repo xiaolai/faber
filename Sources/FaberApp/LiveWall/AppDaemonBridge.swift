@@ -244,6 +244,7 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient {
     func listPins(projectId: String?) async throws -> [PinRecord]
     func verifyPin(pinId: String) async throws -> PinRecord?
     func resolvePin(pinId: String) async throws -> PinRecord?
+    func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt
     func startMediaStreamListener()
     func stopMediaStreamListener()
 }
@@ -263,6 +264,10 @@ extension AppDaemonBridgeProtocol {
 
     func review(_ request: ReviewRequest) async throws -> ReviewReceipt {
         .failure("unsupported", "This build supports PNG preview only.")
+    }
+
+    func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
+        .failure("unsupported", "Universal Artifact Reviewer requires Faber’s companion daemon.")
     }
 
     func connectRealMachineRFB(
@@ -376,6 +381,11 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         try request.validate()
         let value = try await call(method: "review.run", params: try JSONValue(encoding: request))
         return try decodeValue(ReviewReceipt.self, from: value)
+    }
+
+    func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
+        let value = try await call(method: "review.v2.run", params: try JSONValue(encoding: request))
+        return try decodeValue(ReviewV2Receipt.self, from: value)
     }
 
     func health() async throws -> DaemonHealthStatus {

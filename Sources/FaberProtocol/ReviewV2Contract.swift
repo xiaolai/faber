@@ -362,11 +362,109 @@ public struct ReviewDecisionRecord: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public enum BladeUITier: String, Codable, Equatable, CaseIterable, Sendable {
+    case tier0IR = "tier0_ir"
+    case tier1HTML = "tier1_html"
+    case tier2Native = "tier2_native"
+}
+
+public struct BladeInspectorField: Codable, Equatable, Sendable {
+    public var key: String
+    public var label: String
+    public var kind: String // "text" | "number" | "boolean" | "enum" | "color" | "badge" | "anchor" | "path"
+    public var readOnly: Bool?
+    public var unit: String?
+    public var min: Double?
+    public var max: Double?
+    public var options: [String]?
+
+    public init(
+        key: String,
+        label: String,
+        kind: String,
+        readOnly: Bool? = nil,
+        unit: String? = nil,
+        min: Double? = nil,
+        max: Double? = nil,
+        options: [String]? = nil
+    ) {
+        self.key = key
+        self.label = label
+        self.kind = kind
+        self.readOnly = readOnly
+        self.unit = unit
+        self.min = min
+        self.max = max
+        self.options = options
+    }
+}
+
+public struct BladeInspectorSection: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var title: String
+    public var fields: [BladeInspectorField]
+
+    public init(id: String, title: String, fields: [BladeInspectorField]) {
+        self.id = id
+        self.title = title
+        self.fields = fields
+    }
+}
+
+public struct BladeInspectorSchema: Codable, Equatable, Sendable {
+    public var schemaVersion: String?
+    public var title: String?
+    public var sections: [BladeInspectorSection]
+
+    public init(schemaVersion: String? = nil, title: String? = nil, sections: [BladeInspectorSection]) {
+        self.schemaVersion = schemaVersion
+        self.title = title
+        self.sections = sections
+    }
+}
+
+public struct BladeActionDescriptor: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var label: String
+    public var hook: String // "match" | "inspect" | "render" | "edit" | "scar"
+    public var shortcut: String?
+    public var description: String?
+    public var dryRunDefault: Bool?
+    public var destructive: Bool?
+    public var paramsSchema: [String: JSONValue]?
+
+    public init(
+        id: String,
+        label: String,
+        hook: String,
+        shortcut: String? = nil,
+        description: String? = nil,
+        dryRunDefault: Bool? = nil,
+        destructive: Bool? = nil,
+        paramsSchema: [String: JSONValue]? = nil
+    ) {
+        self.id = id
+        self.label = label
+        self.hook = hook
+        self.shortcut = shortcut
+        self.description = description
+        self.dryRunDefault = dryRunDefault
+        self.destructive = destructive
+        self.paramsSchema = paramsSchema
+    }
+}
+
 public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
     public struct Transport: Codable, Equatable, Sendable {
         public var kind: String
         public var command: [String]?
         public var timeoutMs: Int?
+
+        public init(kind: String, command: [String]? = nil, timeoutMs: Int? = nil) {
+            self.kind = kind
+            self.command = command
+            self.timeoutMs = timeoutMs
+        }
     }
     public struct MatchRules: Codable, Equatable, Sendable {
         public var extensions: [String]?
@@ -374,6 +472,20 @@ public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
         public var magicBytes: [String]?
         public var filenamePatterns: [String]?
         public var priority: Int
+
+        public init(
+            extensions: [String]? = nil,
+            mediaTypes: [String]? = nil,
+            magicBytes: [String]? = nil,
+            filenamePatterns: [String]? = nil,
+            priority: Int
+        ) {
+            self.extensions = extensions
+            self.mediaTypes = mediaTypes
+            self.magicBytes = magicBytes
+            self.filenamePatterns = filenamePatterns
+            self.priority = priority
+        }
     }
     public struct Capabilities: Codable, Equatable, Sendable {
         public var inspect: Bool
@@ -383,15 +495,44 @@ public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
         public var edit: Bool
         public var scar: Bool
         public var stream: Bool
+
+        public init(
+            inspect: Bool,
+            renderIR: String = "review-view.v1",
+            renderWebBundle: String? = nil,
+            diff: [String]? = nil,
+            edit: Bool,
+            scar: Bool,
+            stream: Bool
+        ) {
+            self.inspect = inspect
+            self.renderIR = renderIR
+            self.renderWebBundle = renderWebBundle
+            self.diff = diff
+            self.edit = edit
+            self.scar = scar
+            self.stream = stream
+        }
     }
     public struct QuotaPolicy: Codable, Equatable, Sendable {
         public var maxArtifactBytes: UInt64
         public var maxFolderBytes: UInt64
+
+        public init(maxArtifactBytes: UInt64, maxFolderBytes: UInt64) {
+            self.maxArtifactBytes = maxArtifactBytes
+            self.maxFolderBytes = maxFolderBytes
+        }
     }
     public struct Permissions: Codable, Equatable, Sendable {
         public var fs: String
         public var network: Bool
         public var exec: Bool
+
+        public init(fs: String, network: Bool, exec: Bool) {
+            self.fs = fs
+            self.network = network
+            self.exec = exec
+        }
     }
 
     public var schemaVersion: String
@@ -405,6 +546,41 @@ public struct BladeManifestV1: Codable, Equatable, Identifiable, Sendable {
     public var quotaPolicy: QuotaPolicy
     public var permissions: Permissions
     public var conformanceProfiles: [String]?
+    public var uiTier: BladeUITier?
+    public var inspectorSchema: BladeInspectorSchema?
+    public var actions: [BladeActionDescriptor]?
+
+    public init(
+        schemaVersion: String = "1.0",
+        id: String,
+        version: String,
+        displayName: String,
+        transport: Transport,
+        match: MatchRules,
+        anchorSchemes: [String],
+        capabilities: Capabilities,
+        quotaPolicy: QuotaPolicy,
+        permissions: Permissions,
+        conformanceProfiles: [String]? = nil,
+        uiTier: BladeUITier? = nil,
+        inspectorSchema: BladeInspectorSchema? = nil,
+        actions: [BladeActionDescriptor]? = nil
+    ) {
+        self.schemaVersion = schemaVersion
+        self.id = id
+        self.version = version
+        self.displayName = displayName
+        self.transport = transport
+        self.match = match
+        self.anchorSchemes = anchorSchemes
+        self.capabilities = capabilities
+        self.quotaPolicy = quotaPolicy
+        self.permissions = permissions
+        self.conformanceProfiles = conformanceProfiles
+        self.uiTier = uiTier
+        self.inspectorSchema = inspectorSchema
+        self.actions = actions
+    }
 }
 
 // MARK: - Declarative View IR (`review-view.v1`)

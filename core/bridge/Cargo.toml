@@ -3,7 +3,7 @@ name = "faber-bridge"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Static ABI for Faber desktop hosts"
+description = "Umbrella static ABI linking faber-kernel-bridge and faber-plugin-bridge for Faber desktop hosts"
 license = "MIT"
 repository = "https://github.com/xiaolai/faber"
 
@@ -11,15 +11,5 @@ repository = "https://github.com/xiaolai/faber"
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-faber-review-core = { path = "../review" }
-review-anchor = { path = "../anchor" }
-review-blade-abi = { path = "../blade-abi" }
-faber-policy = { path = "../policy" }
-faber-visual = { path = "../visual" }
-faber-resources = { path = "../resources" }
-faber-workbench = { path = "../workbench" }
-faber-parity = { path = "../parity" }
-faber-conformance = { path = "../conformance" }
-faber-project = { path = "../project" }
-faber-evidence = { path = "../evidence" }
-faber-icon = { path = "../icon" }
+faber-kernel-bridge = { path = "../kernel-bridge" }
+faber-plugin-bridge = { path = "../plugin-bridge" }

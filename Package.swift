@@ -2,12 +2,17 @@
 import PackageDescription
 import Foundation
 
-// The wrapper supplies a content-addressed archive for custom scratch paths.
-// A plain SwiftPM invocation builds the identical crate in its plugin sandbox.
+// The wrapper supplies content-addressed archives for custom scratch paths.
+// Kernel (`FABER_KERNEL_ARCHIVE`) and plugin (`FABER_PLUGIN_ARCHIVE`) crates build
+// cleanly into separate staticlibs; Wave 0 links the collision-free umbrella
+// (`libfaber_bridge.a`) so Waves 1 & 2 can peel plugins out independently.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let suppliedCore = Context.environment["FABER_CORE_ARCHIVE"]
+let suppliedKernel = Context.environment["FABER_KERNEL_ARCHIVE"]
+let suppliedPlugin = Context.environment["FABER_PLUGIN_ARCHIVE"]
 let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberSpecRegistry/destination/RustCore")
 let archive = suppliedCore ?? pluginRoot.appending(path: "target/release/libfaber_bridge.a").path
+let _ = (suppliedKernel, suppliedPlugin)
 
 let directStudio = TargetDependencyCondition.when(traits: ["DirectStudio"])
 

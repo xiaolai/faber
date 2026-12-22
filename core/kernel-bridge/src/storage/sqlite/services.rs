@@ -558,7 +558,7 @@ pub extern "C" fn faber_design_capture_v1(
     .decide()
 }
 
-use faber_review_core::services::{expired, live, readback, same_lease, ObservationFacts};
+use faber_review_core::services::{live, readback, ObservationFacts};
 
 #[no_mangle]
 pub extern "C" fn faber_design_live_v1(
@@ -581,53 +581,4 @@ pub extern "C" fn faber_design_readback_v1(
     matching: bool,
 ) -> u32 {
     readback(digest, decoded, requested, matching)
-}
-
-#[repr(C)]
-pub struct LeaseProjection {
-    pub status: u32,
-    pub expired: bool,
-    pub valid: bool,
-}
-#[no_mangle]
-pub extern "C" fn faber_design_projection_v1(
-    closed: bool,
-    expiry: i64,
-    now: i64,
-    frozen: bool,
-    epoch: bool,
-    generation: bool,
-) -> LeaseProjection {
-    let elapsed = expiry <= now;
-    let status = faber_evidence::faber_design_replay_v1(
-        closed,
-        elapsed,
-        frozen,
-        same_lease(epoch, generation),
-    );
-    LeaseProjection {
-        status,
-        expired: expired(closed, elapsed),
-        valid: status == faber_evidence::Replay::Current as u32,
-    }
-}
-#[no_mangle]
-pub extern "C" fn faber_design_writer_v1(
-    closed: bool,
-    expiry: i64,
-    now: i64,
-    frozen: bool,
-    allow_frozen: bool,
-    writer: bool,
-    epoch: bool,
-    generation: bool,
-) -> u32 {
-    faber_evidence::faber_design_write_v1(
-        closed,
-        expiry <= now,
-        frozen,
-        allow_frozen,
-        writer,
-        same_lease(epoch, generation),
-    )
 }

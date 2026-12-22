@@ -313,7 +313,8 @@ struct FaberApp: App {
                     navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.icon)
                     fixtureLaunchConfig.applyIfActive(to: viewModel)
-                } else if ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"] != nil {
+                } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "artifacts"
+                    || ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"] != nil {
                     navigationState.select(.workbench)
                     workbenchViewModel.selectLens(.artifacts)
                 } else {

@@ -171,9 +171,22 @@ public struct ReviewV2Engine: Sendable {
         let patches = try loadPatches(outputId: packet.outputId)
         let scars = try loadScars(outputId: packet.outputId)
         var view: ReviewViewIR?
-        if let rawPath = request.path,
-           let blade = registry.discover().first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
-            view = try? renderView(blade: blade, packet: packet, sourceURL: URL(fileURLWithPath: rawPath), viewMode: request.viewMode)
+        if let blade = registry.discover().first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
+            let sourceURL: URL?
+            if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
+                sourceURL = URL(fileURLWithPath: rawPath)
+            } else if let casURL = try? artifacts.url(for: packet.sourceRef.digest),
+                      FileManager.default.fileExists(atPath: casURL.path) {
+                sourceURL = casURL
+            } else {
+                sourceURL = nil
+            }
+            if let sourceURL {
+                view = try? renderView(blade: blade, packet: packet, sourceURL: sourceURL, viewMode: request.viewMode)
+                if let title = packet.sourceTitle, !title.isEmpty {
+                    view?.title = title
+                }
+            }
         }
         return ReviewV2Receipt(
             packet: packet,

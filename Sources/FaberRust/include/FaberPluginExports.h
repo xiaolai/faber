@@ -1,0 +1,16 @@
+#pragma once
+// First-party plugin C-ABI exports (faber-plugin-bridge).
+#include "FaberPolicy.h"
+#include "FaberVisual.h"
+#include "FaberParity.h"
+#include "FaberResources.h"
+#include "FaberWorkbench.h"
+#include "FaberConformancePolicy.h"
+#include "FaberProject.h"
+#include "FaberEvidence.h"
+#include "FaberIcon.h"
+#include "scheduling.h"
+#include "document.h"
+#include "icon_edit.h"
+#include "live.h"
+#include "FaberInteraction.h"

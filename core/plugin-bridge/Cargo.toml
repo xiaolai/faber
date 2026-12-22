@@ -1,0 +1,23 @@
+[package]
+name = "faber-plugin-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "First-party plugin crate C-ABI adapters for Faber desktop hosts"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+faber-review-core = { path = "../review" }
+faber-policy = { path = "../policy" }
+faber-visual = { path = "../visual" }
+faber-resources = { path = "../resources" }
+faber-workbench = { path = "../workbench" }
+faber-parity = { path = "../parity" }
+faber-conformance = { path = "../conformance" }
+faber-project = { path = "../project" }
+faber-evidence = { path = "../evidence" }
+faber-icon = { path = "../icon" }

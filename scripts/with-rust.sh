@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build one static library. Include its digest in the path so SwiftPM relinks
-# when only Rust changes, including when switching branches and profiles.
+# Build kernel, plugin, and umbrella static libraries. Include digests in paths
+# so SwiftPM relinks when only Rust changes, including across branches and profiles.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -13,20 +13,32 @@ source_digest() {
         \( -name '*.rs' -o -name '*.toml' -o -name Cargo.lock -o -name '*.h' \) -print |
         LC_ALL=C sort | while IFS= read -r file; do shasum -a 256 "$file"; done | shasum -a 256
 }
+stamp_archive() {
+    local name=$1
+    local src="$target/release/lib${name}.a"
+    local h
+    h=$(shasum -a 256 "$src" | cut -d' ' -f1)
+    local dst="$target/lib${name}-${h}.a"
+    if [[ ! -e "$dst" ]]; then
+        cp "$src" "$dst.$$"
+        mv "$dst.$$" "$dst"
+    fi
+    printf '%s\n' "$dst"
+}
 inputs=$(source_digest)
 if [[ "$(uname -s)" == Darwin ]]; then
     bash "$root/scripts/build-guest-policy.sh"
 fi
 target="$root/core/target"
-cargo build --frozen --manifest-path core/Cargo.toml --target-dir "$target" -p faber-bridge --release >&2
-archive="$target/release/libfaber_bridge.a"
-hash=$(shasum -a 256 "$archive" | cut -d' ' -f1)
-link="$target/libfaber_bridge-$hash.a"
-if [[ ! -e "$link" ]]; then
-    cp "$archive" "$link.$$"
-    mv "$link.$$" "$link"
-fi
+cargo build --frozen --manifest-path core/Cargo.toml --target-dir "$target" \
+    -p faber-kernel-bridge -p faber-plugin-bridge -p faber-bridge --release >&2
+kernel_link=$(stamp_archive faber_kernel_bridge)
+plugin_link=$(stamp_archive faber_plugin_bridge)
+link=$(stamp_archive faber_bridge)
+export FABER_KERNEL_ARCHIVE="$kernel_link"
+export FABER_PLUGIN_ARCHIVE="$plugin_link"
 export FABER_CORE_ARCHIVE="$link"
+hash=$(shasum -a 256 "$target/release/libfaber_bridge.a" | cut -d' ' -f1)
 if [[ "$inputs" != "$(source_digest)" || "$hash" != "$(shasum -a 256 "$link" | cut -d' ' -f1)" ]]; then
     echo "Rust inputs changed during compilation. Rebuild before linking." >&2
     exit 1

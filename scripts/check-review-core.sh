@@ -47,9 +47,27 @@ for package in packages:
 PY
 "${clean[@]}" cargo test --frozen
 "${clean[@]}" cargo build --release --frozen
-"${clean[@]}" cargo package --workspace --exclude faber-bridge --exclude faber-policy --allow-dirty --frozen
-# The private bridge and faber-policy link local workspace crates directly without crates.io versions.
+"${clean[@]}" cargo package --workspace --exclude faber-bridge --exclude faber-kernel-bridge --exclude faber-plugin-bridge --exclude faber-policy --allow-dirty --frozen
+# The private bridges and faber-policy link local workspace crates directly without crates.io versions.
+test -s target/release/libfaber_kernel_bridge.a
+test -s target/release/libfaber_plugin_bridge.a
 test -s target/release/libfaber_bridge.a
+# Assert kernel-bridge stays free of plugin symbols.
+python3 - target/release/libfaber_kernel_bridge.a <<'PY'
+import subprocess, sys
+# macOS Xcode nm may exit 1 after printing all Mach-O symbols when skipping newer Rust LLVM bitcode compiler_builtins entries.
+proc = subprocess.run(["nm", "-g", "--defined-only", sys.argv[1]], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+out = proc.stdout
+syms = {line.split()[-1].lstrip("_") for line in out.splitlines() if line.strip() and len(line.split()) >= 3}
+for req in ("faber_review_apply_v1", "faber_anchor_validate_v2", "faber_blade_magic_gate_v2", "faber_sql_open_v1"):
+    if req not in syms:
+        sys.exit(f"libfaber_kernel_bridge.a missing required kernel symbol: {req}")
+forbidden_prefixes = ("faber_icon_", "faber_parity_", "faber_design_projection_", "faber_design_writer_", "faber_project_", "faber_visual_compare_", "faber_optical_", "faber_audit_blocks_")
+leaked = sorted(s for s in syms if s.startswith(forbidden_prefixes))
+if leaked:
+    sys.exit(f"libfaber_kernel_bridge.a leaked plugin symbols: {leaked[:10]}")
+print(f"Kernel bridge boundary verified ({len(syms)} defined global symbols, 0 plugin leaks)")
+PY
 
 # External compatibility check after packaging. No fixture enters the crate.
 python3 - "$root/examples/review-lease-trace.json" <<'PY'

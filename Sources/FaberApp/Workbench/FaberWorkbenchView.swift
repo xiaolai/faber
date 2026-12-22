@@ -482,7 +482,7 @@ struct FaberWorkbenchStageView: View {
                         description: Text("Design and export all-platform app icons inside Faber Workbench.")
                     )
                 case .artifacts:
-                    UniversalReviewView(initialScene: ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"])
+                    UniversalReviewView(daemonClient: viewModel.daemonClient, projectRootURL: viewModel.projectURL)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

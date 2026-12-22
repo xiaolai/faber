@@ -1,91 +1,509 @@
+#if DirectStudio
+import FaberDaemonCore
+#endif
 import FaberProtocol
 import Foundation
+import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// Pure declarative SwiftUI renderer for `review-view.v1` Universal Artifact Reviewer packets
-/// across UI/Visual, Icon & Asset, Document (`doc.v1`), Code & Diff, Music Score (`score-v1`),
-/// Video Timeline (`OTIO`), and Standalone Media blades. Zero WebView or AppKit chrome.
-struct UniversalReviewView: View {
-    @State var packets: [UniversalArtifactSample]
-    @State private var selectedIndex: Int = 0
-    @State private var selectedAnchor: String = ""
-    @State private var composerNote: String = ""
-    @State private var pendingRevisionReady: Bool = false
-    @State private var showPatchSheet: Bool = false
-    @State private var showScarSheet: Bool = false
-    @State private var scarTier: String = "project_rule"
-    @State private var scarRationale: String = ""
-    @State private var scarStatusText: String?
-    @State private var decisionBanner: String?
-    @State private var lastChipJSON: String?
-    @State private var playheadFraction: Double = 0.25
+/// Live engine source indicator surfaced honestly in the Artifacts lens (`⌘5`).
+enum UniversalReviewEngineSource: Equatable, Sendable {
+    case loading
+    case daemon
+    case localFallback
+    case unavailable
 
-    init(initialScene: String? = nil) {
-        let samples = UniversalArtifactSample.catalog()
-        _packets = State(initialValue: samples)
-        if let scene = initialScene {
-            switch scene {
-            case "doc": _selectedIndex = State(initialValue: 0)
-            case "code": _selectedIndex = State(initialValue: 1)
-            case "icon": _selectedIndex = State(initialValue: 2)
-            case "score": _selectedIndex = State(initialValue: 3)
-            case "video": _selectedIndex = State(initialValue: 4)
-            case "media": _selectedIndex = State(initialValue: 5)
-            case "composer":
-                _selectedIndex = State(initialValue: 0)
-                _selectedAnchor = State(initialValue: samples[0].view.overlays.first?.anchor ?? "doc.v1:sec-2-architecture#9f3a1c")
-                _composerNote = State(initialValue: "Tighten the latency budget to match the measured P99 benchmark before merging.")
-                _pendingRevisionReady = State(initialValue: true)
-            case "patch":
-                _selectedIndex = State(initialValue: 1)
-                _showPatchSheet = State(initialValue: true)
-            case "scar":
-                _selectedIndex = State(initialValue: 4)
-                _scarRationale = State(initialValue: "Keep spoken captions under 20 chars/sec so viewers can read cleanly.")
-                _showScarSheet = State(initialValue: true)
-            default: break
-            }
+    var label: String {
+        switch self {
+        case .loading: "Connecting…"
+        case .daemon: "Daemon Live"
+        case .localFallback: "Local Engine"
+        case .unavailable: "Unavailable"
         }
     }
 
-    private var active: UniversalArtifactSample {
-        packets[min(max(selectedIndex, 0), max(packets.count - 1, 0))]
+    var dotColor: Color {
+        switch self {
+        case .loading: .secondary
+        case .daemon: .green
+        case .localFallback: .blue
+        case .unavailable: .orange
+        }
+    }
+}
+
+/// View model backing `UniversalReviewView` (`⌘5` Artifacts lens).
+/// Queries real `review.v2` RPCs through the companion daemon first and, in DirectStudio builds,
+/// falls back cleanly to the shared in-process `ReviewV2Engine` over `FaberRuntimeProfile.current.dataDir`.
+@Observable
+@MainActor
+final class UniversalReviewModel {
+    let daemonClient: any AppDaemonBridgeProtocol
+    let projectRootURL: URL?
+
+    var engineSource: UniversalReviewEngineSource = .loading
+    var blades: [BladeManifestV1] = []
+    var packets: [ReviewPacketV2] = []
+    var selectedPacketId: String?
+    var activeView: ReviewViewIR?
+    var anchors: [ReviewAnchorRecord] = []
+    var decisions: [ReviewDecisionRecord] = []
+    var patches: [ReviewPatchRecord] = []
+    var scars: [ReviewScarRecord] = []
+
+    var selectedAnchor: String = ""
+    var composerNote: String = ""
+    var isLoading: Bool = false
+    var isShowingImporter: Bool = false
+    var showPatchSheet: Bool = false
+    var showScarSheet: Bool = false
+    var scarTier: String = "project_rule"
+    var scarRuleId: String = ""
+    var scarDetectPattern: String = ""
+    var scarRationale: String = ""
+    var scarStatusText: String?
+    var pendingPatch: ReviewPatchRecord?
+    var lastError: String?
+    var statusBanner: String?
+    var statusIsError: Bool = false
+    var lastChipJSON: String?
+    var playheadFraction: Double = 0
+
+    /// Local session map of `outputId -> absolute source URL path` for live patch / re-render calls.
+    private var sourcePathsByOutputId: [String: String] = [:]
+    /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
+    private var daemonOfflineUntil: Date = .distantPast
+
+    init(daemonClient: any AppDaemonBridgeProtocol, projectRootURL: URL? = nil) {
+        self.daemonClient = daemonClient
+        self.projectRootURL = projectRootURL
+    }
+
+    var activePacket: ReviewPacketV2? {
+        guard let id = selectedPacketId else { return packets.first }
+        return packets.first { $0.packetId == id } ?? packets.first
+    }
+
+    func bladeManifest(for bladeId: String) -> BladeManifestV1? {
+        blades.first { $0.id == bladeId }
+    }
+
+    func bladeDisplayName(for bladeId: String) -> String {
+        bladeManifest(for: bladeId)?.displayName ?? bladeId
+    }
+
+    func symbolName(for bladeId: String, surface: String? = nil) -> String {
+        switch surface ?? bladeId {
+        case "document", "faber.doc-v1": return "doc.text"
+        case "diff-hunks", "faber.code-diff": return "chevron.left.forwardslash.chevron.right"
+        case "icon-layers", "faber.icon-asset": return "app.dashed"
+        case "score-staves", "ludus.music-score": return "music.note.list"
+        case "timeline-lanes", "faber.video-timeline": return "film.stack"
+        case "waveform", "faber.media": return "waveform"
+        case "image", "faber.ui-visual": return "photo"
+        default: return "doc.viewfinder"
+        }
+    }
+
+    func supportsEdit(for packet: ReviewPacketV2) -> Bool {
+        bladeManifest(for: packet.bladeId)?.capabilities.edit ?? false
+    }
+
+    func checkStatus(for packet: ReviewPacketV2) -> ReviewCheckStatus {
+        packet.checkReceipts.first?.status ?? .skipped
+    }
+
+    func refreshAll(probeDaemon: Bool = false) async {
+        isLoading = true
+        defer { isLoading = false }
+        lastError = nil
+        if probeDaemon {
+            daemonOfflineUntil = .distantPast
+        }
+
+        let projectRoot = projectRootURL?.path
+        do {
+            let bladesReceipt = try await execute(ReviewV2Request(op: .blades, projectRoot: projectRoot))
+            if bladesReceipt.ok {
+                blades = bladesReceipt.blades
+            }
+            let listReceipt = try await execute(ReviewV2Request(op: .list))
+            if listReceipt.ok {
+                packets = listReceipt.packets
+                if let current = selectedPacketId, !packets.contains(where: { $0.packetId == current }) {
+                    selectedPacketId = packets.first?.packetId
+                } else if selectedPacketId == nil {
+                    selectedPacketId = packets.first?.packetId
+                }
+                if let active = activePacket {
+                    await loadPacketDetails(for: active)
+                } else {
+                    clearActiveDetails()
+                }
+            } else {
+                lastError = listReceipt.message.isEmpty ? "Unable to list review packets." : listReceipt.message
+                clearActiveDetails()
+            }
+        } catch {
+            engineSource = .unavailable
+            lastError = error.localizedDescription
+            clearActiveDetails()
+        }
+    }
+
+    func selectPacket(_ packet: ReviewPacketV2) async {
+        selectedPacketId = packet.packetId
+        selectedAnchor = ""
+        lastChipJSON = nil
+        statusBanner = nil
+        await loadPacketDetails(for: packet)
+    }
+
+    func loadPacketDetails(for packet: ReviewPacketV2) async {
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .packet,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    path: sourcePathsByOutputId[packet.outputId]
+                )
+            )
+            if receipt.ok {
+                if let updated = receipt.packet,
+                   let idx = packets.firstIndex(where: { $0.packetId == updated.packetId }) {
+                    packets[idx] = updated
+                }
+                activeView = receipt.view
+                anchors = receipt.anchors
+                decisions = receipt.decisions
+                patches = receipt.patches
+                scars = receipt.scars
+            } else {
+                lastError = receipt.message
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
+    }
+
+    func openArtifact(at url: URL) async {
+        isLoading = true
+        defer { isLoading = false }
+        lastError = nil
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .open,
+                    path: url.path,
+                    projectRoot: projectRootURL?.path
+                )
+            )
+            guard receipt.ok, let packet = receipt.packet else {
+                setBanner(receipt.message.isEmpty ? "Failed to open \(url.lastPathComponent)." : receipt.message, isError: true)
+                return
+            }
+            sourcePathsByOutputId[packet.outputId] = url.path
+            selectedPacketId = packet.packetId
+            activeView = receipt.view
+            if let idx = packets.firstIndex(where: { $0.packetId == packet.packetId }) {
+                packets[idx] = packet
+            } else {
+                packets.insert(packet, at: 0)
+            }
+            setBanner("Opened \(url.lastPathComponent) via \(bladeDisplayName(for: packet.bladeId)).", isError: false)
+            await loadPacketDetails(for: packet)
+        } catch {
+            setBanner("Open failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func pinNote() async {
+        guard let packet = activePacket else { return }
+        let note = composerNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !note.isEmpty else { return }
+        let fallbackAnchor = activeView?.overlays.first?.anchor ?? "ext:\(packet.bladeId):root"
+        let anchor = selectedAnchor.isEmpty ? fallbackAnchor : selectedAnchor
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .mark,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    revisionId: packet.revisionId,
+                    anchor: anchor,
+                    note: note
+                )
+            )
+            guard receipt.ok else {
+                setBanner(receipt.message, isError: true)
+                return
+            }
+            composerNote = ""
+            if let chip = receipt.anchorChip,
+               let data = try? JSONEncoder().encode(chip),
+               let text = String(data: data, encoding: .utf8) {
+                lastChipJSON = text
+            }
+            setBanner("Pinned anchor on \(anchor).", isError: false)
+            await loadPacketDetails(for: packet)
+        } catch {
+            setBanner("Pin failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func previewPatch() async {
+        guard let packet = activePacket else { return }
+        guard let path = sourcePathsByOutputId[packet.outputId] else {
+            setBanner("Re-open the source file to generate a dry-run patch preview.", isError: true)
+            return
+        }
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .patchPreview,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    bladeId: packet.bladeId,
+                    path: path,
+                    anchor: selectedAnchor.isEmpty ? nil : selectedAnchor,
+                    dryRun: true,
+                    baseDigest: packet.sourceRef.digest
+                )
+            )
+            guard receipt.ok, let patch = receipt.patch else {
+                setBanner(receipt.message.isEmpty ? "Patch preview unavailable." : receipt.message, isError: true)
+                return
+            }
+            pendingPatch = patch
+            showPatchSheet = true
+        } catch {
+            setBanner("Patch preview failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func commitPendingPatch() async {
+        guard let packet = activePacket, let patch = pendingPatch else { return }
+        guard let path = sourcePathsByOutputId[packet.outputId] else {
+            setBanner("Original source path unavailable for CAS commit.", isError: true)
+            return
+        }
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .patch,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    bladeId: packet.bladeId,
+                    path: path,
+                    anchor: patch.anchorUri.isEmpty ? nil : patch.anchorUri,
+                    dryRun: false,
+                    confirm: true,
+                    baseDigest: patch.baseDigest,
+                    patchOp: patch.opName
+                )
+            )
+            guard receipt.ok else {
+                setBanner(receipt.message, isError: true)
+                return
+            }
+            showPatchSheet = false
+            pendingPatch = nil
+            setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
+            await loadPacketDetails(for: packet)
+        } catch {
+            setBanner("CAS commit failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func recordDecision(_ op: ReviewV2Op) async {
+        guard let packet = activePacket else { return }
+        let note = composerNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: op,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    revisionId: packet.revisionId,
+                    note: note.isEmpty ? nil : note
+                )
+            )
+            guard receipt.ok else {
+                setBanner(receipt.message, isError: true)
+                return
+            }
+            if !note.isEmpty { composerNote = "" }
+            setBanner(receipt.message, isError: false)
+            await loadPacketDetails(for: packet)
+        } catch {
+            setBanner("Decision failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func promoteScar() async {
+        guard let packet = activePacket else { return }
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .promoteScar,
+                    outputId: packet.outputId,
+                    issueId: anchors.first?.anchorId,
+                    bladeId: packet.bladeId,
+                    note: scarRationale.isEmpty ? "Promoted from Artifacts lens" : scarRationale,
+                    ruleTier: scarTier,
+                    ruleId: scarRuleId.isEmpty ? nil : scarRuleId,
+                    detect: scarDetectPattern.isEmpty ? nil : scarDetectPattern,
+                    rationale: scarRationale.isEmpty ? nil : scarRationale,
+                    projectRoot: projectRootURL?.path,
+                    apply: false
+                )
+            )
+            scarStatusText = receipt.message
+            setBanner(receipt.message, isError: !receipt.ok)
+            await loadPacketDetails(for: packet)
+        } catch {
+            scarStatusText = error.localizedDescription
+            setBanner("Scar promotion failed: \(error.localizedDescription)", isError: true)
+        }
+    }
+
+    func emitChip(anchor: String, excerpt: String, note: String?) {
+        guard let packet = activePacket else { return }
+        let chip = MochieAnchorChip(
+            packetId: packet.packetId,
+            revisionId: packet.revisionId,
+            bladeId: packet.bladeId,
+            anchor: anchor,
+            excerpt: excerpt,
+            note: note
+        )
+        if let data = try? JSONEncoder().encode(chip),
+           let text = String(data: data, encoding: .utf8) {
+            lastChipJSON = text
+        }
+    }
+
+    private func clearActiveDetails() {
+        activeView = nil
+        anchors = []
+        decisions = []
+        patches = []
+        scars = []
+        selectedAnchor = ""
+    }
+
+    private func setBanner(_ message: String, isError: Bool) {
+        statusBanner = message
+        statusIsError = isError
+    }
+
+    private func execute(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
+        #if DirectStudio
+        // Fast-path to local ReviewV2Engine when no daemon socket exists or after a recent offline probe,
+        // avoiding multi-second timeout stalls on every sequential RPC (`blades` -> `list` -> `packet`).
+        let socketURL = AppDaemonBridge.resolvePaths().controlURL
+        let hasSocket = FileManager.default.fileExists(atPath: socketURL.path)
+        let shouldTryDaemon = !(daemonClient is AppDaemonBridge) || (hasSocket && Date() >= daemonOfflineUntil)
+        #else
+        let shouldTryDaemon = Date() >= daemonOfflineUntil
+        #endif
+
+        if shouldTryDaemon {
+            do {
+                let receipt = try await daemonClient.reviewV2(request)
+                if receipt.code != "unsupported" {
+                    daemonOfflineUntil = .distantPast
+                    engineSource = .daemon
+                    return receipt
+                }
+            } catch {
+                daemonOfflineUntil = Date().addingTimeInterval(10)
+                #if !DirectStudio
+                throw error
+                #endif
+            }
+        }
+
+        #if DirectStudio
+        let localReceipt = try await Task.detached(priority: .userInitiated) {
+            let profile = FaberRuntimeProfile.current
+            let dataDir = profile.dataDir
+            let ledger = try SQLiteLedger(url: dataDir.appendingPathComponent("ledger.sqlite"))
+            let artifacts = ArtifactStore(root: dataDir.appendingPathComponent("artifacts"))
+            return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
+        }.value
+        engineSource = .localFallback
+        return localReceipt
+        #else
+        return .failure("unsupported", "Universal Artifact Reviewer requires Faber’s companion daemon.")
+        #endif
+    }
+}
+
+/// Pure declarative SwiftUI renderer for live `review-view.v1` Universal Artifact Reviewer packets
+/// backed by `ReviewV2Engine` / daemon `review.v2.run` RPCs. Zero hardcoded fixtures.
+struct UniversalReviewView: View {
+    @State private var model: UniversalReviewModel
+
+    init(daemonClient: any AppDaemonBridgeProtocol, projectRootURL: URL? = nil) {
+        _model = State(initialValue: UniversalReviewModel(daemonClient: daemonClient, projectRootURL: projectRootURL))
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            bladePickerBar
+            headerBar
             Divider()
-            if pendingRevisionReady {
-                holdOnComposeBanner
+            if model.packets.isEmpty {
+                emptyStateView
+            } else {
+                packetPickerBar
                 Divider()
-            }
-            ScrollView(.vertical) {
-                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceLG) {
-                    packetHeader
-                    metricsStrip
-                    surfaceRenderer
-                    overlaysSection
-                    if let chip = lastChipJSON {
-                        mochieChipCard(chip)
-                    }
-                    if let banner = decisionBanner {
-                        Text(banner)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, WorkbenchMetrics.spaceMD)
-                            .padding(.vertical, WorkbenchMetrics.spaceSM)
-                            .background(Color.green.opacity(WorkbenchMetrics.warningFillOpacity),
-                                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+                ScrollView(.vertical) {
+                    if let packet = model.activePacket {
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceLG) {
+                            packetHeader(packet)
+                            metricsStrip(packet)
+                            if let view = model.activeView {
+                                surfaceRenderer(view)
+                            } else {
+                                missingViewNotice(packet)
+                            }
+                            overlaysAndAnchorsSection(packet)
+                            if !model.decisions.isEmpty || !model.patches.isEmpty || !model.scars.isEmpty {
+                                historySection
+                            }
+                            if let chip = model.lastChipJSON {
+                                mochieChipCard(chip)
+                            }
+                            if let banner = model.statusBanner {
+                                statusBannerView(banner, isError: model.statusIsError)
+                            }
+                        }
+                        .padding(WorkbenchMetrics.spaceXL)
                     }
                 }
-                .padding(WorkbenchMetrics.spaceXL)
+                Divider()
+                if let packet = model.activePacket {
+                    actionDock(packet)
+                }
             }
-            Divider()
-            actionDock
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .sheet(isPresented: $showPatchSheet) {
+        .task {
+            await model.refreshAll()
+        }
+        .fileImporter(
+            isPresented: $model.isShowingImporter,
+            allowedContentTypes: [.item, .folder],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                Task { await model.openArtifact(at: url) }
+            }
+        }
+        .sheet(isPresented: $model.showPatchSheet) {
             patchPreviewSheet
                 .frame(
                     minWidth: WorkbenchMetrics.universalSheetMinWidth,
@@ -94,7 +512,7 @@ struct UniversalReviewView: View {
                     idealHeight: WorkbenchMetrics.universalSheetIdealHeight
                 )
         }
-        .sheet(isPresented: $showScarSheet) {
+        .sheet(isPresented: $model.showScarSheet) {
             scarPromotionSheet
                 .frame(
                     minWidth: WorkbenchMetrics.universalSheetMinWidth,
@@ -105,24 +523,147 @@ struct UniversalReviewView: View {
         }
     }
 
-    // MARK: - Blade Picker
+    // MARK: - Top Header Bar
 
-    private var bladePickerBar: some View {
+    private var headerBar: some View {
+        HStack(spacing: WorkbenchMetrics.spaceMD) {
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Circle()
+                    .fill(model.engineSource.dotColor)
+                    .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                Text(model.engineSource.label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            Text("\(model.blades.count) blades")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Text("\(model.packets.count) artifacts")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
+            Button {
+                Task { await model.refreshAll(probeDaemon: true) }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(model.isLoading)
+            .keyboardShortcut("r", modifiers: [.command])
+
+            Button {
+                model.isShowingImporter = true
+            } label: {
+                Label("Open / Inspect Artifact…", systemImage: "doc.badge.plus")
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+        .padding(.vertical, WorkbenchMetrics.spaceSM)
+    }
+
+    // MARK: - Empty State
+
+    private var emptyStateView: some View {
+        VStack(spacing: WorkbenchMetrics.spaceLG) {
+            Spacer(minLength: 0)
+            ContentUnavailableView {
+                Label("No Review Artifacts", systemImage: "doc.viewfinder")
+            } description: {
+                if let err = model.lastError {
+                    Text(err)
+                } else {
+                    Text("Open a local document, diff, icon bundle, PNG, score, timeline, or audio file to inspect it with live Review v2 blades.")
+                }
+            } actions: {
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Button {
+                        model.isShowingImporter = true
+                    } label: {
+                        Label("Open / Inspect Artifact…", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    Button("Refresh") {
+                        Task { await model.refreshAll(probeDaemon: true) }
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+            if !model.blades.isEmpty {
+                registeredBladesGrid
+                    .padding(.horizontal, WorkbenchMetrics.spaceXXL)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var registeredBladesGrid: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            Text("Registered Blades")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: WorkbenchMetrics.reviewCellMinWidth), spacing: WorkbenchMetrics.spaceSM)],
+                spacing: WorkbenchMetrics.spaceSM
+            ) {
+                ForEach(model.blades) { blade in
+                    HStack(spacing: WorkbenchMetrics.spaceSM) {
+                        Image(systemName: model.symbolName(for: blade.id))
+                            .font(.callout)
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: WorkbenchMetrics.targetIconWidth)
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                            Text(blade.displayName)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Text(bladeMetadataLine(blade))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(WorkbenchMetrics.spaceSM)
+                    .background(
+                        Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                            .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+                    }
+                }
+            }
+        }
+    }
+
+    private func bladeMetadataLine(_ blade: BladeManifestV1) -> String {
+        let tier = blade.uiTier?.rawValue ?? "tier0_ir"
+        return "\(blade.version) · \(tier)"
+    }
+
+    // MARK: - Live Packet Picker
+
+    private var packetPickerBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
-                ForEach(Array(packets.enumerated()), id: \.element.id) { index, sample in
-                    let isSelected = index == selectedIndex
+                ForEach(model.packets, id: \.packetId) { packet in
+                    let isSelected = model.activePacket?.packetId == packet.packetId
                     Button {
-                        selectedIndex = index
-                        selectedAnchor = sample.view.overlays.first?.anchor ?? ""
-                        decisionBanner = nil
+                        Task { await model.selectPacket(packet) }
                     } label: {
                         HStack(spacing: WorkbenchMetrics.spaceXS) {
-                            Image(systemName: sample.symbolName)
+                            Image(systemName: model.symbolName(for: packet.bladeId))
                                 .font(.caption)
-                            Text(sample.bladeLabel)
+                            Text(packet.sourceTitle ?? model.bladeDisplayName(for: packet.bladeId))
                                 .font(.callout.weight(isSelected ? .semibold : .regular))
-                            statusDot(sample.checkStatus)
+                                .lineLimit(1)
+                            statusDot(model.checkStatus(for: packet))
                         }
                         .padding(.horizontal, WorkbenchMetrics.spaceMD)
                         .padding(.vertical, WorkbenchMetrics.spaceSMTight)
@@ -139,7 +680,7 @@ struct UniversalReviewView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Switch to \(sample.bladeLabel) blade")
+                    .accessibilityLabel("Inspect \(packet.sourceTitle ?? packet.packetId)")
                 }
             }
             .padding(.horizontal, WorkbenchMetrics.spaceLG)
@@ -147,55 +688,47 @@ struct UniversalReviewView: View {
         }
     }
 
-    private var holdOnComposeBanner: some View {
-        HStack(spacing: WorkbenchMetrics.spaceMD) {
-            Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
-                .foregroundStyle(.orange)
-            Text("New revision ready — holding current frame while you compose feedback.")
-                .font(.caption.weight(.medium))
-            Spacer(minLength: 0)
-            Button("Show Latest") {
-                pendingRevisionReady = false
-                decisionBanner = "Switched to latest verified revision."
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-        }
-        .padding(.horizontal, WorkbenchMetrics.spaceLG)
-        .padding(.vertical, WorkbenchMetrics.spaceSM)
-        .background(Color.orange.opacity(WorkbenchMetrics.warningFillOpacity))
-    }
-
     // MARK: - Header & Metrics
 
-    private var packetHeader: some View {
+    private func packetHeader(_ packet: ReviewPacketV2) -> some View {
         HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
-            Image(systemName: active.symbolName)
+            Image(systemName: model.symbolName(for: packet.bladeId, surface: model.activeView?.surface))
                 .font(.title2)
                 .foregroundStyle(Color.accentColor)
                 .frame(width: WorkbenchMetrics.stageHUDHeight, height: WorkbenchMetrics.stageHUDHeight)
-                .background(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+                .background(
+                    Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity),
+                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                )
             VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                Text(active.view.title)
+                Text(model.activeView?.title ?? packet.sourceTitle ?? model.bladeDisplayName(for: packet.bladeId))
                     .font(.title3.weight(.semibold))
-                if let subtitle = active.view.subtitle {
-                    Text(subtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Text("Packet \(active.packet.packetId) · Rev \(active.packet.revisionId) · Round \(active.packet.round)")
+                Text(model.activeView?.subtitle ?? "\(model.bladeDisplayName(for: packet.bladeId)) · \(packet.sourceRef.mediaType)")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text("Packet \(packet.packetId) · Rev \(packet.revisionId) · Round \(packet.round)")
                     .font(.caption.monospaced())
                     .foregroundStyle(.tertiary)
             }
             Spacer(minLength: 0)
-            statusBadge(active.checkStatus)
+            statusBadge(model.checkStatus(for: packet))
         }
     }
 
-    private var metricsStrip: some View {
-        HStack(spacing: WorkbenchMetrics.spaceMD) {
-            ForEach(active.view.metrics) { metric in
+    private func metricsStrip(_ packet: ReviewPacketV2) -> some View {
+        let metrics: [ReviewViewMetric] = {
+            if let rendered = model.activeView?.metrics, !rendered.isEmpty {
+                return rendered
+            }
+            return [
+                ReviewViewMetric(id: "bytes", label: "Size", value: ByteCountFormatter.string(fromByteCount: Int64(packet.sourceRef.bytes), countStyle: .file), status: "info"),
+                ReviewViewMetric(id: "anchors", label: "Anchors", value: "\(model.anchors.count)", status: "info"),
+                ReviewViewMetric(id: "check", label: "Status", value: model.checkStatus(for: packet).rawValue, status: model.checkStatus(for: packet) == .pass ? "pass" : (model.checkStatus(for: packet) == .fail ? "fail" : "skipped")),
+            ]
+        }()
+
+        return HStack(spacing: WorkbenchMetrics.spaceMD) {
+            ForEach(metrics) { metric in
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
                         Text(metric.label)
@@ -209,8 +742,10 @@ struct UniversalReviewView: View {
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceMD)
                 .padding(.vertical, WorkbenchMetrics.spaceSM)
-                .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+                .background(
+                    Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                )
                 .overlay {
                     RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
                         .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
@@ -219,57 +754,78 @@ struct UniversalReviewView: View {
         }
     }
 
-    // MARK: - Surface Renderers (Tier-1 review-view.v1 IR)
+    // MARK: - Live Surface Renderers (`review-view.v1`)
+
+    private func missingViewNotice(_ packet: ReviewPacketV2) -> some View {
+        ContentUnavailableView(
+            "Blade Render Unavailable",
+            systemImage: model.symbolName(for: packet.bladeId),
+            description: Text("Source blob \(packet.sourceRef.digest.prefix(WorkbenchMetrics.shaPrefixLength))… is recorded in the ledger, but the blade did not return view items.")
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, WorkbenchMetrics.spaceLG)
+    }
 
     @ViewBuilder
-    private var surfaceRenderer: some View {
-        switch active.view.surface {
-        case "document":
-            documentSurface
-        case "diff-hunks":
-            diffHunksSurface
-        case "icon-layers":
-            iconLayersSurface
-        case "score-staves":
-            scoreStavesSurface
-        case "timeline-lanes":
-            timelineLanesSurface
-        case "waveform":
-            waveformSurface
-        default:
-            genericSurface
+    private func surfaceRenderer(_ view: ReviewViewIR) -> some View {
+        if view.items.isEmpty {
+            ContentUnavailableView(
+                view.title,
+                systemImage: model.symbolName(for: view.bladeId, surface: view.surface),
+                description: Text(view.subtitle ?? "No structured items reported by \(model.bladeDisplayName(for: view.bladeId)).")
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, WorkbenchMetrics.spaceMD)
+        } else {
+            switch view.surface {
+            case "document":
+                documentSurface(view.items)
+            case "diff-hunks":
+                diffHunksSurface(view.items)
+            case "icon-layers":
+                iconLayersSurface(view.items)
+            case "score-staves":
+                timelineSurface(view.items, label: "Rational Playhead")
+            case "timeline-lanes":
+                timelineSurface(view.items, label: "Timecode Scrubber")
+            case "waveform":
+                waveformSurface(view)
+            default:
+                genericItemsSurface(view.items)
+            }
         }
     }
 
-    private var documentSurface: some View {
+    private func documentSurface(_ items: [[String: JSONValue]]) -> some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            ForEach(active.surfaceLines) { row in
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let anchor = Self.string(item["anchor"]) ?? "doc.v1:node-\(idx)"
+                let tag = Self.string(item["kind"])?.uppercased() ?? "NODE"
+                let text = Self.string(item["text"]) ?? Self.string(item["title"]) ?? Self.string(item["nodeId"]) ?? anchor
+                let lineStart = Self.int(item["lineStart"]).map { "L\($0)" } ?? tag
                 Button {
-                    selectedAnchor = row.anchor
+                    model.selectedAnchor = anchor
                 } label: {
                     HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
-                        Text(row.tag)
+                        Text(lineStart)
                             .font(.caption2.monospaced())
                             .foregroundStyle(.secondary)
                             .frame(minWidth: WorkbenchMetrics.universalClipMinWidth, alignment: .leading)
-                        Text(row.text)
-                            .font(row.emphasized ? .headline : .body)
+                        Text(text)
+                            .font(tag == "HEADING" ? .headline : .body)
                             .foregroundStyle(.primary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if row.flagged {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.orange)
-                        }
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
                     }
                     .padding(WorkbenchMetrics.spaceMD)
                     .background(
-                        selectedAnchor == row.anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
                         in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
                     )
                     .overlay {
                         RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
                             .strokeBorder(
-                                selectedAnchor == row.anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity) : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                                model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity) : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
                                 lineWidth: WorkbenchMetrics.borderWidth
                             )
                     }
@@ -279,232 +835,276 @@ struct UniversalReviewView: View {
         }
     }
 
-    private var diffHunksSurface: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-            ForEach(active.surfaceLines) { row in
-                Button {
-                    selectedAnchor = row.anchor
-                } label: {
-                    HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
-                        Text(row.tag)
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                            .frame(width: WorkbenchMetrics.universalClipMinWidth, alignment: .trailing)
-                        Text(row.text)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.primary)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+    private func diffHunksSurface(_ items: [[String: JSONValue]]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let anchor = Self.string(item["anchor"]) ?? "code:hunk-\(idx)"
+                let header = Self.string(item["header"]) ?? Self.string(item["file"]) ?? anchor
+                let lines = Self.stringArray(item["lines"])
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    Button {
+                        model.selectedAnchor = anchor
+                    } label: {
+                        HStack {
+                            Text(header)
+                                .font(.caption.monospaced().weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                            Text(Self.string(item["file"]) ?? "")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
                     }
-                    .padding(.horizontal, WorkbenchMetrics.spaceMD)
-                    .padding(.vertical, WorkbenchMetrics.spaceXS)
-                    .background(diffRowColor(row), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS))
+                    .buttonStyle(.plain)
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                        HStack(spacing: 0) {
+                            Text(line)
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                        .padding(.vertical, WorkbenchMetrics.spaceXXS)
+                        .background(diffLineColor(line), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS))
+                    }
+                }
+                .padding(WorkbenchMetrics.spaceMD)
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+                .overlay {
+                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                        .strokeBorder(
+                            model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity) : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                            lineWidth: WorkbenchMetrics.borderWidth
+                        )
+                }
+            }
+        }
+    }
+
+    private func iconLayersSurface(_ items: [[String: JSONValue]]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let anchor = Self.string(item["anchor"]) ?? "asset:macos:shared:layer-\(idx)"
+                let name = Self.string(item["name"]) ?? Self.string(item["imageName"]) ?? "Layer \(idx)"
+                let scaleText = Self.double(item["scale"]).map { String(format: "scale %.3f", $0) } ?? "layer"
+                Button {
+                    model.selectedAnchor = anchor
+                } label: {
+                    HStack(spacing: WorkbenchMetrics.spaceMD) {
+                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM, style: .continuous)
+                            .fill(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity))
+                            .frame(width: WorkbenchMetrics.stageHUDHeight, height: WorkbenchMetrics.stageHUDHeight)
+                            .overlay {
+                                Image(systemName: idx == 0 ? "square.stack.3d.up.fill" : "square.on.square")
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                            Text(name)
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text(anchor)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Text(scaleText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(WorkbenchMetrics.spaceMD)
+                    .background(
+                        model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    )
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(WorkbenchMetrics.spaceMD)
-        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
-        .overlay {
-            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
-                .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
-        }
     }
 
-    private var iconLayersSurface: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            ForEach(active.surfaceLines) { row in
-                HStack(spacing: WorkbenchMetrics.spaceMD) {
-                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM, style: .continuous)
-                        .fill(row.flagged ? Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity) : Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity))
-                        .frame(width: WorkbenchMetrics.stageHUDHeight, height: WorkbenchMetrics.stageHUDHeight)
-                        .overlay {
-                            Image(systemName: row.emphasized ? "square.stack.3d.up.fill" : "square.on.square")
-                                .foregroundStyle(row.flagged ? Color.orange : Color.accentColor)
-                        }
-                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                        Text(row.text)
-                            .font(.callout.weight(.medium))
-                        Text(row.anchor)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer(minLength: 0)
-                    Text(row.tag)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .padding(WorkbenchMetrics.spaceMD)
-                .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
-            }
-        }
-    }
-
-    private var scoreStavesSurface: some View {
+    private func timelineSurface(_ items: [[String: JSONValue]], label: String) -> some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack {
-                Text("Rational Playhead")
+                Text(label)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Slider(value: $playheadFraction, in: 0...1)
-                Text("Bar \(Int(playheadFraction * 16) + 1)")
-                    .font(.caption.monospacedDigit())
+                Slider(value: $model.playheadFraction, in: 0...1)
             }
-            ForEach(active.surfaceLines) { row in
-                HStack(spacing: WorkbenchMetrics.spaceMD) {
-                    Text(row.tag)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .frame(minWidth: WorkbenchMetrics.universalClipMinWidth, alignment: .leading)
-                    HStack(spacing: WorkbenchMetrics.spaceXS) {
-                        ForEach(0..<8, id: \.self) { beat in
-                            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
-                                .fill(row.flagged && beat == 4 ? Color.orange.opacity(WorkbenchMetrics.selectionBorderOpacity) : Color.accentColor.opacity(beat % 2 == 0 ? WorkbenchMetrics.selectionFillOpacity : WorkbenchMetrics.cardFillOpacity))
-                                .frame(height: WorkbenchMetrics.universalStaffRowHeight)
-                                .overlay {
-                                    if beat == 2 || beat == 5 {
-                                        Circle()
-                                            .fill(row.flagged ? Color.orange : Color.accentColor)
-                                            .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                                    }
-                                }
-                        }
-                    }
-                    Text(row.text)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(WorkbenchMetrics.spaceMD)
-        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
-    }
-
-    private var timelineLanesSurface: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            HStack {
-                Text("Timecode Scrubber (24/1 fps rational)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Slider(value: $playheadFraction, in: 0...1)
-                Text("\(Int(playheadFraction * 90))/1 s")
-                    .font(.caption.monospacedDigit())
-            }
-            ForEach(active.surfaceLines) { row in
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let anchor = Self.string(item["anchor"]) ?? "ext:item-\(idx)"
+                let tag = Self.string(item["track"]) ?? Self.string(item["part"]) ?? Self.string(item["kind"]) ?? "Item"
+                let text = Self.string(item["caption"]) ?? Self.string(item["name"]) ?? Self.string(item["text"]) ?? anchor
                 Button {
-                    selectedAnchor = row.anchor
+                    model.selectedAnchor = anchor
                 } label: {
                     HStack(spacing: WorkbenchMetrics.spaceMD) {
-                        Text(row.tag)
+                        Text(tag)
                             .font(.caption.monospaced())
                             .foregroundStyle(.secondary)
                             .frame(minWidth: WorkbenchMetrics.universalClipMinWidth, alignment: .leading)
                         HStack {
-                            Text(row.text)
+                            Text(text)
                                 .font(.caption.weight(.medium))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
-                            if row.flagged {
-                                Text("CPS > 20")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, WorkbenchMetrics.spaceSM)
-                                    .padding(.vertical, WorkbenchMetrics.spaceXXS)
-                                    .background(Color.red, in: Capsule())
-                            }
                         }
                         .padding(.horizontal, WorkbenchMetrics.spaceMD)
                         .frame(height: WorkbenchMetrics.universalLaneHeight)
                         .background(
-                            row.flagged ? Color.red.opacity(WorkbenchMetrics.errorFillOpacity) : Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity),
+                            model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
                             in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
                         )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
-                                .strokeBorder(
-                                    row.flagged ? Color.red.opacity(WorkbenchMetrics.errorBorderOpacity) : Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity),
-                                    lineWidth: WorkbenchMetrics.borderWidth
-                                )
-                        }
                     }
                 }
                 .buttonStyle(.plain)
             }
         }
         .padding(WorkbenchMetrics.spaceMD)
-        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .background(
+            Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+        )
     }
 
-    private var waveformSurface: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            HStack(alignment: .bottom, spacing: WorkbenchMetrics.spaceXS) {
-                ForEach(Array(active.waveformPeaks.enumerated()), id: \.offset) { idx, peak in
-                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
-                        .fill(peak > 0.95 ? Color.red : (Double(idx) / Double(max(active.waveformPeaks.count, 1)) <= playheadFraction ? Color.accentColor : Color.secondary.opacity(WorkbenchMetrics.selectionBorderOpacity)))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: max(WorkbenchMetrics.spaceXS, CGFloat(peak) * WorkbenchMetrics.universalWaveformHeight))
+    private func waveformSurface(_ view: ReviewViewIR) -> some View {
+        let peaks: [Double] = view.items.compactMap { Self.double($0["peak"]) }
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            if !peaks.isEmpty {
+                HStack(alignment: .bottom, spacing: WorkbenchMetrics.spaceXS) {
+                    ForEach(Array(peaks.enumerated()), id: \.offset) { _, peak in
+                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
+                            .fill(Color.accentColor)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: max(WorkbenchMetrics.spaceXS, CGFloat(min(1, max(0, peak))) * WorkbenchMetrics.universalWaveformHeight))
+                    }
                 }
+                .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.universalWaveformHeight, alignment: .bottom)
+            } else {
+                genericItemsSurface(view.items)
             }
-            .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.universalWaveformHeight, alignment: .bottom)
-            Slider(value: $playheadFraction, in: 0...1)
+            Slider(value: $model.playheadFraction, in: 0...1)
         }
         .padding(WorkbenchMetrics.spaceMD)
-        .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD))
+        .background(
+            Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+        )
     }
 
-    private var genericSurface: some View {
-        ContentUnavailableView(active.view.title, systemImage: active.symbolName, description: Text(active.view.subtitle ?? ""))
+    private func genericItemsSurface(_ items: [[String: JSONValue]]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            ForEach(Array(items.enumerated()), id: \.offset) { idx, item in
+                let anchor = Self.string(item["anchor"]) ?? "ext:row-\(idx)"
+                let summary = Self.string(item["name"]) ?? Self.string(item["title"]) ?? Self.string(item["text"]) ?? anchor
+                Button {
+                    model.selectedAnchor = anchor
+                } label: {
+                    HStack {
+                        Text(summary)
+                            .font(.callout)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 0)
+                        Text(anchor)
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(WorkbenchMetrics.spaceSM)
+                    .background(
+                        model.selectedAnchor == anchor ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 
-    // MARK: - Overlays & Mochie Chip
+    // MARK: - Live Overlays, Anchors & History
 
-    private var overlaysSection: some View {
-        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            Text("Anchored Findings & Notes")
+    private func overlaysAndAnchorsSection(_ packet: ReviewPacketV2) -> some View {
+        let overlays = model.activeView?.overlays ?? []
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            Text("Anchored Findings & Notes (\(overlays.count + model.anchors.count))")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-            ForEach(active.view.overlays) { overlay in
-                HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
-                    Image(systemName: overlay.severity == "blocking" ? "xmark.octagon.fill" : "pin.fill")
-                        .foregroundStyle(overlay.severity == "blocking" ? Color.red : Color.accentColor)
-                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
-                        Text(overlay.label)
-                            .font(.callout.weight(.medium))
-                        if let detail = overlay.detail {
-                            Text(detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(overlay.anchor)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.tertiary)
-                    }
-                    Spacer(minLength: 0)
-                    Button("Send Chip") {
-                        let chip = MochieAnchorChip(
-                            packetId: active.packet.packetId,
-                            revisionId: active.packet.revisionId,
-                            bladeId: active.packet.bladeId,
-                            anchor: overlay.anchor,
-                            excerpt: overlay.label,
-                            note: overlay.detail
-                        )
-                        if let data = try? JSONEncoder().encode(chip),
-                           let str = String(data: data, encoding: .utf8) {
-                            lastChipJSON = str
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+
+            if overlays.isEmpty && model.anchors.isEmpty {
+                Text("No pinned anchors yet. Select an item above or add a note below.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(model.anchors, id: \.anchorId) { rec in
+                    anchorRow(
+                        anchor: rec.uri,
+                        label: rec.note,
+                        detail: "\(rec.scheme) · \(rec.status)",
+                        severity: rec.kind
+                    )
                 }
-                .padding(WorkbenchMetrics.spaceMD)
-                .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+                ForEach(overlays) { overlay in
+                    anchorRow(
+                        anchor: overlay.anchor,
+                        label: overlay.label,
+                        detail: overlay.detail,
+                        severity: overlay.severity
+                    )
+                }
+            }
+        }
+    }
+
+    private func anchorRow(anchor: String, label: String, detail: String?, severity: String) -> some View {
+        HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
+            Image(systemName: severity == "blocking" ? "xmark.octagon.fill" : "pin.fill")
+                .foregroundStyle(severity == "blocking" ? Color.red : Color.accentColor)
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                Text(label)
+                    .font(.callout.weight(.medium))
+                if let detail, !detail.isEmpty {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text(anchor)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer(minLength: 0)
+            Button("Send Chip") {
+                model.emitChip(anchor: anchor, excerpt: label, note: detail)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(WorkbenchMetrics.spaceMD)
+        .background(
+            Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+        )
+    }
+
+    private var historySection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            Text("Recorded Activity")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            ForEach(model.decisions, id: \.decisionId) { decision in
+                Text("Decision: \(decision.action) · Round \(decision.round) · \(decision.note.isEmpty ? "No note" : decision.note)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.patches, id: \.patchId) { patch in
+                Text("Patch: \(patch.opName) · \(patch.committed ? "CAS committed" : "dry-run")")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(model.scars, id: \.scarId) { scar in
+                Text("Scar: \(scar.ruleId) · \(scar.status)")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -523,58 +1123,71 @@ struct UniversalReviewView: View {
             Spacer(minLength: 0)
         }
         .padding(WorkbenchMetrics.spaceMD)
-        .background(Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity),
-                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+        .background(
+            Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+        )
+    }
+
+    private func statusBannerView(_ text: String, isError: Bool) -> some View {
+        let color: Color = isError ? .red : .green
+        return Text(text)
+            .font(.caption.weight(.medium))
+            .foregroundStyle(color)
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceSM)
+            .background(
+                color.opacity(isError ? WorkbenchMetrics.errorFillOpacity : WorkbenchMetrics.warningFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+            )
     }
 
     // MARK: - Bottom Action Dock
 
-    private var actionDock: some View {
+    private func actionDock(_ packet: ReviewPacketV2) -> some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
-            if !selectedAnchor.isEmpty {
+            if !model.selectedAnchor.isEmpty {
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
                     Image(systemName: "pin.fill")
                         .font(.caption2)
                         .foregroundStyle(Color.accentColor)
-                    Text(selectedAnchor)
+                    Text(model.selectedAnchor)
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Button("Clear") { selectedAnchor = "" }
+                    Button("Clear") { model.selectedAnchor = "" }
                         .buttonStyle(.plain)
                         .font(.caption2)
                 }
             }
             HStack(spacing: WorkbenchMetrics.spaceSM) {
-                TextField("Add directional note for the agent…", text: $composerNote)
+                TextField("Add directional note for the agent…", text: $model.composerNote)
                     .textFieldStyle(.roundedBorder)
                 Button("Pin Note") {
-                    guard !composerNote.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                    let anchor = selectedAnchor.isEmpty ? (active.view.overlays.first?.anchor ?? "ext:\(active.packet.bladeId):root") : selectedAnchor
-                    packets[selectedIndex].view.overlays.insert(
-                        ReviewViewOverlay(id: UUID().uuidString, anchor: anchor, label: composerNote, severity: "taste"),
-                        at: 0
-                    )
-                    composerNote = ""
-                    decisionBanner = "Pinned note on \(anchor)."
+                    Task { await model.pinNote() }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                Button("Patch Preview") { showPatchSheet = true }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .disabled(!active.supportsEdit)
-                Button("Promote to Scar") { showScarSheet = true }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
+                Button("Patch Preview") {
+                    Task { await model.previewPatch() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!model.supportsEdit(for: packet))
+                Button("Promote to Scar") {
+                    model.scarStatusText = nil
+                    model.showScarSheet = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 Button("Request Changes") {
-                    decisionBanner = "Requested changes — round advanced to \(active.packet.round + 1)."
+                    Task { await model.recordDecision(.requestChanges) }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 Button("Approve") {
-                    decisionBanner = "Approved \(active.packet.revisionId) (explicit human sign-off)."
+                    Task { await model.recordDecision(.approve) }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
@@ -598,37 +1211,37 @@ struct UniversalReviewView: View {
                     .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
                     .background(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
             }
-            Text("Base Digest: \(active.packet.sourceRef.digest.prefix(WorkbenchMetrics.shaPrefixLength))…")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-                Text("Before").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                HStack(spacing: 0) {
-                    Text(active.patchBefore).font(.caption.monospaced())
-                    Spacer(minLength: 0)
+            if let patch = model.pendingPatch {
+                Text("Base Digest: \(patch.baseDigest.prefix(WorkbenchMetrics.shaPrefixLength))…")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                Text(patch.previewSummary)
+                    .font(.callout)
+                if let snippet = patch.afterSnippet {
+                    ScrollView {
+                        HStack(spacing: 0) {
+                            Text(snippet)
+                                .font(.caption.monospaced())
+                            Spacer(minLength: 0)
+                        }
+                        .padding(WorkbenchMetrics.spaceSM)
+                        .background(
+                            Color.green.opacity(WorkbenchMetrics.warningFillOpacity),
+                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                        )
+                    }
                 }
-                .padding(WorkbenchMetrics.spaceSM)
-                .background(Color.red.opacity(WorkbenchMetrics.errorFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
-                Text("After (CAS Candidate)").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                HStack(spacing: 0) {
-                    Text(active.patchAfter).font(.caption.monospaced())
-                    Spacer(minLength: 0)
-                }
-                .padding(WorkbenchMetrics.spaceSM)
-                .background(Color.green.opacity(WorkbenchMetrics.warningFillOpacity),
-                            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
             }
             Spacer(minLength: 0)
             HStack {
-                Button("Cancel") { showPatchSheet = false }
+                Button("Cancel") { model.showPatchSheet = false }
                     .buttonStyle(.bordered)
                 Spacer(minLength: 0)
                 Button("Commit to CAS Candidate") {
-                    decisionBanner = "Staged immutable CAS candidate patch (source untouched)."
-                    showPatchSheet = false
+                    Task { await model.commitPendingPatch() }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.pendingPatch == nil)
             }
         }
         .padding(WorkbenchMetrics.spaceXL)
@@ -642,34 +1255,37 @@ struct UniversalReviewView: View {
                 Text("Rule Tier")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                Picker("Rule Tier", selection: $scarTier) {
+                Picker("Rule Tier", selection: $model.scarTier) {
                     Text("Project Rule (.faber/scars/)").tag("project_rule")
                     Text("Spec Rule (official citation)").tag("spec_rule")
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            Text("Originating Blade: \(active.bladeLabel)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            TextField("Rationale / producer invariant…", text: $scarRationale, axis: .vertical)
+            if let packet = model.activePacket {
+                Text("Originating Blade: \(model.bladeDisplayName(for: packet.bladeId))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            TextField("Rule ID (optional)", text: $model.scarRuleId)
+                .textFieldStyle(.roundedBorder)
+            TextField("Detection pattern (optional regex)", text: $model.scarDetectPattern)
+                .textFieldStyle(.roundedBorder)
+            TextField("Rationale / producer invariant…", text: $model.scarRationale, axis: .vertical)
                 .lineLimit(WorkbenchMetrics.compactLineLimit...WorkbenchMetrics.detailLineLimit)
                 .textFieldStyle(.roundedBorder)
-            Text("Stage B Gate: bad fixture must fail, good fixture must pass, clean corpus must have 0 false positives.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if let scarStatusText {
+            if let scarStatusText = model.scarStatusText {
                 Text(scarStatusText)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
             HStack {
-                Button("Close") { showScarSheet = false }
+                Button("Close") { model.showScarSheet = false }
                     .buttonStyle(.bordered)
                 Spacer(minLength: 0)
-                Button("Run Stage B & Activate") {
-                    scarStatusText = "PROMOTED (\(scarTier)): Stage B passed (bad fail / good pass / clean 0 FP)."
+                Button("Submit to Stage B") {
+                    Task { await model.promoteScar() }
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -679,9 +1295,9 @@ struct UniversalReviewView: View {
 
     // MARK: - Helpers
 
-    private func diffRowColor(_ row: UniversalSurfaceLine) -> Color {
-        if row.tag.hasPrefix("+") { return Color.green.opacity(WorkbenchMetrics.warningFillOpacity) }
-        if row.tag.hasPrefix("-") { return Color.red.opacity(WorkbenchMetrics.errorFillOpacity) }
+    private func diffLineColor(_ line: String) -> Color {
+        if line.hasPrefix("+") { return Color.green.opacity(WorkbenchMetrics.warningFillOpacity) }
+        if line.hasPrefix("-") { return Color.red.opacity(WorkbenchMetrics.errorFillOpacity) }
         return Color.clear
     }
 
@@ -709,235 +1325,32 @@ struct UniversalReviewView: View {
             .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
             .background(color.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
     }
-}
 
-// MARK: - View Support Types
-
-struct UniversalSurfaceLine: Identifiable, Sendable {
-    let id: String
-    let tag: String
-    let text: String
-    let anchor: String
-    var emphasized: Bool = false
-    var flagged: Bool = false
-}
-
-struct UniversalArtifactSample: Identifiable, Sendable {
-    var id: String { packet.packetId }
-    let bladeLabel: String
-    let symbolName: String
-    let supportsEdit: Bool
-    var packet: ReviewPacketV2
-    var view: ReviewViewIR
-    let surfaceLines: [UniversalSurfaceLine]
-    let waveformPeaks: [Double]
-    let patchBefore: String
-    let patchAfter: String
-
-    var checkStatus: ReviewCheckStatus {
-        packet.checkReceipts.first?.status ?? .skipped
+    private static func string(_ value: JSONValue?) -> String? {
+        if case .string(let s) = value { return s }
+        return nil
     }
 
-    static func catalog() -> [UniversalArtifactSample] {
-        [
-            UniversalArtifactSample(
-                bladeLabel: "Document",
-                symbolName: "doc.text",
-                supportsEdit: true,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_doc_01", outputId: "out_doc", revisionId: "rev_4_9f3a1c", sequence: 4,
-                    bladeId: "faber.doc-v1",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "a", count: 64), mediaType: "text/markdown", bytes: 46383),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "faber.doc-v1", status: .pass, blocking: 0, advisory: 1, digest: String(repeating: "b", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "faber.doc-v1", packetId: "pkt_doc_01", revisionId: "rev_4_9f3a1c",
-                    surface: "document", compareMode: "structural",
-                    title: "faber-universal-reviewer-rfc.md",
-                    subtitle: "421 lines · 68 AST nodes · content-bound doc.v1 anchors",
-                    metrics: [
-                        ReviewViewMetric(id: "nodes", label: "AST Nodes", value: "68", status: "info"),
-                        ReviewViewMetric(id: "links", label: "Broken Links", value: "0", status: "pass"),
-                        ReviewViewMetric(id: "mermaid", label: "Diagrams", value: "1", status: "pass"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov1", anchor: "doc.v1:sec-2-architecture#9f3a1c", label: "Pin the exact P99 latency target for 4K video scrubbing.", detail: "Matches extreme-perf framework table.", severity: "advisory"),
-                    ]
-                ),
-                surfaceLines: [
-                    UniversalSurfaceLine(id: "d1", tag: "H1", text: "RFC: Faber Universal Reviewer — Post-Editor Architecture", anchor: "doc.v1:sec-1#a1b2c3", emphasized: true),
-                    UniversalSurfaceLine(id: "d2", tag: "H2", text: "The Swiss-Army-Knife Architecture (Handle + Blades)", anchor: "doc.v1:sec-2-architecture#9f3a1c", emphasized: true, flagged: true),
-                    UniversalSurfaceLine(id: "d3", tag: "TASK", text: "[x] Phase 1: Pure Rust core/anchor + core/blade-abi + review-shm", anchor: "doc.v1:p-18#44cc11"),
-                    UniversalSurfaceLine(id: "d4", tag: "TASK", text: "[ ] Phase 2–4: Core & Creative Blades + Live Deploy", anchor: "doc.v1:p-19#88ee22"),
-                ],
-                waveformPeaks: [],
-                patchBefore: "- [ ] Phase 2–4: Core & Creative Blades + Live Deploy",
-                patchAfter: "- [x] Phase 2–4: Core & Creative Blades + Live Deploy"
-            ),
-            UniversalArtifactSample(
-                bladeLabel: "Code & Diff",
-                symbolName: "chevron.left.forwardslash.chevron.right",
-                supportsEdit: true,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_code_02", outputId: "out_code", revisionId: "rev_2_c4e71a", sequence: 2,
-                    bladeId: "faber.code-diff",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "c", count: 64), mediaType: "text/x-diff", bytes: 4210),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "faber.code-diff", status: .pass, blocking: 0, advisory: 0, digest: String(repeating: "d", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "faber.code-diff", packetId: "pkt_code_02", revisionId: "rev_2_c4e71a",
-                    surface: "diff-hunks", compareMode: "side-by-side",
-                    title: "conformance/asset_gate.py",
-                    subtitle: "Fix #2745 direct .icon bundle path resolution (+7/-1)",
-                    metrics: [
-                        ReviewViewMetric(id: "hunks", label: "Hunks", value: "1", status: "info"),
-                        ReviewViewMetric(id: "secrets", label: "Secret Leaks", value: "0", status: "pass"),
-                        ReviewViewMetric(id: "tests", label: "Gate Tests", value: "3/3", status: "pass"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov2", anchor: "code:conformance/asset_gate.py:253-260@59f2e89", label: "Preserve .icon/ and .appiconset/ segment for evaluate('asset-family').", detail: "Decision #363 regression resolved.", severity: "info"),
-                    ]
-                ),
-                surfaceLines: [
-                    UniversalSurfaceLine(id: "c1", tag: "252", text: "root_resolved = root.resolve()", anchor: "code:conformance/asset_gate.py:252@59f2e89"),
-                    UniversalSurfaceLine(id: "c2", tag: "+254", text: "rel_base = root_resolved.parent if root_resolved.suffix.lower() in ('.icon', '.appiconset') else root_resolved", anchor: "code:conformance/asset_gate.py:254@59f2e89"),
-                    UniversalSurfaceLine(id: "c3", tag: "-264", text: "    rel = _rel(path, root_resolved)", anchor: "code:conformance/asset_gate.py:264@59f2e89"),
-                    UniversalSurfaceLine(id: "c4", tag: "+264", text: "    rel = _rel(path, rel_base)", anchor: "code:conformance/asset_gate.py:264@59f2e89"),
-                ],
-                waveformPeaks: [],
-                patchBefore: "rel = _rel(path, root_resolved)",
-                patchAfter: "rel = _rel(path, rel_base)"
-            ),
-            UniversalArtifactSample(
-                bladeLabel: "Icon & Asset",
-                symbolName: "app.dashed",
-                supportsEdit: true,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_icon_03", outputId: "out_icon", revisionId: "rev_1_7b2d90", sequence: 1,
-                    bladeId: "faber.icon-asset",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "e", count: 64), mediaType: "application/vnd.apple.icon", bytes: 1840),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "faber.icon-asset", status: .pass, blocking: 0, advisory: 0, digest: String(repeating: "f", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "faber.icon-asset", packetId: "pkt_icon_03", revisionId: "rev_1_7b2d90",
-                    surface: "icon-layers", compareMode: "wipe",
-                    title: "Tonus.icon",
-                    subtitle: "Direct bundle audit PASS · optical ink 0.728 inside [0.72, 0.86]",
-                    metrics: [
-                        ReviewViewMetric(id: "ink", label: "Optical Ink", value: "72.8%", status: "pass"),
-                        ReviewViewMetric(id: "groups", label: "Groups", value: "2", status: "info"),
-                        ReviewViewMetric(id: "ios", label: "iOS Check", value: "PASS", status: "pass"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov3", anchor: "asset:macos:shared:tonus_pick_fg.png@0.14,0.14,0.72,0.72", label: "Verified macOS & iOS keyline optical ink.", severity: "info"),
-                    ]
-                ),
-                surfaceLines: [
-                    UniversalSurfaceLine(id: "i1", tag: "scale 0.73", text: "Foreground — tonus_pick_fg.png", anchor: "asset:macos:shared:tonus_pick_fg.png", emphasized: true),
-                    UniversalSurfaceLine(id: "i2", tag: "full-bleed", text: "Background — automatic-gradient plate", anchor: "asset:macos:shared:background"),
-                ],
-                waveformPeaks: [],
-                patchBefore: "\"scale\": 0.728",
-                patchAfter: "\"scale\": 0.745"
-            ),
-            UniversalArtifactSample(
-                bladeLabel: "Music Score",
-                symbolName: "music.note.list",
-                supportsEdit: true,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_score_04", outputId: "out_score", revisionId: "rev_3_442a01", sequence: 3,
-                    bladeId: "ludus.music-score",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "1", count: 64), mediaType: "application/vnd.ludus.score+json", bytes: 12900),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "ludus.music-score", status: .pass, blocking: 0, advisory: 1, digest: String(repeating: "2", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "ludus.music-score", packetId: "pkt_score_04", revisionId: "rev_3_442a01",
-                    surface: "score-staves", compareMode: "playback",
-                    title: "prelude-study.score.json",
-                    subtitle: "Ludus score-v1 · 3 parts · 112 BPM · rational beat anchors",
-                    metrics: [
-                        ReviewViewMetric(id: "bpm", label: "Tempo", value: "112 BPM", status: "info"),
-                        ReviewViewMetric(id: "bars", label: "Measures", value: "16", status: "info"),
-                        ReviewViewMetric(id: "xruns", label: "Audio XRuns", value: "0", status: "pass"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov4", anchor: "score:part=guitar:m12:b3/4:v1", label: "Check consecutive fifth entering measure 12.", detail: "Zero-float rational beat anchor.", severity: "advisory"),
-                    ]
-                ),
-                surfaceLines: [
-                    UniversalSurfaceLine(id: "s1", tag: "Vocal", text: "m1..m16 · D4–A5", anchor: "score:part=vocal:m1:b1/1:v1"),
-                    UniversalSurfaceLine(id: "s2", tag: "Guitar", text: "m12:b3/4 · Parallel 5th", anchor: "score:part=guitar:m12:b3/4:v1", flagged: true),
-                    UniversalSurfaceLine(id: "s3", tag: "Bass", text: "m1..m16 · E2–G3", anchor: "score:part=bass:m1:b1/1:v1"),
-                ],
-                waveformPeaks: [],
-                patchBefore: "\"bpm\": 112",
-                patchAfter: "\"bpm\": 108"
-            ),
-            UniversalArtifactSample(
-                bladeLabel: "Video Timeline",
-                symbolName: "film.stack",
-                supportsEdit: true,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_video_05", outputId: "out_video", revisionId: "rev_2_98ab11", sequence: 2,
-                    bladeId: "faber.video-timeline",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "3", count: 64), mediaType: "application/vnd.otio+json", bytes: 48210),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "faber.video-timeline", status: .fail, blocking: 1, advisory: 0, digest: String(repeating: "4", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "faber.video-timeline", packetId: "pkt_video_05", revisionId: "rev_2_98ab11",
-                    surface: "timeline-lanes", compareMode: "playback",
-                    title: "launch-trailer.otio",
-                    subtitle: "3 tracks · 90/1 s · 30000/1001 fps rational time",
-                    metrics: [
-                        ReviewViewMetric(id: "tracks", label: "Tracks", value: "3", status: "info"),
-                        ReviewViewMetric(id: "cps", label: "Subtitle CPS", value: "26.4", status: "fail"),
-                        ReviewViewMetric(id: "gaps", label: "Long Gaps", value: "0", status: "pass"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov5", anchor: "video:sub:c4:12000/1000..14000/1000@30000/1001", label: "Subtitle exceeds 20 chars/sec ceiling.", detail: "Promote to project_rule scar to block future cuts automatically.", ruleId: "VIDEO-SUBTITLE-CPS", severity: "blocking"),
-                    ]
-                ),
-                surfaceLines: [
-                    UniversalSurfaceLine(id: "v1", tag: "Video 1", text: "intro (0/1..15/1)  |  demo (15/1..75/1)  |  outro (75/1..90/1)", anchor: "video:v1:intro:0/1..15/1@30000/1001"),
-                    UniversalSurfaceLine(id: "v2", tag: "Subtitle", text: "c4: \"This subtitle is far too fast for viewers to read cleanly.\"", anchor: "video:sub:c4:12000/1000..14000/1000@30000/1001", flagged: true),
-                    UniversalSurfaceLine(id: "v3", tag: "Audio 1", text: "narration-stem.wav (-14.0 LUFS, 48000 Hz)", anchor: "media:a1:0..90000@48000Hz#s0..s4320000"),
-                ],
-                waveformPeaks: [],
-                patchBefore: "\"caption\": \"This subtitle is far too fast for viewers to read cleanly.\"",
-                patchAfter: "\"caption\": \"Ship faster with Faber.\""
-            ),
-            UniversalArtifactSample(
-                bladeLabel: "Media",
-                symbolName: "waveform",
-                supportsEdit: false,
-                packet: ReviewPacketV2(
-                    packetId: "pkt_media_06", outputId: "out_media", revisionId: "rev_1_5512cc", sequence: 1,
-                    bladeId: "faber.media",
-                    sourceRef: ReviewArtifactRef(digest: String(repeating: "5", count: 64), mediaType: "audio/wav", bytes: 17280044),
-                    checkReceipts: [ReviewCheckReceiptV2(source: "faber.media", status: .pass, blocking: 0, advisory: 0, digest: String(repeating: "6", count: 64))]
-                ),
-                view: ReviewViewIR(
-                    bladeId: "faber.media", packetId: "pkt_media_06", revisionId: "rev_1_5512cc",
-                    surface: "waveform", compareMode: "a-b-audio",
-                    title: "master-stem-48k.wav",
-                    subtitle: "2ch · 48000 Hz · lossless sample-accurate anchor",
-                    metrics: [
-                        ReviewViewMetric(id: "sr", label: "Sample Rate", value: "48 kHz", status: "pass"),
-                        ReviewViewMetric(id: "clip", label: "Clipped", value: "0", status: "pass"),
-                        ReviewViewMetric(id: "edit", label: "Edit Mode", value: "Read-only", status: "info"),
-                    ],
-                    overlays: [
-                        ReviewViewOverlay(id: "ov6", anchor: "media:a1:14200..15800@48000Hz#s681600..s758400", label: "Clean transient onset with zero clipping.", severity: "info"),
-                    ]
-                ),
-                surfaceLines: [],
-                waveformPeaks: (0..<48).map { i in
-                    let x = sin(Double(i) * 0.45) * 0.55 + 0.35
-                    return min(0.92, max(0.08, abs(x)))
-                },
-                patchBefore: "",
-                patchAfter: ""
-            ),
-        ]
+    private static func int(_ value: JSONValue?) -> Int? {
+        switch value {
+        case .integer(let n): Int(n)
+        case .unsigned(let n): Int(n)
+        case .number(let n): Int(n)
+        default: nil
+        }
+    }
+
+    private static func double(_ value: JSONValue?) -> Double? {
+        switch value {
+        case .number(let n): n
+        case .integer(let n): Double(n)
+        case .unsigned(let n): Double(n)
+        default: nil
+        }
+    }
+
+    private static func stringArray(_ value: JSONValue?) -> [String] {
+        guard case .array(let arr) = value else { return [] }
+        return arr.compactMap { if case .string(let s) = $0 { return s } else { return nil } }
     }
 }

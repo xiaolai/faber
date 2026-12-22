@@ -72,7 +72,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "838db53e58ca04d0ac117bce016980040b71db8d2b0678120d08e30df4e16eef"
+    "sha256": "32ac6fcda4ba900df550095f74c055bc1066b1d7f78bdc87c3fb69aee9bc373c"
   },
   "Sources/FaberApp/IconStudio/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -167,7 +167,7 @@
   "Sources/FaberApp/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon.",
     "role": "transport",
-    "sha256": "1d56d73b9f613125199fc28ac4c56ba4db117d221b26eeffe758b1dba0534525"
+    "sha256": "f16d0d322684f3a0dd1662de3df65a289fabec77e63b6b2cd3e203b2fcbe944f"
   },
   "Sources/FaberApp/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -287,7 +287,7 @@
   "Sources/FaberApp/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator.",
     "role": "presentation",
-    "sha256": "e9fe6986080bcc2a99d2d08998903f2e11db9238ffa0c1326199a1357a92bb1b"
+    "sha256": "74b6635318d1e1c9f133ad467264b72d5bbb5c4b93b12ac8a1788c0ddb72ffaa"
   },
   "Sources/FaberApp/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer.",
@@ -332,7 +332,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
     "role": "presentation",
-    "sha256": "52b032048a33893f0871cbba3731d9a12ed880dee2b670e9465c37caf786ddf2"
+    "sha256": "9b595dc040cca2f51eb0b8e6ed05060e264acde25587391d94083894f29b4f3d"
   },
   "Sources/FaberApp/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment.",
@@ -867,7 +867,7 @@
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and SHA-256 trust-pinned project blades and executes them out-of-process via sanitized stdio JSON-RPC.",
     "role": "adapter",
-    "sha256": "4fd928842659bbb6369466b6f0be3fe8e8f3e77b39339ee1f9896a928557b2d1"
+    "sha256": "fff38ea017b7422224178ce6eaa4f8f78de3d9a7fef225ddff52f9e14f5dadb2"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services.",
@@ -1062,7 +1062,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run CAS patches, and scar promotion while delegating SQL, anchor validation, and silent-mutation gates to Rust.",
     "role": "adapter",
-    "sha256": "0b2a6a9c27c0c703105d1f86ca6283176691047667541b6433ef7965034ef698"
+    "sha256": "920085346602e697859ed1d8fbe1a765f2de84ca8cbc3a76ef5fd1d419401f9f"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native health evidence, manages locks and invokes canary effects. Rust decides cache use, proof sufficiency, identity and outcome.",
@@ -1322,7 +1322,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Codable review.v2, review-view.v1, blade.v1, and mochie-anchor-chip.v1 contracts delegating anchor and access checks to Rust C-ABI.",
     "role": "contract",
-    "sha256": "aa684d72175f2ef12a7aa2236d6c9a82ef2763b55b558ee91366408736db293d"
+    "sha256": "b9d1506a40f90b8765c0877fc32acbd818925af80f12f7ca51af6efaa1c88639"
   },
   "Sources/FaberProtocol/SecretRedactor.swift": {
     "reason": "Runs native regular expressions with the Rust pattern and replacement table, then takes the Rust UTF-8 prefix.",
@@ -1687,7 +1687,7 @@
   "Sources/FaberRust/include/FaberExports.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",
     "role": "contract",
-    "sha256": "3b245b290fefad607e2416f59d629f851f962bc7a88627627e0258187b5d9591"
+    "sha256": "3111e6ea16aa6f8b6da6b1a74e6858f17d7482c30d39a40d06ae0ba1c1496ef5"
   },
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
@@ -1699,10 +1699,20 @@
     "role": "contract",
     "sha256": "d7f14016a5d95c54a9b9d00b06f7b8188d15e070d14e79867dee3b7de5a67c64"
   },
+  "Sources/FaberRust/include/FaberKernelExports.h": {
+    "reason": "Microkernel C-ABI header umbrella (faber-kernel-bridge).",
+    "role": "contract",
+    "sha256": "7a9577f9956358c5f4f047ec2be750402b96489655ec203e8b75cac2fcac6ade"
+  },
   "Sources/FaberRust/include/FaberParity.h": {
     "reason": "C API declarations and layouts for Rust decisions.",
     "role": "contract",
     "sha256": "0d24ccc5ddc8dcc54287e355872c599793a991fbb1998997e680d7b525b83c72"
+  },
+  "Sources/FaberRust/include/FaberPluginExports.h": {
+    "reason": "First-party plugin C-ABI header umbrella (faber-plugin-bridge).",
+    "role": "contract",
+    "sha256": "53a29aa56ba06bc28d9eab9a9265aa7173f4afd000ebafe4838434841755039e"
   },
   "Sources/FaberRust/include/FaberPolicy.h": {
     "reason": "C declarations for the FaberPolicy Rust ABI and the Windows measurement predicate.",
@@ -1917,7 +1927,7 @@
   "conformance/blades/icon_asset/blade.py": {
     "reason": "Icon & Asset blade wrapping asset_gate.py and reversible dry-run icon.json/faber.json layer patches.",
     "role": "adapter",
-    "sha256": "24a7082d03f7ce50b2569ecea9365794494d87e11f216103a440aa32365839b5"
+    "sha256": "1160d7f0d40b4535bf7a8ff1abfe5b158d8bf5f679b9f69d2a506bccfda13893"
   },
   "conformance/blades/media/blade.py": {
     "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
@@ -1932,7 +1942,7 @@
   "conformance/blades/protocol.py": {
     "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, and Stage B scar helper.",
     "role": "contract",
-    "sha256": "2ff569464253333ce66f9c39356a3c49f11dbac9e4a4987bf5302d4c30a023f3"
+    "sha256": "c38accb2428be0cf50ca646f8f9cdd71e0d7069a29aa153a368974a58d4963d2"
   },
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI for scaffolding, validating, and conformance-testing external stdio blades.",

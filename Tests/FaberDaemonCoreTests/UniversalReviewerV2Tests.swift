@@ -1,3 +1,5 @@
+import CryptoKit
+import Darwin
 import FaberProtocol
 import Foundation
 import Testing
@@ -229,5 +231,161 @@ struct UniversalReviewerV2Tests {
         let (evData, _) = try await session.data(for: evReq)
         let evText = String(data: evData, encoding: .utf8) ?? ""
         #expect(evText.contains("doc.v1:p-1#aa"))
+    }
+
+    @Test("BladeWorkerPool reuses worker PID, recovers from SIGKILL crash, reaps idle workers, and evicts on digest drift")
+    func bladeWorkerPoolLifecycleAndTrustPin() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pool = BladeWorkerPool(idleTimeoutSeconds: 0.25, baseBackoffSeconds: 0.02, maxBackoffSeconds: 0.1)
+        defer { pool.shutdownAll() }
+
+        let registry = BladeRegistry(trustStoreURL: dir.appendingPathComponent("empty-trust.json"), pool: pool)
+        let docBlade = try #require(registry.discover().first { $0.manifest.id == "faber.doc-v1" })
+
+        let mdURL = dir.appendingPathComponent("pool.md")
+        try "# Hello Pool\n".write(to: mdURL, atomically: true, encoding: .utf8)
+
+        // 1. Multiple RPCs reuse the exact same worker PID.
+        let r1 = try registry.invoke(blade: docBlade, method: "match", params: ["path": .string(mdURL.path)])
+        #expect(r1["matches"] == .bool(true))
+        let pid1 = try #require(pool.workerPID(for: docBlade.manifest.id))
+
+        let r2 = try registry.invoke(blade: docBlade, method: "manifest", params: [:])
+        #expect(r2["id"] == .string("faber.doc-v1"))
+        let pid2 = try #require(pool.workerPID(for: docBlade.manifest.id))
+        #expect(pid1 == pid2)
+        let snap1 = try #require(pool.workerSnapshot(for: docBlade.manifest.id))
+        #expect(snap1.requestCount == 2)
+        #expect(snap1.restartCount == 0)
+
+        // 2. Simulated worker crash (SIGKILL) recovers transparently on next RPC with a new PID.
+        #expect(Darwin.kill(pid1, SIGKILL) == 0)
+        var exited = false
+        for _ in 0..<50 {
+            if Darwin.kill(pid1, 0) != 0 {
+                exited = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        #expect(exited)
+
+        let r3 = try registry.invoke(blade: docBlade, method: "match", params: ["path": .string(mdURL.path)])
+        #expect(r3["matches"] == .bool(true))
+        let pid3 = try #require(pool.workerPID(for: docBlade.manifest.id))
+        #expect(pid3 != pid1)
+        let snap2 = try #require(pool.workerSnapshot(for: docBlade.manifest.id))
+        #expect(snap2.restartCount >= 1)
+
+        // 3. Idle reaping terminates idle workers cleanly (manual deterministic reap + timer).
+        let manualReaped = pool.reapIdleWorkers(now: Date().addingTimeInterval(1.0))
+        #expect(manualReaped >= 1)
+        #expect(pool.workerPID(for: docBlade.manifest.id) == nil)
+
+        // 4. Digest drift on a pinned project blade evicts any cached worker and denies invocation.
+        let proj = dir.appendingPathComponent("pinned-proj")
+        let bladeDir = proj.appendingPathComponent("myblade")
+        try FileManager.default.createDirectory(at: bladeDir, withIntermediateDirectories: true)
+        let scriptURL = bladeDir.appendingPathComponent("blade.py")
+        let initialScript = """
+        import json, sys
+        for line in sys.stdin:
+            req = json.loads(line)
+            if req.get("method") == "shutdown":
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True}}), flush=True)
+                break
+            print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True,"v":1}}), flush=True)
+        """
+        try initialScript.write(to: scriptURL, atomically: true, encoding: .utf8)
+        let digest = SHA256.hash(data: Data(initialScript.utf8)).map { String(format: "%02x", $0) }.joined()
+        let trustURL = dir.appendingPathComponent("trusted.json")
+        try JSONEncoder().encode(["acme.pinned": digest]).write(to: trustURL)
+        try """
+        schemaVersion: "1.0"
+        blades:
+          - id: acme.pinned
+            manifestPath: myblade/blade.json
+        """.write(to: proj.appendingPathComponent("faber-review.yaml"), atomically: true, encoding: .utf8)
+        try """
+        {"schemaVersion":"1.0","id":"acme.pinned","version":"0.1.0","displayName":"Pinned","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".pin"],"priority":50},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"none","network":false,"exec":false}}
+        """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+
+        let pinnedRegistry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
+        let pinnedBlade = try #require(pinnedRegistry.discover(projectRoot: proj).first { $0.manifest.id == "acme.pinned" })
+        #expect(pinnedBlade.trusted)
+        let pRes = try pinnedRegistry.invoke(blade: pinnedBlade, method: "ping", params: [:])
+        #expect(pRes["v"] == .integer(1) || pRes["v"] == .number(1))
+        #expect(pool.workerPID(for: "acme.pinned") != nil)
+
+        // Tamper with script after discovery; pool must evict worker and throw untrusted!
+        try (initialScript + "\n# tampered\n").write(to: scriptURL, atomically: true, encoding: .utf8)
+        do {
+            _ = try pinnedRegistry.invoke(blade: pinnedBlade, method: "ping", params: [:])
+            Issue.record("Tampered pinned blade must fail closed with untrusted")
+        } catch BladeRegistryError.untrusted {
+            #expect(pool.workerPID(for: "acme.pinned") == nil)
+        }
+    }
+
+    @Test("BladeManifestV1 round-trips uiTier, inspectorSchema, and actions with backward compatibility")
+    func bladeManifestV1ExtendedSchemaRoundTrip() throws {
+        let legacyJSON = """
+        {"schemaVersion":"1.0","id":"acme.legacy","version":"1.0.0","displayName":"Legacy","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".leg"],"priority":10},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
+        """
+        let legacy = try JSONDecoder().decode(BladeManifestV1.self, from: Data(legacyJSON.utf8))
+        #expect(legacy.uiTier == nil)
+        #expect(legacy.inspectorSchema == nil)
+        #expect(legacy.actions == nil)
+
+        let extended = BladeManifestV1(
+            id: "acme.studio",
+            version: "2.0.0",
+            displayName: "Studio Plugin",
+            transport: .init(kind: "builtin"),
+            match: .init(extensions: [".stu"], priority: 100),
+            anchorSchemes: ["asset"],
+            capabilities: .init(inspect: true, edit: true, scar: true, stream: true),
+            quotaPolicy: .init(maxArtifactBytes: 65_536, maxFolderBytes: 1_048_576),
+            permissions: .init(fs: "read-packet-only", network: false, exec: false),
+            uiTier: .tier2Native,
+            inspectorSchema: BladeInspectorSchema(
+                schemaVersion: "1.0",
+                title: "Layer Inspector",
+                sections: [
+                    BladeInspectorSection(
+                        id: "transform",
+                        title: "Transform",
+                        fields: [
+                            BladeInspectorField(key: "scale", label: "Scale", kind: "number", readOnly: false, unit: "x", min: 0.2, max: 1.5),
+                            BladeInspectorField(key: "mode", label: "Appearance", kind: "enum", options: ["light", "dark"]),
+                        ]
+                    ),
+                ]
+            ),
+            actions: [
+                BladeActionDescriptor(
+                    id: "studio.nudge-scale",
+                    label: "Nudge Scale",
+                    hook: "edit",
+                    shortcut: "cmd+plus",
+                    description: "Propose a dry-run scale adjustment.",
+                    dryRunDefault: true,
+                    destructive: false
+                ),
+            ]
+        )
+        let encoded = try JSONEncoder().encode(extended)
+        let decoded = try JSONDecoder().decode(BladeManifestV1.self, from: encoded)
+        #expect(decoded == extended)
+        #expect(decoded.uiTier == .tier2Native)
+        #expect(decoded.inspectorSchema?.sections.first?.fields.count == 2)
+        #expect(decoded.actions?.first?.hook == "edit")
+
+        let invalidTierJSON = legacyJSON.replacingOccurrences(of: "\"schemaVersion\":\"1.0\"", with: "\"schemaVersion\":\"1.0\",\"uiTier\":\"tier99_dylib\"")
+        #expect(throws: DecodingError.self) {
+            _ = try JSONDecoder().decode(BladeManifestV1.self, from: Data(invalidTierJSON.utf8))
+        }
     }
 }

@@ -22,8 +22,12 @@ VIEW_SURFACES = (
     "generic",
 )
 COMPARE_MODES = ("single", "side-by-side", "overlay", "wipe", "a-b-audio", "structural", "playback")
+UI_TIERS = ("tier0_ir", "tier1_html", "tier2_native")
+BLADE_HOOKS = ("match", "inspect", "render", "edit", "scar")
+INSPECTOR_FIELD_KINDS = ("text", "number", "boolean", "enum", "color", "badge", "anchor", "path")
 
 _BLADE_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{1,63}$")
+_SECTION_ID_RE = re.compile(r"^[a-z][a-z0-9._-]{0,63}$")
 _SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?$")
 
 
@@ -78,14 +82,108 @@ def validate_anchor_uri(uri: str) -> Tuple[bool, str]:
     return True, scheme
 
 
+def _validate_inspector_schema(schema: Any) -> List[str]:
+    errors: List[str] = []
+    if not isinstance(schema, dict):
+        return ["inspectorSchema must be an object."]
+    allowed = {"schemaVersion", "title", "sections"}
+    extra = sorted(set(schema.keys()) - allowed)
+    if extra:
+        errors.append(f"Unexpected inspectorSchema keys: {', '.join(extra)}")
+    if "title" in schema and (not isinstance(schema["title"], str) or not (1 <= len(schema["title"]) <= 80)):
+        errors.append("inspectorSchema.title must be 1..80 characters.")
+    if "schemaVersion" in schema and not isinstance(schema["schemaVersion"], str):
+        errors.append("inspectorSchema.schemaVersion must be a string.")
+    sections = schema.get("sections")
+    if not isinstance(sections, list):
+        errors.append("inspectorSchema.sections must be an array.")
+        return errors
+    for s_idx, sec in enumerate(sections):
+        if not isinstance(sec, dict):
+            errors.append(f"inspectorSchema.sections[{s_idx}] must be an object.")
+            continue
+        sec_extra = sorted(set(sec.keys()) - {"id", "title", "fields"})
+        if sec_extra:
+            errors.append(f"Unexpected inspectorSchema.sections[{s_idx}] keys: {', '.join(sec_extra)}")
+        sid = sec.get("id")
+        if not isinstance(sid, str) or not _SECTION_ID_RE.match(sid):
+            errors.append(f"Invalid inspectorSchema.sections[{s_idx}].id.")
+        stitle = sec.get("title")
+        if not isinstance(stitle, str) or not (1 <= len(stitle) <= 80):
+            errors.append(f"inspectorSchema.sections[{s_idx}].title must be 1..80 characters.")
+        fields = sec.get("fields")
+        if not isinstance(fields, list):
+            errors.append(f"inspectorSchema.sections[{s_idx}].fields must be an array.")
+            continue
+        for f_idx, fld in enumerate(fields):
+            if not isinstance(fld, dict):
+                errors.append(f"inspectorSchema.sections[{s_idx}].fields[{f_idx}] must be an object.")
+                continue
+            fld_allowed = {"key", "label", "kind", "readOnly", "unit", "min", "max", "options"}
+            fld_extra = sorted(set(fld.keys()) - fld_allowed)
+            if fld_extra:
+                errors.append(f"Unexpected field keys in sections[{s_idx}].fields[{f_idx}]: {', '.join(fld_extra)}")
+            key = fld.get("key")
+            if not isinstance(key, str) or not (1 <= len(key) <= 64):
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].key must be 1..64 characters.")
+            label = fld.get("label")
+            if not isinstance(label, str) or not (1 <= len(label) <= 80):
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].label must be 1..80 characters.")
+            if fld.get("kind") not in INSPECTOR_FIELD_KINDS:
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].kind must be one of {', '.join(INSPECTOR_FIELD_KINDS)}.")
+            if "readOnly" in fld and not isinstance(fld["readOnly"], bool):
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].readOnly must be a boolean.")
+            if "unit" in fld and (not isinstance(fld["unit"], str) or len(fld["unit"]) > 16):
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].unit must be a string <= 16 chars.")
+            for bound in ("min", "max"):
+                if bound in fld and (isinstance(fld[bound], bool) or not isinstance(fld[bound], (int, float))):
+                    errors.append(f"sections[{s_idx}].fields[{f_idx}].{bound} must be a number.")
+            if "options" in fld and (not isinstance(fld["options"], list) or not all(isinstance(o, str) for o in fld["options"])):
+                errors.append(f"sections[{s_idx}].fields[{f_idx}].options must be an array of strings.")
+    return errors
+
+
+def _validate_actions(actions: Any) -> List[str]:
+    errors: List[str] = []
+    if not isinstance(actions, list):
+        return ["actions must be an array."]
+    allowed = {"id", "label", "hook", "shortcut", "description", "dryRunDefault", "destructive", "paramsSchema"}
+    for idx, act in enumerate(actions):
+        if not isinstance(act, dict):
+            errors.append(f"actions[{idx}] must be an object.")
+            continue
+        extra = sorted(set(act.keys()) - allowed)
+        if extra:
+            errors.append(f"Unexpected actions[{idx}] keys: {', '.join(extra)}")
+        aid = act.get("id")
+        if not isinstance(aid, str) or not _BLADE_ID_RE.match(aid):
+            errors.append(f"Invalid actions[{idx}].id.")
+        label = act.get("label")
+        if not isinstance(label, str) or not (1 <= len(label) <= 80):
+            errors.append(f"actions[{idx}].label must be 1..80 characters.")
+        if act.get("hook") not in BLADE_HOOKS:
+            errors.append(f"actions[{idx}].hook must be one of {', '.join(BLADE_HOOKS)}.")
+        if "shortcut" in act and (not isinstance(act["shortcut"], str) or len(act["shortcut"]) > 32):
+            errors.append(f"actions[{idx}].shortcut must be a string <= 32 chars.")
+        if "description" in act and (not isinstance(act["description"], str) or len(act["description"]) > 240):
+            errors.append(f"actions[{idx}].description must be a string <= 240 chars.")
+        for bkey in ("dryRunDefault", "destructive"):
+            if bkey in act and not isinstance(act[bkey], bool):
+                errors.append(f"actions[{idx}].{bkey} must be a boolean.")
+        if "paramsSchema" in act and not isinstance(act["paramsSchema"], dict):
+            errors.append(f"actions[{idx}].paramsSchema must be an object.")
+    return errors
+
+
 def validate_blade_manifest(manifest: Dict[str, Any]) -> List[str]:
     """Validate a blade.json dict against blade.v1.schema.json rules."""
     errors: List[str] = []
-    allowed_top = {
+    optional_top = {"conformanceProfiles", "uiTier", "inspectorSchema", "actions"}
+    required_top = {
         "schemaVersion", "id", "version", "displayName", "transport", "match",
-        "anchorSchemes", "capabilities", "quotaPolicy", "permissions", "conformanceProfiles",
+        "anchorSchemes", "capabilities", "quotaPolicy", "permissions",
     }
-    required_top = allowed_top - {"conformanceProfiles"}
+    allowed_top = required_top | optional_top
     extra = sorted(set(manifest.keys()) - allowed_top)
     if extra:
         errors.append(f"Unexpected top-level keys: {', '.join(extra)}")
@@ -141,6 +239,12 @@ def validate_blade_manifest(manifest: Dict[str, Any]) -> List[str]:
         for pk in ("network", "exec"):
             if not isinstance(perms.get(pk), bool):
                 errors.append(f"permissions.{pk} must be a boolean.")
+    if "uiTier" in manifest and manifest["uiTier"] not in UI_TIERS:
+        errors.append(f"uiTier must be one of {', '.join(UI_TIERS)}.")
+    if "inspectorSchema" in manifest:
+        errors.extend(_validate_inspector_schema(manifest["inspectorSchema"]))
+    if "actions" in manifest:
+        errors.extend(_validate_actions(manifest["actions"]))
     return errors
 
 
