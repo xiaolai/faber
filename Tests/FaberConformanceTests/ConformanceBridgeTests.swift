@@ -411,7 +411,7 @@ struct ConformanceBridgeTests {
         // Unified VERSION + entitlements parity check
         let version = try String(contentsOf: Self.repoRootURL.appendingPathComponent("VERSION"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        #expect(version == "0.5.2")
+        #expect(version == "0.5.3")
 
         let directEnt = try String(contentsOf: Self.repoRootURL.appendingPathComponent("packaging/FaberDirect.entitlements"), encoding: .utf8)
         #expect(directEnt.contains("com.apple.security.virtualization"))
