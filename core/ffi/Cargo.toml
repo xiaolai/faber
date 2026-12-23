@@ -23,3 +23,7 @@ faber-conformance = { path = "../conformance" }
 faber-project = { path = "../project" }
 faber-evidence = { path = "../evidence" }
 faber-icon = { path = "../icon" }
+faber-evidence-lattice = { path = "../evidence-lattice" }
+faber-behavior-parity = { path = "../behavior-parity" }
+faber-session-authority = { path = "../session-authority" }
+faber-plugin-trust = { path = "../plugin-trust" }

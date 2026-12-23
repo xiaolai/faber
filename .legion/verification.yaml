@@ -18,6 +18,10 @@ always_required:
   - "parity"
   - "live_reload"
   - "universal_reviewer"
+  - "t2_evidence_verdict_lattice"
+  - "t2_capability_coverage_algebra"
+  - "t2_session_lease_host_isolation"
+  - "t2_extension_admission_abi"
 verifiers:
   cargo-core:
     command: "cd core && cargo test --workspace"
@@ -68,6 +72,18 @@ verifiers:
     replay_target: REAL_IMPL
   universal_reviewer:
     command: "python3 verification/universal_reviewer/check.py"
+    replay_target: REAL_IMPL
+  t2_evidence_verdict_lattice:
+    command: "python3 verification/rebaseline_t2/evidence_verdict_lattice/check.py"
+    replay_target: REAL_IMPL
+  t2_capability_coverage_algebra:
+    command: "python3 verification/rebaseline_t2/capability_coverage_algebra/check.py"
+    replay_target: REAL_IMPL
+  t2_session_lease_host_isolation:
+    command: "python3 verification/rebaseline_t2/session_lease_host_isolation/check.py"
+    replay_target: REAL_IMPL
+  t2_extension_admission_abi:
+    command: "python3 verification/rebaseline_t2/extension_admission_abi/check.py"
     replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"

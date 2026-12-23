@@ -1,0 +1,8 @@
+[package]
+name = "faber-evidence-lattice"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure zero-float T2-1 kernel: evidence admissibility, TTL freshness, 3-state verdict lattice, retry honesty, and trace equivalence"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"

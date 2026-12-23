@@ -1,0 +1,305 @@
+// T2-1: evidence_verdict_lattice (Faber architecture re-baseline #2865).
+// Pure total decision functions governing evidence acceptance, freshness TTL,
+// conservative 3-state verdict lattice, observer independence, retry honesty,
+// and stuttering-insensitive projected trace equivalence.
+//
+// SourceClass:   0=RequestedEcho, 1=ActionAck, 2=PostureLookup, 3=CaptureOnly,
+//                4=AccessibilityDOM, 5=AppStateProbe, 6=DurableReadback, 7=MeasuredVisual
+// AssertionKind: 0=BehavioralOutcome, 1=PersistenceState, 2=VisualLayout
+// Verdict:       0=Pass, 1=Fail, 2=Inconclusive
+// ObsStatus:     0=Pass, 1=Fail, 2=Inconclusive, 3=Missing, 4=Expired, 5=InfraFault, 6=Cancelled
+
+#[total]
+pub fn evidence_accept(identity_match: u64, seq_gt_fence: u64, payload_valid: u64, build_match: u64, source_class: u64, assertion_kind: u64) -> u64
+    ensures { result ≤ 5 }
+    ensures { identity_match ≡ 0 → result ≡ 0 }
+    ensures { build_match ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 5 → (identity_match ≡ 1) × (build_match ≡ 1) × (seq_gt_fence ≡ 1) × (payload_valid ≡ 1) }
+    ensures { result ≡ 5 → (4 ≤ source_class) × (source_class ≤ 7) × (assertion_kind ≤ 2) }
+    ensures { source_class ≤ 2 → result ≤ 4 }
+    ensures { assertion_kind ≡ 1 → result ≡ 5 → source_class ≡ 6 }
+    ensures { assertion_kind ≡ 2 → result ≡ 5 → (source_class ≡ 4) ⊎ (source_class ≡ 7) }
+{
+    if identity_match != 1 { 0 }
+    else if build_match != 1 { 0 }
+    else if seq_gt_fence != 1 { 1 }
+    else if payload_valid != 1 { 2 }
+    else if source_class > 7 { 3 }
+    else if assertion_kind > 2 { 3 }
+    else if source_class <= 3 { 4 }
+    else if assertion_kind == 1 {
+        if source_class == 6 { 5 } else { 4 }
+    }
+    else if assertion_kind == 2 {
+        if source_class == 4 { 5 }
+        else if source_class == 7 { 5 }
+        else { 4 }
+    }
+    else { 5 }
+}
+
+// Freshness / TTL decay: 0=INVALID_RECEIPT, 1=INCONCLUSIVE_CLOCK,
+//                        2=INCONCLUSIVE_EXPIRED, 3=FRESH_VALID
+#[total]
+pub fn evidence_freshness(receipt_valid: u64, now_ts: u64, expires_at: u64, clock_valid: u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { receipt_valid ≡ 0 → result ≡ 0 }
+    ensures { receipt_valid ≡ 1 → clock_valid ≡ 0 → result ≡ 1 }
+    ensures { expires_at ≡ 0 → receipt_valid ≡ 1 → clock_valid ≡ 1 → result ≡ 2 }
+    ensures { expires_at ≤ now_ts → receipt_valid ≡ 1 → clock_valid ≡ 1 → result ≡ 2 }
+    ensures { result ≡ 3 → (receipt_valid ≡ 1) × (clock_valid ≡ 1) × (0 < expires_at) × (now_ts < expires_at) }
+{
+    if receipt_valid != 1 { 0 }
+    else if clock_valid != 1 { 1 }
+    else if expires_at == 0 { 2 }
+    else if now_ts >= expires_at { 2 }
+    else { 3 }
+}
+
+// Flat conservative join for conflicting observations on the same assertion.
+// 0=Pass, 1=Fail, 2=Inconclusive (top element).
+#[total]
+pub fn verdict_join(a: u64, b: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { a ≡ 0 → b ≡ 0 → result ≡ 0 }
+    ensures { a ≡ 1 → b ≡ 1 → result ≡ 1 }
+    ensures { a ≡ 0 → b ≡ 1 → result ≡ 2 }
+    ensures { a ≡ 1 → b ≡ 0 → result ≡ 2 }
+    ensures { a ≡ 2 → result ≡ 2 }
+    ensures { b ≡ 2 → result ≡ 2 }
+    ensures { result ≡ 0 → (a ≡ 0) × (b ≡ 0) }
+    ensures { result ≡ 1 → (a ≡ 1) × (b ≡ 1) }
+{
+    if a == 0 {
+        if b == 0 { 0 } else { 2 }
+    }
+    else if a == 1 {
+        if b == 1 { 1 } else { 2 }
+    }
+    else { 2 }
+}
+
+// Kleene K3 conjunction across distinct mandatory assertions.
+// Fail dominates Inconclusive; Pass requires both Pass.
+#[total]
+pub fn verdict_conj(a: u64, b: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { 2 < a → result ≡ 2 }
+    ensures { 2 < b → result ≡ 2 }
+    ensures { a ≤ 2 → b ≤ 2 → a ≡ 1 → result ≡ 1 }
+    ensures { a ≤ 2 → b ≤ 2 → b ≡ 1 → result ≡ 1 }
+    ensures { result ≡ 0 → (a ≡ 0) × (b ≡ 0) }
+    ensures { a ≡ 0 → b ≡ 0 → result ≡ 0 }
+{
+    if a > 2 { 2 }
+    else if b > 2 { 2 }
+    else if a == 1 { 1 }
+    else if b == 1 { 1 }
+    else if a == 2 { 2 }
+    else if b == 2 { 2 }
+    else { 0 }
+}
+
+// Observer independence reconciliation:
+// Disagreement or any non-final status yields Inconclusive (2).
+#[total]
+pub fn observer_reconcile(primary_status: u64, independent_status: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { 6 < primary_status → result ≡ 2 }
+    ensures { 6 < independent_status → result ≡ 2 }
+    ensures { primary_status ≡ 0 → independent_status ≡ 1 → result ≡ 2 }
+    ensures { primary_status ≡ 1 → independent_status ≡ 0 → result ≡ 2 }
+    ensures { 2 ≤ primary_status → result ≡ 2 }
+    ensures { 2 ≤ independent_status → result ≡ 2 }
+    ensures { result ≡ 0 → (primary_status ≡ 0) × (independent_status ≡ 0) }
+    ensures { result ≡ 1 → (primary_status ≡ 1) × (independent_status ≡ 1) }
+{
+    if primary_status > 6 { 2 }
+    else if independent_status > 6 { 2 }
+    else if primary_status == 0 {
+        if independent_status == 0 { 0 } else { 2 }
+    }
+    else if primary_status == 1 {
+        if independent_status == 1 { 1 } else { 2 }
+    }
+    else { 2 }
+}
+
+// Retry summary verdict: 0=Pass, 1=Fail, 2=Inconclusive, 3=FailQuarantined.
+// Majority vote can never turn mixed Pass+Fail into Pass.
+#[total]
+pub fn retry_verdict(attempt_count: u64, mandatory_assertions: u64, has_pass: u64, has_fail: u64, has_inconclusive: u64, has_cancelled: u64, has_infra: u64, quarantine_signed: u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { attempt_count ≡ 0 → result ≡ 2 }
+    ensures { mandatory_assertions ≡ 0 → result ≡ 2 }
+    ensures { has_cancelled ≡ 1 → result ≡ 2 }
+    ensures { has_infra ≡ 1 → result ≡ 2 }
+    ensures { has_inconclusive ≡ 1 → result ≡ 2 }
+    ensures { has_pass ≡ 1 → has_fail ≡ 1 → 1 ≤ result }
+    ensures { has_pass ≡ 1 → has_fail ≡ 1 → quarantine_signed ≡ 0 → result ≡ 2 }
+    ensures { result ≡ 0 → (0 < attempt_count) × (0 < mandatory_assertions) × (has_pass ≡ 1) × (has_fail ≡ 0) }
+    ensures { result ≡ 0 → (has_inconclusive ≡ 0) × (has_cancelled ≡ 0) × (has_infra ≡ 0) }
+{
+    if attempt_count == 0 { 2 }
+    else if mandatory_assertions == 0 { 2 }
+    else if has_pass > 1 { 2 }
+    else if has_fail > 1 { 2 }
+    else if has_inconclusive > 1 { 2 }
+    else if has_cancelled > 1 { 2 }
+    else if has_infra > 1 { 2 }
+    else if quarantine_signed > 1 { 2 }
+    else if has_cancelled == 1 { 2 }
+    else if has_infra == 1 { 2 }
+    else if has_inconclusive == 1 { 2 }
+    else if has_pass == 1 {
+        if has_fail == 1 {
+            if quarantine_signed == 1 { 3 } else { 2 }
+        }
+        else { 0 }
+    }
+    else if has_fail == 1 { 1 }
+    else { 2 }
+}
+
+// Retry eligibility: 0=DENY_RETRY, 1=ALLOW_RETRY.
+// Non-idempotent steps never auto-retry after ambiguous acknowledgement.
+#[total]
+pub fn retry_allow(is_idempotent: u64, prev_ack_ambiguous: u64, attempt_num: u64, max_attempts: u64, cancelled: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { 0 < cancelled → result ≡ 0 }
+    ensures { max_attempts ≡ 0 → result ≡ 0 }
+    ensures { max_attempts ≤ attempt_num → result ≡ 0 }
+    ensures { is_idempotent ≡ 0 → prev_ack_ambiguous ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (cancelled ≡ 0) × (0 < max_attempts) × (attempt_num < max_attempts) }
+    ensures { result ≡ 1 → (is_idempotent ≡ 1) ⊎ ((is_idempotent ≡ 0) × (prev_ack_ambiguous ≡ 0)) }
+{
+    if cancelled != 0 { 0 }
+    else if max_attempts == 0 { 0 }
+    else if attempt_num >= max_attempts { 0 }
+    else if is_idempotent > 1 { 0 }
+    else if prev_ack_ambiguous > 1 { 0 }
+    else if is_idempotent == 0 {
+        if prev_ack_ambiguous == 1 { 0 } else { 1 }
+    }
+    else { 1 }
+}
+
+// Projected single-step trace equivalence:
+// 0=NOT_EQUIV, 1=EQUIV, 2=DENY_INVALID_FLAG, 3=DENY_REQUIRED_IGNORED.
+// Required events can never enter the ignorable stutter set.
+#[total]
+pub fn trace_equiv_check(ev_a: u64, ev_b: u64, req_a: u64, req_b: u64, ignorable_a: u64, ignorable_b: u64) -> u64
+    ensures { result ≤ 3 }
+    ensures { 1 < req_a → result ≡ 2 }
+    ensures { 1 < req_b → result ≡ 2 }
+    ensures { 1 < ignorable_a → result ≡ 2 }
+    ensures { 1 < ignorable_b → result ≡ 2 }
+    ensures { req_a ≤ 1 → req_b ≤ 1 → ignorable_a ≤ 1 → ignorable_b ≤ 1 → req_a ≡ 1 → ignorable_a ≡ 1 → result ≡ 3 }
+    ensures { req_a ≤ 1 → req_b ≤ 1 → ignorable_a ≤ 1 → ignorable_b ≤ 1 → req_b ≡ 1 → ignorable_b ≡ 1 → result ≡ 3 }
+    ensures { result ≡ 1 → (req_a ≤ 1) × (req_b ≤ 1) × (ignorable_a ≤ 1) × (ignorable_b ≤ 1) }
+    ensures { req_a ≡ 1 → ignorable_a ≡ 0 → req_b ≡ 1 → ignorable_b ≡ 0 → result ≡ 1 → ev_a ≡ ev_b }
+    ensures { req_a ≡ 1 → ignorable_a ≡ 0 → 0 < ev_a → ev_a ≡ ev_b → req_b ≡ 1 → ignorable_b ≡ 0 → result ≡ 1 }
+{
+    if req_a > 1 { 2 }
+    else if req_b > 1 { 2 }
+    else if ignorable_a > 1 { 2 }
+    else if ignorable_b > 1 { 2 }
+    else if req_a == 1 {
+        if ignorable_a == 1 { 3 }
+        else if req_b == 1 {
+            if ignorable_b == 1 { 3 }
+            else if ev_a == 0 { 2 }
+            else if ev_b == 0 { 2 }
+            else if ev_a == ev_b { 1 }
+            else { 0 }
+        }
+        else if ev_a == 0 { 2 }
+        else {
+            let pb = if ignorable_b == 1 { 0 } else { ev_b };
+            if ev_a == pb { 1 } else { 0 }
+        }
+    }
+    else if req_b == 1 {
+        if ignorable_b == 1 { 3 }
+        else if ev_b == 0 { 2 }
+        else {
+            let pa = if ignorable_a == 1 { 0 } else { ev_a };
+            if pa == ev_b { 1 } else { 0 }
+        }
+    }
+    else {
+        let pa = if ignorable_a == 1 { 0 } else { ev_a };
+        let pb = if ignorable_b == 1 { 0 } else { ev_b };
+        if pa == pb { 1 } else { 0 }
+    }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let kind: u64 = fields.next().unwrap().parse().unwrap();
+        if kind == 0 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("0 {}", evidence_accept(a, b, c, d, e, f));
+        } else if kind == 1 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("1 {}", evidence_freshness(a, b, c, d));
+        } else if kind == 2 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("2 {}", verdict_join(a, b));
+        } else if kind == 3 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("3 {}", verdict_conj(a, b));
+        } else if kind == 4 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("4 {}", observer_reconcile(a, b));
+        } else if kind == 5 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            let h: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("5 {}", retry_verdict(a, b, c, d, e, f, g, h));
+        } else if kind == 6 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("6 {}", retry_allow(a, b, c, d, e));
+        } else {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("7 {}", trace_equiv_check(a, b, c, d, e, f));
+        }
+    }
+}

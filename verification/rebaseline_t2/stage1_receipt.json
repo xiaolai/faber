@@ -1,0 +1,440 @@
+{
+  "taskId": 2865,
+  "rattleCommit": "3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "bazelVersion": "9.3.1",
+  "proofRunner": "ssh:linux_avx2",
+  "proofEscapes": 0,
+  "binaries": {
+    "evidence_verdict_lattice": "12d7bde213082ff7ead726a57ff9063741039e6980b199a1846e4de896f158f1",
+    "capability_coverage_algebra": "2012e9cdd672f05d2d9dfeb512a4f71c9e3e78bc66a18c7bf0810b0cf7d4570e",
+    "session_lease_host_isolation": "5fe13a82362b3a7dc33a3b47dee7fc8edd48f276c0674df539befcf615461bb1",
+    "extension_admission_abi": "18fe8d5fca2ddac1deb0552495444d5c2e25f6961d4fc6455612f6fd795d2733"
+  },
+  "vectorsSha256": {
+    "evidence_verdict_lattice": "727e493db8fe32b74216f04fa3b619b951942df7d5cec3020418b9a57b98818e",
+    "capability_coverage_algebra": "bb1fcb7c459e073ad51ca6daf96975fe62486c08769ebcca6f3acea0cd2f653b",
+    "session_lease_host_isolation": "c4562d19f1c3f59a37cc8497702acc9efe298a596bcf2f5735fef5078a8533e8",
+    "extension_admission_abi": "a263e2ae11c51dbcc8ab3c03c7a3362eaa19a708e4daced6a84d7e6b1b1ad091"
+  },
+  "negatives": {
+    "evidence_verdict_lattice": {
+      "ok": true,
+      "target": "evidence_verdict_lattice",
+      "total": 8,
+      "caught": 8,
+      "mutants": [
+        {
+          "mutant": "t2_1_posture_lookup_pass",
+          "function": "evidence_accept",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `evidence_accept` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 38 : \u27e6result \u2261 5 \u2192 (4 \u2264 source_class) \u00d7 (source_class \u2264 7) \u00d7 (assertion_kind \u2264 2)\u27e7 where source_class = args.source_class, assertion_kind = args.assertion_kind, result = if-identity_match-ne1.value",
+            "goal returns-clause-unnamed-6, line 38 : \u27e6source_class \u2264 2 \u2192 result \u2264 4\u27e7 where source_class = args.source_class, result = if-identity_match-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_cross_build_reuse",
+          "function": "evidence_accept",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `evidence_accept` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 38 : \u27e6build_match \u2261 0 \u2192 result \u2261 0\u27e7 where build_match = args.build_match, result = if-identity_match-ne1.value",
+            "goal returns-clause-unnamed-4, line 38 : \u27e6result \u2261 5 \u2192 (identity_match \u2261 1) \u00d7 (build_match \u2261 1) \u00d7 (seq_gt_fence \u2261 1) \u00d7 (payload_valid \u2261 1)\u27e7 where identity_match = args.identity_match, seq_gt_fence = args.seq_gt_fence, payload_valid = args.payload_valid, build_match = args.build_match, result = if-identity_match-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_expired_ttl_stays_fresh",
+          "function": "evidence_freshness",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `evidence_freshness` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 56 : \u27e6expires_at \u2264 now_ts \u2192 receipt_valid \u2261 1 \u2192 clock_valid \u2261 1 \u2192 result \u2261 2\u27e7 where receipt_valid = args.receipt_valid, now_ts = args.now_ts, expires_at = args.expires_at, clock_valid = args.clock_valid, result = if-receipt_valid-ne1.value",
+            "goal returns-clause-unnamed-6, line 56 : \u27e6result \u2261 3 \u2192 (receipt_valid \u2261 1) \u00d7 (clock_valid \u2261 1) \u00d7 (0 < expires_at) \u00d7 (now_ts < expires_at)\u27e7 where receipt_valid = args.receipt_valid, now_ts = args.now_ts, expires_at = args.expires_at, clock_valid = args.clock_valid, result = if-receipt_valid-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_observer_disagreement_pass",
+          "function": "observer_reconcile",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `observer_reconcile` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-4, line 125 : \u27e6primary_status \u2261 0 \u2192 independent_status \u2261 1 \u2192 result \u2261 2\u27e7 where primary_status = args.primary_status, independent_status = args.independent_status, result = if-primary_status-gt6.value",
+            "goal returns-clause-unnamed-8, line 125 : \u27e6result \u2261 0 \u2192 (primary_status \u2261 0) \u00d7 (independent_status \u2261 0)\u27e7 where primary_status = args.primary_status, independent_status = args.independent_status, result = if-primary_status-gt6.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_retry_majority_vote_pass",
+          "function": "retry_verdict",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `retry_verdict` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-7, line 161 : \u27e6has_pass \u2261 1 \u2192 has_fail \u2261 1 \u2192 1 \u2264 result\u27e7 where has_pass = args.has_pass, has_fail = args.has_fail, result = if-attempt_count-eq0.value",
+            "goal returns-clause-unnamed-8, line 161 : \u27e6has_pass \u2261 1 \u2192 has_fail \u2261 1 \u2192 quarantine_signed \u2261 0 \u2192 result \u2261 2\u27e7 where has_pass = args.has_pass, has_fail = args.has_fail, quarantine_signed = args.quarantine_signed, result = if-attempt_count-eq0.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_zero_mandatory_pass",
+          "function": "retry_verdict",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `retry_verdict` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 161 : \u27e6mandatory_assertions \u2261 0 \u2192 result \u2261 2\u27e7 where mandatory_assertions = args.mandatory_assertions, result = if-attempt_count-eq0.value",
+            "goal returns-clause-unnamed-9, line 161 : \u27e6result \u2261 0 \u2192 (0 < attempt_count) \u00d7 (0 < mandatory_assertions) \u00d7 (has_pass \u2261 1) \u00d7 (has_fail \u2261 0)\u27e7 where attempt_count = args.attempt_count, mandatory_assertions = args.mandatory_assertions, has_pass = args.has_pass, has_fail = args.has_fail, result = if-attempt_count-eq0.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_non_idem_ambiguous_retry",
+          "function": "retry_allow",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `retry_allow` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 184 : \u27e6is_idempotent \u2261 0 \u2192 prev_ack_ambiguous \u2261 1 \u2192 result \u2261 0\u27e7 where is_idempotent = args.is_idempotent, prev_ack_ambiguous = args.prev_ack_ambiguous, result = if-cancelled-ne0.value",
+            "goal returns-clause-unnamed-7, line 184 : \u27e6result \u2261 1 \u2192 (is_idempotent \u2261 1) \u228e ((is_idempotent \u2261 0) \u00d7 (prev_ack_ambiguous \u2261 0))\u27e7 where is_idempotent = args.is_idempotent, prev_ack_ambiguous = args.prev_ack_ambiguous, result = if-cancelled-ne0.value"
+          ]
+        },
+        {
+          "mutant": "t2_1_required_event_ignored",
+          "function": "trace_equiv_check",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `trace_equiv_check` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-6, line 234 : \u27e6req_a \u2264 1 \u2192 req_b \u2264 1 \u2192 ignorable_a \u2264 1 \u2192 ignorable_b \u2264 1 \u2192 req_a \u2261 1 \u2192 ignorable_a \u2261 1 \u2192 result \u2261 3\u27e7 where req_a = args.req_a, req_b = args.req_b, ignorable_a = args.ignorable_a, ignorable_b = args.ignorable_b, result = if-req_a-gt1.value"
+          ]
+        }
+      ]
+    },
+    "capability_coverage_algebra": {
+      "ok": true,
+      "target": "capability_coverage_algebra",
+      "total": 9,
+      "caught": 9,
+      "mutants": [
+        {
+          "mutant": "t2_2_expired_waiver_stays_d",
+          "function": "classify_cell",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `classify_cell` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-8, line 49 : \u27e6commitment \u2261 0 \u2192 declared \u2261 2 \u2192 waiver_expires_at \u2264 now_ts \u2192 result \u2261 2\u27e7 where commitment = args.commitment, declared = args.declared, now_ts = args.now_ts, waiver_expires_at = args.waiver_expires_at, result = if-commitment-eq2.value",
+            "goal returns-clause-unnamed-10, line 49 : \u27e6result \u2261 3 \u2192 (commitment \u2261 0) \u00d7 (declared \u2261 2) \u00d7 (waiver_valid \u2261 1) \u00d7 (now_ts < waiver_expires_at)\u27e7 where commitment = args.commitment, declared = args.declared, waiver_valid = args.waiver_valid, now_ts = args.now_ts, waiver_expires_at = args.waiver_expires_at, result = if-commitment-eq2.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_unknown_declared_passes",
+          "function": "classify_cell",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `classify_cell` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 49 : \u27e6commitment \u2261 0 \u2192 declared \u2261 4 \u2192 result \u2261 2\u27e7 where commitment = args.commitment, declared = args.declared, result = if-commitment-eq2.value",
+            "goal returns-clause-unnamed-9, line 49 : \u27e6result \u2261 0 \u2192 (commitment \u2261 0) \u00d7 (observed \u2261 0) \u00d7 (0 < decl_ver) \u00d7 (decl_ver \u2261 ev_decl_ver)\u27e7 where commitment = args.commitment, observed = args.observed, decl_ver = args.decl_ver, ev_decl_ver = args.ev_decl_ver, result = if-commitment-eq2.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_empty_r_strict_pass",
+          "function": "strict_parity_pass",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `strict_parity_pass` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 98 : \u27e6r_count \u2261 0 \u2192 result \u2261 0\u27e7 where r_count = args.r_count, result = if-r_count-eq0.value",
+            "goal returns-clause-unnamed-3, line 98 : \u27e60 < d_count \u2192 result \u2261 0\u27e7 where d_count = args.d_count, result = if-r_count-eq0.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_waived_d_hides_in_strict",
+          "function": "strict_parity_pass",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `strict_parity_pass` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 98 : \u27e60 < d_count \u2192 result \u2261 0\u27e7 where d_count = args.d_count, result = if-r_count-eq0.value",
+            "goal returns-clause-unnamed-7, line 98 : \u27e6result \u2261 1 \u2192 (0 < r_count) \u00d7 (p_count \u2261 r_count) \u00d7 (d_count \u2261 0)\u27e7 where r_count = args.r_count, p_count = args.p_count, d_count = args.d_count, result = if-r_count-eq0.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_expired_d_release_ok",
+          "function": "release_admissible",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `release_admissible` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-6, line 122 : \u27e60 < d_count \u2192 all_d_valid_unexpired \u2261 0 \u2192 result \u2261 0\u27e7 where d_count = args.d_count, all_d_valid_unexpired = args.all_d_valid_unexpired, result = if-r_count-eq0.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_silent_ratchet_increase",
+          "function": "degradation_ratchet",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `degradation_ratchet` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 135 : \u27e6prev_d < next_d \u2192 ratchet_approved_token \u2261 0 \u2192 result \u2261 0\u27e7 where prev_d = args.prev_d, next_d = args.next_d, ratchet_approved_token = args.ratchet_approved_token, result = if-next_d-prev_d.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_xpl003_missing_key_pass",
+          "function": "xpl003_ledger_check",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `xpl003_ledger_check` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 158 : \u27e6key_present \u2261 0 \u2192 result \u2261 0\u27e7 where key_present = args.key_present, result = if-ledger_present-ne1.value",
+            "goal returns-clause-unnamed-8, line 158 : \u27e6result \u2261 1 \u2192 (ledger_present \u2261 1) \u00d7 (key_present \u2261 1) \u00d7 (0 < r_count) \u00d7 (p_count \u2261 r_count)\u27e7 where ledger_present = args.ledger_present, key_present = args.key_present, r_count = args.r_count, p_count = args.p_count, result = if-ledger_present-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_duplicate_counts_as_p",
+          "function": "cell_delta_route",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `cell_delta_route` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 174 : \u27e60 < duplicate_cell \u2192 result \u2261 0\u27e7 where duplicate_cell = args.duplicate_cell, result = if.value",
+            "goal returns-clause-unnamed-5, line 174 : \u27e6result \u2261 2 \u2192 (duplicate_cell \u2261 0) \u00d7 (target_in_r \u2261 1) \u00d7 (bucket \u2261 0)\u27e7 where bucket = args.bucket, duplicate_cell = args.duplicate_cell, target_in_r = args.target_in_r, result = if.value"
+          ]
+        },
+        {
+          "mutant": "t2_2_asymmetric_parity_pass",
+          "function": "directional_parity_check",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `directional_parity_check` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 188 : \u27e6fwd_pass \u2261 1 \u2192 rev_pass \u2261 0 \u2192 result \u2261 0\u27e7 where fwd_pass = args.fwd_pass, rev_pass = args.rev_pass, result = if-fwd_pass-ne1.value",
+            "goal returns-clause-unnamed-4, line 188 : \u27e6result \u2261 1 \u2192 (fwd_pass \u2261 1) \u00d7 (rev_pass \u2261 1)\u27e7 where fwd_pass = args.fwd_pass, rev_pass = args.rev_pass, result = if-fwd_pass-ne1.value"
+          ]
+        }
+      ]
+    },
+    "session_lease_host_isolation": {
+      "ok": true,
+      "target": "session_lease_host_isolation",
+      "total": 10,
+      "caught": 10,
+      "mutants": [
+        {
+          "mutant": "t2_3_sticky_host_meta_leak",
+          "function": "host_authority_decision",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `host_authority_decision` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-6, line 32 : \u27e6req_explicit_host_consent \u2261 0 \u2192 result \u2264 2\u27e7 where req_explicit_host_consent = args.req_explicit_host_consent, result = if-revoked-ne0.value",
+            "goal returns-clause-unnamed-7, line 32 : \u27e6result \u2261 3 \u2192 (target_kind \u2261 2) \u00d7 (req_explicit_host_consent \u2261 1) \u00d7 (authority_permits \u2261 1)\u27e7 where target_kind = args.target_kind, req_explicit_host_consent = args.req_explicit_host_consent, authority_permits = args.authority_permits, result = if-revoked-ne0.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_sticky_next_meta_reset",
+          "function": "next_session_allow_host",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `next_session_allow_host` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 43 : \u27e6req_explicit_host_consent \u2261 0 \u2192 result \u2261 0\u27e7 where req_explicit_host_consent = args.req_explicit_host_consent, result = if-prev_meta_allow_host-eq1.value",
+            "goal returns-clause-unnamed-4, line 43 : \u27e6result \u2261 1 \u2192 req_explicit_host_consent \u2261 1\u27e7 where req_explicit_host_consent = args.req_explicit_host_consent, result = if-prev_meta_allow_host-eq1.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_missing_guest_host_fallback",
+          "function": "host_authority_decision",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `host_authority_decision` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 32 : \u27e6target_kind \u2261 3 \u2192 result \u2261 0\u27e7 where target_kind = args.target_kind, result = if-revoked-ne0.value",
+            "goal returns-clause-unnamed-6, line 32 : \u27e6req_explicit_host_consent \u2261 0 \u2192 result \u2264 2\u27e7 where req_explicit_host_consent = args.req_explicit_host_consent, result = if-revoked-ne0.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_dual_writer_allowed",
+          "function": "lease_transition",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `lease_transition` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-4, line 127 : \u27e6state \u2261 0 \u2192 op \u2261 0 \u2192 0 < has_active_writer \u2192 result \u2261 8\u27e7 where state = args.state, op = args.op, has_active_writer = args.has_active_writer, result = if-state-gt5.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_stale_gen_stop_allowed",
+          "function": "lease_transition",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `lease_transition` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-7, line 127 : \u27e6state \u2261 3 \u2192 op \u2261 4 \u2192 gen_matches \u2261 0 \u2192 result \u2261 6\u27e7 where state = args.state, op = args.op, gen_matches = args.gen_matches, result = if-state-gt5.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_wall_proj_rollback",
+          "function": "wall_proj_commit_state",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `wall_proj_commit_state` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 162 : \u27e6db_committed \u2261 1 \u2192 0 < db_next_state \u2192 wall_proj_ok \u2261 0 \u2192 result \u2261 2\u27e7 where db_committed = args.db_committed, db_next_state = args.db_next_state, wall_proj_ok = args.wall_proj_ok, result = if-db_committed-ne1.value",
+            "goal returns-clause-unnamed-6, line 162 : \u27e6result \u2261 0 \u2192 (db_committed \u2261 0) \u228e (1 < db_committed) \u228e (db_next_state \u2261 0)\u27e7 where db_committed = args.db_committed, db_next_state = args.db_next_state, result = if-db_committed-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_cas_missing_bytes_commit",
+          "function": "cas_commit_verify",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `cas_commit_verify` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 215 : \u27e6candidate_exists \u2261 0 \u2192 result \u2261 0\u27e7 where candidate_exists = args.candidate_exists, result = if.value",
+            "goal returns-clause-unnamed-6, line 215 : \u27e6result \u2261 2 \u2192 (candidate_exists \u2261 1) \u00d7 (0 < stored_digest) \u00d7 (stored_digest \u2261 computed_digest) \u00d7 (receipt_digest \u2261 stored_digest) \u00d7 (external_atomic \u2261 1)\u27e7 where candidate_exists = args.candidate_exists, stored_digest = args.stored_digest, computed_digest = args.computed_digest, receipt_digest = args.receipt_digest, external_atomic = args.external_atomic, result = if.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_cas_discarded_put_digest",
+          "function": "cas_commit_verify",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `cas_commit_verify` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-6, line 215 : \u27e6result \u2261 2 \u2192 (candidate_exists \u2261 1) \u00d7 (0 < stored_digest) \u00d7 (stored_digest \u2261 computed_digest) \u00d7 (receipt_digest \u2261 stored_digest) \u00d7 (external_atomic \u2261 1)\u27e7 where candidate_exists = args.candidate_exists, stored_digest = args.stored_digest, computed_digest = args.computed_digest, receipt_digest = args.receipt_digest, external_atomic = args.external_atomic, result = if-candidate_exists-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_sealed_review_reopen",
+          "function": "review_seal_transition",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `review_seal_transition` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-2, line 250 : \u27e6cur_state \u2261 2 \u2192 event \u2264 3 \u2192 result \u2261 3\u27e7 where cur_state = args.cur_state, event = args.event, result = if-cur_state-gt2.value"
+          ]
+        },
+        {
+          "mutant": "t2_3_unauth_waiver_seals",
+          "function": "review_seal_transition",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `review_seal_transition` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 250 : \u27e6cur_state \u2261 1 \u2192 event \u2261 2 \u2192 0 < blocking_waived_unauth \u2192 result \u2261 4\u27e7 where cur_state = args.cur_state, event = args.event, blocking_waived_unauth = args.blocking_waived_unauth, result = if-cur_state-gt2.value",
+            "goal returns-clause-unnamed-6, line 250 : \u27e6result \u2261 2 \u2192 (cur_state \u2261 1) \u00d7 (event \u2261 2) \u00d7 (blocking_unresolved \u2261 0) \u00d7 (blocking_waived_unauth \u2261 0)\u27e7 where cur_state = args.cur_state, event = args.event, blocking_unresolved = args.blocking_unresolved, blocking_waived_unauth = args.blocking_waived_unauth, result = if-cur_state-gt2.value"
+          ]
+        }
+      ]
+    },
+    "extension_admission_abi": {
+      "ok": true,
+      "target": "extension_admission_abi",
+      "total": 9,
+      "caught": 9,
+      "mutants": [
+        {
+          "mutant": "t2_4_merkle_bypass",
+          "function": "extension_bundle_trust",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `extension_bundle_trust` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-4, line 30 : \u27e6entry_mode \u2264 1 \u2192 single_binding \u2261 1 \u2192 merkle_match \u2261 0 \u2192 result \u2261 2\u27e7 where entry_mode = args.entry_mode, single_binding = args.single_binding, merkle_match = args.merkle_match, result = if-entry_mode-gt1.value",
+            "goal returns-clause-unnamed-7, line 30 : \u27e6result \u2261 6 \u2192 (entry_mode \u2264 1) \u00d7 (single_binding \u2261 1) \u00d7 (merkle_match \u2261 1) \u00d7 (revoked \u2261 0) \u00d7 (magic_ok \u2261 1)\u27e7 where entry_mode = args.entry_mode, single_binding = args.single_binding, merkle_match = args.merkle_match, revoked = args.revoked, magic_ok = args.magic_ok, result = if-entry_mode-gt1.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_abi_version_bypass",
+          "function": "extension_bundle_trust",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `extension_bundle_trust` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-8, line 30 : \u27e6result \u2261 6 \u2192 (0 < min_abi) \u00d7 (min_abi \u2264 max_abi) \u00d7 (min_abi \u2264 abi_ver) \u00d7 (abi_ver \u2264 max_abi)\u27e7 where abi_ver = args.abi_ver, min_abi = args.min_abi, max_abi = args.max_abi, result = if-entry_mode-gt1.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_magic_gate_bypass",
+          "function": "extension_bundle_trust",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `extension_bundle_trust` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-6, line 30 : \u27e6entry_mode \u2264 1 \u2192 single_binding \u2261 1 \u2192 merkle_match \u2261 1 \u2192 revoked \u2261 0 \u2192 magic_ok \u2261 0 \u2192 result \u2261 4\u27e7 where entry_mode = args.entry_mode, single_binding = args.single_binding, merkle_match = args.merkle_match, revoked = args.revoked, magic_ok = args.magic_ok, result = if-entry_mode-gt1.value",
+            "goal returns-clause-unnamed-7, line 30 : \u27e6result \u2261 6 \u2192 (entry_mode \u2264 1) \u00d7 (single_binding \u2261 1) \u00d7 (merkle_match \u2261 1) \u00d7 (revoked \u2261 0) \u00d7 (magic_ok \u2261 1)\u27e7 where entry_mode = args.entry_mode, single_binding = args.single_binding, merkle_match = args.merkle_match, revoked = args.revoked, magic_ok = args.magic_ok, result = if-entry_mode-gt1.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_cap_escalation_allowed",
+          "function": "extension_sandbox_allow",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `extension_sandbox_allow` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-5, line 55 : \u27e6result \u2261 4 \u2192 (req_read \u2264 grant_read) \u00d7 (req_write \u2264 grant_write) \u00d7 (req_net \u2264 grant_net)\u27e7 where req_read = args.req_read, req_write = args.req_write, req_net = args.req_net, grant_read = args.grant_read, grant_write = args.grant_write, grant_net = args.grant_net, result = if-trust_state-ne6.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_readonly_mutation_allowed",
+          "function": "extension_invoke_allow",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `extension_invoke_allow` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 82 : \u27e6op_is_mutating \u2261 1 \u2192 grant_write \u2261 0 \u2192 sandbox_state \u2261 4 \u2192 result \u2261 1\u27e7 where sandbox_state = args.sandbox_state, op_is_mutating = args.op_is_mutating, grant_write = args.grant_write, result = if-sandbox_state-ne4.value",
+            "goal returns-clause-unnamed-6, line 82 : \u27e6result \u2261 4 \u2192 op_is_mutating \u2261 1 \u2192 grant_write \u2261 1\u27e7 where op_is_mutating = args.op_is_mutating, grant_write = args.grant_write, result = if-sandbox_state-ne4.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_warm_revoked_reused",
+          "function": "worker_pool_evict",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `worker_pool_evict` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-4, line 99 : \u27e6warm_worker_present \u2261 1 \u2192 0 < revoked \u2192 result \u2261 1\u27e7 where warm_worker_present = args.warm_worker_present, revoked = args.revoked, result = if-warm_worker_present-ne1.value",
+            "goal returns-clause-unnamed-6, line 99 : \u27e6result \u2261 2 \u2192 (warm_worker_present \u2261 1) \u00d7 (bundle_digest_match \u2261 1) \u00d7 (revoked \u2261 0) \u00d7 (abi_compatible \u2261 1)\u27e7 where warm_worker_present = args.warm_worker_present, bundle_digest_match = args.bundle_digest_match, revoked = args.revoked, abi_compatible = args.abi_compatible, result = if-warm_worker_present-ne1.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_late_response_overwrites_timeout",
+          "function": "request_terminal_transition",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `request_terminal_transition` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 125 : \u27e60 < cur_state \u2192 cur_state \u2264 5 \u2192 result \u2261 cur_state\u27e7 where cur_state = args.cur_state, result = if-cur_state-gt5.value",
+            "goal returns-clause-unnamed-4, line 125 : \u27e6cur_state \u2261 3 \u2192 event \u2261 0 \u2192 req_id_matches \u2261 1 \u2192 schema_valid \u2261 1 \u2192 size_ok \u2261 1 \u2192 result \u2261 3\u27e7 where cur_state = args.cur_state, event = args.event, req_id_matches = args.req_id_matches, schema_valid = args.schema_valid, size_ok = args.size_ok, result = if-cur_state-gt5.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_rejected_response_commits_cas",
+          "function": "host_response_commit",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `host_response_commit` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-4, line 137 : \u27e62 \u2264 req_state \u2192 result \u2261 0\u27e7 where req_state = args.req_state, result = if-req_state-eq1.value",
+            "goal returns-clause-unnamed-5, line 137 : \u27e6result \u2261 1 \u2192 req_state \u2261 1\u27e7 where req_state = args.req_state, result = if-req_state-eq1.value"
+          ]
+        },
+        {
+          "mutant": "t2_4_child_tier_escalation",
+          "function": "sandbox_monotonic",
+          "exit_code": 1,
+          "caught_by_antt": true,
+          "evidence": [
+            "error: `sandbox_monotonic` has goals that its tactic doesn't prove",
+            "goal returns-clause-unnamed-3, line 151 : \u27e6parent_tier < child_tier \u2192 result \u2261 0\u27e7 where parent_tier = args.parent_tier, child_tier = args.child_tier, result = if-parent_tier-gt2.value",
+            "goal returns-clause-unnamed-4, line 151 : \u27e6result \u2261 1 \u2192 (parent_tier \u2264 2) \u00d7 (child_tier \u2264 parent_tier)\u27e7 where parent_tier = args.parent_tier, child_tier = args.child_tier, result = if-parent_tier-gt2.value"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,6 @@
+load("//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "capability_coverage_algebra",
+    deps = ["//library/std"],
+)

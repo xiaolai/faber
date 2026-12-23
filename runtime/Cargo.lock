@@ -270,6 +270,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
+name = "faber-behavior-parity"
+version = "0.1.0"
+
+[[package]]
 name = "faber-conformance"
 version = "0.1.0"
 
@@ -278,17 +282,25 @@ name = "faber-evidence"
 version = "0.1.0"
 
 [[package]]
+name = "faber-evidence-lattice"
+version = "0.1.0"
+
+[[package]]
 name = "faber-ffi"
 version = "0.1.0"
 dependencies = [
+ "faber-behavior-parity",
  "faber-conformance",
  "faber-evidence",
+ "faber-evidence-lattice",
  "faber-icon",
  "faber-parity",
+ "faber-plugin-trust",
  "faber-policy",
  "faber-project",
  "faber-resources",
  "faber-review-core",
+ "faber-session-authority",
  "faber-visual",
  "faber-workbench",
  "review-anchor",
@@ -312,6 +324,10 @@ name = "faber-parity"
 version = "0.1.0"
 
 [[package]]
+name = "faber-plugin-trust"
+version = "0.1.0"
+
+[[package]]
 name = "faber-policy"
 version = "0.1.0"
 
@@ -325,6 +341,10 @@ version = "0.1.0"
 
 [[package]]
 name = "faber-review-core"
+version = "0.1.0"
+
+[[package]]
+name = "faber-session-authority"
 version = "0.1.0"
 
 [[package]]

@@ -1,0 +1,218 @@
+// T2-4: extension_admission_abi (Faber architecture re-baseline #2865).
+// Unified fail-closed admission gate for both auto_match and explicit_select,
+// full-bundle Merkle trust pin, immediate TOCTOU worker eviction, sandbox
+// lattice monotonicity, fail-closed ABI version check, and single terminal outcome.
+
+// Unified trust gate (entry_mode 0=auto_match, 1=explicit_select).
+// ret: 0=DENY_INVALID_MODE, 1=DENY_AMBIGUOUS_BINDING, 2=DENY_DIGEST_MISMATCH,
+//      3=DENY_REVOKED, 4=DENY_BAD_MAGIC, 5=DENY_ABI_INCOMPATIBLE, 6=TRUSTED_IDENTITY_VALIDATED.
+#[total]
+pub fn extension_bundle_trust(entry_mode: u64, single_binding: u64, merkle_match: u64, revoked: u64, magic_ok: u64, abi_ver: u64, min_abi: u64, max_abi: u64) -> u64
+    ensures { result ≤ 6 }
+    ensures { 1 < entry_mode → result ≡ 0 }
+    ensures { entry_mode ≤ 1 → single_binding ≡ 0 → result ≡ 1 }
+    ensures { entry_mode ≤ 1 → single_binding ≡ 1 → merkle_match ≡ 0 → result ≡ 2 }
+    ensures { entry_mode ≤ 1 → single_binding ≡ 1 → merkle_match ≡ 1 → revoked ≡ 1 → result ≡ 3 }
+    ensures { entry_mode ≤ 1 → single_binding ≡ 1 → merkle_match ≡ 1 → revoked ≡ 0 → magic_ok ≡ 0 → result ≡ 4 }
+    ensures { result ≡ 6 → (entry_mode ≤ 1) × (single_binding ≡ 1) × (merkle_match ≡ 1) × (revoked ≡ 0) × (magic_ok ≡ 1) }
+    ensures { result ≡ 6 → (0 < min_abi) × (min_abi ≤ max_abi) × (min_abi ≤ abi_ver) × (abi_ver ≤ max_abi) }
+{
+    if entry_mode > 1 { 0 }
+    else if single_binding != 1 { 1 }
+    else if merkle_match != 1 { 2 }
+    else if revoked != 0 { 3 }
+    else if magic_ok != 1 { 4 }
+    else if min_abi == 0 { 5 }
+    else if max_abi == 0 { 5 }
+    else if min_abi > max_abi { 5 }
+    else if abi_ver < min_abi { 5 }
+    else if abi_ver > max_abi { 5 }
+    else { 6 }
+}
+
+// Capability subset & isolation check:
+// 0=DENY_UNTRUSTED, 1=DENY_INVALID_CAP, 2=DENY_CAP_ESCALATION, 3=DENY_ISOLATION_FAIL, 4=AUTHORIZED_ISOLATED.
+#[total]
+pub fn extension_sandbox_allow(trust_state: u64, req_read: u64, req_write: u64, req_net: u64, grant_read: u64, grant_write: u64, grant_net: u64, isolation_ok: u64) -> u64
+    ensures { result ≤ 4 }
+    ensures { trust_state < 6 → result ≡ 0 }
+    ensures { 6 < trust_state → result ≡ 0 }
+    ensures { result ≡ 4 → (trust_state ≡ 6) × (isolation_ok ≡ 1) }
+    ensures { result ≡ 4 → (req_read ≤ grant_read) × (req_write ≤ grant_write) × (req_net ≤ grant_net) }
+    ensures { result ≡ 4 → (grant_read ≤ 1) × (grant_write ≤ 1) × (grant_net ≤ 1) }
+{
+    if trust_state != 6 { 0 }
+    else if req_read > 1 { 1 }
+    else if req_write > 1 { 1 }
+    else if req_net > 1 { 1 }
+    else if grant_read > 1 { 1 }
+    else if grant_write > 1 { 1 }
+    else if grant_net > 1 { 1 }
+    else if req_read > grant_read { 2 }
+    else if req_write > grant_write { 2 }
+    else if req_net > grant_net { 2 }
+    else if isolation_ok != 1 { 3 }
+    else { 4 }
+}
+
+// Invocation budget, read-only enforcement, and bounded in-flight guard:
+// 0=DENY_NOT_ISOLATED, 1=DENY_READONLY_MUTATION, 2=DENY_IN_FLIGHT_FULL, 3=DENY_BUDGET, 4=ALLOW_INVOKE.
+#[total]
+pub fn extension_invoke_allow(sandbox_state: u64, op_is_mutating: u64, grant_write: u64, in_flight: u64, max_in_flight: u64, budget_ok: u64) -> u64
+    ensures { result ≤ 4 }
+    ensures { sandbox_state < 4 → result ≡ 0 }
+    ensures { op_is_mutating ≡ 1 → grant_write ≡ 0 → sandbox_state ≡ 4 → result ≡ 1 }
+    ensures { max_in_flight ≤ in_flight → sandbox_state ≡ 4 → op_is_mutating ≡ 0 → grant_write ≤ 1 → result ≡ 2 }
+    ensures { result ≡ 4 → (sandbox_state ≡ 4) × (in_flight < max_in_flight) × (budget_ok ≡ 1) }
+    ensures { result ≡ 4 → op_is_mutating ≡ 1 → grant_write ≡ 1 }
+{
+    if sandbox_state != 4 { 0 }
+    else if op_is_mutating > 1 { 1 }
+    else if grant_write > 1 { 1 }
+    else if op_is_mutating == 1 {
+        if grant_write != 1 { 1 }
+        else if max_in_flight == 0 { 2 }
+        else if in_flight >= max_in_flight { 2 }
+        else if budget_ok != 1 { 3 }
+        else { 4 }
+    }
+    else if max_in_flight == 0 { 2 }
+    else if in_flight >= max_in_flight { 2 }
+    else if budget_ok != 1 { 3 }
+    else { 4 }
+}
+
+// Immediate TOCTOU worker eviction: 0=NO_WORKER, 1=EVICT_AND_DENY, 2=REUSE_OK.
+#[total]
+pub fn worker_pool_evict(warm_worker_present: u64, bundle_digest_match: u64, revoked: u64, abi_compatible: u64) -> u64
+    ensures { result ≤ 2 }
+    ensures { warm_worker_present ≡ 0 → result ≡ 0 }
+    ensures { warm_worker_present ≡ 1 → bundle_digest_match ≡ 0 → result ≡ 1 }
+    ensures { warm_worker_present ≡ 1 → 0 < revoked → result ≡ 1 }
+    ensures { warm_worker_present ≡ 1 → abi_compatible ≡ 0 → result ≡ 1 }
+    ensures { result ≡ 2 → (warm_worker_present ≡ 1) × (bundle_digest_match ≡ 1) × (revoked ≡ 0) × (abi_compatible ≡ 1) }
+{
+    if warm_worker_present != 1 { 0 }
+    else if bundle_digest_match != 1 { 1 }
+    else if revoked != 0 { 1 }
+    else if abi_compatible != 1 { 1 }
+    else { 2 }
+}
+
+// Absorbing single terminal outcome:
+// cur_state: 0=InFlight, 1=Response, 2=Error, 3=Timeout, 4=Crash, 5=RejectedResponse.
+// event:     0=ResponseEvent, 1=ErrorEvent, 2=TimeoutEvent, 3=CrashEvent.
+#[total]
+pub fn request_terminal_transition(cur_state: u64, event: u64, req_id_matches: u64, schema_valid: u64, size_ok: u64) -> u64
+    ensures { result ≤ 5 }
+    ensures { 5 < cur_state → result ≡ 5 }
+    ensures { 0 < cur_state → cur_state ≤ 5 → result ≡ cur_state }
+    ensures { cur_state ≡ 3 → event ≡ 0 → req_id_matches ≡ 1 → schema_valid ≡ 1 → size_ok ≡ 1 → result ≡ 3 }
+    ensures { cur_state ≡ 0 → event ≡ 0 → req_id_matches ≡ 0 → result ≡ 5 }
+    ensures { cur_state ≡ 0 → event ≡ 0 → schema_valid ≡ 0 → result ≡ 5 }
+    ensures { cur_state ≡ 0 → event ≡ 0 → size_ok ≡ 0 → result ≡ 5 }
+    ensures { cur_state ≡ 0 → result ≡ 1 → (event ≡ 0) × (req_id_matches ≡ 1) × (schema_valid ≡ 1) × (size_ok ≡ 1) }
+{
+    if cur_state > 5 { 5 }
+    else if cur_state != 0 { cur_state }
+    else if event == 1 { 2 }
+    else if event == 2 { 3 }
+    else if event == 3 { 4 }
+    else if event > 3 { 5 }
+    else if req_id_matches != 1 { 5 }
+    else if schema_valid != 1 { 5 }
+    else if size_ok != 1 { 5 }
+    else { 1 }
+}
+
+// Only validated Response (1) may authorize downstream CAS commit or receipt mint.
+#[total]
+pub fn host_response_commit(req_state: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { req_state ≡ 1 → result ≡ 1 }
+    ensures { req_state ≡ 0 → result ≡ 0 }
+    ensures { 2 ≤ req_state → result ≡ 0 }
+    ensures { result ≡ 1 → req_state ≡ 1 }
+{
+    if req_state == 1 { 1 } else { 0 }
+}
+
+// Sandbox lattice monotonicity (T0=0 < T1=1 < T2=2).
+#[total]
+pub fn sandbox_monotonic(parent_tier: u64, child_tier: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { 2 < parent_tier → result ≡ 0 }
+    ensures { parent_tier < child_tier → result ≡ 0 }
+    ensures { result ≡ 1 → (parent_tier ≤ 2) × (child_tier ≤ parent_tier) }
+    ensures { parent_tier ≤ 2 → child_tier ≤ parent_tier → result ≡ 1 }
+{
+    if parent_tier > 2 { 0 }
+    else if child_tier > parent_tier { 0 }
+    else { 1 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let kind: u64 = fields.next().unwrap().parse().unwrap();
+        if kind == 0 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            let h: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("0 {}", extension_bundle_trust(a, b, c, d, e, f, g, h));
+        } else if kind == 1 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            let h: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("1 {}", extension_sandbox_allow(a, b, c, d, e, f, g, h));
+        } else if kind == 2 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("2 {}", extension_invoke_allow(a, b, c, d, e, f));
+        } else if kind == 3 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("3 {}", worker_pool_evict(a, b, c, d));
+        } else if kind == 4 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("4 {}", request_terminal_transition(a, b, c, d, e));
+        } else if kind == 5 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("5 {}", host_response_commit(a));
+        } else {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("6 {}", sandbox_monotonic(a, b));
+        }
+    }
+}

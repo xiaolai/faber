@@ -1,0 +1,8 @@
+[package]
+name = "faber-behavior-parity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Pure zero-float T2-2 kernel: disjoint coverage partition, strict vs release gate, degradation ratchet, and XPL-003 real-ledger verification"
+license = "MIT"
+repository = "https://github.com/xiaolai/faber"

@@ -71,9 +71,73 @@ def load_crosswalk(guidelines_dir: Optional[Path] = None) -> Dict[str, Any]:
     gdir = find_guidelines_dir(guidelines_dir)
     cw_path = gdir / "crosswalk.yaml"
     if not cw_path.is_file():
-        return {"schema_version": "1.0", "platforms": [], "patterns": []}
+        return {"schema_version": "1.0", "platforms": [], "patterns": [], "behavioral_contracts": []}
     data = loads_yaml(cw_path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else {"schema_version": "1.0", "platforms": [], "patterns": []}
+    return data if isinstance(data, dict) else {"schema_version": "1.0", "platforms": [], "patterns": [], "behavioral_contracts": []}
+
+
+ADMISSIBLE_ORACLE_SOURCES = (
+    "accessibility_dom",
+    "app_state_probe",
+    "durable_readback",
+    "measured_visual",
+)
+FORBIDDEN_ORACLE_SOURCES = (
+    "requested_echo",
+    "action_ack",
+    "posture_lookup",
+    "capture_only",
+)
+
+
+def load_behavioral_contracts(guidelines_dir: Optional[Path] = None) -> List[Dict[str, Any]]:
+    crosswalk = load_crosswalk(guidelines_dir)
+    contracts = crosswalk.get("behavioral_contracts") or []
+    return [c for c in contracts if isinstance(c, dict)]
+
+
+def validate_behavioral_contracts(crosswalk: Dict[str, Any]) -> List[str]:
+    """Validate cross-platform behavioral outcome contracts inside crosswalk.yaml."""
+    errors: List[str] = []
+    contracts = crosswalk.get("behavioral_contracts") or []
+    if len(contracts) < 10:
+        errors.append(f"Expected at least 10 behavioral_contracts, found {len(contracts)}")
+    seen_ids: set[str] = set()
+    for row in contracts:
+        if not isinstance(row, dict):
+            errors.append("behavioral_contracts entry must be a mapping")
+            continue
+        cid = str(row.get("id") or "").strip()
+        if not cid:
+            errors.append("behavioral_contracts entry missing id")
+            continue
+        if cid in seen_ids:
+            errors.append(f"Duplicate behavioral contract id {cid!r}")
+        seen_ids.add(cid)
+        for field in ("title", "intent", "oracle_verification", "shared_invariants", "platforms"):
+            if not row.get(field):
+                errors.append(f"Behavioral contract {cid!r} missing required field {field!r}")
+        oracle_src = str(row.get("oracle_verification") or "").strip()
+        if oracle_src in FORBIDDEN_ORACLE_SOURCES or oracle_src not in ADMISSIBLE_ORACLE_SOURCES:
+            errors.append(
+                f"Behavioral contract {cid!r} uses inadmissible oracle_verification {oracle_src!r}"
+            )
+        invariants = row.get("shared_invariants") or []
+        if not isinstance(invariants, list) or len(invariants) < 2 or not all(str(x).strip() for x in invariants):
+            errors.append(f"Behavioral contract {cid!r} requires at least 2 non-empty shared_invariants")
+        plat_map = row.get("platforms") or {}
+        if set(plat_map) != set(PLATFORMS):
+            errors.append(f"Behavioral contract {cid!r} must cover all 7 platforms")
+            continue
+        for plat in PLATFORMS:
+            cell = plat_map.get(plat) or {}
+            if not isinstance(cell, dict):
+                errors.append(f"Behavioral contract cell {plat}/{cid} must be a mapping")
+                continue
+            for cfield in ("native_constructs", "verification_probe", "anti_patterns", "notes"):
+                if not cell.get(cfield):
+                    errors.append(f"Incomplete behavioral contract cell {plat}/{cid}: missing {cfield!r}")
+    return errors
 
 
 def get_rule_metadata_map(platform: str = "web", guidelines_dir: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
@@ -136,6 +200,7 @@ def validate_rule_registry(guidelines_dir: Optional[Path] = None) -> Dict[str, A
     for row in rows:
         if not evaluate("pack-coverage", *map(_key, row.get("platforms") or {})):
             errors.append(f"Incomplete crosswalk row {row.get('id')!r}")
+    errors.extend(validate_behavioral_contracts(crosswalk))
     artifacts = evaluate("pack-assets")
     fields = evaluate("pack-fields")
     cell_fields = evaluate("pack-cell")

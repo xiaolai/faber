@@ -175,8 +175,8 @@
     "sha256": "579678d1518c4c9dbf20e79f0a514ac60f0b617b356cbcd7df48f615cbca2d65"
   },
   "Sources/FaberCLI/PluginCommands.swift": {
-    "role": "adapter",
     "reason": "CLI adapter forwarding `faber plugin` and backward-compatible `faber blade` alias to conformance/blades/sdk.py.",
+    "role": "adapter",
     "sha256": "432d75fdbf4165447eeb00d3a01b6bb0482b4388caa19a59861d69841e2734fa"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
@@ -2030,23 +2030,23 @@
     "sha256": "b2e5819da408d6a2f853770fb1a9fce790fdfe039c10e4b7d610d4d39d3aded4"
   },
   "conformance/blades/templates/python/blade.py": {
-    "role": "adapter",
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",
+    "role": "adapter",
     "sha256": "c376c2a92b1400ef2b73617cfae04d294ca816b2fe3af56e8000c65f083605d3"
   },
   "conformance/blades/templates/rust/src/main.rs": {
-    "role": "adapter",
     "reason": "Zero-dependency Rust stdio-jsonrpc plugin template implementing all 5 universal hooks with FIPS 180-4 SHA-256.",
+    "role": "adapter",
     "sha256": "86747f8211dd3253a6e7201c9df0703efc5e3f273542f8da701e5116c59dcc9d"
   },
   "conformance/blades/templates/swift/Package.swift": {
-    "role": "contract",
     "reason": "SwiftPM manifest template for compile-time Tier-2 FaberPlugin implementations.",
+    "role": "contract",
     "sha256": "1d83000559b07ad47044a165b5d234f5febfd3f39c254315f1ef34510860c450"
   },
   "conformance/blades/templates/swift/Sources/TemplateSwiftPlugin/TemplateSwiftPlugin.swift": {
-    "role": "adapter",
     "reason": "Compile-time Tier-2 Swift FaberPlugin template implementing all 5 universal hooks.",
+    "role": "adapter",
     "sha256": "79f1783fd2215e60c7d07b4c35d4a4d9eeebc4c3ee626bf2b806ed325318a24d"
   },
   "conformance/blades/ui_visual/blade.py": {
@@ -2092,7 +2092,7 @@
   "conformance/guidelines.py": {
     "reason": "YAML extraction, pack catalog lookup and diagnostic rendering around the shared Rust identity and coverage decisions.",
     "role": "adapter",
-    "sha256": "dfde7d2891f183c44f4fa91ea474116b6594ec7e9f3f18a9efe12358fe0c900f"
+    "sha256": "56e8017ce4ff1d1d09a13bf0b0419d3501d0878b511918c91f4f109b02d85bc2"
   },
   "conformance/harvest.py": {
     "reason": "Reads SDK and registry inputs and serializes Rust change and exit decisions.",

@@ -889,3 +889,591 @@ patterns:
           - "transition: all"
           - "100vh viewport clipping"
         notes: "Announce status changes without stealing focus. Offer retry after an error and respect reduced motion. Check the favicon at 16 px and the installed app mask."
+
+behavioral_contracts:
+  - id: selection-preservation
+    title: "Selection and multi-selection preservation"
+    intent: "Preserve stable single and multi-selection identity across filtering, sorting, and live updates."
+    oracle_verification: accessibility_dom
+    shared_invariants:
+      - "Track selection by stable item identity, never transient row index."
+      - "Preserve remaining selected items and focus state when unrelated rows update or reorder."
+      - "Expose accurate selected state and count to platform accessibility APIs."
+    platforms:
+      macos:
+        native_constructs:
+          - "List(selection:) and Table(selection:) with Identifiable IDs"
+        verification_probe: "AXSelectedRows readback before and after sort/filter update"
+        anti_patterns:
+          - "Storing selected row offsets instead of stable IDs"
+        notes: "Keep NSSet/Set selection stable when Inspector edits properties."
+      ios:
+        native_constructs:
+          - "List(selection:) with EditMode and Identifiable IDs"
+        verification_probe: "XCUITest isSelected query over stable accessibility identifiers"
+        anti_patterns:
+          - "Clearing multi-selection on background data refresh"
+        notes: "Keep EditMode active until the user completes or cancels the batch action."
+      windows:
+        native_constructs:
+          - "ListView SelectionMode Multiple/Extended with keyed view models"
+        verification_probe: "UIA SelectionItemPattern.IsSelected across stable AutomationIds"
+        anti_patterns:
+          - "Rebinding SelectedIndex after collection mutation"
+        notes: "Retain keyboard anchor and active selection during sort changes."
+      android:
+        native_constructs:
+          - "LazyColumn items(key = ...) with immutable selectedId set"
+        verification_probe: "SemanticsProperties.Selected nodes keyed by testTag"
+        anti_patterns:
+          - "Using LazyColumn index as selection key"
+        notes: "Persist multi-selection across configuration changes via SavedStateHandle."
+      harmony:
+        native_constructs:
+          - "LazyForEach with stable key generator and Set selection state"
+        verification_probe: "ArkUI accessibility selected state probe by component ID"
+        anti_patterns:
+          - "Resetting selection when LazyForEach recycles off-screen items"
+        notes: "Keep batch action bar count synchronized with surviving selected IDs."
+      linux:
+        native_constructs:
+          - "GtkMultiSelection or GtkSingleSelection backed by GListStore"
+        verification_probe: "AT-SPI SELECTED state set on keyed row nodes"
+        anti_patterns:
+          - "Rebuilding the list model without re-applying selected object keys"
+        notes: "Preserve selection across filter model updates."
+      web:
+        native_constructs:
+          - "aria-selected='true' or native checkbox rows keyed by data-item-id"
+        verification_probe: "DOM accessibility tree query for selected role/state by stable ID"
+        anti_patterns:
+          - "Tracking selected rows by DOM nth-child index"
+        notes: "Maintain aria-multiselectable and keyboard Space/Shift-Click semantics."
+
+  - id: back-navigation-restores-context
+    title: "Back navigation restores context"
+    intent: "Return the user to the prior destination, filter state, selection, and scroll anchor."
+    oracle_verification: accessibility_dom
+    shared_invariants:
+      - "Popping navigation restores the prior screen's filter query, scroll position, and selected item."
+      - "System back gestures and explicit back buttons produce identical destination restoration."
+    platforms:
+      macos:
+        native_constructs:
+          - "NavigationStack path and NavigationSplitView selection binding"
+        verification_probe: "AX tree destination title, filter field value, and visible row probe after Back"
+        anti_patterns:
+          - "Resetting sidebar selection or search text when popping detail view"
+        notes: "Keep Cmd-[ history behavior aligned with the toolbar back button."
+      ios:
+        native_constructs:
+          - "NavigationStack per tab with interactive edge swipe-back"
+        verification_probe: "XCUITest back navigation assertion on restored scroll/filter/selection"
+        anti_patterns:
+          - "Custom back buttons that break swipe-back or recreate root state"
+        notes: "Each top-level tab retains its own NavigationPath."
+      windows:
+        native_constructs:
+          - "NavigationView BackRequested with Frame navigation cache"
+        verification_probe: "UIA tree check for prior page heading, search value, and scroll offset"
+        anti_patterns:
+          - "Discarding page view-model filter state on GoBack"
+        notes: "Keep Alt+Left and mouse back button wired to the same stack."
+      android:
+        native_constructs:
+          - "Navigation 3 back stack with remembered LazyListState"
+        verification_probe: "UiAutomator back press assertion on restored query, selection, and anchor row"
+        anti_patterns:
+          - "Popping to home root instead of the immediate prior destination"
+        notes: "Handle predictive back without dropping list state."
+      harmony:
+        native_constructs:
+          - "NavPathStack with Scroller state persisted per route"
+        verification_probe: "Hypium back assertion on prior NavDestination and visible item ID"
+        anti_patterns:
+          - "Calling clear() on NavPathStack when stepping back one level"
+        notes: "Restore search bar query and active list offset."
+      linux:
+        native_constructs:
+          - "AdwNavigationView stack and GtkAdjustment scroll preservation"
+        verification_probe: "AT-SPI check of active header title, search entry text, and row visibility"
+        anti_patterns:
+          - "Destroying the underlying list page when pushing a detail view"
+        notes: "Support Escape and Back mouse/keyboard bindings uniformly."
+      web:
+        native_constructs:
+          - "History API pushState/popstate with URL query parameters"
+        verification_probe: "Playwright page.goBack() assertion on URL, filter input, and scrollY"
+        anti_patterns:
+          - "In-memory modal routes that lose URL or scroll position on Back"
+        notes: "Restore focus to the invoking list item after returning."
+
+  - id: draft-preservation
+    title: "Draft and composer preservation"
+    intent: "Preserve unsaved text drafts and ongoing IME composition across navigation and view switches."
+    oracle_verification: app_state_probe
+    shared_invariants:
+      - "Navigating away and returning restores exact unsaved draft text without silent truncation."
+      - "Return/Enter shortcuts never submit unfinished CJK IME marked/composing text."
+    platforms:
+      macos:
+        native_constructs:
+          - "Draft store keyed by entity ID with NSTextInputClient.hasMarkedText() guard"
+        verification_probe: "Read-back of editor AXValue and draft store after switching destinations and returning"
+        anti_patterns:
+          - "Clearing composer @State in onDisappear or submitting during marked text"
+        notes: "Keep unsaved indicators accurate until durable save commits."
+      ios:
+        native_constructs:
+          - "Model-backed draft state and UITextInput.markedTextRange guard"
+        verification_probe: "Read-back of text field value after tab switch and return"
+        anti_patterns:
+          - "Losing typed draft when keyboard dismisses or sheet detents change"
+        notes: "Bind drafts above view lifecycle so rotations cannot wipe input."
+      windows:
+        native_constructs:
+          - "ViewModel draft buffer with TextCompositionStarted/Ended tracking"
+        verification_probe: "UIA ValuePattern read-back after navigating away and back"
+        anti_patterns:
+          - "Firing default submit accelerator while IME composition is active"
+        notes: "Retain undo stack alongside unsaved draft text."
+      android:
+        native_constructs:
+          - "TextFieldValue saved in ViewModel/SavedStateHandle preserving composition range"
+        verification_probe: "App state probe and UI text read-back after tab switch and return"
+        anti_patterns:
+          - "Storing composer text only in ephemeral remember {} state"
+        notes: "Check IME padding so the cursor stays visible above the keyboard."
+      harmony:
+        native_constructs:
+          - "AppStorage/ViewModel draft map with TextInput composing range preserved"
+        verification_probe: "Hypium text read-back after route switch and return"
+        anti_patterns:
+          - "Sending preview text from onKeyEvent before IME commit"
+        notes: "Keep focus recovery predictable when reopening the draft."
+      linux:
+        native_constructs:
+          - "Model-backed GtkTextBuffer preserving GtkIMContext preedit state"
+        verification_probe: "AT-SPI editable text read-back after stack switch and return"
+        anti_patterns:
+          - "Resetting GtkEntry text when its parent widget unmaps"
+        notes: "Keep uncommitted text separate from saved revisions."
+      web:
+        native_constructs:
+          - "Route-keyed draft store checking KeyboardEvent.isComposing before submit"
+        verification_probe: "Playwright textarea value read-back after navigation away and back"
+        anti_patterns:
+          - "Unmounting composer state without persisting draft text"
+        notes: "Allow paste freely and preserve caret position on return."
+
+  - id: destructive-action-cancellation
+    title: "Destructive-action confirmation and cancellation"
+    intent: "Ensure canceling a destructive modal or dialog leaves target data intact."
+    oracle_verification: durable_readback
+    shared_invariants:
+      - "Destructive actions require an unmistakable confirmation or immediate undo path."
+      - "Canceling or dismissing the modal/dialog leaves the underlying record unchanged on independent readback."
+      - "Focus returns to the invoking control after cancellation."
+    platforms:
+      macos:
+        native_constructs:
+          - "confirmationDialog or alert with destructive and cancel roles"
+        verification_probe: "Durable store readback confirms item still exists after Cancel/Escape"
+        anti_patterns:
+          - "Mutating data optimistically before confirmation completes"
+        notes: "Never make the destructive button the Return-key default."
+      ios:
+        native_constructs:
+          - "confirmationDialog with Button(role: .destructive) and .cancel"
+        verification_probe: "Durable store readback confirms record count unchanged after Cancel"
+        anti_patterns:
+          - "Using an actionless dismiss gesture that silently commits delete"
+        notes: "Swipe-to-dismiss outside the sheet cancels safely."
+      windows:
+        native_constructs:
+          - "ContentDialog with Cancel as DefaultButton for irreversible delete"
+        verification_probe: "Durable store readback confirms item survives Close/Cancel/Escape"
+        anti_patterns:
+          - "Confirming permanent deletion on accidental Enter press"
+        notes: "Keep PrimaryButton clearly labeled with the specific verb."
+      android:
+        native_constructs:
+          - "AlertDialog with onDismissRequest wired to cancel"
+        verification_probe: "Repository readback confirms item intact after Cancel/System Back"
+        anti_patterns:
+          - "Deleting on dialog open or ignoring back press"
+        notes: "Display the exact item title being deleted."
+      harmony:
+        native_constructs:
+          - "AlertDialog with safe cancel button and explicit destructive confirm"
+        verification_probe: "Persistent store readback confirms record survives cancellation"
+        anti_patterns:
+          - "Swapping confirm and cancel without clear semantic styling"
+        notes: "Keep dismissal reachable on compact and cover displays."
+      linux:
+        native_constructs:
+          - "AdwAlertDialog with AdwResponseAppearance.DESTRUCTIVE and default cancel"
+        verification_probe: "Store readback confirms object remains present after cancel response"
+        anti_patterns:
+          - "Legacy GtkMessageDialog lacking explicit cancel default"
+        notes: "Escape triggers the cancel response cleanly."
+      web:
+        native_constructs:
+          - "<dialog> via showModal() with method='dialog' cancel button"
+        verification_probe: "Backend/storage readback confirms record persists after Cancel/Escape"
+        anti_patterns:
+          - "Deleting on backdrop click or custom div modal without focus return"
+        notes: "Restore focus to the delete trigger button on cancel."
+
+  - id: undo-and-redo
+    title: "Undo and redo determinism"
+    intent: "Reverse and reapply user edits deterministically without corrupting selection or clipboard."
+    oracle_verification: durable_readback
+    shared_invariants:
+      - "Undo followed by redo restores identical document content and selection state."
+      - "Undo and redo never overwrite or clear the system clipboard."
+      - "System keyboard shortcuts work across focused editors and canvas actions."
+    platforms:
+      macos:
+        native_constructs:
+          - "UndoManager integrated with SwiftUI focused scene commands"
+        verification_probe: "State and clipboard readback after edit -> Undo -> Redo"
+        anti_patterns:
+          - "Global undo menu bypassing the active editor's UndoManager"
+        notes: "Coalesce typing bursts into sensible undo groups."
+      ios:
+        native_constructs:
+          - "Environment(\\.undoManager) with edit toolbar and shake/gesture support"
+        verification_probe: "Document content and pasteboard digest check across undo/redo cycle"
+        anti_patterns:
+          - "Dropping undo history on background/foreground cycle"
+        notes: "Expose labeled Undo and Redo buttons when hardware keyboard is absent."
+      windows:
+        native_constructs:
+          - "Command stack bound to Ctrl+Z / Ctrl+Y and Ctrl+Shift+Z"
+        verification_probe: "Document and clipboard readback across edit -> Undo -> Redo"
+        anti_patterns:
+          - "Clearing the clipboard during internal undo snapshots"
+        notes: "Keep Undo/Redo disabled states accurate via UIA IsEnabled."
+      android:
+        native_constructs:
+          - "Explicit undo/redo history stack in state holder with Snackbar undo"
+        verification_probe: "Repository readback and ClipboardManager snapshot check"
+        anti_patterns:
+          - "Losing undo action before the user can read the Snackbar"
+        notes: "Keep Undo accessible to TalkBack without auto-dismissing immediately."
+      harmony:
+        native_constructs:
+          - "Command history stack synchronized with TextInput and editor controls"
+        verification_probe: "App state and pasteboard readback across undo/redo"
+        anti_patterns:
+          - "Overwriting clipboard during rollback"
+        notes: "Keep action icons labeled for accessibility."
+      linux:
+        native_constructs:
+          - "GAction undo/redo stack bound to Ctrl+Z / Ctrl+Shift+Z"
+        verification_probe: "State and GdkClipboard readback across undo/redo"
+        anti_patterns:
+          - "Storing destructive mutations outside the undo stack"
+        notes: "Pair reversible row removal with an AdwToast undo button."
+      web:
+        native_constructs:
+          - "Structured command history honoring native contenteditable/textarea undo"
+        verification_probe: "DOM value, persisted state, and clipboard readback after undo/redo"
+        anti_patterns:
+          - "Intercepting Ctrl+Z inside text inputs with no-op handlers"
+        notes: "Keep IME composition uncommitted changes isolated from app undo."
+
+  - id: loading-failure-and-retry
+    title: "Async operation loading, failure, and retry"
+    intent: "Expose honest loading progress, actionable failure feedback, and clean retry recovery."
+    oracle_verification: app_state_probe
+    shared_invariants:
+      - "Failed async operations never remain stuck on an infinite spinner or report silent success."
+      - "Retry re-executes the operation and clears stale error banners upon success."
+      - "Status transitions are announced politely to assistive technologies without stealing focus."
+    platforms:
+      macos:
+        native_constructs:
+          - "ProgressView, ContentUnavailableView, and explicit Retry button"
+        verification_probe: "App state probe and AX status node verify error appears on fault and clears on retry"
+        anti_patterns:
+          - "Leaving a spinning indicator or stale error alert after recovery"
+        notes: "Keep cancellation available for long-running requests."
+      ios:
+        native_constructs:
+          - "ProgressView and inline error banner with Retry action"
+        verification_probe: "XCUITest checks spinner stops, Retry triggers reload, and banner clears"
+        anti_patterns:
+          - "Swallowing network errors into an empty-state placeholder"
+        notes: "Post UIAccessibility announcement on completion or failure."
+      windows:
+        native_constructs:
+          - "ProgressRing/ProgressBar and InfoBar with Retry ActionButton"
+        verification_probe: "UIA LiveSetting status check and InfoBar dismissal after retry"
+        anti_patterns:
+          - "Modal error dialog blocking retry for recoverable failures"
+        notes: "Surface clear remediation text alongside Retry."
+      android:
+        native_constructs:
+          - "LinearProgressIndicator and durable retry surface or Snackbar"
+        verification_probe: "Compose semantics liveRegion check and state transition to Ready after retry"
+        anti_patterns:
+          - "Indefinite progress bar after exception catch"
+        notes: "Preserve user input while retrying failed submissions."
+      harmony:
+        native_constructs:
+          - "LoadingProgress paired with inline error text and Retry Button"
+        verification_probe: "Hypium probe confirms error clears and real content appears after retry"
+        anti_patterns:
+          - "Permanent skeleton screen after timeout"
+        notes: "Avoid stealing focus from the active editor during retry."
+      linux:
+        native_constructs:
+          - "GtkSpinner/GtkProgressBar with AdwStatusPage or actionable AdwToast"
+        verification_probe: "AT-SPI status node and spinner state check through fault and retry"
+        anti_patterns:
+          - "Replacing failure diagnostics with color-only badges"
+        notes: "Keep Retry keyboard reachable without dismissing user context."
+      web:
+        native_constructs:
+          - "aria-busy, role='status' / aria-live='polite', and explicit Retry button"
+        verification_probe: "Playwright verifies aria-busy clears, error shows on 500, and disappears on retry"
+        anti_patterns:
+          - "Silent catch blocks leaving stale cached success banners"
+        notes: "Respect prefers-reduced-motion on progress animations."
+
+  - id: permission-denial-recovery
+    title: "Permission-denial recovery"
+    intent: "Handle denied OS or host permissions safely with clear recovery and zero silent escalation."
+    oracle_verification: app_state_probe
+    shared_invariants:
+      - "Denied permission never escalates privileges silently or reuses prior session consent."
+      - "User sees a clear non-blocking explanation and a path to open system settings or continue degraded."
+    platforms:
+      macos:
+        native_constructs:
+          - "Inline permission status view with System Settings deep link"
+        verification_probe: "Authority state probe confirms host flag stays false and fallback UI renders"
+        anti_patterns:
+          - "Copying prior allowHostWindow permission across commands"
+        notes: "Clearly differentiate isolated VM mode from real host window mode."
+      ios:
+        native_constructs:
+          - "Graceful denied state with UIApplication.openSettingsURLString action"
+        verification_probe: "App state probe confirms denied capability stays off and app stays interactive"
+        anti_patterns:
+          - "Prompting repeatedly in a loop after permanent denial"
+        notes: "Keep unrelated features usable while permission is denied."
+      windows:
+        native_constructs:
+          - "InfoBar linking to ms-settings: privacy pane plus degraded fallback"
+        verification_probe: "App state probe checks denied capability guard and enabled fallback actions"
+        anti_patterns:
+          - "Crashing on UnauthorizedAccessException"
+        notes: "Explain specifically why the feature needs the capability."
+      android:
+        native_constructs:
+          - "Rationale sheet and Settings intent after permanent denial"
+        verification_probe: "State probe confirms denied path never accesses guarded API"
+        anti_patterns:
+          - "Re-launching runtime permission prompt automatically on every resume"
+        notes: "Re-check permission truthfully when returning from Settings."
+      harmony:
+        native_constructs:
+          - "abilityAccessCtrl denial handler with Settings jump and graceful fallback"
+        verification_probe: "State probe verifies denied path remains blocked until explicitly granted"
+        anti_patterns:
+          - "Blocking the entire app launch on an optional permission"
+        notes: "Display concise localized explanation."
+      linux:
+        native_constructs:
+          - "XDG Desktop Portal response handling with AdwBanner recovery action"
+        verification_probe: "State probe confirms denied portal token leaves privileged path closed"
+        anti_patterns:
+          - "Bypassing portals with raw host filesystem or desktop grabs"
+        notes: "Offer retry only after explicit user click."
+      web:
+        native_constructs:
+          - "Permissions API state check with manual fallback (e.g., file input or copy button)"
+        verification_probe: "Playwright verifies denied clipboard/camera/mic shows fallback without uncaught rejection"
+        anti_patterns:
+          - "Assuming navigator.clipboard always resolves"
+        notes: "Never nag on page load; request permissions from user gestures."
+
+  - id: keyboard-and-accessibility-focus-recovery
+    title: "Keyboard, clipboard, and accessibility focus recovery"
+    intent: "Keep focus order, accessible names, and clipboard paste/copy intact across transient UI."
+    oracle_verification: accessibility_dom
+    shared_invariants:
+      - "Every interactive icon-only control exposes a concise accessible name."
+      - "Closing a modal, dialog, sheet, or popover restores focus to the invoking control."
+      - "Copy and paste are never blocked or silently altered in text inputs and prose."
+    platforms:
+      macos:
+        native_constructs:
+          - "FocusState, accessibilityLabel(_:), and standard Cmd+C/Cmd+V menu actions"
+        verification_probe: "AXFocusedUIElement check before open and after dismiss plus AXTitle/clipboard roundtrip"
+        anti_patterns:
+          - "Custom key handlers swallowing Cmd+C/V or trapping focus outside sheets"
+        notes: "Check VoiceOver tab order after inspector toggles."
+      ios:
+        native_constructs:
+          - "AccessibilityFocusState and standard UIMenuController/PasteControl"
+        verification_probe: "XCUITest checks focus target returns and paste preserves text verbatim"
+        anti_patterns:
+          - "Unlabelled icon buttons or blocked paste inside form fields"
+        notes: "Ensure VoiceOver rotor navigation remains coherent."
+      windows:
+        native_constructs:
+          - "AutomationProperties.Name, TabIndex order, and visible focus visuals"
+        verification_probe: "UIA FocusedElement check across dialog open/close and clipboard roundtrip"
+        anti_patterns:
+          - "Hiding focus outlines or losing keyboard focus after closing ContentDialog"
+        notes: "Preserve Ctrl+C/V/X and Shift+F10 context menu keys."
+      android:
+        native_constructs:
+          - "FocusRequester, contentDescription, and TraversalGroup semantics"
+        verification_probe: "Semantics focused node restoration and clipboard roundtrip check"
+        anti_patterns:
+          - "Unlabelled IconButton or focus jumping to top of screen after dialog close"
+        notes: "Keep interactive touch targets at least 48x48 dp."
+      harmony:
+        native_constructs:
+          - "accessibilityText, focusControl, and system pasteboard APIs"
+        verification_probe: "Hypium focused component and accessible name probe after popup close"
+        anti_patterns:
+          - "Anonymous glyphs and disabled paste in TextInput"
+        notes: "Group decorative child nodes under one labeled action."
+      linux:
+        native_constructs:
+          - "GtkAccessible label, GtkFocusChain, and GdkClipboard"
+        verification_probe: "AT-SPI FOCUSED state return check and clipboard text roundtrip"
+        anti_patterns:
+          - "Global CSS removing :focus-visible outline"
+        notes: "Preserve Tab/Shift-Tab and Escape dismissal across popovers."
+      web:
+        native_constructs:
+          - "Native <button>, <dialog> focus return, :focus-visible, and Clipboard API"
+        verification_probe: "Playwright verifies document.activeElement returns, zero blocked paste, and aria-label coverage"
+        anti_patterns:
+          - "outline: none without :focus-visible or onPaste preventDefault"
+        notes: "Support keyboard-only traversal across every top-level flow."
+
+  - id: resize-rotation-and-fold-continuity
+    title: "Resize, rotation, and fold continuity"
+    intent: "Preserve observed pane layout, selection, and infinite-scroll anchor across geometry changes."
+    oracle_verification: measured_visual
+    shared_invariants:
+      - "Pane-count assertions measure actual rendered geometry/DOM nodes, never requested posture labels."
+      - "Window resize, rotation, and fold/unfold preserve active selection and infinite-scroll anchor item."
+      - "No clipped controls or overlapping siblings occur at compact, medium, or expanded widths."
+    platforms:
+      macos:
+        native_constructs:
+          - "NavigationSplitView with adaptive column widths and ScrollPosition(id:)"
+        verification_probe: "Measured AX frame bounds + visible pane count + scroll anchor ID before/after resize"
+        anti_patterns:
+          - "Hardcoding pane count from window preset name instead of observed frames"
+        notes: "Verify narrow and wide window extremes without clipped toolbar actions."
+      ios:
+        native_constructs:
+          - "Size-class adaptive NavigationSplitView and scrollPosition(id:)"
+        verification_probe: "Measured rendered pane frames + selection + anchor ID across rotation/Split View"
+        anti_patterns:
+          - "Resetting scroll offset to top on orientation change"
+        notes: "Keep safe-area insets clear of dynamic island and home indicator."
+      windows:
+        native_constructs:
+          - "AdaptiveTrigger breakpoints and ScrollViewer anchor tracking"
+        verification_probe: "UIA bounding-rect measurement of active panes and top visible item ID"
+        anti_patterns:
+          - "Inferring expanded pane layout from window state enum alone"
+        notes: "Test Snap half-screen and high-DPI scaling."
+      android:
+        native_constructs:
+          - "WindowSizeClass, FoldingFeature hinge bounds, and LazyListState anchor key"
+        verification_probe: "Measured real pane bounds clearing hinge + surviving scroll/selection key"
+        anti_patterns:
+          - "Claiming two-pane pass from requested posture lookup table"
+        notes: "Verify cover, book, tabletop, and unfolded postures on actual frames."
+      harmony:
+        native_constructs:
+          - "NavigationMode.Auto and GridRow breakpoints with List scroll anchor"
+        verification_probe: "Measured component bounds and visible pane count across fold transition"
+        anti_patterns:
+          - "Hardcoding device names to choose split mode"
+        notes: "Keep controls clear of the separating crease."
+      linux:
+        native_constructs:
+          - "AdwBreakpoint with AdwNavigationSplitView and GtkScrolledWindow adjustment"
+        verification_probe: "Measured AT-SPI pane geometry and anchor row before/after resize"
+        anti_patterns:
+          - "Fixed-width sidebars squeezing content below minimum width"
+        notes: "Ensure zero horizontal overflow at narrow tiling sizes."
+      web:
+        native_constructs:
+          - "CSS Grid/Container Queries with IntersectionObserver/scroll-anchor tracking"
+        verification_probe: "Playwright getBoundingClientRect pane count + scroll anchor check across 375px/768px/1440px"
+        anti_patterns:
+          - "Resetting infinite-scroll loaded pages or losing top anchor on viewport resize"
+        notes: "Zero horizontal page overflow at 375px width."
+
+  - id: reopening-persisted-state
+    title: "Persisted settings, imported files, and reopen durability"
+    intent: "Ensure saved edits, preferences, and imported files survive process termination and relaunch."
+    oracle_verification: durable_readback
+    shared_invariants:
+      - "Only independently read-back durable storage counts as persisted — never optimistic UI echo."
+      - "Settings toggles, imported file references/bytes, and edited items match pre-kill digests after relaunch."
+      - "Corrupted or missing imported files produce honest error states rather than silent blank defaults."
+    platforms:
+      macos:
+        native_constructs:
+          - "SQLite/CAS durable store, security-scoped bookmarks, and @AppStorage defaults"
+        verification_probe: "Terminate app -> relaunch -> read back settings, imported file digest, and saved record"
+        anti_patterns:
+          - "Reporting save success before fsync/CAS digest verification finishes"
+        notes: "Never hardcode or reset user @AppStorage toggles on startup."
+      ios:
+        native_constructs:
+          - "FileManager container CAS, UserDefaults, and background save checkpointing"
+        verification_probe: "Kill/relaunch app -> durable readback of preferences and imported asset hash"
+        anti_patterns:
+          - "Keeping imported files only in ephemeral tmp/ directory"
+        notes: "Copy or bookmark picked files into durable app storage."
+      windows:
+        native_constructs:
+          - "LocalFolder CAS storage and ApplicationDataContainer settings"
+        verification_probe: "Process restart -> readback of setting values and imported file SHA-256"
+        anti_patterns:
+          - "Caching edits solely in memory until graceful window close"
+        notes: "Flush writes atomically using temp file + rename."
+      android:
+        native_constructs:
+          - "DataStore/SQLite and persistable content URI or copied app-private file"
+        verification_probe: "Force-stop -> relaunch -> readback of preferences and imported file bytes"
+        anti_patterns:
+          - "Holding transient picker URI permissions without copying or persisting grant"
+        notes: "Survive process death cleanly without empty flash."
+      harmony:
+        native_constructs:
+          - "Preferences/RDB store and copied sandbox file directory"
+        verification_probe: "Force-stop -> relaunch -> readback of settings and imported file hash"
+        anti_patterns:
+          - "Storing user settings in non-persistent module globals"
+        notes: "Surface missing external file errors cleanly."
+      linux:
+        native_constructs:
+          - "XDG data/config dirs, GSettings, and atomic temp+rename writes"
+        verification_probe: "Restart app -> verify GSettings keys and imported file digest"
+        anti_patterns:
+          - "Writing partial JSON directly over the live config file"
+        notes: "Respect XDG_DATA_HOME and XDG_CONFIG_HOME overrides."
+      web:
+        native_constructs:
+          - "IndexedDB/OPFS or server-backed CAS with localStorage preference sync"
+        verification_probe: "Hard reload/new browser context -> readback of persisted settings and imported blob hash"
+        anti_patterns:
+          - "Holding imported File objects only in React/JS memory refs"
+        notes: "Clearly indicate unsynced local-only state when offline."

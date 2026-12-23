@@ -1,0 +1,266 @@
+// T2-2: capability_coverage_algebra (Faber architecture re-baseline #2865).
+// Total disjoint coverage partition (R = P U F U G U D U U), non-empty denominator,
+// bounded unexpired waivers, strict release gate vs exception-bearing release,
+// degradation ratchet, XPL-003 real-ledger replacement, and directional parity symmetry.
+//
+// Commitment: 0=Required, 1=Optional, 2=Excluded
+// Declared:   0=Native, 1=Equivalent, 2=Degraded, 3=Absent, 4=Unknown
+// Observed:   0=Passed, 1=Failed, 2=EvidenceGap, 3=Blocked, 4=Stale, 5=Missing
+// Bucket:     0=P, 1=F, 2=G, 3=D, 4=U, 5=EXCLUDED_OUT_OF_R, 6=OPTIONAL_OUT_OF_R
+
+#[total]
+pub fn classify_cell(commitment: u64, declared: u64, observed: u64, waiver_valid: u64, now_ts: u64, waiver_expires_at: u64, decl_ver: u64, ev_decl_ver: u64) -> u64
+    ensures { result ≤ 6 }
+    ensures { commitment ≡ 2 → result ≡ 5 }
+    ensures { commitment ≡ 1 → result ≡ 6 }
+    ensures { commitment ≡ 0 → result ≤ 4 }
+    ensures { commitment ≡ 0 → declared ≡ 4 → result ≡ 2 }
+    ensures { commitment ≡ 0 → declared ≡ 0 → observed ≡ 3 → result ≡ 2 }
+    ensures { commitment ≡ 0 → declared ≡ 2 → waiver_valid ≡ 0 → result ≡ 2 }
+    ensures { commitment ≡ 0 → declared ≡ 2 → waiver_expires_at ≤ now_ts → result ≡ 2 }
+    ensures { result ≡ 0 → (commitment ≡ 0) × (observed ≡ 0) × (0 < decl_ver) × (decl_ver ≡ ev_decl_ver) }
+    ensures { result ≡ 3 → (commitment ≡ 0) × (declared ≡ 2) × (waiver_valid ≡ 1) × (now_ts < waiver_expires_at) }
+{
+    if commitment == 2 { 5 }
+    else if commitment == 1 { 6 }
+    else if commitment != 0 { 2 }
+    else if declared > 4 { 2 }
+    else if observed > 5 { 2 }
+    else if declared == 4 { 2 }
+    else if declared == 3 {
+        if observed == 1 { 1 }
+        else if observed == 0 { 2 }
+        else if observed == 3 { 2 }
+        else { 4 }
+    }
+    else if declared == 2 {
+        if waiver_valid == 1 {
+            if waiver_expires_at == 0 { 2 }
+            else if now_ts < waiver_expires_at { 3 }
+            else { 2 }
+        }
+        else { 2 }
+    }
+    else if decl_ver == 0 { 2 }
+    else if ev_decl_ver == 0 { 2 }
+    else if decl_ver != ev_decl_ver { 2 }
+    else if observed == 0 { 0 }
+    else if observed == 1 { 1 }
+    else { 2 }
+}
+
+// Overflow-free check that R is non-empty and partitioned exactly: P+F+G+D+U == R.
+#[total]
+pub fn partition_valid(r_count: u64, p_count: u64, f_count: u64, g_count: u64, d_count: u64, u_count: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { r_count ≡ 0 → result ≡ 0 }
+    ensures { r_count < p_count → result ≡ 0 }
+    ensures { result ≡ 1 → (0 < r_count) × (p_count ≤ r_count) × (f_count ≤ r_count) }
+    ensures { result ≡ 1 → (p_count + f_count + g_count + d_count + u_count ≡ r_count) }
+{
+    if r_count == 0 { 0 }
+    else if p_count > r_count { 0 }
+    else {
+        let r1 = r_count - p_count;
+        if f_count > r1 { 0 }
+        else {
+            let r2 = r1 - f_count;
+            if g_count > r2 { 0 }
+            else {
+                let r3 = r2 - g_count;
+                if d_count > r3 { 0 }
+                else {
+                    let r4 = r3 - d_count;
+                    if u_count == r4 { 1 } else { 0 }
+                }
+            }
+        }
+    }
+}
+
+// Strict parity pass: requires non-empty R and every single cell in P.
+#[total]
+pub fn strict_parity_pass(r_count: u64, p_count: u64, f_count: u64, g_count: u64, d_count: u64, u_count: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { r_count ≡ 0 → result ≡ 0 }
+    ensures { 0 < d_count → result ≡ 0 }
+    ensures { 0 < f_count → result ≡ 0 }
+    ensures { 0 < g_count → result ≡ 0 }
+    ensures { 0 < u_count → result ≡ 0 }
+    ensures { result ≡ 1 → (0 < r_count) × (p_count ≡ r_count) × (d_count ≡ 0) }
+{
+    if r_count == 0 { 0 }
+    else if p_count != r_count { 0 }
+    else if f_count != 0 { 0 }
+    else if g_count != 0 { 0 }
+    else if d_count != 0 { 0 }
+    else if u_count != 0 { 0 }
+    else { 1 }
+}
+
+// Release-with-exceptions gate: strictly distinct from strict_parity_pass.
+#[total]
+pub fn release_admissible(r_count: u64, p_count: u64, f_count: u64, g_count: u64, d_count: u64, u_count: u64, all_d_valid_unexpired: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { r_count ≡ 0 → result ≡ 0 }
+    ensures { 0 < f_count → result ≡ 0 }
+    ensures { 0 < g_count → result ≡ 0 }
+    ensures { 0 < u_count → result ≡ 0 }
+    ensures { 0 < d_count → all_d_valid_unexpired ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (0 < r_count) × (f_count ≡ 0) × (g_count ≡ 0) × (u_count ≡ 0) }
+    ensures { result ≡ 1 → (p_count + d_count ≡ r_count) }
+{
+    if r_count == 0 { 0 }
+    else if f_count != 0 { 0 }
+    else if g_count != 0 { 0 }
+    else if u_count != 0 { 0 }
+    else if p_count > r_count { 0 }
+    else if d_count != r_count - p_count { 0 }
+    else if d_count > 0 {
+        if all_d_valid_unexpired == 1 { 1 } else { 0 }
+    }
+    else { 1 }
+}
+
+// Degradation ratchet: growing |D| requires an explicit approved ratchet token.
+#[total]
+pub fn degradation_ratchet(prev_d: u64, next_d: u64, ratchet_approved_token: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { next_d ≤ prev_d → result ≡ 1 }
+    ensures { prev_d < next_d → ratchet_approved_token ≡ 0 → result ≡ 0 }
+    ensures { prev_d < next_d → ratchet_approved_token ≡ 1 → result ≡ 1 }
+{
+    if next_d <= prev_d { 1 }
+    else if ratchet_approved_token == 1 { 1 }
+    else { 0 }
+}
+
+// XPL-003 replacement: fails closed on missing ledger/key, empty R, mismatch, duplicate, or decl change.
+#[total]
+pub fn xpl003_ledger_check(ledger_present: u64, key_present: u64, r_count: u64, p_count: u64, target_match: u64, is_duplicate_obs: u64, decl_changed: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { ledger_present ≡ 0 → result ≡ 0 }
+    ensures { key_present ≡ 0 → result ≡ 0 }
+    ensures { r_count ≡ 0 → result ≡ 0 }
+    ensures { is_duplicate_obs ≡ 1 → result ≡ 0 }
+    ensures { decl_changed ≡ 1 → result ≡ 0 }
+    ensures { target_match ≡ 0 → result ≡ 0 }
+    ensures { result ≡ 1 → (ledger_present ≡ 1) × (key_present ≡ 1) × (0 < r_count) × (p_count ≡ r_count) }
+    ensures { result ≡ 1 → (target_match ≡ 1) × (is_duplicate_obs ≡ 0) × (decl_changed ≡ 0) }
+{
+    if ledger_present != 1 { 0 }
+    else if key_present != 1 { 0 }
+    else if r_count == 0 { 0 }
+    else if p_count != r_count { 0 }
+    else if target_match != 1 { 0 }
+    else if is_duplicate_obs != 0 { 0 }
+    else if decl_changed != 0 { 0 }
+    else { 1 }
+}
+
+// Denominator integrity gate: duplicate or undeclared target observations never mutate |P| or |R|.
+// 0=IGNORE_DUPLICATE, 1=REJECT_UNDECLARED_TARGET, 2..6=COUNT_{P,F,G,D,U}, 7=REJECT_INVALID_BUCKET
+#[total]
+pub fn cell_delta_route(bucket: u64, duplicate_cell: u64, target_in_r: u64) -> u64
+    ensures { result ≤ 7 }
+    ensures { 0 < duplicate_cell → result ≡ 0 }
+    ensures { duplicate_cell ≡ 0 → target_in_r ≡ 0 → result ≡ 1 }
+    ensures { duplicate_cell ≡ 0 → target_in_r ≡ 1 → 4 < bucket → result ≡ 7 }
+    ensures { result ≡ 2 → (duplicate_cell ≡ 0) × (target_in_r ≡ 1) × (bucket ≡ 0) }
+{
+    if duplicate_cell != 0 { 0 }
+    else if target_in_r != 1 { 1 }
+    else if bucket > 4 { 7 }
+    else { bucket + 2 }
+}
+
+// Directional parity symmetry: A->B never passes without B->A.
+#[total]
+pub fn directional_parity_check(fwd_pass: u64, rev_pass: u64) -> u64
+    ensures { result ≤ 1 }
+    ensures { fwd_pass ≡ 1 → rev_pass ≡ 0 → result ≡ 0 }
+    ensures { fwd_pass ≡ 0 → rev_pass ≡ 1 → result ≡ 0 }
+    ensures { result ≡ 1 → (fwd_pass ≡ 1) × (rev_pass ≡ 1) }
+    ensures { fwd_pass ≡ 1 → rev_pass ≡ 1 → result ≡ 1 }
+{
+    if fwd_pass != 1 { 0 }
+    else if rev_pass != 1 { 0 }
+    else { 1 }
+}
+
+#[unconfined]
+fn main() {
+    loop {
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 { break; }
+        let mut fields = line.split_whitespace();
+        let kind: u64 = fields.next().unwrap().parse().unwrap();
+        if kind == 0 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            let h: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("0 {}", classify_cell(a, b, c, d, e, f, g, h));
+        } else if kind == 1 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("1 {}", partition_valid(a, b, c, d, e, f));
+        } else if kind == 2 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("2 {}", strict_parity_pass(a, b, c, d, e, f));
+        } else if kind == 3 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("3 {}", release_admissible(a, b, c, d, e, f, g));
+        } else if kind == 4 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("4 {}", degradation_ratchet(a, b, c));
+        } else if kind == 5 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            let d: u64 = fields.next().unwrap().parse().unwrap();
+            let e: u64 = fields.next().unwrap().parse().unwrap();
+            let f: u64 = fields.next().unwrap().parse().unwrap();
+            let g: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("5 {}", xpl003_ledger_check(a, b, c, d, e, f, g));
+        } else if kind == 6 {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            let c: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("6 {}", cell_delta_route(a, b, c));
+        } else {
+            let a: u64 = fields.next().unwrap().parse().unwrap();
+            let b: u64 = fields.next().unwrap().parse().unwrap();
+            assert!(fields.next().is_none());
+            println!("7 {}", directional_parity_check(a, b));
+        }
+    }
+}
