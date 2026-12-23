@@ -944,7 +944,7 @@ final class DaemonRouter: Sendable {
         let totalActiveErrors = guiErrors.activeErrorCount + (eviction?.isEmpty == false ? 1 : 0) + refreshErrors.values.filter { !$0.isEmpty }.count
         let hasErrors = totalActiveErrors > 0 || workbenchErrorCount > 0 || !runtimeErrors.isEmpty
         return .object([
-            "pid": .integer(Int64(getpid())), "version": .string("0.5.1"),
+            "pid": .integer(Int64(getpid())), "version": .string("0.5.2"),
             "profile": .string(FaberRuntimeProfile.current.kind.rawValue),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
             "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes),

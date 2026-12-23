@@ -42,7 +42,7 @@
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "78d51683a4ee7d83a8971c2cec18b9b6ad185ea6aece3c07686e9040b80dac92"
+    "sha256": "62d944a331d34acd208968cc6de74073ef3028d45cb3a2383981ae11d828828c"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
@@ -307,7 +307,7 @@
   "Sources/FaberCore/FaberUpdateService.swift": {
     "reason": "Runs URLSession, signature, archive and OS installation effects using Rust candidate, response, retry, rollback and cleanup decisions.",
     "role": "adapter",
-    "sha256": "bb27309516e05dc43bacdb09dbe454d6461297000a26a5021bc6093b7b016065"
+    "sha256": "70c916e904ba745e50bb432f10ca3a8ffa9c21f00f35c364e08062fbfac7a524"
   },
   "Sources/FaberCore/ParityFrames.swift": {
     "reason": "Asynchronous frame transport and CGImage cache. Rust plans reuse, fetch and receipt matching.",
@@ -442,7 +442,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "00ee92ad42a6410759bbcfcb7f5623a2ccdf9b747ed4e6dccacef70874244b0c"
+    "sha256": "82735c955179f8af352a547661c1d13e90397f33e2ba2042b1e8aaadd070b913"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -1207,7 +1207,7 @@
   "Sources/FaberPortableCore/PortableProbeEngine.swift": {
     "reason": "CLI and MCP syntax, schema serialization and stdio framing. Shared Rust verb catalog, parameter keys, modes, pagination, host capability and payload checks.",
     "role": "adapter",
-    "sha256": "0b6486818149d35aa9b3721191751fdac4ce05162fa974bccdb81e6b08523259"
+    "sha256": "de203610d74a9d3fd48c4c85669e88b5eb560053e0e2aa877d467bd17f0d4703"
   },
   "Sources/FaberPortableCore/PortableYAMLParser.swift": {
     "reason": "YAML subset tokenizer, scalar decoding and collection construction with syntax diagnostics.",
