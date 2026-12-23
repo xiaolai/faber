@@ -1382,6 +1382,161 @@ try {
             exit 0
         }
 
+        'serve' {
+            # Persistent JSON-RPC 2.0 worker: compiles NativeBridge once and serves stdio or named pipe.
+            $parsed = Parse-Options $rest
+            Ensure-NativeBridge
+            $requestsServed = 0
+
+            $dispatchRpcLine = {
+                param([string]$Line)
+                try {
+                    $req = $Line | ConvertFrom-Json -ErrorAction Stop
+                } catch {
+                    return @{
+                        json = (([ordered]@{ jsonrpc = '2.0'; id = $null; error = [ordered]@{ code = -32700; message = 'Parse error'; errorCode = 'PROTOCOL_ERROR' } }) | ConvertTo-Json -Depth 16 -Compress)
+                        stop = $false
+                    }
+                }
+                $id = $req.id
+                $method = ([string]$req.method).Trim().ToLowerInvariant()
+                $params = $req.params
+                $script:requestsServed++
+                try {
+                    switch ($method) {
+                        'ping' {
+                            $res = [ordered]@{ ok = $true; pong = $true; agentVersion = $AgentVersion; serveProtocol = 'json-rpc-2.0'; requestsServed = $script:requestsServed }
+                        }
+                        'health' {
+                            $res = [ordered]@{
+                                ok = $true; agentVersion = $AgentVersion; serveProtocol = 'json-rpc-2.0'
+                                osVersion = [System.Environment]::OSVersion.VersionString
+                                arch = if ($env:PROCESSOR_ARCHITECTURE) { $env:PROCESSOR_ARCHITECTURE } else { 'UNKNOWN' }
+                                dpiScale = [FaberWinAgent.NativeBridge]::GetDpiScale()
+                                theme = Get-CurrentTheme
+                                dotnetVersion = [System.Environment]::Version.ToString()
+                                powershellVersion = $PSVersionTable.PSVersion.ToString()
+                                hostname = $env:COMPUTERNAME
+                                requestsServed = $script:requestsServed
+                            }
+                        }
+                        'capture' {
+                            $pName = if ($params -and $params.process) { [string]$params.process } else { $null }
+                            $tSub = if ($params -and $params.title) { [string]$params.title } else { $null }
+                            $bytes = [FaberWinAgent.NativeBridge]::CapturePng($pName, $tSub)
+                            $res = [ordered]@{ ok = $true; format = 'png'; bytes = $bytes.Length; base64 = [Convert]::ToBase64String($bytes) }
+                        }
+                        'ax-tree' {
+                            $pName = if ($params -and $params.process) { [string]$params.process } else { $null }
+                            $tSub = if ($params -and $params.title) { [string]$params.title } else { $null }
+                            $depth = if ($params -and $params.maxDepth) { [int]$params.maxDepth } else { 8 }
+                            $res = [FaberWinAgent.NativeBridge]::BuildAxTree($pName, $tSub, $depth)
+                        }
+                        { $_ -in @('tap', 'click') } {
+                            $pName = if ($params -and $params.process) { [string]$params.process } else { $null }
+                            $tSub = if ($params -and $params.title) { [string]$params.title } else { $null }
+                            $target = if ($params -and $params.target) { [string]$params.target } elseif ($params -and $params.automationId) { [string]$params.automationId } else { $null }
+                            if ($target -and $target -match '^\s*(-?\d+)\s*,\s*(-?\d+)\s*$') {
+                                $cx = [int]$Matches[1]; $cy = [int]$Matches[2]
+                                [FaberWinAgent.NativeBridge]::ClickAt($cx, $cy)
+                                $res = [ordered]@{ ok = $true; action = 'tap'; method = 'coords'; x = $cx; y = $cy }
+                            } elseif ($target) {
+                                $m = [FaberWinAgent.NativeBridge]::InvokeTarget($target, $pName, $tSub)
+                                $res = [ordered]@{ ok = $true; action = 'tap'; target = $target; method = $m }
+                            } elseif ($params -and $null -ne $params.x -and $null -ne $params.y) {
+                                $cx = [int]$params.x; $cy = [int]$params.y
+                                [FaberWinAgent.NativeBridge]::ClickAt($cx, $cy)
+                                $res = [ordered]@{ ok = $true; action = 'tap'; method = 'coords'; x = $cx; y = $cy }
+                            } else {
+                                throw "tap requires target or x/y."
+                            }
+                        }
+                        'type' {
+                            if (-not $params -or $null -eq $params.text) { throw "type requires text." }
+                            $pName = if ($params.process) { [string]$params.process } else { $null }
+                            $tSub = if ($params.title) { [string]$params.title } else { $null }
+                            $target = if ($params.target) { [string]$params.target } elseif ($params.automationId) { [string]$params.automationId } else { $null }
+                            $m = [FaberWinAgent.NativeBridge]::TypeIntoTarget($target, [string]$params.text, $pName, $tSub)
+                            $res = [ordered]@{ ok = $true; action = 'type'; method = $m }
+                        }
+                        'key' {
+                            if (-not $params -or -not $params.name) { throw "key requires name." }
+                            [FaberWinAgent.NativeBridge]::SendVirtualKey([string]$params.name)
+                            $res = [ordered]@{ ok = $true; action = 'key'; name = [string]$params.name }
+                        }
+                        'theme' {
+                            $mode = if ($params -and $params.mode) { ([string]$params.mode).Trim().ToLowerInvariant() } else { '' }
+                            if ($mode -notin @('light', 'dark')) { throw "Invalid theme '$mode'." }
+                            $regPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+                            if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+                            $value = if ($mode -eq 'light') { 1 } else { 0 }
+                            Set-ItemProperty -Path $regPath -Name 'AppsUseLightTheme' -Value $value -Type DWord
+                            Set-ItemProperty -Path $regPath -Name 'SystemUsesLightTheme' -Value $value -Type DWord
+                            [FaberWinAgent.NativeBridge]::BroadcastThemeChange()
+                            $res = [ordered]@{ ok = $true; theme = $mode }
+                        }
+                        'shutdown' {
+                            return @{
+                                json = (([ordered]@{ jsonrpc = '2.0'; id = $id; result = [ordered]@{ ok = $true; shuttingDown = $true } }) | ConvertTo-Json -Depth 16 -Compress)
+                                stop = $true
+                            }
+                        }
+                        default {
+                            return @{
+                                json = (([ordered]@{ jsonrpc = '2.0'; id = $id; error = [ordered]@{ code = -32601; message = "Unknown method '$method'"; errorCode = 'PROTOCOL_ERROR' } }) | ConvertTo-Json -Depth 16 -Compress)
+                                stop = $false
+                            }
+                        }
+                    }
+                    return @{
+                        json = (([ordered]@{ jsonrpc = '2.0'; id = $id; result = $res }) | ConvertTo-Json -Depth 64 -Compress)
+                        stop = $false
+                    }
+                } catch {
+                    return @{
+                        json = (([ordered]@{ jsonrpc = '2.0'; id = $id; error = [ordered]@{ code = -32002; message = $_.Exception.Message; errorCode = 'GUEST_ERROR' } }) | ConvertTo-Json -Depth 16 -Compress)
+                        stop = $false
+                    }
+                }
+            }
+
+            if ($parsed.Options.ContainsKey('pipe')) {
+                $rawPipe = [string]$parsed.Options['pipe']
+                $pipeName = if ($rawPipe -like '\\.\pipe\*') { $rawPipe.Substring(9) } else { $rawPipe }
+                if ([string]::IsNullOrWhiteSpace($pipeName) -or $pipeName.Contains('..') -or -not ($pipeName -match '^[A-Za-z0-9._-]+$')) {
+                    Fail-Agent "Invalid named pipe name '$rawPipe'."
+                }
+                while ($true) {
+                    $pipe = New-Object System.IO.Pipes.NamedPipeServerStream($pipeName, [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::CurrentUserOnly)
+                    try {
+                        $pipe.WaitForConnection()
+                        $reader = New-Object System.IO.StreamReader($pipe, [System.Text.Encoding]::UTF8, $false, 65536, $true)
+                        $writer = New-Object System.IO.StreamWriter($pipe, (New-Object System.Text.UTF8Encoding($false)), 65536, $true)
+                        $writer.AutoFlush = $true
+                        $stopServer = $false
+                        while ($null -ne ($line = $reader.ReadLine())) {
+                            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                            $out = & $dispatchRpcLine $line
+                            $writer.WriteLine($out.json)
+                            if ($out.stop) { $stopServer = $true; break }
+                        }
+                        if ($stopServer) { break }
+                    } finally {
+                        $pipe.Dispose()
+                    }
+                }
+                exit 0
+            }
+
+            while ($null -ne ($line = [Console]::In.ReadLine())) {
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                $out = & $dispatchRpcLine $line
+                [Console]::Out.WriteLine($out.json)
+                if ($out.stop) { break }
+            }
+            exit 0
+        }
+
         default {
             Fail-Agent "Unknown command '$cmd'."
         }

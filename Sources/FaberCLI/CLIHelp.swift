@@ -213,6 +213,9 @@ extension CLIParser {
               faber vm setup <ios|android|harmony> [--name <id>] [--image <path>] [--dry-run] [--json]
               faber vm start <macos|linux|windows> [--name <vm>] [--json]
               faber vm stop <macos|linux|windows> [--name <vm>] [--json]
+              faber vm helpers status [--platform <macos|windows|android|harmony>] [--json]
+              faber vm helpers ping <macos|windows|android|harmony> [--socket <path>] [--host <host>] [--port <n>] [--device <id>] [--timeout-ms <n>] [--json]
+              faber vm helpers drain [--platform <macos|windows|android|harmony>] [--json]
 
             Manages local-first isolated VMs on the current Mac (Tart/VZ for macOS,
             QEMU+HVF for GNOME, KDE and Windows 11 ARM64 with official

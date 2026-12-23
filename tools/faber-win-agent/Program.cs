@@ -27,7 +27,7 @@ public static class Program
                 version = AgentVersion,
                 commands = new[]
                 {
-                    "health", "status", "start", "stop", "open", "launch", "navigate",
+                    "health", "status", "serve", "start", "stop", "open", "launch", "navigate",
                     "capture", "tap", "click", "type", "key", "input", "theme", "ax-tree", "inspect-tree",
                 },
             });
@@ -48,6 +48,7 @@ public static class Program
             return command switch
             {
                 "health" or "status" => HandleStatus(),
+                "serve" => ServeMode.Run(rest, AgentVersion),
                 "start" => HandleStart(rest),
                 "stop" => HandleStop(rest),
                 "open" => HandleOpen(rest),

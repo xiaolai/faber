@@ -54,9 +54,17 @@ public struct DesktopObservationDriver: NativeObservationDriver {
 
     private let executor: any RuntimeCommandExecutor
     private let dpiCache = DPICache()
+    private let macOSWarmPool: MacOSGuestDaemonPool
+    private let windowsWarmPool: WindowsAgentPipePool
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        macOSWarmPool: MacOSGuestDaemonPool = .shared,
+        windowsWarmPool: WindowsAgentPipePool = .shared
+    ) {
         self.executor = executor
+        self.macOSWarmPool = macOSWarmPool
+        self.windowsWarmPool = windowsWarmPool
     }
 
     public func close(_ session: LiveSession) {
@@ -80,6 +88,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         let scale: Double
         switch session.platform {
         case .macos:
+            if let warmPNG = tryMacOSWarmCapture(session) {
+                return NativeFrame(png: warmPNG, scale: 1, captureKind: .sampledPreview)
+            }
             let macCommand = try mac(session, ["capture", "--backend", "screencapturekit", "--output", "-"])
             if remoteHost(session) != nil {
                 let png: Data
@@ -109,6 +120,11 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 host: remoteHost(session), logicalSize: true)
             scale = 1 // grim -s 1 matches AT-SPI layout coordinates.
         case .windows:
+            if let warmPNG = tryWindowsWarmCapture(session) {
+                let target = try windows(session)
+                let winScale = try dpi(target, session: session)
+                return NativeFrame(png: warmPNG, scale: winScale, captureKind: .sampledPreview)
+            }
             let target = try windows(session)
             scale = try dpi(target, session: session)
             command = try WindowsLiveAdapter().buildCaptureCommand(
@@ -136,6 +152,11 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         let title = session.metadata["windowTitle"]
         switch session.platform {
         case .macos:
+            if let warmTree = tryMacOSWarmTree(session, maxDepth: 16) {
+                root = warmTree
+                scale = 1
+                break
+            }
             let command = try mac(session, ["ax-tree", "--max-depth", "16"] + bundleArguments(session))
             if remoteHost(session) != nil {
                 if let guestOutput = try? run(command),
@@ -166,6 +187,12 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 return root.children.map { node($0, scale: scale, fontCJKVerified: root.fontCJKVerified) }
             }
         case .windows:
+            if let warmTree = tryWindowsWarmTree(session, process: process, title: title, maxDepth: 16) {
+                let target = try windows(session)
+                scale = try dpi(target, session: session)
+                root = warmTree
+                break
+            }
             let target = try windows(session)
             scale = try dpi(target, session: session)
             let command = try WindowsLiveAdapter().buildAXTreeCommand(
@@ -213,12 +240,18 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         let command: RuntimeCommandSpec
         switch session.platform {
         case .macos:
+            if try tryMacOSWarmSend(action, session: session) {
+                return
+            }
             let payload = try macInput(action)
             command = try mac(session, ["input", payload] + bundleArguments(session))
         case .linux:
             command = try LinuxLiveAdapter().buildInputCommand(
                 instance: lima(session), action: scaled(mappedAction, by: 1), host: remoteHost(session))
         case .windows:
+            if try tryWindowsWarmSend(mappedAction, session: session) {
+                return
+            }
             let target = try windows(session)
             let scale: Double
             switch mappedAction {
@@ -648,6 +681,200 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             rowGroup: item.rowGroup, visible: visible, fontSizePt: item.fontSizePt,
             fgColor: item.fgColor, bgColor: item.bgColor, fontCJKVerified: verified,
             toggleState: resolvedToggleState)
+    }
+
+    // MARK: - Opt-In Warm Guest Fast Paths (Phase 2 #356)
+
+    private func windowsWarmEndpoint(for session: LiveSession) throws -> WindowsAgentEndpoint? {
+        if let sock = session.metadata["winAgentSocket"]?.trimmingCharacters(in: .whitespacesAndNewlines), !sock.isEmpty {
+            return .namedPipe(path: sock)
+        }
+        if let portRaw = session.metadata["winAgentPort"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !portRaw.isEmpty,
+           let port = UInt16(portRaw), port > 0 {
+            let host = session.metadata["winAgentHost"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "127.0.0.1"
+            guard WarmGuestPOSIX.isLoopbackHost(host) else {
+                throw WarmGuestError(
+                    code: .hostIsolationRefused,
+                    platform: .windows,
+                    message: "Refused non-loopback winAgentHost '\(host)'."
+                )
+            }
+            return .tcpLoopback(host: host, port: port)
+        }
+        return nil
+    }
+
+    private func tryMacOSWarmCapture(_ session: LiveSession) -> Data? {
+        guard let sock = session.metadata["guestSocket"], !sock.isEmpty else { return nil }
+        guard faber_observe_desktop_mac_v1(session.metadata["allowHostWindow"] == "1", session.metadata["mode"] == "local-window") else {
+            return nil
+        }
+        do {
+            let mode = try MacOSGuestDaemonPool.resolveTransport(for: session)
+            let (resp, _) = try macOSWarmPool.call(mode: mode, method: "capture", timeout: 10.0, mutating: false)
+            guard let b64 = resp.result?.objectValue?["base64"]?.stringValue,
+                  let png = Data(base64Encoded: b64),
+                  png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                macOSWarmPool.recordFallback(reason: "Warm macOS capture returned invalid PNG payload.")
+                return nil
+            }
+            return png
+        } catch let err as WarmGuestError {
+            macOSWarmPool.recordFallback(reason: err.message)
+            return nil
+        } catch {
+            macOSWarmPool.recordFallback(reason: error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func tryMacOSWarmTree(_ session: LiveSession, maxDepth: Int) -> LiveAXNode? {
+        guard let sock = session.metadata["guestSocket"], !sock.isEmpty else { return nil }
+        guard faber_observe_desktop_mac_v1(session.metadata["allowHostWindow"] == "1", session.metadata["mode"] == "local-window") else {
+            return nil
+        }
+        do {
+            let mode = try MacOSGuestDaemonPool.resolveTransport(for: session)
+            var params: [String: WarmGuestJSONValue] = ["maxDepth": .init(.int(Int64(maxDepth)))]
+            if let bid = session.metadata["bundleId"], !bid.isEmpty {
+                params["bundleId"] = .init(.string(try RuntimeInputSanitizer.validateBundleIdentifier(bid)))
+            }
+            let (resp, _) = try macOSWarmPool.call(mode: mode, method: "ax-tree", params: params, timeout: 10.0, mutating: false)
+            guard let treeVal = resp.result?.objectValue?["tree"] ?? resp.result else {
+                macOSWarmPool.recordFallback(reason: "Warm macOS ax-tree missing tree payload.")
+                return nil
+            }
+            return try MacOSLiveAdapter.parseAXTreeJSON(treeVal.dataRepresentation(), maxDepth: maxDepth)
+        } catch let err as WarmGuestError {
+            macOSWarmPool.recordFallback(reason: err.message)
+            return nil
+        } catch {
+            macOSWarmPool.recordFallback(reason: error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func tryMacOSWarmSend(_ action: LiveInputAction, session: LiveSession) throws -> Bool {
+        guard let sock = session.metadata["guestSocket"], !sock.isEmpty else { return false }
+        guard faber_observe_desktop_mac_v1(session.metadata["allowHostWindow"] == "1", session.metadata["mode"] == "local-window") else {
+            throw LiveRuntimeError.invalidInput("Desktop inspection requires an isolated macOS guest.")
+        }
+        let resolved = try scaled(action, by: 1)
+        var params: [String: WarmGuestJSONValue] = ["action": .init(.string(resolved.actionName))]
+        switch resolved {
+        case .tap(let x?, let y?, _):
+            params["x"] = .init(.string(String(x)))
+            params["y"] = .init(.string(String(y)))
+        case .type(let text, _):
+            params["text"] = .init(.string(text))
+        case .key(let name):
+            params["key"] = .init(.string(name))
+        case .swipe(let x1, let y1, let x2, let y2, let duration):
+            params["x1"] = .init(.string(String(x1)))
+            params["y1"] = .init(.string(String(y1)))
+            params["x2"] = .init(.string(String(x2)))
+            params["y2"] = .init(.string(String(y2)))
+            params["durationMs"] = .init(.string(String(duration ?? 200)))
+        default:
+            throw LiveRuntimeError.invalidInput("Unsupported macOS guest input.")
+        }
+        if let bid = session.metadata["bundleId"], !bid.isEmpty {
+            params["bundleId"] = .init(.string(try RuntimeInputSanitizer.validateBundleIdentifier(bid)))
+        }
+        let mode = try MacOSGuestDaemonPool.resolveTransport(for: session)
+        do {
+            _ = try macOSWarmPool.call(mode: mode, method: "input", params: params, timeout: 10.0, mutating: true)
+            return true
+        } catch let err as WarmGuestError {
+            // Never fall back or retry once a mutating frame might have reached the guest.
+            if err.code == .helperUnavailable {
+                macOSWarmPool.recordFallback(reason: err.message)
+                return false
+            }
+            throw err
+        }
+    }
+
+    private func tryWindowsWarmCapture(_ session: LiveSession) -> Data? {
+        guard let endpoint = try? windowsWarmEndpoint(for: session) else { return nil }
+        do {
+            let (resp, _) = try windowsWarmPool.call(endpoint: endpoint, method: "capture", timeout: 10.0, mutating: false)
+            guard let b64 = resp.result?.objectValue?["base64"]?.stringValue,
+                  let png = Data(base64Encoded: b64),
+                  png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
+                windowsWarmPool.recordFallback(reason: "Warm Windows capture returned invalid PNG payload.")
+                return nil
+            }
+            return png
+        } catch let err as WarmGuestError {
+            windowsWarmPool.recordFallback(reason: err.message)
+            return nil
+        } catch {
+            windowsWarmPool.recordFallback(reason: error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func tryWindowsWarmTree(_ session: LiveSession, process: String?, title: String?, maxDepth: Int) -> LiveAXNode? {
+        guard let endpoint = try? windowsWarmEndpoint(for: session) else { return nil }
+        do {
+            var params: [String: WarmGuestJSONValue] = ["maxDepth": .init(.int(Int64(maxDepth)))]
+            if let process, !process.isEmpty { params["process"] = .init(.string(process)) }
+            if let title, !title.isEmpty { params["title"] = .init(.string(title)) }
+            let (resp, _) = try windowsWarmPool.call(endpoint: endpoint, method: "ax-tree", params: params, timeout: 10.0, mutating: false)
+            guard let result = resp.result else {
+                windowsWarmPool.recordFallback(reason: "Warm Windows ax-tree missing payload.")
+                return nil
+            }
+            return try WindowsLiveAdapter.parseAXTreeJSON(result.dataRepresentation())
+        } catch let err as WarmGuestError {
+            windowsWarmPool.recordFallback(reason: err.message)
+            return nil
+        } catch {
+            windowsWarmPool.recordFallback(reason: error.localizedDescription)
+            return nil
+        }
+    }
+
+    private func tryWindowsWarmSend(_ action: LiveInputAction, session: LiveSession) throws -> Bool {
+        guard let endpoint = try windowsWarmEndpoint(for: session) else { return false }
+        let target = try windows(session)
+        let winScale: Double
+        switch action {
+        case .tap, .swipe: winScale = try dpi(target, session: session)
+        case .posture:
+            dpiCache.invalidate(sessionId: session.sessionId)
+            return false
+        default: winScale = 1
+        }
+        let resolved = try scaled(action, by: winScale)
+        let method: String
+        var params: [String: WarmGuestJSONValue] = [:]
+        switch resolved {
+        case .tap(let x?, let y?, _):
+            method = "tap"
+            params["x"] = .init(.int(Int64(x.rounded())))
+            params["y"] = .init(.int(Int64(y.rounded())))
+        case .type(let text, _):
+            method = "type"
+            params["text"] = .init(.string(text))
+        case .key(let name):
+            method = "key"
+            params["name"] = .init(.string(name))
+        default:
+            return false
+        }
+        do {
+            _ = try windowsWarmPool.call(endpoint: endpoint, method: method, params: params, timeout: 10.0, mutating: true)
+            return true
+        } catch let err as WarmGuestError {
+            if err.code == .helperUnavailable {
+                windowsWarmPool.recordFallback(reason: err.message)
+                return false
+            }
+            throw err
+        }
     }
 
     private func unsupported(_ session: LiveSession) -> LiveRuntimeError {

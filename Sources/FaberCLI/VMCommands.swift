@@ -22,6 +22,21 @@ enum VMSubcommand: Equatable, Sendable {
     )
     case start(platform: LivePlatform, name: String?, json: Bool)
     case stop(platform: LivePlatform, name: String?, json: Bool)
+    case helpers(VMHelpersSubcommand)
+}
+
+enum VMHelpersSubcommand: Equatable, Sendable {
+    case status(platform: WarmGuestPlatform?, json: Bool)
+    case ping(
+        platform: WarmGuestPlatform,
+        socketPath: String?,
+        host: String?,
+        port: UInt16?,
+        device: String?,
+        timeoutMs: Int,
+        json: Bool
+    )
+    case drain(platform: WarmGuestPlatform?, json: Bool)
 }
 
 // MARK: - VM Command Handlers
@@ -32,7 +47,7 @@ enum VMCommands {
         switch subcommand {
         case .start: operation = (true, false, false)
         case .setup(_, _, _, _, _, _, let resolveOnly, _, _, _): operation = (false, true, resolveOnly)
-        case .status, .list, .stop: operation = (false, false, false)
+        case .status, .list, .stop, .helpers: operation = (false, false, false)
         }
         let reserve = faber_cmd_vm_v1(operation.start, operation.setup, operation.resolve)
         let vmManager: LocalVMManager
@@ -129,6 +144,115 @@ enum VMCommands {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+
+        case .helpers(let helpersSub):
+            return try runHelpers(helpersSub)
+        }
+    }
+
+    static func runHelpers(_ sub: VMHelpersSubcommand, registry: WarmGuestHelperRegistry = .shared) throws -> CLIOutput {
+        switch sub {
+        case .status(let platform, let json):
+            let report = registry.report(platform: platform)
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(report) + "\n", stderr: "", exitCode: 0)
+            }
+            var lines = ["Faber Warm Guest Helpers (protocol=\(report.protocolVersion), isolation=\(report.isolationPolicy))"]
+            for h in report.helpers {
+                lines.append("  [\(h.platform.rawValue)] \(h.helperBinary) (\(h.mode)): available=\(h.available ? "yes" : "no") pooled=\(h.pooledConnections) hits=\(h.hits) misses=\(h.misses) reconnects=\(h.reconnects) fallbacks=\(h.fallbacks) errors=\(h.errors) outcomeUnknown=\(h.outcomeUnknownCount)")
+                if let rem = h.remediation, !h.available {
+                    lines.append("      next: \(rem)")
+                }
+            }
+            return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+
+        case .drain(let platform, let json):
+            let receipt = registry.drain(platform: platform)
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 0)
+            }
+            let names = receipt.drainedPlatforms.map(\.rawValue).joined(separator: ",")
+            return CLIOutput(stdout: "Drained warm guest helper pool(s) [\(names)]: closed \(receipt.closedConnections) connection(s).\n", stderr: "", exitCode: 0)
+
+        case .ping(let platform, let socketPath, let host, let port, let device, let timeoutMs, let json):
+            let timeout = max(0.05, Double(timeoutMs) / 1000.0)
+            let receipt: WarmGuestPingReceipt
+            switch platform {
+            case .macos:
+                let mode: MacOSGuestTransportMode
+                if let socketPath, !socketPath.isEmpty {
+                    mode = .unixSocket(path: socketPath)
+                } else if let host, !host.isEmpty, host != "local" {
+                    let guestSpec = RuntimeCommandSpec(executable: QualifiedDesktopDrivers.guestBinary, arguments: ["--serve", "--stdio"])
+                    mode = .stdio(command: try SSHCommandBuilder.wrap(guestSpec, host: host))
+                } else {
+                    receipt = WarmGuestPingReceipt(
+                        ok: false,
+                        platform: .macos,
+                        transport: "unix-socket",
+                        latencyMs: 0,
+                        errorCode: .hostIsolationRefused,
+                        detail: "Refused unisolated local macOS guest ping without --socket <path> or --host <ssh>.",
+                        remediation: WarmGuestPlatform.macos.setupRemediation
+                    )
+                    if json {
+                        return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 1)
+                    }
+                    return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: 1)
+                }
+                receipt = MacOSGuestDaemonPool.shared.ping(mode: mode, timeout: timeout)
+
+            case .windows:
+                let endpoint: WindowsAgentEndpoint
+                if let socketPath, !socketPath.isEmpty {
+                    endpoint = .namedPipe(path: socketPath)
+                } else if let port {
+                    let resolvedHost = host ?? "127.0.0.1"
+                    endpoint = .tcpLoopback(host: resolvedHost, port: port)
+                } else if let host, !host.isEmpty, host != "local" {
+                    let spec = try WindowsLiveAdapter().buildAgentCommand(args: ["serve", "--stdio"], host: host)
+                    endpoint = .stdio(command: spec)
+                } else {
+                    receipt = WarmGuestPingReceipt(
+                        ok: false,
+                        platform: .windows,
+                        transport: "named-pipe-or-loopback",
+                        latencyMs: 0,
+                        errorCode: .helperUnavailable,
+                        detail: "Windows warm helper ping requires --socket <path>, loopback --port <n>, or --host <ssh>.",
+                        remediation: WarmGuestPlatform.windows.setupRemediation
+                    )
+                    if json {
+                        return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 1)
+                    }
+                    return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: 1)
+                }
+                receipt = WindowsAgentPipePool.shared.ping(endpoint: endpoint, timeout: timeout)
+
+            case .android, .harmony:
+                guard let device, !device.isEmpty else {
+                    receipt = WarmGuestPingReceipt(
+                        ok: false,
+                        platform: platform,
+                        transport: platform.defaultTransportMode,
+                        latencyMs: 0,
+                        errorCode: .invalidRequest,
+                        detail: "\(platform.rawValue) multiplexed shell ping requires --device <serial-or-target>.",
+                        remediation: platform.setupRemediation
+                    )
+                    if json {
+                        return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: 1)
+                    }
+                    return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: 1)
+                }
+                let target = try MobileShellTarget(platform: platform, device: device, host: host)
+                receipt = MobileShellPool.shared.ping(target: target, timeout: timeout)
+            }
+            if json {
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
+            let suffix = receipt.remediation.map { " -> next: \($0)" } ?? ""
+            return CLIOutput(stdout: "[\(receipt.platform.rawValue)] \(receipt.ok ? "pong" : "failed") (\(String(format: "%.1f", receipt.latencyMs)) ms): \(receipt.detail)\(suffix)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
         }
     }
 }
@@ -342,8 +466,136 @@ extension CLIParser {
             }
             return .vm(.stop(platform: resolvedPlatform, name: name, json: json))
 
+        case "helpers":
+            return try parseVMHelpers(rest)
+
         default:
-            throw CLIError.usage("Unknown 'vm' subcommand '\(sub)'. Valid subcommands: status, list, setup, start, stop.")
+            throw CLIError.usage("Unknown 'vm' subcommand '\(sub)'. Valid subcommands: status, list, setup, start, stop, helpers.")
+        }
+    }
+
+    private static func parseWarmGuestPlatform(_ raw: String) throws -> WarmGuestPlatform {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if normalized == "harmonyos" { return .harmony }
+        guard let parsed = WarmGuestPlatform(rawValue: normalized) else {
+            throw CLIError.usage("Unknown warm helper platform '\(raw)'. Expected: macos, windows, android, harmony.")
+        }
+        return parsed
+    }
+
+    private static func parseVMHelpers(_ args: [String]) throws -> CLICommand {
+        guard let sub = args.first else {
+            return .vm(.helpers(.status(platform: nil, json: false)))
+        }
+        let rest = Array(args.dropFirst())
+        switch sub {
+        case "-h", "--help", "help":
+            return .help(subcommand: "vm")
+
+        case "status":
+            var platform: WarmGuestPlatform?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "vm")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg), flag == "--platform" || flag == "-p" {
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    platform = try parseWarmGuestPlatform(raw)
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'vm helpers status'.")
+                }
+            }
+            return .vm(.helpers(.status(platform: platform, json: json)))
+
+        case "drain":
+            var platform: WarmGuestPlatform?
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "vm")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg), flag == "--platform" || flag == "-p" {
+                    let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    platform = try parseWarmGuestPlatform(raw)
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'vm helpers drain'.")
+                }
+            }
+            return .vm(.helpers(.drain(platform: platform, json: json)))
+
+        case "ping":
+            var platform: WarmGuestPlatform?
+            var socketPath: String?
+            var host: String?
+            var port: UInt16?
+            var device: String?
+            var timeoutMs = 5000
+            var json = false
+            var i = 0
+            while i < rest.count {
+                let arg = rest[i]
+                if arg == "-h" || arg == "--help" {
+                    return .help(subcommand: "vm")
+                } else if arg == "--json" {
+                    json = true
+                    i += 1
+                } else if let (flag, inlineValue) = splitFlag(arg) {
+                    switch flag {
+                    case "--platform", "-p":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        platform = try parseWarmGuestPlatform(raw)
+                    case "--socket":
+                        socketPath = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--host":
+                        host = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--port":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = UInt16(raw), parsed > 0 else {
+                            throw CLIError.usage("Invalid --port '\(raw)': expected 1...65535.")
+                        }
+                        port = parsed
+                    case "--device":
+                        device = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                    case "--timeout-ms":
+                        let raw = try consumeValue(flag: flag, inlineValue: inlineValue, args: rest, index: &i)
+                        guard let parsed = Int(raw), (50...60_000).contains(parsed) else {
+                            throw CLIError.usage("Invalid --timeout-ms '\(raw)': expected 50...60000.")
+                        }
+                        timeoutMs = parsed
+                    default:
+                        throw CLIError.usage("Unknown option '\(flag)' for 'vm helpers ping'.")
+                    }
+                } else if platform == nil {
+                    platform = try parseWarmGuestPlatform(arg)
+                    i += 1
+                } else {
+                    throw CLIError.usage("Unexpected argument '\(arg)' for 'vm helpers ping'.")
+                }
+            }
+            guard let resolvedPlatform = platform else {
+                throw CLIError.usage("Missing required <macos|windows|android|harmony> argument for 'vm helpers ping'.")
+            }
+            return .vm(.helpers(.ping(
+                platform: resolvedPlatform,
+                socketPath: socketPath,
+                host: host,
+                port: port,
+                device: device,
+                timeoutMs: timeoutMs,
+                json: json
+            )))
+
+        default:
+            throw CLIError.usage("Unknown 'vm helpers' subcommand '\(sub)'. Valid subcommands: status, ping, drain.")
         }
     }
 

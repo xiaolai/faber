@@ -9,6 +9,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
     public static let scrcpyVersion = "5.1"
     private let executor: any RuntimeCommandExecutor
     private let ios: IOSLiveAdapter
+    private let mobileShellPool: MobileShellPool
     private func android(_ session: LiveSession) -> AndroidLiveAdapter {
         .init(executor: executor, adbExecutable: session.metadata["adb"])
     }
@@ -33,10 +34,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        harmonyDeployedDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Huawei/Emulator/deployed")
+        harmonyDeployedDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Huawei/Emulator/deployed"),
+        mobileShellPool: MobileShellPool = .shared
     ) {
         self.executor = executor
         self.harmonyDeployedDirectory = harmonyDeployedDirectory
+        self.mobileShellPool = mobileShellPool
         ios = .init(executor: executor)
         harmony = .init(executor: executor)
     }
@@ -65,6 +68,38 @@ public final class MobileObservationDriver: NativeObservationDriver {
         String(decoding: try run(command), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private func multiplexedTarget(_ session: LiveSession, device: String) -> MobileShellTarget? {
+        guard session.metadata["multiplexShell"] == "1" else { return nil }
+        let platform: WarmGuestPlatform
+        let executable: String?
+        switch session.platform {
+        case .android:
+            platform = .android
+            executable = session.metadata["adb"]
+        case .harmony:
+            platform = .harmony
+            executable = session.metadata["hdc"]
+        default:
+            return nil
+        }
+        return try? MobileShellTarget(platform: platform, device: device, executable: executable, host: session.host)
+    }
+
+    private func shellTextOrFallback(_ session: LiveSession, device: String, shellCommand: String, fallback: RuntimeCommandSpec) throws -> String {
+        if let target = multiplexedTarget(session, device: device) {
+            do {
+                let res = try mobileShellPool.execute(target: target, command: shellCommand, timeout: 10.0, mutating: false)
+                guard res.exitCode == 0 else {
+                    throw LiveRuntimeError.ioFailed("Mobile guest command failed (exit \(res.exitCode)).")
+                }
+                return res.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch let err as WarmGuestError {
+                mobileShellPool.recordFallback(platform: target.platform, reason: err.message)
+            }
+        }
+        return try text(fallback)
+    }
+
     private func bound(_ session: LiveSession) throws -> String {
         let unavailable = LiveRuntimeError.invalidInput("A matching isolated simulator or emulator is required.")
         let local = session.host == "local"
@@ -88,7 +123,11 @@ public final class MobileObservationDriver: NativeObservationDriver {
                 do {
                     let name = try text(android(session).buildADBCommand(device: device, args: ["emu", "avd", "name"], host: nil))
                     let matched = AndroidLiveAdapter.runningAVDName(name) == avd
-                    let booted = matched ? try text(android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)) == "1" : false
+                    let booted = matched ? try shellTextOrFallback(
+                        session, device: device,
+                        shellCommand: "getprop sys.boot_completed",
+                        fallback: android(session).buildADBCommand(device: device, args: ["shell", "getprop", "sys.boot_completed"], host: nil)
+                    ) == "1" : false
                     guard faber_observe_avd_verified_v1(matched, booted) else {
                         invalidateMetadata(sessionId: session.sessionId)
                         throw unavailable
@@ -367,9 +406,14 @@ public final class MobileObservationDriver: NativeObservationDriver {
             if session.posture == .unfolded || session.posture == .halfOpen {
                 let xml = String(decoding: tree.prefix(1024), as: UTF8.self)
                 if let rotation = xml.firstMatch(of: /<hierarchy[^>]*rotation="([0-3])"/).flatMap({ Int($0.1) }),
-                   let info = try? text(android(session).buildADBCommand(device: device,
-                        args: ["shell", "settings", "get", "global", "display_features"], host: nil)),
-                   let size = try? text(android(session).buildADBCommand(device: device, args: ["shell", "wm", "size"], host: nil)) {
+                   let info = try? shellTextOrFallback(
+                        session, device: device,
+                        shellCommand: "settings get global display_features",
+                        fallback: android(session).buildADBCommand(device: device, args: ["shell", "settings", "get", "global", "display_features"], host: nil)),
+                   let size = try? shellTextOrFallback(
+                        session, device: device,
+                        shellCommand: "wm size",
+                        fallback: android(session).buildADBCommand(device: device, args: ["shell", "wm", "size"], host: nil)) {
                     feature = Self.foldingFeature(info, size: size, rotation: rotation, scale: factor)
                 }
             }
@@ -489,7 +533,22 @@ public final class MobileObservationDriver: NativeObservationDriver {
             if session.platform == .android { _ = try android(session).input(action: mapped, session: session) }
             else { _ = try harmony.input(action: mapped, session: session) }
         } else if session.platform == .android {
-            _ = try run(android(session).buildInputCommand(device: device, action: mapped, host: nil))
+            let spec = try android(session).buildInputCommand(device: device, action: mapped, host: nil)
+            if let shellIdx = spec.arguments.firstIndex(of: "shell"),
+               let target = multiplexedTarget(session, device: device) {
+                let shellCmd = spec.arguments.dropFirst(shellIdx + 1).joined(separator: " ")
+                do {
+                    let res = try mobileShellPool.execute(target: target, command: shellCmd, timeout: 10.0, mutating: true)
+                    guard res.exitCode == 0 else {
+                        throw LiveRuntimeError.ioFailed("Mobile guest command failed (exit \(res.exitCode)).")
+                    }
+                    return
+                } catch let err as WarmGuestError {
+                    if err.code != .helperUnavailable { throw err }
+                    mobileShellPool.recordFallback(platform: .android, reason: err.message)
+                }
+            }
+            _ = try run(spec)
         } else if case .type(let text, _) = mapped {
             func focused(_ node: LiveAXNode) -> LiveAXBounds? {
                 if node.hasKeyboardFocus && node.isEnabled && node.bounds.isVisible { return node.bounds }

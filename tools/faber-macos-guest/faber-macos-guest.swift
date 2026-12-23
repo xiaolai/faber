@@ -851,6 +851,508 @@ func printLogTail(pid: pid_t) throws {
     for line in tail.reversed() { print(line) }
 }
 
+// MARK: - Warm Guest Daemon (`--serve`: Unix Socket / Stdio / Vsock JSON-RPC 2.0)
+
+final class WarmGuestState: @unchecked Sendable {
+    struct CachedApp {
+        let app: NSRunningApplication
+        let launchGeneration: String
+        let axElement: AXUIElement
+    }
+
+    private let lock = NSLock()
+    private var appCache: [String: CachedApp] = [:]
+    private var cachedDisplay: SCDisplay?
+    private var cachedFilter: SCContentFilter?
+    private var cachedDisplayID: CGDirectDisplayID = 0
+    private var cachedDisplayAt: Date = .distantPast
+    private let displayCacheTTL: TimeInterval = 5.0
+    private var requestsServed: UInt64 = 0
+    private let startedAt = ISO8601DateFormatter().string(from: Date())
+
+    func resolveWarmApp(bundleId: String?) -> Result<(app: NSRunningApplication, ax: AXUIElement?), TargetResolutionError> {
+        if let bundleId, !bundleId.isEmpty {
+            let cached: CachedApp? = lock.withLock { appCache[bundleId] }
+            if let cached,
+               !cached.app.isTerminated,
+               isPIDAlive(cached.app.processIdentifier),
+               launchGenerationToken(for: cached.app) == cached.launchGeneration {
+                // Confirm still single PID for the bundle (no silent ambiguity).
+                let all = activeRunningApps(bundleId: bundleId)
+                if all.count == 1 && all[0].processIdentifier == cached.app.processIdentifier {
+                    return .success((cached.app, cached.axElement))
+                }
+                lock.withLock { _ = appCache.removeValue(forKey: bundleId) }
+                if all.isEmpty { return .failure(.notRunning(bundleId)) }
+                if all.count > 1 { return .failure(.ambiguousPID(bundleId, all.map(\.processIdentifier).sorted())) }
+                let fresh = all[0]
+                let el = AXUIElementCreateApplication(fresh.processIdentifier)
+                lock.withLock {
+                    appCache[bundleId] = CachedApp(app: fresh, launchGeneration: launchGenerationToken(for: fresh), axElement: el)
+                }
+                return .success((fresh, el))
+            }
+            switch resolveSingleTargetApp(bundleId: bundleId) {
+            case .success(let app):
+                let el = AXUIElementCreateApplication(app.processIdentifier)
+                lock.withLock {
+                    appCache[bundleId] = CachedApp(app: app, launchGeneration: launchGenerationToken(for: app), axElement: el)
+                }
+                return .success((app, el))
+            case .failure(let err):
+                lock.withLock { _ = appCache.removeValue(forKey: bundleId) }
+                return .failure(err)
+            }
+        }
+        return resolveSingleTargetApp(bundleId: nil).map { ($0, nil) }
+    }
+
+    func invalidate(bundleId: String?) {
+        lock.withLock {
+            if let bundleId, !bundleId.isEmpty {
+                appCache.removeValue(forKey: bundleId)
+            } else {
+                appCache.removeAll()
+            }
+        }
+    }
+
+    func captureWarmPNGData() -> (png: Data, width: Int, height: Int)? {
+        let group = DispatchGroup()
+        final class ResultBox: @unchecked Sendable {
+            var value: (Data, Int, Int)?
+        }
+        let box = ResultBox()
+        group.enter()
+        Task.detached {
+            defer { group.leave() }
+            let mainID = CGMainDisplayID()
+            let cachedPair: (SCDisplay, SCContentFilter)? = self.lock.withLock {
+                guard let disp = self.cachedDisplay,
+                      let filter = self.cachedFilter,
+                      self.cachedDisplayID == mainID,
+                      Date().timeIntervalSince(self.cachedDisplayAt) < self.displayCacheTTL else {
+                    return nil
+                }
+                return (disp, filter)
+            }
+            do {
+                let display: SCDisplay
+                let filter: SCContentFilter
+                if let pair = cachedPair {
+                    display = pair.0
+                    filter = pair.1
+                } else {
+                    let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                    guard let found = content.displays.first(where: { $0.displayID == mainID }) else { return }
+                    let newFilter = SCContentFilter(display: found, excludingWindows: [])
+                    self.lock.withLock {
+                        self.cachedDisplay = found
+                        self.cachedFilter = newFilter
+                        self.cachedDisplayID = mainID
+                        self.cachedDisplayAt = Date()
+                    }
+                    display = found
+                    filter = newFilter
+                }
+                let config = SCStreamConfiguration()
+                config.width = Int(display.frame.width)
+                config.height = Int(display.frame.height)
+                config.showsCursor = false
+                let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                let rep = NSBitmapImageRep(cgImage: image)
+                guard let png = rep.representation(using: .png, properties: [:]) else { return }
+                box.value = (png, image.width, image.height)
+            } catch {
+                self.lock.withLock {
+                    self.cachedDisplay = nil
+                    self.cachedFilter = nil
+                }
+                fputs("Warm ScreenCaptureKit failed: \(error)\n", stderr)
+            }
+        }
+        group.wait()
+        return box.value
+    }
+
+    func incrementServed() -> UInt64 {
+        lock.withLock {
+            requestsServed += 1
+            return requestsServed
+        }
+    }
+
+    func snapshot() -> (served: UInt64, cachedApps: Int, startedAt: String) {
+        lock.withLock { (requestsServed, appCache.count, startedAt) }
+    }
+}
+
+private var gServeStopFlag: sig_atomic_t = 0
+
+private func handleServeSignal(_ sig: Int32) {
+    gServeStopFlag = 1
+}
+
+private func jsonRPCResult(id: Any, result: [String: Any]) -> Data {
+    let payload: [String: Any] = ["jsonrpc": "2.0", "id": id, "result": result]
+    return (try? JSONSerialization.data(withJSONObject: payload, options: [])) ?? Data("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"encode failed\"}}".utf8)
+}
+
+private func jsonRPCError(id: Any, code: Int, message: String, errorCode: String? = nil) -> Data {
+    var err: [String: Any] = ["code": code, "message": message]
+    if let errorCode { err["errorCode"] = errorCode }
+    let payload: [String: Any] = ["jsonrpc": "2.0", "id": id, "error": err]
+    return (try? JSONSerialization.data(withJSONObject: payload, options: [])) ?? Data("{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32603,\"message\":\"encode failed\"}}".utf8)
+}
+
+private func stringParam(_ params: [String: Any], _ key: String) -> String? {
+    if let s = params[key] as? String { return s }
+    if let n = params[key] as? NSNumber { return n.stringValue }
+    return nil
+}
+
+private func intParam(_ params: [String: Any], _ key: String) -> Int? {
+    if let i = params[key] as? Int { return i }
+    if let n = params[key] as? NSNumber { return n.intValue }
+    if let s = params[key] as? String { return Int(s) }
+    return nil
+}
+
+private func dispatchServeRequest(_ line: Data, state: WarmGuestState, defaultBundle: String?) -> (response: Data, shouldStop: Bool) {
+    guard let obj = (try? JSONSerialization.jsonObject(with: line, options: [])) as? [String: Any] else {
+        return (jsonRPCError(id: NSNull(), code: -32700, message: "Parse error: invalid JSON.", errorCode: "PROTOCOL_ERROR"), false)
+    }
+    let reqId = obj["id"] ?? NSNull()
+    guard let method = obj["method"] as? String, !method.isEmpty else {
+        return (jsonRPCError(id: reqId, code: -32600, message: "Invalid Request: missing method.", errorCode: "PROTOCOL_ERROR"), false)
+    }
+    let params = (obj["params"] as? [String: Any]) ?? [:]
+    _ = state.incrementServed()
+
+    switch method {
+    case "ping":
+        let snap = state.snapshot()
+        return (jsonRPCResult(id: reqId, result: [
+            "ok": true,
+            "pong": true,
+            "protocolVersion": guestProtocolVersion,
+            "serveProtocol": "json-rpc-2.0",
+            "requestsServed": snap.served,
+            "cachedApps": snap.cachedApps,
+            "axTrusted": AXIsProcessTrusted(),
+            "postEventAccess": CGPreflightPostEventAccess(),
+        ]), false)
+
+    case "health":
+        let snap = state.snapshot()
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        return (jsonRPCResult(id: reqId, result: [
+            "ok": true,
+            "agent": "faber-macos-guest",
+            "protocolVersion": guestProtocolVersion,
+            "serveProtocol": "json-rpc-2.0",
+            "startedAt": snap.startedAt,
+            "requestsServed": snap.served,
+            "cachedApps": snap.cachedApps,
+            "axTrusted": AXIsProcessTrusted(),
+            "postEventAccess": CGPreflightPostEventAccess(),
+            "displayWidth": Int(bounds.width),
+            "displayHeight": Int(bounds.height),
+            "capabilities": ["ping", "health", "capture", "ax-tree", "input", "identity", "clean-launch", "clean-quit", "logs", "shutdown"],
+        ]), false)
+
+    case "capture":
+        guard let shot = state.captureWarmPNGData() else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "ScreenCaptureKit capture failed.", errorCode: "GUEST_ERROR"), false)
+        }
+        let digest = SHA256.hash(data: shot.png).map { String(format: "%02x", $0) }.joined()
+        if let outPath = stringParam(params, "output"), !outPath.isEmpty, outPath != "-" {
+            do {
+                try shot.png.write(to: URL(fileURLWithPath: outPath), options: .atomic)
+                return (jsonRPCResult(id: reqId, result: [
+                    "ok": true,
+                    "outputPath": outPath,
+                    "width": shot.width,
+                    "height": shot.height,
+                    "bytes": shot.png.count,
+                    "sha256": digest,
+                ]), false)
+            } catch {
+                return (jsonRPCError(id: reqId, code: -32002, message: "Failed writing capture PNG.", errorCode: "GUEST_ERROR"), false)
+            }
+        }
+        return (jsonRPCResult(id: reqId, result: [
+            "ok": true,
+            "format": "png",
+            "width": shot.width,
+            "height": shot.height,
+            "bytes": shot.png.count,
+            "sha256": digest,
+            "base64": shot.png.base64EncodedString(),
+        ]), false)
+
+    case "ax-tree":
+        guard AXIsProcessTrusted() else {
+            return (jsonRPCError(id: reqId, code: -32004, message: "Accessibility permission not granted in guest.", errorCode: "HELPER_UNAVAILABLE"), false)
+        }
+        let bid = stringParam(params, "bundleId") ?? defaultBundle
+        let depth = max(1, min(16, intParam(params, "maxDepth") ?? 8))
+        switch state.resolveWarmApp(bundleId: bid) {
+        case .success(let resolved):
+            let axRoot = resolved.ax ?? AXUIElementCreateApplication(resolved.app.processIdentifier)
+            let node = dumpAXNode(axRoot, depth: 1, maxDepth: depth)
+            guard let data = try? JSONEncoder().encode(node),
+                  let treeObj = try? JSONSerialization.jsonObject(with: data, options: []) else {
+                return (jsonRPCError(id: reqId, code: -32002, message: "Failed encoding AX tree.", errorCode: "GUEST_ERROR"), false)
+            }
+            return (jsonRPCResult(id: reqId, result: ["ok": true, "pid": resolved.app.processIdentifier, "tree": treeObj]), false)
+        case .failure(.ambiguousPID(let target, let pids)):
+            return (jsonRPCError(id: reqId, code: -32002, message: "ambiguous_pid: multiple PIDs \(pids) for '\(target)'.", errorCode: "GUEST_ERROR"), false)
+        case .failure(.notRunning(let target)):
+            return (jsonRPCError(id: reqId, code: -32002, message: "No running process for '\(target)'.", errorCode: "GUEST_ERROR"), false)
+        }
+
+    case "input":
+        let action = stringParam(params, "action") ?? ""
+        var payload: [String: String] = [:]
+        for (k, v) in params where k != "bundleId" {
+            if let s = v as? String { payload[k] = s }
+            else if let n = v as? NSNumber { payload[k] = n.stringValue }
+        }
+        let bid = stringParam(params, "bundleId") ?? defaultBundle
+        guard !action.isEmpty, sendInput(action, payload: payload, bundle: bid) else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "Invalid input, ambiguous PID, inaccessible guest or changed foreground app.", errorCode: "GUEST_ERROR"), false)
+        }
+        return (jsonRPCResult(id: reqId, result: ["ok": true, "action": action]), false)
+
+    case "identity":
+        guard let bid = stringParam(params, "bundleId") ?? defaultBundle, !bid.isEmpty else {
+            return (jsonRPCError(id: reqId, code: -32602, message: "identity requires bundleId.", errorCode: "INVALID_REQUEST"), false)
+        }
+        let report = buildIdentityReport(
+            bundleId: bid,
+            expectedPID: intParam(params, "expectedPid").map(Int32.init),
+            expectedBinaryPath: stringParam(params, "expectedBinaryPath"),
+            expectedSHA256: stringParam(params, "expectedSha256"),
+            expectedWindowTitle: stringParam(params, "expectedWindowTitle"),
+            requireSheet: (params["requireSheet"] as? Bool) == true || stringParam(params, "requireSheet") == "true"
+        )
+        guard let encoded = try? JSONEncoder().encode(report),
+              let dict = (try? JSONSerialization.jsonObject(with: encoded, options: [])) as? [String: Any] else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "Failed encoding identity report.", errorCode: "GUEST_ERROR"), false)
+        }
+        return (jsonRPCResult(id: reqId, result: dict), false)
+
+    case "clean-launch":
+        guard let bid = stringParam(params, "bundleId") ?? defaultBundle, !bid.isEmpty,
+              let appPath = stringParam(params, "appPath") else {
+            return (jsonRPCError(id: reqId, code: -32602, message: "clean-launch requires bundleId and appPath.", errorCode: "INVALID_REQUEST"), false)
+        }
+        state.invalidate(bundleId: bid)
+        var stringPayload: [String: String] = [:]
+        for (k, v) in params {
+            if let s = v as? String { stringPayload[k] = s }
+        }
+        let report = performCleanLaunch(
+            bundleId: bid,
+            appPath: appPath,
+            expectedSHA256: stringParam(params, "expectedSha256"),
+            previousPID: intParam(params, "previousPid").map(Int32.init),
+            launchArguments: mailboxArguments(stringPayload)
+        )
+        guard let encoded = try? JSONEncoder().encode(report),
+              let dict = (try? JSONSerialization.jsonObject(with: encoded, options: [])) as? [String: Any] else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "Failed encoding clean-launch report.", errorCode: "GUEST_ERROR"), false)
+        }
+        return (jsonRPCResult(id: reqId, result: dict), false)
+
+    case "clean-quit":
+        guard let bid = stringParam(params, "bundleId") ?? defaultBundle, !bid.isEmpty else {
+            return (jsonRPCError(id: reqId, code: -32602, message: "clean-quit requires bundleId.", errorCode: "INVALID_REQUEST"), false)
+        }
+        state.invalidate(bundleId: bid)
+        let report = performCleanQuit(
+            bundleId: bid,
+            expectedPID: intParam(params, "expectedPid").map(Int32.init),
+            generation: stringParam(params, "launchGeneration")
+        )
+        guard let encoded = try? JSONEncoder().encode(report),
+              let dict = (try? JSONSerialization.jsonObject(with: encoded, options: [])) as? [String: Any] else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "Failed encoding clean-quit report.", errorCode: "GUEST_ERROR"), false)
+        }
+        return (jsonRPCResult(id: reqId, result: dict), false)
+
+    case "logs":
+        let bid = stringParam(params, "bundleId") ?? defaultBundle
+        guard let pid = targetPID(bundleId: bid) else {
+            return (jsonRPCError(id: reqId, code: -32002, message: "No running target PID for logs.", errorCode: "GUEST_ERROR"), false)
+        }
+        do {
+            let store = try OSLogStore.local()
+            let recent = try store.getEntries(with: .reverse, at: nil, matching: nil)
+            let cutoff = Date().addingTimeInterval(-60)
+            var tail: [String] = []
+            for entry in recent.prefix(20_000) {
+                if entry.date < cutoff || tail.count >= 2_000 { break }
+                guard let entryLog = entry as? OSLogEntryLog, entryLog.processIdentifier == pid else { continue }
+                let msg = entryLog.composedMessage.prefix(4096).split(whereSeparator: \.isNewline).joined(separator: " ")
+                tail.append("\(entryLog.date.timeIntervalSince1970) [\(entryLog.level.rawValue)] \(msg)")
+            }
+            return (jsonRPCResult(id: reqId, result: ["ok": true, "lines": Array(tail.reversed())]), false)
+        } catch {
+            return (jsonRPCError(id: reqId, code: -32002, message: "Unable to read guest unified log.", errorCode: "GUEST_ERROR"), false)
+        }
+
+    case "shutdown":
+        return (jsonRPCResult(id: reqId, result: ["ok": true, "shuttingDown": true]), true)
+
+    default:
+        return (jsonRPCError(id: reqId, code: -32601, message: "Unknown method '\(method)'.", errorCode: "PROTOCOL_ERROR"), false)
+    }
+}
+
+private func writeAllFD(_ fd: Int32, _ data: Data) -> Bool {
+    data.withUnsafeBytes { rawBuf in
+        guard let base = rawBuf.baseAddress else { return true }
+        var offset = 0
+        while offset < data.count {
+            let n = Darwin.write(fd, base.advanced(by: offset), data.count - offset)
+            if n > 0 {
+                offset += n
+            } else if n < 0 && errno == EINTR {
+                continue
+            } else {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+private func serveJSONLinesLoop(readFD: Int32, writeFD: Int32, state: WarmGuestState, defaultBundle: String?) -> Bool {
+    var buffer = Data()
+    var chunk = [UInt8](repeating: 0, count: 65_536)
+    let maxFrameBytes = 16 * 1024 * 1024
+    while gServeStopFlag == 0 {
+        if let nl = buffer.firstIndex(of: 0x0A) {
+            var line = buffer.prefix(upTo: nl)
+            buffer.removeSubrange(buffer.startIndex...nl)
+            if line.last == 0x0D { line = line.dropLast() }
+            if line.isEmpty { continue }
+            var (resp, stop) = dispatchServeRequest(Data(line), state: state, defaultBundle: defaultBundle)
+            resp.append(0x0A)
+            if !writeAllFD(writeFD, resp) { return false }
+            if stop { return true }
+            continue
+        }
+        if buffer.count > maxFrameBytes {
+            var err = jsonRPCError(id: NSNull(), code: -32600, message: "Request exceeds \(maxFrameBytes) bytes.", errorCode: "PROTOCOL_ERROR")
+            err.append(0x0A)
+            _ = writeAllFD(writeFD, err)
+            return false
+        }
+        var pfd = pollfd(fd: readFD, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&pfd, 1, 200)
+        if ready == 0 { continue }
+        if ready < 0 {
+            if errno == EINTR { continue }
+            return false
+        }
+        let n = Darwin.read(readFD, &chunk, chunk.count)
+        if n > 0 {
+            buffer.append(contentsOf: chunk.prefix(n))
+        } else if n == 0 {
+            return false
+        } else if errno != EINTR {
+            return false
+        }
+    }
+    return true
+}
+
+private func runServeUnixSocket(path: String, defaultBundle: String?) -> Int32 {
+    guard !path.isEmpty, !path.utf8.contains(0) else {
+        fputs("Invalid --socket path.\n", stderr)
+        return 2
+    }
+    let url = URL(fileURLWithPath: path)
+    let dir = url.deletingLastPathComponent()
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var dirStat = stat()
+        guard lstat(dir.path, &dirStat) == 0, (dirStat.st_mode & S_IFMT) != S_IFLNK else {
+            fputs("Refusing symlinked socket parent directory.\n", stderr)
+            return 2
+        }
+        _ = chmod(dir.path, 0o700)
+    } catch {
+        fputs("Failed creating socket directory: \(error)\n", stderr)
+        return 1
+    }
+    var existing = stat()
+    if lstat(path, &existing) == 0 {
+        if (existing.st_mode & S_IFMT) != S_IFSOCK {
+            fputs("Refusing to overwrite non-socket file at '\(path)'.\n", stderr)
+            return 2
+        }
+        unlink(path)
+    }
+
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = Array(path.utf8)
+    guard bytes.count < MemoryLayout.size(ofValue: addr.sun_path) else {
+        fputs("Socket path exceeds sun_path limit.\n", stderr)
+        return 2
+    }
+    withUnsafeMutableBytes(of: &addr.sun_path) { raw in
+        for (i, b) in bytes.enumerated() { raw[i] = b }
+        raw[bytes.count] = 0
+    }
+
+    let listenFD = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard listenFD >= 0 else {
+        fputs("Failed creating AF_UNIX socket.\n", stderr)
+        return 1
+    }
+    defer {
+        Darwin.close(listenFD)
+        unlink(path)
+    }
+    let bound = withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+            Darwin.bind(listenFD, sockPtr, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard bound == 0 else {
+        fputs("Failed binding AF_UNIX socket at '\(path)' (errno \(errno)).\n", stderr)
+        return 1
+    }
+    _ = chmod(path, 0o600)
+    guard listen(listenFD, 8) == 0 else {
+        fputs("Failed listening on AF_UNIX socket (errno \(errno)).\n", stderr)
+        return 1
+    }
+
+    signal(SIGTERM, handleServeSignal)
+    signal(SIGINT, handleServeSignal)
+    signal(SIGPIPE, SIG_IGN)
+    let state = WarmGuestState()
+    while gServeStopFlag == 0 {
+        var pfd = pollfd(fd: listenFD, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&pfd, 1, 200)
+        if ready <= 0 { continue }
+        let clientFD = accept(listenFD, nil, nil)
+        if clientFD < 0 { continue }
+        var one: Int32 = 1
+        setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        let requestedStop = serveJSONLinesLoop(readFD: clientFD, writeFD: clientFD, state: state, defaultBundle: defaultBundle)
+        Darwin.close(clientFD)
+        if requestedStop { break }
+    }
+    return 0
+}
+
 // MARK: - CLI & Mailbox Entrypoint
 
 let rawArgs = Array(CommandLine.arguments.dropFirst())
@@ -862,7 +1364,26 @@ func argument(_ name: String) -> String? {
 }
 let targetBundle = argument("--bundle-id") ?? ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"]
 
-if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
+if args.first == "--serve" || args.first == "serve" {
+    if let sockPath = argument("--socket") {
+        exit(runServeUnixSocket(path: sockPath, defaultBundle: targetBundle))
+    } else if let vsockRaw = argument("--vsock") {
+        guard let port = Int(vsockRaw), (1...65535).contains(port) else {
+            fputs("Invalid --vsock port '\(vsockRaw)'; expected 1...65535.\n", stderr)
+            exit(2)
+        }
+        var err = jsonRPCError(id: NSNull(), code: -32004, message: "AF_VSOCK port \(port) is unsupported on this macOS guest kernel; use --socket or --stdio.", errorCode: "HELPER_UNAVAILABLE")
+        err.append(0x0A)
+        _ = writeAllFD(STDOUT_FILENO, err)
+        exit(1)
+    } else {
+        signal(SIGTERM, handleServeSignal)
+        signal(SIGINT, handleServeSignal)
+        signal(SIGPIPE, SIG_IGN)
+        _ = serveJSONLinesLoop(readFD: STDIN_FILENO, writeFD: STDOUT_FILENO, state: WarmGuestState(), defaultBundle: targetBundle)
+        exit(0)
+    }
+} else if let mbIdx = args.firstIndex(of: "--mailbox"), mbIdx + 1 < args.count {
     let root = URL(fileURLWithPath: args[mbIdx + 1], isDirectory: true)
     let reqDir = root.appendingPathComponent("requests", isDirectory: true)
     let respDir = root.appendingPathComponent("responses", isDirectory: true)
