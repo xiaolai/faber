@@ -110,9 +110,9 @@
     "sha256": "a63f3bcd11f7f6203ead8e1243fab4d540bf47e711361882f508e9a91be1d25a"
   },
   "Sources/FaberCLI/LiveCommands.swift": {
-    "reason": "Passes route file selection through LiveWallPolicy, invokes native effects and renders receipts. Routes CLI launch failures and owned teardown evidence to the shared scheduler.",
+    "reason": "Passes route file selection through LiveWallPolicy, invokes native effects, surfaces wallProjectionWarning on stderr without failing registered launches, and renders receipts.",
     "role": "adapter",
-    "sha256": "e6d8007878d8f789fd507602d9db382f669b200bd8744fd058ad999e8747c6d4"
+    "sha256": "fccb43b9d80be0bfe7c004590cad33a06a35c29e85128c0f8aae569816b955ab"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -435,9 +435,9 @@
     "sha256": "f68bd738327505381f6b040352721dd517053f76c945fd7f9933f4ad3e6f6b7e"
   },
   "Sources/FaberDaemonCore/FaberDaemonClient.swift": {
-    "reason": "Provides socket handshake deadlines for cold mobile subscriptions.",
+    "reason": "Provides socket handshake deadlines and canonical liveSessionsURL (state/live-sessions.json) shared with CLI FaberPaths.",
     "role": "transport",
-    "sha256": "bc6057617bf64b25f39b1b41c92e07c56f8cd054f502321096e069c4983aef23"
+    "sha256": "2447251ab688ef4f464f75cd5d9237ea97e3f069fe1f45ad8477e13295b7045a"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
@@ -590,9 +590,9 @@
     "sha256": "c964e93f86e80c902768c1678a1a0939f4f673d87374ca3e36d210a95c676110"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
-    "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run CAS patches, and scar promotion while delegating SQL, anchor validation, and silent-mutation gates to Rust.",
+    "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run/CAS-verified patches (requiring fullText matching computed SHA-256), and scar promotion; enforces faber_blade_magic_gate_v2 on both auto and explicit open dispatch.",
     "role": "adapter",
-    "sha256": "920085346602e697859ed1d8fbe1a765f2de84ca8cbc3a76ef5fd1d419401f9f"
+    "sha256": "7a60ddfb2c2c2345a1153dae424a411356ed11ce53837174e6de268f964014f3"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native health evidence, manages locks and invokes canary effects. Rust decides cache use, proof sufficiency, identity and outcome.",
@@ -600,9 +600,9 @@
     "sha256": "a62abf126b934aafbd1fea470cd981eb3a1c2787f5058bf7faf120b613842ecf"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Binds registered sessions to native endpoints and executes the Rust shutdown plan, preserving external VM ownership.",
+    "reason": "Binds registered sessions to canonical DaemonPaths.liveSessionsURL and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "4ce8ee50b822f8236d5706e2a5f380f6dd8e42994baccd20d33fdd24540ebf04"
+    "sha256": "e27053afc49a06563c5a69f03bdeba8361415c3e0fda0794e6742a88d9b612aa"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -610,9 +610,9 @@
     "sha256": "6ba02b9742dfa903107967fc52ceb26d3913dab80618d3a239dbc628159e9267"
   },
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
-    "reason": "Collects local session, peer and overlay facts, serializes QMP access, opens a system viewer and owns the Rust relay handle.",
+    "reason": "Collects local session from canonical DaemonPaths.liveSessionsURL, peer and overlay facts, serializes QMP access, opens a system viewer and owns the Rust relay handle.",
     "role": "transport",
-    "sha256": "6ed17b70f22a8385e990ab2e360792e800867a68f58cb3c4fcf0bb9db71e040d"
+    "sha256": "3169f679f63cf8463de9b4cb829b27206323beb07698cdfac7ab41921dfa68ac"
   },
   "Sources/FaberDaemonCore/TartLimaCheckpoint.swift": {
     "reason": "Invokes Tart and Lima with Rust checkpoint transition guards and dispatch selection.",
@@ -645,9 +645,9 @@
     "sha256": "3abc5b0d3c55fc6e41640d9392fb8d44955b1c775faf804b95b1ad01a4c07f87"
   },
   "Sources/FaberPluginConformance/ConformancePlugin.swift": {
-    "reason": "Plugin #2a (VM-free): FaberPlugin wrapper delegating static/HIG inspection to InProcessStaticAuditor and Stage B scar promotion to ScarPromoterService.",
+    "reason": "Plugin #2a (VM-free, schema-valid builtin transport): FaberPlugin wrapper delegating static/HIG inspection to InProcessStaticAuditor and Stage B scar promotion to ScarPromoterService.",
     "role": "adapter",
-    "sha256": "2492cf1271943fe98d7c1bedbf5a0e604dad84f921853e17430385befa92b329"
+    "sha256": "4a32e624a44b971b0555ef8f485132ba28bb052b53c2fca779733b07067ba177"
   },
   "Sources/FaberPluginConformance/ScarPromoterService.swift": {
     "reason": "VM-free Stage B Scar Promoter runner invoking conformance/hig_flywheel.py against bad/good/clean corpora.",
@@ -850,9 +850,9 @@
     "sha256": "a2d24b31cf84d8bf48818115baa3d6d00f908006a8711456e1e50fb380473e1f"
   },
   "Sources/FaberPluginIconStudio/IconStudioPlugin.swift": {
-    "reason": "Reference Plugin #1 FaberPlugin conformance wrapping AppleIconBundleCodec, IconProject, and IconStudioEditEngine.",
+    "reason": "Reference Plugin #1 FaberPlugin conformance enforcing faber_blade_magic_gate_v2 polyglot/executable rejection alongside AppleIconBundleCodec, IconProject, and IconStudioEditEngine.",
     "role": "adapter",
-    "sha256": "8ff3f096ad9f0887a6b8391cf8375074ecff46f842ce35054552b938c6da38ba"
+    "sha256": "12abd87229f9384da784cc9c82e500f92f90aaba1ffe691f4c87cd1b8aa1830d"
   },
   "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberPluginUI mounting adapter for Icon Studio sidebar, stage, inspector, dialogs, commands, and fixture config.",
@@ -1065,9 +1065,9 @@
     "sha256": "2531e84b9d6b0cd60f7d71b1e603622fcaf80bfee0e40324dfbbc82a39b43f38"
   },
   "Sources/FaberPluginUICraft/UICraftPlugin.swift": {
-    "reason": "Plugin #2b headless contract matching conformance/blades/ui_visual/blade.json with fail-closed PNG polyglot sniffing and read-only enforcement.",
+    "reason": "Plugin #2b headless contract enforcing faber_blade_magic_gate_v2 PNG polyglot checks and routing ui.diff through VisualDiffEngine.diffImages (pixel delta + SSIM).",
     "role": "adapter",
-    "sha256": "d38b76c3ad8e6ef1ac243f6c11e3fc0ed8ce10b784bc93b9d7c443c7fabe4259"
+    "sha256": "1ec96ba0127f404d3bd4706937ba0839a0c5a7bae5ce5382d25e4dccaa07e4c8"
   },
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow.",
@@ -1575,14 +1575,14 @@
     "sha256": "932b6e90e5428b37454ff99f9248931ce2505dfe228f0f00c110ae40cbacc1d9"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
-    "reason": "vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath locate host data and bundle resources.",
+    "reason": "Canonicalizes liveSessionsFileURL to state/live-sessions.json alongside vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath.",
     "role": "adapter",
-    "sha256": "0f89ab9cbd915b7ccfd62c5a6cea669822129a9a4f9a96b9f4317ef96b59fe69"
+    "sha256": "58529c1aecc17b0774b344b14e7ea35bce228c433112e0632fad21177ce30759"
   },
   "Sources/FaberRuntime/LiveFlowRunner.swift": {
-    "reason": "Executes native input and capture steps, publishing Rust assertion outcomes and propagating failed acknowledgements.",
+    "reason": "Executes native input and capture steps, requiring real UI observation (observedLayout/layout) instead of posture-table lookup for layout assertions.",
     "role": "adapter",
-    "sha256": "a2ee12a0974f3bc8710c7459240f558075827e2c3b221e14fa68526844044cbb"
+    "sha256": "72fa6ab93582b42b4ac07edd225a61d6dc33d6870b2928d91c3fa5d91c92aabe"
   },
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
     "reason": "Routes Windows stop through the same session-bound agent acknowledgement as direct calls.",
@@ -1590,14 +1590,14 @@
     "sha256": "66427f0195083da3dfe8130dfdcbc69c985e11c35fc94b26cbc8193e3004410b"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
-    "reason": "Propagates owned startup rollback evidence before registration and binds managed Windows displays.",
+    "reason": "Strips allowHostWindow on non-consented starts, treats wall JSON as a non-fatal projection (recording wallProjectionWarning instead of failing committed sessions), and binds managed Windows displays.",
     "role": "adapter",
-    "sha256": "092c5e70cf9aabf30ff3679ac30715d762cf4617f8bc6d74a63937b0fb8aa4bb"
+    "sha256": "f1c85ed5ae6f33596725adc44484e52d69ad825aa8ff9261f732fe8f89518ed2"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
-    "reason": "Locks and serializes session records using Rust manifest identity, normalization and binding decisions.",
+    "reason": "Locks and serializes session records using Rust decisions and clears sticky allowHostWindow whenever a request passes allowHostWindow: false.",
     "role": "adapter",
-    "sha256": "bcf15e145404cfc411e72fd5266794d6836b2654b8b67b19d3353a0a55ef73a6"
+    "sha256": "092fd57dcbcbc206464144f998c592668e99e384e2d1117f20f14345c647a8a1"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",
@@ -2041,8 +2041,8 @@
   },
   "conformance/blades/templates/python/blade.py": {
     "role": "adapter",
-    "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template implementing all 5 universal hooks.",
-    "sha256": "8c206b9eca67bdaf0e60ed3463cbff6f6925183fd817ae66aac23db594f7594f"
+    "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",
+    "sha256": "c376c2a92b1400ef2b73617cfae04d294ca816b2fe3af56e8000c65f083605d3"
   },
   "conformance/blades/templates/rust/src/main.rs": {
     "role": "adapter",
@@ -2150,9 +2150,9 @@
     "sha256": "574dedb0772335e4107c3cdf5e08a1db35f53cd4297733205ffc58e87938b654"
   },
   "conformance/tier2.py": {
-    "reason": "Reads evidence bundles and populates measured summaries and issue messages using Rust source, threshold and suppression decisions.",
+    "reason": "Reads evidence bundles, verifies XPL-003 against a real parsed feature-parity-ledger.json receipt via Rust visual-parity (emitting UNMEASURED when absent), and populates measured summaries.",
     "role": "adapter",
-    "sha256": "542a9e7e4fbfe13ce03926ff10acf5230be8a8011f7f74be8f32d97ea135ece9"
+    "sha256": "43293bf8878de288fb698b883fabd7092b4034abe94c26eb7d2ef80c03c5dd42"
   },
   "conformance/yaml_compat.py": {
     "reason": "Minimal YAML tokenization and collection decoding for environments without a package parser.",

@@ -266,7 +266,8 @@ public final class LiveSessionManager: Sendable {
         let resolvedDevice = try runnerRegistry.resolvedDevice(
             for: platform, explicitDevice: LiveSessionStore.normalizedOptional(options.device)
         )
-        let existingWall = try liveWallStateStore.readIfPresent()
+        // Wall JSON is a recoverable projection; an unreadable projection must never block launching a session.
+        let existingWall = try? liveWallStateStore.readIfPresent()
         let effectiveBaseURL = RouteManifest.normalizedWebBaseURL(options.baseURL)
             ?? (platform == .web ? RouteManifest.normalizedWebBaseURL(existingWall?.webBaseURL) : nil)
         let effectiveBundleId = LiveSessionStore.normalizedOptional(options.bundleId)
@@ -302,6 +303,9 @@ public final class LiveSessionManager: Sendable {
                 throw LiveRuntimeError.invalidInput("Adapter returned an invalid session identity.")
             }
             var metadata = started.metadata
+            if !effectiveOptions.allowHostWindow {
+                metadata.removeValue(forKey: "allowHostWindow")
+            }
             if let effectiveBundleId { metadata["bundleId"] = effectiveBundleId }
             if let owner {
                 let guest = try owner.windowsGuest(forwardedHost: started.host)
@@ -343,15 +347,39 @@ public final class LiveSessionManager: Sendable {
             }
             throw error
         }
-        // Registration committed. A wall write failure must not roll back a registered guest.
+        // Registration committed. A wall projection write failure must never roll back
+        // or misclassify a registered live session as failed.
         if source != "studio" {
-            _ = try liveWallStateStore.update { state in
-                state.ensurePlatformVisible(platform)
-                if platform == .web, let effectiveBaseURL { state.webBaseURL = effectiveBaseURL }
-                if platform == .macos, let effectiveBundleId { state.targetBundleId = effectiveBundleId }
-                if let posture = options.posture { state.posture = posture }
-                state.clearPlatformError(
-                    platform, actionMessage: "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
+            do {
+                _ = try liveWallStateStore.update { state in
+                    state.ensurePlatformVisible(platform)
+                    if platform == .web, let effectiveBaseURL { state.webBaseURL = effectiveBaseURL }
+                    if platform == .macos, let effectiveBundleId { state.targetBundleId = effectiveBundleId }
+                    if let posture = options.posture { state.posture = posture }
+                    state.clearPlatformError(
+                        platform, actionMessage: "Started \(platform.rawValue) session '\(session.sessionId)' on \(session.host)"
+                    )
+                }
+            } catch {
+                let warning = error.localizedDescription
+                var warningMeta = session.metadata
+                warningMeta["wallProjectionWarning"] = warning
+                try? sessionStore.updateExistingSession(
+                    sessionId: session.sessionId, platform: platform,
+                    synthesizedFallback: session, allowInsert: false
+                ) { current in
+                    var nextMeta = current.metadata
+                    nextMeta["wallProjectionWarning"] = warning
+                    return LiveSession(
+                        sessionId: current.sessionId, platform: current.platform, device: current.device,
+                        posture: current.posture, host: current.host, status: current.status,
+                        startedAt: current.startedAt, metadata: nextMeta
+                    )
+                }
+                return LiveSession(
+                    sessionId: session.sessionId, platform: session.platform, device: session.device,
+                    posture: session.posture, host: session.host, status: session.status,
+                    startedAt: session.startedAt, metadata: warningMeta
                 )
             }
         }

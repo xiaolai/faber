@@ -1,6 +1,7 @@
 import CryptoKit
 import FaberCore
 import FaberProtocol
+import FaberRust
 import Foundation
 
 /// Reference Plugin #1: `FaberPluginIconStudio` (`faber.icon-asset`).
@@ -181,6 +182,23 @@ public struct IconStudioPlugin: FaberPlugin {
         let ext = path.pathExtension.lowercased()
         let name = path.lastPathComponent.lowercased()
         if let data = try? Data(contentsOf: path, options: .mappedIfSafe) {
+            let headBytes = Array(data.prefix(4096))
+            let gatePacked: UInt32 = headBytes.withUnsafeBufferPointer { ptr in
+                faber_blade_magic_gate_v2(ptr.baseAddress, ptr.count, 0, 2, 1, 1)
+            }
+            let magic = gatePacked >> 8
+            let decision = gatePacked & 0xFF
+            // Reject polyglots, invalid tiers/trust, and executable headers fail-closed via Rust gate.
+            let isExec = headBytes.starts(with: [0x7F, 0x45, 0x4C, 0x46])
+                || headBytes.starts(with: [0xFE, 0xED, 0xFA, 0xCE])
+                || headBytes.starts(with: [0xFE, 0xED, 0xFA, 0xCF])
+                || headBytes.starts(with: [0xCF, 0xFA, 0xED, 0xFE])
+                || headBytes.starts(with: [0xCA, 0xFE, 0xBA, 0xBE])
+                || headBytes.starts(with: [0x4D, 0x5A])
+                || headBytes.starts(with: [0x23, 0x21])
+            guard magic != 255, !isExec, (decision == 5 || decision == 0) else {
+                return .noMatch
+            }
             if name == "faber.json", (try? JSONDecoder().decode(IconProject.self, from: data)) != nil {
                 return FaberPluginMatchResult(matches: true, confidence: 96, mediaType: "application/vnd.faber.icon+json")
             }
@@ -190,6 +208,7 @@ public struct IconStudioPlugin: FaberPlugin {
                 return FaberPluginMatchResult(matches: true, confidence: 96, mediaType: "application/vnd.apple.icon")
             }
             if data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+                guard magic == 1, decision == 5 else { return .noMatch }
                 return FaberPluginMatchResult(matches: true, confidence: 88, mediaType: "image/png")
             }
             if data.starts(with: Array("icns".utf8)), data.count >= 8 {

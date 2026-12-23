@@ -1,10 +1,13 @@
+import CoreGraphics
 import FaberPluginConformance
 import FaberPluginHostUI
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 import FaberProtocol
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 
 @Suite("Faber Plugin Wave 1 & 2 Architecture Boundary Tests")
 struct PluginBoundaryTests {
@@ -324,5 +327,79 @@ struct PluginBoundaryTests {
         #expect(decoded.uiTier == .tier2Native)
         #expect(decoded.inspectorSchema == UICraftPlugin.canonicalManifest.inspectorSchema)
         #expect(decoded.actions == UICraftPlugin.canonicalManifest.actions)
+    }
+
+    @Test("P0-6: ConformancePlugin transport kind is schema-valid and IconStudioPlugin rejects polyglot PNG via magic gate")
+    func conformanceTransportAndIconMagicGate() throws {
+        #expect(["builtin", "stdio-jsonrpc"].contains(ConformancePlugin.canonicalManifest.transport.kind))
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-p0-6-icon-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let poly = tmpDir.appendingPathComponent("poly.png")
+        let polyBytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]
+            + Array("IHDR".utf8)
+            + [0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x10]
+            + Array("%PDF-1.7".utf8)
+        try Data(polyBytes).write(to: poly)
+        #expect(!IconStudioPlugin().match(path: poly).matches)
+
+        let elf = tmpDir.appendingPathComponent("elf.png")
+        try Data([0x7F, 0x45, 0x4C, 0x46, 0x02, 0x01, 0x01, 0x00]).write(to: elf)
+        #expect(!IconStudioPlugin().match(path: elf).matches)
+    }
+
+    @Test("P0-7: ui.diff computes real pixel/SSIM diff instead of delegating to ui.inspect")
+    func uiDiffComputesRealPixelAndSSIMDiff() async throws {
+        func writeSolidPNG(_ url: URL, r: UInt8, g: UInt8, b: UInt8) throws {
+            let width = 32
+            let height = 32
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            for i in stride(from: 0, to: pixels.count, by: 4) {
+                pixels[i] = r; pixels[i + 1] = g; pixels[i + 2] = b; pixels[i + 3] = 255
+            }
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let ctx = try #require(CGContext(
+                data: &pixels, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            let img = try #require(ctx.makeImage())
+            let dest = try #require(CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, img, nil)
+            #expect(CGImageDestinationFinalize(dest))
+        }
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-p0-7-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let before = tmpDir.appendingPathComponent("before.png")
+        let same = tmpDir.appendingPathComponent("same.png")
+        let diff = tmpDir.appendingPathComponent("diff.png")
+        try writeSolidPNG(before, r: 20, g: 40, b: 200)
+        try writeSolidPNG(same, r: 20, g: 40, b: 200)
+        try writeSolidPNG(diff, r: 240, g: 30, b: 30)
+
+        let plugin = UICraftPlugin()
+        let missingBase = try await plugin.executeAction(
+            "ui.diff", params: [:], context: .init(sourceURL: same)
+        )
+        #expect(!missingBase.ok)
+        #expect(missingBase.code == "invalidRequest")
+
+        let sameRes = try await plugin.executeAction(
+            "ui.diff", params: ["baselinePath": .string(before.path)], context: .init(sourceURL: same)
+        )
+        #expect(sameRes.ok)
+        #expect(sameRes.message.contains("pixelDiff=0.0000%"))
+        #expect(sameRes.message.contains("ssim=1.0000"))
+
+        let diffRes = try await plugin.executeAction(
+            "ui.diff", params: ["baselinePath": .string(before.path)], context: .init(sourceURL: diff)
+        )
+        #expect(!diffRes.ok)
+        #expect(diffRes.code == "uiDiffFailed")
+        #expect(diffRes.message.contains("ssim="))
     }
 }

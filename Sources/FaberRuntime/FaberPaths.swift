@@ -48,12 +48,13 @@ public enum FaberPaths: Sendable {
         return rootDirectory.appendingPathComponent("web-daemon", isDirectory: true)
     }
 
-    /// Persisted active live session registry (`~/.faber/live-sessions.json`, or `$FABER_LIVE_SESSIONS_PATH`).
+    /// Persisted active live session registry (`~/.faber/state/live-sessions.json`, or `$FABER_LIVE_SESSIONS_PATH`).
+    /// Shared as the single canonical path across CLI and `faberd` (`DaemonPaths.liveSessionsURL`).
     public static var liveSessionsFileURL: URL {
         if let env = nonEmptyEnv("FABER_LIVE_SESSIONS_PATH") {
             return URL(fileURLWithPath: env).standardizedFileURL
         }
-        return rootDirectory.appendingPathComponent("live-sessions.json", isDirectory: false)
+        return rootDirectory.appendingPathComponent("state/live-sessions.json", isDirectory: false)
     }
 
     /// Persisted Live Wall shared state (`~/.faber/live-wall-state.json`, or `$FABER_LIVE_WALL_STATE_PATH`).

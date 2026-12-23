@@ -1364,6 +1364,10 @@ def test_codex_round5_hardening_2166(tmp_path: Path):
         }),
         encoding="utf-8",
     )
+    (ev_root / "evidence" / "feature-parity-ledger.json").write_text(
+        json.dumps({"entries": [{"id": "demo", "aligned": True, "status": "PASS"}]}),
+        encoding="utf-8",
+    )
     mc_res = run_gate(ev_root, strict=True, require_tier2=True, platform="macos")
     assert mc_res["verdict"] == "PASS"
 
@@ -1435,6 +1439,10 @@ def test_codex_round6_final_p1_hardening_2166(tmp_path: Path):
                 "dark_mode": True,
             },
         }),
+        encoding="utf-8",
+    )
+    (linux_ev / "evidence" / "feature-parity-ledger.json").write_text(
+        json.dumps({"entries": [{"id": "demo", "aligned": True, "status": "PASS"}]}),
         encoding="utf-8",
     )
     assert run_gate(linux_ev, strict=True, require_tier2=True, platform="linux")["verdict"] == "PASS"

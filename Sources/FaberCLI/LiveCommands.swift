@@ -433,12 +433,15 @@ enum LiveCommands {
                 throw scheduler.recordStartFailure(leaseId: lease.leaseId, error: error)
             }
             _ = try scheduler.confirmLaunched(leaseId: lease.leaseId, processIdentity: session.sessionId)
+            let warningLine = session.metadata["wallProjectionWarning"].map {
+                "Warning: live session registered, but wall projection update failed: \($0)\n"
+            } ?? ""
             if json {
-                return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: "", exitCode: 0)
+                return CLIOutput(stdout: try CLIRunner.encodeJSON(session) + "\n", stderr: warningLine, exitCode: 0)
             }
             return CLIOutput(
                 stdout: "Started live session \(session.sessionId) on \(session.platform.rawValue) (host=\(session.host), device=\(session.device ?? "default")).\n",
-                stderr: "",
+                stderr: warningLine,
                 exitCode: 0
             )
 

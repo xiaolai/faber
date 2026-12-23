@@ -87,6 +87,28 @@ pub fn grade_status(infra: bool, unsettled: bool, passed: bool, skipped: bool) -
         u8::from(!(passed || skipped))
     }
 }
+
+/// Fail-closed parity ledger check for XPL-003.
+/// Missing, null, or self-attested booleans NEVER return "PASS": only a parsed,
+/// non-empty, digest-verified ledger whose entries are all aligned passes.
+pub fn parity_ledger_check(
+    explicit_false: bool,
+    ledger_present: bool,
+    ledger_parsed: bool,
+    ledger_non_empty: bool,
+    digest_ok: bool,
+    all_aligned: bool,
+) -> &'static str {
+    if explicit_false {
+        "FAIL"
+    } else if !ledger_present {
+        "UNMEASURED"
+    } else if !ledger_parsed || !ledger_non_empty || !digest_ok || !all_aligned {
+        "FAIL"
+    } else {
+        "PASS"
+    }
+}
 fn failed(key: &str, value: &str) -> Option<bool> {
     let (min, max) = match key {
         "text" => (4.5, f64::INFINITY),
@@ -136,8 +158,28 @@ pub fn decide(op: &str, f: &[&str]) -> Option<String> {
             observed_frame(a, b, c, d, f[4] != "none", failed("linux-relaunch", f[4])?).to_string()
         }
         "visual-limit" if f.len() == 2 => failed(f[0], f[1])?.to_string(),
-        "visual-controls" => {
-            let [focus, persistence, hide, cursor, adaptive, safe, hinge, parity] = bits(f)?;
+        "visual-parity" => {
+            let [explicit_false, present, parsed, non_empty, digest_ok, all_aligned] = bits(f)?;
+            format!(
+                "\"{}\"",
+                parity_ledger_check(
+                    explicit_false,
+                    present,
+                    parsed,
+                    non_empty,
+                    digest_ok,
+                    all_aligned,
+                )
+            )
+        }
+        "visual-controls" if f.len() == 8 => {
+            let [focus, persistence, hide, cursor, adaptive, safe, hinge] = bits(&f[..7])?;
+            // Fail closed on missing/null/unmeasured parity ledger status; only explicit "0"/"false" clears XPL-003.
+            let parity = match f[7] {
+                "0" | "false" => false,
+                "1" | "true" | "unmeasured" | "missing" | "null" | "" => true,
+                _ => return None,
+            };
             let codes = [
                 ("STA-003", focus),
                 ("STA-004", persistence),
@@ -173,5 +215,42 @@ fn thresholds_are_inclusive() {
             assert_eq!(failed(key, n), Some(true));
         }
         assert_eq!(failed(key, "nan"), None);
+    }
+}
+
+#[test]
+fn xpl003_parity_ledger_fails_closed() {
+    assert_eq!(
+        parity_ledger_check(false, false, false, false, true, false),
+        "UNMEASURED"
+    );
+    assert_eq!(
+        parity_ledger_check(true, true, true, true, true, true),
+        "FAIL"
+    );
+    assert_eq!(
+        parity_ledger_check(false, true, true, false, true, true),
+        "FAIL"
+    );
+    assert_eq!(
+        parity_ledger_check(false, true, true, true, false, true),
+        "FAIL"
+    );
+    assert_eq!(
+        parity_ledger_check(false, true, true, true, true, false),
+        "FAIL"
+    );
+    assert_eq!(
+        parity_ledger_check(false, true, true, true, true, true),
+        "PASS"
+    );
+    for unverified in ["unmeasured", "missing", "null", ""] {
+        assert_eq!(
+            decide(
+                "visual-controls",
+                &["0", "0", "0", "0", "0", "0", "0", unverified]
+            ),
+            Some(r#"["XPL-003"]"#.to_owned())
+        );
     }
 }

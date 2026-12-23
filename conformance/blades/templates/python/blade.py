@@ -179,11 +179,13 @@ def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
             "anchor": f"ext:{MANIFEST['id']}:eof",
             "beforeText": before_text,
             "afterText": after_text,
+            "fullText": after_text,
         },
         "reversePatch": {
             "anchor": f"ext:{MANIFEST['id']}:eof",
             "beforeText": after_text,
             "afterText": before_text,
+            "fullText": before_text,
         },
     }
 

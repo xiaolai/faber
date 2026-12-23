@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -36,6 +37,119 @@ def _measured_report(folder: Path, data: Dict[str, Any], blocked: bool, invalid:
     if source == 3:
         return grade_bundle(folder, manifest_data={**data, "cells": [{"id": "state-matrix"}]})
     return None
+
+
+def _verify_parity_ledger(
+    root: Path, evidence_file: Path, data: Dict[str, Any]
+) -> Tuple[str, str, Dict[str, Any]]:
+    explicit_false = data.get("parityLedgerAligned") is False
+    raw_path = data.get("parityLedgerPath")
+    ledger_path: Optional[Path] = None
+    if raw_path is not None:
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return "FAIL", "XPL-003: invalid parityLedgerPath value.", {"ledgerFound": False, "status": "FAIL"}
+        candidate = (evidence_file.parent / raw_path).resolve()
+        allowed_root = root.resolve()
+        try:
+            candidate.relative_to(allowed_root)
+        except ValueError:
+            return "FAIL", "XPL-003: parityLedgerPath escapes evidence root.", {"ledgerFound": False, "status": "FAIL"}
+        ledger_path = candidate if candidate.is_file() else None
+    else:
+        for cand in (
+            evidence_file.parent / "feature-parity-ledger.json",
+            root / "feature-parity-ledger.json",
+            root / "evidence" / "feature-parity-ledger.json",
+        ):
+            if cand.is_file():
+                ledger_path = cand
+                break
+
+    ledger_present = ledger_path is not None
+    ledger_parsed = False
+    ledger_non_empty = False
+    digest_ok = True
+    all_aligned = False
+    detail = "Bidirectional feature-parity-ledger.json is out of sync."
+    meta: Dict[str, Any] = {"ledgerFound": ledger_present}
+
+    if explicit_false:
+        detail = "XPL-003: state-matrix reported parityLedgerAligned=false."
+    elif not ledger_present:
+        detail = (
+            "XPL-003 UNMEASURED: missing feature-parity-ledger.json receipt "
+            "(missing, null, or self-attested parityLedgerAligned is not accepted)."
+        )
+    elif ledger_path is not None:
+        meta["ledgerFile"] = str(ledger_path)
+        raw_bytes = ledger_path.read_bytes()
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        meta["actualSha256"] = actual_sha
+        declared_sha = data.get("parityLedgerSha256")
+        if declared_sha is not None:
+            if not isinstance(declared_sha, str) or declared_sha.strip().lower() != actual_sha:
+                digest_ok = False
+                detail = f"XPL-003: feature-parity-ledger.json SHA-256 digest mismatch (actual={actual_sha[:12]})."
+        if digest_ok:
+            try:
+                parsed = json.loads(raw_bytes.decode("utf-8"))
+            except Exception as exc:
+                detail = f"XPL-003: corrupt feature-parity-ledger.json: {exc}"
+            else:
+                if isinstance(parsed, dict):
+                    raw_entries = parsed.get("entries")
+                    if raw_entries is None:
+                        raw_entries = parsed.get("features")
+                    if raw_entries is None:
+                        raw_entries = parsed.get("capabilities")
+                    if isinstance(raw_entries, dict):
+                        entries: Optional[List[Any]] = list(raw_entries.values())
+                    elif isinstance(raw_entries, list):
+                        entries = raw_entries
+                    else:
+                        entries = None
+                    if entries is not None:
+                        ledger_parsed = True
+                        meta["entryCount"] = len(entries)
+                        if len(entries) > 0:
+                            ledger_non_empty = True
+                            bad_items: List[str] = []
+                            for idx, item in enumerate(entries):
+                                if not isinstance(item, dict):
+                                    bad_items.append(f"entry[{idx}]:not-object")
+                                    continue
+                                item_id = str(item.get("id") or f"entry[{idx}]")
+                                aligned = item.get("aligned")
+                                item_status = str(item.get("status") or "").strip().upper()
+                                if aligned is False or item_status in {
+                                    "FAIL", "FAILED", "DRIFT", "OUT_OF_SYNC",
+                                    "MISSING", "GAP", "UNVERIFIED", "UNMEASURED",
+                                }:
+                                    bad_items.append(item_id)
+                                elif aligned is not True and item_status not in {"PASS", "ALIGNED"}:
+                                    bad_items.append(item_id)
+                            if not bad_items:
+                                all_aligned = True
+                            else:
+                                detail = f"XPL-003: feature-parity-ledger.json has unaligned/unverified entries: {bad_items[:5]}."
+                        else:
+                            detail = "XPL-003: feature-parity-ledger.json contains zero required entries (empty denominator)."
+                    else:
+                        detail = "XPL-003: feature-parity-ledger.json missing entries/features/capabilities list."
+                else:
+                    detail = "XPL-003: feature-parity-ledger.json root must be a JSON object."
+
+    status = evaluate(
+        "visual-parity",
+        explicit_false,
+        ledger_present,
+        ledger_parsed,
+        ledger_non_empty,
+        digest_ok,
+        all_aligned,
+    )
+    meta["status"] = status
+    return status, detail, meta
 
 
 def _parse_allow_entries(data: Dict[str, Any]) -> Dict[str, str]:
@@ -300,16 +414,18 @@ def evaluate_tier2(
         findings.append(Finding("OPT-003", "tier2", "error", "Visible placeholder identity strings detected.", path=file_str))
 
     controls = ("composerHitTestPassed", "togglePersistencePassed", "cmdQHidePassed", "nonTextArrowCursorPassed",
-                "adaptiveFixturesPassed", "safeAreaRespected", "hingeAvoidancePassed", "parityLedgerAligned")
+                "adaptiveFixturesPassed", "safeAreaRespected", "hingeAvoidancePassed")
+    parity_status, parity_reason, parity_meta = _verify_parity_ledger(root, evidence_file, data)
+    parity_flag = False if parity_status == "PASS" else ("unmeasured" if parity_status == "UNMEASURED" else True)
     messages = {
         "STA-003": "Composer center/bottom-right hit-test failed to focus editor.",
         "STA-004": "Settings/appearance toggle snapped back within 3s.",
         "STA-005": "Menu-bar Cmd+Q hide or non-text arrow cursor contract failed.",
         "XPL-001": "Shared adaptive layout fixture matrix failed.",
         "layout.safe-area": "Controls overlap system chrome or a hinge.",
-        "XPL-003": "Bidirectional feature-parity-ledger.json is out of sync.",
+        "XPL-003": parity_reason,
     }
-    for code in evaluate("visual-controls", *(data.get(k) is False for k in controls)):
+    for code in evaluate("visual-controls", *(data.get(k) is False for k in controls), parity_flag):
         findings.append(make_finding(code, messages[code], path=file_str))
 
     allow_map = _parse_allow_entries(data)
@@ -331,11 +447,18 @@ def evaluate_tier2(
         else:
             after_allow.append(f)
 
-    status = evaluate("tier-status", bool(after_allow), False, False)
+    only_unmeasured_parity = (
+        parity_status == "UNMEASURED"
+        and bool(after_allow)
+        and all(f.rule_id == "XPL-003" for f in after_allow)
+    )
+    status = "UNMEASURED" if only_unmeasured_parity else evaluate("tier-status", bool(after_allow), False, False)
     return status, after_allow, {
         "evidence_found": True,
         "evidence_file": file_str,
         "suppressed": suppressed,
         "baseline_suppressed": baseline_suppressed,
+        "parityLedgerStatus": parity_status,
+        "parityLedger": parity_meta,
         **({"contrast": measured["contrast"], "summary": measured["summary"]} if measured else {}),
     }

@@ -193,6 +193,9 @@ public final class LiveSessionStore: Sendable {
         var meta = existing?.metadata ?? [:]
         if allowHostWindow {
             meta["allowHostWindow"] = "1"
+        } else {
+            // Host-window consent is strictly per-request; never persist or inherit sticky privilege.
+            meta.removeValue(forKey: "allowHostWindow")
         }
         if let port {
             guard faber_session_limit_v1(true, Int64(port)) else {

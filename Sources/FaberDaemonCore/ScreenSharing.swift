@@ -102,7 +102,7 @@ private struct SharingBinding: Sendable {
 
     func verify() throws {
         let paths = DaemonPaths.fromEnvironment()
-        let registry = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json")
+        let registry = paths.liveSessionsURL
         let guests = try LiveSessionManager(sessionsFileURL: registry).loadSessions().filter {
             $0.platform == platform && $0.device == name
         }

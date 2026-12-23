@@ -140,6 +140,10 @@ struct UniversalReviewerV2Tests {
             patchOp: "toggleTask"
         ))
         #expect(commitPatch.ok && commitPatch.patch?.committed == true)
+        let committedDigest = try #require(commitPatch.patch?.candidateDigest)
+        let casURL = try artifacts.url(for: committedDigest)
+        #expect(FileManager.default.fileExists(atPath: casURL.path))
+        #expect(ArtifactStore.sha256(try Data(contentsOf: casURL)) == committedDigest)
         #expect(try String(contentsOf: mdURL, encoding: .utf8) == original)
 
         // Decision lifecycle: stale approve rejected, current approve succeeds.

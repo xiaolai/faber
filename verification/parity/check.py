@@ -17,6 +17,9 @@ for p in (str(HERE), str(VERIF)):
 import crate_replay
 import oracle
 
+EXPECTED_FULL_CASES = 2667
+EXPECTED_LOCAL_CASES = 1125
+
 MUTATIONS = {
     "frameDigest": ("ok && board && revision && bytes && digest", "ok && board && revision && bytes"),
     "hintInitialClip": ("if !history && clipped {", "if false {"),
@@ -61,18 +64,30 @@ def compare(rows, model, rust):
             raise ValueError(json.dumps(dict(input=row, expected=expected, model=a, rust=b)))
 
 
-def run_model_compare(model, rust):
+def full_model_rows():
+    """Canonical full Rattle-vs-Rust sweep matching verification/run.py."""
     rows = [(*row, i % 12, (i // 12) % 14) for i, row in enumerate(cases())]
+    # Include the full (op, key) boundary matrix (0..12 x 0..14) covering out-of-range tags.
+    rows.extend((0,) * 30 + (op, key) for op in range(13) for key in range(15))
+    return rows
+
+
+def run_model_compare(model, rust):
+    rows = full_model_rows()
+    if len(rows) != EXPECTED_FULL_CASES:
+        raise ValueError(f"Parity full case count drifted: got {len(rows)}, expected {EXPECTED_FULL_CASES}")
     stdin_data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     m_out = subprocess.check_output([model], input=stdin_data, text=True, timeout=60).splitlines()
     r_out = subprocess.check_output([rust, "--json"], input=stdin_data, text=True, timeout=60).splitlines()
     compare(rows, m_out, r_out)
-    print(json.dumps({"ok": True, "cases": len(rows), "flagCombinations": 64}))
+    print(json.dumps({"ok": True, "cases": len(rows), "localCases": EXPECTED_LOCAL_CASES, "flagCombinations": 64}))
 
 
 def check_local():
     oracle_receipt = oracle.verify_frozen()
     rows = oracle.cases()
+    if len(rows) != EXPECTED_LOCAL_CASES:
+        raise ValueError(f"Parity local case count drifted: got {len(rows)}, expected {EXPECTED_LOCAL_CASES}")
     expected = json.loads((HERE / "vectors.json").read_bytes())
     stdin_data = "".join(" ".join(map(str, row)) + "\n" for row in rows)
     receipt = crate_replay.replay_and_mutate(
@@ -86,6 +101,7 @@ def check_local():
         parse_line=json.loads,
         mutations=MUTATIONS,
     )
+    receipt["fullModelCases"] = EXPECTED_FULL_CASES
     print(json.dumps(receipt, sort_keys=True))
 
 

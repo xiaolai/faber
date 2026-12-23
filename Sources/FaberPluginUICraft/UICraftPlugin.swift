@@ -1,6 +1,7 @@
 import CryptoKit
 import FaberCore
 import FaberProtocol
+import FaberRust
 import Foundation
 import ImageIO
 
@@ -113,13 +114,18 @@ public struct UICraftPlugin: FaberPlugin {
         }
         guard let fh = try? FileHandle(forReadingFrom: path) else { return .noMatch }
         defer { try? fh.close() }
-        guard let head = try? fh.read(upToCount: 64), head.count >= 24 else { return .noMatch }
-        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
-        guard head.starts(with: pngMagic), head[12..<16] == Data("IHDR".utf8) else {
+        guard let head = try? fh.read(upToCount: 4096), head.count >= 24 else { return .noMatch }
+        let bytes = Array(head)
+        let gatePacked: UInt32 = bytes.withUnsafeBufferPointer { ptr in
+            faber_blade_magic_gate_v2(ptr.baseAddress, ptr.count, 0, 2, 1, 1)
+        }
+        let magic = gatePacked >> 8
+        let decision = gatePacked & 0xFF
+        guard magic == 1, decision == 5, head[12..<16] == Data("IHDR".utf8) else {
             return .noMatch
         }
         let lower = String(decoding: head, as: UTF8.self).lowercased()
-        if head.range(of: Data("%PDF-".utf8)) != nil || lower.contains("<script") {
+        if lower.contains("<script") {
             return .noMatch
         }
         return FaberPluginMatchResult(matches: true, confidence: 98, mediaType: "image/png")
@@ -178,7 +184,7 @@ public struct UICraftPlugin: FaberPlugin {
         context: FaberPluginActionContext
     ) async throws -> ReviewV2Receipt {
         switch actionID {
-        case "ui.inspect", "ui.diff":
+        case "ui.inspect":
             guard let url = context.sourceURL else {
                 return .failure("invalidTarget", "UI-Craft action '\(actionID)' requires a sourceURL.")
             }
@@ -188,6 +194,51 @@ public struct UICraftPlugin: FaberPlugin {
                 code: receipt.status == .pass ? "ok" : "uiCheckFailed",
                 message: receipt.summary ?? receipt.status.rawValue
             )
+        case "ui.diff":
+            guard let afterURL = context.sourceURL else {
+                return .failure("invalidTarget", "UI-Craft action 'ui.diff' requires a sourceURL (after image).")
+            }
+            guard case .string(let baselinePath)? = params["baselinePath"] ?? params["beforePath"],
+                  !baselinePath.isEmpty else {
+                return .failure("invalidRequest", "UI-Craft action 'ui.diff' requires 'baselinePath' (or 'beforePath') for pixel & SSIM diff.")
+            }
+            let beforeURL = URL(fileURLWithPath: baselinePath).standardizedFileURL
+            guard match(path: beforeURL).matches, match(path: afterURL).matches else {
+                return .failure("uiCheckFailed", "Rejected fail-closed: both baseline and candidate images must pass PNG magic-byte/polyglot checks.")
+            }
+            let threshold: Double
+            if case .number(let t)? = params["threshold"] {
+                threshold = t
+            } else {
+                threshold = VisualDiffEngine.defaultThreshold
+            }
+            let ssimThreshold: Double
+            if case .number(let s)? = params["minSsim"] ?? params["ssimThreshold"] {
+                ssimThreshold = s
+            } else {
+                ssimThreshold = VisualDiffEngine.defaultSSIMThreshold
+            }
+            do {
+                let diff = try VisualDiffEngine.diffImages(
+                    beforeURL: beforeURL,
+                    afterURL: afterURL,
+                    threshold: threshold,
+                    ssimThreshold: ssimThreshold
+                )
+                return ReviewV2Receipt(
+                    ok: diff.passed,
+                    code: diff.passed ? "ok" : "uiDiffFailed",
+                    message: String(
+                        format: "pixelDiff=%.4f%% ssim=%.4f dhash=%d passed=%@",
+                        diff.pixelDiffPercent,
+                        diff.ssim,
+                        diff.dhashDistance,
+                        diff.passed ? "true" : "false"
+                    )
+                )
+            } catch {
+                return .failure("uiDiffFailed", error.localizedDescription)
+            }
         default:
             return .failure("editUnsupported", "UI & Visual plugin is strictly read-only; send UI fixes to the agent.")
         }

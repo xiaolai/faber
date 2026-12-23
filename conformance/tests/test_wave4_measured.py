@@ -267,6 +267,7 @@ def test_state_matrix_rechecks_cells_and_ratcheting_never_hides_new_debt(tmp_pat
             ]}
     path = tmp_path / "state-matrix.json"
     path.write_text(json.dumps(data))
+    (tmp_path / "feature-parity-ledger.json").write_text(json.dumps({"entries": [{"id": "save", "aligned": True, "status": "PASS"}]}))
     status, findings, meta = evaluate_tier2(tmp_path, require_tier2=True)
     assert status == "FAIL"
     assert [(f.rule_id, f.snippet) for f in findings] == [("linux.target.hit-area", "light:save")]
@@ -333,6 +334,7 @@ def test_required_image_states_recheck_real_frames_and_missing_files(tmp_path):
     data = {"bundleId": "org.example.app", "windowTitle": "Documents",
             "states": dict.fromkeys(MANDATORY_STATES, "frame.png")}
     (tmp_path / "state-matrix.json").write_text(json.dumps(data))
+    (tmp_path / "feature-parity-ledger.json").write_text(json.dumps({"entries": [{"id": "frame", "aligned": True, "status": "PASS"}]}))
     path = tmp_path / "frame.png"
     Image.new("RGB", (40, 40), "white").save(path)
     status, findings, meta = evaluate_tier2(tmp_path, require_tier2=True)
@@ -353,6 +355,7 @@ def test_bundle_platform_fallback_and_mismatches_in_cells_and_geometry(tmp_path)
         "states": dict.fromkeys(MANDATORY_STATES, True),
     }))
     (tmp_path / "capture-manifest.json").write_text(json.dumps(manifest))
+    (tmp_path / "feature-parity-ledger.json").write_text(json.dumps({"entries": [{"id": "save", "aligned": True, "status": "PASS"}]}))
     assert [f.rule_id for f in evaluate_tier2(tmp_path)[1]] == ["ios.target.hit-area"]
     assert codes(grade_bundle(tmp_path, manifest_data=manifest, platform_override="ios")) == [
         ("ios.target.hit-area", "save"),
@@ -376,6 +379,7 @@ def test_combined_gate_charges_runtime_budget_once_and_rejects_worse_measurement
             "states": dict.fromkeys(MANDATORY_STATES, True), "cells": [{"id": "full", "nodes": [node]}]}
     matrix = tmp_path / "state-matrix.json"
     matrix.write_text(json.dumps(data))
+    (tmp_path / "feature-parity-ledger.json").write_text(json.dumps({"entries": [{"id": "full", "aligned": True, "status": "PASS"}]}))
     initial = run_gate(tmp_path, strict=True, require_tier2=True)
     assert [f["rule_id"] for f in initial["findings"]] == ["linux.target.hit-area"]
     baseline = tmp_path / "baseline.json"

@@ -154,7 +154,7 @@ struct RuntimeSessions: SessionRuntime {
         return copy
     }
 
-    private var sessionsURL: URL { paths.databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json") }
+    private var sessionsURL: URL { paths.liveSessionsURL }
 
     private func manager(for session: Session? = nil) -> LiveSessionManager {
         var adapters: [LivePlatform: any LiveSurfaceAdapter]?

@@ -422,6 +422,10 @@ def test_tier2_skips_unsettled_frames_and_supports_allow_and_baseline(tmp_path: 
         "minFrameEntropy": 3.2,
     }
     (allow_dir / "evidence" / "state-matrix.json").write_text(json.dumps(state_payload), encoding="utf-8")
+    (allow_dir / "evidence" / "feature-parity-ledger.json").write_text(
+        json.dumps({"entries": [{"id": "hero", "aligned": True, "status": "PASS"}]}),
+        encoding="utf-8",
+    )
 
     # Baseline captures initial VIS-002 finding, then suppresses it
     s_fail, f_fail, _ = evaluate_tier2(allow_dir, require_tier2=True)

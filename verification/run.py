@@ -11,6 +11,7 @@ import sys
 import tempfile
 import preflight
 from console import assurance
+from parity import check as parity_check
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPTH = 8
@@ -21,7 +22,7 @@ DOMAINS = {
     "policy": dict(opticalCases=15625),
     "resources": dict(cases=168602),
     "workbench": dict(workbenchCases=35680),
-    "parity": dict(cases=2667, flagCombinations=64),
+    "parity": dict(cases=parity_check.EXPECTED_FULL_CASES, flagCombinations=64),
     "project": dict(cases=3920),
     "evidence": dict(cases=32768, flagCombinations=32768),
     "conformance": dict(conformanceCases=8192, stackCases=448, receiptCases=384, gradingCases=320, ruleCases=384, catalogCases=448, registryCases=576, analyzerCases=256, guidelineCases=320, evidenceCases=384, controlCases=320, captureCases=384, projectAuditCases=384, staticAuditCases=384, updateCases=512, measurementCases=448, geometryCases=128, visualCases=576, provenanceCases=384, desktopAnalyzerCases=384, auditWorkflowCases=512, iconAuditCases=448, captureProbeCases=512, runnerCases=384, nativeGeometryCases=384, cliAuditCases=576, repoInitCases=448, auditScopeCases=704, renderCheckCases=640, cliDiscoveryCases=512, sourceCheckCases=704, cliOperationCases=832, cliOptionCases=384, auditBaselineCases=384, mcpResultCases=256, inventoryCases=128, targetCommandCases=128),

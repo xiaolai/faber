@@ -13,6 +13,16 @@ public struct DaemonPaths: Sendable, Equatable {
     public var controlURL: URL { customControlURL ?? directory.appendingPathComponent("control.sock") }
     public var mediaURL: URL { customMediaURL ?? directory.appendingPathComponent("media.sock") }
     public var databaseURL: URL { rootURL.appendingPathComponent("state/faber.db") }
+    /// Canonical live-session registry path shared with CLI (`FaberPaths.liveSessionsFileURL`).
+    public var liveSessionsURL: URL {
+        if self == .standard,
+           let env = ProcessInfo.processInfo.environment["FABER_LIVE_SESSIONS_PATH"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !env.isEmpty {
+            return URL(fileURLWithPath: env).standardizedFileURL
+        }
+        return databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json", isDirectory: false)
+    }
     public var artifactsURL: URL { rootURL.appendingPathComponent("artifacts/sha256", isDirectory: true) }
     public var logsURL: URL { rootURL.appendingPathComponent("logs", isDirectory: true) }
 

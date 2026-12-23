@@ -411,9 +411,8 @@ public struct LiveFlowRunner: Sendable {
         case 5: return context.actionKind.rawValue
         case 6: return context.session.posture?.rawValue
         case 7:
-            guard let posture = context.session.posture else { return nil }
-            let count = faber_adapter_live_panes_v1(AdapterWorkflow.tag(.posture, posture.rawValue))
-            return count == 2 ? "two-pane" : "single-pane"
+            // Never derive pane layout from requested posture; require real UI observation.
+            return context.facts["observedLayout"]
         case 8: return context.theme?.rawValue
         case 9: return String(context.captureBytes)
         case 10: return String(FileManager.default.fileExists(atPath: context.screenshotPath))

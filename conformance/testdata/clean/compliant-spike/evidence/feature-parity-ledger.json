@@ -1,0 +1,17 @@
+{
+  "schemaVersion": "1.0",
+  "entries": [
+    {
+      "id": "icon.keyline.overlay",
+      "platforms": ["macos", "ios", "android", "windows", "linux", "harmony", "web"],
+      "aligned": true,
+      "status": "PASS"
+    },
+    {
+      "id": "studio.appearance.toggle",
+      "platforms": ["macos", "ios", "android", "windows", "linux", "harmony", "web"],
+      "aligned": true,
+      "status": "PASS"
+    }
+  ]
+}

@@ -25,7 +25,7 @@ public struct ConformancePlugin: FaberPlugin {
         version: "1.0.0",
         displayName: "Conformance & Scar Promoter",
         transport: .init(
-            kind: "in-process",
+            kind: "builtin",
             command: nil,
             timeoutMs: 15_000
         ),

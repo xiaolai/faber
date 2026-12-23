@@ -218,12 +218,13 @@ struct LiveAdaptersAndManagerTests {
         #expect(matrix.captures.count == 2)
         #expect(matrix.captures.allSatisfy { $0.bytes == fakePNG.count })
 
-        // 4. Run declarative flow
+        // 4. Run declarative flow with explicit observed layout evidence
         let flowReport = try manager.runFlow(
             manifest: manifest,
             flowId: "foldable-posture-check",
             platform: .android,
-            outputDirectory: outDir
+            outputDirectory: outDir,
+            assertionFacts: ["observedLayout": "two-pane"]
         )
         #expect(flowReport.ok)
         #expect(flowReport.steps.count == 1)
@@ -1091,7 +1092,7 @@ struct LiveAdaptersAndManagerTests {
             platform: .android,
             outputDirectory: tmp.appendingPathComponent("out-pass"),
             verifyVisual: true,
-            assertionFacts: ["observedRoute": "home"]
+            assertionFacts: ["observedRoute": "home", "observedLayout": "two-pane"]
         )
         #expect(passReport.ok == true)
         #expect(passReport.steps.first?.assertionResults?.allSatisfy(\.passed) == true)
@@ -1126,7 +1127,7 @@ struct LiveAdaptersAndManagerTests {
             platform: .android,
             outputDirectory: tmp.appendingPathComponent("out-blank"),
             verifyVisual: true,
-            assertionFacts: ["observedRoute": "home"]
+            assertionFacts: ["observedRoute": "home", "observedLayout": "two-pane"]
         )
         #expect(blankReport.ok == false)
         #expect(blankReport.steps.first?.visualGrade?.verdict == "FAIL")

@@ -83,6 +83,22 @@ public struct ReviewV2Engine: Sendable {
             return .failure("gap", "No trusted blade matched \(url.lastPathComponent).", recovery: "List blades with 'faber review blades --json'.")
         }
 
+        // Enforce Rust magic-byte & capability lattice gate on BOTH auto-match and explicit bladeId dispatch.
+        var isDirOpen: ObjCBool = false
+        FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirOpen)
+        if !isDirOpen.boolValue {
+            let head: Data
+            if let fh = try? FileHandle(forReadingFrom: url) {
+                head = (try? fh.read(upToCount: 4096)) ?? Data()
+                try? fh.close()
+            } else {
+                head = Data()
+            }
+            if let deniedReason = Self.checkMagicGate(header: head, mediaType: mediaType, trusted: blade.trusted) {
+                return .failure("denied", deniedReason)
+            }
+        }
+
         // Canonical source bytes hashed and stored in CAS ArtifactStore (or directory manifest digest for .icon bundles).
         let (sourceDigest, byteCount) = try storeSource(url: url, mediaType: mediaType, quota: blade.manifest.quotaPolicy)
         let outputId = request.outputId ?? "out_\(sourceDigest.prefix(12))"
@@ -306,11 +322,12 @@ public struct ReviewV2Engine: Sendable {
         }
         let pkt = try? loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
         let bladeId = request.bladeId ?? pkt?.bladeId
+        let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
         let blade: RegisteredBlade?
         if let id = bladeId {
-            blade = registry.discover().first(where: { $0.manifest.id == id && $0.trusted })
+            blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == id && $0.trusted })
         } else {
-            blade = registry.match(artifactURL: url)?.0
+            blade = registry.match(artifactURL: url, projectRoot: projectRoot)?.0
         }
         guard let blade else {
             return .failure("gap", "No matching trusted blade for patch.")
@@ -354,26 +371,41 @@ public struct ReviewV2Engine: Sendable {
         let result = try registry.invoke(blade: blade, method: "edit", params: params)
         let candidateDigest = Self.str(result["candidateDigest"])
         let committed = (route == 5)
+        let verifiedCandidateDigest: String?
         if committed {
+            // Host-side CAS integrity check: NEVER commit without actual candidate bytes whose
+            // independently computed SHA-256 matches any blade-claimed candidateDigest and differs from baseDigest.
+            guard case .object(let fwd) = result["forwardPatch"],
+                  case .string(let fullText) = fwd["fullText"] else {
+                return .failure("conflict", "Patch commit rejected: blade response omitted forwardPatch.fullText bytes for CAS storage.")
+            }
+            let candidateData = Data(fullText.utf8)
+            let computedDigest = ArtifactStore.sha256(candidateData)
+            if let claimed = candidateDigest, !claimed.isEmpty, claimed != computedDigest {
+                return .failure("conflict", "Patch commit rejected: computed candidate SHA-256 (\(computedDigest.prefix(12))) does not match blade candidateDigest (\(claimed.prefix(12))).")
+            }
             let distinct = faber_review_v2_candidate_distinct(
                 1,
-                (candidateDigest != nil && candidateDigest != baseDigest) ? 2 : 1,
+                computedDigest != baseDigest ? 2 : 1,
                 1
             )
             guard distinct == 1 else {
                 return .failure("conflict", "Patch produced no distinct candidate digest.")
             }
-            // Store candidate content in immutable CAS ArtifactStore — never mutate original source file silently!
-            if case .object(let fwd) = result["forwardPatch"], case .string(let afterText) = fwd["fullText"] {
-                _ = try artifacts.put(Data(afterText.utf8))
+            let storedDigest = try artifacts.put(candidateData)
+            guard storedDigest == computedDigest else {
+                return .failure("conflict", "Patch commit rejected: CAS returned mismatched digest.")
             }
+            verifiedCandidateDigest = storedDigest
+        } else {
+            verifiedCandidateDigest = candidateDigest
         }
         let patchRec = ReviewPatchRecord(
             patchId: "ptc_\(UUID().uuidString.prefix(10).lowercased())",
             outputId: pkt?.outputId ?? "out_\(liveDigest.prefix(12))",
             baseRevisionId: pkt?.revisionId ?? "rev_local",
             baseDigest: baseDigest,
-            candidateDigest: candidateDigest,
+            candidateDigest: verifiedCandidateDigest,
             anchorUri: request.anchor ?? "",
             opName: request.patchOp ?? "edit",
             dryRun: isDryRun,
@@ -608,6 +640,39 @@ public struct ReviewV2Engine: Sendable {
             throw ReviewV2Failure(receipt: .failure("failed", "hig_flywheel returned invalid JSON: \(errText)"))
         }
         return obj
+    }
+
+    static func checkMagicGate(header: Data, mediaType: String, trusted: Bool) -> String? {
+        let bytes = Array(header.prefix(4096))
+        let packed: UInt32 = bytes.withUnsafeBufferPointer { ptr in
+            faber_blade_magic_gate_v2(ptr.baseAddress, ptr.count, 0, trusted ? 2 : 0, 1, trusted ? 1 : 0)
+        }
+        let magic = packed >> 8
+        let decision = packed & 0xFF
+        if magic == 255 {
+            return "Rejected fail-closed by faber_blade_magic_gate_v2: polyglot payload detected."
+        }
+        if decision != 5 && decision != 0 {
+            return "Rejected fail-closed by faber_blade_magic_gate_v2 (magic=\(magic), decision=\(decision))."
+        }
+        let isExec = bytes.starts(with: [0x7F, 0x45, 0x4C, 0x46])
+            || bytes.starts(with: [0xFE, 0xED, 0xFA, 0xCE])
+            || bytes.starts(with: [0xFE, 0xED, 0xFA, 0xCF])
+            || bytes.starts(with: [0xCF, 0xFA, 0xED, 0xFE])
+            || bytes.starts(with: [0xCA, 0xFE, 0xBA, 0xBE])
+            || bytes.starts(with: [0x4D, 0x5A])
+            || bytes.starts(with: [0x23, 0x21])
+        if isExec {
+            return "Rejected fail-closed by faber_blade_magic_gate_v2: executable header is not an admissible review artifact."
+        }
+        let strictMagicMedia: Set<String> = [
+            "image/png", "application/pdf", "audio/midi", "model/gltf-binary",
+            "application/zip", "application/vnd.musicxml+zip",
+        ]
+        if decision == 0 && strictMagicMedia.contains(mediaType) {
+            return "Rejected fail-closed by faber_blade_magic_gate_v2: bytes do not match declared media type '\(mediaType)'."
+        }
+        return nil
     }
 
     private func encodeJSON<T: Encodable>(_ value: T) throws -> String {
