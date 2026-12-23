@@ -29,8 +29,10 @@ struct SmokeFaultMatrix {
         let verdict: SmokeVerdict
         let parityRequested: Bool
         let faultMatrixRequested: Bool
+        let behavioralParityRequested: Bool
         let parityTransport: String?
         let parityHappyPath: WorkbenchSmoke.Report?
+        let behavioralParity: BehavioralParityReport?
         let statusTaxonomyChecks: [CaseResult]
         let faultScenarios: [CaseResult]
         let runtimeFaultChecks: [CaseResult]
@@ -49,8 +51,8 @@ struct SmokeFaultMatrix {
         return CGImageSourceCreateImageAtIndex(source, 0, nil)!
     }
 
-    static func output(parity: Bool, faultMatrix: Bool) throws -> CLIOutput {
-        let report = try run(parity: parity, faultMatrix: faultMatrix)
+    static func output(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false) throws -> CLIOutput {
+        let report = try run(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity)
         return CLIOutput(
             stdout: try CLIRunner.encodeJSON(report) + "\n",
             stderr: "",
@@ -58,13 +60,26 @@ struct SmokeFaultMatrix {
         )
     }
 
-    static func run(parity: Bool, faultMatrix: Bool) throws -> Report {
+    static func run(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false) throws -> Report {
         let parityReport: WorkbenchSmoke.Report? = parity ? try runParityHappyPath() : nil
+        let behavioralReport: BehavioralParityReport? = behavioralParity ? try BehavioralParityHarness.runDefault() : nil
         let taxonomyChecks = runStatusTaxonomyChecks()
         let scenarios = faultMatrix ? runAll18FaultScenarios() : []
         let runtimeFaults = faultMatrix ? runExtendedRuntimeFaultChecks() : []
 
         var allCases = taxonomyChecks + scenarios + runtimeFaults
+        if let behavioralReport {
+            allCases.append(CaseResult(
+                index: allCases.count + 1,
+                id: "behavioral_parity_pilot_and_fault_injection",
+                name: "5 macOS+Android pilot journeys (10/10 PASS) and 10 fault-injection fixtures (5/5 FAIL, 5/5 INCONCLUSIVE)",
+                verdict: behavioralReport.ok ? .pass : .fail,
+                ok: behavioralReport.ok,
+                expectedFailureObserved: behavioralReport.appFaultFailCount == 5 && behavioralReport.infraFaultInconclusiveCount == 5,
+                errorCode: behavioralReport.ok ? nil : "BEHAVIORAL_PARITY_GATE_FAILED",
+                detail: "pilot=\(behavioralReport.pilotPassedCount)/\(behavioralReport.pilotTotalRuns) appFail=\(behavioralReport.appFaultFailCount)/\(behavioralReport.appFaultTotal) infraInc=\(behavioralReport.infraFaultInconclusiveCount)/\(behavioralReport.infraFaultTotal) exact=\(behavioralReport.exactClassificationCount)/\(behavioralReport.faultTotalCount) falseGreen=\(behavioralReport.falseGreenCount) misclassifiedInfra=\(behavioralReport.misclassifiedInfraCount)"
+            ))
+        }
         let parityTransport = parity ? "daemon-unix-socket-in-memory-web" : nil
         if let parityReport {
             allCases.insert(
@@ -84,7 +99,7 @@ struct SmokeFaultMatrix {
 
         let passed = allCases.filter(\.ok).count
         let failed = allCases.count - passed
-        let hasScope = parity || faultMatrix
+        let hasScope = parity || faultMatrix || behavioralParity
         let verdict: SmokeVerdict
         if !hasScope {
             verdict = .inconclusive
@@ -92,6 +107,8 @@ struct SmokeFaultMatrix {
             verdict = .fail
         } else if parity && parityReport?.verdict != .pass {
             verdict = parityReport?.verdict ?? .inconclusive
+        } else if behavioralParity && behavioralReport?.ok != true {
+            verdict = .fail
         } else {
             verdict = .pass
         }
@@ -107,8 +124,10 @@ struct SmokeFaultMatrix {
             verdict: verdict,
             parityRequested: parity,
             faultMatrixRequested: faultMatrix,
+            behavioralParityRequested: behavioralParity,
             parityTransport: parityTransport,
             parityHappyPath: parityReport,
+            behavioralParity: behavioralReport,
             statusTaxonomyChecks: taxonomyChecks,
             faultScenarios: scenarios,
             runtimeFaultChecks: runtimeFaults,

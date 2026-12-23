@@ -17,6 +17,37 @@ struct SmokeFaultMatrixTests {
         #expect(topLevel == .target(.smokeMatrix(parity: true, faultMatrix: true)))
         #expect(viaTarget == topLevel)
         #expect(viaMCP == topLevel)
+
+        let bpTop = try CLIParser.parse(["smoke", "--behavioral-parity", "--json"])
+        let bpTarget = try CLIParser.parseTarget(["smoke", "--behavioral-parity", "--json"])
+        let bpMCP = try MCPServer.buildTargetCommand(["op": "smoke", "behavioralParity": true])
+        #expect(bpTop == .target(.smokeMatrix(parity: false, faultMatrix: false, behavioralParity: true)))
+        #expect(bpTarget == bpTop)
+        #expect(bpMCP == bpTop)
+        #expect(MCPServer.toolDefinitions().count == 18)
+    }
+
+    @Test("faber smoke --behavioral-parity --json reports 10/10 pilots, 5/5 FAIL, 5/5 INCONCLUSIVE while keeping 18-tool MCP lock")
+    func behavioralParityCLIGate() throws {
+        let output = CLIRunner.run(arguments: ["smoke", "--behavioral-parity", "--json"])
+        #expect(output.exitCode == 0, "Expected exit 0, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")
+
+        let report = try JSONDecoder().decode(SmokeFaultMatrix.Report.self, from: Data(output.stdout.utf8))
+        #expect(report.ok == true)
+        #expect(report.verdict == .pass)
+        #expect(report.behavioralParityRequested == true)
+        let bp = try #require(report.behavioralParity)
+        #expect(bp.ok == true)
+        #expect(bp.pilotPassedCount == 10)
+        #expect(bp.pilotTotalRuns == 10)
+        #expect(bp.appFaultFailCount == 5)
+        #expect(bp.appFaultTotal == 5)
+        #expect(bp.infraFaultInconclusiveCount == 5)
+        #expect(bp.infraFaultTotal == 5)
+        #expect(bp.exactClassificationCount == 10)
+        #expect(bp.falseGreenCount == 0)
+        #expect(bp.misclassifiedInfraCount == 0)
+        #expect(MCPTransport.toolResult(output)["isError"] as? Bool == false)
     }
 
     @Test("faber smoke --parity --fault-matrix --json executes full parity chain, 6 taxonomy gates, 18 fault paths, and 14 runtime faults")

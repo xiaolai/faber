@@ -1,0 +1,279 @@
+{
+  "schemaVersion": 1,
+  "description": "5 cross-platform behavioral parity pilot journeys (macOS + Android) bound to guidelines/crosswalk.yaml behavioral_contracts (#2889 / Decision #377).",
+  "buildId": "build-2026-12-23-pilot",
+  "evaluationNowTs": 1798000000,
+  "journeys": [
+    {
+      "id": "pilot-01-draft-preservation",
+      "title": "Draft preservation across navigation",
+      "contractId": "draft-preservation",
+      "secondaryContractIds": ["back-navigation-restores-context"],
+      "assertionKind": "behavioral_outcome",
+      "requiredSourceClass": "app_state_probe",
+      "expectedValue": "Unsaved draft body",
+      "platforms": ["macos", "android"],
+      "steps": [
+        { "action": "focus", "target": "composer", "description": "Focus the unsaved draft editor." },
+        { "action": "type", "target": "composer", "value": "Unsaved draft body", "description": "Type unsaved text without committing." },
+        { "action": "navigate", "target": "settings", "description": "Navigate away from the editor." },
+        { "action": "back", "target": "composer", "description": "Return to the editor and read back draft state." }
+      ],
+      "nativeProbes": {
+        "macos": "AXValue + app draft store readback keyed by entity ID",
+        "android": "SavedStateHandle/ViewModel TextFieldValue + semantics readback"
+      },
+      "baselineObservations": {
+        "macos": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 12,
+          "actionFence": 10,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "app_state_probe",
+          "observedValue": "Unsaved draft body",
+          "primaryStatus": "pass",
+          "independentSourceClass": "accessibility_dom",
+          "independentStatus": "pass",
+          "independentValue": "Unsaved draft body"
+        },
+        "android": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 15,
+          "actionFence": 11,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "app_state_probe",
+          "observedValue": "Unsaved draft body",
+          "primaryStatus": "pass",
+          "independentSourceClass": "accessibility_dom",
+          "independentStatus": "pass",
+          "independentValue": "Unsaved draft body"
+        }
+      }
+    },
+    {
+      "id": "pilot-02-selection-preservation",
+      "title": "Selection and observed pane preservation across resize/rotation/fold",
+      "contractId": "selection-preservation",
+      "secondaryContractIds": ["resize-rotation-and-fold-continuity"],
+      "assertionKind": "visual_layout",
+      "requiredSourceClass": "accessibility_dom",
+      "expectedValue": "selected=item-42;layout=two-pane",
+      "platforms": ["macos", "android"],
+      "steps": [
+        { "action": "select", "target": "item-42", "description": "Select row item-42 by stable identity." },
+        { "action": "posture", "target": "unfolded", "description": "Resize window / rotate / unfold to expanded posture." },
+        { "action": "observe", "target": "workspace", "description": "Read back observed pane count and selected item identity (never requested posture)." }
+      ],
+      "nativeProbes": {
+        "macos": "AXSelectedRows + measured NavigationSplitView pane frame count",
+        "android": "SemanticsProperties.Selected + measured hinge-aware pane bounds"
+      },
+      "baselineObservations": {
+        "macos": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 22,
+          "actionFence": 20,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "accessibility_dom",
+          "observedValue": "selected=item-42;layout=two-pane",
+          "requestedPosture": "unfolded",
+          "observedLayout": "two-pane",
+          "primaryStatus": "pass",
+          "independentSourceClass": "measured_visual",
+          "independentStatus": "pass",
+          "independentValue": "selected=item-42;layout=two-pane"
+        },
+        "android": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 24,
+          "actionFence": 20,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "accessibility_dom",
+          "observedValue": "selected=item-42;layout=two-pane",
+          "requestedPosture": "unfolded",
+          "observedLayout": "two-pane",
+          "primaryStatus": "pass",
+          "independentSourceClass": "measured_visual",
+          "independentStatus": "pass",
+          "independentValue": "selected=item-42;layout=two-pane"
+        }
+      }
+    },
+    {
+      "id": "pilot-03-destructive-action-cancel",
+      "title": "Destructive-action cancellation preserves record",
+      "contractId": "destructive-action-cancellation",
+      "secondaryContractIds": ["keyboard-and-accessibility-focus-recovery"],
+      "assertionKind": "persistence_state",
+      "requiredSourceClass": "durable_readback",
+      "expectedValue": "record:doc-7=present",
+      "platforms": ["macos", "android"],
+      "steps": [
+        { "action": "invoke", "target": "delete-doc-7", "description": "Trigger destructive delete confirmation dialog." },
+        { "action": "cancel", "target": "confirm-dialog", "description": "Cancel/dismiss dialog via Cancel or Escape/Back." },
+        { "action": "readback", "target": "store/doc-7", "description": "Verify doc-7 survives via independent durable readback." }
+      ],
+      "nativeProbes": {
+        "macos": "SQLite/CAS durable store readback after Cancel/Escape",
+        "android": "Room/repository durable readback after Cancel/System Back"
+      },
+      "baselineObservations": {
+        "macos": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 31,
+          "actionFence": 30,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "durable_readback",
+          "observedValue": "record:doc-7=present",
+          "primaryStatus": "pass",
+          "independentSourceClass": "durable_readback",
+          "independentStatus": "pass",
+          "independentValue": "record:doc-7=present"
+        },
+        "android": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 33,
+          "actionFence": 30,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "durable_readback",
+          "observedValue": "record:doc-7=present",
+          "primaryStatus": "pass",
+          "independentSourceClass": "durable_readback",
+          "independentStatus": "pass",
+          "independentValue": "record:doc-7=present"
+        }
+      }
+    },
+    {
+      "id": "pilot-04-failed-operation-recovery",
+      "title": "Failed operation recovery and retry",
+      "contractId": "loading-failure-and-retry",
+      "secondaryContractIds": [],
+      "assertionKind": "behavioral_outcome",
+      "requiredSourceClass": "app_state_probe",
+      "expectedValue": "status=ready;staleBanner=false;busy=false",
+      "platforms": ["macos", "android"],
+      "steps": [
+        { "action": "fault", "target": "sync-endpoint", "value": "recoverable-503", "description": "Force recoverable operation failure." },
+        { "action": "observe", "target": "error-banner", "description": "Verify actionable error state appears and spinner stops." },
+        { "action": "retry", "target": "retry-button", "description": "Tap Retry and confirm clean recovery with zero stale error banner." }
+      ],
+      "nativeProbes": {
+        "macos": "AX status node + app state probe after Retry",
+        "android": "Compose semantics liveRegion + state holder transition to Ready"
+      },
+      "baselineObservations": {
+        "macos": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 42,
+          "actionFence": 40,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "app_state_probe",
+          "observedValue": "status=ready;staleBanner=false;busy=false",
+          "primaryStatus": "pass",
+          "independentSourceClass": "accessibility_dom",
+          "independentStatus": "pass",
+          "independentValue": "status=ready;staleBanner=false;busy=false"
+        },
+        "android": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 44,
+          "actionFence": 40,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "app_state_probe",
+          "observedValue": "status=ready;staleBanner=false;busy=false",
+          "primaryStatus": "pass",
+          "independentSourceClass": "accessibility_dom",
+          "independentStatus": "pass",
+          "independentValue": "status=ready;staleBanner=false;busy=false"
+        }
+      }
+    },
+    {
+      "id": "pilot-05-save-terminate-reopen",
+      "title": "Save, terminate, and reopen persisted state",
+      "contractId": "reopening-persisted-state",
+      "secondaryContractIds": [],
+      "assertionKind": "persistence_state",
+      "requiredSourceClass": "durable_readback",
+      "expectedValue": "digest=sha256:9f86d081884c7d65",
+      "platforms": ["macos", "android"],
+      "steps": [
+        { "action": "edit", "target": "document", "value": "persisted-v2", "description": "Edit and save persisted document content." },
+        { "action": "terminate", "target": "app", "description": "Terminate / force-stop the application process." },
+        { "action": "relaunch", "target": "app", "description": "Cold relaunch application." },
+        { "action": "readback", "target": "durable-store", "description": "Independently read back persisted digest after relaunch." }
+      ],
+      "nativeProbes": {
+        "macos": "SQLite/CAS durable digest readback after terminate + relaunch",
+        "android": "DataStore/SQLite durable digest readback after force-stop + relaunch"
+      },
+      "baselineObservations": {
+        "macos": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 53,
+          "actionFence": 50,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "durable_readback",
+          "observedValue": "digest=sha256:9f86d081884c7d65",
+          "primaryStatus": "pass",
+          "independentSourceClass": "durable_readback",
+          "independentStatus": "pass",
+          "independentValue": "digest=sha256:9f86d081884c7d65"
+        },
+        "android": {
+          "identityMatch": true,
+          "buildMatch": true,
+          "seq": 55,
+          "actionFence": 50,
+          "payloadValid": true,
+          "receiptValid": true,
+          "clockValid": true,
+          "expiresAt": 1798003600,
+          "sourceClass": "durable_readback",
+          "observedValue": "digest=sha256:9f86d081884c7d65",
+          "primaryStatus": "pass",
+          "independentSourceClass": "durable_readback",
+          "independentStatus": "pass",
+          "independentValue": "digest=sha256:9f86d081884c7d65"
+        }
+      }
+    }
+  ]
+}

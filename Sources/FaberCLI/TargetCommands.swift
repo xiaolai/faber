@@ -10,7 +10,7 @@ enum TargetVerb: Equatable, Sendable {
     case overlay(ConsoleOperation, ConsoleOverlayRequest)
     case input(PreviewInputRequest)
     case smoke(id: String, manifest: String)
-    case smokeMatrix(parity: Bool, faultMatrix: Bool)
+    case smokeMatrix(parity: Bool, faultMatrix: Bool, behavioralParity: Bool = false)
     case list(json: Bool)
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
             device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
@@ -36,8 +36,8 @@ extension OrthogonalCommands {
             }
         case .smoke(let id, let path):
             return try WorkbenchSmoke.live.output(id: id, path: path)
-        case .smokeMatrix(let parity, let faultMatrix):
-            return try SmokeFaultMatrix.output(parity: parity, faultMatrix: faultMatrix)
+        case .smokeMatrix(let parity, let faultMatrix, let behavioralParity):
+            return try SmokeFaultMatrix.output(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity)
         case .list(let json):
             if FaberDaemonClient.controlMode() == "daemon" {
                 let result = try daemonCallResult(method: "session.list", params: [:])
@@ -263,12 +263,14 @@ extension CLIParser {
         var json = false
         var parity = false
         var faultMatrix = false
+        var behavioralParity = false
         var i = 1
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
             if arg == "--parity" && verb == "smoke" { parity = true; i += 1; continue }
             if arg == "--fault-matrix" && verb == "smoke" { faultMatrix = true; i += 1; continue }
+            if arg == "--behavioral-parity" && verb == "smoke" { behavioralParity = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "target") }
             guard let (flag, inline) = splitFlag(arg) else {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'target'.")
@@ -316,11 +318,11 @@ extension CLIParser {
         }
         switch verb {
         case "smoke":
-            if parity || faultMatrix {
+            if parity || faultMatrix || behavioralParity {
                 guard id == nil, manifestPath == nil, url == nil, width == nil, height == nil, theme == nil, route == nil else {
-                    throw CLIError.usage("Usage: faber smoke [--parity] [--fault-matrix] --json")
+                    throw CLIError.usage("Usage: faber smoke [--parity] [--fault-matrix] [--behavioral-parity] --json")
                 }
-                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix))
+                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity))
             }
             guard let id, let manifestPath, url == nil, width == nil, height == nil, theme == nil, route == nil else {
                 throw CLIError.usage("Usage: faber target smoke --id <target> --manifest <faber.yaml> --json")

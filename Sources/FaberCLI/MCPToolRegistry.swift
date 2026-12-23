@@ -415,6 +415,7 @@ enum MCPToolRegistry {
                     "manifest": stringProp("Path to faber.yaml for up or smoke. Linux desktop targets infer the matching guest."),
                     "parity": boolProp("Run full GUI/CLI/MCP parity happy-path smoke chain.", defaultValue: false),
                     "faultMatrix": boolProp("Run 18-path fault-injection and runtime fault matrix.", defaultValue: false),
+                    "behavioralParity": boolProp("Run 5 macOS+Android pilot journeys and 10 fault-injection fixtures (5/5 FAIL, 5/5 INCONCLUSIVE).", defaultValue: false),
                     "route": stringProp("Route id for set."),
                     "routeId": stringProp("Alias for route id."),
                     "background": boolProp("Allow pressure eviction while idle."),

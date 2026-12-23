@@ -12,13 +12,62 @@
 //!   `u64` (`cs_state`) so producer topology validation never observes a torn
 //!   `(consumer, spare)` pair during a concurrent consumer swap.
 
-use core::cell::UnsafeCell;
+#[cfg(not(loom))]
+mod sync {
+    pub use core::cell::UnsafeCell;
+    pub use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+}
+
+#[cfg(loom)]
+mod sync {
+    pub use loom::cell::UnsafeCell;
+    pub use loom::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+}
+
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use faber_review_core::universal::{
     ring_commit_action, ring_swap_disjoint, seek_epoch_next, RingCommitAction,
 };
 use review_blade_abi::{Fbm2Slot, SlotState};
+use sync::{AtomicU64, AtomicU8, Ordering, UnsafeCell};
+
+struct SlotCell(UnsafeCell<Fbm2Slot>);
+
+impl SlotCell {
+    #[cfg(not(loom))]
+    const fn new(slot: Fbm2Slot) -> Self {
+        Self(UnsafeCell::new(slot))
+    }
+
+    #[cfg(loom)]
+    fn new(slot: Fbm2Slot) -> Self {
+        Self(UnsafeCell::new(slot))
+    }
+
+    #[cfg(not(loom))]
+    #[inline]
+    fn with_raw<R>(&self, f: impl FnOnce(*const Fbm2Slot) -> R) -> R {
+        f(self.0.get())
+    }
+
+    #[cfg(loom)]
+    #[inline]
+    fn with_raw<R>(&self, f: impl FnOnce(*const Fbm2Slot) -> R) -> R {
+        self.0.with(f)
+    }
+
+    #[cfg(not(loom))]
+    #[inline]
+    fn with_mut_raw<R>(&self, f: impl FnOnce(*mut Fbm2Slot) -> R) -> R {
+        f(self.0.get())
+    }
+
+    #[cfg(loom)]
+    #[inline]
+    fn with_mut_raw<R>(&self, f: impl FnOnce(*mut Fbm2Slot) -> R) -> R {
+        self.0.with_mut(f)
+    }
+}
 
 const IDX_MASK: u64 = 0b11;
 const SPARE_DIRTY_BIT: u64 = 1 << 2;
@@ -41,7 +90,7 @@ struct PaddedAtomicU64(AtomicU64);
 
 /// Lock-free triple-buffered SPSC ring with 128-byte aligned slots and atomics.
 pub struct SpscRing {
-    slots: [UnsafeCell<Fbm2Slot>; 3],
+    slots: [SlotCell; 3],
     producer_slot: PaddedAtomicU8,
     /// Atomically packs `(spare & 0b11) | (dirty << 2) | ((consumer & 0b11) << 3) | (seq << 5)`.
     cs_state: PaddedAtomicU64,
@@ -59,13 +108,13 @@ unsafe impl Sync for SpscRing {}
 /// Exclusive producer endpoint (`Send`, `!Sync`).
 pub struct SpscProducer<'a> {
     ring: &'a SpscRing,
-    _not_sync: PhantomData<UnsafeCell<()>>,
+    _not_sync: PhantomData<core::cell::UnsafeCell<()>>,
 }
 
 /// Exclusive consumer endpoint (`Send`, `!Sync`).
 pub struct SpscConsumer<'a> {
     ring: &'a SpscRing,
-    _not_sync: PhantomData<UnsafeCell<()>>,
+    _not_sync: PhantomData<core::cell::UnsafeCell<()>>,
 }
 
 // SAFETY: `split(&mut SpscRing)` guarantees at most one `SpscProducer` and one
@@ -82,12 +131,29 @@ impl Default for SpscRing {
 }
 
 impl SpscRing {
+    #[cfg(not(loom))]
     pub const fn new() -> Self {
         Self {
             slots: [
-                UnsafeCell::new(Fbm2Slot::empty(0)),
-                UnsafeCell::new(Fbm2Slot::empty(1)),
-                UnsafeCell::new(Fbm2Slot::empty(2)),
+                SlotCell::new(Fbm2Slot::empty(0)),
+                SlotCell::new(Fbm2Slot::empty(1)),
+                SlotCell::new(Fbm2Slot::empty(2)),
+            ],
+            producer_slot: PaddedAtomicU8(AtomicU8::new(0)),
+            cs_state: PaddedAtomicU64(AtomicU64::new(pack_cs(2, false, 1, 0))),
+            live_epoch: PaddedAtomicU64(AtomicU64::new(0)),
+            last_committed_slot: PaddedAtomicU8(AtomicU8::new(1)),
+            last_committed_epoch: PaddedAtomicU64(AtomicU64::new(0)),
+        }
+    }
+
+    #[cfg(loom)]
+    pub fn new() -> Self {
+        Self {
+            slots: [
+                SlotCell::new(Fbm2Slot::empty(0)),
+                SlotCell::new(Fbm2Slot::empty(1)),
+                SlotCell::new(Fbm2Slot::empty(2)),
             ],
             producer_slot: PaddedAtomicU8(AtomicU8::new(0)),
             cs_state: PaddedAtomicU64(AtomicU64::new(pack_cs(2, false, 1, 0))),
@@ -140,9 +206,16 @@ impl SpscRing {
     }
 
     /// Single-threaded producer helper; borrow of `&mut self` prevents aliased `&mut Fbm2Slot`.
+    #[cfg(not(loom))]
     #[inline]
     pub fn begin_write(&mut self) -> (u8, &mut Fbm2Slot) {
         self.begin_write_unchecked()
+    }
+
+    /// Scoped producer slot mutation (tracks causal access under `loom::cell::UnsafeCell`).
+    #[inline]
+    pub fn with_write_slot<R>(&mut self, f: impl FnOnce(u8, &mut Fbm2Slot) -> R) -> R {
+        self.with_write_slot_unchecked(f)
     }
 
     /// Single-threaded commit helper; cannot run while a `&mut Fbm2Slot` borrow is live.
@@ -167,6 +240,9 @@ impl SpscRing {
         self.last_committed_epoch.0.load(Ordering::Acquire)
     }
 
+    /// Returns a snapshot of `(producer, consumer, spare)` slot indices.
+    /// Callers must synchronize externally (e.g., `&mut self` or after thread join)
+    /// to guarantee a linearizable triple snapshot.
     #[inline]
     pub fn slot_indices(&self) -> (u8, u8, u8) {
         let p = self.producer_slot.0.load(Ordering::Acquire);
@@ -177,16 +253,32 @@ impl SpscRing {
     }
 
     /// Internal: caller must guarantee sole producer access and no live `&mut Fbm2Slot`.
+    #[cfg(not(loom))]
     #[inline]
     fn begin_write_unchecked(&self) -> (u8, &mut Fbm2Slot) {
         let idx = self.producer_slot.0.load(Ordering::Relaxed);
         debug_assert!(idx <= 2);
         // SAFETY: Sole producer exclusively owns `slots[producer_slot]`; `producer_slot`
         // is disjoint from both `consumer` and `spare` stored in `cs_state`.
-        let slot = unsafe { &mut *self.slots[idx as usize].get() };
+        let slot = unsafe { &mut *self.slots[idx as usize].0.get() };
         slot.slot_index = idx;
         slot.state = SlotState::Writing as u8;
         (idx, slot)
+    }
+
+    /// Internal: scoped mutable access so `loom::cell::UnsafeCell` tracks exact causality.
+    #[inline]
+    fn with_write_slot_unchecked<R>(&self, f: impl FnOnce(u8, &mut Fbm2Slot) -> R) -> R {
+        let idx = self.producer_slot.0.load(Ordering::Relaxed);
+        debug_assert!(idx <= 2);
+        self.slots[idx as usize].with_mut_raw(|ptr| {
+            // SAFETY: Sole producer exclusively owns `slots[producer_slot]`; `producer_slot`
+            // is disjoint from both `consumer` and `spare` stored in `cs_state`.
+            let slot = unsafe { &mut *ptr };
+            slot.slot_index = idx;
+            slot.state = SlotState::Writing as u8;
+            f(idx, slot)
+        })
     }
 
     /// Internal: caller must guarantee sole producer access and no live `&mut Fbm2Slot`.
@@ -218,12 +310,14 @@ impl SpscRing {
             2 => RingCommitAction::FallbackLastCommittedTimeout,
             3 => RingCommitAction::DenyFutureEpoch,
             _ => {
-                // SAFETY: `p` is still exclusively owned by producer until the CAS below succeeds.
-                unsafe {
-                    let slot = &mut *self.slots[p as usize].get();
-                    slot.state = SlotState::Committed as u8;
-                    slot.view_epoch = frame_epoch;
-                }
+                self.slots[p as usize].with_mut_raw(|ptr| {
+                    // SAFETY: `p` is still exclusively owned by producer until the CAS below succeeds.
+                    unsafe {
+                        let slot = &mut *ptr;
+                        slot.state = SlotState::Committed as u8;
+                        slot.view_epoch = frame_epoch;
+                    }
+                });
                 loop {
                     let cur_s = (cs & IDX_MASK) as u8;
                     let cur_c = ((cs >> CONSUMER_SHIFT) & IDX_MASK) as u8;
@@ -276,8 +370,10 @@ impl SpscRing {
             }
         };
         debug_assert!(c <= 2);
-        // SAFETY: `c` is exclusively owned by consumer after the Acquire edge above.
-        let copy = unsafe { *self.slots[c as usize].get() };
+        let copy = self.slots[c as usize].with_raw(|ptr| {
+            // SAFETY: `c` is exclusively owned by consumer after the Acquire edge above.
+            unsafe { *ptr }
+        });
         (c, copy)
     }
 }
@@ -293,9 +389,15 @@ impl SpscProducer<'_> {
         self.ring.live_epoch()
     }
 
+    #[cfg(not(loom))]
     #[inline]
     pub fn begin_write(&mut self) -> (u8, &mut Fbm2Slot) {
         self.ring.begin_write_unchecked()
+    }
+
+    #[inline]
+    pub fn with_write_slot<R>(&mut self, f: impl FnOnce(u8, &mut Fbm2Slot) -> R) -> R {
+        self.ring.with_write_slot_unchecked(f)
     }
 
     #[inline]

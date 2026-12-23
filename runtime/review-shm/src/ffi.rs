@@ -168,17 +168,19 @@ pub unsafe extern "C" fn faber_shm_ring_publish_frame_v1(
             Ok(g) => g,
             Err(_) => return FABER_SHM_ERR_INVALID,
         };
-        let (_, slot) = guard.begin_write();
-        slot.artifact_sha256 = digest;
-        slot.seek_epoch = seek_epoch;
-        slot.fence_value = fence_value;
-        slot.payload_offset = payload_offset;
-        slot.payload_len = payload_len;
-        slot.width = width;
-        slot.height = height;
-        slot.pixel_format = pixel_format;
-        slot.flags = flags;
-        slot.timestamp_ns = timestamp_ns;
+        let action = guard.with_write_slot(|_, slot| {
+            slot.artifact_sha256 = digest;
+            slot.seek_epoch = seek_epoch;
+            slot.fence_value = fence_value;
+            slot.payload_offset = payload_offset;
+            slot.payload_len = payload_len;
+            slot.width = width;
+            slot.height = height;
+            slot.pixel_format = pixel_format;
+            slot.flags = flags;
+            slot.timestamp_ns = timestamp_ns;
+        });
+        let _ = action;
 
         match guard.try_commit(fence_elapsed_us, fence_timeout_us, frame_epoch) {
             RingCommitAction::CommitSwapSpare => FABER_SHM_COMMIT_SWAP_SPARE,

@@ -20,3 +20,4 @@
 #include "icon_edit.h"
 #include "live.h"
 #include "FaberInteraction.h"
+#include "FaberRebaselineT2.h"

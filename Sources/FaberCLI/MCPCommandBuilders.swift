@@ -17,10 +17,10 @@ extension MCPServer {
         if let operation = ConsoleOperation(rawValue: op) {
             guard arguments.allSatisfy({ key, value in
                 key == "op" || key == "request"
-                    || (["dryRun", "parity", "faultMatrix"].contains(key) && (value as? Bool) == false)
+                    || (["dryRun", "parity", "faultMatrix", "behavioralParity"].contains(key) && (value as? Bool) == false)
                     || (value is NSNull && [
                         "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
-                        "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "route",
+                        "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "behavioralParity", "route",
                         "routeId", "background", "priority", "width", "height", "theme"
                     ].contains(key))
             }) else {
@@ -44,19 +44,20 @@ extension MCPServer {
             }
             let parity = try optionalBool("parity")
             let faultMatrix = try optionalBool("faultMatrix")
+            let behavioralParity = try optionalBool("behavioralParity")
             let suppliedTarget = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"])
             let suppliedManifest = MCPTransport.nonEmptyString(arguments["manifest"])
-            if parity || faultMatrix {
+            if parity || faultMatrix || behavioralParity {
                 guard suppliedTarget == nil, suppliedManifest == nil else {
                     throw MCPDispatchError(
-                        "Cannot combine id/target or manifest with parity/faultMatrix smoke.",
-                        hint: "Omit id/target and manifest for global parity/faultMatrix smoke, or omit parity/faultMatrix to smoke a specific target."
+                        "Cannot combine id/target or manifest with parity/faultMatrix/behavioralParity smoke.",
+                        hint: "Omit id/target and manifest for global smoke gates, or omit those flags to smoke a specific target."
                     )
                 }
-                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix))
+                return .target(.smokeMatrix(parity: parity, faultMatrix: faultMatrix, behavioralParity: behavioralParity))
             }
             guard let target = suppliedTarget, let path = suppliedManifest else {
-                throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest, or set parity/faultMatrix to true.")
+                throw MCPDispatchError("Missing smoke target or manifest.", hint: "Provide id and manifest, or set parity/faultMatrix/behavioralParity to true.")
             }
             return .target(.smoke(id: target, manifest: path))
         case "list":

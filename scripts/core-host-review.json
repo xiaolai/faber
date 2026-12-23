@@ -137,7 +137,7 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
     "role": "transport",
-    "sha256": "7797b66bb17b09a2781fe0588295f8820693a7094308e5d25a3812146e19c80d"
+    "sha256": "3d513125865c8a485949d06a29946f601a8639cd6c0b5f3cad13174b36b52d31"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
@@ -152,7 +152,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
     "role": "transport",
-    "sha256": "d32b9baf56be14b0f0ed2971e3e4d34899709fb970d61506a8d7211f90f7c532"
+    "sha256": "8683e287e8c291f441fee632f289cf5c3555a8fb647b759bf4694afda6440bfa"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -217,7 +217,7 @@
   "Sources/FaberCLI/SmokeFaultMatrix.swift": {
     "reason": "Executes unified GUI/CLI/MCP parity smoke chain over an isolated real faberd Unix-socket service (in-memory non-blank web transport), honest status taxonomy gates, 18-path fault-injection suite, and runtime fault checks backed by Rust C-ABI reducers.",
     "role": "adapter",
-    "sha256": "19b29efb5a228f4d0b52b716626f918f7704b2252814b61e8f4175d08c35973b"
+    "sha256": "3e28e0d3db21eb6174145f58aaad2d673b933959311f04e302e95a2f75df27c3"
   },
   "Sources/FaberCLI/SpecCommands.swift": {
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
@@ -227,7 +227,7 @@
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Parses target arguments and dispatches native web or daemon effects under Rust edit mode, session identity and inventory decisions. Unsupported local edits and malformed lists return errors. Routes the target subcommands to daemon RPC.",
     "role": "adapter",
-    "sha256": "3906fc4baa5be077fee961615a58e776eb4d726320c88fb6e9661cfa34a9756a"
+    "sha256": "7fa480f92734b133833a49a2fec3d227a4321d7bc2f17dd722da2cf0ac2eb39f"
   },
   "Sources/FaberCLI/VMCommands.swift": {
     "reason": "Executes VM commands with Rust image selection, memory accounting and ISO decisions.",
@@ -1504,6 +1504,11 @@
     "role": "adapter",
     "sha256": "7541920972ed31503c1c4f3db9d52add51292502cfddac72f801438b7b238736"
   },
+  "Sources/FaberRuntime/BehavioralParityHarness.swift": {
+    "reason": "Loads behavioral parity fixtures, validates crosswalk contract IDs, and delegates verdict/coverage math to core/ffi T2 kernels and LiveFlowRunner.",
+    "role": "adapter",
+    "sha256": "e81322c6e14e277a8145700fb52e6d2d66d06be70dfd6b084af12d1c28b81f0a"
+  },
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
     "role": "adapter",
@@ -1792,7 +1797,7 @@
   "Sources/FaberRust/include/FaberExports.h": {
     "reason": "Unified C-ABI header umbrella (faber-ffi linked into libfaber_host_bridge.a).",
     "role": "contract",
-    "sha256": "e4685c72756850cfb5a66f8f794c2f8205545e41ff4bf5439ce94db357413eb5"
+    "sha256": "3ccd8086817c45b9ec931c4708d5c0e5e39d95406ae55468baf8fc7304452c43"
   },
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
@@ -1823,6 +1828,11 @@
     "reason": "Declares the Rust RFB Unix/TCP exchange, Windows QEMU argument, and ownership C-ABI.",
     "role": "contract",
     "sha256": "ce1e6c1e1c06a9c1fd8fa88ea87d90aeb186bed09fbfbbc37098f1e5eba774a2"
+  },
+  "Sources/FaberRust/include/FaberRebaselineT2.h": {
+    "reason": "Coarse C-ABI header exposing the 4 proved Rattle T2 evaluators (faber_t2_*_eval_v1) from core/ffi.",
+    "role": "contract",
+    "sha256": "c136d88ca37990783ade3f0d39d7aa5f7f690afb082113423c0dbe491726221d"
   },
   "Sources/FaberRust/include/FaberResources.h": {
     "reason": "C declarations for the FaberResources Rust ABI.",
