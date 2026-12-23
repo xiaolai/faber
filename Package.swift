@@ -3,18 +3,12 @@ import PackageDescription
 import Foundation
 
 // The wrapper supplies content-addressed archives for custom scratch paths.
-// Kernel (`FABER_KERNEL_ARCHIVE`) and plugin (`FABER_PLUGIN_ARCHIVE`) crates build
-// cleanly into separate staticlibs; host binaries link the single collision-free
-// `libfaber_host_bridge.a` (combining `core/bridge` + Zone-2 `runtime/review-shm`).
+// All pure core crates link through `core/ffi` (`faber-ffi`), combined with Zone-2
+// `runtime/review-shm` into the single `libfaber_host_bridge.a` staticlib.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let suppliedCore = Context.environment["FABER_CORE_ARCHIVE"]
-let suppliedKernel = Context.environment["FABER_KERNEL_ARCHIVE"]
-let suppliedPlugin = Context.environment["FABER_PLUGIN_ARCHIVE"]
 let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberSpecRegistry/destination/RustCore")
 let archive = suppliedCore ?? pluginRoot.appending(path: "runtime-target/release/libfaber_host_bridge.a").path
-let _ = (suppliedKernel, suppliedPlugin)
-
-let directStudio = TargetDependencyCondition.when(traits: ["DirectStudio"])
 
 let package = Package(
     name: "Faber",
@@ -37,10 +31,6 @@ let package = Package(
         .executable(name: "faber", targets: ["FaberCLI"]),
         .executable(name: "faberd", targets: ["FaberDaemon"]),
         .executable(name: "FaberApp", targets: ["FaberApp"]),
-    ],
-    traits: [
-        .trait(name: "DirectStudio", description: "Link live runtime and daemon clients into FaberApp"),
-        .default(enabledTraits: ["DirectStudio"]),
     ],
     targets: [
         .plugin(name: "RustCore", capability: .buildTool()),
@@ -123,8 +113,8 @@ let package = Package(
                 "FaberSpecRegistry",
                 "FaberCore",
                 "FaberConformance",
-                .target(name: "FaberRuntime", condition: directStudio),
-                .target(name: "FaberDaemonCore", condition: directStudio),
+                "FaberRuntime",
+                "FaberDaemonCore",
             ],
             path: "Sources/FaberPluginUICraft"
         ),
@@ -160,13 +150,13 @@ let package = Package(
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
-                .target(name: "Sparkle", condition: directStudio),
-                .target(name: "FaberRuntime", condition: directStudio),
-                .target(name: "FaberDaemonCore", condition: directStudio),
+                "Sparkle",
+                "FaberRuntime",
+                "FaberDaemonCore",
             ],
             path: "Sources/FaberApp",
             linkerSettings: [
-                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"], .when(traits: ["DirectStudio"])),
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
             ]
         ),
         .testTarget(
@@ -214,9 +204,9 @@ let package = Package(
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
-                .target(name: "Sparkle", condition: directStudio),
-                .target(name: "FaberRuntime", condition: directStudio),
-                .target(name: "FaberDaemonCore", condition: directStudio),
+                "Sparkle",
+                "FaberRuntime",
+                "FaberDaemonCore",
             ],
             path: "Tests/FaberAppTests"
         ),

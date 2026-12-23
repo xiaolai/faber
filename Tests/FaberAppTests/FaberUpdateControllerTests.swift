@@ -7,7 +7,6 @@ import Testing
 @testable import FaberApp
 @testable import FaberPluginIconStudio
 
-#if DirectStudio
 @Suite("FaberApp Update Controller — Dock & Menu Bar Red-Dot Badges (Decision #272)")
 struct FaberUpdateControllerTests {
     @Test("Update controller transitions Dock badge and Menu Bar tray icon between template and red-dot composite")
@@ -226,4 +225,3 @@ struct FaberUpdateControllerTests {
         #expect(!FileManager.default.fileExists(atPath: recoveryDir.path))
     }
 }
-#endif

@@ -1,4 +1,3 @@
-#if DirectStudio
 import AppKit
 import FaberRuntime
 import SwiftUI
@@ -27,5 +26,4 @@ struct LiveVMSurfaceView: NSViewRepresentable {
         }
     }
 }
-#endif
 #endif

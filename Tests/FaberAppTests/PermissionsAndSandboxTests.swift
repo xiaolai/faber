@@ -136,11 +136,6 @@ struct PermissionsAndSandboxTests {
         #expect(vm.runLedger.first?.kind == "audit.run")
         #expect(vm.lastStaticAuditSummary != nil)
 
-        #if !DirectStudio
-        await vm.wakeTarget("macosMain")
-        #expect(vm.liveRuntimeGuidanceBanner != nil)
-        #expect(vm.liveRuntimeGuidanceBanner?.contains("App Sandbox") == true)
-        #endif
     }
 
     @Test("Direct bundle supports virtual machines and networking")

@@ -215,17 +215,28 @@ enum ReviewCommands {
             let result = try client.call("review.v2.run", params: JSONValue(encoding: request), autoLaunch: false)
             return outputV2(try result.decode(ReviewV2Receipt.self))
         } catch {
-            // Fall back cleanly to local in-process engine when daemon is offline or older.
+            // Single-writer discipline: never open a writable SQLite handle outside faberd.
+            // Allow read-only projection from faberd's authoritative DB when daemon is offline.
+            guard request.op.isReadOnly else {
+                return outputV2(.failure(
+                    "daemonRequired",
+                    "faberd is not running; start faberd to mutate review state.",
+                    recovery: "Run 'faber daemon status' or start faberd before retrying."
+                ))
+            }
             do {
-                let profile = FaberRuntimeProfile.current
-                let storeURL = profile.dataDir.appendingPathComponent("ledger.sqlite")
-                let artifactRoot = profile.dataDir.appendingPathComponent("artifacts")
-                let ledger = try SQLiteLedger(url: storeURL)
-                let artifacts = ArtifactStore(root: artifactRoot)
+                let paths = DaemonPaths.standard
+                guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
+                    return outputV2(request.op == .list
+                        ? ReviewV2Receipt(packets: [])
+                        : .failure("gap", "No review database found at \(paths.databaseURL.path). Start faberd first."))
+                }
+                let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
+                let artifacts = ArtifactStore(root: paths.artifactsURL)
                 let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
                 return outputV2(receipt)
             } catch {
-                return outputV2(.failure("gap", "Unable to execute review.v2 locally: \(error.localizedDescription)"))
+                return outputV2(.failure("gap", "Unable to read review.v2 projection: \(error.localizedDescription)"))
             }
         }
     }
@@ -255,9 +266,11 @@ enum ReviewCommands {
 
     static func runServe(outputId: String?, port: UInt16) -> CLIOutput {
         do {
-            let profile = FaberRuntimeProfile.current
-            let ledger = try SQLiteLedger(url: profile.dataDir.appendingPathComponent("ledger.sqlite"))
-            let artifacts = ArtifactStore(root: profile.dataDir.appendingPathComponent("artifacts"))
+            let paths = DaemonPaths.standard
+            let writerLease = try DaemonWriterLease(databaseURL: paths.databaseURL)
+            defer { writerLease.release() }
+            let ledger = try SQLiteLedger(url: paths.databaseURL)
+            let artifacts = ArtifactStore(root: paths.artifactsURL)
             let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
             try engine.ensureSchema()
             let server = ReviewServeServer(engine: engine, artifacts: artifacts)

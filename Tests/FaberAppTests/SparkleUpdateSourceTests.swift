@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberCore
 import Foundation
 import Sparkle
@@ -55,4 +54,3 @@ struct SparkleUpdateSourceTests {
         #expect(source.responds(to: #selector(SPUUpdaterDelegate.updater(_:didFinishUpdateCycleFor:error:))))
     }
 }
-#endif

@@ -24,7 +24,6 @@ bool faber_visual_valid_v1(FaberVisualRegion);
 bool faber_visual_contains_v1(FaberVisualRegion,int64_t,int64_t);
 bool faber_visual_threshold_v1(double);
 bool faber_visual_directory_v1(bool,bool,bool,bool);
-uint8_t faber_visual_pair_v1(bool,bool);
 FaberVisualDecision faber_visual_decide_v1(FaberVisualMetrics,double,bool,double,uint64_t,uint64_t);
 FaberVisualGrid faber_visual_grid_v1(size_t,intptr_t,intptr_t,intptr_t,bool);
 // Buffers borrowed for one call. Output regions hold at least base + extra entries.

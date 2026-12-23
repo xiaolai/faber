@@ -17,11 +17,9 @@ struct FaberWorkbenchSidebarView: View {
                 deviceSidebar
             }
         }
-        #if DirectStudio
         .sheet(item: $viewModel.sharingDestination) { destination in
             ScreenSharingSheet(destination: destination, viewModel: viewModel)
         }
-        #endif
     }
 
     private var deviceSidebar: some View {
@@ -80,7 +78,6 @@ struct FaberWorkbenchSidebarView: View {
             .buttonStyle(.bordered)
             .controlSize(.small)
 
-            #if DirectStudio
             Button {
                 viewModel.sharingDestination = .machine
             } label: {
@@ -89,7 +86,6 @@ struct FaberWorkbenchSidebarView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
-            #endif
 
             Button {
                 Task { _ = await viewModel.runInProcessStaticAndAssetAudit() }
@@ -288,7 +284,6 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
-                    #if DirectStudio
                     if target.platform == .windows || target.desktop != nil {
                         Button("Open in Screen Sharing") {
                             viewModel.sharingDestination = SharingDestination(target, project: viewModel.projectContext)
@@ -297,7 +292,6 @@ struct FaberWorkbenchSidebarView: View {
                                   viewModel.console(for: target)?.blocksInput == true)
                         Divider()
                     }
-                    #endif
                     Button("Start \(target.displayTitle)") {
                         Task { await viewModel.startTarget(target.id) }
                     }

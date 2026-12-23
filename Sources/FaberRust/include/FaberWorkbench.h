@@ -163,7 +163,6 @@ bool faber_web_snapshot_v1(bool stable, bool location, bool identity, bool ready
 uint8_t faber_web_resize_v1(bool valid, bool matched, bool attempts);
 uint64_t faber_web_outer_v1(uint64_t target, uint64_t inner, uint64_t outer);
 uint8_t faber_web_record_v1(bool present, bool matching, bool receipt);
-bool faber_web_frame_v1(bool width, bool height, bool area, bool scale);
 bool faber_web_shape_v1(uint64_t width, uint64_t height, double scale);
 bool faber_web_settle_v1(uint64_t frames);
 uint8_t faber_web_epoch_v1(uint64_t current, bool supplied);

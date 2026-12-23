@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberRuntime
 import FaberProtocol
 import Foundation
@@ -455,4 +454,3 @@ extension LiveWallViewModel {
                              allow: allowHostWindow, host: capability.host)
     }
 }
-#endif

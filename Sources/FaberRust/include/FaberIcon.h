@@ -6,8 +6,6 @@ uint8_t faber_icon_issues_v1(uint64_t schema, uint8_t name_present, uint64_t tar
 // Styles 0-2: default, freeform, plated.
 uint8_t faber_icon_plate_v1(uint8_t platform, uint8_t style);
 // Invalid input returns count. Rank is within selected or retained layers.
-uint64_t faber_icon_rank_v1(uint64_t count, uint64_t selected, uint64_t destination,
-                            uint64_t before, uint8_t moving, uint64_t rank);
 
 #include <stddef.h>
 #include <stdbool.h>
@@ -24,16 +22,12 @@ size_t faber_icon_app_id_v1(const uint8_t *input, size_t length, uint8_t *output
 
 #include <stdbool.h>
 uint8_t faber_icon_authorize_v1(bool fixture, bool picker, uint64_t count, bool busy);
-uint8_t faber_icon_timing_v1(uint64_t runs, uint64_t pairs, uint64_t percent, bool disabled, bool metrics);
-uint8_t faber_icon_safety_v1(bool picker, bool write, bool isolated);
 bool faber_icon_fresh_v1(uint64_t previous, uint64_t now);
-bool faber_icon_spacing_v1(uint64_t points);
 typedef struct { uint8_t status; bool active; uint8_t appearance, selection; } FaberIconLaunch;
 FaberIconLaunch faber_icon_launch_v1(const char *scene, const char *appearance, const char *targets);
 
 typedef struct { uint64_t code, state, target; } FaberIconManifestIssue;
 FaberIconManifestIssue faber_icon_manifest_v1(const uint8_t *bytes, size_t length);
-uint8_t faber_icon_reopen_v1(bool started, bool exists, bool valid);
 bool faber_icon_writable_v1(bool enabled, bool preview, bool blocked);
 uint8_t faber_icon_startup_v1(bool project, bool restored);
 uint8_t faber_icon_asset_v1(const uint8_t*, size_t, bool safe, bool valid);
@@ -48,7 +42,6 @@ double faber_icon_preview_value_v1(uint8_t job, bool plated, bool available);
 uint8_t faber_icon_run_v1(const uint8_t*, size_t, bool, bool, bool, void*, bool (*)(void*,uint8_t));
 double faber_icon_clamp_v1(uint8_t kind, double value);
 bool faber_icon_valid_v1(uint8_t kind, double value);
-uint8_t faber_icon_metadata_v1(bool name, bool path);
 bool faber_icon_srgb_v1(const uint8_t*, size_t, double*);
 typedef struct {
     uint16_t pixels, scale, legacy, notify;
@@ -86,8 +79,6 @@ typedef struct {
 typedef struct { double android,pwa; } FaberInkZones;
 FaberInkMeasurement faber_icon_ink_v1(const uint8_t*,size_t,size_t,size_t,uint8_t);
 FaberInkFrame faber_icon_place_v1(FaberInkLayout);
-FaberInkZones faber_icon_zones_v1(const uint8_t*,size_t,uint8_t);
-double faber_icon_metric_v1(uint8_t,const uint8_t*,size_t,const uint8_t*,size_t);
 bool faber_icon_desktop_warning_v1(bool,bool,uint8_t,uint32_t);
 double faber_icon_overshoot_v1(double);
 uint8_t faber_icon_alpha_v1(uint8_t,uint8_t,uint8_t);
@@ -138,7 +129,6 @@ uint8_t faber_icon_discover_v1(const char*,bool);
 bool faber_icon_raster_rank_v1(uint64_t,uint64_t,uint64_t,uint64_t);
 typedef struct { uint64_t score,pixels; size_t end; uint8_t platform,kind; } FaberDiscoveryEntry;
 size_t faber_icon_curate_v1(const FaberDiscoveryEntry*,size_t,const uint8_t*,size_t,size_t*);
-uint8_t faber_icon_gradient_errors_v1(bool,bool,double);
 uint8_t faber_icon_manifest_size_v1(uint64_t,uint64_t);
 uint8_t faber_icon_reserve_v1(bool,bool,bool);
 bool faber_icon_bake_v1(double);
@@ -183,7 +173,6 @@ bool faber_icon_strength_v1(double);
 uint8_t faber_icon_manual_v1(bool,bool);
 uint8_t faber_icon_direction_v1(bool,double);
 uint8_t faber_icon_overflow_kind_v1(uint8_t);
-double faber_icon_coverage16_v1(double,double);
 
 typedef struct {double red,green,blue,alpha,tint;} FaberIconEffects;
 FaberIconEffects faber_icon_effects_v1(uint8_t,double,double,double,double,bool);
@@ -216,7 +205,6 @@ uint8_t faber_icon_restore_asset_v1(bool,bool);
 uint8_t faber_icon_loader_kind_v1(bool,bool,bool,bool);
 uint8_t faber_icon_loader_svg_v1(bool,bool,bool);
 uint8_t faber_icon_loader_raster_v1(bool,bool,bool,bool);
-bool faber_icon_loader_label_v1(bool);
 typedef struct {size_t key; bool tray,safe;} FaberIconAssetRef;
 size_t faber_icon_loader_references_v1(const FaberIconAssetRef*,size_t,bool,size_t*);
 typedef struct {double x,y,scale,opacity;} FaberIconPose;
@@ -293,10 +281,3 @@ FaberAutosaveOutcomePlan faber_icon_autosave_outcome_v1(
 uint8_t faber_icon_texture_validate_v1(uint8_t kind, double intensity, bool has_asset, bool safe_asset);
 FaberPaint faber_icon_texture_overlay_v1(uint8_t kind, size_t size, double intensity);
 bool faber_icon_texture_cells_v1(uint8_t kind, size_t size, uint64_t seed, uint8_t *out, size_t len);
-
-// Optical craft thresholds & warning mask rules (`core/icon/src/optical_rules.rs`).
-// 0 ink, 1 stroke, 2 overflow, 3 contrast. Unknown indices return NaN.
-double faber_optical_limit_v1(uint8_t index);
-// Bit i corresponds to argument i. Zero contrast denotes an unavailable background.
-uint8_t faber_optical_warnings_v1(double coverage, double survival, double android,
-                                  double pwa, double light, double dark);

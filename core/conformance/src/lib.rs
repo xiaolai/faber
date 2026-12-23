@@ -13,7 +13,7 @@ pub mod desktop_analyzer;
 pub mod evidence;
 pub mod grading;
 pub mod guidelines;
-pub use faber_icon::icon_audit;
+pub mod icon_audit;
 pub mod measure;
 pub mod native_geometry;
 pub mod probe;

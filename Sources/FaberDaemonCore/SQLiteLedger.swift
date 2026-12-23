@@ -1,7 +1,51 @@
+import Darwin
 import FaberRust
 import FaberProtocol
 import FaberRuntime
 import Foundation
+
+/// Exclusive advisory writer lease (`<db>.writer.lock`) guaranteeing `faberd`
+/// is the single authoritative SQLite writer for a given database path.
+public final class DaemonWriterLease: @unchecked Sendable {
+    public let lockURL: URL
+    private let fd: Int32
+    private let lock = NSLock()
+    private var released = false
+
+    public init(databaseURL: URL) throws {
+        let dir = databaseURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        let lockURL = dir.appendingPathComponent(databaseURL.lastPathComponent + ".writer.lock", isDirectory: false)
+        let fd = open(lockURL.path, O_RDONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+        guard fd >= 0 else {
+            throw SQLiteLedger.Failure.sqlite("Cannot open writer lease file \(lockURL.lastPathComponent)")
+        }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid() else {
+            Darwin.close(fd)
+            throw SQLiteLedger.Failure.sqlite("Writer lease file failed ownership check")
+        }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            Darwin.close(fd)
+            throw SQLiteLedger.Failure.writerLeaseHeld(path: databaseURL.path)
+        }
+        self.lockURL = lockURL
+        self.fd = fd
+    }
+
+    public func release() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !released else { return }
+        released = true
+        Darwin.close(fd)
+    }
+
+    deinit {
+        release()
+    }
+}
 
 /// Single connection per instance. All access is serialized by the lock. SQLite
 /// write transactions also serialize reservations across independent connections.
@@ -25,24 +69,30 @@ public final class SQLiteLedger: @unchecked Sendable {
         case sqlite(String)
         case invalidSession
         case corruptRecord
+        case readOnly
+        case writerLeaseHeld(path: String)
     }
 
+    public let readOnly: Bool
     let db: SQLStore
     let lock = NSLock()
     let nowMs: @Sendable () -> Int64
 
-    public init(url: URL, nowMs: @escaping @Sendable () -> Int64 = {
+    public init(url: URL, readOnly: Bool = false, nowMs: @escaping @Sendable () -> Int64 = {
         Int64(Date.now.timeIntervalSince1970 * 1_000)
     }) throws {
         let directory = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-                                                attributes: [.posixPermissions: 0o700])
+        if !readOnly {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        }
         // macOS temporary directories may be rooted at the /var symlink.
         // Resolve the parent but never follow a symlink in place of the database.
         guard let parent = realpath(directory.path, nil) else { throw Failure.sqlite("Invalid ledger directory") }
         defer { free(parent) }
         let file = String(cString: parent) + "/" + url.lastPathComponent
-        self.db = try SQLStore(file, guest: false, failure: Failure.sqlite)
+        self.readOnly = readOnly
+        self.db = try SQLStore(file, guest: false, readOnly: readOnly, failure: Failure.sqlite)
         self.nowMs = nowMs
     }
 
@@ -404,7 +454,7 @@ public final class SQLiteLedger: @unchecked Sendable {
                 ($0.rawValue, DaemonRuntimeCapability(status: "UNKNOWN"))
             })
         }
-        let ledger = try SQLiteLedger(url: paths.databaseURL)
+        let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
         return try ledger.cachedRuntimeCapabilities()
     }
 
@@ -433,8 +483,13 @@ public final class SQLiteLedger: @unchecked Sendable {
         return String(decoding: try encoder.encode(value), as: UTF8.self)
     }
 
+    func readOnlyQuery<T>(_ body: () throws -> T) throws -> T {
+        try lock.withLock(body)
+    }
+
     func transaction<T>(_ body: () throws -> T) throws -> T {
-        try lock.withLock {
+        guard !readOnly else { throw Failure.readOnly }
+        return try lock.withLock {
             let before = reviewActivity
             do { return try db.transaction(body) }
             catch {

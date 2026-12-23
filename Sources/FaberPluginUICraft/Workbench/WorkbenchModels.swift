@@ -51,11 +51,7 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     static var applicationDisplayTitle: String {
-        #if !DirectStudio
-        "Faber Review"
-        #else
         FaberRuntimeProfile.current.appName
-        #endif
     }
 
     static let applicationSubtitle = "A workbench for Producers"

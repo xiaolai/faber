@@ -46,9 +46,7 @@ struct FaberApp: App {
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    #if DirectStudio
     @State private var updateController = FaberUpdateController()
-    #endif
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var toolbarDisplayModeRaw: String
@@ -211,9 +209,7 @@ struct FaberApp: App {
             )
             .onAppear {
                 if fixtureOutcome.active {
-                    #if DirectStudio
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
-                    #endif
                     uiCraftPlugin.selectWorkspaceID("workbench")
                     if let targetLens = fixtureOutcome.targetLensID {
                         uiCraftPlugin.selectLensID(targetLens)
@@ -229,12 +225,9 @@ struct FaberApp: App {
                     uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: false)
                 } else {
                     var restoredPlugin = false
-                    #if DirectStudio
                     restoredPlugin = iconPlugin.restorePendingUpdateSnapshotIfPresent()
                     uiCraftPlugin.restorePendingUpdatePinsIfPresent()
-                    #endif
                     uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: restoredPlugin)
-                    #if DirectStudio
                     let activePlugin = iconPlugin
                     let activeUICraft = uiCraftPlugin
                     updateController.onBeforeTermination = {
@@ -249,7 +242,6 @@ struct FaberApp: App {
                         NSApp?.activate(ignoringOtherApps: true)
                         openSettings()
                     }
-                    #endif
                     if ProcessInfo.processInfo.environment["FABER_OPEN_SETTINGS"] == "1" {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                             NSApp?.activate(ignoringOtherApps: true)
@@ -271,7 +263,6 @@ struct FaberApp: App {
             height: workbenchDefaultSize.height
         )
         .commands {
-            #if DirectStudio
             CommandGroup(after: .appInfo) {
                 if !fixtureOutcome.active, updateController.selfUpdateEnabled {
                     if let update = updateController.availableUpdate {
@@ -295,7 +286,6 @@ struct FaberApp: App {
                     .disabled(updateController.state.isBusy)
                 }
             }
-            #endif
 
             CommandGroup(after: .newItem) {
                 Button("Open Project or PNG…") {
@@ -390,7 +380,6 @@ struct FaberApp: App {
             height: WorkbenchMetrics.compareOverflowHeight
         )
 
-        #if DirectStudio
         MenuBarExtra {
             if !fixtureOutcome.active,
                updateController.selfUpdateEnabled,
@@ -437,21 +426,13 @@ struct FaberApp: App {
                 .renderingMode((updateController.badgeState.showsBadge || updateController.isDevProfile) ? .original : .template)
                 .accessibilityLabel(updateController.menuBarAccessibilityLabel)
         }
-        #endif
 
         Settings {
-            #if DirectStudio
             FaberSettingsView(
                 permissionsManager: uiCraftPlugin.permissionsManager,
                 workbenchHost: uiCraftPlugin,
                 updateController: updateController
             )
-            #else
-            FaberSettingsView(
-                permissionsManager: uiCraftPlugin.permissionsManager,
-                workbenchHost: uiCraftPlugin
-            )
-            #endif
         }
     }
 }

@@ -1,6 +1,4 @@
-#if DirectStudio
 import FaberDaemonCore
-#endif
 import FaberPluginHostUI
 import FaberProtocol
 import Foundation
@@ -12,14 +10,14 @@ import UniformTypeIdentifiers
 enum UniversalReviewEngineSource: Equatable, Sendable {
     case loading
     case daemon
-    case localFallback
+    case readOnlyProjection
     case unavailable
 
     var label: String {
         switch self {
         case .loading: "Connecting…"
         case .daemon: "Daemon Live"
-        case .localFallback: "Local Engine"
+        case .readOnlyProjection: "Read-Only"
         case .unavailable: "Unavailable"
         }
     }
@@ -28,15 +26,15 @@ enum UniversalReviewEngineSource: Equatable, Sendable {
         switch self {
         case .loading: .secondary
         case .daemon: .green
-        case .localFallback: .blue
+        case .readOnlyProjection: .blue
         case .unavailable: .orange
         }
     }
 }
 
 /// View model backing `UniversalReviewView` (`⌘5` Artifacts lens).
-/// Queries real `review.v2` RPCs through the companion daemon first and, in DirectStudio builds,
-/// falls back cleanly to the shared in-process `ReviewV2Engine` over `FaberRuntimeProfile.current.dataDir`.
+/// Queries real `review.v2` RPCs through `faberd` (sole SQLite writer) and falls back
+/// strictly to read-only projection over `faberd`'s authoritative database when offline.
 @Observable
 @MainActor
 final class UniversalReviewModel {
@@ -423,30 +421,15 @@ final class UniversalReviewModel {
         if let localBladesFallbackProvider {
             return await localBladesFallbackProvider(projectRoot)
         }
-        #if DirectStudio
-        let local = try? await Task.detached(priority: .userInitiated) {
-            let profile = FaberRuntimeProfile.current
-            let dataDir = profile.dataDir
-            let ledger = try SQLiteLedger(url: dataDir.appendingPathComponent("ledger.sqlite"))
-            let artifacts = ArtifactStore(root: dataDir.appendingPathComponent("artifacts"))
-            return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(
-                ReviewV2Request(op: .blades, projectRoot: projectRoot)
-            )
+        return await Task.detached(priority: .userInitiated) {
+            BladeRegistry().discover(projectRoot: projectRoot.map { URL(fileURLWithPath: $0) }).map(\.manifest)
         }.value
-        return local?.ok == true ? (local?.blades ?? []) : []
-        #else
-        return []
-        #endif
     }
 
     private func execute(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
-        #if DirectStudio
-        // Fast-path to local ReviewV2Engine when no daemon socket exists or after a recent offline probe,
-        // avoiding multi-second timeout stalls on every sequential RPC (`blades` -> `list` -> `packet`).
+        // Fast-path when no daemon socket exists or after a recent offline probe,
+        // avoiding multi-second timeout stalls on sequential RPCs.
         let shouldTryDaemon = !transport.usesLiveDaemonSocket || (transport.controlSocketExists && Date() >= daemonOfflineUntil)
-        #else
-        let shouldTryDaemon = Date() >= daemonOfflineUntil
-        #endif
 
         if shouldTryDaemon {
             do {
@@ -458,25 +441,32 @@ final class UniversalReviewModel {
                 }
             } catch {
                 daemonOfflineUntil = Date().addingTimeInterval(10)
-                #if !DirectStudio
-                throw error
-                #endif
             }
         }
 
-        #if DirectStudio
+        // Single-writer discipline: never open a writable SQLite connection from Faber.app.
+        if request.op == .blades {
+            let blades = await loadLocalBundledBlades(projectRoot: request.projectRoot)
+            engineSource = .readOnlyProjection
+            return ReviewV2Receipt(blades: blades)
+        }
+        guard request.op.isReadOnly else {
+            engineSource = .unavailable
+            return .failure("daemonRequired", "Start faberd to mutate review artifacts.")
+        }
         let localReceipt = try await Task.detached(priority: .userInitiated) {
-            let profile = FaberRuntimeProfile.current
-            let dataDir = profile.dataDir
-            let ledger = try SQLiteLedger(url: dataDir.appendingPathComponent("ledger.sqlite"))
-            let artifacts = ArtifactStore(root: dataDir.appendingPathComponent("artifacts"))
+            let paths = DaemonPaths.standard
+            guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
+                return request.op == .list
+                    ? ReviewV2Receipt(packets: [])
+                    : .failure("gap", "No review database found. Start faberd first.")
+            }
+            let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
+            let artifacts = ArtifactStore(root: paths.artifactsURL)
             return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
         }.value
-        engineSource = .localFallback
+        engineSource = .readOnlyProjection
         return localReceipt
-        #else
-        return .failure("unsupported", "Universal Artifact Reviewer requires Faber’s companion daemon.")
-        #endif
     }
 }
 

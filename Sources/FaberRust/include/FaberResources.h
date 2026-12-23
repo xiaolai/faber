@@ -95,7 +95,6 @@ bool faber_resource_launch_match_v1(bool platform,bool driver);
 uint8_t faber_resource_sync_instance_v1(bool retain,bool release);
 uint8_t faber_resource_os_probe_v1(bool exists,bool permission,bool gone);
 uint8_t faber_resource_vm_probe_v1(bool gone,bool alive,bool stopped,bool registered);
-bool faber_resource_host_probe_v1(bool runtime,bool running,bool eligible,bool fallback);
 uint8_t faber_resource_checkpoint_backend_v1(bool mac,bool linux);
 uint8_t faber_resource_lima_action_v1(bool resume,bool stopped,bool qemu,bool running);
 

@@ -19,10 +19,12 @@ final class SQLStore {
     var changes: Int32 { faber_sql_changes_v1(handle) }
     private var sqlError: Error { failure(String(cString: faber_sql_error_v1(handle))) }
 
-    init(_ path: String, guest: Bool, failure: @escaping (String) -> Error) throws {
-        let ledgerKind: UInt32 = 0
-        guard !path.utf8.contains(0), let db = faber_sql_open_v1(path, guest ? 2 : ledgerKind) else {
-            throw failure("Cannot open or migrate the SQLite database in WAL mode")
+    init(_ path: String, guest: Bool, readOnly: Bool = false, failure: @escaping (String) -> Error) throws {
+        let ledgerKind: UInt32 = readOnly ? 3 : (guest ? 2 : 0)
+        guard !path.utf8.contains(0), let db = faber_sql_open_v1(path, ledgerKind) else {
+            throw failure(readOnly
+                ? "Cannot open SQLite database in read-only projection mode"
+                : "Cannot open or migrate the SQLite database in WAL mode")
         }
         self.handle = db
         self.failure = failure

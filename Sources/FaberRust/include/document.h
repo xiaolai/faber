@@ -5,7 +5,6 @@
 uint64_t faber_icon_export_plan_v1(uint64_t platforms, uint8_t render_previews);
 uint8_t faber_icon_publish_v1(uint8_t car_required, uint8_t car_failed, uint8_t failed);
 // Selection n means no selection. After removal n-1 means none, n means invalid.
-uint64_t faber_icon_deletion_v1(uint64_t count, uint64_t selected, uint64_t removed);
 typedef struct {
     double scale, x, y, rotation, opacity;
 } FaberIconTransform;
@@ -26,6 +25,5 @@ typedef struct { bool reset, name, bundle, scan; } FaberIconLink;
 FaberIconLink faber_icon_link_v1(bool available,bool changed,bool force,bool active,bool name,bool bundle,bool identifier);
 // Results 0 pending, 1 fallback, 2 native, 3 failed. Effects 0 discard, 1 stop, 2 compile, 3 fallback, 4 native.
 uint8_t faber_icon_refine_v1(bool current,bool enabled,bool overridden,uint8_t result);
-bool faber_icon_subject_v1(uint64_t alpha);
 typedef struct { uint8_t platform; int32_t score; } FaberIconCandidate;
 FaberIconCandidate faber_icon_candidate_v1(const char *path, uint32_t size);

@@ -1,4 +1,3 @@
-#if DirectStudio
 import AppKit
 import FaberCore
 import FaberPluginHostUI
@@ -340,4 +339,3 @@ final class FaberUpdateController {
         return composited
     }
 }
-#endif

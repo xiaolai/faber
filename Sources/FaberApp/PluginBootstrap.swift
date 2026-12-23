@@ -24,7 +24,6 @@ enum FaberPluginBootstrap {
         let uiCraft = UICraftPluginUI(defaults: defaults)
 
         FaberPluginUIRegistry.shared.register(iconStudio)
-        FaberPluginRegistry.shared.register(conformance)
         FaberPluginUIRegistry.shared.register(uiCraft)
 
         return RegisteredPlugins(

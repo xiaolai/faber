@@ -227,7 +227,10 @@ actor ParityEngine {
             column.url = surface.url
             column.version = surface.version
             column.scroll = surface.scroll
-            column.elements = Array(surface.elements.prefix(faber_parity_limit_v1(0)))
+            let elementLimit = faber_parity_compare_v2(FaberParityCompareInput(
+                op: 6, b0: false, b1: false, b2: false, b3: false, b4: false, b5: false, count: 0, value: 0
+            )).limit_elements
+            column.elements = Array(surface.elements.prefix(elementLimit))
             column.warnings = surface.warnings
             column.digest = ArtifactStore.sha256(surface.png)
             return Sample(column: column, image: surface.png)

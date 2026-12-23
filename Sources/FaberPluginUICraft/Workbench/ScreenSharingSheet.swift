@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberPluginHostUI
 import FaberDaemonCore
 import FaberRuntime
@@ -246,4 +245,3 @@ struct ScreenSharingSheet: View {
         dismiss()
     }
 }
-#endif

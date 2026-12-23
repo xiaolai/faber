@@ -229,8 +229,24 @@ impl Connection {
 /// exclusively owned and must be closed once after all callbacks finish.
 #[no_mangle]
 pub unsafe extern "C" fn faber_sql_open_v1(path: *const c_char, kind: u32) -> Handle {
-    if path.is_null() || kind > 2 {
+    if path.is_null() || kind > 3 {
         return null_mut();
+    }
+    if kind == 3 {
+        // SQLITE_OPEN_READONLY | SQLITE_OPEN_NOFOLLOW (0x0100_0001): read-only projection, zero migrations.
+        let mut handle = null_mut();
+        let rc = unsafe { sqlite3_open_v2(path, &mut handle, 0x0100_0001, null()) };
+        if handle.is_null() {
+            return null_mut();
+        }
+        let db = Connection(handle);
+        if rc != 0
+            || unsafe { sqlite3_busy_timeout(handle, 5000) } != 0
+            || !db.exec(c"PRAGMA query_only=ON; PRAGMA foreign_keys=ON;")
+        {
+            return null_mut();
+        }
+        return Box::into_raw(Box::new(db)).cast();
     }
     let mut handle = null_mut();
     // READWRITE | CREATE | NOFOLLOW
@@ -608,6 +624,22 @@ mod tests {
                 Some(Some(b"1".to_vec()))
             );
         }
+    }
+
+    #[test]
+    fn readonly_mode_projects_without_mutating() {
+        let file = Fixture::new();
+        assert!(unsafe { faber_sql_open_v1(file.0.as_ptr(), 3) }.is_null());
+        let writer = file.open(0);
+        assert!(writer.exec(c"INSERT INTO sessions(session_id,target_id,platform,status,capture_kind,epoch,created_at,updated_at) VALUES ('s1','t1','web','running','sampledPreview',1,1,1)"));
+        drop(writer);
+        let reader = file.open(3);
+        assert_eq!(
+            reader.first(c"SELECT target_id FROM sessions WHERE session_id='s1'"),
+            Some(Some(b"t1".to_vec()))
+        );
+        assert!(!reader.exec(c"INSERT INTO sessions(session_id,target_id,platform,status,capture_kind,epoch,created_at,updated_at) VALUES ('s2','t2','web','running','sampledPreview',1,2,2)"));
+        drop(reader);
     }
 }
 mod services;

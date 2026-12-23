@@ -1,4 +1,3 @@
-#if DirectStudio
 import AppKit
 import FaberRuntime
 import Foundation
@@ -98,4 +97,3 @@ extension LiveWallViewModel {
         return payload
     }
 }
-#endif

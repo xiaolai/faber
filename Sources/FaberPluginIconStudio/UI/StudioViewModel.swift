@@ -1513,7 +1513,6 @@ final class StudioViewModel {
         }
     }
 
-    #if DirectStudio
     typealias UpdateRestartPreconditionError = IconSession.UpdateRestartPreconditionError
 
     static var pendingUpdateRecoveryDirectoryURL: URL {
@@ -1547,7 +1546,6 @@ final class StudioViewModel {
         scheduleLiveRender()
         return true
     }
-    #endif
 
     // MARK: - Tray / Menu Bar Controls
 

@@ -1,12 +1,8 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
-uint32_t faber_design_write_v1(bool closed, bool expired, bool frozen, bool allow_frozen, bool writer, bool identity);
-uint32_t faber_design_replay_v1(bool closed, bool expired, bool frozen, bool identity);
 bool faber_pin_gate_v1(bool unique, bool visible, bool enabled, bool gradable, bool rules, bool route, bool frame);
 uint32_t faber_pin_verdict_v1(bool eligible, bool failed, bool complete);
-uint8_t faber_matrix_cell_v1(bool skip, bool missing, bool capture, bool before, bool after, bool blocked, bool fail, bool pass);
-uint8_t faber_matrix_summary_v1(bool any, bool capture, bool observed, bool failed, bool complete);
 #include <stddef.h>
 typedef struct {const uint8_t *data; size_t len;} FaberMatrixText;
 // Status codes 0 incomparable, 1 pass, 2 fail, 3 observed, 4 skipped, 5 incomplete.
@@ -53,8 +49,6 @@ uint8_t faber_provision_pid_cleanup_v1(bool missing,bool same);
 uint8_t faber_provision_guest_setup_v1(bool checkpoint,bool qemu,bool measured,bool equal);
 uint8_t faber_provision_vm_template_v1(bool existing,bool desktop,bool custom);
 uint8_t faber_provision_backend_v1(bool tart,bool lima,bool qemu,bool resolve,bool fetch);
-bool faber_provision_linux_isolation_v1(bool placeholder,bool marker,bool mounts,bool agent);
-bool faber_provision_origin_v1(bool secure,bool exact,bool suffix);
 bool faber_provision_portable_file_v1(bool regular,bool folder,bool clean);
 uint8_t faber_provision_digest_check_v1(bool present,bool valid,bool matches,bool required,bool sidecar);
 bool faber_provision_mobile_input_v1(bool stable,bool local,bool valid);
@@ -103,7 +97,6 @@ uint8_t faber_provision_vm_qualification_v1(bool tool,bool installed,bool image,
 bool faber_provision_vm_proof_v1(bool success,bool fingerprint);
 uint8_t faber_provision_vm_catalog_v1(bool arm,bool windows,bool secure,bool approved);
 bool faber_provision_vm_watcher_v1(bool images,bool image,bool checksum);
-bool faber_provision_vm_required_v1(bool shared,bool gnome,bool kde,bool native);
 uint8_t faber_provision_vm_checkpoint_v1(bool checkpoint,bool supported,bool name,bool local);
 bool faber_provision_vm_can_start_v1(bool existing,bool running,bool paused);
 
@@ -118,14 +111,10 @@ bool faber_provision_disk_admit_v1(bool equal,bool greater);
 
 // Observation decisions. Boolean facts come from one host snapshot.
 bool faber_observe_ax_keep_v1(bool within,bool filter,bool interact);
-bool faber_observe_ax_continue_v1(bool budget,bool old,bool equal);
 bool faber_observe_guest_launch_v1(bool local,bool handle);
 bool faber_observe_guest_rollback_v1(bool registered,bool stopped);
-uint8_t faber_observe_rgba_frame_v1(bool valid,bool dimensions,bool fresh,bool complete);
-uint8_t faber_observe_compressed_frame_v1(bool header,bool oversize,bool complete);
 bool faber_observe_wda_url_v1(bool http,bool local,bool clean,bool port);
 bool faber_observe_wda_ready_v1(bool ready,bool version);
-bool faber_observe_fold_valid_v1(bool viewport,bool ordered,bool size,bool scale);
 bool faber_observe_tree_available_v1(bool populated,bool visible,bool children);
 bool faber_observe_identity_required_v1(bool mac,bool observe,bool remote,bool enforce);
 uint8_t faber_observe_identity_pid_v1(bool multiple,bool valid,bool exact,bool reused);
@@ -134,7 +123,6 @@ bool faber_observe_scene_sheet_v1(bool required,bool active,bool owner);
 uint8_t faber_observe_scene_selection_v1(bool unknown,bool covered,bool exact);
 uint8_t faber_observe_scene_verdict_v1(bool missing,bool failure);
 bool faber_observe_scene_frame_v1(bool stable,bool unstable);
-uint8_t faber_observe_scene_marker_v1(bool route,bool fixture,bool value);
 uint8_t faber_observe_capture_save_v1(bool studio,bool created,bool url);
 bool faber_observe_capture_valid_v1(bool success,bool bytes);
 bool faber_observe_capture_origin_v1(bool web,bool http,bool https);
@@ -161,11 +149,9 @@ FaberFoldRect faber_observe_fold_v1(double,double,double,double,double,double,in
 uint8_t faber_observe_text_v1(const char*,uint8_t);
 
 // Observation decisions. Boolean facts come from one host snapshot.
-uint8_t faber_observe_ax_path_v1(bool reachable,bool matching,bool parent);
 uint8_t faber_observe_ax_step_v1(bool root,bool parent,bool included);
 uint8_t faber_observe_ax_toggle_v1(bool known,bool toggle);
 uint8_t faber_observe_selection_item_v1(bool found,bool duplicate,bool checked,bool off_state);
-uint8_t faber_observe_capture_cell_v1(bool allowed,bool themes,bool capacity);
 bool faber_observe_capture_status_v1(bool valid,bool visual,bool failed);
 uint8_t faber_observe_capture_target_v1(bool all,bool matched);
 uint8_t faber_observe_capture_session_v1(bool save,bool created,bool url);
@@ -205,14 +191,11 @@ bool faber_observe_matrix_capture_v1(bool bundle,bool capture,bool fresh);
 bool faber_observe_matrix_product_v1(bool product,bool driver,bool canonical);
 bool faber_observe_matrix_target_v1(bool complete,bool declared);
 bool faber_observe_matrix_baseline_v1(bool exists,bool passed);
-bool faber_observe_matrix_attributed_v1(bool failure,bool valid);
 bool faber_observe_matrix_web_origin_v1(bool scheme,bool local);
 bool faber_observe_matrix_route_v1(bool route,bool matches);
 bool faber_observe_matrix_ready_v1(bool visible,bool marker);
 bool faber_observe_input_mac_v1(bool local,bool vz,bool remote,bool runner);
 bool faber_observe_sample_finish_v1(bool retry,bool stable,bool expired);
-bool faber_observe_matrix_gap_v1(bool baseline,bool empty,bool valid);
-uint8_t faber_observe_matrix_result_v1(bool failure,bool gap);
 uint8_t faber_observe_matrix_exit_v1(bool rejected,bool pending,bool failure,bool gap);
 uint8_t faber_observe_matrix_session_v1(bool missing,bool ambiguous,bool platform,bool desktop);
 uint8_t faber_observe_matrix_settings_v1(bool settings,bool fixture,bool seeded,bool ready);

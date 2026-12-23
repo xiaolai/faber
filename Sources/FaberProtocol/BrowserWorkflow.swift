@@ -10,12 +10,20 @@ package enum BrowserWorkflow {
 
     package static func step(_ op: Operation, known: Bool = false, busy: Bool = false, bound: Bool = false,
                              after stage: Stage = .start, failed: Bool = false) -> Effect {
-        return Effect(rawValue: faber_parity_web_v1(op.rawValue, known, busy, bound, stage.rawValue, failed)) ?? .abort
+        let res = faber_parity_workflow_v2(FaberParityWorkflowInput(
+            op: 0, action: op.rawValue, stage: stage.rawValue,
+            b0: known, b1: busy, b2: bound, b3: failed, b4: false, b5: false
+        ))
+        return Effect(rawValue: res) ?? .abort
     }
 
     package enum Cell: UInt8 { case skip, reject, desktop, explicit }
     package static func cell(selected: Bool, admitted: Bool, viewport: Bool) -> Cell {
-        return Cell(rawValue: faber_parity_cell_v1(selected, admitted, viewport)) ?? .reject
+        let res = faber_parity_workflow_v2(FaberParityWorkflowInput(
+            op: 1, action: 0, stage: 0,
+            b0: selected, b1: admitted, b2: viewport, b3: false, b4: false, b5: false
+        ))
+        return Cell(rawValue: res) ?? .reject
     }
 
     package enum Dispatch: UInt8 { case perform, reuse, retry, capture }
@@ -29,12 +37,19 @@ package enum BrowserWorkflow {
         case .capture: 4
         case .close: 5
         }
-        return Dispatch(rawValue: faber_parity_column_v1(code, exists, closing, other, problem, started, resize)) ?? .reuse
+        let res = faber_parity_workflow_v2(FaberParityWorkflowInput(
+            op: 2, action: code, stage: 0,
+            b0: exists, b1: closing, b2: other, b3: problem, b4: started, b5: resize
+        ))
+        return Dispatch(rawValue: res) ?? .reuse
     }
 
     package static func refresh(archived: Bool, working: Bool, pending: Bool, attached: Bool,
                                 live: Bool, pinned: Bool) -> ParityOp? {
-        switch faber_parity_refresh_v1(archived, working, pending, attached, live, pinned) {
+        switch faber_parity_workflow_v2(FaberParityWorkflowInput(
+            op: 3, action: 0, stage: 0,
+            b0: archived, b1: working, b2: pending, b3: attached, b4: live, b5: pinned
+        )) {
         case 1: return .status
         case 2: return .capture
         default: return nil

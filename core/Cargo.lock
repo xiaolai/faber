@@ -3,43 +3,15 @@
 version = 4
 
 [[package]]
-name = "faber-bridge"
-version = "0.1.0"
-dependencies = [
- "faber-kernel-bridge",
- "faber-plugin-bridge",
-]
-
-[[package]]
 name = "faber-conformance"
 version = "0.1.0"
-dependencies = [
- "faber-icon",
-]
 
 [[package]]
 name = "faber-evidence"
 version = "0.1.0"
 
 [[package]]
-name = "faber-icon"
-version = "0.1.0"
-
-[[package]]
-name = "faber-kernel-bridge"
-version = "0.1.0"
-dependencies = [
- "faber-review-core",
- "review-anchor",
- "review-blade-abi",
-]
-
-[[package]]
-name = "faber-parity"
-version = "0.1.0"
-
-[[package]]
-name = "faber-plugin-bridge"
+name = "faber-ffi"
 version = "0.1.0"
 dependencies = [
  "faber-conformance",
@@ -52,15 +24,21 @@ dependencies = [
  "faber-review-core",
  "faber-visual",
  "faber-workbench",
+ "review-anchor",
+ "review-blade-abi",
 ]
+
+[[package]]
+name = "faber-icon"
+version = "0.1.0"
+
+[[package]]
+name = "faber-parity"
+version = "0.1.0"
 
 [[package]]
 name = "faber-policy"
 version = "0.1.0"
-dependencies = [
- "faber-conformance",
- "faber-icon",
-]
 
 [[package]]
 name = "faber-project"

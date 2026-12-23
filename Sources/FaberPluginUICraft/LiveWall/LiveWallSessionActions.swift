@@ -1,4 +1,3 @@
-#if DirectStudio
 import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol
@@ -575,4 +574,3 @@ extension LiveWallViewModel {
         }
     }
 }
-#endif

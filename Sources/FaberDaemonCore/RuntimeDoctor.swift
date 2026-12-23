@@ -130,6 +130,7 @@ enum DoctorFailure: Error {
 /// lock. Do not hold a SQLite transaction while booting a disposable guest.
 public struct RuntimeDoctor: Sendable {
     private let paths: DaemonPaths
+    private let ownsWriterLease: Bool
     private let ledger: SQLiteLedger
     private let wall: LiveWallStateStore
     private let governor: ResourceGovernor
@@ -144,6 +145,7 @@ public struct RuntimeDoctor: Sendable {
     init(paths: DaemonPaths, ledger: SQLiteLedger? = nil, governor: ResourceGovernor = .shared,
          probe: any RuntimeCanary) throws {
         self.paths = paths
+        self.ownsWriterLease = (ledger == nil)
         self.ledger = try ledger ?? SQLiteLedger(url: paths.databaseURL)
         self.wall = LiveWallStateStore(fileURL: paths == .standard ? nil :
             paths.rootURL.appendingPathComponent("live-wall-state.json"))
@@ -152,6 +154,8 @@ public struct RuntimeDoctor: Sendable {
     }
 
     public func run(platform: FaberPlatform? = nil, deep: Bool = false, fix: Bool = false) throws -> DoctorReport {
+        let writerLease = ownsWriterLease ? try DaemonWriterLease(databaseURL: paths.databaseURL) : nil
+        defer { writerLease?.release() }
         if fix {
             try FileManager.default.createDirectory(at: paths.artifactsURL, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build kernel, plugin, and umbrella static libraries. Include digests in paths
+# Build the unified Rust FFI static library and host bridge. Include digests in paths
 # so SwiftPM relinks when only Rust changes, including across branches and profiles.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -34,14 +34,10 @@ fi
 target="$root/core/target"
 runtime_target="$root/runtime/target"
 cargo build --frozen --manifest-path core/Cargo.toml --target-dir "$target" \
-    -p faber-kernel-bridge -p faber-plugin-bridge -p faber-bridge --release >&2
+    -p faber-ffi --release >&2
 cargo build --frozen --offline --manifest-path runtime/Cargo.toml --target-dir "$runtime_target" \
     -p faber-host-bridge --release >&2
-kernel_link=$(stamp_archive_from "$target" faber_kernel_bridge)
-plugin_link=$(stamp_archive_from "$target" faber_plugin_bridge)
 link=$(stamp_archive_from "$runtime_target" faber_host_bridge)
-export FABER_KERNEL_ARCHIVE="$kernel_link"
-export FABER_PLUGIN_ARCHIVE="$plugin_link"
 export FABER_CORE_ARCHIVE="$link"
 hash=$(shasum -a 256 "$runtime_target/release/libfaber_host_bridge.a" | cut -d' ' -f1)
 if [[ "$inputs" != "$(source_digest)" || "$hash" != "$(shasum -a 256 "$link" | cut -d' ' -f1)" ]]; then

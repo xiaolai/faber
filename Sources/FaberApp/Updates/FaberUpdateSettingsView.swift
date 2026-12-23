@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberCore
 import FaberPluginHostUI
 import SwiftUI
@@ -99,4 +98,3 @@ struct FaberUpdateSettingsView: View {
         return false
     }
 }
-#endif

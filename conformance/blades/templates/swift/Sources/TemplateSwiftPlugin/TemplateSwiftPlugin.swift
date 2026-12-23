@@ -3,7 +3,7 @@ import FaberProtocol
 import Foundation
 
 /// Compile-time Tier-2 Swift plugin skeleton conforming to `FaberPlugin`.
-/// Registers cleanly in `FaberPluginRegistry` (and optionally `FaberPluginUIRegistry`
+/// Registers cleanly in `FaberPluginUIRegistry` (when providing a native UI lens)
 /// via `FaberPluginUI`) without touching `SQLiteLedger` or sibling plugins.
 public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
     public static let pluginID = "template.swift"

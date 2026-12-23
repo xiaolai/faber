@@ -12,24 +12,50 @@ enum ParityComparison {
 
     private enum Hint: UInt32 { case none, clipped, restored, absent, compare }
 
+    private static let parityLimits = faber_parity_compare_v2(
+        FaberParityCompareInput(op: 6, b0: false, b1: false, b2: false, b3: false, b4: false, b5: false, count: 0, value: 0)
+    )
+
     private static func hint(history: Bool, prior: Bool, clipped: Bool, missing: Bool,
                              control: Bool, sameTag: Bool) -> Hint {
-        return Hint(rawValue: faber_parity_hint_v1(history, prior, clipped, missing, control, sameTag)) ?? .none
+        let code = faber_parity_compare_v2(FaberParityCompareInput(
+            op: 0, b0: history, b1: prior, b2: clipped, b3: missing, b4: control, b5: sameTag, count: 0, value: 0
+        )).code
+        return Hint(rawValue: code) ?? .none
+    }
+
+    private static func group(digest: Bool, warned: Bool, url: Bool, aligned: Bool,
+                              maxCount: Int, present: Bool) -> UInt32 {
+        faber_parity_compare_v2(FaberParityCompareInput(
+            op: 1, b0: digest, b1: warned, b2: url, b3: aligned, b4: present, b5: false, count: maxCount, value: 0
+        )).code
+    }
+
+    private static func shouldIncludeDifference(prior: Bool, changed: Bool) -> Bool {
+        faber_parity_compare_v2(FaberParityCompareInput(
+            op: 2, b0: prior, b1: changed, b2: false, b3: false, b4: false, b5: false, count: 0, value: 0
+        )).flag
+    }
+
+    private static func geometryChanged(_ spread: Double) -> Bool {
+        faber_parity_compare_v2(FaberParityCompareInput(
+            op: 3, b0: false, b1: false, b2: false, b3: false, b4: false, b5: false, count: 0, value: spread
+        )).flag
     }
 
     static func findings(_ columns: [ParityColumn], previous: [ParityColumn]) -> [String] {
         var hints: [String] = []
         var updates: [String] = []
-        let available = columns.filter { faber_parity_group_v1($0.digest != nil, !$0.warnings.isEmpty, true, true, 1, true) == 3 }
+        let available = columns.filter { group(digest: $0.digest != nil, warned: !$0.warnings.isEmpty, url: true, aligned: true, maxCount: 1, present: true) == 3 }
         for current in available {
             guard let old = previous.first(where: { $0.browser == current.browser }),
                   comparable(old, current) else { continue }
             let before = elementsByKey(old), after = elementsByKey(current)
-            for key in before.keys.sorted() where hints.count < faber_parity_limit_v1(1) {
+            for key in before.keys.sorted() where hints.count < parityLimits.limit_history_hints {
                 let oldItems = before[key] ?? []
                 let nextItems = after[key] ?? []
-                guard faber_parity_group_v1(true, false, true, true, max(oldItems.count, nextItems.count),
-                                             !oldItems.isEmpty) == 3, let item = oldItems.first else { continue }
+                guard group(digest: true, warned: false, url: true, aligned: true, maxCount: max(oldItems.count, nextItems.count),
+                            present: !oldItems.isEmpty) == 3, let item = oldItems.first else { continue }
                 let name = "\(current.title) · \(short(key, limit: 64))"
                 let next = nextItems.first
                 let decision = hint(history: true, prior: item.clipped, clipped: next?.clipped ?? false,
@@ -39,7 +65,7 @@ enum ParityComparison {
                 case .restored: hints.append("\(name) no longer clipped")
                 case .absent: hints.append("\(name) left the visible sample")
                 case .compare:
-                    guard let next, updates.count < faber_parity_limit_v1(1) else { continue }
+                    guard let next, updates.count < parityLimits.limit_history_hints else { continue }
                     let changes = differences([item, next]).map { change in
                         "\(change.property) \(change.values.joined(separator: " → "))"
                     }
@@ -50,7 +76,7 @@ enum ParityComparison {
                 }
             }
         }
-        hints.append(contentsOf: updates.prefix(max(0, faber_parity_limit_v1(1) - hints.count)))
+        hints.append(contentsOf: updates.prefix(max(0, parityLimits.limit_history_hints - hints.count)))
         guard let base = available.first else { return hints }
         if available.contains(where: { !comparable(base, $0) }) {
             hints.append("Align the URL and scroll position to compare layout.")
@@ -58,11 +84,11 @@ enum ParityComparison {
         }
         let maps = available.map(elementsByKey)
         let keys = Set(maps.flatMap(\.keys))
-        for key in keys.sorted() where hints.count < faber_parity_limit_v1(2) {
+        for key in keys.sorted() where hints.count < parityLimits.limit_compare_hints {
             let groups = maps.map { $0[key] ?? [] }
             let items = groups.compactMap(\.first)
-            guard faber_parity_group_v1(true, false, true, true, groups.map(\.count).max() ?? 0,
-                                         !items.isEmpty) == 3, let first = items.first else { continue }
+            guard group(digest: true, warned: false, url: true, aligned: true, maxCount: groups.map(\.count).max() ?? 0,
+                        present: !items.isEmpty) == 3, let first = items.first else { continue }
             let name = short(key, limit: 64)
             let clipped = available.indices.compactMap { groups[$0].first?.clipped == true ? available[$0].title : nil }
             let decision = hint(history: false, prior: false, clipped: !clipped.isEmpty,
@@ -99,14 +125,14 @@ enum ParityComparison {
         for (property, path) in geometry {
             let values = items.map { $0[keyPath: path] }
             guard let low = values.min(), let high = values.max() else { continue }
-            guard faber_parity_difference_v1(!changes.isEmpty, faber_parity_geometry_v1(high - low)) else { continue }
+            guard shouldIncludeDifference(prior: !changes.isEmpty, changed: geometryChanged(high - low)) else { continue }
             changes.append(.init(property: property, values: values.map(cssPixels)))
         }
         let geometryCount = changes.count
         let names = Set(items.flatMap { $0.styles.keys })
         for property in names.sorted() {
             let values = items.map { $0.styles[property] }
-            guard faber_parity_difference_v1(changes.count > geometryCount, styleDiffers(values)) else { continue }
+            guard shouldIncludeDifference(prior: changes.count > geometryCount, changed: styleDiffers(values)) else { continue }
             changes.append(.init(property: short(property, limit: 24),
                                  values: values.map { $0.map { short($0, limit: 32) } ?? "unavailable" }))
         }
@@ -142,12 +168,14 @@ enum ParityComparison {
 
     static func scrollAligned(_ lhs: Double, _ rhs: Double) -> Bool {
         // Match the preview driver's inclusive 1% tolerance after floating-point subtraction.
-        return faber_parity_scroll_v1(lhs - rhs)
+        faber_parity_compare_v2(FaberParityCompareInput(
+            op: 5, b0: false, b1: false, b2: false, b3: false, b4: false, b5: false, count: 0, value: lhs - rhs
+        )).flag
     }
 
     private static func comparable(_ lhs: ParityColumn, _ rhs: ParityColumn) -> Bool {
-        faber_parity_group_v1(lhs.digest != nil, !lhs.warnings.isEmpty, lhs.url == rhs.url,
-                               scrollAligned(lhs.scroll, rhs.scroll), 1, true) == 3
+        group(digest: lhs.digest != nil, warned: !lhs.warnings.isEmpty, url: lhs.url == rhs.url,
+              aligned: scrollAligned(lhs.scroll, rhs.scroll), maxCount: 1, present: true) == 3
     }
 
     private static func isControl(_ item: ParityElement) -> Bool {

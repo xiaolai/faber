@@ -497,7 +497,11 @@ extension BrowserWorkflow {
         package static let scroll = Self(rawValue: 4)
     }
     package static func warnings(_ command: ParityCommand, observed: Double) -> Warning {
-        let aligned = command.scroll.map { faber_parity_scroll_v1($0 - observed) } ?? false
+        let aligned = command.scroll.map {
+            faber_parity_compare_v2(FaberParityCompareInput(
+                op: 5, b0: false, b1: false, b2: false, b3: false, b4: false, b5: false, count: 0, value: $0 - observed
+            )).flag
+        } ?? false
         return Warning(rawValue: faber_driver_warning_v1(command.theme == "system", command.locale == "system",
                                                          command.action == .scroll, aligned))
     }

@@ -330,7 +330,6 @@ struct ProjectIconDiscoveryTests {
             #expect(app.applicationIconImage === sentinelIcon)
         }
 
-        #if DirectStudio
         var appliedBadges: [String?] = []
         let updateController = FaberUpdateController(
             checker: FaberUpdateChecker(
@@ -350,6 +349,5 @@ struct ProjectIconDiscoveryTests {
         updateController.setSimulatedAvailableUpdate(update)
         #expect(updateController.badgeState.showsBadge == true)
         #expect(appliedBadges.last == "●")
-        #endif
     }
 }

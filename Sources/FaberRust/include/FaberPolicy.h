@@ -33,7 +33,6 @@ uint8_t faber_action_shape_v1(FaberActionShape);
 bool faber_receipt_v1(bool,bool,bool,bool);
 bool faber_snapshot_v1(bool,bool,bool,bool);
 uint8_t faber_proof_state_v1(bool identity,bool recorded,bool platform,bool digest,bool recognized,bool incompatible);
-uint8_t faber_proof_path_v1(uint8_t operation,bool linux_guest);
 uint8_t faber_mobile_stamp_v1(uint8_t platform,bool fingerprint,bool mobile,bool cached);
 uint8_t faber_proof_status_v1(const uint8_t *status,size_t len);
 bool faber_doctor_cache_v1(bool platform,bool identity,bool verified,bool clean,bool complete,bool mirror);
@@ -72,7 +71,6 @@ bool faber_inspect_token_v1(const uint8_t*,size_t,bool,bool);
 typedef struct {size_t offset,count; uint64_t next,lost;} FaberLogPage;
 FaberLogPage faber_log_page_v1(uint64_t,size_t,uint64_t,int64_t);
 size_t faber_log_capacity_v1(int64_t);
-uint64_t faber_log_advance_v1(uint64_t,uint64_t);
 // Borrowed static storage. Zero length ends the selected operation's list.
 typedef struct {const uint8_t *data; size_t len;} FaberProbeName;
 FaberProbeName faber_probe_name_v1(uint8_t platform,uint8_t operation,size_t index);
@@ -198,6 +196,16 @@ uint8_t faber_inventory_status_v1(bool,bool,bool,bool,bool);
 uint8_t faber_act_result_v1(bool,bool,bool,bool,bool);
 bool faber_preview_ack_v1(bool,bool,bool,bool);
 uint8_t faber_desktop_audit_v1(bool,bool,bool,bool);
+
+// Coarse optical craft evaluator (`core/policy/src/optical_rules.rs` via `core/ffi`).
+typedef struct {
+    double coverage, survival, android, pwa, light, dark;
+} FaberOpticalEvalInput;
+typedef struct {
+    double min_ink_coverage_16px, min_stroke_survival_18px, max_safe_zone_overflow_ratio, min_contrast_ratio;
+    uint8_t warnings;
+} FaberOpticalEvalResult;
+FaberOpticalEvalResult faber_optical_eval_v2(FaberOpticalEvalInput input);
 uint8_t faber_probe_readiness_v1(bool,bool,bool,bool,bool);
 uint8_t faber_open_project_v1(bool,bool);
 uint8_t faber_capability_start_route_v1(uint8_t platform_id, bool has_runtime_sessions,

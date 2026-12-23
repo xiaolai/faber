@@ -137,6 +137,7 @@ public final class FaberDaemonService: Sendable {
     public func start() throws {
         do {
             try server.start {
+                try router.acquireWriterLease()
                 try router.ledger.beginBoot()
                 try router.recoverReservations()
                 monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
@@ -179,6 +180,7 @@ public final class FaberDaemonService: Sendable {
                 }
             }
         }
+        router.releaseWriterLease()
         FaberErrorLog.log(
             level: .info,
             source: .daemon,
@@ -308,7 +310,20 @@ struct PreviewFailure {
 }
 
 final class DaemonRouter: Sendable {
+    private let writerLease = Mutex<DaemonWriterLease?>(nil)
     let ledger: SQLiteLedger
+
+    func acquireWriterLease() throws {
+        let lease = try DaemonWriterLease(databaseURL: paths.databaseURL)
+        writerLease.withLock { $0 = lease }
+    }
+
+    func releaseWriterLease() {
+        writerLease.withLock {
+            $0?.release()
+            $0 = nil
+        }
+    }
     let artifacts: ArtifactStore
     // Device-only clients never need a browser engine or an async shutdown barrier.
     let parity = Mutex<ParityEngine?>(nil)

@@ -1,4 +1,3 @@
-#if DirectStudio
 import Foundation
 import Testing
 @testable import FaberPluginHostUI
@@ -28,4 +27,3 @@ import Testing
     try Data("broken".utf8).write(to: b)
     #expect(entry.currentSummary.verdict == "INCOMPARABLE")
 }
-#endif

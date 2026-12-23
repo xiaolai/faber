@@ -264,8 +264,7 @@ mod tests {
 pub mod visual_policy;
 
 /// Shared pure premultiplied RGBA8 pixel-diff utility (`faber-pixel-util`),
-/// reused cleanly by UI-Craft, Icon Studio, and Video blades without leaking
-/// into `faber-kernel-bridge`.
+/// reused cleanly across UI-Craft, Icon Studio, and Video modules.
 pub mod pixel_util {
     pub use crate::{classify, coverage, Canvases, Class, Coverage, Metrics};
 }

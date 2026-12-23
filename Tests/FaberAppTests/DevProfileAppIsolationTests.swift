@@ -8,7 +8,6 @@ import Testing
 @testable import FaberApp
 @testable import FaberPluginIconStudio
 
-#if DirectStudio
 @Suite("FaberApp Dev Profile Isolation — Update Guard, Title & Tray Indicator (Decision #279)")
 struct DevProfileAppIsolationTests {
     @Test("FaberUpdateController disables periodic checks and self-update in Dev profile and uses amber tray icon")
@@ -127,4 +126,3 @@ struct DevProfileAppIsolationTests {
         #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.workbench.rawValue)
     }
 }
-#endif

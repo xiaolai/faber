@@ -1,4 +1,3 @@
-#if DirectStudio
 import AppKit
 import FaberRuntime
 import SwiftUI
@@ -1373,4 +1372,3 @@ struct LiveWallView: View {
             .textCase(.uppercase)
     }
 }
-#endif

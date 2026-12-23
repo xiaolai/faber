@@ -1,8 +1,6 @@
 import AppKit
 import CoreGraphics
-#if DirectStudio
 import FaberDaemonCore
-#endif
 import FaberProtocol
 import Foundation
 import ImageIO
@@ -48,7 +46,6 @@ struct DecodedMediaFrame: @unchecked Sendable {
 
 // MARK: - Actor-Isolated Media Stream Hub (Zero NSLock / Zero @unchecked Sendable)
 
-#if DirectStudio
 actor MediaStreamHub {
     private struct ActivePump {
         let id: UUID
@@ -173,4 +170,3 @@ actor MediaStreamHub {
         }
     }
 }
-#endif

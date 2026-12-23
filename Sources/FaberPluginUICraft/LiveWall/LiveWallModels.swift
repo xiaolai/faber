@@ -1,4 +1,3 @@
-#if DirectStudio
 #if canImport(AppKit)
 import AppKit
 #endif
@@ -281,4 +280,3 @@ enum LiveQuickKey: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
-#endif

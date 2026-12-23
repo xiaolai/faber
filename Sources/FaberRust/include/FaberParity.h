@@ -5,33 +5,33 @@
 uint8_t faber_parity_lane_v1(uint8_t op);
 uint8_t faber_parity_lifecycle_v1(bool image,bool capture);
 bool faber_parity_resize_v1(bool url,bool verify,bool same);
-bool faber_parity_difference_v1(bool prior,bool changed);
 uint8_t faber_parity_frame_source_v1(bool browser,bool known,bool revision,bool bytes,bool digest);
 size_t faber_parity_dimension_v1(bool height,size_t requested);
-uint8_t faber_parity_group_v1(bool digest,bool warned,bool url,bool aligned,size_t max_count,bool present);
 bool faber_parity_control_v1(const uint8_t *tag,size_t len);
 bool faber_parity_css_v1(const uint8_t *data,size_t len,const size_t *sizes,size_t count);
 enum {
     FABER_PARITY_CLIPPED = 1, FABER_PARITY_RESTORED = 2,
     FABER_PARITY_ABSENT = 3, FABER_PARITY_COMPARE = 4
 };
-uint32_t faber_parity_hint_v1(bool history, bool prior_clipped, bool clipped,
-                              bool missing, bool control, bool same_tag);
-bool faber_parity_geometry_v1(double spread);
-bool faber_parity_style_v1(double spread);
-bool faber_parity_scroll_v1(double distance);
-// Operations 0 up, 1 matrix, 2 down, 3 set, 4 inspect, 5 act.
-// Stage 0 start, 1 opened, 2 inspected. Results 0 unknown, 1 busy,
-// 2 needs inspection, 3 open, 4 inspect, 5 publish, 6 close,
-// 7 edit, 8 dispatch, 9 close failed matrix session, 10 abort.
-uint8_t faber_parity_web_v1(uint8_t op, bool known, bool busy, bool bound, uint8_t stage, bool failed);
-// 0 skip, 1 reject, 2 desktop, 3 explicit viewport.
-uint8_t faber_parity_cell_v1(bool selected, bool admitted, bool viewport);
-// Actions 0 open, 1 navigate, 2 reload, 3 scroll, 4 capture, 5 close.
-// Results 0 perform, 1 reuse, 2 retry open, 3 capture.
-uint8_t faber_parity_column_v1(uint8_t action, bool exists, bool closing, bool other, bool problem, bool started, bool resize);
-// 0 skip, 1 status, 2 capture.
-uint8_t faber_parity_refresh_v1(bool archived, bool working, bool pending, bool attached, bool live, bool pinned);
+// Coarse parity comparison evaluator consolidating hint, group, difference, geometry, style, scroll, and limits.
+typedef struct {
+    uint8_t op;
+    bool b0, b1, b2, b3, b4, b5;
+    size_t count;
+    double value;
+} FaberParityCompareInput;
+typedef struct {
+    uint32_t code;
+    bool flag;
+    size_t limit_elements, limit_history_hints, limit_compare_hints;
+} FaberParityCompareResult;
+FaberParityCompareResult faber_parity_compare_v2(FaberParityCompareInput input);
+// Coarse parity workflow evaluator consolidating web, cell, column, and refresh.
+typedef struct {
+    uint8_t op, action, stage;
+    bool b0, b1, b2, b3, b4, b5;
+} FaberParityWorkflowInput;
+uint8_t faber_parity_workflow_v2(FaberParityWorkflowInput input);
 bool faber_parity_frame_v1(bool ok, bool board, bool revision, bool bytes, bool digest);
 
 // 0 create, 1 replay, 2 busy, 3 conflicting identity, 4 capacity.
@@ -80,4 +80,3 @@ typedef struct { int64_t width,height,expected_width,expected_height,png_width,p
 bool faber_parity_sample_v1(FaberParitySurface);
 typedef struct { double x,y,w,h; } FaberParityBox;
 size_t faber_parity_hit_v1(const FaberParityBox *,size_t count,double x,double y,int64_t width,int64_t height);
-size_t faber_parity_limit_v1(uint8_t kind);

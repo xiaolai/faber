@@ -3,12 +3,13 @@
 //! Wave 2 boundary split:
 //! - `kernel`: domain-agnostic policy cores (capabilities, digests, logs, MCP, routes, runners, smoke, spec registry, updates, stream, workflow).
 //! - `ui_craft`: UI/OS/VM/guest/DOM/native inspection policy slices consumed by `FaberPluginUICraft`.
-//! - Legacy optical rule re-exports remain forwarded from `faber_icon` for `faber-policy` CLI & verification compatibility.
+//! - `optical_rules`: pure threshold and warning-mask policy owned directly by `faber-policy` (zero icon dependency).
 pub mod host;
 pub mod native;
 pub mod operations;
 pub mod stream;
-pub use faber_icon::{faber_optical_limit_v1, faber_optical_warnings_v1};
+pub mod optical_rules;
+pub use optical_rules::{faber_optical_limit_v1, faber_optical_warnings_v1};
 pub mod capability;
 pub mod contour;
 pub mod digest;

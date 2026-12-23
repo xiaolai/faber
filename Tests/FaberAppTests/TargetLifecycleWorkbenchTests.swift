@@ -594,7 +594,6 @@ struct TargetLifecycleWorkbenchTests {
         return vm
     }
 
-    #if DirectStudio
     @Test func namedWindowsSharing() throws {
         let manifest = try FaberManifest.parse(yaml: """
         version: 1
@@ -706,7 +705,6 @@ struct TargetLifecycleWorkbenchTests {
             #expect(SharingDestination(target, project: model.projectContext) == nil)
         }
     }
-    #endif
 
     @Test("Static checks scan only the selected Linux client and its declared assets")
     func linuxClientAudit() async throws {
@@ -839,7 +837,6 @@ struct TargetLifecycleWorkbenchTests {
         vm.isShowingProjectImporter = false
         #expect(vm.focusedGuestKeys == nil)
         #expect(vm.previewInputSource(for: "gtk") == source)
-        #if DirectStudio
         vm.guestKeyFocus(source, active: true)
         vm.sharingDestination = .machine
         #expect(vm.stageInputSuspended)
@@ -849,7 +846,6 @@ struct TargetLifecycleWorkbenchTests {
         #expect(!vm.stageInputSuspended)
         #expect(vm.previewInputSource(for: "gtk") == source)
         #expect(vm.focusedGuestKeys == nil)
-        #endif
         let tap = try ActRequest.Action(op: .tap, norm: [0.5, 0.25])
         let key = try #require(PreviewInputSource.keyboard(.return, characters: "", modifiers: []))
         let letter = try #require(PreviewInputSource.keyboard("p", characters: "p", modifiers: []))

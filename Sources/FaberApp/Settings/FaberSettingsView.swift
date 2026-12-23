@@ -7,9 +7,7 @@ import SwiftUI
 struct FaberSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
     let workbenchHost: any FaberWorkbenchHostUI
-    #if DirectStudio
     @Bindable var updateController: FaberUpdateController
-    #endif
 
     @State private var selectedTab: SettingsTab = .permissions
 
@@ -19,7 +17,6 @@ struct FaberSettingsView: View {
     }
 
     var body: some View {
-        #if DirectStudio
         TabView(selection: $selectedTab) {
             FaberPermissionsSettingsView(
                 permissionsManager: permissionsManager,
@@ -37,13 +34,6 @@ struct FaberSettingsView: View {
                 .tag(SettingsTab.updates)
         }
         .frame(minWidth: 600, minHeight: 540)
-        #else
-        FaberPermissionsSettingsView(
-            permissionsManager: permissionsManager,
-            workbenchHost: workbenchHost
-        )
-        .frame(minWidth: 600, minHeight: 540)
-        #endif
     }
 }
 

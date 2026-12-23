@@ -37,17 +37,13 @@ final class WorkbenchViewModel {
     var isShowingProjectImporter = false {
         didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
     }
-    #if DirectStudio
     var sharingDestination: SharingDestination? {
         didSet { if sharingDestination != nil { focusedGuestKeys = nil } }
     }
-    #endif
 
     // The window's onKeyPress can see keystrokes while its sheet is editing text.
     var stageInputSuspended: Bool {
-        #if DirectStudio
         if sharingDestination != nil { return true }
-        #endif
         return isShowingProjectImporter
     }
 
@@ -285,11 +281,7 @@ final class WorkbenchViewModel {
     ) {
         let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
         self.manifest = initialManifest
-        #if DirectStudio
         let resolvedDaemon = daemonClient ?? AppDaemonBridge()
-        #else
-        let resolvedDaemon = daemonClient ?? SandboxedAppDaemonBridge()
-        #endif
         self.daemonClient = resolvedDaemon
         self.browserParity = BrowserParityViewModel { try await resolvedDaemon.parity($0) }
         self.userDefaults = userDefaults

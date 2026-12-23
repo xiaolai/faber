@@ -37,11 +37,21 @@ public struct ReviewV2Engine: Sendable {
 
     public func run(_ request: ReviewV2Request) -> ReviewV2Receipt {
         do {
-            try ensureSchema()
-            switch request.op {
-            case .blades:
+            if request.op == .blades {
                 let list = registry.discover(projectRoot: request.projectRoot.map { URL(fileURLWithPath: $0) }).map(\.manifest)
                 return ReviewV2Receipt(blades: list)
+            }
+            if ledger.readOnly {
+                guard request.op.isReadOnly else {
+                    return .failure("daemonRequired", "faberd is not running; start faberd to mutate review state.",
+                                    recovery: "Run 'faber daemon status' or launch faberd.")
+                }
+            } else {
+                try ensureSchema()
+            }
+            switch request.op {
+            case .blades:
+                return ReviewV2Receipt(blades: [])
             case .open:
                 return try openArtifact(request)
             case .list:
@@ -225,8 +235,14 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func listPackets() throws -> ReviewV2Receipt {
-        let rows = try ledger.reviewTransaction {
-            try ledger.query(sql(27), ["50"])
+        let rows: [[String?]]
+        do {
+            rows = try ledger.readOnlyQuery {
+                try ledger.query(sql(27), ["50"])
+            }
+        } catch {
+            if ledger.readOnly { return ReviewV2Receipt(packets: []) }
+            throw error
         }
         let packets: [ReviewPacketV2] = rows.compactMap { row in
             guard let json = row.count > 5 ? row[5] : nil else { return nil }
@@ -578,7 +594,7 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func loadLatestOrSpecificPacket(packetId: String?, outputId: String?) throws -> ReviewPacketV2? {
-        let rows = try ledger.reviewTransaction { () -> [[String?]] in
+        let rows = try ledger.readOnlyQuery { () -> [[String?]] in
             if let pid = packetId { return try ledger.query(sql(13), [pid]) }
             if let oid = outputId { return try ledger.query(sql(11), [oid]) }
             return []
@@ -588,7 +604,7 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func loadAnchors(outputId: String) throws -> [ReviewAnchorRecord] {
-        let rows = try ledger.reviewTransaction { try ledger.query(sql(16), [outputId]) }
+        let rows = try ledger.readOnlyQuery { try ledger.query(sql(16), [outputId]) }
         return rows.compactMap { row in
             guard row.count >= 10,
                   let aid = row[0], let oid = row[1], let pid = row[2], let rid = row[3],
@@ -600,7 +616,7 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func loadDecisions(outputId: String) throws -> [ReviewDecisionRecord] {
-        let rows = try ledger.reviewTransaction { try ledger.query(sql(18), [outputId, "50"]) }
+        let rows = try ledger.readOnlyQuery { try ledger.query(sql(18), [outputId, "50"]) }
         return rows.compactMap { row in
             guard let s = row.first ?? nil else { return nil }
             return try? JSONDecoder().decode(ReviewDecisionRecord.self, from: Data(s.utf8))
@@ -608,7 +624,7 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func loadPatches(outputId: String) throws -> [ReviewPatchRecord] {
-        let rows = try ledger.reviewTransaction { try ledger.query(sql(20), [outputId, "50"]) }
+        let rows = try ledger.readOnlyQuery { try ledger.query(sql(20), [outputId, "50"]) }
         return rows.compactMap { row in
             guard let s = row.first ?? nil else { return nil }
             return try? JSONDecoder().decode(ReviewPatchRecord.self, from: Data(s.utf8))
@@ -616,7 +632,7 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func loadScars(outputId: String) throws -> [ReviewScarRecord] {
-        let rows = try ledger.reviewTransaction { try ledger.query(sql(22), [outputId, "50"]) }
+        let rows = try ledger.readOnlyQuery { try ledger.query(sql(22), [outputId, "50"]) }
         return rows.compactMap { row in
             guard let s = row.first ?? nil else { return nil }
             return try? JSONDecoder().decode(ReviewScarRecord.self, from: Data(s.utf8))

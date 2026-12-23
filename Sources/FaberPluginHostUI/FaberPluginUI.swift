@@ -199,7 +199,6 @@ public final class FaberPluginUIRegistry {
     public func register(_ pluginUI: any FaberPluginUI) {
         pluginsByID[pluginUI.plugin.id] = pluginUI
         pluginsByLensID[pluginUI.lensID] = pluginUI
-        FaberPluginRegistry.shared.register(pluginUI.plugin)
     }
 
     public func plugin(id: String) -> (any FaberPluginUI)? {

@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -403,4 +402,3 @@ final class LiveWallViewModel {
         }
     }
 }
-#endif

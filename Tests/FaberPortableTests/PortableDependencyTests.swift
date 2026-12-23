@@ -67,8 +67,7 @@ struct PortableDependencyTests {
                 for m in quotedRegex.matches(in: inner, range: innerNSRange) {
                     if let r = Range(m.range(at: 1), in: inner) {
                         let d = String(inner[r])
-                        // Exclude trait names like DirectStudio appearing inside condition:
-                        if !d.isEmpty && d != "DirectStudio" && seen.insert(d).inserted {
+                        if !d.isEmpty && seen.insert(d).inserted {
                             deps.append(d)
                         }
                     }

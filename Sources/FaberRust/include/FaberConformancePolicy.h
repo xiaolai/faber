@@ -91,7 +91,6 @@ bool faber_cmd_vm_v1(bool start, bool setup, bool resolve);
 bool faber_cmd_iso_v1(bool windows, bool supplied, bool skip, bool resolve);
 uint8_t faber_cmd_ram_v1(bool managed, bool is_linux);
 bool faber_cmd_drift_v1(bool present, bool same);
-bool faber_cmd_status_v1(bool listed, bool active, bool clean, bool current, bool healthy);
 uint8_t faber_cmd_session_v1(bool exact, bool duplicate, bool matched);
 uint8_t faber_cmd_cached_v1(bool available, bool verified, bool unknown);
 uint8_t faber_cmd_record_v1(bool unknown, bool dated, bool verified, bool quarantined);

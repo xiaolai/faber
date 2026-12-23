@@ -68,7 +68,7 @@ The offline check in [check-review-core.sh](../scripts/check-review-core.sh) sta
 
 ## Current implementation
 
-SwiftPM builds [the static library](../core/bridge/) offline with the RustCore plugin. Install stable Cargo and system SQLite development headers on the build host. Run `swift test` in the default build directory. Use `bash scripts/with-rust.sh test --scratch-path .build/direct` for custom build directories. Packaging uses this wrapper to supply a content-addressed archive. Both paths require Rust and use the same implementation. Neither path invokes a prover.
+SwiftPM builds [the static library](../core/ffi/) offline with the RustCore plugin. Install stable Cargo and system SQLite development headers on the build host. Run `swift test` in the default build directory. Use `bash scripts/with-rust.sh test --scratch-path .build/direct` for custom build directories. Packaging uses this wrapper to supply a content-addressed archive. Both paths require Rust and use the same implementation. Neither path invokes a prover.
 
 The table distinguishes shared decisions from work still performed by the host.
 

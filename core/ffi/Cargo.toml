@@ -1,9 +1,9 @@
 [package]
-name = "faber-plugin-bridge"
+name = "faber-ffi"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "First-party plugin crate C-ABI adapters for Faber desktop hosts"
+description = "Unified C-ABI host boundary aggregating pure acyclic domain crates for Faber"
 license = "MIT"
 repository = "https://github.com/xiaolai/faber"
 
@@ -12,6 +12,8 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 faber-review-core = { path = "../review" }
+review-anchor = { path = "../anchor" }
+review-blade-abi = { path = "../blade-abi" }
 faber-policy = { path = "../policy" }
 faber-visual = { path = "../visual" }
 faber-resources = { path = "../resources" }

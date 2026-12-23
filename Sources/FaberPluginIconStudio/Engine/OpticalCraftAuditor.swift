@@ -87,14 +87,19 @@ public struct OpticalCraftReport: Codable, Equatable, Sendable {
 /// 4. Foreground-vs-background WCAG 2.1 relative luminance contrast (`< 2.5:1`) in Light & Dark modes.
 public enum OpticalCraftAuditor {
     private static var sampling: FaberIconSampling { faber_icon_sampling_v1() }
-    public static let minInkCoverage16px = faber_optical_limit_v1(0)
-    public static let minStrokeSurvival18px = faber_optical_limit_v1(1)
-    public static let maxSafeZoneOverflowRatio = faber_optical_limit_v1(2)
-    public static let minContrastRatio = faber_optical_limit_v1(3)
+    private static let opticalDefaults = faber_optical_eval_v2(
+        FaberOpticalEvalInput(coverage: 1, survival: 1, android: 0, pwa: 0, light: 0, dark: 0)
+    )
+    public static let minInkCoverage16px = opticalDefaults.min_ink_coverage_16px
+    public static let minStrokeSurvival18px = opticalDefaults.min_stroke_survival_18px
+    public static let maxSafeZoneOverflowRatio = opticalDefaults.max_safe_zone_overflow_ratio
+    public static let minContrastRatio = opticalDefaults.min_contrast_ratio
 
     static func checks(coverage: Double, survival: Double, android: Double, pwa: Double,
                        light: Double?, dark: Double?) -> Set<OpticalCraftCheckID> {
-        let bits = faber_optical_warnings_v1(coverage, survival, android, pwa, light ?? 0, dark ?? 0)
+        let bits = faber_optical_eval_v2(
+            FaberOpticalEvalInput(coverage: coverage, survival: survival, android: android, pwa: pwa, light: light ?? 0, dark: dark ?? 0)
+        ).warnings
         let ids: [OpticalCraftCheckID] = [
             .tinySizeTooSmall, .thinStrokeCollapse, .androidSafeZoneClipping,
             .pwaMaskableSafeZoneClipping, .lowLightContrast, .lowDarkContrast

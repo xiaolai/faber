@@ -7,8 +7,6 @@
 uint32_t faber_anchor_validate_v2(const uint8_t *ptr, size_t len);
 
 // 3-state re-anchor FSM: 0=EXACT, 1=RELOCATED_CANDIDATE, 2=ORPHANED.
-uint32_t faber_anchor_reanchor_v2(uint64_t same_digest, uint64_t exact_match,
-                                  uint64_t content_fp_match, uint64_t ambiguous);
 
 // INV_ANCHOR_NO_PHANTOM_SIGNOFF check (returns 1 iff valid human approval for exact revision/anchor).
 uint32_t faber_anchor_approval_valid_v2(uint64_t approved_sha, uint64_t current_sha,

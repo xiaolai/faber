@@ -1,4 +1,3 @@
-#if DirectStudio
 import FaberCore
 import Foundation
 import Sparkle
@@ -83,4 +82,3 @@ final class SparkleUpdateSource: NSObject, SPUUpdaterDelegate {
         )
     }
 }
-#endif
