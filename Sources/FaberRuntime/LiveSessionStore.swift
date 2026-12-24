@@ -37,6 +37,13 @@ public final class LiveSessionStore: Sendable {
     }
 
     package func mutateSessions(_ transform: ([LiveSession]) throws -> [LiveSession]) throws {
+        let writerLock = sessionsFileURL.deletingLastPathComponent()
+            .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
+        if FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock) {
+            throw LiveRuntimeError.ioFailed(
+                "Refused direct live-sessions.json write while faberd holds writer.lock; SQLiteLedger is the sole session source of truth."
+            )
+        }
         try sessionsLock.withLock { _ in
             try withFileLock(exclusive: true) {
                 let updated = try transform(loadSessionsUnlocked())
@@ -353,40 +360,38 @@ public final class LiveSessionStore: Sendable {
 
     // MARK: - File Locking & IO
 
+    private var atomicStore: AtomicLockedJSONStore<[LiveSession]> {
+        AtomicLockedJSONStore<[LiveSession]>(
+            fileURL: sessionsFileURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: false
+        )
+    }
+
     private func loadSessionsUnlocked() throws -> [LiveSession] {
         do {
-            return try JSONDecoder().decode([LiveSession].self, from: Data(contentsOf: sessionsFileURL))
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return []
+            return try atomicStore.readUnlocked() ?? []
         } catch {
             throw LiveRuntimeError.ioFailed("Could not read the live session registry. Existing sessions were left intact.")
         }
     }
 
     private func saveSessionsUnlocked(_ sessions: [LiveSession]) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: sessionsFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(sessions)
-        try data.write(to: sessionsFileURL, options: .atomic)
+        do {
+            try atomicStore.writeUnlocked(sessions)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not save the live session registry: \(error.localizedDescription)")
+        }
     }
 
     private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
-        let fm = FileManager.default
-        let dir = sessionsFileURL.deletingLastPathComponent()
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let lockPath = sessionsFileURL.path + ".lock"
-        let fd = open(lockPath, O_CREAT | O_RDWR | O_CLOEXEC, mode_t(0o600))
-        guard fd >= 0 else {
-            throw LiveRuntimeError.ioFailed("Could not open the live session registry lock.")
+        do {
+            return try atomicStore.withLock(exclusive: exclusive, body)
+        } catch let err as LiveRuntimeError {
+            throw err
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not lock the live session registry: \(error.localizedDescription)")
         }
-        defer { _ = close(fd) }
-        let lockOp = exclusive ? LOCK_EX : LOCK_SH
-        while flock(fd, lockOp) != 0 {
-            if errno != EINTR { throw LiveRuntimeError.ioFailed("Could not lock the live session registry.") }
-        }
-        defer { _ = flock(fd, LOCK_UN) }
-        return try body()
     }
 }

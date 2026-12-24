@@ -727,11 +727,23 @@ struct FaberMainWindowView: View {
         if fromExternal, let requestSeq {
             workbenchViewModel.markSwitchApplied(seq: requestSeq)
         } else if !fromExternal {
-            _ = try? workbenchViewModel.recordLocalProjectOpen(
-                manifestURL: workbenchViewModel.sessionManifestURL ?? url,
-                workspace: activeWorkspace,
-                lens: workbenchViewModel.activeLens
-            )
+            let manifestURL = workbenchViewModel.sessionManifestURL ?? url
+            let lens = workbenchViewModel.activeLens
+            if WorkbenchStateStore.isDaemonWriterLeaseHeld(for: workbenchViewModel.workbenchStateURL) {
+                Task {
+                    await workbenchViewModel.recordDaemonProjectOpen(
+                        manifestURL: manifestURL,
+                        workspace: activeWorkspace,
+                        lens: lens
+                    )
+                }
+            } else {
+                _ = try? workbenchViewModel.recordLocalProjectOpen(
+                    manifestURL: manifestURL,
+                    workspace: activeWorkspace,
+                    lens: lens
+                )
+            }
         }
     }
 

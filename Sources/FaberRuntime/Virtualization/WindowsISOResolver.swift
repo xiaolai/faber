@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import Foundation
 
@@ -111,8 +112,6 @@ public struct URLSessionWindowsISOTransport: WindowsISOHTTPTransport {
         // Use curl with resume support (-C -) for reliable multi-GB ISO streaming when available;
         // fall back to URLSession downloadTask if /usr/bin/curl is absent.
         if fm.isExecutableFile(atPath: "/usr/bin/curl") {
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/curl")
             var args: [String] = [
                 "-fSL",
                 "--retry", "3",
@@ -124,31 +123,24 @@ public struct URLSessionWindowsISOTransport: WindowsISOHTTPTransport {
                 args.append(contentsOf: ["-H", "\(k): \(v)"])
             }
             args.append(url.absoluteString)
-            process.arguments = args
-
-            let errPipe = Pipe()
-            let outPipe = Pipe()
-            process.standardError = errPipe
-            process.standardOutput = outPipe
-            defer {
-                try? errPipe.fileHandleForReading.close()
-                try? errPipe.fileHandleForWriting.close()
-                try? outPipe.fileHandleForReading.close()
-                try? outPipe.fileHandleForWriting.close()
-            }
+            let result: SafeSubprocessResult
             do {
-                try process.run()
-                try? errPipe.fileHandleForWriting.close()
-                try? outPipe.fileHandleForWriting.close()
-                process.waitUntilExit()
+                result = try SafeSubprocess.run(
+                    executableURL: URL(fileURLWithPath: "/usr/bin/curl"),
+                    arguments: args,
+                    captureStdout: false,
+                    captureStderr: false,
+                    stderrTailBytes: 2048,
+                    timeout: 3600,
+                    stderrRedactor: SafeSubprocess.defaultStderrRedactor
+                )
             } catch {
                 throw LiveRuntimeError.ioFailed("Failed launching curl to download Windows 11 ARM64 ISO: \(error.localizedDescription)")
             }
-            if process.terminationStatus != 0 {
-                let stderr = String(data: errPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !result.succeeded {
+                let stderr = result.stderrTail ?? (result.timedOut ? "timed out after 3600s" : "")
                 throw LiveRuntimeError.ioFailed(
-                    "Windows 11 ARM64 ISO download failed (curl exit \(process.terminationStatus)): \(stderr)"
+                    "Windows 11 ARM64 ISO download failed (curl exit \(result.exitCode)): \(stderr)"
                 )
             }
             _ = try? fm.removeItem(at: destinationURL)

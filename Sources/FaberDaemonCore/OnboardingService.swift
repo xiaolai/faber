@@ -14,57 +14,33 @@ public enum OnboardingStateStore {
         paths.rootURL.appendingPathComponent(fileName, isDirectory: false)
     }
 
-    public static func readIfPresent(paths: DaemonPaths = .standard) throws -> OnboardingState? {
+    private static func store(for paths: DaemonPaths) -> AtomicLockedJSONStore<OnboardingState> {
         let url = fileURL(for: paths)
-        var st = stat()
-        if lstat(url.path, &st) != 0 {
-            if errno == ENOENT { return nil }
-            throw CocoaError(.fileReadUnknown)
-        }
-        if (st.st_mode & S_IFMT) == S_IFLNK {
-            throw SafeFileIOError.symlinkDisallowed(url.path)
-        }
-        if (st.st_mode & S_IFMT) != S_IFREG {
-            throw SafeFileIOError.notRegularFile(url.path)
-        }
-        let parent = url.deletingLastPathComponent()
-        guard let resolvedParent = realpath(parent.path, nil) else {
-            return nil
-        }
-        defer { free(resolvedParent) }
-        let data = try SafeFileIO.readRegularFile(
-            relativePath: url.lastPathComponent,
-            under: URL(fileURLWithPath: String(cString: resolvedParent), isDirectory: true)
+        let lockURL = url.deletingLastPathComponent().appendingPathComponent(lockFileName, isDirectory: false)
+        return AtomicLockedJSONStore<OnboardingState>(
+            fileURL: url,
+            lockURL: lockURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
         )
-        return try JSONDecoder().decode(OnboardingState.self, from: data)
+    }
+
+    public static func readIfPresent(paths: DaemonPaths = .standard) throws -> OnboardingState? {
+        do {
+            return try store(for: paths).loadIfPresent()
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw SafeFileIOError.symlinkDisallowed(path)
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw SafeFileIOError.notRegularFile(path)
+        }
     }
 
     @discardableResult
     public static func save(_ state: OnboardingState, paths: DaemonPaths = .standard) throws -> URL {
-        let url = fileURL(for: paths)
-        let dir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: dir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        let lockPath = dir.appendingPathComponent(lockFileName).path
-        let fd = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        defer { close(fd) }
-        while flock(fd, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        defer { _ = flock(fd, LOCK_UN) }
-
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(state)
-        try SafeFileIO.writeRegularFileAtomically(data, to: url, mode: 0o600)
-        return url
+        let s = store(for: paths)
+        try s.save(state)
+        return s.fileURL
     }
 }
 

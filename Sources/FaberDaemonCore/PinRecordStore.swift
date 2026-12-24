@@ -2,35 +2,49 @@ import FaberProtocol
 import Foundation
 
 /// Canonical JSON-backed store for local (non-daemon) `PinRecord` persistence
-/// (`FABER_PINS_PATH` override or `~/.faber/pins.json`). Daemon-owned sessions
-/// persist pins in `SQLiteLedger`.
+/// (`FABER_PINS_PATH` override or `<root>/pins.json`). Daemon-owned sessions
+/// persist pins exclusively in `SQLiteLedger`.
 public enum PinRecordStore {
     public static func fileURL(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
         if let raw = environment["FABER_PINS_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            return URL(fileURLWithPath: raw)
+            return URL(fileURLWithPath: raw).standardizedFileURL
         }
-        return DaemonPaths.standard.rootURL.appendingPathComponent("pins.json")
+        return DaemonPaths.standard.rootURL.appendingPathComponent("pins.json").standardizedFileURL
+    }
+
+    private static func store(environment: [String: String]) -> AtomicLockedJSONStore<[PinRecord]> {
+        AtomicLockedJSONStore<[PinRecord]>(
+            fileURL: fileURL(environment: environment),
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+    }
+
+    private static func assertDaemonDoesNotOwnPins(environment: [String: String]) throws {
+        if let raw = environment["FABER_PINS_PATH"], !raw.isEmpty { return }
+        let lockURL = FaberProcessLeases.writerLockURL(forDataRoot: DaemonPaths.standard.rootURL)
+        if FaberProcessLeases.isLeaseHeld(at: lockURL) {
+            throw AtomicStoreError.ioFailed(
+                "Refused direct pins.json write while faberd holds writer.lock. Route pin mutations through pins.op RPC."
+            )
+        }
     }
 
     public static func load(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws -> [PinRecord] {
-        let url = fileURL(environment: environment)
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        return try JSONDecoder().decode([PinRecord].self, from: Data(contentsOf: url))
+        try store(environment: environment).loadIfPresent() ?? []
     }
 
     public static func save(
         _ pins: [PinRecord],
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) throws {
-        let url = fileURL(environment: environment)
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try encoder.encode(pins).write(to: url)
+        try assertDaemonDoesNotOwnPins(environment: environment)
+        try store(environment: environment).save(pins)
     }
 
     public static func update(
@@ -38,13 +52,17 @@ public enum PinRecordStore {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         _ body: (PinRecord) throws -> PinRecord
     ) throws -> PinRecord? {
-        var pins = try load(environment: environment)
-        guard let index = pins.firstIndex(where: { $0.pinId == id }) else {
-            return nil
+        try assertDaemonDoesNotOwnPins(environment: environment)
+        let s = store(environment: environment)
+        return try s.withLock(exclusive: true) {
+            var pins = try s.readUnlocked() ?? []
+            guard let index = pins.firstIndex(where: { $0.pinId == id }) else {
+                return nil
+            }
+            let updated = try body(pins[index])
+            pins[index] = updated
+            try s.writeUnlocked(pins)
+            return updated
         }
-        let updated = try body(pins[index])
-        pins[index] = updated
-        try save(pins, environment: environment)
-        return updated
     }
 }

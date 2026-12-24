@@ -90,33 +90,26 @@ enum DaemonLaunchAgent {
     }
 
     private static func launchctl(_ arguments: [String]) throws -> Bool {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-        process.arguments = arguments
-        process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        let stderrTail = BoundedStderrTail(maxBytes: 1024)
-        process.standardError = stderrTail.pipe
-        do {
-            try process.run()
-        } catch {
-            stderrTail.cancelBeforeStart()
-            throw error
-        }
-        stderrTail.startDraining()
-        process.waitUntilExit()
-        if process.terminationStatus != 0, let tail = stderrTail.finishRedacted() {
+        let result = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: "/bin/launchctl"),
+            arguments: arguments,
+            environment: ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
+            captureStdout: false,
+            captureStderr: false,
+            stderrTailBytes: 1024,
+            timeout: 15,
+            gracePeriod: 0.5,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+        )
+        if result.timedOut || result.exitCode != 0, let tail = result.stderrTail {
             FaberErrorLog.log(
                 level: .warn,
                 source: .daemon,
                 component: "daemon.launchctl",
-                errorCode: "LAUNCHCTL_EXIT_\(process.terminationStatus)",
-                message: "launchctl \(arguments.first ?? "") exited \(process.terminationStatus): \(tail)"
+                errorCode: result.timedOut ? "LAUNCHCTL_TIMEOUT" : "LAUNCHCTL_EXIT_\(result.exitCode)",
+                message: "launchctl \(arguments.first ?? "") exited \(result.exitCode): \(tail)"
             )
-        } else {
-            _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
         }
-        return process.terminationStatus == 0
+        return result.succeeded
     }
 }

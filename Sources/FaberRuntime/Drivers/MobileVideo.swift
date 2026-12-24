@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import Darwin
 import Foundation
@@ -140,7 +141,9 @@ final class MobileVideo: @unchecked Sendable {
 
     deinit {
         finish()
-        for child in children.reversed() where child.isRunning { child.terminate() }
+        for child in children.reversed() {
+            _ = SafeSubprocess.terminateAndReap(child, gracePeriod: 0.25)
+        }
         cleanup?()
     }
 

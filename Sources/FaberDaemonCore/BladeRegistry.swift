@@ -509,24 +509,13 @@ public final class BladeWorkerPool: @unchecked Sendable {
         try? errHandle?.close()
 
         guard let proc else { return }
-        if proc.isRunning {
-            let pid = proc.processIdentifier
-            let waitDeadline = Date().addingTimeInterval(sendShutdown ? 0.25 : 0.05)
+        if proc.isRunning && sendShutdown {
+            let waitDeadline = Date().addingTimeInterval(0.25)
             while proc.isRunning && Date() < waitDeadline {
                 Thread.sleep(forTimeInterval: 0.01)
             }
-            if proc.isRunning {
-                proc.terminate()
-                let termDeadline = Date().addingTimeInterval(0.25)
-                while proc.isRunning && Date() < termDeadline {
-                    Thread.sleep(forTimeInterval: 0.01)
-                }
-            }
-            if proc.isRunning && pid > 0 {
-                _ = Darwin.kill(pid, SIGKILL)
-            }
         }
-        proc.waitUntilExit()
+        _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.25)
     }
 
     private func roundTripLocked(

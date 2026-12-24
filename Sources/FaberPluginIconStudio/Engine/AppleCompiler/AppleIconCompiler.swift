@@ -706,55 +706,20 @@ public enum AppleIconCompiler {
         arguments: [String],
         toolName: String
     ) throws -> ProcessOutput {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
+        let result = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: executablePath),
+            arguments: arguments,
+            timeout: 120,
+            gracePeriod: 1.0,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+        )
+        let stdout = result.stdoutString
+        let stderr = result.timedOut ? "Tool '\(toolName)' timed out after 120s." : result.stderrString
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        defer {
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        }
-
-        try process.run()
-        try? stdoutPipe.fileHandleForWriting.close()
-        try? stderrPipe.fileHandleForWriting.close()
-
-        // Drain stdout and stderr concurrently to prevent pipe buffer deadlocks.
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-        let stdoutBox = DataBox()
-        let stderrBox = DataBox()
-        let group = DispatchGroup()
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            stdoutBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            stderrBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-
-        group.wait()
-        process.waitUntilExit()
-
-        let stdout = String(data: stdoutBox.data, encoding: .utf8) ?? ""
-        let stderr = String(data: stderrBox.data, encoding: .utf8) ?? ""
-
-        guard process.terminationStatus == 0 else {
+        guard result.succeeded else {
             throw AppleIconCompilerError.processFailed(
                 tool: toolName,
-                exitCode: process.terminationStatus,
+                exitCode: result.timedOut ? 124 : result.exitCode,
                 stderr: stderr.isEmpty ? stdout : stderr
             )
         }

@@ -69,7 +69,7 @@ struct LiveAdaptersAndManagerTests {
             "-o", "BatchMode=yes",
             "-o", "ConnectTimeout=8",
             "-o", "ControlMaster=auto",
-            "-o", "ControlPersist=10m",
+            "-o", "ControlPersist=2m",
             "-o", "ControlPath=\(SSHCommandBuilder.controlPathTemplate)",
             "--", "build-mini",
         ])

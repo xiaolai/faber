@@ -418,39 +418,26 @@ public struct AIProviderStore: Sendable {
         FaberEnvironment.current.aiProvidersURL(forDataDir: daemonRoot)
     }
 
+    private var atomicStore: AtomicLockedJSONStore<AIProvidersDocument> {
+        AtomicLockedJSONStore<AIProvidersDocument>(
+            fileURL: fileURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+    }
+
     public func load() throws -> AIProvidersDocument {
-        var st = stat()
-        if lstat(fileURL.path, &st) != 0 {
-            if errno == ENOENT { return AIProvidersDocument() }
-            throw AIProviderError.storageFailed("Cannot stat \(fileURL.path).")
+        do {
+            return try atomicStore.loadIfPresent() ?? AIProvidersDocument()
+        } catch let error as AtomicStoreError {
+            throw AIProviderError.storageFailed(error.localizedDescription)
         }
-        if (st.st_mode & S_IFMT) == S_IFLNK {
-            throw AIProviderError.storageFailed("Symlink disallowed at \(fileURL.path).")
-        }
-        if (st.st_mode & S_IFMT) != S_IFREG {
-            throw AIProviderError.storageFailed("Not a regular file: \(fileURL.path).")
-        }
-        let fd = open(fileURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else {
-            throw AIProviderError.storageFailed("Cannot open \(fileURL.path): \(String(cString: strerror(errno))).")
-        }
-        defer { close(fd) }
-        var data = Data()
-        var buf = [UInt8](repeating: 0, count: 16 * 1024)
-        while true {
-            let n = read(fd, &buf, buf.count)
-            if n > 0 { data.append(contentsOf: buf[0..<n]) }
-            else if n == 0 { break }
-            else if errno == EINTR { continue }
-            else { throw AIProviderError.storageFailed("Read failed: \(String(cString: strerror(errno))).") }
-        }
-        return try JSONDecoder().decode(AIProvidersDocument.self, from: data)
     }
 
     public func save(_ document: AIProvidersDocument, forbiddenSecrets: [String] = []) throws {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(document)
+        let store = atomicStore
+        let data = try store.encode(document)
         let text = String(decoding: data, as: UTF8.self)
         for secret in forbiddenSecrets where secret.count >= 4 && text.contains(secret) {
             throw AIProviderError.secretLeakDetected
@@ -458,47 +445,41 @@ public struct AIProviderStore: Sendable {
         if Self.containsSuspiciousKeyMaterial(in: text) {
             throw AIProviderError.secretLeakDetected
         }
+        do {
+            try store.withLock(exclusive: true) {
+                try store.writeDataUnlocked(data)
+            }
+        } catch let error as AtomicStoreError {
+            throw AIProviderError.storageFailed(error.localizedDescription)
+        }
+    }
 
-        let dir = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: dir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
-        var st = stat()
-        if lstat(fileURL.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
-            throw AIProviderError.storageFailed("Symlink disallowed at \(fileURL.path).")
-        }
-        let tmpURL = dir.appendingPathComponent(".\(fileURL.lastPathComponent).tmp-\(UUID().uuidString)")
-        let fd = open(tmpURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else {
-            throw AIProviderError.storageFailed("Cannot create temp file: \(String(cString: strerror(errno))).")
-        }
-        var closed = false
-        defer {
-            if !closed { close(fd) }
-            if FileManager.default.fileExists(atPath: tmpURL.path) {
-                try? FileManager.default.removeItem(at: tmpURL)
-            }
-        }
-        try data.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            var written = 0
-            while written < raw.count {
-                let n = write(fd, base.advanced(by: written), raw.count - written)
-                if n > 0 { written += n }
-                else if n < 0 && errno == EINTR { continue }
-                else {
-                    throw AIProviderError.storageFailed("Write failed: \(String(cString: strerror(errno))).")
+    /// Atomically updates `ai-providers.json` under `flock(LOCK_EX)` to prevent lost updates across writers.
+    @discardableResult
+    public func update(
+        forbiddenSecrets: [String] = [],
+        _ mutate: (inout AIProvidersDocument) throws -> Void
+    ) throws -> AIProvidersDocument {
+        let store = atomicStore
+        do {
+            return try store.withLock(exclusive: true) {
+                var doc = try store.readUnlocked() ?? AIProvidersDocument()
+                try mutate(&doc)
+                let data = try store.encode(doc)
+                let text = String(decoding: data, as: UTF8.self)
+                for secret in forbiddenSecrets where secret.count >= 4 && text.contains(secret) {
+                    throw AIProviderError.secretLeakDetected
                 }
+                if Self.containsSuspiciousKeyMaterial(in: text) {
+                    throw AIProviderError.secretLeakDetected
+                }
+                try store.writeDataUnlocked(data)
+                return doc
             }
-        }
-        _ = fsync(fd)
-        close(fd)
-        closed = true
-        _ = chmod(tmpURL.path, 0o600)
-        guard rename(tmpURL.path, fileURL.path) == 0 else {
-            throw AIProviderError.storageFailed("Atomic rename failed: \(String(cString: strerror(errno))).")
+        } catch let error as AIProviderError {
+            throw error
+        } catch let error as AtomicStoreError {
+            throw AIProviderError.storageFailed(error.localizedDescription)
         }
     }
 

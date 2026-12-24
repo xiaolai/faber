@@ -265,64 +265,48 @@ struct LocalRuntimeCanary: RuntimeCanary {
     /// or helper stderr in a receipt. Bound both execution and stdout reads.
     private func run(_ executable: URL, _ arguments: [String], timeout: TimeInterval,
                      onLaunch: () -> Void = {}) throws -> Data {
-        let child = Process()
-        let pipe = Pipe()
-        defer {
-            pipe.fileHandleForReading.readabilityHandler = nil
-            try? pipe.fileHandleForReading.close()
-            try? pipe.fileHandleForWriting.close()
-        }
-        let finished = DispatchSemaphore(value: 0)
-        child.executableURL = executable
-        child.arguments = arguments
-        child.currentDirectoryURL = executable.deletingLastPathComponent()
         let allowed = ["HOME", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH"]
-        child.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
-        child.environment?["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
-        child.standardOutput = pipe
-        let stderrTail = BoundedStderrTail(maxBytes: 2048)
-        child.standardError = stderrTail.pipe
-        child.standardInput = FileHandle.nullDevice
-        child.terminationHandler = { _ in finished.signal() }
-        do {
-            try child.run()
-        } catch {
-            stderrTail.cancelBeforeStart()
-            throw error
+        var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
+        let result = try withoutActuallyEscaping(onLaunch) { escapingOnLaunch in
+            try SafeSubprocess.run(
+                executableURL: executable,
+                arguments: arguments,
+                workingDirectory: executable.deletingLastPathComponent(),
+                environment: env,
+                captureStdout: true,
+                captureStderr: false,
+                maxStdoutBytes: 16_385,
+                stderrTailBytes: 2048,
+                timeout: timeout,
+                gracePeriod: 2.0,
+                onLaunch: escapingOnLaunch,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
         }
-        stderrTail.startDraining()
-        try? pipe.fileHandleForWriting.close()
-        onLaunch()
-        guard finished.wait(timeout: .now() + timeout) == .success else {
-            if child.isRunning { child.terminate() }
-            if finished.wait(timeout: .now() + 2) != .success, child.isRunning {
-                _ = kill(child.processIdentifier, SIGKILL)
-            }
-            let detail = stderrTail.finishRedacted().map { " (stderr: \($0))" } ?? ""
+        if result.timedOut {
+            let detail = result.stderrTail.map { " (stderr: \($0))" } ?? ""
             throw DoctorFailure.unavailable("Runtime check timed out. Check the isolated driver and retry.\(detail)")
         }
-        let status = faber_resource_canary_status_v1(child.terminationStatus == 0, child.terminationStatus == 5)
+        let status = faber_resource_canary_status_v1(result.exitCode == 0, result.exitCode == 5)
         if status == 5 {
-            let detail = stderrTail.finishRedacted().map { " (\($0))" } ?? ""
+            let detail = result.stderrTail.map { " (\($0))" } ?? ""
             throw DoctorFailure.incompatible("Incompatible runtime. Repair the installed toolchain.\(detail)")
         }
         guard status == 0 else {
-            if let tail = stderrTail.finishRedacted() {
+            if let tail = result.stderrTail {
                 FaberErrorLog.log(
                     level: .error,
                     source: .daemon,
                     component: "canary.local",
-                    errorCode: "CANARY_EXIT_\(child.terminationStatus)",
-                    message: "Local canary '\(executable.lastPathComponent)' exited \(child.terminationStatus): \(tail)"
+                    errorCode: "CANARY_EXIT_\(result.exitCode)",
+                    message: "Local canary '\(executable.lastPathComponent)' exited \(result.exitCode): \(tail)"
                 )
             }
             throw POSIXError(.EIO)
         }
-        _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
-        let reader = pipe.fileHandleForReading
-        guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0,
-              let data = try reader.read(upToCount: 16_385), data.count <= 16_384 else { throw POSIXError(.EPROTO) }
-        return data
+        guard !result.stdoutTruncated, result.stdout.count <= 16_384 else { throw POSIXError(.EPROTO) }
+        return result.stdout
     }
 
     private func webInputs() throws -> RuntimeInputs {

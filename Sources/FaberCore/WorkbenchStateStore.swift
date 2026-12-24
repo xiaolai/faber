@@ -44,6 +44,7 @@ public enum WorkbenchStateStoreError: Error, LocalizedError, Equatable, Sendable
     case invalidLens(String)
     case invalidManifestPath(String)
     case tempManifestDisallowed(String)
+    case daemonOwnsState(String)
     case corruptState(String)
     case ioFailed(String)
 
@@ -57,6 +58,8 @@ public enum WorkbenchStateStoreError: Error, LocalizedError, Equatable, Sendable
             return "Invalid manifest path '\(value)'."
         case .tempManifestDisallowed(let value):
             return "Refused to write temporary directory manifest '\(value)' into workbench-state.json."
+        case .daemonOwnsState(let detail):
+            return "Refused direct workbench-state.json write while faberd holds writer.lock: \(detail). Route through workbench.open RPC."
         case .corruptState(let detail):
             return "Corrupt workbench state: \(detail)"
         case .ioFailed(let detail):
@@ -210,7 +213,16 @@ public enum WorkbenchStateStore {
         }
     }
 
-    /// Acquires an exclusive `flock` on the sibling lock file, increments `seq`, and atomically writes mode `0o600`.
+    public static func writerLeaseURL(for stateURL: URL) -> URL {
+        FaberProcessLeases.writerLockURL(forDataRoot: stateURL.deletingLastPathComponent())
+    }
+
+    public static func isDaemonWriterLeaseHeld(for stateURL: URL) -> Bool {
+        FaberProcessLeases.isLeaseHeld(at: writerLeaseURL(for: stateURL))
+    }
+
+    /// Acquires an exclusive `flock` on the sibling lock file, enforces single-writer daemon ownership,
+    /// increments `seq`, and atomically writes mode `0o600` (with parent directory `fsync`).
     @discardableResult
     public static func publish(
         manifestPath: String,
@@ -233,52 +245,48 @@ public enum WorkbenchStateStore {
            isTempManifestPath(trimmed) {
             throw WorkbenchStateStoreError.tempManifestDisallowed(trimmed)
         }
-        _ = owner
-
-        let dir = url.deletingLastPathComponent()
-        if !FileManager.default.fileExists(atPath: dir.path) {
-            try FileManager.default.createDirectory(
-                at: dir,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
+        if owner != .daemon && isDaemonWriterLeaseHeld(for: url) {
+            throw WorkbenchStateStoreError.daemonOwnsState(owner.rawValue)
         }
 
-        let lockPath = lockURL(for: url).path
-        let lockFD = open(lockPath, O_CREAT | O_RDWR | O_NOFOLLOW, 0o600)
-        if lockFD < 0 {
-            let err = errno
-            if err == ELOOP {
-                throw SafeFileIOError.symlinkDisallowed(lockPath)
-            }
-            throw WorkbenchStateStoreError.ioFailed("Cannot open lock file '\(lockPath)': \(String(cString: strerror(err)))")
-        }
-        defer { close(lockFD) }
-
-        while flock(lockFD, LOCK_EX) != 0 {
-            if errno == EINTR { continue }
-            throw WorkbenchStateStoreError.ioFailed("flock failed for '\(lockPath)': \(String(cString: strerror(errno)))")
-        }
-        defer { _ = flock(lockFD, LOCK_UN) }
-
-        let currentSeq = try readIfPresent(from: url)?.seq ?? 0
-        let nextSeq = currentSeq == UInt64.max ? UInt64.max : currentSeq + 1
-        let record = WorkbenchStateRecord(
-            schemaVersion: 1,
-            seq: nextSeq,
-            manifestPath: trimmed,
-            projectId: projectId,
-            projectName: projectName,
-            workspace: workspace,
-            lens: lens,
-            updatedAt: ISO8601DateFormatter().string(from: Date()),
-            source: source,
-            requestId: requestId ?? UUID().uuidString
+        let store = AtomicLockedJSONStore<WorkbenchStateRecord>(
+            fileURL: url,
+            lockURL: lockURL(for: url),
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: false
         )
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(record)
-        try SafeFileIO.writeRegularFileAtomically(data, to: url, mode: 0o600)
-        return record
+        do {
+            return try store.withLock(exclusive: true) {
+                let currentSeq = try readIfPresent(from: url)?.seq ?? 0
+                let nextSeq = currentSeq == UInt64.max ? UInt64.max : currentSeq + 1
+                let record = WorkbenchStateRecord(
+                    schemaVersion: 1,
+                    seq: nextSeq,
+                    manifestPath: trimmed,
+                    projectId: projectId,
+                    projectName: projectName,
+                    workspace: workspace,
+                    lens: lens,
+                    updatedAt: ISO8601DateFormatter().string(from: Date()),
+                    source: source,
+                    requestId: requestId ?? UUID().uuidString
+                )
+                try store.writeUnlocked(record)
+                return record
+            }
+        } catch let error as WorkbenchStateStoreError {
+            throw error
+        } catch let error as SafeFileIOError {
+            throw error
+        } catch let error as AtomicStoreError {
+            switch error {
+            case .symlinkDisallowed(let path): throw SafeFileIOError.symlinkDisallowed(path)
+            case .notRegularFile(let path): throw SafeFileIOError.notRegularFile(path)
+            case .unsafePath(let path): throw SafeFileIOError.unsafePath(path)
+            case .corruptState(let detail): throw WorkbenchStateStoreError.corruptState(detail)
+            case .ioFailed(let detail): throw WorkbenchStateStoreError.ioFailed(detail)
+            }
+        }
     }
 }

@@ -140,6 +140,7 @@ public final class FaberDaemonService: Sendable {
                 try router.acquireWriterLease()
                 try router.ledger.beginBoot()
                 try router.recoverReservations()
+                router.exportLiveSessionsSnapshot()
                 monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
                 let linux = LinuxSourceWatcher(router: router)
                 let review = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts))
@@ -155,6 +156,7 @@ public final class FaberDaemonService: Sendable {
                 message: "\(FaberRuntimeProfile.current.daemonName) started (pid=\(getpid()))",
                 directory: router.paths.logsURL
             )
+            _ = PlaywrightBridge.sweepStaleScripts()
         } catch {
             FaberErrorLog.log(
                 level: .error,
@@ -186,6 +188,16 @@ public final class FaberDaemonService: Sendable {
                 }
             }
         }
+        // Drain shared warm-guest, blade, socket, web-daemon, and SSH ControlMaster pools deterministically.
+        _ = MacOSGuestDaemonPool.shared.drain()
+        _ = WindowsAgentPipePool.shared.drain()
+        _ = MobileShellPool.shared.drain()
+        BladeWorkerPool.shared.shutdownAll()
+        UnixSocketPool.shared.drain()
+        let webDaemonDir = router.paths.rootURL.appendingPathComponent("web-daemon", isDirectory: true)
+        WebLiveAdapter.shutdownOwnedDaemon(in: webDaemonDir, ownerPID: getpid(), timeout: 2.0)
+        _ = SSHCommandBuilder.closeControlMasters(directory: FaberEnvironment.current.sshControlDirectory, timeout: 2.0)
+        _ = PlaywrightBridge.sweepStaleScripts(olderThan: 300)
         router.releaseWriterLease()
         FaberErrorLog.log(
             level: .info,
@@ -329,6 +341,46 @@ final class DaemonRouter: Sendable {
             $0?.release()
             $0 = nil
         }
+    }
+
+    /// Exports `SQLiteLedger` active/suspended sessions as the authoritative read-only
+    /// `live-sessions.json` snapshot written exclusively by `faberd` (mode `0o600`).
+    func exportLiveSessionsSnapshot() {
+        guard let active = try? ledger.sessions(includeSuspended: true) else { return }
+        let store = AtomicLockedJSONStore<[LiveSession]>(
+            fileURL: paths.liveSessionsURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: false
+        )
+        let existing = (try? store.loadIfPresent()) ?? []
+        var byId: [String: LiveSession] = [:]
+        for item in existing {
+            byId[item.sessionId] = item
+        }
+        let iso = ISO8601DateFormatter()
+        let snapshot: [LiveSession] = active.compactMap { s in
+            guard let livePlatform = LivePlatform(rawValue: s.platform.rawValue) else { return nil }
+            let prior = byId[s.session]
+            var metadata = prior?.metadata ?? [:]
+            metadata["targetId"] = s.targetId
+            if let manifestPath = s.manifestPath {
+                metadata["manifestPath"] = manifestPath
+            }
+            metadata["ledgerStatus"] = s.status
+            metadata["sourceOfTruth"] = "sqlite-ledger"
+            return LiveSession(
+                sessionId: s.session,
+                platform: livePlatform,
+                device: s.device ?? prior?.device,
+                posture: s.posture.flatMap(DevicePosture.init(rawValue:)) ?? prior?.posture,
+                host: prior?.host ?? "local",
+                status: s.status,
+                startedAt: prior?.startedAt ?? iso.string(from: Date()),
+                metadata: metadata
+            )
+        }
+        try? store.save(snapshot)
     }
     let artifacts: ArtifactStore
     // Device-only clients never need a browser engine or an async shutdown barrier.
@@ -1584,6 +1636,7 @@ final class DaemonRouter: Sendable {
             sessionId: live.sessionId,
             manifestPath: request.manifestPath
         )
+        exportLiveSessionsSnapshot()
         let now = DispatchTime.now().uptimeNanoseconds
         try rfbClient.publishFrame(
             to: media,

@@ -32,6 +32,7 @@ public final class DaemonWriterLease: @unchecked Sendable {
         }
         self.lockURL = lockURL
         self.fd = fd
+        FaberProcessLeases.markHeld(lockURL)
     }
 
     public func release() {
@@ -39,6 +40,7 @@ public final class DaemonWriterLease: @unchecked Sendable {
         defer { lock.unlock() }
         guard !released else { return }
         released = true
+        FaberProcessLeases.markReleased(lockURL)
         Darwin.close(fd)
     }
 

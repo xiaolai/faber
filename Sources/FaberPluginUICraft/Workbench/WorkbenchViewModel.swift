@@ -349,6 +349,29 @@ final class WorkbenchViewModel {
         )
     }
 
+    /// Routes project-open state writes through `faberd` (`workbench.open` RPC) whenever the daemon owns `writer.lock`.
+    func recordDaemonProjectOpen(
+        manifestURL: URL,
+        workspace: WorkbenchMode?,
+        lens: WorkbenchLens?
+    ) async {
+        let requestId = UUID().uuidString
+        localRequestIds.append(requestId)
+        if localRequestIds.count > 16 {
+            localRequestIds.removeFirst(localRequestIds.count - 16)
+        }
+        let doc = ProjectDocument(manifestURL)
+        let canonical = (doc.source ?? doc.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
+        if let ack = try? await daemonClient.openWorkbenchProject(
+            manifestPath: canonical,
+            workspace: workspace?.rawValue,
+            lens: lens?.rawValue,
+            requestId: requestId
+        ) {
+            markSelfAck(seq: ack.seq)
+        }
+    }
+
     func evaluateExternalSwitch(_ record: WorkbenchStateRecord) -> UInt8 {
         let isSelfOrigin = localRequestIds.contains(record.requestId)
         let allowTemp = allowTempManifests ?? (ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] == "1")

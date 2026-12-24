@@ -359,16 +359,8 @@ public final class MacOSGuestDaemonClient: @unchecked Sendable {
         ioLock.withLock {
             _poisoned = true
             stream.close()
-            if let childProcess, childProcess.isRunning {
-                childProcess.terminate()
-                let deadline = ContinuousClock.now + .milliseconds(300)
-                while childProcess.isRunning && ContinuousClock.now < deadline {
-                    Thread.sleep(forTimeInterval: 0.01)
-                }
-                if childProcess.isRunning {
-                    kill(childProcess.processIdentifier, SIGKILL)
-                    childProcess.waitUntilExit()
-                }
+            if let childProcess {
+                _ = SafeSubprocess.terminateAndReap(childProcess, gracePeriod: 0.3)
             }
         }
     }

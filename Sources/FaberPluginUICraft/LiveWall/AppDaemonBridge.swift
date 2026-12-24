@@ -244,11 +244,26 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient, FaberCompanionHealthProviding
     func verifyPin(pinId: String) async throws -> PinRecord?
     func resolvePin(pinId: String) async throws -> PinRecord?
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt
+    func openWorkbenchProject(
+        manifestPath: String,
+        workspace: String?,
+        lens: String?,
+        requestId: String
+    ) async throws -> (seq: UInt64, requestId: String)?
     func startMediaStreamListener()
     func stopMediaStreamListener()
 }
 
 extension AppDaemonBridgeProtocol {
+    func openWorkbenchProject(
+        manifestPath: String,
+        workspace: String?,
+        lens: String?,
+        requestId: String
+    ) async throws -> (seq: UInt64, requestId: String)? {
+        nil
+    }
+
     func healthSnapshot() async throws -> FaberCompanionHealthSnapshot {
         let status = try await health()
         return FaberCompanionHealthSnapshot(version: status.version, sessionsCount: status.sessionsCount ?? 0)
@@ -664,6 +679,38 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
             return try? pinVal.decode(PinRecord.self)
         }
         return try? value.decode(PinRecord.self)
+    }
+
+    func openWorkbenchProject(
+        manifestPath: String,
+        workspace: String?,
+        lens: String?,
+        requestId: String
+    ) async throws -> (seq: UInt64, requestId: String)? {
+        var obj: [String: JSONValue] = [
+            "manifestPath": .string(manifestPath),
+            "source": .string("gui"),
+            "requestId": .string(requestId),
+        ]
+        if let workspace { obj["workspace"] = .string(workspace) }
+        if let lens { obj["lens"] = .string(lens) }
+        let response = try await call(method: "workbench.open", params: .object(obj))
+        guard case .object(let reply) = response else { return nil }
+        let seq: UInt64
+        if case .unsigned(let u) = reply["seq"] {
+            seq = u
+        } else if case .integer(let i) = reply["seq"], i >= 0 {
+            seq = UInt64(i)
+        } else {
+            return nil
+        }
+        let echoedId: String
+        if case .string(let s) = reply["requestId"], !s.isEmpty {
+            echoedId = s
+        } else {
+            echoedId = requestId
+        }
+        return (seq: seq, requestId: echoedId)
     }
 
     func startMediaStreamListener() {

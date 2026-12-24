@@ -103,42 +103,19 @@ enum PluginCommands {
     }
 
     static func runPythonScript(_ script: URL, args: [String]) -> CLIOutput {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3", script.path] + args
-        let out = Pipe()
-        let err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
-        defer {
-            try? out.fileHandleForReading.close()
-            try? out.fileHandleForWriting.close()
-            try? err.fileHandleForReading.close()
-            try? err.fileHandleForWriting.close()
-        }
         do {
-            try proc.run()
-            try? out.fileHandleForWriting.close()
-            try? err.fileHandleForWriting.close()
-            final class DataBox: @unchecked Sendable { var data = Data() }
-            let outBox = DataBox()
-            let errBox = DataBox()
-            let group = DispatchGroup()
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                outBox.data = out.fileHandleForReading.readDataToEndOfFile()
-                group.leave()
+            let result = try SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                arguments: ["python3", script.path] + args,
+                timeout: 60,
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
+            if result.timedOut {
+                let tail = result.stderrTail.map { "\n\($0)" } ?? ""
+                return CLIOutput(stdout: result.stdoutString, stderr: "Plugin SDK command timed out after 60s.\(tail)\n", exitCode: 124)
             }
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async {
-                errBox.data = err.fileHandleForReading.readDataToEndOfFile()
-                group.leave()
-            }
-            group.wait()
-            proc.waitUntilExit()
-            let stdout = String(data: outBox.data, encoding: .utf8) ?? ""
-            let stderr = String(data: errBox.data, encoding: .utf8) ?? ""
-            return CLIOutput(stdout: stdout, stderr: stderr, exitCode: proc.terminationStatus)
+            return CLIOutput(stdout: result.stdoutString, stderr: result.stderrString, exitCode: result.exitCode)
         } catch {
             return CLIOutput(stdout: "", stderr: "\(error.localizedDescription)\n", exitCode: 1)
         }

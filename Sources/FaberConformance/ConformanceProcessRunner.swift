@@ -162,12 +162,6 @@ public struct ConformanceProcessRunner: Sendable {
     ) throws -> ConformanceProcessOutput {
         let scriptURL = try resolveScript(named: scriptName)
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [pythonExecutable, scriptURL.path] + arguments
-        if let workingDirectory {
-            process.currentDirectoryURL = workingDirectory
-        }
         var env = ProcessInfo.processInfo.environment
         let currentPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
         let preferredBins = ["/opt/homebrew/bin", "/usr/local/bin"]
@@ -179,57 +173,29 @@ public struct ConformanceProcessRunner: Sendable {
         for (k, v) in environmentOverrides {
             env[k] = v
         }
-        process.environment = env
 
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        defer {
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        }
-
+        let result: SafeSubprocessResult
         do {
-            try process.run()
+            result = try SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+                arguments: [pythonExecutable, scriptURL.path] + arguments,
+                workingDirectory: workingDirectory,
+                environment: env,
+                timeout: 120,
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
         } catch {
             throw ConformanceBridgeError.launchFailed(
                 script: scriptURL.path,
                 underlying: error.localizedDescription
             )
         }
-        try? stdoutPipe.fileHandleForWriting.close()
-        try? stderrPipe.fileHandleForWriting.close()
-
-        // Read both pipes concurrently so large JSON outputs never block on pipe buffers.
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-        let outBox = DataBox()
-        let errBox = DataBox()
-        let group = DispatchGroup()
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-
-        process.waitUntilExit()
-        group.wait()
 
         return ConformanceProcessOutput(
-            exitCode: process.terminationStatus,
-            stdout: outBox.data,
-            stderr: errBox.data
+            exitCode: result.timedOut ? 124 : result.exitCode,
+            stdout: result.stdout,
+            stderr: result.timedOut ? Data("Conformance script timed out after 120s.".utf8) : result.stderr
         )
     }
 }

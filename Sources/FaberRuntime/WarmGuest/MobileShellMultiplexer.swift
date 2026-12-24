@@ -318,17 +318,7 @@ public final class MobileShellSession: @unchecked Sendable {
         guard !_poisoned else { return }
         _poisoned = true
         stream.close()
-        if process.isRunning {
-            process.terminate()
-            let deadline = ContinuousClock.now + .milliseconds(250)
-            while process.isRunning && ContinuousClock.now < deadline {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
-            if process.isRunning {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            process.waitUntilExit()
-        }
+        _ = SafeSubprocess.terminateAndReap(process, gracePeriod: 0.25)
     }
 
     private func mapReadFailure(

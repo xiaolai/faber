@@ -132,48 +132,80 @@ public enum IconComparisonBoard {
         }
     }
 
-    /// Loads board state fail-closed: returns an empty board only when the file does not exist;
-    /// throws on symlinks, I/O, or JSON decoding errors so corrupt state or symlinks are never silently overwritten.
-    public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
+    private static func atomicStore(for url: URL) -> AtomicLockedJSONStore<IconCompareBoardState> {
+        AtomicLockedJSONStore<IconCompareBoardState>(
+            fileURL: url,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: false,
+            rejectDanglingAncestors: true
+        )
+    }
+
+    private static func loadStateUnlocked(from url: URL) throws -> IconCompareBoardState {
         let resolvedURL = url.standardizedFileURL
-        let dir = resolvedURL.deletingLastPathComponent()
-        try rejectDanglingAncestorSymlinks(of: dir)
-        var info = stat()
-        if lstat(resolvedURL.path, &info) != 0 {
-            let code = errno
-            if code == ENOENT {
-                if resolvedURL == FaberEnvironment.current.iconCompareStateURL.standardizedFileURL,
-                   let legacy = FaberEnvironment.current.legacyIconCompareStateURL,
-                   FileManager.default.fileExists(atPath: legacy.path) {
-                    return try loadState(from: legacy)
-                }
-                return IconCompareBoardState()
+        let store = atomicStore(for: resolvedURL)
+        let state: IconCompareBoardState?
+        do {
+            state = try store.readUnlocked()
+        } catch AtomicStoreError.unsafePath(let name) {
+            throw SafeFileIOError.unsafePath(name)
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        } catch AtomicStoreError.corruptState {
+            throw CocoaError(.fileReadCorruptFile)
+        } catch AtomicStoreError.ioFailed {
+            var info = stat()
+            if lstat(resolvedURL.path, &info) != 0 {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
             }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw CocoaError(.fileReadUnknown)
         }
-        guard (info.st_mode & S_IFMT) == S_IFREG else {
-            throw SafeFileIOError.notRegularFile(resolvedURL.lastPathComponent)
+        guard let state else {
+            if resolvedURL == FaberEnvironment.current.iconCompareStateURL.standardizedFileURL,
+               let legacy = FaberEnvironment.current.legacyIconCompareStateURL,
+               FileManager.default.fileExists(atPath: legacy.path) {
+                return try loadState(from: legacy)
+            }
+            return IconCompareBoardState()
         }
-        let data = try SafeFileIO.readRegularFile(relativePath: resolvedURL.lastPathComponent, under: dir)
-        let state = try JSONDecoder().decode(IconCompareBoardState.self, from: data)
         guard state.schemaVersion == 1, Set(state.items.map(\.id)).count == state.items.count else {
             throw CocoaError(.fileReadCorruptFile)
         }
         return state
     }
 
-    public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
-        let dir = url.deletingLastPathComponent()
-        try rejectDanglingAncestorSymlinks(of: dir)
-        var info = stat()
-        if lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFREG {
-            throw SafeFileIOError.notRegularFile(url.lastPathComponent)
+    /// Loads board state fail-closed: returns an empty board only when the file does not exist;
+    /// throws on symlinks, I/O, or JSON decoding errors so corrupt state or symlinks are never silently overwritten.
+    public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
+        let resolvedURL = url.standardizedFileURL
+        let store = atomicStore(for: resolvedURL)
+        do {
+            return try store.withLock(exclusive: false) {
+                try loadStateUnlocked(from: resolvedURL)
+            }
+        } catch AtomicStoreError.unsafePath(let name) {
+            throw SafeFileIOError.unsafePath(name)
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
         }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(state)
-        try data.write(to: url, options: .atomic)
+    }
+
+    public static func saveState(_ state: IconCompareBoardState, to url: URL = defaultStateURL) throws {
+        let store = atomicStore(for: url.standardizedFileURL)
+        do {
+            try store.save(state)
+        } catch AtomicStoreError.unsafePath(let name) {
+            throw SafeFileIOError.unsafePath(name)
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        }
     }
 
     /// Serialize CLI and Studio edits across processes. A nil URL is an in-memory preview.
@@ -184,16 +216,25 @@ public enum IconComparisonBoard {
             try change(&state)
             return state
         }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let lock = open(url.appendingPathExtension("lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard lock >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        defer { close(lock) }
-        guard flock(lock, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        var state = try loadState(from: url)
-        let previous = state
-        try change(&state)
-        if previous != state { try saveState(state, to: url) }
-        return state
+        let resolvedURL = url.standardizedFileURL
+        let store = atomicStore(for: resolvedURL)
+        do {
+            return try store.withLock(exclusive: true) {
+                var state = try loadStateUnlocked(from: resolvedURL)
+                let previous = state
+                try change(&state)
+                if previous != state {
+                    try store.writeUnlocked(state)
+                }
+                return state
+            }
+        } catch AtomicStoreError.unsafePath(let name) {
+            throw SafeFileIOError.unsafePath(name)
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw SafeFileIOError.notRegularFile(URL(fileURLWithPath: path).lastPathComponent)
+        }
     }
 
     /// Persists a snapshot `CGImage` as PNG alongside the board state file so both CLI and GUI can inspect it.

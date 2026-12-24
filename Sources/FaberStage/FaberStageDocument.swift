@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import FaberRust
 import Foundation
 
@@ -835,110 +836,35 @@ public enum StageDocumentLoader {
     }
 
     private static func convertYAMLToJSON(url: URL) throws -> Data {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/ruby")
-        proc.arguments = [
-            "-ryaml", "-rjson", "-e",
-            "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))",
-            url.path,
-        ]
-        let out = Pipe()
-        let err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
-
-        let done = DispatchSemaphore(value: 0)
-        proc.terminationHandler = { _ in done.signal() }
-
+        let result: SafeSubprocessResult
         do {
-            try proc.run()
+            result = try SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/ruby"),
+                arguments: [
+                    "-ryaml", "-rjson", "-e",
+                    "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))",
+                    url.path,
+                ],
+                maxStdoutBytes: maxYAMLOutputBytes,
+                maxStderrBytes: 65_536,
+                stderrTailBytes: 2048,
+                timeout: yamlTimeoutSeconds,
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
         } catch {
-            try? out.fileHandleForReading.close()
-            try? out.fileHandleForWriting.close()
-            try? err.fileHandleForReading.close()
-            try? err.fileHandleForWriting.close()
             throw StageDocumentError.yamlConversionFailed("Failed to invoke ruby YAML parser: \(error.localizedDescription)")
         }
-
-        // Close parent's pipe write-ends immediately post-run() so EOF triggers reliably when child exits.
-        try? out.fileHandleForWriting.close()
-        try? err.fileHandleForWriting.close()
-
-        // Drain stdout and stderr concurrently before waiting so payloads >64 KB never deadlock.
-        let group = DispatchGroup()
-        final class LockedBuffer: @unchecked Sendable {
-            private let lock = NSLock()
-            private var storage = Data()
-            private var overflowed = false
-            let limit: Int
-            init(limit: Int) { self.limit = limit }
-            func append(_ chunk: Data) -> Bool {
-                lock.lock()
-                defer { lock.unlock() }
-                if storage.count + chunk.count > limit {
-                    overflowed = true
-                    return false
-                }
-                storage.append(chunk)
-                return true
-            }
-            var snapshot: (data: Data, exceeded: Bool) {
-                lock.lock()
-                defer { lock.unlock() }
-                return (storage, overflowed)
-            }
-        }
-        let outBuf = LockedBuffer(limit: maxYAMLOutputBytes)
-        let errBuf = LockedBuffer(limit: 65_536)
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let handle = out.fileHandleForReading
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                if !outBuf.append(chunk) {
-                    proc.terminate()
-                    break
-                }
-            }
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            let handle = err.fileHandleForReading
-            while true {
-                let chunk = handle.availableData
-                if chunk.isEmpty { break }
-                if !errBuf.append(chunk) { break }
-            }
-            group.leave()
-        }
-
-        let waitResult = done.wait(timeout: .now() + yamlTimeoutSeconds)
-        if waitResult == .timedOut {
-            proc.terminate()
-            if done.wait(timeout: .now() + 2) == .timedOut {
-                kill(proc.processIdentifier, SIGKILL)
-                _ = done.wait(timeout: .now() + 1)
-            }
-            group.wait()
-            try? out.fileHandleForReading.close()
-            try? err.fileHandleForReading.close()
+        if result.timedOut {
             throw StageDocumentError.yamlConversionFailed("YAML parse timed out after \(Int(yamlTimeoutSeconds))s.")
         }
-        group.wait()
-        try? out.fileHandleForReading.close()
-        try? err.fileHandleForReading.close()
-
-        let outSnapshot = outBuf.snapshot
-        if outSnapshot.exceeded {
+        if result.stdoutTruncated {
             throw StageDocumentError.yamlConversionFailed("Expanded YAML output exceeds \(maxYAMLOutputBytes) bytes.")
         }
-        guard proc.terminationStatus == 0 else {
-            let stderr = String(data: errBuf.snapshot.data, encoding: .utf8) ?? ""
-            throw StageDocumentError.yamlConversionFailed("YAML parse failed: \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
+        guard result.exitCode == 0 else {
+            let stderr = result.stderrTail ?? result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw StageDocumentError.yamlConversionFailed("YAML parse failed: \(stderr)")
         }
-        return outSnapshot.data
+        return result.stdout
     }
 }

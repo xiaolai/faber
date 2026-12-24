@@ -116,19 +116,6 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
     }
 
     private func executeImpl(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
-        let process = Process()
-        if spec.executable.hasPrefix("/") {
-            process.executableURL = URL(fileURLWithPath: spec.executable)
-            process.arguments = spec.arguments
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = [spec.executable] + spec.arguments
-        }
-
-        if let cwd = spec.workingDirectory {
-            process.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        }
-
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = Self.augmentedPATH(existing: env["PATH"])
         if !spec.environment.isEmpty {
@@ -136,23 +123,18 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
                 env[k] = v
             }
         }
-        process.environment = env
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        defer {
-            stdoutPipe.fileHandleForReading.readabilityHandler = nil
-            stderrPipe.fileHandleForReading.readabilityHandler = nil
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        }
-
+        let workingDir = spec.workingDirectory.map { URL(fileURLWithPath: $0) }
+        let result: SafeSubprocessResult
         do {
-            try process.run()
+            result = try SafeSubprocess.run(
+                executable: spec.executable,
+                arguments: spec.arguments,
+                workingDirectory: workingDir,
+                environment: env,
+                timeout: 300,
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
         } catch {
             return RuntimeCommandOutput(
                 exitCode: 127,
@@ -160,47 +142,18 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
                 stderrString: "Failed to launch '\(spec.executable)': \(error.localizedDescription)"
             )
         }
-        try? stdoutPipe.fileHandleForWriting.close()
-        try? stderrPipe.fileHandleForWriting.close()
-
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
+        if result.timedOut {
+            let tail = result.stderrTail.map { "\n\($0)" } ?? ""
+            return RuntimeCommandOutput(
+                exitCode: 124,
+                stdout: result.stdout,
+                stderr: Data("Command '\(spec.executable)' timed out after 300s.\(tail)".utf8)
+            )
         }
-        let outBox = DataBox()
-        let errBox = DataBox()
-        let group = DispatchGroup()
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            #if canImport(ObjectiveC)
-            autoreleasepool {
-                outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            }
-            #else
-            outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            #endif
-            group.leave()
-        }
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            #if canImport(ObjectiveC)
-            autoreleasepool {
-                errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            }
-            #else
-            errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            #endif
-            group.leave()
-        }
-
-        process.waitUntilExit()
-        group.wait()
-
         return RuntimeCommandOutput(
-            exitCode: process.terminationStatus,
-            stdout: outBox.data,
-            stderr: errBox.data
+            exitCode: result.exitCode,
+            stdout: result.stdout,
+            stderr: result.stderr
         )
     }
 
@@ -493,10 +446,71 @@ public enum SSHCommandBuilder {
     public static var controlPathTemplate: String {
         FaberEnvironment.current.sshControlPathTemplate
     }
-    public static let controlPersistDuration = "10m"
+    public static let controlPersistDuration = "2m"
 
     private static let controlDirLock = NSLock()
     private nonisolated(unsafe) static var ensuredControlDirs: Set<String> = []
+    private struct TrackedSSHHost: Hashable {
+        let controlDirectoryPath: String
+        let host: String
+        let port: Int?
+        let proxyJump: String?
+    }
+    private nonisolated(unsafe) static var trackedHosts: Set<TrackedSSHHost> = []
+
+    /// Records an SSH host whose ControlMaster socket was created by this process for graceful teardown.
+    public static func recordControlHost(
+        _ target: SSHConnectionSpec,
+        directory: URL = FaberEnvironment.current.sshControlDirectory
+    ) {
+        let entry = TrackedSSHHost(
+            controlDirectoryPath: directory.standardizedFileURL.path,
+            host: target.host,
+            port: target.port,
+            proxyJump: target.proxyJump
+        )
+        controlDirLock.withLock { _ = trackedHosts.insert(entry) }
+    }
+
+    /// Issues bounded `ssh -O exit` strictly for ControlMaster hosts opened by this process.
+    @discardableResult
+    public static func closeControlMasters(
+        directory: URL? = nil,
+        timeout: TimeInterval = 2.0
+    ) -> Int {
+        let filterPath = directory?.standardizedFileURL.path
+        let targets: [TrackedSSHHost] = controlDirLock.withLock {
+            let matching = trackedHosts.filter { filterPath == nil || $0.controlDirectoryPath == filterPath }
+            trackedHosts.subtract(matching)
+            return Array(matching)
+        }
+        guard !targets.isEmpty else { return 0 }
+        var closed = 0
+        for item in targets {
+            let rawTemplate = URL(fileURLWithPath: item.controlDirectoryPath, isDirectory: true)
+                .appendingPathComponent("%C", isDirectory: false).path
+            var args = [
+                "-O", "exit",
+                "-o", "BatchMode=yes",
+                "-o", "ControlPath=\(rawTemplate)",
+            ]
+            if let port = item.port { args += ["-p", "\(port)"] }
+            if let jump = item.proxyJump { args += ["-J", jump] }
+            args += ["--", item.host]
+            if let res = try? SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: "/usr/bin/ssh"),
+                arguments: args,
+                captureStdout: false,
+                captureStderr: false,
+                stderrTailBytes: 256,
+                timeout: timeout,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            ), res.succeeded {
+                closed += 1
+            }
+        }
+        return closed
+    }
 
     /// Ensures the SSH ControlMaster socket directory exists with mode `0o700`.
     public static func ensureControlDirectory(
@@ -565,15 +579,24 @@ public enum SSHCommandBuilder {
     }
 
     /// Wraps a pre-formatted remote command string (e.g. `powershell.exe -EncodedCommand <b64>`)
-    /// in `ssh -o BatchMode=yes -o ConnectTimeout=8 -o ControlMaster=auto -o ControlPersist=10m -o ControlPath=~/.faber/ssh/%C [-p <port>] [-J <jump>] -- <host> <remoteCommand>`.
+    /// in `ssh -o BatchMode=yes -o ConnectTimeout=<connectTimeout> -o ControlMaster=auto -o ControlPersist=2m -o ControlPath=<sshControlDirectory>/%C [-p <port>] [-J <jump>] -- <host> <remoteCommand>`.
     public static func wrapRawCommand(
         _ remoteCommand: String,
-        target: SSHConnectionSpec
+        target: SSHConnectionSpec,
+        connectTimeout: Int = 8,
+        connectionAttempts: Int? = nil
     ) -> RuntimeCommandSpec {
-        ensureControlDirectory()
+        let controlDir = FaberEnvironment.current.sshControlDirectory
+        ensureControlDirectory(directory: controlDir)
+        recordControlHost(target, directory: controlDir)
         var args: [String] = [
             "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=8",
+            "-o", "ConnectTimeout=\(max(1, connectTimeout))",
+        ]
+        if let connectionAttempts {
+            args += ["-o", "ConnectionAttempts=\(max(1, connectionAttempts))"]
+        }
+        args += [
             "-o", "ControlMaster=auto",
             "-o", "ControlPersist=\(controlPersistDuration)",
             "-o", "ControlPath=\(controlPathTemplate)",

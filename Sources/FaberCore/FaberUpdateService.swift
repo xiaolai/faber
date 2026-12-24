@@ -1508,23 +1508,21 @@ public final class FaberMacUpdateInstaller {
     }
 
     public nonisolated static func runTool(_ executable: String, arguments: [String]) throws -> (exitCode: Int32, stderr: String) {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        let stderrPipe = Pipe()
-        process.standardError = stderrPipe
-        process.standardOutput = FileHandle.nullDevice
-        defer {
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        }
-        try process.run()
-        try? stderrPipe.fileHandleForWriting.close()
-        // Drain stderr BEFORE waitUntilExit so a verbose child never deadlocks on a full pipe buffer.
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        let errText = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return (process.terminationStatus, errText)
+        let result = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: executable),
+            arguments: arguments,
+            captureStdout: false,
+            captureStderr: true,
+            maxStderrBytes: 1024 * 1024,
+            stderrTailBytes: 2048,
+            timeout: 120,
+            gracePeriod: 1.0,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+        )
+        let errText = result.timedOut
+            ? "Tool '\(executable)' timed out after 120s."
+            : result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (result.timedOut ? 124 : result.exitCode, errText)
     }
 }
 #endif

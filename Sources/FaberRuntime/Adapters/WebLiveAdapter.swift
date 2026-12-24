@@ -281,6 +281,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "action": actionPayload,
             "daemonDir": daemonDirectory.path,
             "persistent": enableDaemon,
+            "ownerPid": Int(getpid()),
         ]
         if let outputPath {
             config["outputPath"] = outputPath
@@ -468,7 +469,8 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             "});",
             "server.listen(0, '127.0.0.1', () => {",
             "  fs.mkdirSync(daemonDir, { recursive: true });",
-            "  const info = { pid: process.pid, port: server.address().port, token, version: 1 };",
+            "  const ownerPid = Number(process.env.FABER_OWNER_PID || 0) || null;",
+            "  const info = { pid: process.pid, ownerPid, port: server.address().port, token, version: 1 };",
             "  fs.writeFileSync(statePath, JSON.stringify(info));",
             "  bumpIdle();",
             "});"
@@ -518,7 +520,8 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
           }
           fs.mkdirSync(daemonDir, { recursive: true });
           fs.writeFileSync(scriptPath, daemonSource());
-          const child = spawn(process.execPath, [scriptPath, daemonDir], { detached: true, stdio: 'ignore' });
+          const daemonEnv = Object.assign({}, process.env, { FABER_OWNER_PID: String(cfg.ownerPid || process.ppid || 0) });
+          const child = spawn(process.execPath, [scriptPath, daemonDir], { detached: true, stdio: 'ignore', env: daemonEnv });
           child.unref();
           for (let attempt = 0; attempt < 40; attempt++) {
             await new Promise(r => setTimeout(r, 75));
@@ -809,5 +812,62 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
             return "local"
         }
         return try RuntimeInputSanitizer.validateRemoteHost(clean)
+    }
+
+    /// Issues a bounded loopback `/shutdown` request to the persistent Playwright `web-daemon`
+    /// stored inside `daemonDir` if it is owned by `ownerPID` (or unowned/legacy).
+    @discardableResult
+    public static func shutdownOwnedDaemon(
+        in daemonDir: URL,
+        ownerPID: Int32? = nil,
+        timeout: TimeInterval = 2.0
+    ) -> Bool {
+        let stateURL = daemonDir.appendingPathComponent("daemon.json", isDirectory: false)
+        guard let data = try? Data(contentsOf: stateURL),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let port = (obj["port"] as? NSNumber)?.intValue, (1...65535).contains(port),
+              let token = obj["token"] as? String, !token.isEmpty else {
+            return false
+        }
+        if let ownerPID,
+           let recordedOwner = (obj["ownerPid"] as? NSNumber)?.int32Value,
+           recordedOwner > 0,
+           recordedOwner != ownerPID {
+            return false
+        }
+        let pid = (obj["pid"] as? NSNumber)?.int32Value
+        guard let url = URL(string: "http://127.0.0.1:\(port)/shutdown") else {
+            return false
+        }
+        var request = URLRequest(url: url, timeoutInterval: max(0.25, timeout))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let sem = DispatchSemaphore(value: 0)
+        final class BoolBox: @unchecked Sendable { var value = false }
+        let okBox = BoolBox()
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = max(0.25, timeout)
+        config.timeoutIntervalForResource = max(0.25, timeout)
+        let session = URLSession(configuration: config)
+        session.dataTask(with: request) { _, response, _ in
+            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
+                okBox.value = true
+            }
+            sem.signal()
+        }.resume()
+        _ = sem.wait(timeout: .now() + max(0.25, timeout))
+        session.invalidateAndCancel()
+        if let pid, pid > 0 {
+            let deadline = Date().addingTimeInterval(min(1.0, max(0.2, timeout)))
+            while Darwin.kill(pid, 0) == 0 && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.02)
+            }
+            if Darwin.kill(pid, 0) != 0 && errno == ESRCH {
+                try? FileManager.default.removeItem(at: stateURL)
+            }
+        } else if okBox.value {
+            try? FileManager.default.removeItem(at: stateURL)
+        }
+        return okBox.value
     }
 }

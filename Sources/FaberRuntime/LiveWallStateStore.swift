@@ -891,12 +891,27 @@ public final class LiveWallStateStore: @unchecked Sendable {
 
     // MARK: - Private File Locking & Atomic Persistence
 
+    private var atomicStore: AtomicLockedJSONStore<LiveWallState> {
+        AtomicLockedJSONStore<LiveWallState>(
+            fileURL: fileURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+    }
+
     private func loadUnlockedIfExists() throws -> LiveWallState? {
         let data: Data?
         do {
-            data = try Data(contentsOf: fileURL)
-        } catch CocoaError.fileReadNoSuchFile {
-            data = nil
+            data = try atomicStore.readDataUnlocked()
+        } catch AtomicStoreError.symlinkDisallowed(let path) {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: [
+                NSLocalizedDescriptionKey: "Symbolic link disallowed at Live Wall state '\(path)'."
+            ])
+        } catch AtomicStoreError.notRegularFile(let path) {
+            throw NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError, userInfo: [
+                NSLocalizedDescriptionKey: "Live Wall state '\(path)' is not a regular file."
+            ])
         }
         let decoded = data.flatMap { try? JSONDecoder().decode(LiveWallState.self, from: $0) }
         switch LiveWallPolicy.read(absent: data == nil, decoded: decoded != nil,
@@ -911,26 +926,10 @@ public final class LiveWallStateStore: @unchecked Sendable {
     }
 
     private func saveUnlocked(_ state: LiveWallState) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(state)
-        try data.write(to: fileURL, options: .atomic)
+        try atomicStore.writeUnlocked(state)
     }
 
     private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
-        let fm = FileManager.default
-        try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let lockPath = fileURL.path + ".lock"
-        let fd = open(lockPath, O_CREAT | O_RDWR, mode_t(0o600))
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { _ = close(fd) }
-        let lockOp = exclusive ? LOCK_EX : LOCK_SH
-        while flock(fd, lockOp) != 0 {
-            if errno != EINTR { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        }
-        defer { _ = flock(fd, LOCK_UN) }
-        return try body()
+        try atomicStore.withLock(exclusive: exclusive, body)
     }
 }

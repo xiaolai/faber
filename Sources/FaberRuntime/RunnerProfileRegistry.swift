@@ -234,35 +234,19 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         self.configuredPlatforms = configuredPlatforms
     }
 
-    /// Strictly loads `runners.json` from `configURL` (falling back to defaults only if the file does not exist).
-    /// Throws `LiveRuntimeError.ioFailed` if the file exists but cannot be parsed.
-    public static func load(from configURL: URL = defaultConfigURL) throws -> RunnerProfileRegistry {
-        let env = FaberEnvironment.current
-        var resolvedURL = configURL.standardizedFileURL
-        let fm = FileManager.default
-        if !fm.fileExists(atPath: resolvedURL.path),
-           resolvedURL == env.runnersConfigURL.standardizedFileURL,
-           let legacy = env.legacyRunnersConfigURL,
-           fm.fileExists(atPath: legacy.path) {
-            resolvedURL = legacy
-        }
-        guard fm.fileExists(atPath: resolvedURL.path) else {
-            return RunnerProfileRegistry(
-                configURL: resolvedURL,
-                configExists: false,
-                source: "default",
-                profiles: defaultProfiles,
-                configuredPlatforms: []
-            )
-        }
+    private static func atomicStore(for configURL: URL) -> AtomicLockedJSONStore<RunnerProfilesDocument> {
+        AtomicLockedJSONStore<RunnerProfilesDocument>(
+            fileURL: configURL.standardizedFileURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+    }
 
-        let data: Data
-        do {
-            data = try Data(contentsOf: resolvedURL)
-        } catch {
-            throw LiveRuntimeError.ioFailed("Failed to read runner profiles at '\(resolvedURL.path)': \(error.localizedDescription)")
-        }
-
+    private static func registryFromData(
+        _ data: Data,
+        resolvedURL: URL
+    ) throws -> RunnerProfileRegistry {
         let decoded: RunnerProfilesDocument
         do {
             decoded = try JSONDecoder().decode(RunnerProfilesDocument.self, from: data)
@@ -313,6 +297,39 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         )
     }
 
+    /// Strictly loads `runners.json` from `configURL` (falling back to defaults only if the file does not exist).
+    /// Throws `LiveRuntimeError.ioFailed` if the file exists but cannot be parsed.
+    public static func load(from configURL: URL = defaultConfigURL) throws -> RunnerProfileRegistry {
+        let env = FaberEnvironment.current
+        var resolvedURL = configURL.standardizedFileURL
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: resolvedURL.path),
+           resolvedURL == env.runnersConfigURL.standardizedFileURL,
+           let legacy = env.legacyRunnersConfigURL,
+           fm.fileExists(atPath: legacy.path) {
+            resolvedURL = legacy
+        }
+        let store = atomicStore(for: resolvedURL)
+        let data: Data?
+        do {
+            data = try store.withLock(exclusive: false) {
+                try store.readDataUnlocked()
+            }
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to read runner profiles at '\(resolvedURL.path)': \(error.localizedDescription)")
+        }
+        guard let data else {
+            return RunnerProfileRegistry(
+                configURL: resolvedURL,
+                configExists: false,
+                source: "default",
+                profiles: defaultProfiles,
+                configuredPlatforms: []
+            )
+        }
+        return try registryFromData(data, resolvedURL: resolvedURL)
+    }
+
     /// Loads `runners.json` from `configURL`, falling back to clean defaults on missing or unreadable files.
     public static func loadOrDefault(from configURL: URL = defaultConfigURL) -> RunnerProfileRegistry {
         (try? load(from: configURL)) ?? RunnerProfileRegistry(
@@ -324,38 +341,39 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         )
     }
 
-    /// Writes `document` atomically to `configURL`.
+    /// Writes `document` atomically under `flock(LOCK_EX)` with mode `0o600` and parent dir `fsync`.
     public static func saveDocument(
         _ document: RunnerProfilesDocument,
         to configURL: URL = defaultConfigURL
     ) throws {
-        let resolvedURL = configURL.standardizedFileURL
-        let fm = FileManager.default
-        try fm.createDirectory(at: resolvedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(document)
-        try data.write(to: resolvedURL, options: .atomic)
-        _ = chmod(resolvedURL.path, 0o600)
+        do {
+            try atomicStore(for: configURL).save(document)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to save runner profiles at '\(configURL.path)': \(error.localizedDescription)")
+        }
     }
 
-    /// Initializes `~/.config/faber/runners.json` with clean local-first defaults.
+    /// Initializes `runners.json` with clean local-first defaults.
     @discardableResult
     public static func initDefaultConfig(
         at configURL: URL = defaultConfigURL,
         force: Bool = false
     ) throws -> RunnerProfileRegistry {
         let resolvedURL = configURL.standardizedFileURL
-        if FileManager.default.fileExists(atPath: resolvedURL.path) && !force {
-            throw LiveRuntimeError.ioFailed(
-                "Runner profiles already exist at '\(resolvedURL.path)'. Pass --force to overwrite."
-            )
+        let store = atomicStore(for: resolvedURL)
+        return try store.withLock(exclusive: true) {
+            if FileManager.default.fileExists(atPath: resolvedURL.path) && !force {
+                throw LiveRuntimeError.ioFailed(
+                    "Runner profiles already exist at '\(resolvedURL.path)'. Pass --force to overwrite."
+                )
+            }
+            let doc = defaultDocument()
+            try store.writeUnlocked(doc)
+            return try registryFromData(store.encode(doc), resolvedURL: resolvedURL)
         }
-        try saveDocument(defaultDocument(), to: resolvedURL)
-        return try load(from: resolvedURL)
     }
 
-    /// Updates (or creates) a single platform runner profile inside `configURL` atomically.
+    /// Updates (or creates) a single platform runner profile inside `configURL` atomically under `flock(LOCK_EX)`.
     @discardableResult
     public static func setProfile(
         platform: LivePlatform,
@@ -371,61 +389,83 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         at configURL: URL = defaultConfigURL
     ) throws -> RunnerProfileRegistry {
         let resolvedURL = configURL.standardizedFileURL
-        let existing = loadOrDefault(from: resolvedURL)
-
-        var runnersMap: [String: RunnerProfileEntry] = [:]
-        for p in LivePlatform.allCases {
-            let base = existing.profile(for: p)
-            runnersMap[p.rawValue] = RunnerProfileEntry(
-                transport: base.transport,
-                host: base.host,
-                vmName: base.vmName,
-                device: base.device,
-                enabled: base.enabled,
-                notes: base.notes,
-                goldenCache: base.goldenCache,
-                goldenSHA256: base.goldenSHA256,
-                lastPairedAt: base.lastPairedAt,
-                remoteOS: base.remoteOS,
-                helperVersion: base.helperVersion
-            )
-        }
-
-        let current = existing.profile(for: platform)
-        let nextHost: String?
-        if let host {
-            let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || trimmed == "local" || trimmed == "none" {
-                nextHost = nil
+        let env = FaberEnvironment.current
+        let store = atomicStore(for: resolvedURL)
+        return try store.withLock(exclusive: true) {
+            let existing: RunnerProfileRegistry
+            if let data = try? store.readDataUnlocked(),
+               let parsed = try? registryFromData(data, resolvedURL: resolvedURL) {
+                existing = parsed
+            } else if resolvedURL == env.runnersConfigURL.standardizedFileURL,
+                      let legacy = env.legacyRunnersConfigURL,
+                      let legacyData = try? atomicStore(for: legacy).readDataUnlocked(),
+                      let parsedLegacy = try? registryFromData(legacyData, resolvedURL: legacy) {
+                existing = parsedLegacy
             } else {
-                nextHost = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+                existing = RunnerProfileRegistry(
+                    configURL: resolvedURL,
+                    configExists: false,
+                    source: "default",
+                    profiles: defaultProfiles,
+                    configuredPlatforms: []
+                )
             }
-        } else {
-            nextHost = current.host
+
+            var runnersMap: [String: RunnerProfileEntry] = [:]
+            for p in LivePlatform.allCases {
+                let base = existing.profile(for: p)
+                runnersMap[p.rawValue] = RunnerProfileEntry(
+                    transport: base.transport,
+                    host: base.host,
+                    vmName: base.vmName,
+                    device: base.device,
+                    enabled: base.enabled,
+                    notes: base.notes,
+                    goldenCache: base.goldenCache,
+                    goldenSHA256: base.goldenSHA256,
+                    lastPairedAt: base.lastPairedAt,
+                    remoteOS: base.remoteOS,
+                    helperVersion: base.helperVersion
+                )
+            }
+
+            let current = existing.profile(for: platform)
+            let nextHost: String?
+            if let host {
+                let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty || trimmed == "local" || trimmed == "none" {
+                    nextHost = nil
+                } else {
+                    nextHost = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+                }
+            } else {
+                nextHost = current.host
+            }
+
+            let nextTransport = transport ?? ((nextHost != nil) ? .ssh : current.transport)
+            let nextVM = vmName.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.vmName
+            let nextDevice = device.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.device
+            let nextEnabled = enabled ?? current.enabled
+            let nextNotes = notes ?? current.notes
+
+            runnersMap[platform.rawValue] = RunnerProfileEntry(
+                transport: nextTransport,
+                host: nextHost,
+                vmName: nextVM,
+                device: nextDevice,
+                enabled: nextEnabled,
+                notes: nextNotes,
+                goldenCache: current.goldenCache,
+                goldenSHA256: current.goldenSHA256,
+                lastPairedAt: lastPairedAt ?? current.lastPairedAt,
+                remoteOS: remoteOS ?? current.remoteOS,
+                helperVersion: helperVersion ?? current.helperVersion
+            )
+
+            let nextDoc = RunnerProfilesDocument(schemaVersion: "1.0", runners: runnersMap)
+            try store.writeUnlocked(nextDoc)
+            return try registryFromData(store.encode(nextDoc), resolvedURL: resolvedURL)
         }
-
-        let nextTransport = transport ?? ((nextHost != nil) ? .ssh : current.transport)
-        let nextVM = vmName.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.vmName
-        let nextDevice = device.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty } ?? current.device
-        let nextEnabled = enabled ?? current.enabled
-        let nextNotes = notes ?? current.notes
-
-        runnersMap[platform.rawValue] = RunnerProfileEntry(
-            transport: nextTransport,
-            host: nextHost,
-            vmName: nextVM,
-            device: nextDevice,
-            enabled: nextEnabled,
-            notes: nextNotes,
-            goldenCache: current.goldenCache,
-            goldenSHA256: current.goldenSHA256,
-            lastPairedAt: lastPairedAt ?? current.lastPairedAt,
-            remoteOS: remoteOS ?? current.remoteOS,
-            helperVersion: helperVersion ?? current.helperVersion
-        )
-
-        try saveDocument(RunnerProfilesDocument(schemaVersion: "1.0", runners: runnersMap), to: resolvedURL)
-        return try load(from: resolvedURL)
     }
 
     /// Returns the resolved `RunnerProfile` for a platform.

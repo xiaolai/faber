@@ -397,5 +397,6 @@ public enum SafeFileIO {
             throw SafeFileIOError.ioFailed("Atomic rename failed for '\(rawPath)': \(String(cString: strerror(errno)))")
         }
         cleanupTmp = false
+        _ = fsync(parentFD)
     }
 }

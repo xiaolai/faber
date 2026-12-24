@@ -104,6 +104,36 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         }
     }
 
+    /// Sweeps stale temporary `faber-webdriver-*.cjs` scripts left behind by crashed runs.
+    @discardableResult
+    public static func sweepStaleScripts(
+        in directory: URL = FileManager.default.temporaryDirectory,
+        olderThan seconds: TimeInterval = 300
+    ) -> Int {
+        let fm = FileManager.default
+        guard let items = try? fm.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey],
+            options: []
+        ) else {
+            return 0
+        }
+        let cutoff = Date().addingTimeInterval(-max(0, seconds))
+        var removed = 0
+        for url in items {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("faber-webdriver-"), name.hasSuffix(".cjs") else { continue }
+            guard let vals = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]),
+                  vals.isRegularFile == true,
+                  let modified = vals.contentModificationDate,
+                  modified < cutoff else { continue }
+            if (try? fm.removeItem(at: url)) != nil {
+                removed += 1
+            }
+        }
+        return removed
+    }
+
     deinit {
         output.fileHandleForReading.readabilityHandler = nil
         errors.fileHandleForReading.readabilityHandler = nil
@@ -115,7 +145,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         try? errors.fileHandleForWriting.close()
         stdoutContinuation.finish()
         stderrContinuation.finish()
-        if process.isRunning { process.terminate() }
+        _ = SafeSubprocess.terminateAndReap(process, gracePeriod: 0.25)
         if let scriptURL { try? FileManager.default.removeItem(at: scriptURL) }
     }
 

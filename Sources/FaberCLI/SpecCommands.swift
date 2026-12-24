@@ -152,7 +152,7 @@ enum SpecCommands {
     // MARK: - spec check-freshness
 
     private static func runCheckFreshness(minMacOSSDK: Double, json: Bool) throws -> CLIOutput {
-        let auditor = SpecFreshnessAuditor()
+        let auditor = SpecFreshnessAuditor(runner: SafeSubprocessToolchainRunner())
         let report = auditor.audit(expectedMinMacOSSDK: minMacOSSDK)
 
         if json {

@@ -32,6 +32,28 @@ direct_path_rules = {
 
 PATH_AUTHORITY_FILE = "Sources/FaberProtocol/FaberEnvironment.swift"
 VERSION_AUTHORITY_FILE = "Sources/FaberSpecRegistry/FaberVersion.swift"
+SUBPROCESS_AUTHORITY_FILE = "Sources/FaberProtocol/SafeSubprocess.swift"
+
+# Wave 4 Anti-Regression Gate #3: banned unsafe subprocess patterns outside SafeSubprocess.swift.
+# waitUntilExit( has ZERO allowlist entries outside SafeSubprocess.swift (use SafeSubprocess.run / terminateAndReap).
+# Process() is strictly allowlisted only for long-lived daemon/VM/warm-guest/detached launchers.
+WAIT_UNTIL_EXIT_PATTERN = re.compile(r"\bwaitUntilExit\s*\(")
+RAW_PROCESS_PATTERN = re.compile(r"\bProcess\s*\(\s*\)")
+LONG_LIVED_PROCESS_ALLOWLIST = {
+    "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift",
+    "Sources/FaberRuntime/Serve/LoopbackServeManager.swift",
+    "Sources/FaberRuntime/Drivers/MobileGuestStartup.swift",
+    "Sources/FaberRuntime/RuntimeCommandRunner.swift",  # launchTart only
+    "Sources/FaberRuntime/Virtualization/QEMUBackend.swift",  # launchTPM only
+    "Sources/FaberDaemonCore/BladeRegistry.swift",  # BladeWorkerPool persistent JSON-RPC worker
+    "Sources/FaberStage/FaberStageHotSwap.swift",  # sandboxed compiler log streaming
+    "Sources/FaberRuntime/WarmGuest/MacOSGuestDaemonClient.swift",
+    "Sources/FaberRuntime/WarmGuest/WindowsAgentPipeClient.swift",
+    "Sources/FaberRuntime/WarmGuest/MobileShellMultiplexer.swift",
+    "Sources/FaberRuntime/Drivers/MobileVideo.swift",  # scrcpy-server stream
+    "Sources/FaberDaemonCore/MobileRuntimeCanary.swift",  # disposable AVD/HVD child
+    "Sources/FaberCore/FaberUpdateService.swift",  # detached app-swap helper
+}
 
 # Wave 2 Anti-Regression Gate #6: forbid starter remnants in production Sources/ and core/**/src/.
 STARTER_PATTERN = re.compile(r"com\.example\.starter|Starter\.exe|Faber Starter")
@@ -59,6 +81,11 @@ for source in sorted((root / "Sources").rglob("*.swift")):
                     violations.append(f"{rel}:{n} {reason} (route through FaberEnvironment)")
         if rel != VERSION_AUTHORITY_FILE and VERSION_LITERAL_PATTERN.search(line):
             violations.append(f"{rel}:{n} hardcoded version literal (use FaberVersion.current)")
+        if rel != SUBPROCESS_AUTHORITY_FILE:
+            if WAIT_UNTIL_EXIT_PATTERN.search(line):
+                violations.append(f"{rel}:{n} raw waitUntilExit() outside SafeSubprocess.swift")
+            if RAW_PROCESS_PATTERN.search(line) and rel not in LONG_LIVED_PROCESS_ALLOWLIST:
+                violations.append(f"{rel}:{n} raw Process() outside SafeSubprocess.swift")
         if STARTER_PATTERN.search(line):
             violations.append(f"{rel}:{n} starter remnant in production Swift source")
 

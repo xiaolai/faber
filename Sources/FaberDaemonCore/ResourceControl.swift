@@ -270,6 +270,7 @@ extension DaemonRouter {
         }
 
         entry.leaseBySession.withLock { $0[live.sessionId] = lease.leaseId }
+        exportLiveSessionsSnapshot()
         if record.platform == .linux, let message = live.metadata["linuxLaunchError"] {
             if live.metadata["linuxBootedHere"] == "1", (try? stopUnderOwnershipLock(record)) != nil {
                 throw JSONRPCError.offline(message + " The VM was stopped. Retry target up after correcting the build.")
@@ -602,6 +603,7 @@ extension DaemonRouter {
         }
         entry.leaseBySession.withLock { $0[current.session] = nil }
         media.end(session: current.session)
+        exportLiveSessionsSnapshot()
         if plan.detached {
             return .object(["ok": .bool(true), "verifiedDead": .bool(plan.verified_dead), "detached": .bool(true)])
         }
@@ -646,6 +648,7 @@ extension DaemonRouter {
                     try ledger.confirmSuspension(id)
                     if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }
                     else { governor.markSuspended(govKey) }
+                    exportLiveSessionsSnapshot()
                 case .reserveRAM:
                     ram = try ledger.suspendedRAM(id)
                     try governor.reserveResume(govKey)
@@ -654,7 +657,9 @@ extension DaemonRouter {
                 case .beginResume: try ledger.beginResume(id)
                 case .confirmLaunch:
                     if let leaseId { _ = try entry.scheduler.confirmLaunched(leaseId: leaseId, processIdentity: id) }
-                case .finishResume: try ledger.finishResume(id, running: true)
+                case .finishResume:
+                    try ledger.finishResume(id, running: true)
+                    exportLiveSessionsSnapshot()
                 case .undoLedger: try ledger.finishResume(id, running: false)
                 case .undoLease:
                     if let leaseId { try entry.scheduler.confirmSuspended(leaseId: leaseId) }

@@ -351,7 +351,7 @@ public struct QEMUBackend: Sendable {
             if FileManager.default.fileExists(atPath: url.path) { return task }
             Thread.sleep(forTimeInterval: 0.025)
         }
-        if task.isRunning { task.terminate() }
+        _ = SafeSubprocess.terminateAndReap(task, gracePeriod: 0.5)
         throw LiveRuntimeError.ioFailed("The private TPM socket did not become ready.")
     }
 

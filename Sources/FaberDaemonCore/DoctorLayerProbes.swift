@@ -71,7 +71,6 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
         guard let spec = try? SSHConnectionSpec.parse(host) else {
             return RemoteRunnerProbeResult(reachable: false, detail: "Invalid SSH target syntax.")
         }
-        let started = ContinuousClock.now
         let helperCmd: String = switch platform {
         case .macos:
             "uname -s && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
@@ -81,66 +80,41 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
             "uname -s && echo helper:missing"
         }
         let connectSec = max(1, Int(ceil(min(timeoutSeconds, 3.0))))
-        var args = [
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=\(connectSec)",
-            "-o", "ConnectionAttempts=1",
-            "-o", "ControlMaster=auto",
-            "-o", "ControlPersist=60s",
-        ]
-        if let port = spec.port { args += ["-p", "\(port)"] }
-        if let jump = spec.proxyJump { args += ["-J", jump] }
-        args += ["--", spec.host, helperCmd]
-
-        let child = Process()
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        defer {
-            outPipe.fileHandleForReading.readabilityHandler = nil
-            errPipe.fileHandleForReading.readabilityHandler = nil
-            try? outPipe.fileHandleForReading.close()
-            try? outPipe.fileHandleForWriting.close()
-            try? errPipe.fileHandleForReading.close()
-            try? errPipe.fileHandleForWriting.close()
-        }
-        let done = DispatchSemaphore(value: 0)
-        child.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-        child.arguments = args
-        child.standardOutput = outPipe
-        child.standardError = errPipe
-        child.standardInput = FileHandle.nullDevice
-        child.terminationHandler = { _ in done.signal() }
+        let wrapped = SSHCommandBuilder.wrapRawCommand(
+            helperCmd,
+            target: spec,
+            connectTimeout: connectSec,
+            connectionAttempts: 1
+        )
+        let deadline = max(0.5, timeoutSeconds)
+        let result: SafeSubprocessResult
         do {
-            try child.run()
+            result = try SafeSubprocess.run(
+                executableURL: URL(fileURLWithPath: wrapped.executable),
+                arguments: wrapped.arguments,
+                maxStdoutBytes: 64 * 1024,
+                maxStderrBytes: 64 * 1024,
+                stderrTailBytes: 256,
+                timeout: deadline,
+                gracePeriod: 0.5,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
         } catch {
             return RemoteRunnerProbeResult(reachable: false, detail: "Unable to invoke ssh: \(error.localizedDescription)")
         }
-        try? outPipe.fileHandleForWriting.close()
-        try? errPipe.fileHandleForWriting.close()
-        let deadline = max(0.5, timeoutSeconds)
-        if done.wait(timeout: .now() + deadline) != .success {
-            if child.isRunning { child.terminate() }
-            if done.wait(timeout: .now() + 0.5) != .success, child.isRunning {
-                _ = kill(child.processIdentifier, SIGKILL)
-            }
+        if result.timedOut {
             return RemoteRunnerProbeResult(reachable: false, detail: "SSH probe timed out after \(Int(ceil(deadline)))s.")
         }
-        let elapsedMs = Int(started.duration(to: .now).components.seconds * 1000)
-            + Int(started.duration(to: .now).components.attoseconds / 1_000_000_000_000_000)
-        let stdoutData = (try? outPipe.fileHandleForReading.readToEnd()) ?? Data()
-        let stderrData = (try? errPipe.fileHandleForReading.readToEnd()) ?? Data()
-        guard child.terminationStatus == 0 else {
-            let errText = FaberLogRedactor().logField(
-                String(decoding: stderrData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines),
-                maxBytes: 256
-            )
+        let elapsedMs = result.durationMs
+        guard result.exitCode == 0 else {
+            let errText = result.stderrTail ?? ""
             return RemoteRunnerProbeResult(
                 reachable: false,
                 latencyMs: elapsedMs,
-                detail: errText.isEmpty ? "SSH exit \(child.terminationStatus)." : errText
+                detail: errText.isEmpty ? "SSH exit \(result.exitCode)." : errText
             )
         }
-        let lines = String(decoding: stdoutData, as: UTF8.self)
+        let lines = result.stdoutString
             .split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -749,8 +723,8 @@ extension RuntimeDoctor {
         if let record = try? WorkbenchStateStore.readIfPresent(from: stateURL) {
             polluted = WorkbenchStateStore.isTempManifestPath(record.manifestPath)
         }
-        let staleLocks = Self.findStaleLocks(in: paths.rootURL, daemonRunning: running).count
         let leaseHeld = Self.isWriterLeaseHeld(databaseURL: paths.databaseURL)
+        let staleLocks = Self.findStaleLocks(in: paths.rootURL, daemonRunning: running, writerLeaseHeld: leaseHeld).count
         let artifactsExists = fm.fileExists(atPath: paths.artifactsURL.path)
 
         return DoctorDaemonLayer(
@@ -1138,7 +1112,7 @@ extension RuntimeDoctor {
                     ))
                 }
             }
-            for lockFile in Self.findStaleLocks(in: paths.rootURL, daemonRunning: false) {
+            for lockFile in Self.findStaleLocks(in: paths.rootURL, daemonRunning: false, writerLeaseHeld: false) {
                 if (try? fm.removeItem(at: lockFile)) != nil {
                     actions.append(DoctorFixAction(
                         id: "remove-stale-lock-\(lockFile.lastPathComponent)",
@@ -1210,32 +1184,67 @@ extension RuntimeDoctor {
         return errno == EWOULDBLOCK || errno == EAGAIN
     }
 
-    private static func findStaleLocks(in root: URL, daemonRunning: Bool) -> [URL] {
-        guard !daemonRunning else { return [] }
+    private static func isLockFileHeld(_ lockURL: URL) -> Bool {
+        FaberProcessLeases.isLeaseHeld(at: lockURL)
+    }
+
+    private static func findStaleLocks(
+        in root: URL,
+        daemonRunning: Bool,
+        writerLeaseHeld: Bool = false
+    ) -> [URL] {
+        guard !daemonRunning && !writerLeaseHeld else { return [] }
+        let socketsLock = root.appendingPathComponent("daemon/sockets.lock", isDirectory: false)
+        guard !isLockFileHeld(socketsLock) else { return [] }
+
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.fileSizeKey], options: [.skipsHiddenFiles]) else {
-            return []
-        }
         let cutoff = Date().addingTimeInterval(-300)
-        return items.filter { url in
-            let name = url.lastPathComponent
-            guard name.hasSuffix(".stale.lock") || name.hasSuffix(".tmp.lock") else { return false }
-            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
-                  let modified = attrs[.modificationDate] as? Date else { return false }
-            return modified < cutoff
+        let searchDirs = [
+            root,
+            root.appendingPathComponent("state", isDirectory: true),
+            root.appendingPathComponent("daemon", isDirectory: true),
+        ]
+        var stale: [URL] = []
+        for dir in searchDirs {
+            guard let items = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.fileSizeKey, .contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else {
+                continue
+            }
+            for url in items {
+                let name = url.lastPathComponent
+                guard name.hasSuffix(".stale.lock") || name.hasSuffix(".tmp.lock") else { continue }
+                guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+                      let modified = attrs[.modificationDate] as? Date,
+                      modified < cutoff else { continue }
+                stale.append(url)
+            }
         }
+        return stale
     }
 
     private static func listShmOrphans(in dir: URL, daemonRunning: Bool) -> [URL] {
         guard !daemonRunning else { return [] }
         let fm = FileManager.default
-        guard let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil, options: []) else {
+        guard fm.fileExists(atPath: dir.path) else { return [] }
+        // Recursively scan review-shm/ including review-shm/staging/ to match cas.rs (.b3t.tmp / .tmp / .part).
+        guard let enumerator = fm.enumerator(
+            at: dir,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: []
+        ) else {
             return []
         }
-        return items.filter { url in
+        var orphans: [URL] = []
+        for case let url as URL in enumerator {
             let name = url.lastPathComponent
-            return name.hasSuffix(".tmp") || name.hasSuffix(".part")
+            guard name.hasSuffix(".tmp") || name.hasSuffix(".b3t.tmp") || name.hasSuffix(".part") else { continue }
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            orphans.append(url)
         }
+        return orphans.sorted { $0.path < $1.path }
     }
 
     private static func countShmOrphans(in dir: URL, daemonRunning: Bool) -> Int {

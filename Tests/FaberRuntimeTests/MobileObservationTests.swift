@@ -538,7 +538,10 @@ extension MobileObservationTests {
 
         func launchMobileGuest(_ command: RuntimeCommandSpec) throws -> () -> Bool {
             spawned = command
-            if let poisonRegistry { try Data("unreadable".utf8).write(to: poisonRegistry) }
+            if let poisonRegistry {
+                try FileManager.default.createDirectory(at: poisonRegistry.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try Data("unreadable".utf8).write(to: poisonRegistry)
+            }
             return { self.stopped += 1; return true }
         }
 

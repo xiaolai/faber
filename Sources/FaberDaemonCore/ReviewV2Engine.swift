@@ -640,47 +640,19 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func runPython(_ args: [String]) throws -> [String: JSONValue] {
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3"] + args
-        let out = Pipe()
-        let err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
-        defer {
-            out.fileHandleForReading.readabilityHandler = nil
-            err.fileHandleForReading.readabilityHandler = nil
-            try? out.fileHandleForReading.close()
-            try? out.fileHandleForWriting.close()
-            try? err.fileHandleForReading.close()
-            try? err.fileHandleForWriting.close()
+        let result = try SafeSubprocess.run(
+            executableURL: URL(fileURLWithPath: "/usr/bin/env"),
+            arguments: ["python3"] + args,
+            timeout: 60,
+            gracePeriod: 1.0,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+        )
+        guard !result.timedOut else {
+            throw ReviewV2Failure(receipt: .failure("failed", "hig_flywheel timed out after 60s"))
         }
-        try proc.run()
-        try? out.fileHandleForWriting.close()
-        try? err.fileHandleForWriting.close()
-
-        final class DataBox: @unchecked Sendable {
-            var data = Data()
-        }
-        let outBox = DataBox()
-        let errBox = DataBox()
-        let group = DispatchGroup()
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = out.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = err.fileHandleForReading.readDataToEndOfFile()
-            group.leave()
-        }
-        proc.waitUntilExit()
-        group.wait()
-
-        guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: outBox.data),
+        guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: result.stdout),
               case .object(let obj) = decoded else {
-            let errText = String(data: errBox.data, encoding: .utf8) ?? ""
+            let errText = result.stderrTail ?? result.stderrString
             throw ReviewV2Failure(receipt: .failure("failed", "hig_flywheel returned invalid JSON: \(errText)"))
         }
         return obj

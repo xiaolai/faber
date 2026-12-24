@@ -240,56 +240,21 @@ enum FaberProjectCLIClient {
         }
         args.append("--json")
 
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = args
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        let stdoutHandle = stdoutPipe.fileHandleForReading
-        let stderrHandle = stderrPipe.fileHandleForReading
-
-        try process.run()
-        // Close write ends in parent immediately so EOF is deterministic (#2981).
-        try? stdoutPipe.fileHandleForWriting.close()
-        try? stderrPipe.fileHandleForWriting.close()
-
-        let group = DispatchGroup()
-        final class DataBox: @unchecked Sendable { var data = Data() }
-        let outBox = DataBox()
-        let errBox = DataBox()
-
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            outBox.data = stdoutHandle.readDataToEndOfFile()
-            try? stdoutHandle.close()
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            errBox.data = stderrHandle.readDataToEndOfFile()
-            try? stderrHandle.close()
-            group.leave()
-        }
-
-        let timedOut = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .utility).async {
-            process.waitUntilExit()
-            timedOut.signal()
-        }
-        if timedOut.wait(timeout: .now() + HealthDoctorMetrics.cliTimeoutSeconds) != .success {
-            if process.isRunning { process.terminate() }
-            _ = timedOut.wait(timeout: .now() + 1)
-            group.wait()
+        let result = try SafeSubprocess.run(
+            executableURL: executable,
+            arguments: args,
+            timeout: HealthDoctorMetrics.cliTimeoutSeconds,
+            gracePeriod: 1.0,
+            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+        )
+        if result.timedOut {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT), userInfo: [
                 NSLocalizedDescriptionKey: "Project inspection timed out."
             ])
         }
-        group.wait()
 
         // Exit codes 0 (ok) and 3 (partial/missing) both carry a valid AgentEnvelope payload.
-        if let envelope = try? JSONDecoder().decode(ProjectOnboardCLIEnvelope.self, from: outBox.data) {
+        if let envelope = try? JSONDecoder().decode(ProjectOnboardCLIEnvelope.self, from: result.stdout) {
             var report = envelope.data
             if report.exists, let text = try? String(contentsOfFile: report.faberYamlPath, encoding: .utf8) {
                 report.currentYaml = text
@@ -297,7 +262,7 @@ enum FaberProjectCLIClient {
             return report
         }
 
-        let errText = String(decoding: errBox.data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let errText = result.stderrTail ?? result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
         throw CocoaError(.fileReadUnknown, userInfo: [
             NSLocalizedDescriptionKey: errText.isEmpty ? "Could not parse faber onboard project output." : errText
         ])

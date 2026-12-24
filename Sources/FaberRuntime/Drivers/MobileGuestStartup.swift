@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import Foundation
 
@@ -26,9 +27,7 @@ extension ProcessCommandExecutor: MobileGuestLaunching {
             // A vendor launcher that has already detached its child can no
             // longer prove ownership. Never substitute a name-based stop.
             guard child.isRunning else { return false }
-            child.terminate()
-            let deadline = Date().addingTimeInterval(10)
-            while child.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+            _ = SafeSubprocess.terminateAndReap(child, gracePeriod: 10.0)
             return !child.isRunning
         }
     }

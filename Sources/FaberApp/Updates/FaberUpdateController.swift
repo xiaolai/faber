@@ -245,11 +245,8 @@ final class FaberUpdateController {
                     )
                     // NSApp.terminate(nil) only returns when termination was cancelled.
                     // Disarm the detached swap helper immediately and remove staged artifacts so nothing leaks.
-                    if helper.isRunning {
-                        helper.terminate()
-                    }
-                    await Task.detached(priority: .utility) {
-                        helper.waitUntilExit()
+                    _ = await Task.detached(priority: .utility) {
+                        SafeSubprocess.terminateAndReap(helper, gracePeriod: 0.3)
                     }.value
                     try? FileManager.default.removeItem(at: staged.stagingRootURL)
                     onCancelTermination?()

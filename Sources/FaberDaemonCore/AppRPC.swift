@@ -113,37 +113,34 @@ extension DaemonRouter {
     }
 
     private static func runBuildHook(_ command: RuntimeCommandSpec, timeoutMs: Int) throws -> Int32 {
-        let process = Process()
-        process.currentDirectoryURL = command.workingDirectory.map { URL(fileURLWithPath: $0) }
+        let cwdURL = command.workingDirectory.map { URL(fileURLWithPath: $0) }
         let home = FaberEnvironment.systemHomeDirectory.path
         let paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         let candidates = command.executable.contains("/")
-            ? [URL(fileURLWithPath: command.executable, relativeTo: process.currentDirectoryURL).absoluteURL]
+            ? [URL(fileURLWithPath: command.executable, relativeTo: cwdURL).absoluteURL]
             : paths.map { URL(fileURLWithPath: $0).appendingPathComponent(command.executable) }
         guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw JSONRPCError.offline("The declared build tool is unavailable.")
         }
-        process.executableURL = executable
-        process.arguments = command.arguments
-        process.environment = ["HOME": home, "PATH": paths.joined(separator: ":")]
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = FileHandle.nullDevice
-        let stderrTail = BoundedStderrTail(maxBytes: 2048)
-        process.standardError = stderrTail.pipe
-        let done = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in done.signal() }
-        do { try process.run() }
-        catch {
-            stderrTail.cancelBeforeStart()
+        let result: SafeSubprocessResult
+        do {
+            result = try SafeSubprocess.run(
+                executableURL: executable,
+                arguments: command.arguments,
+                workingDirectory: cwdURL,
+                environment: ["HOME": home, "PATH": paths.joined(separator: ":")],
+                captureStdout: false,
+                captureStderr: false,
+                stderrTailBytes: 2048,
+                timeout: max(0.05, Double(timeoutMs) / 1000.0),
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
+        } catch {
             throw JSONRPCError.offline("Could not start the declared build command.")
         }
-        stderrTail.startDraining()
-        if done.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
-            if process.isRunning { process.terminate() }
-            if done.wait(timeout: .now() + .seconds(1)) == .timedOut, process.isRunning {
-                _ = Darwin.kill(process.processIdentifier, SIGKILL)
-            }
-            if let tail = stderrTail.finishRedacted() {
+        if result.timedOut {
+            if let tail = result.stderrTail {
                 FaberErrorLog.log(
                     level: .error,
                     source: .daemon,
@@ -154,18 +151,15 @@ extension DaemonRouter {
             }
             throw JSONRPCError.offline("The declared command exceeded its timeout.")
         }
-        let status = process.terminationStatus
-        if status != 0, let tail = stderrTail.finishRedacted() {
+        if result.exitCode != 0, let tail = result.stderrTail {
             FaberErrorLog.log(
                 level: .error,
                 source: .daemon,
                 component: "app.buildHook",
-                errorCode: "BUILD_HOOK_EXIT_\(status)",
-                message: "Build hook '\(executable.lastPathComponent)' exited \(status): \(tail)"
+                errorCode: "BUILD_HOOK_EXIT_\(result.exitCode)",
+                message: "Build hook '\(executable.lastPathComponent)' exited \(result.exitCode): \(tail)"
             )
-        } else {
-            _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
         }
-        return status
+        return result.exitCode
     }
 }

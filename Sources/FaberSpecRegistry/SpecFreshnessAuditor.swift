@@ -21,50 +21,17 @@ public protocol ToolchainCommandRunner: Sendable {
     func run(executablePath: String, arguments: [String]) -> ToolchainCommandOutput
 }
 
-/// Default `Process`-backed toolchain runner with safe fallback when binaries are missing.
+/// Portable placeholder `ToolchainCommandRunner` keeping `FaberSpecRegistry` free of OS imports.
+/// Host callers should pass `SafeSubprocessToolchainRunner()` from `FaberProtocol`.
 public struct SystemToolchainRunner: ToolchainCommandRunner {
     public init() {}
 
     public func run(executablePath: String, arguments: [String]) -> ToolchainCommandOutput {
-        guard FileManager.default.isExecutableFile(atPath: executablePath) else {
-            return ToolchainCommandOutput(
-                exitCode: 127,
-                stdout: "",
-                stderr: "Executable not found: \(executablePath)"
-            )
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executablePath)
-        process.arguments = arguments
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        defer {
-            try? stdoutPipe.fileHandleForReading.close()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForReading.close()
-            try? stderrPipe.fileHandleForWriting.close()
-        }
-
-        do {
-            try process.run()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForWriting.close()
-            process.waitUntilExit()
-            let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-            let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-            let out = String(data: outData, encoding: .utf8) ?? ""
-            let err = String(data: errData, encoding: .utf8) ?? ""
-            return ToolchainCommandOutput(exitCode: process.terminationStatus, stdout: out, stderr: err)
-        } catch {
-            return ToolchainCommandOutput(
-                exitCode: 126,
-                stdout: "",
-                stderr: error.localizedDescription
-            )
-        }
+        ToolchainCommandOutput(
+            exitCode: 127,
+            stdout: "",
+            stderr: "Host SafeSubprocessToolchainRunner is required to execute '\(executablePath)'."
+        )
     }
 }
 

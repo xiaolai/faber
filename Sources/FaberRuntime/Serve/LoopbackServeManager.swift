@@ -338,16 +338,7 @@ public final class LoopbackServeManager: Sendable {
     }
 
     private static func terminateProcess(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        let deadline = Date().addingTimeInterval(1.0)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        if process.isRunning {
-            _ = kill(process.processIdentifier, SIGKILL)
-            process.waitUntilExit()
-        }
+        _ = SafeSubprocess.terminateAndReap(process, gracePeriod: 1.0)
     }
 }
 

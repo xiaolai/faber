@@ -47,7 +47,7 @@ struct SpeedupP0P1Tests {
         let cmd = SSHCommandBuilder.wrapRawCommand("echo hi", target: target)
         #expect(cmd.executable == "/usr/bin/ssh")
         #expect(cmd.arguments.contains("ControlMaster=auto"))
-        #expect(cmd.arguments.contains("ControlPersist=10m"))
+        #expect(cmd.arguments.contains("ControlPersist=2m"))
         #expect(cmd.arguments.contains("ControlPath=\(FaberEnvironment.current.sshControlPathTemplate)"))
     }
 
