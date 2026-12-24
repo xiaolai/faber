@@ -8,9 +8,11 @@ enum ReviewCommands {
     @TaskLocal static var daemonClientOverride: FaberDaemonClient?
     private static let requestLimit = faber_review_limit_v1()
 
-    struct Failure: Error {
+    struct Failure: Error, LocalizedError {
         let receipt: ReviewReceipt
         init(_ receipt: ReviewReceipt) { self.receipt = receipt }
+
+        var errorDescription: String? { receipt.message }
 
         static func invalid(_ reason: String) -> Failure {
             Failure(.failure("invalidRequest", reason, recovery: "Check faber review --help and the operation fields."))

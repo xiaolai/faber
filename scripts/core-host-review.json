@@ -32,7 +32,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
     "role": "presentation",
-    "sha256": "9cebfaa8516d1cfabeb775c937d42de71def3425c9061670f6a9da77d63df41e"
+    "sha256": "d9978578452984ab9aa08667cbf98b2d3899d5972a2a7b156783c06ee5fa364e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
@@ -57,12 +57,12 @@
   "Sources/FaberCLI/DaemonCommands.swift": {
     "reason": "Reads typed inventory envelopes and runs unified 5-layer doctor reports, safe fixes, redacted bundles, and drift checks.",
     "role": "adapter",
-    "sha256": "356641da5c441c6c39ab601b0e76119e307190ad5acbe58f5c6884420b0ac257"
+    "sha256": "7af84362bbcbca0baee5f2331180b13aff7177c30f2812fbc910c5038190a9dd"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
     "role": "adapter",
-    "sha256": "bb8464a929bd6b80cc7182edf15b88029aa887099c726cbbca59312765587f95"
+    "sha256": "68d12bb2c2340808bed5a6ead716b246b6a293168e1e7223e6adc35d39b03d04"
   },
   "Sources/FaberCLI/EraCommands.swift": {
     "reason": "Performs native pin and object storage and emits the Rust pin action.",
@@ -142,7 +142,7 @@
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
     "role": "adapter",
-    "sha256": "f6a6e94fc0620a8b76929397032750b3e94977a26cdce1b712e3ddc741acdd10"
+    "sha256": "3e8b1571fbea8b18e8e57aa1ff373cd1d5c949c13db962dcbdb64001f4342e13"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
@@ -182,7 +182,7 @@
   "Sources/FaberCLI/ParityCommands.swift": {
     "reason": "parse, decode and run convert parity JSON to RPC messages and receipts.",
     "role": "adapter",
-    "sha256": "5dd351144d600c8a8d052f2288f364e7752ee27934cef3561330de3b42543404"
+    "sha256": "503dc637563ffe1d7073814ceadc09e389e39ae812306838d6011125c5b26194"
   },
   "Sources/FaberCLI/PinCommands.swift": {
     "reason": "Encodes pin requests and renders Rust validation and state transitions.",
@@ -217,7 +217,7 @@
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
     "role": "adapter",
-    "sha256": "ec744eb4c0df9eb745d937ec9da2b184c66a2d5e61b9334bf501c2ac96823b0e"
+    "sha256": "5670724480d707bcd1006a29feb6dce085e749c7dae76b969c3d3100f306912a"
   },
   "Sources/FaberCLI/RoutesCommands.swift": {
     "reason": "Executes route file reads and writes for Rust command decisions and the shared route validator.",
@@ -422,12 +422,12 @@
   "Sources/FaberDaemonCore/ArtifactStore.swift": {
     "reason": "Reads and writes content-addressed bytes using native file descriptors with symlink and digest checks.",
     "role": "adapter",
-    "sha256": "ac3576636c270161d49d41b0fc12ed24d9930617f16b241f4d8f2fea89b16440"
+    "sha256": "a3ecf794d5cf2e57112d1d0a35dc08affa42346183da15fe1b07a4b3812add2b"
   },
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and SHA-256 trust-pinned project blades and executes them out-of-process via sanitized stdio JSON-RPC.",
     "role": "adapter",
-    "sha256": "eb5bc1e74e9112b78a22a637b20097d7b143f1f5a7d9b4d387c9e81964454a22"
+    "sha256": "c9566868d46d57fa4c420e267aa443870ef0a5457d1c622394ddadbb6f71678f"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Checks configured VM type and live transport before probing guest services. Uses canonical FaberRemediation command for missing Linux VM diagnostics.",
@@ -462,7 +462,7 @@
   "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
     "reason": "Read-only 5-layer doctor probes reusing AIProviderStore/AIProviderScanner for optional Layer 4, SSH remote-runner probe seam, safe --fix actions, and redacted bundle writer.",
     "role": "adapter",
-    "sha256": "8c13d5e76de5a9f7dbaa174c684424e0cd80dde1c7e478f51c537b05d8d7bfd2"
+    "sha256": "39fe944d29ef1a3759a7691e45145c6c6d442ea28a40deb678c81bf1bda6fc1d"
   },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
@@ -477,12 +477,12 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "d9bdf708c8fa49acceb243a5417b0f57eb52c838e3ea55bee16060d6d420c057"
+    "sha256": "c22fc29b3ddde284390a7b3b0354dc36d1cc85de2fc7860db224c56af558edf9"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
     "role": "adapter",
-    "sha256": "f161d33835e3dfac196c7a6d5818b8e4d4a5c7ebdea1cadc94a812792f5372d7"
+    "sha256": "dc2c001b95b4022da2229b31b64099a6987507369a3df67dd2034887eb139a81"
   },
   "Sources/FaberDaemonCore/GuestScheduling.swift": {
     "reason": "Adapts checkpoint and queue states to Rust, validates wire tags and decodes selected effects.",
@@ -597,7 +597,7 @@
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
     "role": "adapter",
-    "sha256": "72d6ff86892f5439a142ca808c18eb0135b99cefd91b9299336662b7278c73a7"
+    "sha256": "687dc54073a64482e3a620f3e7254b349c723742610a9b3d14ed295c50f17571"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -612,7 +612,7 @@
   "Sources/FaberDaemonCore/ReviewRPC.swift": {
     "reason": "Decodes requests and canonicalizes artifacts. Rust binds source, replay identity, leases, capture mode and receipt decisions.",
     "role": "adapter",
-    "sha256": "2cfb423ef2001de33bc581b13441d6386cdc08962d4e4084063209aae9094139"
+    "sha256": "10a2c04f70618189bfc0907bec43ba14bef7a9e630718f965e006dfe9ac8e1f1"
   },
   "Sources/FaberDaemonCore/ReviewServeServer.swift": {
     "reason": "Loopback 127.0.0.1 HTTP/Range streaming bridge with constant-time 256-bit bearer auth, strict CSP sandbox shell, and MochieAnchorChip event endpoints.",
@@ -632,12 +632,12 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Coordinates review.v2 packets, anchors, decisions, dry-run/CAS-verified patches (requiring fullText matching computed SHA-256), and scar promotion; enforces faber_blade_magic_gate_v2 on both auto and explicit open dispatch.",
     "role": "adapter",
-    "sha256": "1e3aebd8db4929a56d8b59440e635ea2902af08d74096aa40389827d8dde0e26"
+    "sha256": "99fc210aa49f8a4912c7750f506e09ebeac6317e877be6f33a82c14a94054d58"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
     "role": "adapter",
-    "sha256": "177721aba98ee1555dd7d90fcefeea178b787f6c64fe594f8148887b0d5e6c78"
+    "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to canonical DaemonPaths.liveSessionsURL and executes the Rust shutdown plan, preserving external VM ownership.",
@@ -647,7 +647,7 @@
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
     "role": "adapter",
-    "sha256": "726744113a3380e55b6958ec31dab60b48117a3ec7046a471c689634346e4f31"
+    "sha256": "e7ebc36f6138f5270afb4fbe5eacf6be4acbc724ca893f0a18fdf3d2d2abb2fc"
   },
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
     "reason": "Collects local session from canonical DaemonPaths.liveSessionsURL, peer and overlay facts, serializes QMP access, opens a system viewer and owns the Rust relay handle.",
@@ -1117,7 +1117,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Observable Health & Doctor state model delegating to RuntimeDoctor v2, OnboardingStateStore, EnvironmentScanner, LANDiscoveryService, RemotePairingService, AIProviderService, FaberKeychainStore, and faber onboard project CLI helper.",
     "role": "adapter",
-    "sha256": "5ed84b9f5ebbfe84c988fe403aa899425e9a0c94d47bbce4eaacdf18691d4e7e"
+    "sha256": "73a83d4710e05cc1da8df74f015942d3e73374cc77467dfd6ae33042a9cb1b42"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
@@ -1342,7 +1342,7 @@
   "Sources/FaberProtocol/DesignContract.swift": {
     "reason": "Typed protocol DTOs, JSON decoding and normalized digests. Rust accepts value ranges, suite, failure, dry-run, metadata and verification flags.",
     "role": "contract",
-    "sha256": "2d5961eadb85d327e47d1e1ee81510a0a2173463e209ba39011ef77c4133b6d8"
+    "sha256": "22277c850964d1b6b3ac686b8f22ef2a427b438d7d55d328e359b7b1237abf2e"
   },
   "Sources/FaberProtocol/DoctorModels.swift": {
     "reason": "Canonical Codable DoctorReport v2 and 5-layer health schemas with backward-compatible v1 decoding.",
@@ -1362,7 +1362,7 @@
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
     "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and redacted guest stderr into user-facing error presentations with collapsible technical details.",
     "role": "presentation",
-    "sha256": "17dd2bffc61eb8b9905a977d31435cca5a2a0e6e023f3929d4289bc0372769c7"
+    "sha256": "ea8cc6044b6dca490d8e5fed674ce53e40452206b4ddd7a19fc6807d5d49e5bb"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
     "reason": "File locking, JSONL and timestamp codecs, native file rotation and reads. Rust supplies duration, rotation, ordering, filtering and stderr bounds.",
@@ -1407,7 +1407,7 @@
   "Sources/FaberProtocol/Inspect.swift": {
     "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "c3e4a3a4d5fb3f034edf8161e1bdc29002bae8c7fdc1c2d9b5e86f0aa78b84da"
+    "sha256": "ac8b2f803e71a96a385fd06f93cda03aa486232d90cb4eb2772cd2952c9fe06a"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",
@@ -1417,7 +1417,7 @@
   "Sources/FaberProtocol/JSONRPC.swift": {
     "reason": "JSON-RPC message envelope validation, encoding and framing.",
     "role": "transport",
-    "sha256": "20b1291534ad111ad06ead756f51a2c5731b52781213749ce8ed01f0484302ca"
+    "sha256": "b96f78f468a7c870f607dd0f1b81fc177cdfc2cbce1b24f1e84d4d8d7f0a232f"
   },
   "Sources/FaberProtocol/JSONValue.swift": {
     "reason": "JSON data model with encoding depth limits.",
@@ -1562,7 +1562,7 @@
   "Sources/FaberProtocol/WireCodec.swift": {
     "reason": "Message framing and exact decode.",
     "role": "transport",
-    "sha256": "8670ef1c3bfb3bcab018f8721dcd1d171440495fbb3cc129da7f770cf284b1f0"
+    "sha256": "8eb5392f8dff16548010fcee39fed81dc477dc67bd062ddade845c993295949b"
   },
   "Sources/FaberProtocol/WorkbenchEffects.swift": {
     "reason": "Converts sync and RPC results into Rust effect requests.",
@@ -1742,7 +1742,7 @@
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
     "role": "adapter",
-    "sha256": "24d8f72bbbb51adeeb0018b6237b769479b338c399b212871750663cda314cdc"
+    "sha256": "e999440775c7387bbca58c54615ca13574413fe5016da09971a7c79dbadfb636"
   },
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter.",
@@ -1862,7 +1862,7 @@
   "Sources/FaberRuntime/Provisioning/MobileProvisioning.swift": {
     "reason": "Executes mobile setup with Rust input, digest and proof admission.",
     "role": "adapter",
-    "sha256": "708271facf1910d1d69f047f5112aeffe84161b2d49c8554d8dfd557f6d48b36"
+    "sha256": "5f9494ae1a693d4f692b74714129c043f512433006878972cc5ef353a05341de"
   },
   "Sources/FaberRuntime/Provisioning/MobileTargetInstallation.swift": {
     "reason": "Invokes platform installers and maps measured outputs to Rust validity decisions.",
@@ -1972,7 +1972,7 @@
   "Sources/FaberRuntime/WarmGuest/WarmGuestHelpers.swift": {
     "reason": "Shared warm guest error taxonomy, JSON-RPC 2.0 framing, POSIX stream helpers, telemetry, and registry. Uses canonical FaberRemediation command.",
     "role": "transport",
-    "sha256": "69a31b48fc3e49d0da40f0e62b1eae444bc8d4c843c47e0e93de974e043a52d1"
+    "sha256": "c94ca371e70745639d7f1f5d08c13ad7e5cb68eab440a904e0a7eba420e79de0"
   },
   "Sources/FaberRuntime/WarmGuest/WindowsAgentPipeClient.swift": {
     "reason": "Persistent named-pipe/loopback-TCP/stdio JSON-RPC client and pool for faber-win-agent with loopback enforcement and single-dispatch guards.",

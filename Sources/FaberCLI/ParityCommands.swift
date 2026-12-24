@@ -8,8 +8,10 @@ enum ParityCommands {
     @TaskLocal static var daemonClientOverride: FaberDaemonClient?
     private static let requestLimit = 64 * 1024
 
-    struct InvalidRequest: Error {
+    struct InvalidRequest: Error, LocalizedError {
         let message: String
+
+        var errorDescription: String? { message }
 
         init(_ message: String) {
             self.message = message

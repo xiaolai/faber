@@ -362,12 +362,14 @@ enum MCPServer {
         }
     }
 
-    struct MCPDispatchError: Error {
+    struct MCPDispatchError: Error, LocalizedError {
         let message: String
         let code: String
         let hint: String?
         let retryable: Bool
         let exitCode: Int32
+
+        var errorDescription: String? { message }
 
         init(_ message: String, code: String = "USAGE_ERROR", hint: String? = nil, retryable: Bool = false, exitCode: Int32 = 2) {
             self.message = message

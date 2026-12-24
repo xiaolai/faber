@@ -43,8 +43,10 @@ struct ReviewSource {
     }
 }
 
-struct ReviewFailure: Error {
+struct ReviewFailure: Error, LocalizedError {
     let receipt: ReviewReceipt
+
+    var errorDescription: String? { receipt.message }
 
     static let invalid = Self(receipt: .failure("invalidRequest", "Invalid review request.",
                                                 recovery: "Check the fields for this operation with describe."))

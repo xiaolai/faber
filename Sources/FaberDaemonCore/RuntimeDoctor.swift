@@ -37,9 +37,16 @@ protocol RuntimeCanary: Sendable {
     func canary(_ inputs: RuntimeInputs, run: inout CanaryRun) throws -> CanaryEvidence
 }
 
-enum DoctorFailure: Error {
+enum DoctorFailure: Error, LocalizedError {
     case unavailable(String)
     case incompatible(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable(let message), .incompatible(let message):
+            return message
+        }
+    }
 }
 
 /// The CLI and daemon share both the durable cache and a per-platform process
@@ -47,7 +54,7 @@ enum DoctorFailure: Error {
 public struct RuntimeDoctor: Sendable {
     let paths: DaemonPaths
     private let ownsWriterLease: Bool
-    private let ledger: SQLiteLedger
+    private let injectedLedger: SQLiteLedger?
     let wall: LiveWallStateStore
     let governor: ResourceGovernor
     private let probe: any RuntimeCanary
@@ -82,7 +89,7 @@ public struct RuntimeDoctor: Sendable {
     ) throws {
         self.paths = paths
         self.ownsWriterLease = (ledger == nil)
-        self.ledger = try ledger ?? SQLiteLedger(url: paths.databaseURL)
+        self.injectedLedger = ledger
         self.wall = LiveWallStateStore(fileURL: paths == .standard ? nil :
             paths.rootURL.appendingPathComponent("live-wall-state.json"))
         self.governor = governor
@@ -91,9 +98,41 @@ public struct RuntimeDoctor: Sendable {
         self.aiProber = aiProber
     }
 
+    func forwardToDaemon(
+        platform: FaberPlatform? = nil,
+        layer: DoctorLayer = .all,
+        projectDir: String? = nil,
+        deep: Bool = false,
+        fix: Bool = false,
+        includeErrorLimit: Int = 20
+    ) throws -> DoctorReport? {
+        guard ownsWriterLease, probe is LocalRuntimeCanary, Self.isDaemonReachable(paths: paths) else {
+            return nil
+        }
+        var rpcParams: [String: JSONValue] = [
+            "platform": .string(platform?.rawValue ?? "all"),
+            "deep": .bool(deep),
+            "fix": .bool(fix),
+            "layer": .string(layer.rawValue),
+            "includeErrorLimit": .integer(Int64(includeErrorLimit)),
+        ]
+        if let projectDir, !projectDir.isEmpty {
+            rpcParams["dir"] = .string(projectDir)
+        }
+        let client = FaberDaemonClient(paths: paths, timeout: 1_800)
+        let response = try client.call("doctor", params: .object(rpcParams), autoLaunch: false)
+        return try response.decode(DoctorReport.self)
+    }
+
+    var hasInjectedLedger: Bool { injectedLedger != nil }
+
     public func run(platform: FaberPlatform? = nil, deep: Bool = false, fix: Bool = false) throws -> DoctorReport {
+        if let forwarded = try forwardToDaemon(platform: platform, deep: deep, fix: fix) {
+            return forwarded
+        }
         let writerLease = ownsWriterLease ? try DaemonWriterLease(databaseURL: paths.databaseURL) : nil
         defer { writerLease?.release() }
+        let activeLedger = try injectedLedger ?? SQLiteLedger(url: paths.databaseURL)
         var fixes: [DoctorFixAction] = []
         if fix {
             fixes = applySafeFixes()
@@ -104,7 +143,7 @@ public struct RuntimeDoctor: Sendable {
             reports = try targets.map { target in
                 let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
                 let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
-                return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
+                return try pair.withLock { try check(target, pair: pair, deep: deep || fix, ledger: activeLedger) }
             }
         } else {
             final class ResultSlots: @unchecked Sendable {
@@ -119,7 +158,7 @@ public struct RuntimeDoctor: Sendable {
                 let outcome: Result<DoctorPlatformReport, Error> = Result {
                     let root = Self.mobile(target) ? paths.mobileVMRoot : paths.rootURL.appending(path: "vms")
                     let pair = VerifiedRuntimePair(root: root.appending(path: target.rawValue))
-                    return try pair.withLock { try check(target, pair: pair, deep: deep || fix, canaryLock: canaryLock) }
+                    return try pair.withLock { try check(target, pair: pair, deep: deep || fix, ledger: activeLedger, canaryLock: canaryLock) }
                 }
                 slots.lock.withLock { slots.results[index] = outcome }
             }
@@ -179,7 +218,7 @@ public struct RuntimeDoctor: Sendable {
 
     static func timestamp() -> String { ISO8601DateFormatter().string(from: Date()) }
 
-    private func invalidate(_ platform: FaberPlatform) throws {
+    private func invalidate(_ platform: FaberPlatform, ledger: SQLiteLedger) throws {
         try ledger.invalidateRuntimeCapability(platform)
         try wall.update { $0.runtimeCapabilities?[platform.rawValue] = nil }
     }
@@ -190,7 +229,7 @@ public struct RuntimeDoctor: Sendable {
         return try? RunnerProfileRegistry.load(from: paths.effectiveRunnerConfigURL).resolvedHost(for: live, explicitHost: nil)
     }
 
-    private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool, canaryLock: NSLock? = nil) throws -> DoctorPlatformReport {
+    private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool, ledger: SQLiteLedger, canaryLock: NSLock? = nil) throws -> DoctorPlatformReport {
         // Explicit SSH remote-runner attestation path (production LocalRuntimeCanary only — never overrides injected test fixtures).
         let doctorDriver = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor/faber-canary").path
         if probe is LocalRuntimeCanary,
@@ -278,7 +317,7 @@ public struct RuntimeDoctor: Sendable {
                     )
                 }
             }
-            try invalidate(platform)
+            try invalidate(platform, ledger: ledger)
             try pair.retainPrevious(unless: identity)
             func accept(_ evidence: CanaryEvidence, requiring operations: Set<String>) throws {
                 var failed = false
@@ -321,7 +360,7 @@ public struct RuntimeDoctor: Sendable {
             try pair.publish(inputs, identity: identity)
             status = "VERIFIED"
         } catch {
-            try invalidate(platform)
+            try invalidate(platform, ledger: ledger)
             try pair.retainPrevious(unless: nil)
             switch error {
             case DoctorFailure.incompatible(let message):

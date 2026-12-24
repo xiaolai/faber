@@ -1,7 +1,16 @@
 import FaberRust
+import Foundation
+
 /// A protocol violation discovered while constructing or decoding an agent message.
-public enum AgentContractError: Error, Equatable, Sendable {
+public enum AgentContractError: Error, LocalizedError, Equatable, Sendable {
     case invalid(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .invalid(let message):
+            return message
+        }
+    }
 }
 
 func isElementRef(_ value: String) -> Bool {

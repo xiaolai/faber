@@ -469,11 +469,67 @@ extension RuntimeDoctor {
         let checkedAt = Self.timestamp()
 
         if options.deep && (includeAll || options.layer == .vms || options.layer == .lan) {
-            let deepReport = try run(platform: options.platform, deep: true, fix: false)
-            platformReports = deepReport.platforms
-            baseTransport = deepReport.transport
-            findings.append(contentsOf: deepReport.findings)
-            remediations.append(contentsOf: deepReport.remediation)
+            if let forwarded = try forwardToDaemon(
+                platform: options.platform,
+                layer: options.layer,
+                projectDir: options.projectDir,
+                deep: true,
+                fix: false,
+                includeErrorLimit: options.includeErrorLimit
+            ) {
+                platformReports = forwarded.platforms
+                baseTransport = forwarded.transport
+                findings.append(contentsOf: forwarded.findings)
+                remediations.append(contentsOf: forwarded.remediation)
+            } else if !hasInjectedLedger && Self.isWriterLeaseHeld(databaseURL: paths.databaseURL) {
+                let targets = options.platform.map { [$0] } ?? FaberPlatform.allCases
+                platformReports = targets.map { target in
+                    if let remote = remotePlatforms[target] {
+                        return remote
+                    }
+                    if let cached = cachedCaps[target.rawValue],
+                       cached.status == "VERIFIED" || cached.status == "VERIFIED_LOCAL" {
+                        return DoctorPlatformReport(
+                            platform: target,
+                            status: AttestationStatus.verifiedLocal.rawValue,
+                            transport: "local",
+                            attestationScope: "cachedInventory",
+                            verifiedLocalTeardown: true,
+                            checkedAt: cached.checkedAt.isEmpty ? checkedAt : cached.checkedAt,
+                            passed: ["cached_proof"],
+                            quarantined: cached.quarantined,
+                            checksPassed: ["cached_proof"],
+                            checksPending: cached.quarantined,
+                            remediation: cached.remediation,
+                            cacheHit: true,
+                            steps: ["fingerprint", "cache"]
+                        )
+                    }
+                    return DoctorPlatformReport(
+                        platform: target,
+                        status: AttestationStatus.degraded.rawValue,
+                        transport: "local",
+                        attestationScope: "cachedInventory",
+                        verifiedLocalTeardown: false,
+                        checkedAt: checkedAt,
+                        passed: [],
+                        quarantined: [],
+                        checksPassed: [],
+                        checksPending: ["writer_lease_busy"],
+                        remediation: "Another Faber process owns the active SQLite writer lease; deep runtime probes were skipped.",
+                        cacheHit: false,
+                        steps: ["fingerprint", "lease-busy"]
+                    )
+                }
+                findings.append("daemon.writer_lease_held")
+                remediations.append("faberd or another Faber process owns the active ledger writer lease; deep probes returned read-only cached status.")
+            } else {
+                let deepReport = try run(platform: options.platform, deep: true, fix: false)
+                platformReports = deepReport.platforms
+                baseTransport = deepReport.transport
+                findings.append(contentsOf: deepReport.findings)
+                remediations.append(contentsOf: deepReport.remediation)
+            }
         } else {
             let targets = options.platform.map { [$0] } ?? FaberPlatform.allCases
             platformReports = targets.map { target in
@@ -1131,6 +1187,12 @@ extension RuntimeDoctor {
                     ))
                 }
             }
+        } else {
+            actions.append(DoctorFixAction(
+                id: "preserve-active-daemon-ledger",
+                description: "faberd owns the active ledger and writer lease; skipped lock/socket cleanup.",
+                applied: true
+            ))
         }
         return actions
     }
@@ -1162,7 +1224,7 @@ extension RuntimeDoctor {
         return .t2PartialNative
     }
 
-    private static func isDaemonReachable(paths: DaemonPaths) -> Bool {
+    static func isDaemonReachable(paths: DaemonPaths) -> Bool {
         guard FileManager.default.fileExists(atPath: paths.controlURL.path) else { return false }
         let client = FaberDaemonClient(paths: paths, timeout: 6.0)
         guard let res = try? client.callResult(method: "daemon.health", params: [:], autoLaunch: false) else {
@@ -1171,9 +1233,12 @@ extension RuntimeDoctor {
         return res.exitCode == 0
     }
 
-    private static func isWriterLeaseHeld(databaseURL: URL) -> Bool {
+    static func isWriterLeaseHeld(databaseURL: URL) -> Bool {
         let lockURL = databaseURL.deletingLastPathComponent()
             .appendingPathComponent(databaseURL.lastPathComponent + ".writer.lock")
+        if FaberProcessLeases.isLeaseHeld(at: lockURL) {
+            return true
+        }
         let fd = open(lockURL.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return false }
         defer { Darwin.close(fd) }

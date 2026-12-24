@@ -604,7 +604,7 @@ public struct DesignPreviewReceipt: Codable, Hashable, Sendable {
     }
 }
 
-public struct DesignFailure: Error, Codable, Hashable, Sendable {
+public struct DesignFailure: Error, LocalizedError, Codable, Hashable, Sendable {
     public let version: Int
     public let operationId: String
     public let session: String
@@ -613,6 +613,10 @@ public struct DesignFailure: Error, Codable, Hashable, Sendable {
     public let verified: Bool
     public let code: DesignFailureCode
     public let retry: DesignRetryPolicy
+
+    public var errorDescription: String? {
+        "Design operation failed with \(code.rawValue) for session '\(session)'."
+    }
 
     public init(
         version: Int = DesignContract.version,

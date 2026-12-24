@@ -24,10 +24,12 @@ public struct MobileProvisionOptions: Sendable {
 /// A single invocation, used synchronously. Never use the caller's project
 /// directory as a source of executable provisioning instructions.
 final class MobileProvisioning {
-    struct Failure: Error {
+    struct Failure: Error, LocalizedError {
         let code: Int
         let remedy: String
         init(_ code: Int, _ remedy: String) { self.code = code; self.remedy = remedy }
+
+        var errorDescription: String? { remedy }
     }
 
     let owner: TargetProvisioner

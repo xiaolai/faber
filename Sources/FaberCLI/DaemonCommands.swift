@@ -243,6 +243,7 @@ enum OrthogonalCommands {
                 "platform": options.platform?.rawValue ?? "all",
                 "deep": options.deep,
                 "fix": options.fix,
+                "layer": options.layer.rawValue,
             ]
             if options.includeErrorLimit != 20 { params["includeErrorLimit"] = options.includeErrorLimit }
             if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) {

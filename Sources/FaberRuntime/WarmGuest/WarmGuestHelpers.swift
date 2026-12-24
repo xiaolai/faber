@@ -797,11 +797,24 @@ public final class WarmGuestFDStream: @unchecked Sendable {
         return max(0, ms)
     }
 
-    public enum ReadLineFailure: Error, Equatable, Sendable {
+    public enum ReadLineFailure: Error, LocalizedError, Equatable, Sendable {
         case eof
         case timeout
         case oversized(Int)
         case ioError(Int32)
+
+        public var errorDescription: String? {
+            switch self {
+            case .eof:
+                return "Guest stream closed unexpectedly (EOF)."
+            case .timeout:
+                return "Timed out waiting for response from warm guest stream."
+            case .oversized(let limit):
+                return "Warm guest response exceeded the \(limit)-byte line limit."
+            case .ioError(let code):
+                return "Warm guest stream I/O failed (\(String(cString: strerror(code)))): errno \(code)."
+            }
+        }
     }
 
     public static func connectUnixSocket(path: String, timeoutSeconds: TimeInterval) throws -> WarmGuestFDStream {

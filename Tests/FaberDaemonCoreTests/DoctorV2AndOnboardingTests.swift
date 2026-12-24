@@ -262,4 +262,60 @@ struct DoctorV2AndOnboardingTests {
         #expect(winError.count == 2)
         #expect(winError.lastSeenAt == "2026-12-24T01:00:05Z")
     }
+
+    @Test("RuntimeDoctor.diagnose(fix: true) and deep probes succeed while live faberd holds writer.lock")
+    func doctorDiagnoseAndFixWhileDaemonHoldsWriterLease() throws {
+        let daemonRoot = URL(fileURLWithPath: "/tmp/faber-doc-lease-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: daemonRoot) }
+        let daemonPaths = DaemonPaths(rootURL: daemonRoot)
+        let service = try FaberDaemonService(paths: daemonPaths)
+        try service.start()
+        defer { service.stop() }
+
+        let stateURL = daemonRoot.appendingPathComponent(WorkbenchStateStore.fileName)
+        _ = try WorkbenchStateStore.publish(
+            manifestPath: "/var/folders/ab/cd/T/polluted-run/faber.yaml",
+            source: "test",
+            to: stateURL
+        )
+
+        let doctor = try RuntimeDoctor(
+            paths: daemonPaths,
+            remoteProber: FakeRemoteProber { _, _ in RemoteRunnerProbeResult(reachable: false) },
+            aiProber: FakeAIProber(servers: [])
+        )
+        let fast = try doctor.diagnose(DoctorOptions(deep: false, fix: false))
+        #expect(fast.layers?.daemonIpcShm?.running == true)
+        #expect(fast.layers?.daemonIpcShm?.writerLeaseOwner == "faberd")
+
+        let fixed = try doctor.diagnose(DoctorOptions(deep: false, fix: true))
+        #expect(fixed.fixesApplied.contains { $0.id == "clear-temp-workbench-state" && $0.applied })
+        #expect(fixed.fixesApplied.contains { $0.id == "preserve-active-daemon-ledger" && $0.applied })
+        #expect(!FileManager.default.fileExists(atPath: stateURL.path))
+    }
+
+    @Test("RuntimeDoctor.diagnose(fix: true, deep: true) skips writer.lock cleanly when external lease is held")
+    func doctorDiagnoseSkipsContendedWriterLeaseWithoutThrowing() throws {
+        defer { cleanup() }
+        let lease = try DaemonWriterLease(databaseURL: paths.databaseURL)
+        defer { lease.release() }
+
+        let doctor = try RuntimeDoctor(
+            paths: paths,
+            remoteProber: FakeRemoteProber { _, _ in RemoteRunnerProbeResult(reachable: false) },
+            aiProber: FakeAIProber(servers: [])
+        )
+        let fixed = try doctor.diagnose(DoctorOptions(deep: false, fix: true))
+        #expect(fixed.fixesApplied.contains { $0.id == "preserve-active-daemon-ledger" && $0.applied })
+
+        let deepFallback = try doctor.diagnose(DoctorOptions(platform: .web, deep: true, fix: false))
+        #expect(deepFallback.findings.contains("daemon.writer_lease_held"))
+
+        let desc = SQLiteLedger.Failure.writerLeaseHeld(path: paths.databaseURL.path).localizedDescription
+        #expect(!desc.contains("couldn't be completed"))
+        #expect(desc.contains("writer lease"))
+        let catalog = FaberErrorCatalog.describe(SQLiteLedger.Failure.writerLeaseHeld(path: paths.databaseURL.path))
+        #expect(catalog.code == "WRITER_LEASE_HELD")
+        #expect(catalog.title == "Daemon owns active ledger")
+    }
 }

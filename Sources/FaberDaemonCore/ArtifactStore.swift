@@ -4,7 +4,19 @@ import Foundation
 
 /// Immutable, file-backed objects under ~/.faber/artifacts/sha256.
 public struct ArtifactStore: Sendable {
-    public enum Failure: Error { case invalidDigest, corruptObject }
+    public enum Failure: Error, LocalizedError {
+        case invalidDigest
+        case corruptObject
+
+        public var errorDescription: String? {
+            switch self {
+            case .invalidDigest:
+                return "Artifact digest must be a 64-character lowercase SHA-256 hex string."
+            case .corruptObject:
+                return "Artifact object is missing or failed integrity verification."
+            }
+        }
+    }
 
     private let root: URL
 

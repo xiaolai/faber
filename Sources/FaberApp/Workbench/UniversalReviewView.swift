@@ -165,7 +165,7 @@ final class UniversalReviewModel {
             }
         } catch {
             engineSource = .unavailable
-            lastError = error.localizedDescription
+            lastError = Self.formatError(error)
             clearActiveDetails()
         }
     }
@@ -202,7 +202,7 @@ final class UniversalReviewModel {
                 lastError = receipt.message
             }
         } catch {
-            lastError = error.localizedDescription
+            lastError = Self.formatError(error)
         }
     }
 
@@ -233,7 +233,7 @@ final class UniversalReviewModel {
             setBanner("Opened \(url.lastPathComponent) via \(bladeDisplayName(for: packet.bladeId)).", isError: false)
             await loadPacketDetails(for: packet)
         } catch {
-            setBanner("Open failed: \(error.localizedDescription)", isError: true)
+            setBanner("Open failed: \(Self.formatError(error))", isError: true)
         }
     }
 
@@ -267,7 +267,7 @@ final class UniversalReviewModel {
             setBanner("Pinned anchor on \(anchor).", isError: false)
             await loadPacketDetails(for: packet)
         } catch {
-            setBanner("Pin failed: \(error.localizedDescription)", isError: true)
+            setBanner("Pin failed: \(Self.formatError(error))", isError: true)
         }
     }
 
@@ -297,7 +297,7 @@ final class UniversalReviewModel {
             pendingPatch = patch
             showPatchSheet = true
         } catch {
-            setBanner("Patch preview failed: \(error.localizedDescription)", isError: true)
+            setBanner("Patch preview failed: \(Self.formatError(error))", isError: true)
         }
     }
 
@@ -331,7 +331,7 @@ final class UniversalReviewModel {
             setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
             await loadPacketDetails(for: packet)
         } catch {
-            setBanner("CAS commit failed: \(error.localizedDescription)", isError: true)
+            setBanner("CAS commit failed: \(Self.formatError(error))", isError: true)
         }
     }
 
@@ -356,7 +356,7 @@ final class UniversalReviewModel {
             setBanner(receipt.message, isError: false)
             await loadPacketDetails(for: packet)
         } catch {
-            setBanner("Decision failed: \(error.localizedDescription)", isError: true)
+            setBanner("Decision failed: \(Self.formatError(error))", isError: true)
         }
     }
 
@@ -382,8 +382,9 @@ final class UniversalReviewModel {
             setBanner(receipt.message, isError: !receipt.ok)
             await loadPacketDetails(for: packet)
         } catch {
-            scarStatusText = error.localizedDescription
-            setBanner("Scar promotion failed: \(error.localizedDescription)", isError: true)
+            let formatted = Self.formatError(error)
+            scarStatusText = formatted
+            setBanner("Scar promotion failed: \(formatted)", isError: true)
         }
     }
 
@@ -415,6 +416,14 @@ final class UniversalReviewModel {
     private func setBanner(_ message: String, isError: Bool) {
         statusBanner = message
         statusIsError = isError
+    }
+
+    private static func formatError(_ error: Error) -> String {
+        let presentation = FaberErrorCatalog.describe(error)
+        if let remediation = presentation.remediation, !remediation.isEmpty {
+            return "\(presentation.summary) \(remediation)"
+        }
+        return presentation.summary
     }
 
     private func loadLocalBundledBlades(projectRoot: String?) async -> [BladeManifestV1] {

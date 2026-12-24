@@ -1,12 +1,29 @@
 import Foundation
 
-public enum WireCodecError: Error, Equatable, Sendable {
+public enum WireCodecError: Error, LocalizedError, Equatable, Sendable {
     case incompleteFrame
     case trailingBytes
     case invalidLength
     case payloadTooLarge
     case invalidRPC
     case invalidMediaHeader
+
+    public var errorDescription: String? {
+        switch self {
+        case .incompleteFrame:
+            return "Incomplete wire frame received."
+        case .trailingBytes:
+            return "Unexpected trailing bytes after wire frame."
+        case .invalidLength:
+            return "Invalid wire frame length header."
+        case .payloadTooLarge:
+            return "Wire payload exceeds maximum allowed size."
+        case .invalidRPC:
+            return "Malformed JSON-RPC 2.0 message."
+        case .invalidMediaHeader:
+            return "Malformed media stream frame header."
+        }
+    }
 }
 
 /// Shared stream framing. A partial read leaves the entire buffer untouched.

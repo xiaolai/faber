@@ -5,7 +5,16 @@ import FaberRuntime
 import Foundation
 import Synchronization
 
-enum CheckpointFailure: Error { case resumeUnverified }
+enum CheckpointFailure: Error, LocalizedError {
+    case resumeUnverified
+
+    var errorDescription: String? {
+        switch self {
+        case .resumeUnverified:
+            return "Target resume could not be verified after restore."
+        }
+    }
+}
 
 enum CheckpointOperation: String, Sendable { case snapshot, restore, suspend, resume }
 

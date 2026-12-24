@@ -323,4 +323,64 @@ struct HealthDoctorOnboardingTests {
         #expect(model.allLANMachines.isEmpty)
         #expect(model.machinesDocument.platformConfig(for: .ios).activeMode == .localNative)
     }
+
+    private nonisolated static func emptyScanReport() -> EnvironmentScanReport {
+        EnvironmentScanReport(
+            hostArch: "arm64",
+            diskFreeBytes: 100_000_000_000,
+            memoryCeilingBytes: 16_000_000_000,
+            virtualizationSupported: true,
+            artifacts: [],
+            readyPlatforms: [],
+            partialPlatforms: [],
+            missingPlatforms: [],
+            totalEstimatedDownloadBytes: 0,
+            scannedAt: "2026-12-24T00:00:00Z"
+        )
+    }
+
+    @Test("HealthDoctorModel refreshFast and runSafeFixes succeed while live faberd holds writer.lock")
+    func healthDoctorModelSucceedsWhileDaemonHoldsWriterLease() async throws {
+        let daemonRoot = URL(fileURLWithPath: "/tmp/faber-hdm-lease-\(UUID().uuidString.prefix(8))", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: daemonRoot) }
+        let daemonPaths = DaemonPaths(rootURL: daemonRoot)
+        let service = try FaberDaemonService(paths: daemonPaths)
+        try service.start()
+        defer { service.stop() }
+
+        let model = HealthDoctorModel(
+            daemonPaths: daemonPaths,
+            environmentRunner: { Self.emptyScanReport() },
+            isFixtureBacked: true
+        )
+
+        await model.refreshFast()
+        #expect(model.errorMessage == nil)
+        #expect(model.doctorReport?.layers?.daemonIpcShm?.running == true)
+        #expect(model.doctorReport?.layers?.daemonIpcShm?.writerLeaseOwner == "faberd")
+
+        await model.runSafeFixes()
+        #expect(model.errorMessage == nil)
+        #expect(model.doctorReport?.fixesApplied.contains { $0.id == "preserve-active-daemon-ledger" && $0.applied } == true)
+    }
+
+    @Test("HealthDoctorModel routes thrown Errors through FaberErrorCatalog in plain English")
+    func healthDoctorModelFormatsErrorsViaCatalog() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = HealthDoctorModel(
+            daemonPaths: DaemonPaths(rootURL: dir),
+            doctorRunner: { _ in
+                throw SQLiteLedger.Failure.writerLeaseHeld(path: dir.appendingPathComponent("faber.db").path)
+            },
+            environmentRunner: { Self.emptyScanReport() },
+            isFixtureBacked: true
+        )
+
+        await model.runSafeFixes()
+        let err = try #require(model.errorMessage)
+        #expect(!err.contains("couldn't be completed"))
+        #expect(err.contains("faberd"))
+    }
 }

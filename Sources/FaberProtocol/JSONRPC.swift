@@ -1,9 +1,13 @@
 import Foundation
 
-public struct JSONRPCError: Error, Hashable, Sendable {
+public struct JSONRPCError: Error, LocalizedError, Hashable, Sendable {
     public let code: Int
     public let message: String
     public let data: JSONValue?
+
+    public var errorDescription: String? {
+        message.isEmpty ? "JSON-RPC error \(code)." : message
+    }
 
     public init(code: Int, message: String, data: JSONValue? = nil) {
         self.code = code

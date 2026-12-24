@@ -76,8 +76,10 @@ public struct ReviewV2Engine: Sendable {
         }
     }
 
-    private struct ReviewV2Failure: Error {
+    private struct ReviewV2Failure: Error, LocalizedError {
         let receipt: ReviewV2Receipt
+
+        var errorDescription: String? { receipt.message }
     }
 
     private func openArtifact(_ request: ReviewV2Request) throws -> ReviewV2Receipt {

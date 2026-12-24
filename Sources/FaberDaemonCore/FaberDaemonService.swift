@@ -582,7 +582,7 @@ final class DaemonRouter: Sendable {
                     layer = .all
                 }
                 let doctor = try RuntimeDoctor(paths: paths, ledger: ledger, governor: governor)
-                if options.dir != nil || options.layer != nil {
+                if options.dir != nil || options.layer != nil || (options.fix ?? false) {
                     let report = try doctor.diagnose(DoctorOptions(
                         platform: FaberPlatform(rawValue: raw),
                         layer: layer,
@@ -1128,11 +1128,13 @@ final class DaemonRouter: Sendable {
         let mobile = TargetProvisioner.mobilePlatforms.contains(normalizedPlatform.lowercased())
         var provisioner = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
         let daemonPaths = paths
+        let activeLedger = ledger
+        let activeGovernor = governor
         provisioner.mobile.verify = { candidate in
             guard let platform = FaberPlatform(rawValue: candidate.platform.rawValue) else {
                 return (5, nil, "Unsupported mobile platform.")
             }
-            let report = try RuntimeDoctor(paths: daemonPaths, mobileCandidate: candidate)
+            let report = try RuntimeDoctor(paths: daemonPaths, ledger: activeLedger, governor: activeGovernor, mobileCandidate: candidate)
                 .run(platform: platform, deep: true)
             return (Int(report.exitCode), report.platforms.first?.fingerprint, report.remediation.first)
         }

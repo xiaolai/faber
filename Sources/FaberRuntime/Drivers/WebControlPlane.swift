@@ -2,9 +2,16 @@ import FaberProtocol
 import Foundation
 import os
 
-public enum ControlPlaneError: Error, Equatable, Sendable {
+public enum ControlPlaneError: Error, LocalizedError, Equatable, Sendable {
     case unavailable(String)
     case usage(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unavailable(let message), .usage(let message):
+            return message
+        }
+    }
 }
 
 public struct WebTargetSlot: Sendable, Equatable {

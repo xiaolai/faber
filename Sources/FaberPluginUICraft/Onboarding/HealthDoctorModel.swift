@@ -759,6 +759,14 @@ final class HealthDoctorModel {
         }
     }
 
+    private static func formatError(_ error: Error, platform: FaberPlatform? = nil) -> String {
+        let presentation = FaberErrorCatalog.describe(error, platform: platform)
+        if let remediation = presentation.remediation, !remediation.isEmpty {
+            return "\(presentation.summary) \(remediation)"
+        }
+        return presentation.summary
+    }
+
     func refreshFast(projectDir: String? = nil) async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -785,7 +793,7 @@ final class HealthDoctorModel {
                 await inspectProject(at: projectDir)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -804,7 +812,7 @@ final class HealthDoctorModel {
             doctorReport = report
             statusMessage = "Deep probe completed (\(report.coverage["verified"] ?? 0)/\(report.platforms.count) verified)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
             statusMessage = nil
         }
     }
@@ -826,7 +834,7 @@ final class HealthDoctorModel {
                 ? "No safe fixes were needed."
                 : "Applied \(appliedCount) safe fix\(appliedCount == 1 ? "" : "es")."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -878,7 +886,7 @@ final class HealthDoctorModel {
                 statusMessage = "\(platform.displayTitle): \(Self.humanStatusLabel(match.status))."
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error, platform: platform)
         }
     }
 
@@ -979,7 +987,7 @@ final class HealthDoctorModel {
             }
             statusMessage = "\(platform.displayTitle) switched to \(mode.displayTitle(for: platform))."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error, platform: platform)
         }
     }
 
@@ -1029,7 +1037,7 @@ final class HealthDoctorModel {
                 await pairHost(host: host, platforms: platforms.map(\.rawValue), installHelpers: true)
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1042,7 +1050,7 @@ final class HealthDoctorModel {
             configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
             statusMessage = "Removed machine '\(id)' from machines.json."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1061,7 +1069,7 @@ final class HealthDoctorModel {
             if !isFixtureBacked { reloadMachines() }
             statusMessage = "\(target): \(report.status) — \(report.detail)"
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1086,7 +1094,7 @@ final class HealthDoctorModel {
             syncDraftsFromDocument(updated.document)
             statusMessage = "Saved \(platform.displayTitle) provision settings to machines.json."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error, platform: platform)
         }
     }
 
@@ -1199,7 +1207,7 @@ final class HealthDoctorModel {
             reloadConfiguredRunners()
             statusMessage = "Removed remote runner for \(platform.rawValue.capitalized)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error, platform: FaberPlatform(rawValue: platform.rawValue))
         }
     }
 
@@ -1242,7 +1250,7 @@ final class HealthDoctorModel {
             aiConfigured = payload.configured
             statusMessage = "Configured optional local AI provider '\(candidate.id)'."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1273,7 +1281,7 @@ final class HealthDoctorModel {
             aiConfigured = payload.configured
             statusMessage = "Saved cloud AI provider (API key stored in macOS Keychain)."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1296,7 +1304,7 @@ final class HealthDoctorModel {
                     : (probe.capabilities.probeNote ?? "Provider unreachable.")
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1309,7 +1317,7 @@ final class HealthDoctorModel {
             aiConfigured = payload.configured
             statusMessage = "Removed AI provider '\(id)' and deleted any Keychain key."
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1341,7 +1349,7 @@ final class HealthDoctorModel {
             }.value
             projectReport = report
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 
@@ -1362,7 +1370,7 @@ final class HealthDoctorModel {
             onProjectFixed?()
             await refreshFast(projectDir: repoPath)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = Self.formatError(error)
         }
     }
 }

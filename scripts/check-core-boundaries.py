@@ -59,6 +59,8 @@ LONG_LIVED_PROCESS_ALLOWLIST = {
 STARTER_PATTERN = re.compile(r"com\.example\.starter|Starter\.exe|Faber Starter")
 # Wave 3 Anti-Regression Gate #4: single FaberVersion.current constant across Sources/.
 VERSION_LITERAL_PATTERN = re.compile(r'"0\.5\.')
+# Gate #8: banned unlocalized Error types in Sources/ (every Error enum/struct/class must conform to LocalizedError).
+ERROR_DECL_PATTERN = re.compile(r"\b(enum|struct|class)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^{\n]+)")
 
 RATTLE_DEP = re.compile(r"\b(?:rattle|antt)\b", re.IGNORECASE)
 FORBIDDEN_BRIDGES = ("core/bridge", "core/kernel-bridge", "core/plugin-bridge")
@@ -69,7 +71,8 @@ violations = []
 # 1. Swift static rules.
 for source in sorted((root / "Sources").rglob("*.swift")):
     rel = source.relative_to(root).as_posix()
-    for n, line in enumerate(source.read_text().splitlines(), 1):
+    text = source.read_text()
+    for n, line in enumerate(text.splitlines(), 1):
         if line.lstrip().startswith("//"):
             continue
         for reason, pattern in rules.items():
@@ -88,6 +91,15 @@ for source in sorted((root / "Sources").rglob("*.swift")):
                 violations.append(f"{rel}:{n} raw Process() outside SafeSubprocess.swift")
         if STARTER_PATTERN.search(line):
             violations.append(f"{rel}:{n} starter remnant in production Swift source")
+        if m := ERROR_DECL_PATTERN.search(line):
+            kind, type_name, conformances = m.group(1), m.group(2), m.group(3)
+            conformance_parts = [c.strip() for c in conformances.split(",")]
+            if "Error" in conformance_parts and "LocalizedError" not in conformance_parts:
+                ext_pattern = re.compile(rf"\bextension\s+{re.escape(type_name)}\s*:[^{{\n]*\bLocalizedError\b")
+                if not ext_pattern.search(text):
+                    violations.append(
+                        f"{rel}:{n} Gate #8: {kind} {type_name} conforms to Error without LocalizedError"
+                    )
 
 # 1b. Rust anti-starter lint (core/**/src/ outside #[cfg(test)] test fixtures).
 for rs_file in sorted((root / "core").rglob("src/**/*.rs")):

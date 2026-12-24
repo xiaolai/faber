@@ -18,9 +18,13 @@ struct DesignCommand: Equatable, Sendable {
 enum DesignCommands {
     /// Preserves domain errors (e.g. `UNSUPPORTED`, `INVALID_INPUT`) thrown during CLI request construction
     /// so `CLIRunner` emits the exact `DesignReceipt` code and exit code matching MCP.
-    struct ParseDomainError: Error, Sendable {
+    struct ParseDomainError: Error, LocalizedError, Sendable {
         let op: DesignOp
         let error: DesignContractError
+
+        var errorDescription: String? {
+            error.errorDescription ?? "Invalid design command options for '\(op.rawValue)'."
+        }
     }
 
     /// Test-only hook for injecting stdin bytes when exercising `--request -` without spawning a subprocess.

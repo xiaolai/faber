@@ -67,12 +67,28 @@ public final class SQLiteLedger: @unchecked Sendable {
         public var diskReservedBytes: UInt64 = 0
     }
 
-    public enum Failure: Error {
+    public enum Failure: Error, LocalizedError {
         case sqlite(String)
         case invalidSession
         case corruptRecord
         case readOnly
         case writerLeaseHeld(path: String)
+
+        public var errorDescription: String? {
+            switch self {
+            case .sqlite(let detail):
+                return detail
+            case .invalidSession:
+                return "Session does not exist or is no longer active."
+            case .corruptRecord:
+                return "Stored ledger record is corrupt or unreadable."
+            case .readOnly:
+                return "Cannot modify a read-only ledger handle; route mutations through faberd."
+            case .writerLeaseHeld(let path):
+                let name = URL(fileURLWithPath: path).lastPathComponent
+                return "Another Faber daemon already holds the SQLite writer lease for \(name)."
+            }
+        }
     }
 
     public let readOnly: Bool

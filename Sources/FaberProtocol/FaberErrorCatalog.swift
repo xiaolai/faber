@@ -91,6 +91,17 @@ public enum FaberErrorCatalog {
         return labels.joined(separator: ", ")
     }
 
+    /// Translates any Swift `Error` into a user-facing presentation, preferring `LocalizedError.errorDescription`.
+    public static func describe(
+        _ error: Error,
+        platform: FaberPlatform? = nil,
+        code: Int? = nil
+    ) -> FaberErrorPresentation {
+        let raw = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        let resolvedCode = code ?? (error as? JSONRPCError)?.code
+        return describe(raw, platform: platform, code: resolvedCode)
+    }
+
     /// Translates a raw error string (and optional RPC error code / platform) into a user-facing presentation.
     public static func describe(
         _ rawMessage: String,
@@ -251,7 +262,20 @@ public enum FaberErrorCatalog {
             )
         }
 
-        // 10. Default fallback with scrubbed technical details
+        // 10. Active daemon writer lease contention
+        if lower.contains("writer lease") || lower.contains("writer.lock") || lower.contains("writerleaseheld") {
+            return FaberErrorPresentation(
+                code: "WRITER_LEASE_HELD",
+                title: "Daemon owns active ledger",
+                summary: "The background daemon (faberd) currently holds the database writer lease.",
+                remediation: "Retry through faberd or use read-only diagnostics.",
+                commandHint: "\(FaberRuntimeProfile.current.cliName) status --json",
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+
+        // 11. Default fallback with scrubbed technical details
         return FaberErrorPresentation(
             code: code.map(String.init) ?? "RUNTIME_ERROR",
             title: "\(platformLabel) reported an issue",

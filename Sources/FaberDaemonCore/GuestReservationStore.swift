@@ -149,13 +149,30 @@ public final class GuestReservationStore: @unchecked Sendable {
         }
     }
 
-    public enum Failure: Error, Equatable {
+    public enum Failure: Error, LocalizedError, Equatable {
         case sqlite(String)
         case capacityInsufficient(String)
         case staleStopReceipt
         case notFound(String)
         case invalidRecord(String)
         case foregroundContended(host: String, guest: String, holderLeaseId: String?)
+
+        public var errorDescription: String? {
+            switch self {
+            case .sqlite(let detail):
+                return detail
+            case .capacityInsufficient(let reason):
+                return reason
+            case .staleStopReceipt:
+                return "Guest stop receipt is stale and no longer matches the active reservation."
+            case .notFound(let id):
+                return "Guest reservation '\(id)' was not found."
+            case .invalidRecord(let detail):
+                return "Invalid guest reservation record: \(detail)"
+            case .foregroundContended(let host, let guest, _):
+                return "Foreground guest '\(guest)' on '\(host)' is already held by another active lease."
+            }
+        }
     }
 
     public enum PromotionOutcome: Equatable, Sendable {

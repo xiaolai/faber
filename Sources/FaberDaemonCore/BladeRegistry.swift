@@ -105,11 +105,24 @@ public final class BladeWorkerPool: @unchecked Sendable {
         }
     }
 
-    private enum TransportFailure: Error {
+    private enum TransportFailure: Error, LocalizedError {
         case brokenPipe(String)
         case timedOut
         case processExited(String)
         case invalidPayload(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .brokenPipe(let detail):
+                return detail.isEmpty ? "Blade worker pipe closed unexpectedly." : "Blade worker pipe closed: \(detail)"
+            case .timedOut:
+                return "Blade worker timed out before completing the request."
+            case .processExited(let detail):
+                return detail.isEmpty ? "Blade worker exited unexpectedly." : "Blade worker exited: \(detail)"
+            case .invalidPayload(let detail):
+                return detail.isEmpty ? "Blade worker returned an invalid JSON-RPC payload." : "Invalid blade payload: \(detail)"
+            }
+        }
     }
 
     public let idleTimeoutSeconds: TimeInterval
