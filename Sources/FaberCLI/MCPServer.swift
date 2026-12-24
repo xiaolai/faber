@@ -434,6 +434,9 @@ enum MCPServer {
                 throw MCPDispatchError("Unsupported faber_doctor op '\(op)'.")
             }
 
+        case "faber_onboard":
+            return try buildOnboardCommand(arguments)
+
         case "faber_target":
             return try buildTargetCommand(arguments)
 

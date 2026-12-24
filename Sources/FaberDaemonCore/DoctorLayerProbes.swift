@@ -789,7 +789,7 @@ extension RuntimeDoctor {
     // MARK: - Layer 3: LAN/SSH Runners & Warm Helpers
 
     func probeLANRunnersLayer(platformFilter: FaberPlatform?) -> (DoctorLANRunnersLayer, [FaberPlatform: DoctorPlatformReport]) {
-        let configURL = paths.runnersConfigURL
+        let configURL = paths.effectiveRunnerConfigURL
         let configExists = FileManager.default.fileExists(atPath: configURL.path)
         let registry: RunnerProfileRegistry
         do {
@@ -800,7 +800,7 @@ extension RuntimeDoctor {
                     configPath: configURL.path,
                     configExists: configExists,
                     configValid: false,
-                    configError: "Invalid runners.json: \(error.localizedDescription)",
+                    configError: "Invalid machine config: \(error.localizedDescription)",
                     configured: 0,
                     reachable: 0,
                     warmHelpers: []

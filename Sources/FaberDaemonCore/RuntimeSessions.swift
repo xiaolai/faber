@@ -167,7 +167,7 @@ struct RuntimeSessions: SessionRuntime {
             sessionsFileURL: sessionsURL,
             customAdapters: adapters,
             runnerRegistry: selectedRunners,
-            runnersConfigURL: paths.runnersConfigURL
+            runnersConfigURL: paths.effectiveRunnerConfigURL
         )
     }
 

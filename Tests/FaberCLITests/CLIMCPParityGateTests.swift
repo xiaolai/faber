@@ -67,8 +67,8 @@ struct CLIMCPParityGateTests {
         // Every mapped MCP tool name must exist in toolDefinitions().
         let toolNames = Set(MCPServer.toolDefinitions().compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPToolRegistry.orthogonalToolNames))
-        #expect(MCPToolRegistry.legacyMacToolNames.count == 14)
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 18)
+        #expect(MCPToolRegistry.legacyMacToolNames.count == 15)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
         for (cliCmd, mcpTool) in MCPToolRegistry.cliToMCPToolMap {
             #expect(toolNames.contains(mcpTool), "CLI '\(cliCmd)' maps to unknown MCP tool '\(mcpTool)'")
         }
@@ -83,14 +83,14 @@ struct CLIMCPParityGateTests {
 
     @Test("(command, op) parity maps every design op to its exact MCP tool and enum across all 3 build profiles")
     func designCommandOpParityAndBuildProfiles() throws {
-        // 1. Mac design disabled -> exact 14 legacy tools
+        // 1. Mac design disabled -> exact 15 legacy tools (incl. Caesar-approved dedicated faber_onboard)
         let disabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignDisabled)
-        #expect(disabledTools.count == 14)
+        #expect(disabledTools.count == 15)
         #expect(disabledTools.compactMap { $0["name"] as? String } == MCPToolRegistry.legacyMacToolNames)
 
-        // 2. Default Mac catalog includes 14 legacy, 2 design and 2 review tools.
+        // 2. Default Mac catalog includes 15 legacy (incl. faber_onboard), 2 design and 2 review tools.
         let enabledTools = MCPToolRegistry.toolDefinitions(profile: .macDesignEnabled, includeOutputSchema: true)
-        #expect(enabledTools.count == 18)
+        #expect(enabledTools.count == 19)
         let byName = Dictionary(uniqueKeysWithValues: enabledTools.compactMap { def -> (String, [String: Any])? in
             guard let name = def["name"] as? String else { return nil }
             return (name, def)

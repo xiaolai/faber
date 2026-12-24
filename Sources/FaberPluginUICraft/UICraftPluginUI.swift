@@ -222,8 +222,18 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public func openOnboardingHealth() {
+        let envTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"]
+            .flatMap { HealthDoctorTab(rawValue: $0) }
+        if let expandRaw = ProcessInfo.processInfo.environment["FABER_EXPAND_PROVISION"],
+           !expandRaw.isEmpty {
+            let platforms = expandRaw.split(separator: ",").compactMap {
+                FaberPlatform(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+            }
+            viewModel.healthModel.expandedProvisionPlatforms.formUnion(platforms)
+        }
+        let targetTab = envTab ?? (viewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors)
         viewModel.healthModel.open(
-            tab: viewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors,
+            tab: targetTab,
             projectDir: viewModel.projectURL?.path
         )
     }

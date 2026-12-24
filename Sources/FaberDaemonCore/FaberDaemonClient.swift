@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import FaberProtocol
+import FaberRuntime
 
 public struct DaemonPaths: Sendable, Equatable {
     public static var standard: DaemonPaths {
@@ -23,9 +24,27 @@ public struct DaemonPaths: Sendable, Equatable {
         }
         return databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json", isDirectory: false)
     }
+    /// Canonical centralized `machines.json` path delegated strictly to `FaberEnvironment`.
+    public var machinesConfigURL: URL {
+        FaberEnvironment.current.machinesConfigURL(forDataDir: rootURL)
+    }
+
     /// Canonical `runners.json` path delegated strictly to `FaberEnvironment` (no 3-way split).
     public var runnersConfigURL: URL {
         FaberEnvironment.current.runnersConfigURL(forDataDir: rootURL)
+    }
+
+    /// Authoritative machine/runner configuration file URL for this `DaemonPaths`.
+    /// Prefers `machines.json` when present or on the standard profile (when `FABER_RUNNERS_CONFIG_PATH`
+    /// is unset), while preserving explicit `runners.json` overrides for isolated tests.
+    public var effectiveRunnerConfigURL: URL {
+        if FileManager.default.fileExists(atPath: machinesConfigURL.path) {
+            return machinesConfigURL
+        }
+        if self == .standard && MachinesRegistry.usesMachinesStoreForDefaultRunnersPath() {
+            return machinesConfigURL
+        }
+        return runnersConfigURL
     }
     public var artifactsURL: URL { rootURL.appendingPathComponent("artifacts/sha256", isDirectory: true) }
     public var logsURL: URL { rootURL.appendingPathComponent("logs", isDirectory: true) }

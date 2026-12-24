@@ -20,8 +20,8 @@ enum HealthDoctorTab: String, CaseIterable, Identifiable, Hashable, Sendable {
     var title: String {
         switch self {
         case .daemon: "Health & Daemon"
-        case .localVMs: "Local VMs"
-        case .lanHelpers: "LAN & Helpers"
+        case .localVMs: "Machines & VMs"
+        case .lanHelpers: "LAN & SSH"
         case .aiProviders: "AI Providers"
         case .projectErrors: "Project & Errors"
         }
@@ -30,7 +30,7 @@ enum HealthDoctorTab: String, CaseIterable, Identifiable, Hashable, Sendable {
     var shortTitle: String {
         switch self {
         case .daemon: "Daemon"
-        case .localVMs: "Local VMs"
+        case .localVMs: "Machines"
         case .lanHelpers: "LAN"
         case .aiProviders: "AI"
         case .projectErrors: "Project"
@@ -300,6 +300,26 @@ final class HealthDoctorModel {
     var statusMessage: String?
     var errorMessage: String?
 
+    // Tab 2 & 3: Centralized ~/.faber/machines.json Management & Provisioning
+    var machinesDocument: MachinesConfigDocument = .defaultDocument()
+    var machinesMigratedFrom: String?
+    var copiedMachinesPath: Bool = false
+    var testingMachineTargets: Set<String> = []
+    var machineTestReports: [String: MachinesTestReport] = [:]
+    var expandedProvisionPlatforms: Set<FaberPlatform> = []
+    var provisionDrafts: [FaberPlatform: MachineProvisionSettings] = [:]
+    var provisioningPlatform: FaberPlatform?
+    var lastProvisionReceipt: TargetProvisionReceipt?
+
+    // Add LAN Machine Form (persists directly to machines.json)
+    var newMachineID: String = ""
+    var newMachineName: String = ""
+    var newMachineHost: String = ""
+    var newMachinePlatforms: Set<FaberPlatform> = [.macos]
+    var newMachineNotes: String = ""
+    var newMachineInstallHelper: Bool = false
+    var newMachineSetActive: Bool = true
+
     // Tab 3: LAN & Helpers
     var discoveredPeers: [DiscoveredPeer] = []
     var configuredRunners: [LivePlatform: RunnerProfile] = [:]
@@ -331,6 +351,7 @@ final class HealthDoctorModel {
 
     // Injected Dependencies
     @ObservationIgnored let daemonPaths: DaemonPaths
+    @ObservationIgnored let machinesConfigURL: URL
     @ObservationIgnored let runnersConfigURL: URL
     @ObservationIgnored let aiService: AIProviderService
     @ObservationIgnored private let doctorRunner: DoctorRunner
@@ -338,12 +359,15 @@ final class HealthDoctorModel {
     @ObservationIgnored private let lanDiscoveryRunner: LANDiscoveryRunner
     @ObservationIgnored private let pairRunner: PairRunner
     @ObservationIgnored private let projectRunner: ProjectRunner
+    @ObservationIgnored private let machineTestRunner: @Sendable (String, URL) throws -> MachinesTestReport
+    @ObservationIgnored private let provisionRunner: @Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt
     @ObservationIgnored private let saveOnboardingState: @Sendable (OnboardingState) throws -> Void
     @ObservationIgnored private let isFixtureBacked: Bool
     @ObservationIgnored var onProjectFixed: (() -> Void)?
 
     init(
         daemonPaths: DaemonPaths = .fromEnvironment(),
+        machinesConfigURL: URL? = nil,
         runnersConfigURL: URL? = nil,
         aiService: AIProviderService? = nil,
         doctorRunner: DoctorRunner? = nil,
@@ -351,13 +375,18 @@ final class HealthDoctorModel {
         lanDiscoveryRunner: LANDiscoveryRunner? = nil,
         pairRunner: PairRunner? = nil,
         projectRunner: ProjectRunner? = nil,
+        machineTestRunner: (@Sendable (String, URL) throws -> MachinesTestReport)? = nil,
+        provisionRunner: (@Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt)? = nil,
         saveOnboardingState: (@Sendable (OnboardingState) throws -> Void)? = nil,
         initialState: OnboardingState? = nil,
         initialReport: DoctorReport? = nil,
+        initialMachines: MachinesConfigDocument? = nil,
         allowHostWindow: Bool = ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1",
         isFixtureBacked: Bool = false
     ) {
         self.daemonPaths = daemonPaths
+        let resolvedMachinesURL = (machinesConfigURL ?? daemonPaths.machinesConfigURL).standardizedFileURL
+        self.machinesConfigURL = resolvedMachinesURL
         let resolvedRunnersURL = runnersConfigURL ?? OnboardingService.resolvedRunnersConfigURL(for: daemonPaths)
         self.runnersConfigURL = resolvedRunnersURL
         let resolvedAIService = aiService ?? AIProviderService(daemonRoot: daemonPaths.rootURL)
@@ -374,10 +403,28 @@ final class HealthDoctorModel {
             return LANDiscoveryService().discover(options: options)
         }
         self.pairRunner = pairRunner ?? { request in
-            RemotePairingService(runnersConfigURL: resolvedRunnersURL).pair(request)
+            RemotePairingService(
+                runnersConfigURL: daemonPaths.runnersConfigURL,
+                machinesConfigURL: resolvedMachinesURL
+            ).pair(request)
         }
         self.projectRunner = projectRunner ?? { repoPath, repair in
             try FaberProjectCLIClient.runProject(repoPath: repoPath, repair: repair)
+        }
+        self.machineTestRunner = machineTestRunner ?? { target, configURL in
+            try MachinesRegistry.testTarget(target, at: configURL)
+        }
+        self.provisionRunner = provisionRunner ?? { platform, settings, execute, configURL in
+            let provisioner = TargetProvisioner(
+                runnersConfigURL: daemonPaths.runnersConfigURL,
+                machinesConfigURL: configURL
+            )
+            return provisioner.provision(
+                platform: platform.rawValue,
+                name: settings.vmName,
+                fromLan: settings.goldenCacheHost,
+                execute: execute
+            )
         }
         self.saveOnboardingState = saveOnboardingState ?? { state in
             _ = try OnboardingStateStore.save(state, paths: daemonPaths)
@@ -389,6 +436,15 @@ final class HealthDoctorModel {
         self.onboardingState = persisted
         self.dismissedBanner = persisted?.dismissedBanner ?? false
         self.doctorReport = initialReport
+        if let initialMachines {
+            self.machinesDocument = initialMachines
+            self.syncDraftsFromDocument(initialMachines)
+            if initialMachines.platformConfig(for: .macos).activeMode == .hostWindowOptIn {
+                self.allowHostWindow = true
+            }
+        } else {
+            self.syncDraftsFromDocument(self.machinesDocument)
+        }
         if !isFixtureBacked {
             reloadConfiguredRunners()
             reloadAIConfig()
@@ -843,11 +899,241 @@ final class HealthDoctorModel {
         }
     }
 
-    // MARK: - Tab 3: LAN & Helpers
+    // MARK: - Tab 2 & 3: Centralized machines.json Management
+
+    private func syncDraftsFromDocument(_ doc: MachinesConfigDocument) {
+        var drafts: [FaberPlatform: MachineProvisionSettings] = [:]
+        for platform in FaberPlatform.allCases {
+            drafts[platform] = doc.platformConfig(for: platform).provision
+        }
+        provisionDrafts = drafts
+    }
+
+    func lanMachines(for platform: FaberPlatform) -> [MachineEntry] {
+        machinesDocument.machines.filter { $0.kind == .lanSSH && $0.platforms.contains(platform) }
+    }
+
+    var allLANMachines: [MachineEntry] {
+        machinesDocument.machines.filter { $0.kind == .lanSSH }.sorted { $0.id < $1.id }
+    }
+
+    func provisionDraft(for platform: FaberPlatform) -> MachineProvisionSettings {
+        provisionDrafts[platform] ?? machinesDocument.platformConfig(for: platform).provision
+    }
+
+    func updateProvisionDraft(for platform: FaberPlatform, _ mutate: (inout MachineProvisionSettings) -> Void) {
+        var copy = provisionDraft(for: platform)
+        mutate(&copy)
+        provisionDrafts[platform] = copy
+    }
+
+    func reloadMachines() {
+        let registry = MachinesRegistry.loadOrDefault(from: machinesConfigURL)
+        machinesDocument = registry.document
+        machinesMigratedFrom = registry.migratedFrom
+        syncDraftsFromDocument(registry.document)
+        configuredRunners = registry.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+        if registry.document.platformConfig(for: .macos).activeMode == .hostWindowOptIn {
+            allowHostWindow = true
+        } else {
+            allowHostWindow = ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1"
+        }
+    }
 
     func reloadConfiguredRunners() {
+        if !isFixtureBacked {
+            reloadMachines()
+            return
+        }
         let registry = RunnerProfileRegistry.loadOrDefault(from: runnersConfigURL)
         configuredRunners = registry.profiles.filter { $0.value.transport == .ssh }
+    }
+
+    func setPlatformMode(
+        _ platform: FaberPlatform,
+        mode: MachineConnectionMode,
+        host: String? = nil,
+        vmName: String? = nil,
+        machineId: String? = nil
+    ) {
+        errorMessage = nil
+        do {
+            if mode == .lanSSH, host == nil, machineId == nil,
+               lanMachines(for: platform).isEmpty {
+                errorMessage = "Add a LAN SSH machine for \(platform.displayTitle) in the LAN & SSH tab first."
+                return
+            }
+            let updated = try MachinesRegistry.usePlatformMode(
+                platform: platform,
+                mode: mode,
+                host: host,
+                vmName: vmName,
+                machineId: machineId,
+                at: machinesConfigURL
+            )
+            machinesDocument = updated.document
+            syncDraftsFromDocument(updated.document)
+            configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+            if platform == .macos {
+                allowHostWindow = (mode == .hostWindowOptIn)
+            }
+            statusMessage = "\(platform.displayTitle) switched to \(mode.displayTitle(for: platform))."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func addLANMachine() async {
+        let host = newMachineHost.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !host.isEmpty else {
+            errorMessage = "Enter an SSH host alias or user@host."
+            return
+        }
+        let rawID = newMachineID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let machineID = rawID.isEmpty
+            ? MachinesRegistry.sanitizedMachineID(from: host, existing: Set(machinesDocument.machines.map(\.id)))
+            : rawID
+        let displayName = newMachineName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let platforms = Array(newMachinePlatforms).sorted { $0.rawValue < $1.rawValue }
+        guard !platforms.isEmpty else {
+            errorMessage = "Select at least one platform for this LAN machine."
+            return
+        }
+        let entry = MachineEntry(
+            id: machineID,
+            name: displayName.isEmpty ? host : displayName,
+            kind: .lanSSH,
+            platforms: platforms,
+            host: host,
+            transport: "ssh",
+            enabled: true,
+            notes: newMachineNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : newMachineNotes
+        )
+        errorMessage = nil
+        do {
+            let updated = try MachinesRegistry.addMachine(
+                entry,
+                setActiveForPlatforms: newMachineSetActive,
+                at: machinesConfigURL
+            )
+            machinesDocument = updated.document
+            syncDraftsFromDocument(updated.document)
+            configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+            let shouldInstall = newMachineInstallHelper
+            newMachineID = ""
+            newMachineName = ""
+            newMachineHost = ""
+            newMachineNotes = ""
+            statusMessage = "Saved LAN machine '\(entry.id)' to machines.json."
+            if shouldInstall {
+                await pairHost(host: host, platforms: platforms.map(\.rawValue), installHelpers: true)
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeMachine(id: String) {
+        errorMessage = nil
+        do {
+            let updated = try MachinesRegistry.removeMachine(id: id, at: machinesConfigURL)
+            machinesDocument = updated.document
+            syncDraftsFromDocument(updated.document)
+            configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+            statusMessage = "Removed machine '\(id)' from machines.json."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func testMachine(target: String) async {
+        guard !testingMachineTargets.contains(target) else { return }
+        testingMachineTargets.insert(target)
+        errorMessage = nil
+        defer { testingMachineTargets.remove(target) }
+        let runner = machineTestRunner
+        let url = machinesConfigURL
+        do {
+            let report = try await Task.detached(priority: .userInitiated) {
+                try runner(target, url)
+            }.value
+            machineTestReports[target] = report
+            if !isFixtureBacked { reloadMachines() }
+            statusMessage = "\(target): \(report.status) — \(report.detail)"
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func saveProvisionSettings(for platform: FaberPlatform) {
+        errorMessage = nil
+        let draft = provisionDraft(for: platform)
+        do {
+            let patch = MachineProvisionPatch(
+                vmName: draft.vmName ?? "",
+                imageRef: draft.imageRef ?? "",
+                goldenCacheHost: draft.goldenCacheHost ?? "",
+                goldenCachePath: draft.goldenCachePath ?? "",
+                goldenSHA256: draft.goldenSHA256 ?? "",
+                virtioDriversPath: draft.virtioDriversPath ?? "",
+                cpuCores: draft.cpuCores,
+                memoryGB: draft.memoryGB,
+                diskGB: draft.diskGB,
+                autoPullFromLAN: draft.autoPullFromLAN
+            )
+            let updated = try MachinesRegistry.updateProvision(platform: platform, patch: patch, at: machinesConfigURL)
+            machinesDocument = updated.document
+            syncDraftsFromDocument(updated.document)
+            statusMessage = "Saved \(platform.displayTitle) provision settings to machines.json."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func runProvision(for platform: FaberPlatform, execute: Bool) async {
+        guard provisioningPlatform == nil else { return }
+        saveProvisionSettings(for: platform)
+        guard errorMessage == nil else { return }
+        provisioningPlatform = platform
+        defer { provisioningPlatform = nil }
+        let settings = provisionDraft(for: platform)
+        let runner = provisionRunner
+        let url = machinesConfigURL
+        let receipt = await Task.detached(priority: .userInitiated) {
+            runner(platform, settings, execute, url)
+        }.value
+        lastProvisionReceipt = receipt
+        if execute, receipt.exitCode == 0 {
+            let now = ISO8601DateFormatter().string(from: Date())
+            _ = try? MachinesRegistry.updateProvision(
+                platform: platform,
+                patch: MachineProvisionPatch(lastProvisionedAt: now, lastVerifiedAt: now, lastVerifiedStatus: receipt.status),
+                at: machinesConfigURL
+            )
+            if !isFixtureBacked { reloadMachines() }
+        }
+        statusMessage = "\(platform.displayTitle) provision (\(execute ? "execute" : "dry-run")): \(receipt.status)."
+    }
+
+    func copyMachinesConfigPath() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(machinesConfigURL.path, forType: .string)
+        copiedMachinesPath = true
+        statusMessage = "Copied machines.json path."
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: HealthDoctorMetrics.copyFeedbackDurationNs)
+            copiedMachinesPath = false
+        }
+    }
+
+    func revealMachinesConfigInFinder() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: machinesConfigURL.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([machinesConfigURL])
+        } else {
+            let parent = machinesConfigURL.deletingLastPathComponent()
+            NSWorkspace.shared.open(parent)
+        }
     }
 
     func scanLANPeers() async {
@@ -895,6 +1181,12 @@ final class HealthDoctorModel {
     }
 
     func removeRunner(platform: LivePlatform) {
+        if let faberPlat = FaberPlatform(rawValue: platform.rawValue),
+           let selectedID = machinesDocument.platformConfig(for: faberPlat).selectedMachineId,
+           machinesDocument.machine(id: selectedID)?.kind == .lanSSH {
+            removeMachine(id: selectedID)
+            return
+        }
         do {
             var runners: [String: RunnerProfileEntry] = [:]
             if FileManager.default.fileExists(atPath: runnersConfigURL.path),

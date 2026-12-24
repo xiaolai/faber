@@ -37,6 +37,10 @@ public enum FaberPaths: Sendable {
         FaberEnvironment.current.onboardingStateURL
     }
 
+    public static var machinesConfigURL: URL {
+        FaberEnvironment.current.machinesConfigURL
+    }
+
     public static var runnersConfigURL: URL {
         FaberEnvironment.current.runnersConfigURL
     }
@@ -130,6 +134,11 @@ public enum FaberPaths: Sendable {
     /// Explicit `$FABER_LIVE_SESSIONS_PATH` override if present and non-empty.
     public static var envLiveSessionsFileURL: URL? {
         nonEmptyEnv("FABER_LIVE_SESSIONS_PATH").map { URL(fileURLWithPath: $0).standardizedFileURL }
+    }
+
+    /// Explicit `$FABER_MACHINES_CONFIG_PATH` override if present and non-empty.
+    public static var envMachinesConfigURL: URL? {
+        nonEmptyEnv("FABER_MACHINES_CONFIG_PATH").map { URL(fileURLWithPath: $0).standardizedFileURL }
     }
 
     /// Explicit `$FABER_RUNNERS_CONFIG_PATH` override if present and non-empty.

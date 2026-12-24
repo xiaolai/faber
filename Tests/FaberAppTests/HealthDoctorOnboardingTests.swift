@@ -278,4 +278,49 @@ struct HealthDoctorOnboardingTests {
         #expect(calls[0].1 == true)
         #expect(model.projectReport?.wroteFile == true)
     }
+
+    @Test("HealthDoctorModel switches connection modes, manages LAN machines, and saves provision settings")
+    func machinesManagementAndProvisionPersistence() async throws {
+        let dir = try Self.makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let machinesURL = dir.appendingPathComponent("machines.json")
+        let model = HealthDoctorModel(
+            daemonPaths: DaemonPaths(rootURL: dir),
+            machinesConfigURL: machinesURL,
+            initialReport: Self.sampleReport(),
+            isFixtureBacked: true
+        )
+
+        model.newMachineID = "mini-gui-test"
+        model.newMachineName = "GUI Test Mini"
+        model.newMachineHost = "mini-gui.example.test"
+        model.newMachinePlatforms = [.macos, .ios]
+        model.newMachineSetActive = true
+        await model.addLANMachine()
+
+        #expect(model.allLANMachines.contains { $0.id == "mini-gui-test" })
+        #expect(model.machinesDocument.platformConfig(for: .macos).activeMode == .lanSSH)
+        #expect(model.machinesDocument.resolvedSSHHost(for: .macos) == "mini-gui.example.test")
+
+        model.setPlatformMode(.macos, mode: .localVM, vmName: "faber-macos-ui")
+        #expect(model.machinesDocument.platformConfig(for: .macos).activeMode == .localVM)
+        #expect(model.machinesDocument.platformConfig(for: .macos).provision.vmName == "faber-macos-ui")
+
+        model.updateProvisionDraft(for: .windows) { draft in
+            draft.virtioDriversPath = "/drivers/virtio-arm64.iso"
+            draft.goldenCacheHost = "cache.example.test"
+            draft.cpuCores = 6
+        }
+        model.saveProvisionSettings(for: .windows)
+
+        let reloaded = try MachinesRegistry.load(from: machinesURL)
+        #expect(reloaded.document.platformConfig(for: .windows).provision.virtioDriversPath == "/drivers/virtio-arm64.iso")
+        #expect(reloaded.document.platformConfig(for: .windows).provision.goldenCacheHost == "cache.example.test")
+        #expect(reloaded.document.platformConfig(for: .windows).provision.cpuCores == 6)
+
+        model.removeMachine(id: "mini-gui-test")
+        #expect(model.allLANMachines.isEmpty)
+        #expect(model.machinesDocument.platformConfig(for: .ios).activeMode == .localNative)
+    }
 }

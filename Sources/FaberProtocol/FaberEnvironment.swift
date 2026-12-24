@@ -130,6 +130,7 @@ public struct FaberEnvironment: Equatable, Sendable {
     public let iconCompareStateURL: URL
     public let studioSessionDir: URL
     public let appleIconCacheDir: URL
+    public let machinesConfigURL: URL
     public let runnersConfigURL: URL
     public let aiProvidersURL: URL
     public let bladesDir: URL
@@ -332,6 +333,14 @@ public struct FaberEnvironment: Equatable, Sendable {
             return cacheDir.appendingPathComponent("icon-cache", isDirectory: true).standardizedFileURL
         }()
 
+        let envMachines = nonEmpty(environment["FABER_MACHINES_CONFIG_PATH"])
+        let machinesConfigURL: URL = {
+            if let envMachines {
+                return URL(fileURLWithPath: envMachines, isDirectory: false).standardizedFileURL
+            }
+            return resolvedDataDir.appendingPathComponent("machines.json", isDirectory: false).standardizedFileURL
+        }()
+
         let envRunners = nonEmpty(environment["FABER_RUNNERS_CONFIG_PATH"])
         let runnersConfigURL: URL = {
             if let envRunners {
@@ -396,6 +405,7 @@ public struct FaberEnvironment: Equatable, Sendable {
             iconCompareStateURL: iconCompareStateURL,
             studioSessionDir: studioSessionDir,
             appleIconCacheDir: appleIconCacheDir,
+            machinesConfigURL: machinesConfigURL,
             runnersConfigURL: runnersConfigURL,
             aiProvidersURL: aiProvidersURL,
             bladesDir: bladesDir,
@@ -406,6 +416,23 @@ public struct FaberEnvironment: Equatable, Sendable {
             legacyRunnersConfigURL: legacyRunnersConfigURL,
             legacyIconCompareStateURL: legacyIconCompareStateURL
         )
+    }
+
+    /// Resolves `machines.json` for a specific `dataDir` without ever escaping into parent directories.
+    public func machinesConfigURL(
+        forDataDir targetDataDir: URL,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let envMachines = Self.nonEmpty(environment["FABER_MACHINES_CONFIG_PATH"]) {
+            return URL(fileURLWithPath: envMachines, isDirectory: false).standardizedFileURL
+        }
+        if targetDataDir.standardizedFileURL == dataDir.standardizedFileURL {
+            return machinesConfigURL
+        }
+        return targetDataDir
+            .standardizedFileURL
+            .appendingPathComponent("machines.json", isDirectory: false)
+            .standardizedFileURL
     }
 
     /// Resolves `runners.json` for a specific `dataDir` without ever escaping into parent directories.

@@ -22,6 +22,7 @@ public struct TargetProvisioner: Sendable {
     public var sourceRoot: URL?
     public var downloadsDirectory: URL
     public var runnersConfigURL: URL
+    public var machinesConfigURL: URL?
     public var availableBytes: @Sendable () -> Int64
     public var clock: @Sendable () -> String
     public var windowsISOResolver: WindowsISOResolver
@@ -35,6 +36,7 @@ public struct TargetProvisioner: Sendable {
         sourceRoot: URL? = nil,
         downloadsDirectory: URL? = nil,
         runnersConfigURL: URL? = nil,
+        machinesConfigURL: URL? = nil,
         availableBytes: (@Sendable () -> Int64)? = nil,
         clock: (@Sendable () -> String)? = nil,
         windowsISOResolver: WindowsISOResolver = WindowsISOResolver(),
@@ -46,6 +48,7 @@ public struct TargetProvisioner: Sendable {
         self.sourceRoot = sourceRoot ?? Self.discoverSourceRoot()
         self.downloadsDirectory = (downloadsDirectory ?? Self.defaultDownloadsDirectory).standardizedFileURL
         self.runnersConfigURL = runnersConfigURL ?? RunnerProfileRegistry.defaultConfigURL
+        self.machinesConfigURL = machinesConfigURL?.standardizedFileURL
         self.availableBytes = availableBytes ?? {
             Int64(clamping: ResourceGovernor.availableCapacity(at: selectedRoot) ?? 0)
         }
@@ -567,6 +570,39 @@ public struct TargetProvisioner: Sendable {
         return nil
     }
 
+    private func resolvedWindowsGoldenInfo() -> (transport: String?, host: String?, path: String, sha256: String?)? {
+        let candidateMachinesURL = machinesConfigURL ?? (
+            MachinesRegistry.usesMachinesStoreForDefaultRunnersPath()
+                && runnersConfigURL.standardizedFileURL == RunnerProfileRegistry.defaultConfigURL.standardizedFileURL
+                ? MachinesRegistry.defaultConfigURL
+                : nil
+        )
+        if let mURL = candidateMachinesURL,
+           FileManager.default.fileExists(atPath: mURL.path),
+           let reg = try? MachinesRegistry.load(from: mURL) {
+            let pCfg = reg.document.platformConfig(for: .windows)
+            if let gPath = pCfg.provision.goldenCachePath, !gPath.isEmpty {
+                let gHost = pCfg.provision.goldenCacheHost ?? reg.document.resolvedSSHHost(for: .windows)
+                let transport = pCfg.activeMode == .lanSSH ? "ssh" : (pCfg.activeMode == .localVM ? "vm" : "local")
+                return (transport, gHost, gPath, pCfg.provision.goldenSHA256)
+            }
+        }
+        guard let data = try? Data(contentsOf: runnersConfigURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let runners = json["runners"] as? [String: Any],
+              let windows = runners["windows"] as? [String: Any],
+              let remotePath = windows["goldenCache"] as? String,
+              !remotePath.isEmpty else {
+            return nil
+        }
+        return (
+            (windows["transport"] as? String)?.lowercased(),
+            windows["host"] as? String,
+            remotePath,
+            windows["goldenSHA256"] as? String
+        )
+    }
+
     private func pullWindowsGoldenFromSSH(
         fromLan: String?,
         name: String,
@@ -574,21 +610,17 @@ public struct TargetProvisioner: Sendable {
         execute: Bool,
         rejections: inout [String]
     ) -> TargetProvisionReceipt? {
-        guard let data = try? Data(contentsOf: runnersConfigURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let runners = json["runners"] as? [String: Any],
-              let windows = runners["windows"] as? [String: Any],
-              (windows["transport"] as? String)?.lowercased() == "ssh",
-              let host = windows["host"] as? String,
+        guard let golden = resolvedWindowsGoldenInfo(),
+              golden.transport == "ssh",
+              let host = golden.host,
               !host.isEmpty,
               fromLan == nil || host == fromLan,
-              let remotePath = windows["goldenCache"] as? String,
-              !remotePath.isEmpty,
-              !FileManager.default.fileExists(atPath: remotePath),
-              let expectedSHA = (windows["goldenSHA256"] as? String)?.lowercased(),
+              !FileManager.default.fileExists(atPath: golden.path),
+              let expectedSHA = golden.sha256?.lowercased(),
               ProvisionText.digest.accepts(expectedSHA) else {
             return nil
         }
+        let remotePath = golden.path
         let destination = vmRoot
             .appendingPathComponent("windows", isDirectory: true)
             .appendingPathComponent(URL(fileURLWithPath: remotePath).lastPathComponent, isDirectory: false)
@@ -626,19 +658,15 @@ public struct TargetProvisioner: Sendable {
     }
 
     private func acceptedLAN(fromLan: String?, rejections: inout [String]) -> WindowsPick? {
-        guard let data = try? Data(contentsOf: runnersConfigURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let runners = json["runners"] as? [String: Any],
-              let windows = runners["windows"] as? [String: Any],
-              let path = windows["goldenCache"] as? String,
-              !path.isEmpty else {
+        guard let golden = resolvedWindowsGoldenInfo() else {
             return nil
         }
-        let host = windows["host"] as? String
+        let path = golden.path
+        let host = golden.host
         let url = URL(fileURLWithPath: path)
         let matchesHost = fromLan == nil || host == fromLan
         let regular = matchesHost && FileManager.default.fileExists(atPath: url.path) && !isSymlink(url)
-        let expected = (windows["goldenSHA256"] as? String)?.lowercased()
+        let expected = golden.sha256?.lowercased()
         let valid = expected.map(ProvisionText.digest.accepts) ?? false
         let observed = regular && valid ? try? Self.sha256File(url) : nil
         switch faber_provision_lan_golden_v1(matchesHost, regular, valid, observed == expected) {

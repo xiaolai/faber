@@ -24,7 +24,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
     private func configuredSSHHost(for platform: FaberPlatform) throws -> String? {
         guard faber_remote_guest_v1(platform == .macos, platform == .windows, true, false, true, false),
               let live = LivePlatform(rawValue: platform.rawValue) else { return nil }
-        return try RunnerProfileRegistry.load(from: paths.runnersConfigURL).resolvedHost(for: live, explicitHost: nil)
+        return try RunnerProfileRegistry.load(from: paths.effectiveRunnerConfigURL).resolvedHost(for: live, explicitHost: nil)
     }
 
     private func limactlExecutableURL() -> URL? {

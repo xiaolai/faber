@@ -74,14 +74,14 @@ struct DesignParityTests {
         #expect(notifReply == nil)
         #expect(session618.initialized == true)
 
-        // The default catalog includes 14 legacy, 2 design and 2 review tools with outputSchema.
+        // The default catalog includes 15 legacy (incl. faber_onboard), 2 design and 2 review tools with outputSchema.
         let listReply = try #require(try sendRPC([
             "jsonrpc": "2.0",
             "id": 2,
             "method": "tools/list",
         ], session: session618))
         let tools = try #require((listReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.count == 18)
+        #expect(tools.count == 19)
         #expect(!tools.contains { $0["name"] as? String == "faber_design_source" })
         let designRead = try #require(tools.first { $0["name"] as? String == "faber_design_read" })
         #expect((designRead["outputSchema"] as? [String: Any])?["type"] as? String == "object")
@@ -472,7 +472,7 @@ struct DesignParityTests {
         let disabledSession = MCPServerSession(protocolVersion: "2025-06-18", profile: .macDesignDisabled)
         let disabledList = try #require(try sendRPC(["jsonrpc": "2.0", "id": 1, "method": "tools/list"], session: disabledSession))
         let disabledNames = ((disabledList["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        #expect(disabledNames.count == 14 && !disabledNames.contains("faber_design_read"))
+        #expect(disabledNames.count == 15 && !disabledNames.contains("faber_design_read"))
         let disabledCall = try #require(try sendRPC([
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
             "params": ["name": "faber_design_read", "arguments": ["op": "describe"]],

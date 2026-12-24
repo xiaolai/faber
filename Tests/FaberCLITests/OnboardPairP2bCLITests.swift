@@ -90,10 +90,10 @@ struct OnboardPairP2bCLITests {
         #expect(!FileManager.default.fileExists(atPath: isolatedRunners.path))
     }
 
-    @Test("MCP faber_target keeps exact 18-tool lock and exposes discover flag on onboard.pair")
+    @Test("MCP faber_target keeps exact 19-tool lock and exposes discover flag on onboard.pair")
     func mcpToolLockIncludesDiscover() throws {
         let tools = MCPToolRegistry.toolDefinitions()
-        #expect(tools.count == 18)
+        #expect(tools.count == 19)
         let targetTool = try #require(tools.first { ($0["name"] as? String) == "faber_target" })
         let props = ((targetTool["inputSchema"] as? [String: Any])?["properties"] as? [String: [String: Any]])
         let reqProps = props?["onboardRequest"]?["properties"] as? [String: [String: Any]]

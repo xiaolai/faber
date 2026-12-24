@@ -287,8 +287,9 @@ struct RunnerProfileRegistryTests {
         try imgA.write(to: aCopyURL)
         try imgB.write(to: bURL)
 
+        let baseEnv = ["FABER_HOME": dir.path]
         // 1. faber live diff (identical -> exit 0, pixelDiffRatio == 0)
-        let sameRes = try Self.runCLI(executable: executable, args: ["live", "diff", aURL.path, aCopyURL.path, "--json"])
+        let sameRes = try Self.runCLI(executable: executable, args: ["live", "diff", aURL.path, aCopyURL.path, "--json"], extraEnvironment: baseEnv)
         #expect(sameRes.exitCode == 0)
         let sameJSON = try #require(try JSONSerialization.jsonObject(with: Data(sameRes.stdout.utf8)) as? [String: Any])
         #expect(sameJSON["passed"] as? Bool == true)
@@ -303,7 +304,7 @@ struct RunnerProfileRegistryTests {
             "--out", sheetURL.path,
             "--threshold", "0.01",
             "--json",
-        ])
+        ], extraEnvironment: baseEnv)
         #expect(diffRes.exitCode == 1)
         let diffJSON = try #require(try JSONSerialization.jsonObject(with: Data(diffRes.stdout.utf8)) as? [String: Any])
         #expect(diffJSON["passed"] as? Bool == false)
@@ -312,7 +313,7 @@ struct RunnerProfileRegistryTests {
         #expect(FileManager.default.fileExists(atPath: sheetURL.path))
 
         // 3. faber audit diff (direct files -> JSON receipt)
-        let auditRes = try Self.runCLI(executable: executable, args: ["audit", "diff", aURL.path, aCopyURL.path, "--json"])
+        let auditRes = try Self.runCLI(executable: executable, args: ["audit", "diff", aURL.path, aCopyURL.path, "--json"], extraEnvironment: baseEnv)
         #expect(auditRes.exitCode == 0)
         let auditJSON = try #require(try JSONSerialization.jsonObject(with: Data(auditRes.stdout.utf8)) as? [String: Any])
         #expect(auditJSON["passed"] as? Bool == true)
@@ -335,6 +336,7 @@ struct RunnerProfileRegistryTests {
         try encodedDoc.write(to: customRunnersURL, options: .atomic)
 
         let runnersEnv = [
+            "FABER_HOME": dir.path,
             "FABER_RUNNERS_CONFIG_PATH": customRunnersURL.path,
             "FABER_LIVE_SESSIONS_PATH": dir.appendingPathComponent("sessions.json").path,
             "FABER_LIVE_WALL_STATE_PATH": dir.appendingPathComponent("wall-state.json").path,

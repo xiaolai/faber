@@ -110,7 +110,7 @@ public struct OnboardingService: Sendable {
     private let pairingService: RemotePairingService
 
     public static func resolvedRunnersConfigURL(for paths: DaemonPaths) -> URL {
-        paths.runnersConfigURL
+        paths.effectiveRunnerConfigURL
     }
 
     public init(
@@ -125,7 +125,10 @@ public struct OnboardingService: Sendable {
         self.cliVersion = cliVersion
         self.discoveryService = discoveryService
         self.pairingService = pairingService ?? RemotePairingService(
-            runnersConfigURL: Self.resolvedRunnersConfigURL(for: paths)
+            runnersConfigURL: paths.runnersConfigURL,
+            machinesConfigURL: paths.effectiveRunnerConfigURL.lastPathComponent == "machines.json"
+                ? paths.effectiveRunnerConfigURL
+                : nil
         )
     }
 

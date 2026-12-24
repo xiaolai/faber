@@ -1,3 +1,4 @@
+import FaberProtocol
 import SwiftUI
 
 /// Unified 5-tab Health & Doctor native macOS sheet matching `faber doctor`'s 5 layers 1:1.
@@ -14,6 +15,8 @@ struct HealthDoctorSheetView: View {
             statusBannerStrip
             tabContent
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Divider()
+            configFooterBar
         }
         .frame(
             minWidth: HealthDoctorMetrics.sheetMinWidth,
@@ -138,5 +141,47 @@ struct HealthDoctorSheetView: View {
         case .projectErrors:
             HealthProjectErrorsTabView(healthModel: healthModel, projectDir: projectDir)
         }
+    }
+
+    private var configFooterBar: some View {
+        HStack(spacing: HealthDoctorMetrics.spaceSM) {
+            Image(systemName: "doc.badge.gearshape")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("Config:")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text(FaberEnvironment.abbreviatedPath(healthModel.machinesConfigURL.path))
+                .font(.caption2.monospaced())
+                .foregroundStyle(.primary)
+                .lineLimit(HealthDoctorMetrics.singleLine)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            if healthModel.machinesMigratedFrom != nil {
+                HealthStatusBadge(label: "Migrated", tone: .remote)
+            }
+            Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
+            Button {
+                healthModel.revealMachinesConfigInFinder()
+            } label: {
+                Label("Reveal in Finder", systemImage: "folder")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+
+            Button {
+                healthModel.copyMachinesConfigPath()
+            } label: {
+                Label(
+                    healthModel.copiedMachinesPath ? "Copied" : "Copy Path",
+                    systemImage: healthModel.copiedMachinesPath ? "checkmark" : "doc.on.doc"
+                )
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, HealthDoctorMetrics.spaceXL)
+        .padding(.vertical, HealthDoctorMetrics.spaceSM)
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 }

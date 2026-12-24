@@ -306,6 +306,8 @@ enum CLIRunner {
                 return try OrthogonalCommands.doctor(options)
             case .onboard(let verb):
                 return try OrthogonalCommands.onboard(verb)
+            case .machines(let verb):
+                return try OrthogonalCommands.machines(verb)
             case .target(let verb):
                 return try OrthogonalCommands.target(verb)
             case .app(let verb):

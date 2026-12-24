@@ -155,6 +155,7 @@ enum CLICommand: Equatable, Sendable {
     case mcp
     case doctor(DoctorCommandOptions)
     case onboard(OnboardVerb)
+    case machines(MachinesVerb)
     case target(TargetVerb)
     case app(AppVerb)
     case inspect(InspectCommand)
@@ -227,6 +228,8 @@ enum CLIParser {
             return try parseDoctor(Array(arguments.dropFirst()))
         case "onboard":
             return try parseOnboard(Array(arguments.dropFirst()))
+        case "machines":
+            return try parseMachines(Array(arguments.dropFirst()))
         case "smoke":
             return try parseSmoke(Array(arguments.dropFirst()))
         case "target":

@@ -43,7 +43,7 @@ struct WarmGuestCLITests {
         }
     }
 
-    @Test("faber vm helpers status/drain --json reports all 4 warm helpers and preserves 18-tool MCP lock")
+    @Test("faber vm helpers status/drain --json reports all 4 warm helpers and preserves 19-tool MCP lock")
     func statusDrainAndMCPLock() throws {
         let registry = WarmGuestHelperRegistry(
             macOSPool: MacOSGuestDaemonPool(),
@@ -63,9 +63,9 @@ struct WarmGuestCLITests {
         #expect(drainReceipt.ok)
         #expect(drainReceipt.drainedPlatforms == [.macos])
 
-        // Verify MCP tool catalog remains strictly locked at 14 legacy / 18 total.
-        #expect(MCPToolRegistry.legacyMacToolNames.count == 14)
-        #expect(MCPToolRegistry.orthogonalToolNames.count == 18)
+        // Verify MCP tool catalog remains strictly locked at 15 legacy / 19 total (incl. faber_onboard).
+        #expect(MCPToolRegistry.legacyMacToolNames.count == 15)
+        #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("vm"))
     }
 

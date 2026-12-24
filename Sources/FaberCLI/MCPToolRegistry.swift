@@ -6,7 +6,7 @@ import Foundation
 
 enum MCPToolRegistry {
     static let legacyMacToolNames = [
-        "faber_status", "faber_doctor", "faber_target", "faber_app", "faber_inspect", "faber_act",
+        "faber_status", "faber_doctor", "faber_onboard", "faber_target", "faber_app", "faber_inspect", "faber_act",
         "faber_matrix", "faber_diff", "faber_baseline", "faber_audit", "faber_hig", "faber_pins",
         "faber_icon", "faber_spec",
     ]
@@ -49,14 +49,20 @@ enum MCPToolRegistry {
             .map { CLIOpMapping(command: "design", op: $0.op.rawValue, tool: $0.tool.rawValue) }
         guard profile != .offlinePortable else { return design }
         let onboardMappings: [CLIOpMapping] = [
-            CLIOpMapping(command: "onboard", op: "status", tool: "faber_doctor"),
-            CLIOpMapping(command: "onboard", op: "scan", tool: "faber_doctor"),
-            CLIOpMapping(command: "onboard", op: "verify", tool: "faber_doctor"),
-            CLIOpMapping(command: "onboard", op: "plan", tool: "faber_doctor"),
-            CLIOpMapping(command: "onboard", op: "apply", tool: "faber_target"),
-            CLIOpMapping(command: "onboard", op: "pair", tool: "faber_target"),
-            CLIOpMapping(command: "onboard", op: "ai", tool: "faber_target"),
-            CLIOpMapping(command: "onboard", op: "project", tool: "faber_target"),
+            CLIOpMapping(command: "onboard", op: "status", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "scan", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "verify", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "plan", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "apply", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "pair", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "ai", tool: "faber_onboard"),
+            CLIOpMapping(command: "onboard", op: "project", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.list", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.use", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.add", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.remove", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.test", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.provision", tool: "faber_onboard"),
         ]
         guard profile == .macDesignEnabled || profile == .macDesignPilot else {
             return design + onboardMappings
@@ -121,9 +127,9 @@ enum MCPToolRegistry {
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper
         "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
-        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 18-tool MCP lock)
+        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 19-tool MCP lock)
         "blade",          // Backward-compatible alias for `faber plugin`
-        "stage",          // CLI-first native UX/UI mocking studio (preserves 18-tool MCP lock)
+        "stage",          // CLI-first native UX/UI mocking studio (preserves 19-tool MCP lock)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
@@ -440,6 +446,62 @@ enum MCPToolRegistry {
                     "cached": boolProp("Return cached runtime capabilities without probing guests.", defaultValue: false),
                 ],
                 annotations: annotations(readOnly: false, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_onboard",
+                "Dedicated onboarding and centralized ~/.faber/machines.json connection & provisioning manager.",
+                [
+                    "op": enumProp([
+                        "status", "scan", "plan", "apply", "pair", "ai", "project", "verify",
+                        "machines.list", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
+                    ], "Onboarding or machine-management operation."),
+                    "dir": stringProp("Target project directory or faber.yaml path."),
+                    "platform": enumProp(doctorPlatforms, "Target platform or 'all'."),
+                    "platforms": arrayProp("Optional platform list (e.g. ['macos','ios'])."),
+                    "mode": enumProp(["local_vm", "lan_ssh", "local_native", "host_window_opt_in"], "Platform connection mode for machines.use."),
+                    "machineKind": enumProp(["local_vm", "lan_ssh", "local_simulator", "local_browser"], "Machine kind for machines.add."),
+                    "id": stringProp("Machine identifier for machines.add or machines.remove."),
+                    "name": stringProp("Human display name or VM name."),
+                    "target": stringProp("Platform name or machine ID for machines.test."),
+                    "host": stringProp("SSH alias or user@host for pair, machines.use, or machines.add."),
+                    "vmName": stringProp("Local VM name for machines.use, machines.add, or machines.provision."),
+                    "machineId": stringProp("Existing machine ID to select for machines.use."),
+                    "device": stringProp("Optional simulator/emulator device ID."),
+                    "imageRef": stringProp("OCI image or ISO reference for provisioning."),
+                    "virtioDriversPath": stringProp("Local VirtIO ARM64 drivers path for Windows VM provisioning."),
+                    "goldenHost": stringProp("LAN SSH host carrying a golden VM cache image."),
+                    "goldenPath": stringProp("Path to golden VM cache image."),
+                    "goldenSHA256": stringProp("Expected 64-hex SHA-256 digest of golden VM cache image."),
+                    "cpuCores": intProp("VM CPU core count.", min: 1, max: 128),
+                    "memoryGB": intProp("VM memory allocation in GiB.", min: 1, max: 512),
+                    "diskGB": intProp("VM disk allocation in GiB.", min: 4, max: 4096),
+                    "autoPullFromLAN": boolProp("Automatically pull golden images from configured LAN cache host."),
+                    "vncPort": intProp("Optional VNC port for a machine entry.", min: 1, max: 65535),
+                    "vncKeychainRef": stringProp("Optional macOS Keychain account reference (never plaintext password)."),
+                    "notes": stringProp("Optional descriptive notes for a machine entry."),
+                    "setActive": boolProp("Activate the added machine for its declared platforms.", defaultValue: false),
+                    "discover": boolProp("Run read-only LAN/fleet peer discovery (Bonjour, ssh config, optional Tailscale).", defaultValue: false),
+                    "installHelpers": boolProp("Install or verify warm guest helpers during pairing.", defaultValue: false),
+                    "dryRun": boolProp("Preview changes without mutating state or downloading images.", defaultValue: true),
+                    "execute": boolProp("Execute provisioning actions for machines.provision.", defaultValue: false),
+                    "autoAcceptLocal": boolProp("Accept safe local setup steps without downloads.", defaultValue: false),
+                    "skipDownloads": boolProp("Skip multi-GB image downloads.", defaultValue: true),
+                    "allowDownloads": boolProp("Allow image downloads during apply.", defaultValue: false),
+                    "fixSafe": boolProp("Apply safe deterministic doctor repairs.", defaultValue: false),
+                    "preferLan": boolProp("Prefer paired LAN runners.", defaultValue: false),
+                    "resume": boolProp("Resume interrupted onboarding steps.", defaultValue: false),
+                    "write": boolProp("Write proposed project manifest edits.", defaultValue: false),
+                    "repair": boolProp("Repair quarantined platform entries in project manifest.", defaultValue: false),
+                    "deep": boolProp("Run deep active canary verification.", defaultValue: false),
+                    "aiAction": enumProp(["status", "scan", "probe", "set", "remove"], "AI provider sub-action.", defaultValue: "status"),
+                    "provider": stringProp("AI provider identifier."),
+                    "kind": stringProp("AI provider kind (ollama, lmstudio, openai_compat, anthropic, gemini, cli)."),
+                    "baseURL": stringProp("AI provider base URL."),
+                    "model": stringProp("AI model identifier."),
+                    "allowCloudAI": boolProp("Explicit opt-in for cloud AI providers.", defaultValue: false),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
             ),
             tool(
                 "faber_target",

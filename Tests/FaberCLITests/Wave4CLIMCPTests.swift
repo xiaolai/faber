@@ -396,7 +396,7 @@ struct Wave4CLIMCPTests {
         let tools = try #require(listResult["tools"] as? [[String: Any]])
         let toolNames = Set(tools.compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPServer.orthogonalToolNames))
-        #expect(tools.count == 18)
+        #expect(tools.count == 19)
 
         // Verify baseline save + list + check PASS
         let saveCall = try #require(byID[3]?["result"] as? [String: Any])

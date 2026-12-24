@@ -317,14 +317,18 @@ struct HealthDaemonTabView: View {
     }
 }
 
-// MARK: - Tab 2: Local VMs & Emulators (Layer 2)
+// MARK: - Tab 2: Machines, Local VMs & Provisioning (Layer 2)
 
 struct HealthLocalVMsTabView: View {
     @Bindable var healthModel: HealthDoctorModel
     let projectDir: String?
 
     private var orderedPlatforms: [FaberPlatform] {
-        [.web, .macos, .ios, .android, .windows, .linux, .harmony]
+        [.macos, .windows, .linux, .ios, .android, .harmony, .web]
+    }
+
+    private func isVMPlatform(_ platform: FaberPlatform) -> Bool {
+        platform == .macos || platform == .windows || platform == .linux
     }
 
     var body: some View {
@@ -332,9 +336,9 @@ struct HealthLocalVMsTabView: View {
             VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceMD) {
                 HStack {
                     VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
-                        Text("Local VMs & Emulators")
+                        Text("Machines, VMs & Connection Modes")
                             .font(.headline)
-                        Text("Existing local tools and caches are detected before any download. Remote SSH runners are labeled separately and never claim local VM teardown.")
+                        Text("Switch any platform between Local VM/Native and LAN SSH without editing JSON. All settings persist atomically in machines.json.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -356,12 +360,27 @@ struct HealthLocalVMsTabView: View {
 
     private func platformRow(_ platform: FaberPlatform) -> some View {
         let report = healthModel.doctorReport?.platforms.first { $0.platform == platform }
+        let pCfg = healthModel.machinesDocument.platformConfig(for: platform)
         let statusRaw = report?.status ?? AttestationStatus.needsSetup.rawValue
         let tone = HealthDoctorModel.statusTone(statusRaw)
         let artifacts = healthModel.cachedArtifacts(for: platform)
         let download = healthModel.activeDownload(for: platform)
         let estimatedBytes = healthModel.estimatedDownloadBytes(for: platform)
         let isVerifying = healthModel.verifyingPlatform == platform
+        let isTesting = healthModel.testingMachineTargets.contains(platform.rawValue)
+        let testReport = healthModel.machineTestReports[platform.rawValue]
+        let lanCandidates = healthModel.lanMachines(for: platform)
+        let allowedModes = MachineConnectionMode.allowedModes(for: platform)
+        let isExpanded = Binding<Bool>(
+            get: { healthModel.expandedProvisionPlatforms.contains(platform) },
+            set: { next in
+                if next {
+                    healthModel.expandedProvisionPlatforms.insert(platform)
+                } else {
+                    healthModel.expandedProvisionPlatforms.remove(platform)
+                }
+            }
+        )
 
         return VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceSM) {
             HStack(spacing: HealthDoctorMetrics.spaceMD) {
@@ -379,28 +398,31 @@ struct HealthLocalVMsTabView: View {
                         Text(platform.displayTitle)
                             .font(.callout.weight(.semibold))
                         HealthStatusBadge(label: HealthDoctorModel.humanStatusLabel(statusRaw), tone: tone)
-                        if report?.transport == "ssh" {
-                            HealthStatusBadge(label: "Remote Runner", tone: .remote)
+                        if pCfg.activeMode == .lanSSH {
+                            HealthStatusBadge(label: "LAN SSH", tone: .remote)
+                        } else if pCfg.activeMode == .hostWindowOptIn {
+                            HealthStatusBadge(label: "Opt-In Override", tone: .warning)
                         }
                     }
 
-                    if let report, let remediation = report.remediation, !remediation.isEmpty,
-                       !HealthDoctorModel.isHealthyStatus(report.status) {
+                    if let selected = healthModel.machinesDocument.selectedMachine(for: platform),
+                       pCfg.activeMode == .lanSSH {
+                        Text("Active LAN host: \(selected.host ?? selected.name)\(selected.helperVersion.map { " · Helper v\($0)" } ?? "")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let report, let remediation = report.remediation, !remediation.isEmpty,
+                              !HealthDoctorModel.isHealthyStatus(report.status) {
                         Text(remediation)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(HealthDoctorMetrics.compactLineLimit)
-                    } else if let host = report?.hostRef, !host.isEmpty {
-                        Text("Paired SSH runner: \(host)\(report?.helperVersion.map { " · Helper v\($0)" } ?? "")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
                     } else if !artifacts.isEmpty {
                         Text(artifacts.prefix(2).map(\.detail).joined(separator: " · "))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(HealthDoctorMetrics.compactLineLimit)
                     } else {
-                        Text("Estimated download if setting up locally: \(HealthDoctorModel.formatBytes(estimatedBytes))")
+                        Text("Local estimate: \(HealthDoctorModel.formatBytes(estimatedBytes))")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -408,18 +430,40 @@ struct HealthLocalVMsTabView: View {
 
                 Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
 
-                if estimatedBytes > 0 && !HealthDoctorModel.isHealthyStatus(statusRaw) && report?.transport != "ssh" {
-                    Text(HealthDoctorModel.formatBytes(estimatedBytes))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                Picker(
+                    "Mode",
+                    selection: Binding<MachineConnectionMode>(
+                        get: { pCfg.activeMode },
+                        set: { newMode in
+                            healthModel.setPlatformMode(platform, mode: newMode)
+                        }
+                    )
+                ) {
+                    ForEach(allowedModes, id: \.self) { mode in
+                        Text(mode.displayTitle(for: platform)).tag(mode)
+                    }
                 }
+                .labelsHidden()
+                .frame(width: HealthDoctorMetrics.modePickerWidth)
+
+                Button {
+                    Task { await healthModel.testMachine(target: platform.rawValue) }
+                } label: {
+                    if isTesting {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Test")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isTesting)
 
                 Button {
                     Task { await healthModel.verifyPlatform(platform, projectDir: projectDir) }
                 } label: {
                     if isVerifying {
-                        ProgressView()
-                            .controlSize(.small)
+                        ProgressView().controlSize(.small)
                     } else {
                         Text("Verify")
                     }
@@ -427,6 +471,60 @@ struct HealthLocalVMsTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(healthModel.verifyingPlatform != nil)
+            }
+
+            if pCfg.activeMode == .hostWindowOptIn && platform == .macos {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text("Safety warning: Host Window mode controls your active macOS desktop windows instead of an isolated VM (explicit opt-in override of Decision #254).")
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                }
+                .padding(HealthDoctorMetrics.spaceSM)
+                .background(
+                    Color.orange.opacity(HealthDoctorMetrics.warningBannerOpacity),
+                    in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
+                )
+            }
+
+            if pCfg.activeMode == .lanSSH && lanCandidates.count > 1 {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Text("Selected LAN Machine")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        "LAN Machine",
+                        selection: Binding<String>(
+                            get: { pCfg.selectedMachineId ?? lanCandidates.first?.id ?? "" },
+                            set: { newID in
+                                healthModel.setPlatformMode(platform, mode: .lanSSH, machineId: newID)
+                            }
+                        )
+                    ) {
+                        ForEach(lanCandidates) { machine in
+                            Text("\(machine.name) (\(machine.host ?? "ssh"))").tag(machine.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: HealthDoctorMetrics.machinePickerWidth)
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if let testReport {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Image(systemName: testReport.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
+                        .foregroundStyle(testReport.ok ? Color.green : Color.orange)
+                    Text(testReport.detail)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Text(testReport.checkedAt)
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
             }
 
             if let download {
@@ -439,6 +537,14 @@ struct HealthLocalVMsTabView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if isVMPlatform(platform) {
+                DisclosureGroup("Provision Settings", isExpanded: isExpanded) {
+                    provisionEditor(for: platform)
+                        .padding(.top, HealthDoctorMetrics.spaceSM)
+                }
+                .font(.caption.weight(.medium))
             }
 
             if healthModel.showTechnicalDetails, let report {
@@ -470,9 +576,198 @@ struct HealthLocalVMsTabView: View {
                 )
         }
     }
+
+    private func provisionEditor(for platform: FaberPlatform) -> some View {
+        let draft = healthModel.provisionDraft(for: platform)
+        let isBusy = healthModel.provisioningPlatform == platform
+
+        return VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceSM) {
+            Grid(alignment: .leading, horizontalSpacing: HealthDoctorMetrics.spaceSM, verticalSpacing: HealthDoctorMetrics.spaceSM) {
+                GridRow {
+                    Text("VM Name")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: HealthDoctorMetrics.provisionLabelWidth, alignment: .leading)
+                    TextField(
+                        "faber-\(platform.rawValue)",
+                        text: Binding(
+                            get: { draft.vmName ?? "" },
+                            set: { val in healthModel.updateProvisionDraft(for: platform) { $0.vmName = val } }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Image Reference")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "OCI image, ISO path, or URL",
+                        text: Binding(
+                            get: { draft.imageRef ?? "" },
+                            set: { val in healthModel.updateProvisionDraft(for: platform) { $0.imageRef = val } }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("LAN Golden Host")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "Optional SSH host alias",
+                        text: Binding(
+                            get: { draft.goldenCacheHost ?? "" },
+                            set: { val in healthModel.updateProvisionDraft(for: platform) { $0.goldenCacheHost = val } }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                }
+                GridRow {
+                    Text("Golden Cache Path")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField(
+                        "Optional path to golden image",
+                        text: Binding(
+                            get: { draft.goldenCachePath ?? "" },
+                            set: { val in healthModel.updateProvisionDraft(for: platform) { $0.goldenCachePath = val } }
+                        )
+                    )
+                    .textFieldStyle(.roundedBorder)
+                }
+                if platform == .windows {
+                    GridRow {
+                        Text("VirtIO ARM64 Drivers")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField(
+                            "Optional local VirtIO ISO or directory",
+                            text: Binding(
+                                get: { draft.virtioDriversPath ?? "" },
+                                set: { val in healthModel.updateProvisionDraft(for: platform) { $0.virtioDriversPath = val } }
+                            )
+                        )
+                        .textFieldStyle(.roundedBorder)
+                    }
+                }
+                GridRow {
+                    Text("Resources")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    HStack(spacing: HealthDoctorMetrics.spaceMD) {
+                        HStack(spacing: HealthDoctorMetrics.spaceXS) {
+                            Text("CPU")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField(
+                                "4",
+                                value: Binding(
+                                    get: { draft.cpuCores ?? 4 },
+                                    set: { val in healthModel.updateProvisionDraft(for: platform) { $0.cpuCores = val } }
+                                ),
+                                format: .number
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: HealthDoctorMetrics.provisionNumberFieldWidth)
+                        }
+                        HStack(spacing: HealthDoctorMetrics.spaceXS) {
+                            Text("RAM GB")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField(
+                                "8",
+                                value: Binding(
+                                    get: { draft.memoryGB ?? 8 },
+                                    set: { val in healthModel.updateProvisionDraft(for: platform) { $0.memoryGB = val } }
+                                ),
+                                format: .number
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: HealthDoctorMetrics.provisionNumberFieldWidth)
+                        }
+                        HStack(spacing: HealthDoctorMetrics.spaceXS) {
+                            Text("Disk GB")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            TextField(
+                                "64",
+                                value: Binding(
+                                    get: { draft.diskGB ?? 64 },
+                                    set: { val in healthModel.updateProvisionDraft(for: platform) { $0.diskGB = val } }
+                                ),
+                                format: .number
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: HealthDoctorMetrics.provisionNumberFieldWidth)
+                        }
+                    }
+                }
+            }
+
+            Toggle(
+                "Auto-pull golden cache from LAN host",
+                isOn: Binding(
+                    get: { draft.autoPullFromLAN },
+                    set: { val in healthModel.updateProvisionDraft(for: platform) { $0.autoPullFromLAN = val } }
+                )
+            )
+            .font(.caption)
+
+            HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                Button("Save Settings") {
+                    healthModel.saveProvisionSettings(for: platform)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button {
+                    Task { await healthModel.runProvision(for: platform, execute: false) }
+                } label: {
+                    Text("Dry-Run")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isBusy)
+
+                Button {
+                    Task { await healthModel.runProvision(for: platform, execute: true) }
+                } label: {
+                    if isBusy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text("Provision Now")
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(healthModel.provisioningPlatform != nil)
+
+                Spacer(minLength: 0)
+                if let last = draft.lastProvisionedAt, !last.isEmpty {
+                    Text("Last provisioned: \(last)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.tertiary)
+                }
+            }
+
+            if let receipt = healthModel.lastProvisionReceipt,
+               receipt.platform == platform.rawValue {
+                Text("\(receipt.status.capitalized): \(receipt.remediation ?? (receipt.steps.first?.detail ?? "Ready."))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(HealthDoctorMetrics.compactLineLimit)
+            }
+        }
+        .padding(HealthDoctorMetrics.spaceSM)
+        .background(
+            Color(nsColor: .controlBackgroundColor),
+            in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
+        )
+    }
 }
 
-// MARK: - Tab 3: LAN & Helpers (Layer 3)
+// MARK: - Tab 3: LAN & SSH Machines (Layer 3)
 
 struct HealthLANHelpersTabView: View {
     @Bindable var healthModel: HealthDoctorModel
@@ -480,9 +775,9 @@ struct HealthLANHelpersTabView: View {
     var body: some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceLG) {
+                configuredSection
                 discoveredSection
                 manualAddSection
-                configuredSection
             }
             .padding(HealthDoctorMetrics.spaceXL)
         }
@@ -569,77 +864,102 @@ struct HealthLANHelpersTabView: View {
 
     private var manualAddSection: some View {
         VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceSM) {
-            Text("Add Host Manually")
+            Text("Add LAN Machine")
                 .font(.headline)
 
             Grid(alignment: .leading, horizontalSpacing: HealthDoctorMetrics.spaceSM, verticalSpacing: HealthDoctorMetrics.spaceSM) {
                 GridRow {
-                    Text("Host Alias")
+                    Text("ID / Name")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .frame(width: HealthDoctorMetrics.formFieldLabelWidth, alignment: .leading)
-                    TextField("macmini-runner or user@host", text: $healthModel.pairingHostInput)
-                        .textFieldStyle(.roundedBorder)
+                    HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                        TextField("Optional ID (auto from host)", text: $healthModel.newMachineID)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("Optional friendly label", text: $healthModel.newMachineName)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }
                 GridRow {
-                    Text("SSH Port")
+                    Text("Host Alias")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("Optional (default 22)", text: $healthModel.pairingPortInput)
-                        .textFieldStyle(.roundedBorder)
-                }
-                GridRow {
-                    Text("ProxyJump")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    TextField("Optional bastion alias", text: $healthModel.pairingProxyJumpInput)
+                    TextField("SSH alias or user@host", text: $healthModel.newMachineHost)
                         .textFieldStyle(.roundedBorder)
                 }
                 GridRow {
                     Text("Platforms")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    TextField("Optional CSV (e.g. macos,ios,windows)", text: $healthModel.pairingPlatformsInput)
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: HealthDoctorMetrics.spaceXS, alignment: .leading),
+                            count: HealthDoctorMetrics.platformChipColumns
+                        ),
+                        spacing: HealthDoctorMetrics.spaceXS
+                    ) {
+                        ForEach(FaberPlatform.allCases, id: \.rawValue) { platform in
+                            Toggle(
+                                platform.displayTitle,
+                                isOn: Binding(
+                                    get: { healthModel.newMachinePlatforms.contains(platform) },
+                                    set: { selected in
+                                        if selected {
+                                            healthModel.newMachinePlatforms.insert(platform)
+                                        } else {
+                                            healthModel.newMachinePlatforms.remove(platform)
+                                        }
+                                    }
+                                )
+                            )
+                            .toggleStyle(.checkbox)
+                            .font(.caption)
+                        }
+                    }
+                }
+                GridRow {
+                    Text("Notes")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("Optional notes", text: $healthModel.newMachineNotes)
                         .textFieldStyle(.roundedBorder)
                 }
             }
 
+            HStack(spacing: HealthDoctorMetrics.spaceLG) {
+                Toggle("Set active for selected platforms", isOn: $healthModel.newMachineSetActive)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                Toggle("Install warm helper via SSH after saving", isOn: $healthModel.newMachineInstallHelper)
+                    .toggleStyle(.checkbox)
+                    .font(.caption)
+                Spacer(minLength: 0)
+            }
+
             HStack(spacing: HealthDoctorMetrics.spaceSM) {
                 Button {
-                    let plats = healthModel.pairingPlatformsInput
-                        .split(separator: ",")
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
-                    Task {
-                        await healthModel.pairHost(
-                            host: healthModel.pairingHostInput,
-                            platforms: plats,
-                            installHelpers: false
-                        )
-                    }
+                    Task { await healthModel.addLANMachine() }
                 } label: {
-                    Label(healthModel.isPairing ? "Pairing…" : "Test & Pair", systemImage: "link")
+                    Label("Add Machine", systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(healthModel.pairingHostInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || healthModel.isPairing)
+                .disabled(healthModel.newMachineHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || healthModel.isPairing)
 
                 Button {
-                    let plats = healthModel.pairingPlatformsInput
-                        .split(separator: ",")
-                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                        .filter { !$0.isEmpty }
+                    healthModel.pairingHostInput = healthModel.newMachineHost
+                    let plats = Array(healthModel.newMachinePlatforms).map(\.rawValue)
                     Task {
                         await healthModel.pairHost(
-                            host: healthModel.pairingHostInput,
+                            host: healthModel.newMachineHost,
                             platforms: plats,
-                            installHelpers: true
+                            installHelpers: healthModel.newMachineInstallHelper
                         )
                     }
                 } label: {
-                    Label("Pair & Install Helper", systemImage: "arrow.down.app")
+                    Label(healthModel.isPairing ? "Pairing…" : "Probe & Pair via SSH", systemImage: "link")
                 }
                 .buttonStyle(.bordered)
-                .disabled(healthModel.pairingHostInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || healthModel.isPairing)
+                .disabled(healthModel.newMachineHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || healthModel.isPairing)
             }
 
             if let report = healthModel.pairingReport {
@@ -662,64 +982,84 @@ struct HealthLANHelpersTabView: View {
     }
 
     private var configuredSection: some View {
-        let sorted = healthModel.configuredRunners.keys.sorted { $0.rawValue < $1.rawValue }
+        let lanMachines = healthModel.allLANMachines
         return VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceSM) {
-            Text("Paired SSH Runners (\(sorted.count))")
+            Text("Configured LAN Machines (\(lanMachines.count))")
                 .font(.headline)
 
-            if sorted.isEmpty {
-                Text("No remote SSH runners paired. Faber defaults to isolated local VMs on this Mac.")
+            if lanMachines.isEmpty {
+                Text("No remote LAN machines configured. Faber defaults to isolated local VMs on this Mac.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(sorted, id: \.rawValue) { platform in
-                    if let profile = healthModel.configuredRunners[platform] {
-                        HStack(spacing: HealthDoctorMetrics.spaceMD) {
-                            Image(systemName: platform.rawValue == "macos" ? "macmini" : "server.rack")
-                                .foregroundStyle(Color.blue)
-                                .frame(width: HealthDoctorMetrics.smallIconWidth)
-                            VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
-                                HStack(spacing: HealthDoctorMetrics.spaceSM) {
-                                    Text(HealthDoctorModel.platformDisplayTitle(platform.rawValue))
-                                        .font(.callout.weight(.semibold))
-                                    HealthStatusBadge(label: "Remote Runner", tone: .remote)
-                                    if let helper = profile.helperVersion {
-                                        Text("Helper v\(helper)")
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Text(profile.host ?? "Unknown host")
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
-                            if let host = profile.host {
-                                Button("Install Warm Helper") {
-                                    Task {
-                                        await healthModel.pairHost(
-                                            host: host,
-                                            platforms: [platform.rawValue],
-                                            installHelpers: true
-                                        )
-                                    }
-                                }
-                                .buttonStyle(.bordered)
-                                .controlSize(.small)
-                                .disabled(healthModel.isPairing)
-                            }
-                            Button("Remove", role: .destructive) {
-                                healthModel.removeRunner(platform: platform)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
-                        .padding(HealthDoctorMetrics.spaceSM)
-                        .background(
-                            Color(nsColor: .controlBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
-                        )
+                ForEach(lanMachines) { machine in
+                    let isTesting = healthModel.testingMachineTargets.contains(machine.id)
+                    let activePlatforms = machine.platforms.filter {
+                        healthModel.machinesDocument.platformConfig(for: $0).selectedMachineId == machine.id
+                            && healthModel.machinesDocument.platformConfig(for: $0).activeMode == .lanSSH
                     }
+                    HStack(spacing: HealthDoctorMetrics.spaceMD) {
+                        Image(systemName: machine.platforms.contains(.macos) ? "macmini" : "server.rack")
+                            .foregroundStyle(Color.blue)
+                            .frame(width: HealthDoctorMetrics.smallIconWidth)
+                        VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
+                            HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                                Text(machine.name)
+                                    .font(.callout.weight(.semibold))
+                                if !activePlatforms.isEmpty {
+                                    HealthStatusBadge(label: "Active", tone: .ready)
+                                }
+                                if let status = machine.lastTestStatus, !status.isEmpty {
+                                    HealthStatusBadge(
+                                        label: status.replacingOccurrences(of: "_", with: " ").capitalized,
+                                        tone: status == "reachable" || status == "ready" ? .ready : .warning
+                                    )
+                                }
+                                if let helper = machine.helperVersion {
+                                    Text("Helper v\(helper)")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text((machine.host ?? machine.id) + " · " + machine.platforms.map(\.displayTitle).joined(separator: ", "))
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
+
+                        Button {
+                            Task { await healthModel.testMachine(target: machine.id) }
+                        } label: {
+                            if isTesting {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text("Test Connection")
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(isTesting)
+
+                        Menu("Set Active") {
+                            ForEach(machine.platforms, id: \.rawValue) { plat in
+                                Button("Use for \(plat.displayTitle)") {
+                                    healthModel.setPlatformMode(plat, mode: .lanSSH, machineId: machine.id)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+
+                        Button("Remove", role: .destructive) {
+                            healthModel.removeMachine(id: machine.id)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(HealthDoctorMetrics.spaceSM)
+                    .background(
+                        Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
+                    )
                 }
             }
         }

@@ -333,6 +333,7 @@ extension CLIParser {
               faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]
               faber doctor [--dir <repo>] [--platform all|<p>] [--layer all|daemon|vms|lan|ai|project] [--deep] [--fix] [--bundle <file>] [--json]
               faber onboard status|scan|plan|apply|pair|ai|project|verify [--dir <repo>] [--json]
+              faber machines list|use|add|remove|test|provision|path [--json]
               faber target list|up|down|set|snapshot|restore|suspend|resume|provision|import [--id <target>] [--url <url>] [--json]
               faber target console.input --session <id> --epoch <n> --width <px> --height <px> --action <json|-> --json
               faber target overlay.activate|overlay.status|overlay.dismiss --request <json|-> --json

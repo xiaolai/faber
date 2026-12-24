@@ -59,7 +59,7 @@ struct MCPSpeedupTests {
     @Test("faber_doctor exposes cached, faber_inspect exposes mode/includeImage/sinceSnapshot/imageFormat/scale/roi, faber_act exposes steps")
     func schemaExtensionsPreserveParity() throws {
         let tools = MCPServer.toolDefinitions()
-        #expect(tools.count == 18)
+        #expect(tools.count == 19)
         let byName = Dictionary(uniqueKeysWithValues: tools.compactMap { def -> (String, [String: Any])? in
             guard let name = def["name"] as? String else { return nil }
             return (name, def)

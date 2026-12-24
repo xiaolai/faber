@@ -297,37 +297,46 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         )
     }
 
-    /// Strictly loads `runners.json` from `configURL` (falling back to defaults only if the file does not exist).
-    /// Throws `LiveRuntimeError.ioFailed` if the file exists but cannot be parsed.
+    /// Strictly loads runner profiles, routing default-path lookups through `MachinesRegistry` (`machines.json`)
+    /// for single-source-of-truth parity while preserving explicit `runners.json` overrides.
+    /// Throws `LiveRuntimeError.ioFailed` if the backing file exists but cannot be parsed.
     public static func load(from configURL: URL = defaultConfigURL) throws -> RunnerProfileRegistry {
         let env = FaberEnvironment.current
-        var resolvedURL = configURL.standardizedFileURL
+        let resolvedURL = configURL.standardizedFileURL
+        if resolvedURL.lastPathComponent == "machines.json" {
+            return try MachinesRegistry.load(from: resolvedURL).toRunnerProfileRegistry(sourceURL: resolvedURL)
+        }
+        if resolvedURL == env.runnersConfigURL.standardizedFileURL,
+           MachinesRegistry.usesMachinesStoreForDefaultRunnersPath() {
+            return try MachinesRegistry.load(from: env.machinesConfigURL).toRunnerProfileRegistry(sourceURL: env.machinesConfigURL)
+        }
+        var effectiveURL = resolvedURL
         let fm = FileManager.default
-        if !fm.fileExists(atPath: resolvedURL.path),
-           resolvedURL == env.runnersConfigURL.standardizedFileURL,
+        if !fm.fileExists(atPath: effectiveURL.path),
+           effectiveURL == env.runnersConfigURL.standardizedFileURL,
            let legacy = env.legacyRunnersConfigURL,
            fm.fileExists(atPath: legacy.path) {
-            resolvedURL = legacy
+            effectiveURL = legacy
         }
-        let store = atomicStore(for: resolvedURL)
+        let store = atomicStore(for: effectiveURL)
         let data: Data?
         do {
             data = try store.withLock(exclusive: false) {
                 try store.readDataUnlocked()
             }
         } catch {
-            throw LiveRuntimeError.ioFailed("Failed to read runner profiles at '\(resolvedURL.path)': \(error.localizedDescription)")
+            throw LiveRuntimeError.ioFailed("Failed to read runner profiles at '\(effectiveURL.path)': \(error.localizedDescription)")
         }
         guard let data else {
             return RunnerProfileRegistry(
-                configURL: resolvedURL,
+                configURL: effectiveURL,
                 configExists: false,
                 source: "default",
                 profiles: defaultProfiles,
                 configuredPlatforms: []
             )
         }
-        return try registryFromData(data, resolvedURL: resolvedURL)
+        return try registryFromData(data, resolvedURL: effectiveURL)
     }
 
     /// Loads `runners.json` from `configURL`, falling back to clean defaults on missing or unreadable files.
@@ -373,7 +382,8 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         }
     }
 
-    /// Updates (or creates) a single platform runner profile inside `configURL` atomically under `flock(LOCK_EX)`.
+    /// Updates (or creates) a single platform runner profile inside `machines.json` (when targeting
+    /// the default path) or `configURL` atomically under `flock(LOCK_EX)`.
     @discardableResult
     public static func setProfile(
         platform: LivePlatform,
@@ -390,6 +400,113 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     ) throws -> RunnerProfileRegistry {
         let resolvedURL = configURL.standardizedFileURL
         let env = FaberEnvironment.current
+        let targetMachinesURL: URL? = {
+            if resolvedURL.lastPathComponent == "machines.json" {
+                return resolvedURL
+            }
+            if resolvedURL == env.runnersConfigURL.standardizedFileURL,
+               MachinesRegistry.usesMachinesStoreForDefaultRunnersPath() {
+                return env.machinesConfigURL
+            }
+            return nil
+        }()
+        if let targetMachinesURL,
+           let faberPlatform = FaberPlatform(rawValue: platform.rawValue) {
+            let updated = try MachinesRegistry.update(at: targetMachinesURL) { doc in
+                var cfg = doc.platformConfig(for: faberPlatform)
+                let currentSelected = doc.selectedMachine(for: faberPlatform)
+                let nextHost: String?
+                if let host {
+                    let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty || trimmed == "local" || trimmed == "none" {
+                        nextHost = nil
+                    } else {
+                        nextHost = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+                    }
+                } else {
+                    nextHost = currentSelected?.host
+                }
+                let nextTransport = transport ?? ((nextHost != nil) ? .ssh : (cfg.activeMode == .localVM ? .vm : .local))
+                if let device {
+                    cfg.device = device.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                }
+                if let vmName {
+                    cfg.provision.vmName = vmName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+                }
+                switch nextTransport {
+                case .ssh:
+                    if let nextHost {
+                        let machineID: String
+                        if let idx = doc.machines.firstIndex(where: { $0.kind == .lanSSH && $0.host == nextHost }) {
+                            if !doc.machines[idx].platforms.contains(faberPlatform) {
+                                doc.machines[idx].platforms.append(faberPlatform)
+                            }
+                            if let vmName { doc.machines[idx].vmName = vmName.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+                            if let enabled { doc.machines[idx].enabled = enabled } else { doc.machines[idx].enabled = true }
+                            if let notes { doc.machines[idx].notes = notes }
+                            if let lastPairedAt { doc.machines[idx].lastPairedAt = lastPairedAt }
+                            if let remoteOS { doc.machines[idx].remoteOS = remoteOS }
+                            if let helperVersion {
+                                doc.machines[idx].helperVersion = helperVersion
+                                doc.machines[idx].warmHelperInstalled = true
+                                doc.machines[idx].warmHelperStatus = "v\(helperVersion)"
+                            }
+                            machineID = doc.machines[idx].id
+                        } else {
+                            machineID = MachinesRegistry.sanitizedMachineID(from: nextHost, existing: Set(doc.machines.map(\.id)))
+                            doc.machines.append(MachineEntry(
+                                id: machineID,
+                                name: nextHost,
+                                kind: .lanSSH,
+                                platforms: [faberPlatform],
+                                host: nextHost,
+                                transport: "ssh",
+                                vmName: vmName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+                                warmHelperInstalled: helperVersion != nil,
+                                warmHelperStatus: helperVersion.map { "v\($0)" },
+                                helperVersion: helperVersion,
+                                remoteOS: remoteOS,
+                                lastPairedAt: lastPairedAt,
+                                enabled: enabled ?? true,
+                                notes: notes
+                            ))
+                        }
+                        cfg.activeMode = (enabled ?? true) ? .lanSSH : MachineConnectionMode.defaultMode(for: faberPlatform)
+                        cfg.selectedMachineId = machineID
+                    } else {
+                        cfg.activeMode = MachineConnectionMode.defaultMode(for: faberPlatform)
+                        cfg.selectedMachineId = nil
+                    }
+                case .vm:
+                    cfg.activeMode = .localVM
+                    let resolvedVM = cfg.provision.vmName ?? MachineProvisionSettings.defaultSettings(for: faberPlatform).vmName ?? "faber-\(faberPlatform.rawValue)"
+                    cfg.provision.vmName = resolvedVM
+                    if let idx = doc.machines.firstIndex(where: { $0.kind == .localVM && $0.vmName == resolvedVM }) {
+                        if let enabled { doc.machines[idx].enabled = enabled }
+                        if let notes { doc.machines[idx].notes = notes }
+                        cfg.selectedMachineId = doc.machines[idx].id
+                    } else {
+                        let newID = MachinesRegistry.sanitizedMachineID(from: resolvedVM, existing: Set(doc.machines.map(\.id)))
+                        doc.machines.append(MachineEntry(
+                            id: newID,
+                            name: "Local \(faberPlatform.rawValue.capitalized) VM",
+                            kind: .localVM,
+                            platforms: [faberPlatform],
+                            transport: faberPlatform == .macos ? "tart" : (faberPlatform == .windows ? "qemu" : "lima"),
+                            vmName: resolvedVM,
+                            enabled: enabled ?? true,
+                            notes: notes
+                        ))
+                        cfg.selectedMachineId = newID
+                    }
+                case .local:
+                    cfg.activeMode = .localNative
+                    cfg.selectedMachineId = nil
+                }
+                doc.platforms[faberPlatform.rawValue] = cfg
+            }
+            return updated.toRunnerProfileRegistry(sourceURL: targetMachinesURL)
+        }
         let store = atomicStore(for: resolvedURL)
         return try store.withLock(exclusive: true) {
             let existing: RunnerProfileRegistry

@@ -27,7 +27,21 @@ enum OrthogonalHelp {
               faber onboard project [--dir <repo>] [--write|--repair] [--dry-run] [--json]
               faber onboard verify [--dir <repo>] [--platform <p>] [--deep] [--json]
 
-            Guided onboarding workflow reusing faber doctor's exact 5-layer probe engine.
+            Guided onboarding workflow backed by faber doctor and ~/.faber/machines.json.
+            """
+        case "machines":
+            return """
+            Usage:
+              faber machines list [--json]
+              faber machines use <platform> --mode local_vm|lan_ssh|local_native|host_window_opt_in [--host <alias>] [--vm <name>] [--machine-id <id>] [--device <id>] [--json]
+              faber machines add --id <id> --kind local_vm|lan_ssh --platforms <csv> [--host <alias>] [--vm <name>] [--image <ref>] [--virtio <path>] [--notes <text>] [--set-active] [--json]
+              faber machines remove <id> [--json]
+              faber machines test <platform|id> [--json]
+              faber machines provision <platform> [--image <ref>] [--virtio <path>] [--golden-host <alias>] [--golden-path <path>] [--golden-sha256 <sha>] [--cpus <n>] [--memory-gb <n>] [--disk-gb <n>] [--dry-run] [--execute] [--json]
+              faber machines path [--json]
+
+            Centralized machine connection and provisioning manager backed by ~/.faber/machines.json (0600).
+            Automatically migrates legacy ~/.config/faber/runners.json on first read.
             """
         case "target":
             return """

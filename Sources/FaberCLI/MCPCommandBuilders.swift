@@ -567,4 +567,153 @@ extension MCPServer {
             throw MCPDispatchError("Unknown spec op '\(op)'.", hint: "Valid ops: list, inspect, status, lock, check-freshness, refresh.")
         }
     }
+
+    static func buildOnboardCommand(_ arguments: [String: Any]) throws -> CLICommand {
+        guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
+            throw MCPDispatchError(
+                "Missing faber_onboard op.",
+                hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
+            )
+        }
+        let dir = MCPTransport.nonEmptyString(arguments["dir"])
+        let platform: FaberPlatform?
+        if let raw = MCPTransport.nonEmptyString(arguments["platform"]), raw != "all" {
+            platform = try faberPlatform(raw)
+        } else {
+            platform = nil
+        }
+        let platformsList = (arguments["platforms"] as? [String]) ?? []
+
+        switch op {
+        case "status":
+            return .onboard(.status(dir: dir, json: true))
+        case "scan":
+            return .onboard(.scan(dir: dir, lan: true, ai: true, json: true))
+        case "plan":
+            return .onboard(.plan(dir: dir, json: true))
+        case "verify":
+            return .onboard(.verify(dir: dir, platform: platform, deep: (arguments["deep"] as? Bool) == true, json: true))
+        case "apply":
+            return .onboard(.apply(OnboardApplyRequest(
+                projectDir: dir,
+                platforms: platformsList,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                autoAcceptLocal: (arguments["autoAcceptLocal"] as? Bool) == true,
+                skipDownloads: (arguments["skipDownloads"] as? Bool) ?? true,
+                fixSafe: (arguments["fixSafe"] as? Bool) == true,
+                preferLan: (arguments["preferLan"] as? Bool) == true,
+                allowDownloads: (arguments["allowDownloads"] as? Bool) == true,
+                resume: (arguments["resume"] as? Bool) == true
+            ), json: true))
+        case "pair":
+            return .onboard(.pair(
+                discover: (arguments["discover"] as? Bool) == true,
+                host: MCPTransport.nonEmptyString(arguments["host"]),
+                platforms: platformsList,
+                installHelpers: (arguments["installHelpers"] as? Bool) == true,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                json: true
+            ))
+        case "ai":
+            return .onboard(.ai(
+                action: MCPTransport.nonEmptyString(arguments["aiAction"]) ?? "status",
+                provider: MCPTransport.nonEmptyString(arguments["provider"]),
+                kind: MCPTransport.nonEmptyString(arguments["kind"]),
+                baseURL: MCPTransport.nonEmptyString(arguments["baseURL"]),
+                model: MCPTransport.nonEmptyString(arguments["model"]),
+                allowCloudAI: (arguments["allowCloudAI"] as? Bool) == true,
+                json: true
+            ))
+        case "project":
+            return .onboard(.project(
+                dir: dir,
+                write: (arguments["write"] as? Bool) == true,
+                repair: (arguments["repair"] as? Bool) == true,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                json: true
+            ))
+        case "machines.list":
+            return .machines(.list(json: true))
+        case "machines.use":
+            guard let platform else {
+                throw MCPDispatchError("faber_onboard(op='machines.use') requires 'platform'.")
+            }
+            guard let rawMode = MCPTransport.nonEmptyString(arguments["mode"]),
+                  let mode = MachineConnectionMode.parse(rawMode) else {
+                throw MCPDispatchError("faber_onboard(op='machines.use') requires valid 'mode' (local_vm, lan_ssh, local_native, host_window_opt_in).")
+            }
+            return .machines(.use(
+                platform: platform,
+                mode: mode,
+                host: MCPTransport.nonEmptyString(arguments["host"]),
+                vmName: MCPTransport.nonEmptyString(arguments["vmName"]),
+                machineId: MCPTransport.nonEmptyString(arguments["machineId"]),
+                device: MCPTransport.nonEmptyString(arguments["device"]),
+                json: true
+            ))
+        case "machines.add":
+            guard let id = MCPTransport.nonEmptyString(arguments["id"]) else {
+                throw MCPDispatchError("faber_onboard(op='machines.add') requires 'id'.")
+            }
+            guard let rawKind = MCPTransport.nonEmptyString(arguments["machineKind"]),
+                  let kind = MachineKind.parse(rawKind) else {
+                throw MCPDispatchError("faber_onboard(op='machines.add') requires valid 'machineKind' (local_vm, lan_ssh, local_simulator, local_browser).")
+            }
+            let parsedPlatforms: [FaberPlatform]
+            if !platformsList.isEmpty {
+                parsedPlatforms = try platformsList.map { try faberPlatform($0) }
+            } else if let platform {
+                parsedPlatforms = [platform]
+            } else {
+                throw MCPDispatchError("faber_onboard(op='machines.add') requires 'platforms' or 'platform'.")
+            }
+            return .machines(.add(
+                id: id,
+                name: MCPTransport.nonEmptyString(arguments["name"]),
+                kind: kind,
+                platforms: parsedPlatforms,
+                host: MCPTransport.nonEmptyString(arguments["host"]),
+                vmName: MCPTransport.nonEmptyString(arguments["vmName"]),
+                imageRef: MCPTransport.nonEmptyString(arguments["imageRef"]),
+                virtioDriversPath: MCPTransport.nonEmptyString(arguments["virtioDriversPath"]),
+                vncPort: MCPTransport.intArg(arguments["vncPort"]),
+                vncKeychainRef: MCPTransport.nonEmptyString(arguments["vncKeychainRef"]),
+                notes: MCPTransport.nonEmptyString(arguments["notes"]),
+                setActive: (arguments["setActive"] as? Bool) == true,
+                json: true
+            ))
+        case "machines.remove":
+            guard let id = MCPTransport.nonEmptyString(arguments["id"] ?? arguments["target"]) else {
+                throw MCPDispatchError("faber_onboard(op='machines.remove') requires 'id'.")
+            }
+            return .machines(.remove(id: id, json: true))
+        case "machines.test":
+            guard let target = MCPTransport.nonEmptyString(arguments["target"] ?? arguments["platform"] ?? arguments["id"]) else {
+                throw MCPDispatchError("faber_onboard(op='machines.test') requires 'target', 'platform', or 'id'.")
+            }
+            return .machines(.test(target: target, json: true))
+        case "machines.provision":
+            guard let platform else {
+                throw MCPDispatchError("faber_onboard(op='machines.provision') requires 'platform'.")
+            }
+            return .machines(.provision(
+                platform: platform,
+                name: MCPTransport.nonEmptyString(arguments["vmName"] ?? arguments["name"]),
+                imageRef: MCPTransport.nonEmptyString(arguments["imageRef"]),
+                virtioDriversPath: MCPTransport.nonEmptyString(arguments["virtioDriversPath"]),
+                goldenHost: MCPTransport.nonEmptyString(arguments["goldenHost"]),
+                goldenPath: MCPTransport.nonEmptyString(arguments["goldenPath"]),
+                goldenSHA256: MCPTransport.nonEmptyString(arguments["goldenSHA256"]),
+                cpuCores: MCPTransport.intArg(arguments["cpuCores"]),
+                memoryGB: MCPTransport.intArg(arguments["memoryGB"]),
+                diskGB: MCPTransport.intArg(arguments["diskGB"]),
+                autoPullFromLAN: arguments["autoPullFromLAN"] as? Bool,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                execute: (arguments["execute"] as? Bool) == true,
+                json: true
+            ))
+        default:
+            throw MCPDispatchError("Unknown faber_onboard op '\(op)'.")
+        }
+    }
 }

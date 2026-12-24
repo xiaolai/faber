@@ -152,17 +152,24 @@ public struct RemotePairingReport: Codable, Equatable, Sendable {
 public struct RemotePairingService: Sendable {
     public let executor: any RuntimeCommandExecutor
     public let runnersConfigURL: URL
+    public let machinesConfigURL: URL?
     public let sourceRoot: URL?
     public let clock: @Sendable () -> String
+
+    private var effectivePersistURL: URL {
+        machinesConfigURL ?? runnersConfigURL
+    }
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
         runnersConfigURL: URL = RunnerProfileRegistry.defaultConfigURL,
+        machinesConfigURL: URL? = nil,
         sourceRoot: URL? = TargetProvisioner.discoverSourceRoot(),
         clock: (@Sendable () -> String)? = nil
     ) {
         self.executor = executor
         self.runnersConfigURL = runnersConfigURL.standardizedFileURL
+        self.machinesConfigURL = machinesConfigURL?.standardizedFileURL
         self.sourceRoot = sourceRoot
         self.clock = clock ?? { ISO8601DateFormatter().string(from: Date()) }
     }
@@ -248,11 +255,11 @@ public struct RemotePairingService: Sendable {
                 host: conn.canonicalHostString,
                 dryRun: true,
                 pairedPlatforms: requestedPlatforms.map(\.rawValue),
-                runnersConfigPath: runnersConfigURL.path,
+                runnersConfigPath: effectivePersistURL.path,
                 attestationStatus: AttestationStatus.needsSetup.rawValue,
                 attestationScope: "remoteRunner",
                 verifiedLocalTeardown: false,
-                remediation: "Re-run without --dry-run to probe '\(conn.canonicalHostString)' via BatchMode SSH and update \(runnersConfigURL.path).",
+                remediation: "Re-run without --dry-run to probe '\(conn.canonicalHostString)' via BatchMode SSH and update \(effectivePersistURL.path).",
                 exitCode: 0
             )
         }
@@ -372,10 +379,10 @@ public struct RemotePairingService: Sendable {
                     lastPairedAt: now,
                     remoteOS: capabilities.osName,
                     helperVersion: helperVer,
-                    at: runnersConfigURL
+                    at: effectivePersistURL
                 )
             }
-            _ = chmod(runnersConfigURL.path, 0o600)
+            _ = chmod(effectivePersistURL.path, 0o600)
         } catch {
             return RemotePairingReport(
                 ok: false,
@@ -385,10 +392,10 @@ public struct RemotePairingService: Sendable {
                 capabilities: capabilities,
                 pairedPlatforms: [],
                 helperResults: helperResults,
-                runnersConfigPath: runnersConfigURL.path,
+                runnersConfigPath: effectivePersistURL.path,
                 attestationStatus: AttestationStatus.configError.rawValue,
                 errorCode: "RUNNERS_WRITE_FAILED",
-                remediation: "Failed to persist runners.json: \(error.localizedDescription)",
+                remediation: "Failed to persist machine config: \(error.localizedDescription)",
                 exitCode: 1
             )
         }
@@ -418,7 +425,7 @@ public struct RemotePairingService: Sendable {
             capabilities: capabilities,
             pairedPlatforms: targetPlatforms.map(\.rawValue),
             helperResults: helperResults,
-            runnersConfigPath: runnersConfigURL.path,
+            runnersConfigPath: effectivePersistURL.path,
             attestationStatus: attestation.rawValue,
             attestationScope: "remoteRunner",
             verifiedLocalTeardown: false,

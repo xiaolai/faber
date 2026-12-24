@@ -253,6 +253,12 @@ struct FaberApp: App {
                             NSApp?.activate(ignoringOtherApps: true)
                             openSettings()
                         }
+                    } else if let rawHealthTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"],
+                              !rawHealthTab.isEmpty {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                            NSApp?.activate(ignoringOtherApps: true)
+                            uiCraftPlugin.openOnboardingHealth()
+                        }
                     }
                 }
             }

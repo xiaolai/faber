@@ -58,7 +58,9 @@ struct SSHRunnerSupportTests {
         let fallbackSessions = withoutRunnersDir.appendingPathComponent("live-sessions.json")
         let fallbackManager = LiveSessionManager(sessionsFileURL: fallbackSessions)
         let expectedDefaultURL = FaberPaths.envRunnersConfigURL?.standardizedFileURL
-            ?? RunnerProfileRegistry.defaultConfigURL.standardizedFileURL
+            ?? (MachinesRegistry.usesMachinesStoreForDefaultRunnersPath()
+                ? MachinesRegistry.defaultConfigURL.standardizedFileURL
+                : RunnerProfileRegistry.defaultConfigURL.standardizedFileURL)
         #expect(fallbackManager.runnerRegistry.configURL == expectedDefaultURL)
     }
 

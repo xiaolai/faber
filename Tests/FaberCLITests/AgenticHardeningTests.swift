@@ -137,7 +137,7 @@ struct AgenticHardeningTests {
         let listData = try #require(MCPServer.handleMessageData(Data(#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#.utf8)))
         let listObj = try #require(JSONSerialization.jsonObject(with: listData) as? [String: Any])
         let tools = try #require((listObj["result"] as? [String: Any])?["tools"] as? [[String: Any]])
-        #expect(tools.count == 18)
+        #expect(tools.count == 19)
 
         for tool in tools {
             let name = try #require(tool["name"] as? String)

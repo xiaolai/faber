@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.local/schemas/machines.v1.schema.json",
+  "title": "Faber Machines Config v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "platforms",
+    "machines"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "updatedAt": { "type": ["string", "null"], "format": "date-time" },
+    "platforms": {
+      "type": "object",
+      "propertyNames": {
+        "enum": ["macos", "ios", "android", "windows", "linux", "harmony", "web"]
+      },
+      "additionalProperties": { "$ref": "#/$defs/platformConfig" }
+    },
+    "machines": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/machineEntry" }
+    }
+  },
+  "$defs": {
+    "platformConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeMode", "provision"],
+      "properties": {
+        "activeMode": {
+          "type": "string",
+          "enum": ["local_vm", "lan_ssh", "local_native", "host_window_opt_in"]
+        },
+        "selectedMachineId": { "type": ["string", "null"] },
+        "device": { "type": ["string", "null"] },
+        "provision": { "$ref": "#/$defs/provisionSettings" }
+      }
+    },
+    "provisionSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "vmName": { "type": ["string", "null"] },
+        "imageRef": { "type": ["string", "null"] },
+        "goldenCacheHost": { "type": ["string", "null"] },
+        "goldenCachePath": { "type": ["string", "null"] },
+        "goldenSHA256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "virtioDriversPath": { "type": ["string", "null"] },
+        "cpuCores": { "type": ["integer", "null"], "minimum": 1, "maximum": 128 },
+        "memoryGB": { "type": ["integer", "null"], "minimum": 1, "maximum": 512 },
+        "diskGB": { "type": ["integer", "null"], "minimum": 4, "maximum": 4096 },
+        "autoPullFromLAN": { "type": "boolean" },
+        "lastProvisionedAt": { "type": ["string", "null"], "format": "date-time" },
+        "lastVerifiedAt": { "type": ["string", "null"], "format": "date-time" },
+        "lastVerifiedStatus": { "type": ["string", "null"] }
+      }
+    },
+    "machineEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "kind", "platforms", "warmHelperInstalled", "enabled"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": ["local_vm", "lan_ssh", "local_simulator", "local_browser"]
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["macos", "ios", "android", "windows", "linux", "harmony", "web"]
+          }
+        },
+        "host": { "type": ["string", "null"] },
+        "transport": { "type": ["string", "null"] },
+        "vmName": { "type": ["string", "null"] },
+        "vncPort": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+        "vncKeychainRef": { "type": ["string", "null"] },
+        "warmHelperInstalled": { "type": "boolean" },
+        "warmHelperStatus": { "type": ["string", "null"] },
+        "helperVersion": { "type": ["string", "null"] },
+        "remoteOS": { "type": ["string", "null"] },
+        "lastPairedAt": { "type": ["string", "null"], "format": "date-time" },
+        "enabled": { "type": "boolean" },
+        "notes": { "type": ["string", "null"] },
+        "lastTestedAt": { "type": ["string", "null"], "format": "date-time" },
+        "lastTestStatus": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
