@@ -37,7 +37,7 @@ struct WorkbenchThirteenSurfaceTests {
             viewport: [1920, 1080]
         """
         let manifest = try FaberManifest.parse(yaml: yaml)
-        let vm = WorkbenchViewModel(manifest: manifest)
+        let vm = WorkbenchViewModel(manifest: manifest, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         #expect(vm.allSurfaceProfiles.count == 13)
 
         let ipadTarget = try #require(vm.targetState(id: "ipad"))

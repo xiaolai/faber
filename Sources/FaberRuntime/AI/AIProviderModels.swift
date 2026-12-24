@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 
 // MARK: - 4-Axis Optional AI Provider Models (Plan Section 3.4)
@@ -414,13 +415,7 @@ public struct AIProviderStore: Sendable {
     }
 
     public static func defaultURL(daemonRoot: URL) -> URL {
-        if let override = ProcessInfo.processInfo.environment[envConfigPathKey],
-           !override.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return URL(fileURLWithPath: override)
-        }
-        return daemonRoot
-            .deletingLastPathComponent()
-            .appendingPathComponent(".config/faber/\(fileName)", isDirectory: false)
+        FaberEnvironment.current.aiProvidersURL(forDataDir: daemonRoot)
     }
 
     public func load() throws -> AIProvidersDocument {

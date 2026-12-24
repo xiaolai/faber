@@ -11,7 +11,10 @@ struct ContextNavigationRegressionTests {
     @Test("All 9 context tabs switch cleanly to and from Web without locking state")
     @MainActor
     func allNineTabsSwitchRoundTripThroughWeb() {
-        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         let allModes = ContextMode.allCases
         #expect(allModes == [.studio, .macOS, .windows, .linux, .iOS, .android, .web, .optical, .compare])
 

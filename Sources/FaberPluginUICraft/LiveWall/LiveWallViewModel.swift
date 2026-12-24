@@ -98,7 +98,7 @@ final class LiveWallViewModel {
         sessionManager: LiveSessionManager = LiveSessionManager(),
         daemonBridge: (any AppDaemonBridgeProtocol)? = nil,
         captureOutputDirectory: URL? = nil,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults
     ) {
         let initialManifest = manifest ?? RouteManifest.sampleStarter()
         self.manifest = initialManifest

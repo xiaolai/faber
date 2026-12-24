@@ -650,8 +650,7 @@ public struct BladeRegistry: Sendable {
         pool: BladeWorkerPool = .shared
     ) {
         self.repoRoot = repoRoot ?? Self.detectBuiltInRepoRoot()
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        self.trustStoreURL = trustStoreURL ?? home.appendingPathComponent(".faber/trusted-blades.json")
+        self.trustStoreURL = trustStoreURL ?? FaberEnvironment.current.trustedBladesURL
         self.pool = pool
     }
 
@@ -664,8 +663,7 @@ public struct BladeRegistry: Sendable {
             }
         }
         // 2. Installed share directory next to executable or ~/.local/share/faber
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let share = home.appendingPathComponent(".local/share/faber", isDirectory: true)
+        let share = FaberEnvironment.userLocalShareDirectory(shareDirName: "faber")
         if FileManager.default.fileExists(atPath: share.appendingPathComponent("conformance/blades").path) {
             return share
         }
@@ -708,8 +706,8 @@ public struct BladeRegistry: Sendable {
             }
         }
 
-        // 2. User blades under ~/.config/faber/blades/<id>/blade.json
-        let userDir = fm.homeDirectoryForCurrentUser.appendingPathComponent(".config/faber/blades", isDirectory: true)
+        // 2. User blades under FaberEnvironment.current.bladesDir
+        let userDir = FaberEnvironment.current.bladesDir
         if let children = try? fm.contentsOfDirectory(at: userDir, includingPropertiesForKeys: nil) {
             for child in children.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                 let manifestURL = child.appendingPathComponent("blade.json")

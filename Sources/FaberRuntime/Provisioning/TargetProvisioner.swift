@@ -68,14 +68,13 @@ public struct TargetProvisioner: Sendable {
            !env.isEmpty {
             return URL(fileURLWithPath: env).standardizedFileURL
         }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Downloads", isDirectory: true)
+        return FaberEnvironment.userDownloadsDirectory
     }
 
     public static func discoverSourceRoot(
         startingAt cwd: URL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath),
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        homeDirectory: URL = FaberEnvironment.systemHomeDirectory,
         profile: FaberRuntimeProfile = FaberRuntimeProfile.current,
         bundleResourceURL: URL? = Bundle.main.resourceURL,
         executableURL: URL? = Bundle.main.executableURL
@@ -226,13 +225,7 @@ public struct TargetProvisioner: Sendable {
         searchDirectories: [URL]? = nil
     ) -> (chromium: Bool, webkit: Bool, matchedDirectory: String?) {
         let fm = FileManager.default
-        let home: URL = {
-            if let envHome = ProcessInfo.processInfo.environment["HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !envHome.isEmpty {
-                return URL(fileURLWithPath: envHome, isDirectory: true)
-            }
-            return fm.homeDirectoryForCurrentUser
-        }()
+        let home = FaberEnvironment.systemHomeDirectory
         let bases: [URL] = searchDirectories ?? {
             var list: [URL] = []
             if let env = ProcessInfo.processInfo.environment["PLAYWRIGHT_BROWSERS_PATH"]?.trimmingCharacters(in: .whitespacesAndNewlines),

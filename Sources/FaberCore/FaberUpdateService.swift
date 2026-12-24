@@ -1375,8 +1375,7 @@ public final class FaberMacUpdateInstaller {
         let resolvedDaemonPlist = daemonPlistURL
             ?? FaberRuntimeProfile.current.dataDir
                 .appendingPathComponent("daemon/\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
-        let cliInstallDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".local/bin").path
+        let cliInstallDir = FaberEnvironment.userLocalBinDirectory.path
 
         let script = FaberUpdateVerifier.buildAtomicSwapScript(
             parentPID: ProcessInfo.processInfo.processIdentifier,

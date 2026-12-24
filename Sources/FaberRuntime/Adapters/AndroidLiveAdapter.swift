@@ -42,7 +42,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     /// cannot shadow it with `~/.local/bin/Emulator` (HarmonyOS DevEco Studio Emulator).
     public static func locateLocalAndroidSDKEmulator(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: String = NSHomeDirectory(),
+        homeDirectory: String = FaberEnvironment.systemHomeDirectory.path,
         isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> String? {
         var candidates: [String] = []

@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import FaberRuntime
 import Foundation
 import Security
@@ -90,7 +91,7 @@ public struct VNCKeychainStore: Sendable {
     public let backend: any VNCKeychainBackend
     private let store: FaberKeychainStore
 
-    public init(backend: any VNCKeychainBackend = MacOSKeychainBackend()) {
+    public init(backend: any VNCKeychainBackend = FaberEnvironment.isTestProcess ? InMemoryVNCKeychainBackend() : MacOSKeychainBackend()) {
         self.backend = backend
         self.store = FaberKeychainStore(backend: backend)
     }

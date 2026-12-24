@@ -52,7 +52,7 @@ struct Wave4AFaultMatrixAppTests {
 
     @Test("Fault #6 & #9: Multi-tile frozen Tile B re-focus clears Tile A guest keys; observation reset preserves sessionDevice & autoInspection")
     func multiTileRefocusAndObservationReset() {
-        let vm = WorkbenchViewModel(manifest: .starter)
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         let tileA = vm.targets[0].id
         let tileB = vm.targets[1].id
         vm.focusTarget(tileA)

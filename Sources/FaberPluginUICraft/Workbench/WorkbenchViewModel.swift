@@ -281,7 +281,7 @@ final class WorkbenchViewModel {
     init(
         manifest: FaberManifest? = nil,
         daemonClient: (any AppDaemonBridgeProtocol)? = nil,
-        userDefaults: UserDefaults = .standard,
+        userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults,
         permissionsManager: FaberPermissionsManager? = nil,
         workbenchStateURL: URL? = nil,
         allowTempManifests: Bool? = nil,

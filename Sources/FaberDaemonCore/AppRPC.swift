@@ -115,7 +115,7 @@ extension DaemonRouter {
     private static func runBuildHook(_ command: RuntimeCommandSpec, timeoutMs: Int) throws -> Int32 {
         let process = Process()
         process.currentDirectoryURL = command.workingDirectory.map { URL(fileURLWithPath: $0) }
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let home = FaberEnvironment.systemHomeDirectory.path
         let paths = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"]
         let candidates = command.executable.contains("/")
             ? [URL(fileURLWithPath: command.executable, relativeTo: process.currentDirectoryURL).absoluteURL]

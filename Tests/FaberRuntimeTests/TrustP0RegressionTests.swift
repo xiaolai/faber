@@ -18,7 +18,8 @@ struct TrustP0RegressionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let sessionsURL = dir.appendingPathComponent("state/live-sessions.json")
-        let store = LiveSessionStore(sessionsFileURL: sessionsURL, runnerRegistry: RunnerProfileRegistry.loadOrDefault())
+        let runnersURL = dir.appendingPathComponent("config/runners.json")
+        let store = LiveSessionStore(sessionsFileURL: sessionsURL, runnerRegistry: RunnerProfileRegistry.loadOrDefault(from: runnersURL))
         let sticky = LiveSession(
             sessionId: "macos-sticky-1",
             platform: .macos,

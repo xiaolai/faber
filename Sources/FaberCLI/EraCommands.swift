@@ -25,7 +25,7 @@ enum EraCommands {
     /// Read-only unless the user explicitly invokes spec lock. An existing pin
     /// always wins, even when a newer set of resources ships with the binary.
     static func run(project: String?, write: Bool, json: Bool,
-                    objects: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".faber/radar/objects")) throws -> CLIOutput {
+                    objects: URL = FaberEnvironment.current.radarObjectsURL) throws -> CLIOutput {
         do {
             let registry: FaberSpecRegistry
             var eras: PlatformEras?

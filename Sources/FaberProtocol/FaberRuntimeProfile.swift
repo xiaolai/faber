@@ -104,15 +104,13 @@ public struct FaberRuntimeProfile: Equatable, Hashable, Sendable {
 
     public func dataDir(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL? = nil
     ) -> URL {
-        if let env = environment["FABER_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return homeDirectory
-            .appendingPathComponent(dataDirName, isDirectory: true)
-            .standardizedFileURL
+        FaberEnvironment.resolve(
+            profile: self,
+            environment: environment,
+            explicitHomeDirectory: homeDirectory
+        ).dataDir
     }
 
     /// Read-only shared golden VM images / ISOs directory (`~/.faber/vms`, or `$FABER_VM_ROOT`).
@@ -122,15 +120,13 @@ public struct FaberRuntimeProfile: Equatable, Hashable, Sendable {
 
     public func sharedGoldenVMRootDir(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL? = nil
     ) -> URL {
-        if let env = environment["FABER_VM_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !env.isEmpty {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return homeDirectory
-            .appendingPathComponent(".faber/vms", isDirectory: true)
-            .standardizedFileURL
+        FaberEnvironment.resolve(
+            profile: self,
+            environment: environment,
+            explicitHomeDirectory: homeDirectory
+        ).sharedGoldenVMRootDir
     }
 
     public var sessionPrefix: String {

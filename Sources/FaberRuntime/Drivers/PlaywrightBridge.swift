@@ -148,8 +148,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
            fm.isExecutableFile(atPath: explicit) {
             return explicit
         }
-        let home = fm.homeDirectoryForCurrentUser.path
-        let miseBase = "\(home)/.local/share/mise/installs/node"
+        let miseBase = FaberEnvironment.userMiseNodeDirectory.path
         var candidates: [String] = []
         if !installedOnly, let envPath = ProcessInfo.processInfo.environment["PATH"] {
             candidates.append(contentsOf: envPath.split(separator: ":").map { "\($0)/node" })
@@ -158,8 +157,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
             "/opt/homebrew/bin/node",
             "/usr/local/bin/node",
             "/usr/bin/node",
-            "\(home)/.local/bin/node",
-            "\(home)/.local/share/mise/shims/node",
+            FaberEnvironment.userLocalNodeBinary.path,
+            FaberEnvironment.userMiseNodeShimBinary.path,
         ])
         if let versions = try? fm.contentsOfDirectory(atPath: miseBase) {
             for version in versions.sorted().reversed() {
@@ -171,18 +170,17 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
 
     package static func resolvePlaywrightNodeModules(nearNode nodePath: String, installedOnly: Bool = false) -> String? {
         let fm = FileManager.default
-        let home = fm.homeDirectoryForCurrentUser.path
         var roots: [String] = []
         let resolvedNode = URL(fileURLWithPath: nodePath).resolvingSymlinksInPath().path
         let nodeBinDir = URL(fileURLWithPath: resolvedNode).deletingLastPathComponent()
         roots.append(nodeBinDir.deletingLastPathComponent().appendingPathComponent("lib/node_modules").path)
-        let miseBase = "\(home)/.local/share/mise/installs/node"
+        let miseBase = FaberEnvironment.userMiseNodeDirectory.path
         if let versions = try? fm.contentsOfDirectory(atPath: miseBase) {
             for version in versions.sorted().reversed() {
                 roots.append("\(miseBase)/\(version)/lib/node_modules")
             }
         }
-        let npxBase = "\(home)/.npm/_npx"
+        let npxBase = FaberEnvironment.userNpmNpxDirectory.path
         if !installedOnly, let hashes = try? fm.contentsOfDirectory(atPath: npxBase) {
             for hash in hashes.sorted().reversed() {
                 roots.append("\(npxBase)/\(hash)/node_modules")

@@ -92,7 +92,8 @@ struct NativePreviewInputTests {
             host = "runner.example.invalid"
             info["transport"] = "ssh-win-agent"
             let doc = #"{"schemaVersion":"1.0","runners":{"windows":{"transport":"ssh","host":"runner.example.invalid","enabled":true}}}"#
-            try doc.write(to: paths.databaseURL.deletingLastPathComponent().appending(path: "runners.json"),
+            try FileManager.default.createDirectory(at: paths.runnersConfigURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try doc.write(to: paths.runnersConfigURL,
                           atomically: true, encoding: .utf8)
         case .web: return
         }

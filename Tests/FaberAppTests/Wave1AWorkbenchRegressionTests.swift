@@ -11,7 +11,7 @@ import Testing
 struct Wave1AWorkbenchRegressionTests {
     @Test("Defect 7: focusFrozenConsole re-focuses tile and clears guest key focus")
     func frozenTileClickRefocusesAndClearsGuestKeys() {
-        let vm = WorkbenchViewModel(manifest: .starter)
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         let first = vm.targets[0].id
         let second = vm.targets[1].id
         vm.focusTarget(first)

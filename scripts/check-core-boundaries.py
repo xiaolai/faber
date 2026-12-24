@@ -12,6 +12,26 @@ rules = {
     "retired write-only FaberPluginRegistry": r"\bFaberPluginRegistry\b",
 }
 
+# Wave 1 Anti-Regression Gate #2: banned direct-path / unisolated-defaults patterns outside FaberEnvironment.swift.
+direct_path_rules = {
+    "direct homeDirectoryForCurrentUser": (r"\bhomeDirectoryForCurrentUser\b", set()),
+    "direct NSHomeDirectory()": (r"\bNSHomeDirectory\s*\(", set()),
+    "direct expandingTildeInPath": (r"\bexpandingTildeInPath\b", set()),
+    "direct UserDefaults.standard": (r"\bUserDefaults\.standard\b|:\s*UserDefaults\s*=\s*\.standard\b", set()),
+    "direct FaberMacOSKeychainBackend()": (
+        r"\bFaberMacOSKeychainBackend\s*\(\s*\)",
+        {
+            "Sources/FaberRuntime/AI/FaberKeychainStore.swift",
+            "Sources/FaberDaemonCore/VNCKeychainStore.swift",
+        },
+    ),
+    "parent-escaping .config path": (r"deletingLastPathComponent\(\)\s*\.appendingPathComponent\(\s*\"\.config", set()),
+    "hardcoded legacy icon cache path": (r"Library/Caches/com\.lixiaolai\.faber", set()),
+    "hardcoded Application Support Faber path": (r"Library/Application Support/Faber", set()),
+}
+
+PATH_AUTHORITY_FILE = "Sources/FaberProtocol/FaberEnvironment.swift"
+
 RATTLE_DEP = re.compile(r"\b(?:rattle|antt)\b", re.IGNORECASE)
 FORBIDDEN_BRIDGES = ("core/bridge", "core/kernel-bridge", "core/plugin-bridge")
 ACYCLIC_LEAF_CRATES = ("policy", "conformance", "icon")
@@ -20,12 +40,17 @@ violations = []
 
 # 1. Swift static rules.
 for source in sorted((root / "Sources").rglob("*.swift")):
+    rel = source.relative_to(root).as_posix()
     for n, line in enumerate(source.read_text().splitlines(), 1):
         if line.lstrip().startswith("//"):
             continue
         for reason, pattern in rules.items():
             if re.search(pattern, line):
-                violations.append(f"{source.relative_to(root)}:{n} {reason}")
+                violations.append(f"{rel}:{n} {reason}")
+        if rel != PATH_AUTHORITY_FILE:
+            for reason, (pattern, allowlist) in direct_path_rules.items():
+                if rel not in allowlist and re.search(pattern, line):
+                    violations.append(f"{rel}:{n} {reason} (route through FaberEnvironment)")
 
 # 2. Zero Rattle/AnTT runtime dependencies in core/ Cargo manifests.
 for manifest in sorted((root / "core").glob("Cargo.toml")) + sorted((root / "core").glob("*/Cargo.toml")):

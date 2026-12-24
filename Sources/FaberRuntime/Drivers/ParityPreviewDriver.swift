@@ -129,12 +129,11 @@ public actor ParityPreviewDriver {
             return .init(executable: node, arguments: ["-e", script, "\(modules)/playwright", "qa"], environment: localEnv)
         }
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         let tools = ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]
         guard let docker = tools.first(where: FileManager.default.isExecutableFile(atPath:)) else {
             throw WebTransportFault.unavailable(containerSetup)
         }
-        let socket = "\(home)/.docker/run/docker.sock"
+        let socket = FaberEnvironment.userDockerSocketURL.path
         return containerLaunch(docker: docker, socket: FileManager.default.fileExists(atPath: socket) ? socket : "/var/run/docker.sock", env: env)
     }
 

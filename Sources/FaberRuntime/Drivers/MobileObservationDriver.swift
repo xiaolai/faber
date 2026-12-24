@@ -34,7 +34,7 @@ public final class MobileObservationDriver: NativeObservationDriver {
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
-        harmonyDeployedDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".Huawei/Emulator/deployed"),
+        harmonyDeployedDirectory: URL = FaberEnvironment.userHarmonyDeployedDirectory,
         mobileShellPool: MobileShellPool = .shared
     ) {
         self.executor = executor

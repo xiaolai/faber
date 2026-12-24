@@ -1,4 +1,5 @@
 import CryptoKit
+import FaberProtocol
 import FaberRust
 import CoreGraphics
 import Foundation
@@ -129,12 +130,7 @@ public enum AppleIconCompiler {
 
     /// Returns the content-hash cache root for compiled Apple icon artifacts.
     public static func iconCacheDirectory() -> URL {
-        if let override = ProcessInfo.processInfo.environment["FABER_ICON_CACHE_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Caches/com.lixiaolai.faber/icon-cache", isDirectory: true)
+        FaberEnvironment.current.appleIconCacheDir
     }
 
     /// Computes a deterministic SHA-256 digest covering every file in an `.icon` bundle

@@ -12,7 +12,7 @@ public struct MobileProvisionOptions: Sendable {
     public var expectedSHA256: String?
     public var watchSeconds: TimeInterval = 300
     var governor = ResourceGovernor.shared
-    var home = FileManager.default.homeDirectoryForCurrentUser
+    var home = FaberEnvironment.systemHomeDirectory
     var applications = URL(fileURLWithPath: "/Applications")
     var androidRoot = ProcessInfo.processInfo.environment["ANDROID_HOME"] ?? ProcessInfo.processInfo.environment["ANDROID_SDK_ROOT"]
     var avdHome = ProcessInfo.processInfo.environment["ANDROID_AVD_HOME"]

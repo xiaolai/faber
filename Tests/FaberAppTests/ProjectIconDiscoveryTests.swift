@@ -147,7 +147,11 @@ struct ProjectIconDiscoveryTests {
             to: repo.appendingPathComponent("web/.next/static/media/icon-512.png")
         )
 
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(
             name: "FixtureApp",
             bundleIdentifier: "com.example.fixture",
@@ -210,7 +214,11 @@ struct ProjectIconDiscoveryTests {
         #expect(primary.pixelSize == 1024)
         #expect(primary.url.lastPathComponent == "icon_1024.png")
 
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(name: "IconSetApp", bundleIdentifier: "com.example.iconset", projectURL: repo)
         #expect(studio.activeProjectIconID == primary.id)
         #expect(studio.project.foregroundLayers.count == 1)
@@ -225,7 +233,11 @@ struct ProjectIconDiscoveryTests {
         defer { try? FileManager.default.removeItem(at: emptyRepo) }
         try FileManager.default.createDirectory(at: emptyRepo, withIntermediateDirectories: true)
 
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(name: "EmptyProj", bundleIdentifier: nil, projectURL: emptyRepo)
 
         #expect(studio.discoveredProjectIcons.isEmpty)
@@ -293,7 +305,11 @@ struct ProjectIconDiscoveryTests {
         #expect(platforms.contains(.tray))
 
         // Auto-importing into StudioViewModel loads Mochie's real foreground layer, never Faber's sample
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(
             name: "Mochie",
             bundleIdentifier: "im.mochie.app",
@@ -320,7 +336,11 @@ struct ProjectIconDiscoveryTests {
         defer { try? FileManager.default.removeItem(at: repo) }
         try writeFile(makeMinimalSVGData(), to: repo.appendingPathComponent("assets/app-icon.svg"))
 
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(name: "OtherApp", bundleIdentifier: "com.example.other", projectURL: repo)
         studio.selectedAppearance = .dark
         studio.selectPreset(.emeraldGlow)

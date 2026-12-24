@@ -39,7 +39,7 @@ enum DaemonLaunchAgent {
     static func cleanupLegacyAgents(
         domain: String = "gui/\(geteuid())",
         daemonDirectory: URL = DaemonPaths.standard.directory,
-        userLaunchAgentsDirectory: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/LaunchAgents", isDirectory: true),
+        userLaunchAgentsDirectory: URL = FaberEnvironment.userLaunchAgentsDirectory,
         runLaunchctl: ([String]) throws -> Bool = launchctl
     ) {
         let fm = FileManager.default
@@ -68,7 +68,7 @@ enum DaemonLaunchAgent {
             candidates.append(directory.appendingPathComponent(daemonName))
             candidates.append(directory.deletingLastPathComponent().appendingPathComponent("Helpers/\(daemonName)"))
         }
-        candidates.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/\(daemonName)"))
+        candidates.append(FaberEnvironment.userLocalBinDirectory.appendingPathComponent(daemonName))
         guard let executable = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
         else { throw POSIXError(.ENOENT) }
 

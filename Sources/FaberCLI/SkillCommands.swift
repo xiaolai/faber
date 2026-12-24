@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRust
 import FaberSpecRegistry
 import Foundation
@@ -12,7 +13,7 @@ enum SkillTarget: String, CaseIterable, Codable, Equatable, Sendable {
         String(cString: faber_cmd_skill_path_v1(rawValue))
     }
 
-    func skillFileURL(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+    func skillFileURL(homeDirectory: URL = FaberEnvironment.systemHomeDirectory) -> URL {
         homeDirectory.appendingPathComponent(defaultRelativeSkillPath)
     }
 }
@@ -208,7 +209,7 @@ enum SkillCommands {
 
     static func run(
         _ subcommand: SkillSubcommand,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL = FaberEnvironment.systemHomeDirectory
     ) throws -> CLIOutput {
         switch subcommand {
         case .print(let json):
@@ -436,7 +437,7 @@ enum SkillCommands {
         homeDirectory: URL
     ) -> [(label: String, url: URL)] {
         if faber_cmd_destination_v1(false, customDir != nil) == 2, let customDir {
-            let expanded = (customDir as NSString).expandingTildeInPath
+            let expanded = FaberEnvironment.expandTilde(customDir)
             let baseURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
             let skillURL = baseURL.appendingPathComponent(String(cString: faber_cmd_skill_path_v1("custom")))
             return [("custom", skillURL)]

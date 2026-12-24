@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 import FaberRuntime
 
@@ -46,7 +47,7 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
             let path = "/Applications/\(name).app"
             #if FABER_DEV
             if self == .dedicatedRunner && !FileManager.default.fileExists(atPath: path) {
-                return FileManager.default.homeDirectoryForCurrentUser.path + path
+                return FaberEnvironment.systemHomeDirectory.path + path
             }
             #endif
             return path

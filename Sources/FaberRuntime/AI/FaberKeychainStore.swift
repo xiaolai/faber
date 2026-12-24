@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 import Security
 import Synchronization
@@ -133,7 +134,18 @@ public final class InMemoryFaberKeychainBackend: FaberKeychainBackend, Sendable 
     }
 }
 
-/// Generalized Keychain store shared by VNC/RFB credentials, optional AI provider API keys,
+extension FaberEnvironment {
+    /// Returns an in-memory Keychain backend during tests (even when `FABER_HOME` is set)
+    /// so unit and integration tests never touch real macOS Keychain.
+    public static func defaultKeychainBackend() -> any FaberKeychainBackend {
+        if isTestProcess {
+            return InMemoryFaberKeychainBackend()
+        }
+        return FaberMacOSKeychainBackend()
+    }
+}
+
+/// High-level Keychain store shared by VNC/RFB credentials, optional AI provider API keys,
 /// and pairing tokens. Zeroes sensitive byte buffers after use and never logs secret values.
 public struct FaberKeychainStore: Sendable {
     public static let vncServiceName = "review.faber.vnc.credentials"
@@ -143,7 +155,7 @@ public struct FaberKeychainStore: Sendable {
 
     public let backend: any FaberKeychainBackend
 
-    public init(backend: any FaberKeychainBackend = FaberMacOSKeychainBackend()) {
+    public init(backend: any FaberKeychainBackend = FaberEnvironment.defaultKeychainBackend()) {
         self.backend = backend
     }
 

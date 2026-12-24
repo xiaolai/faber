@@ -14,7 +14,10 @@ struct StudioViewModelRelaunchTests {
     }
 
     private func seed(_ root: URL) throws -> IconProject {
-        let initial = StudioViewModel(enableDebouncedIctool: false)
+        let initial = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         initial.project.name = "Retained artwork"
         initial.addStarterEmblem()
         try IconSession.save(project: initial.project, assets: initial.assets, hidden: [],

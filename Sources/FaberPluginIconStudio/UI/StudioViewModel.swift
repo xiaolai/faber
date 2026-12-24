@@ -586,19 +586,9 @@ final class StudioViewModel {
     var autosaveWriteCount: Int { workspace.autosaveWriteCount }
     var hasSessionIssue: Bool { workspace.sessionIssue != nil }
 
-    /// Default live Studio session directory (`$FABER_STUDIO_SESSION_DIR` or `~/Library/Application Support/Faber/session`).
+    /// Default live Studio session directory routed strictly through `FaberEnvironment`.
     static var defaultSessionDirectoryURL: URL {
-        if let envDir = ProcessInfo.processInfo.environment["FABER_STUDIO_SESSION_DIR"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !envDir.isEmpty {
-            return URL(fileURLWithPath: envDir, isDirectory: true).standardizedFileURL
-        }
-        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Application Support", isDirectory: true)
-        return appSupport
-            .appendingPathComponent("Faber", isDirectory: true)
-            .appendingPathComponent("session", isDirectory: true)
+        FaberEnvironment.current.studioSessionDir
     }
 
     init(

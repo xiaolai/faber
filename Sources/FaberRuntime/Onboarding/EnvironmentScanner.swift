@@ -176,10 +176,7 @@ public struct EnvironmentScannerConfig: Sendable {
     }
 
     private static func defaultHomeDirectory() -> URL {
-        if let envHome = nonEmptyEnv("HOME") {
-            return URL(fileURLWithPath: envHome, isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
+        FaberEnvironment.systemHomeDirectory
     }
 
     private static func defaultPlaywrightDirs(home: URL) -> [URL] {

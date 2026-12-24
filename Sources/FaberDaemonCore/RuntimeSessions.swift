@@ -162,7 +162,12 @@ struct RuntimeSessions: SessionRuntime {
             let key = ArtifactStore.sha256(Data(session.session.utf8))
             adapters = [.web: WebLiveAdapter(daemonDirectory: paths.directory.appendingPathComponent("web/\(key)"))]
         }
-        return LiveSessionManager(sessionsFileURL: sessionsURL, customAdapters: adapters, runnerRegistry: selectedRunners)
+        return LiveSessionManager(
+            sessionsFileURL: sessionsURL,
+            customAdapters: adapters,
+            runnerRegistry: selectedRunners,
+            runnersConfigURL: paths.runnersConfigURL
+        )
     }
 
     func resolvedGuestDevice(for request: SessionStart) throws -> String? {

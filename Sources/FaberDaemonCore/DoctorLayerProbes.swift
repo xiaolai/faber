@@ -223,7 +223,8 @@ public enum DoctorBundleRedactor {
             text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: replacement)
         }
         if anonymize {
-            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            text = FaberEnvironment.abbreviatedPath(text)
+            let home = FaberEnvironment.systemHomeDirectory.path
             if !home.isEmpty {
                 text = text.replacingOccurrences(of: home, with: "~")
             }
@@ -814,9 +815,7 @@ extension RuntimeDoctor {
     // MARK: - Layer 3: LAN/SSH Runners & Warm Helpers
 
     func probeLANRunnersLayer(platformFilter: FaberPlatform?) -> (DoctorLANRunnersLayer, [FaberPlatform: DoctorPlatformReport]) {
-        let sibling = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
-        let configURL = FaberPaths.envRunnersConfigURL ??
-            (FileManager.default.fileExists(atPath: sibling.path) ? sibling : RunnerProfileRegistry.defaultConfigURL)
+        let configURL = paths.runnersConfigURL
         let configExists = FileManager.default.fileExists(atPath: configURL.path)
         let registry: RunnerProfileRegistry
         do {
@@ -1257,8 +1256,8 @@ extension RuntimeDoctor {
         case .windows:
             return ["/opt/homebrew/bin/qemu-system-aarch64", "/usr/local/bin/qemu-system-aarch64"].contains(where: fm.isExecutableFile(atPath:))
         case .android:
-            let home = fm.homeDirectoryForCurrentUser.path
-            return fm.isExecutableFile(atPath: "\(home)/Library/Android/sdk/platform-tools/adb")
+            let adbPath = FaberEnvironment.userAndroidSDKDirectory.appendingPathComponent("platform-tools/adb").path
+            return fm.isExecutableFile(atPath: adbPath)
                 || ["/opt/homebrew/bin/adb", "/usr/local/bin/adb"].contains(where: fm.isExecutableFile(atPath:))
         case .harmony:
             return fm.fileExists(atPath: "/Applications/DevEco-Studio.app")

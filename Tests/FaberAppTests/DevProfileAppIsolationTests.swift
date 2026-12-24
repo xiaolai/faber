@@ -61,14 +61,16 @@ struct DevProfileAppIsolationTests {
             bundleIdentifier: FaberRuntimeProfile.stable.bundleIdentifier,
             isExportSheetFixture: false
         )
-        #expect(stableDefaults === UserDefaults.standard)
+        #expect(stableDefaults === FaberEnvironment.defaultUserDefaults)
+        #expect(stableDefaults !== UserDefaults.standard)
 
         let devOwnBundle = FaberAppPreferences.resolveDefaults(
             profile: .dev,
             bundleIdentifier: FaberRuntimeProfile.dev.bundleIdentifier,
             isExportSheetFixture: false
         )
-        #expect(devOwnBundle === UserDefaults.standard)
+        #expect(devOwnBundle === FaberEnvironment.defaultUserDefaults)
+        #expect(devOwnBundle !== UserDefaults.standard)
 
         let devForeignBundle = FaberAppPreferences.resolveDefaults(
             profile: .dev,

@@ -29,7 +29,7 @@ struct SpeedupP0P1Tests {
         }
     }
 
-    @Test("SSHCommandBuilder injects ControlMaster multiplexing and creates 0o700 ~/.faber/ssh")
+    @Test("SSHCommandBuilder injects ControlMaster multiplexing and creates 0o700 ssh dir")
     func sshControlMasterOptionsAndDirectory() throws {
         let tempHome = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-ssh-test-\(UUID().uuidString)", isDirectory: true)
@@ -48,7 +48,7 @@ struct SpeedupP0P1Tests {
         #expect(cmd.executable == "/usr/bin/ssh")
         #expect(cmd.arguments.contains("ControlMaster=auto"))
         #expect(cmd.arguments.contains("ControlPersist=10m"))
-        #expect(cmd.arguments.contains("ControlPath=~/.faber/ssh/%C"))
+        #expect(cmd.arguments.contains("ControlPath=\(FaberEnvironment.current.sshControlPathTemplate)"))
     }
 
     @Test("MacOSLiveAdapter remote capture collapses screencapture+cat+rm into 1 SSH invocation with EXIT trap")

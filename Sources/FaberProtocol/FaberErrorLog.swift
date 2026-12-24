@@ -152,12 +152,13 @@ public enum FaberErrorLog {
     public static func logsDirectory(
         for profile: FaberRuntimeProfile = .current,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        homeDirectory: URL? = nil
     ) -> URL {
-        profile
-            .dataDir(environment: environment, homeDirectory: homeDirectory)
-            .appendingPathComponent("logs", isDirectory: true)
-            .standardizedFileURL
+        FaberEnvironment.resolve(
+            profile: profile,
+            environment: environment,
+            explicitHomeDirectory: homeDirectory
+        ).logsDir
     }
 
     public static func fileURL(for source: FaberLogSource, directory: URL? = nil) -> URL {

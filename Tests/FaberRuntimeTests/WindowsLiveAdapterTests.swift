@@ -236,7 +236,7 @@ struct WindowsLiveAdapterTests {
             "-o", "ConnectTimeout=8",
             "-o", "ControlMaster=auto",
             "-o", "ControlPersist=10m",
-            "-o", "ControlPath=~/.faber/ssh/%C",
+            "-o", "ControlPath=\(SSHCommandBuilder.controlPathTemplate)",
             "-p", "2222",
             "-J", "m4-runner",
             "--", "faber@127.0.0.1",

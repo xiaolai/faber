@@ -125,7 +125,7 @@ public final class FaberPermissionsManager {
     private let screenRecordingStatusProvider: @Sendable () -> Bool
 
     public init(
-        userDefaults: UserDefaults = .standard,
+        userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults,
         accessibilityStatusProvider: (@Sendable () -> Bool)? = nil,
         screenRecordingStatusProvider: (@Sendable () -> Bool)? = nil
     ) {

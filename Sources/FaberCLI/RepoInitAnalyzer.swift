@@ -53,7 +53,7 @@ enum RepoInitAnalyzer {
 
     static func analyze(directory: String, write: Bool, force: Bool) throws -> RepoInitReport {
         let fm = FileManager.default
-        let expanded = (directory as NSString).expandingTildeInPath
+        let expanded = FaberEnvironment.expandTilde(directory)
         let repoURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
 
         var isDir: ObjCBool = false
@@ -343,7 +343,7 @@ enum RepoInitAnalyzer {
         backupRoot: URL? = nil
     ) throws -> RepoProjectReport {
         let fm = FileManager.default
-        let expanded = (directory as NSString).expandingTildeInPath
+        let expanded = FaberEnvironment.expandTilde(directory)
         let repoURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: repoURL.path, isDirectory: &isDir), isDir.boolValue else {

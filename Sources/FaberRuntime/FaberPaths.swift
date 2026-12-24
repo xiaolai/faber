@@ -1,27 +1,94 @@
 import FaberProtocol
 import Foundation
 
-/// Centralized resolver for Faber's local runtime directories and state files under `~/.faber/`.
-/// Honors environment variable overrides (`FABER_HOME`, `FABER_VM_ROOT`, `FABER_WEB_DAEMON_DIR`,
-/// `FABER_LIVE_SESSIONS_PATH`, `FABER_LIVE_WALL_STATE_PATH`, `FABER_RUNNERS_CONFIG_PATH`).
+/// Centralized resolver for Faber's local runtime directories and state files.
+/// Strictly forwards to `FaberEnvironment` as the single path authority (including fail-closed test isolation).
 public enum FaberPaths: Sendable {
-    /// Root Faber state directory (`~/.faber` in stable, `~/.faber-dev` in dev, or `$FABER_HOME` when set).
+    /// Root Faber state directory (`~/.faber` in stable, `~/.faber-dev` in dev, `$FABER_HOME`, or test temp root).
     public static var rootDirectory: URL {
-        FaberRuntimeProfile.current.dataDir
+        FaberEnvironment.current.dataDir
     }
 
-    /// Read-only shared golden VM images / ISOs directory (`~/.faber/vms`, or `$FABER_VM_ROOT` when set).
-    /// Dev profile shares golden base images/ISOs read-only while keeping mutable VM runtime state under `rootDirectory`.
+    public static var configDirectory: URL {
+        FaberEnvironment.current.configDir
+    }
+
+    public static var logsDirectory: URL {
+        FaberEnvironment.current.logsDir
+    }
+
+    public static var stateDirectory: URL {
+        FaberEnvironment.current.stateDir
+    }
+
+    public static var daemonDirectory: URL {
+        FaberEnvironment.current.daemonDir
+    }
+
+    public static var cacheDirectory: URL {
+        FaberEnvironment.current.cacheDir
+    }
+
+    public static var workbenchStateURL: URL {
+        FaberEnvironment.current.workbenchStateURL
+    }
+
+    public static var onboardingStateURL: URL {
+        FaberEnvironment.current.onboardingStateURL
+    }
+
+    public static var runnersConfigURL: URL {
+        FaberEnvironment.current.runnersConfigURL
+    }
+
+    public static var aiProvidersURL: URL {
+        FaberEnvironment.current.aiProvidersURL
+    }
+
+    public static var iconCompareStateURL: URL {
+        FaberEnvironment.current.iconCompareStateURL
+    }
+
+    public static var studioSessionDirectory: URL {
+        FaberEnvironment.current.studioSessionDir
+    }
+
+    public static var radarObjectsURL: URL {
+        FaberEnvironment.current.radarObjectsURL
+    }
+
+    public static var sshControlDirectory: URL {
+        FaberEnvironment.current.sshControlDirectory
+    }
+
+    public static var iconCacheDirectory: URL {
+        FaberEnvironment.current.appleIconCacheDir
+    }
+
+    public static var bladesDirectory: URL {
+        FaberEnvironment.current.bladesDir
+    }
+
+    public static var trustedBladesURL: URL {
+        FaberEnvironment.current.trustedBladesURL
+    }
+
+    public static var pinsURL: URL {
+        FaberEnvironment.current.pinsURL
+    }
+
+    public static var defaultUserDefaults: UserDefaults {
+        FaberEnvironment.defaultUserDefaults
+    }
+
+    /// Read-only shared golden VM images / ISOs directory (`~/.faber/vms`, `$FABER_VM_ROOT`, or test temp root).
     public static var sharedGoldenVMRootDirectory: URL {
-        FaberRuntimeProfile.current.sharedGoldenVMRootDir
+        FaberEnvironment.current.sharedGoldenVMRootDir
     }
 
-    /// Root directory for isolated local VMs (`~/.faber/vms`, or `$FABER_VM_ROOT` when set).
+    /// Root directory for isolated local VMs (`~/.faber/vms`, `$FABER_VM_ROOT`, or test temp root).
     public static var vmRootDirectory: URL {
-        if let env = nonEmptyEnv("FABER_VM_ROOT") {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return rootDirectory.appendingPathComponent("vms", isDirectory: true)
+        FaberEnvironment.current.vmRootDir
     }
 
     /// Per-platform VM workspace directory (`<vmRoot>/<platform>`).
@@ -40,29 +107,19 @@ public enum FaberPaths: Sendable {
         vmRoot.appendingPathComponent("mailboxes/\(vmName)", isDirectory: true)
     }
 
-    /// Persistent Playwright Web daemon state directory (`~/.faber/web-daemon`, or `$FABER_WEB_DAEMON_DIR`).
+    /// Persistent Playwright Web daemon state directory.
     public static var webDaemonDirectory: URL {
-        if let env = nonEmptyEnv("FABER_WEB_DAEMON_DIR") {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return rootDirectory.appendingPathComponent("web-daemon", isDirectory: true)
+        FaberEnvironment.current.webDaemonDir
     }
 
-    /// Persisted active live session registry (`~/.faber/state/live-sessions.json`, or `$FABER_LIVE_SESSIONS_PATH`).
-    /// Shared as the single canonical path across CLI and `faberd` (`DaemonPaths.liveSessionsURL`).
+    /// Persisted active live session registry.
     public static var liveSessionsFileURL: URL {
-        if let env = nonEmptyEnv("FABER_LIVE_SESSIONS_PATH") {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return rootDirectory.appendingPathComponent("state/live-sessions.json", isDirectory: false)
+        FaberEnvironment.current.liveSessionsURL
     }
 
-    /// Persisted Live Wall shared state (`~/.faber/live-wall-state.json`, or `$FABER_LIVE_WALL_STATE_PATH`).
+    /// Persisted Live Wall shared state.
     public static var liveWallStateFileURL: URL {
-        if let env = nonEmptyEnv("FABER_LIVE_WALL_STATE_PATH") {
-            return URL(fileURLWithPath: env).standardizedFileURL
-        }
-        return rootDirectory.appendingPathComponent("live-wall-state.json", isDirectory: false)
+        FaberEnvironment.current.liveWallStateURL
     }
 
     /// Explicit `$FABER_LIVE_WALL_STATE_PATH` override if present and non-empty.
@@ -97,15 +154,9 @@ public enum FaberPaths: Sendable {
                 roots.append(dir.deletingLastPathComponent().appendingPathComponent("share/faber", isDirectory: true))
             }
         }
-        roots.append(
-            fm.homeDirectoryForCurrentUser
-                .appendingPathComponent(".local/share/\(profile.shareDirName)", isDirectory: true)
-        )
+        roots.append(FaberEnvironment.userLocalShareDirectory(shareDirName: profile.shareDirName))
         if profile.shareDirName != "faber" {
-            roots.append(
-                fm.homeDirectoryForCurrentUser
-                    .appendingPathComponent(".local/share/faber", isDirectory: true)
-            )
+            roots.append(FaberEnvironment.userLocalShareDirectory(shareDirName: "faber"))
         }
         var walk = URL(fileURLWithPath: fm.currentDirectoryPath)
         for _ in 0..<6 {

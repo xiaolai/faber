@@ -26,7 +26,7 @@ struct DoctorV2AndOnboardingTests {
     }
 
     private func writeRunners(macHost: String?, winHost: String? = nil) throws {
-        let dir = paths.databaseURL.deletingLastPathComponent()
+        let dir = paths.runnersConfigURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var runners: [String: [String: Any]] = [:]
         if let macHost {
@@ -36,7 +36,7 @@ struct DoctorV2AndOnboardingTests {
             runners["windows"] = ["transport": "ssh", "host": winHost, "enabled": true]
         }
         let data = try JSONSerialization.data(withJSONObject: ["schemaVersion": "1.0", "runners": runners], options: [.sortedKeys])
-        try data.write(to: dir.appendingPathComponent("runners.json"), options: .atomic)
+        try data.write(to: paths.runnersConfigURL, options: .atomic)
     }
 
     @Test("Default fast doctor emits all 5 layers read-only in < 3s without booting VMs")

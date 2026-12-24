@@ -26,6 +26,7 @@ public final class LiveSessionManager: Sendable {
         sessionsFileURL: URL? = nil,
         customAdapters: [LivePlatform: any LiveSurfaceAdapter]? = nil,
         runnerRegistry: RunnerProfileRegistry? = nil,
+        runnersConfigURL: URL? = nil,
         liveWallStateURL: URL? = nil,
         conformanceDirectory: URL? = nil
     ) {
@@ -33,17 +34,8 @@ public final class LiveSessionManager: Sendable {
         let resolvedRunnerRegistry: RunnerProfileRegistry
         if let runnerRegistry {
             resolvedRunnerRegistry = runnerRegistry
-        } else if let envRunners = FaberPaths.envRunnersConfigURL {
-            resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault(from: envRunners)
-        } else if let sessionsFileURL {
-            let siblingRunnersURL = sessionsFileURL
-                .deletingLastPathComponent()
-                .appendingPathComponent("runners.json", isDirectory: false)
-            if FileManager.default.fileExists(atPath: siblingRunnersURL.path) {
-                resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault(from: siblingRunnersURL)
-            } else {
-                resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault()
-            }
+        } else if let runnersConfigURL {
+            resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault(from: runnersConfigURL)
         } else {
             resolvedRunnerRegistry = RunnerProfileRegistry.loadOrDefault()
         }

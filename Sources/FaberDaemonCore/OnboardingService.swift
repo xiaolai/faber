@@ -134,13 +134,7 @@ public struct OnboardingService: Sendable {
     private let pairingService: RemotePairingService
 
     public static func resolvedRunnersConfigURL(for paths: DaemonPaths) -> URL {
-        if let envURL = FaberPaths.envRunnersConfigURL {
-            return envURL
-        }
-        if paths != .standard {
-            return paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
-        }
-        return RunnerProfileRegistry.defaultConfigURL
+        paths.runnersConfigURL
     }
 
     public init(

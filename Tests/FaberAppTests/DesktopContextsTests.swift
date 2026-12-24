@@ -81,7 +81,10 @@ struct DesktopContextsTests {
     @Test("Desktop context views instantiate cleanly across all StageEnvironmentBar modes and metrics invariants")
     @MainActor
     func desktopContextViewsInstantiateWithLiveViewModel() {
-        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         #expect(vm.previewImage != nil)
         #expect(vm.fullBleedPreviewImage != nil)
         #expect(vm.trayPreviewLight != nil)

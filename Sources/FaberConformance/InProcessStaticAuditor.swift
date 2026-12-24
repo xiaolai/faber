@@ -58,7 +58,7 @@ public struct InProcessStaticAuditor: Sendable {
     public static func isEligibleForUnpinnedStaticAudit(
         target: URL,
         platform: FaberPlatform,
-        objects: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".faber/radar/objects")
+        objects: URL = FaberEnvironment.current.radarObjectsURL
     ) -> Bool {
         do {
             return try ProjectAuditPolicy.resolve(target: target, platform: platform.specPlatformID, objects: objects) == nil

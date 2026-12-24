@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Parsed concrete host entry from `~/.ssh/config`.
@@ -31,9 +32,7 @@ public struct SSHConfigHostEntry: Codable, Equatable, Hashable, Sendable {
 /// - Does not follow `Include` directives outside the supplied file.
 public enum SSHConfigParser: Sendable {
     public static var defaultConfigURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".ssh", isDirectory: true)
-            .appendingPathComponent("config", isDirectory: false)
+        FaberEnvironment.userSSHConfigURL
     }
 
     public static func parseFile(at url: URL = defaultConfigURL) -> [SSHConfigHostEntry] {

@@ -440,7 +440,7 @@ struct BrowserParityViewModelTests {
     }
 
     @Test func compareSwitchTogglesBrowserMode() {
-        let workbench = WorkbenchViewModel(manifest: .starter)
+        let workbench = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         workbench.selectLens(.compare)
         #expect(!workbench.isBrowserCompareActive)
         workbench.compareKind = .browsers

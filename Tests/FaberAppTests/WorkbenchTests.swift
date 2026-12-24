@@ -111,7 +111,7 @@ struct WorkbenchTests {
             androidFold: { open: "mochie://settings" }
         """
         let manifest = try FaberManifest.parse(yaml: yaml)
-        let vm = WorkbenchViewModel(manifest: manifest)
+        let vm = WorkbenchViewModel(manifest: manifest, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         // Lenses & shortcuts
         #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon, .artifacts, .stage])
@@ -210,7 +210,7 @@ struct WorkbenchTests {
     @Test("Review lens never wakes sleeping VMs and opens Focus frozen with Split Wipe & Onion-Skin Diff")
     @MainActor
     func reviewNeverWakesAndOpensFrozenDiff() throws {
-        let vm = WorkbenchViewModel(manifest: .starter)
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.focusTarget("macosMain")
         if let idx = vm.targets.firstIndex(where: { $0.id == "macosMain" }) {
             vm.targets[idx].statusWord = .asleep
@@ -264,7 +264,7 @@ struct WorkbenchTests {
         #expect(vm.loadError == nil)
 
         // Pure SwiftUI body evaluation smoke check across Workbench views
-        let wb = WorkbenchViewModel(manifest: .starter)
+        let wb = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         _ = ReviewStageView(viewModel: wb).body
         _ = HIGInspectorCard(viewModel: wb).body
         _ = PinConfirmPopover(viewModel: wb).body
@@ -482,7 +482,7 @@ struct WorkbenchTests {
         """
         let yamlURL = tmpDir.appendingPathComponent("faber.yaml")
         try Data(yaml.utf8).write(to: yamlURL)
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml))
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.projectURL = tmpDir
 
         let preview = vm.previewEraAdoption(platformKey: "ios", field: "targetOS", proposed: "27.0")
@@ -567,7 +567,7 @@ struct WorkbenchTests {
             webPhone: { open: "/inbox" }
             harmonyFold: { open: "app://inbox" }
         """
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml))
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.selectDeviceClass(.phone)
         #expect(vm.compareTargetIds.count == 3)
         #expect(vm.orderedCompareCandidates(for: .phone).map(\.platform) == [.ios, .android, .harmony, .web])
@@ -623,7 +623,7 @@ struct WorkbenchTests {
         #expect(PinVerifyBadge.title(.cleared) == "Cleared")
         #expect(PinVerifyBadge.title(.needsALook) == "Needs a look")
 
-        let vm = WorkbenchViewModel(manifest: .starter)
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.focusTarget("iosMain")
         let node = InspectNode(
             ref: "@e4",
@@ -677,7 +677,7 @@ struct WorkbenchTests {
         #expect(!plain.contains("https://developer.apple.com"))
         #expect(!plain.contains("[Apple default control size]"))
 
-        let vm = WorkbenchViewModel(manifest: .starter)
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.selectDeviceClass(.phone)
         #expect(vm.focusedTargetId == "iosMain")
 
@@ -745,7 +745,7 @@ struct WorkbenchTests {
             #expect(column.designSystemName == expected[column.id])
         }
 
-        let workbenchVM = WorkbenchViewModel(manifest: .starter)
+        let workbenchVM = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         let iconPlugin = IconStudioPluginUI()
         let atlasVM = HIGAtlasViewModel()
         var leftVisible = true
@@ -769,7 +769,7 @@ struct WorkbenchTests {
     @MainActor
     func canonicalSevenOSOrderAndAllOSFocusFilmstrip() throws {
         let manifest = FaberManifest.starter
-        let vm = WorkbenchViewModel(manifest: manifest)
+        let vm = WorkbenchViewModel(manifest: manifest, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         // Canonical 7-OS order: macOS, iOS, Android, HarmonyOS, Windows, Linux, Web (desktop before phone)
         let platforms = vm.targets.map(\.platform)
@@ -805,7 +805,7 @@ struct WorkbenchTests {
         #expect(fallback.initialLens == nil)
 
         // Switching to App Icon lens never wakes sleeping guests
-        let wb = WorkbenchViewModel(manifest: .starter)
+        let wb = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         if let idx = wb.targets.firstIndex(where: { $0.id == "macosMain" }) {
             wb.targets[idx].statusWord = .asleep
             wb.targets[idx].isAsleep = true
@@ -815,7 +815,11 @@ struct WorkbenchTests {
         #expect(wb.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
 
         // Linked sync updates project name & bundle ID unless manually overridden
-        let studio = StudioViewModel(enableDebouncedIctool: false, enableSessionAutosave: false)
+        let studio = StudioViewModel(
+            enableDebouncedIctool: false,
+            enableSessionAutosave: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         studio.syncFromWorkbenchProject(name: "Mochie", bundleIdentifier: "im.mochie.app")
         #expect(studio.isStandaloneIconMode == false)
         #expect(studio.project.name == "Mochie")

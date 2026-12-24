@@ -839,8 +839,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
     private func discoverLocalHarmonySystemImages() -> [String] {
         let fm = FileManager.default
-        let root = fm.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Huawei/Sdk/system-image", isDirectory: true)
+        let root = FaberEnvironment.userHarmonySystemImagesDirectory
         guard let versions = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
             return []
         }
@@ -871,8 +870,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                !env.isEmpty {
                 return URL(fileURLWithPath: env, isDirectory: true)
             }
-            return fm.homeDirectoryForCurrentUser
-                .appendingPathComponent(".Huawei/HarmonyOSEmulator/deployed", isDirectory: true)
+            return FaberEnvironment.userHarmonyOSEmulatorDeployedDirectory
         }()
         guard let entries = try? fm.contentsOfDirectory(at: deployedRoot, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else {
             return []

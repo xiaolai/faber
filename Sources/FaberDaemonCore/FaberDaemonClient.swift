@@ -4,7 +4,7 @@ import FaberProtocol
 
 public struct DaemonPaths: Sendable, Equatable {
     public static var standard: DaemonPaths {
-        DaemonPaths(rootURL: FaberRuntimeProfile.current.dataDir)
+        DaemonPaths(rootURL: FaberEnvironment.current.dataDir)
     }
     public let rootURL: URL
     private let customControlURL: URL?
@@ -22,6 +22,10 @@ public struct DaemonPaths: Sendable, Equatable {
             return URL(fileURLWithPath: env).standardizedFileURL
         }
         return databaseURL.deletingLastPathComponent().appendingPathComponent("live-sessions.json", isDirectory: false)
+    }
+    /// Canonical `runners.json` path delegated strictly to `FaberEnvironment` (no 3-way split).
+    public var runnersConfigURL: URL {
+        FaberEnvironment.current.runnersConfigURL(forDataDir: rootURL)
     }
     public var artifactsURL: URL { rootURL.appendingPathComponent("artifacts/sha256", isDirectory: true) }
     public var logsURL: URL { rootURL.appendingPathComponent("logs", isDirectory: true) }

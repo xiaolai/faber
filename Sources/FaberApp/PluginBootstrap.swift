@@ -19,7 +19,7 @@ enum FaberPluginBootstrap {
     @MainActor
     static func registerFirstPartyPlugins(
         fixtureMode: Bool = false,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = FaberEnvironment.defaultUserDefaults
     ) -> RegisteredPlugins {
         let iconStudio = IconStudioPluginUI(fixtureMode: fixtureMode)
         let conformance = ConformancePlugin()

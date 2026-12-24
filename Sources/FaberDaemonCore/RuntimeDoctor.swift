@@ -187,10 +187,7 @@ public struct RuntimeDoctor: Sendable {
     private func configuredSSHHost(for platform: FaberPlatform) -> String? {
         guard faber_remote_guest_v1(platform == .macos, platform == .windows, true, false, true, false),
               let live = LivePlatform(rawValue: platform.rawValue) else { return nil }
-        let sibling = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
-        let config = FaberPaths.envRunnersConfigURL ??
-            (FileManager.default.fileExists(atPath: sibling.path) ? sibling : RunnerProfileRegistry.defaultConfigURL)
-        return try? RunnerProfileRegistry.load(from: config).resolvedHost(for: live, explicitHost: nil)
+        return try? RunnerProfileRegistry.load(from: paths.runnersConfigURL).resolvedHost(for: live, explicitHost: nil)
     }
 
     private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool, canaryLock: NSLock? = nil) throws -> DoctorPlatformReport {

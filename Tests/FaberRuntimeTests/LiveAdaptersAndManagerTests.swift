@@ -70,7 +70,7 @@ struct LiveAdaptersAndManagerTests {
             "-o", "ConnectTimeout=8",
             "-o", "ControlMaster=auto",
             "-o", "ControlPersist=10m",
-            "-o", "ControlPath=~/.faber/ssh/%C",
+            "-o", "ControlPath=\(SSHCommandBuilder.controlPathTemplate)",
             "--", "build-mini",
         ])
         let remoteCmd = wrapped.arguments[12]

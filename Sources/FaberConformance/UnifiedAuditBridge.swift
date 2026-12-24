@@ -260,7 +260,7 @@ public struct UnifiedAuditBridge: Sendable {
     public init(
         conformanceDirectory: URL? = nil,
         pythonExecutable: String = "python3",
-        objects: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".faber/radar/objects")
+        objects: URL = FaberEnvironment.current.radarObjectsURL
     ) {
         self.objects = objects
         self.runner = ConformanceProcessRunner(

@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import FaberRust
 import Foundation
 
@@ -177,17 +178,9 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     public let profiles: [LivePlatform: RunnerProfile]
     public let configuredPlatforms: Set<LivePlatform>
 
-    /// Default path: `$FABER_RUNNERS_CONFIG_PATH` or `~/.config/faber/runners.json`.
+    /// Default path routed strictly through `FaberEnvironment.current.runnersConfigURL`.
     public static var defaultConfigURL: URL {
-        if let envPath = ProcessInfo.processInfo.environment["FABER_RUNNERS_CONFIG_PATH"]?
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !envPath.isEmpty {
-            return URL(fileURLWithPath: envPath).standardizedFileURL
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config", isDirectory: true)
-            .appendingPathComponent("faber", isDirectory: true)
-            .appendingPathComponent("runners.json", isDirectory: false)
+        FaberEnvironment.current.runnersConfigURL
     }
 
     /// Clean default runner schema covering all 7 platforms with local-first isolation (Decision #254).
@@ -244,8 +237,15 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
     /// Strictly loads `runners.json` from `configURL` (falling back to defaults only if the file does not exist).
     /// Throws `LiveRuntimeError.ioFailed` if the file exists but cannot be parsed.
     public static func load(from configURL: URL = defaultConfigURL) throws -> RunnerProfileRegistry {
-        let resolvedURL = configURL.standardizedFileURL
+        let env = FaberEnvironment.current
+        var resolvedURL = configURL.standardizedFileURL
         let fm = FileManager.default
+        if !fm.fileExists(atPath: resolvedURL.path),
+           resolvedURL == env.runnersConfigURL.standardizedFileURL,
+           let legacy = env.legacyRunnersConfigURL,
+           fm.fileExists(atPath: legacy.path) {
+            resolvedURL = legacy
+        }
         guard fm.fileExists(atPath: resolvedURL.path) else {
             return RunnerProfileRegistry(
                 configURL: resolvedURL,

@@ -31,7 +31,7 @@ enum FaberAppPreferences {
            let scoped = UserDefaults(suiteName: suite) {
             return scoped
         }
-        return .standard
+        return FaberEnvironment.defaultUserDefaults
     }
 }
 

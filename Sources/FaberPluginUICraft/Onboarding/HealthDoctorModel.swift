@@ -208,7 +208,7 @@ enum FaberProjectCLIClient {
         let candidates: [URL] = [
             bundleURL.appendingPathComponent("Contents/Helpers/faber"),
             bundleURL.appendingPathComponent("Contents/MacOS/faber"),
-            FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/faber"),
+            FaberEnvironment.userLocalBinDirectory.appendingPathComponent("faber"),
             URL(fileURLWithPath: "/opt/homebrew/bin/faber"),
             URL(fileURLWithPath: "/usr/local/bin/faber"),
         ]

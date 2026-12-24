@@ -197,16 +197,15 @@ public struct GuidelinesRegistry: Sendable {
         }
 
         let profile = FaberRuntimeProfile.current
-        let home = fm.homeDirectoryForCurrentUser
-        candidates.append(home.appendingPathComponent(".local/share/\(profile.shareDirName)/guidelines", isDirectory: true))
+        candidates.append(FaberEnvironment.userLocalShareDirectory(shareDirName: profile.shareDirName).appendingPathComponent("guidelines", isDirectory: true))
         if profile.shareDirName != "faber" {
-            candidates.append(home.appendingPathComponent(".local/share/faber/guidelines", isDirectory: true))
+            candidates.append(FaberEnvironment.userLocalShareDirectory(shareDirName: "faber").appendingPathComponent("guidelines", isDirectory: true))
         }
         candidates.append(URL(fileURLWithPath: "/Applications/\(profile.appBundleName)/Contents/Resources/guidelines", isDirectory: true))
-        candidates.append(home.appendingPathComponent("Applications/\(profile.appBundleName)/Contents/Resources/guidelines", isDirectory: true))
+        candidates.append(FaberEnvironment.userApplicationsDirectory.appendingPathComponent("\(profile.appBundleName)/Contents/Resources/guidelines", isDirectory: true))
         if profile.appBundleName != "Faber.app" {
             candidates.append(URL(fileURLWithPath: "/Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
-            candidates.append(home.appendingPathComponent("Applications/Faber.app/Contents/Resources/guidelines", isDirectory: true))
+            candidates.append(FaberEnvironment.userApplicationsDirectory.appendingPathComponent("Faber.app/Contents/Resources/guidelines", isDirectory: true))
         }
 
         let repoRoot = URL(fileURLWithPath: #filePath)

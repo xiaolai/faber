@@ -545,7 +545,7 @@ struct WorkbenchDaemonSyncTests {
             controlSocketURL: server.controlSocketURL,
             mediaSocketURL: server.mediaSocketURL
         )
-        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: client)
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: client, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         await vm.connectAndSyncWithDaemon()
         #expect(server.methodsCalled.contains("session.list"))
@@ -651,7 +651,7 @@ struct WorkbenchDaemonSyncTests {
             webDesktop: { open: "/inbox" }
         """
         let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         await vm.connectAndSyncWithDaemon()
         #expect(server.inspectEpochsCalled == [1])
@@ -688,7 +688,7 @@ struct WorkbenchDaemonSyncTests {
         defer { server.stop() }
         server.dropStopReply = drop
         let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
-        let vm = WorkbenchViewModel(manifest: .starter, daemonClient: client)
+        let vm = WorkbenchViewModel(manifest: .starter, daemonClient: client, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         let loaded = await vm.refreshSessionsFromDaemon()
         #expect(loaded)
         let original = try #require(vm.targetState(id: "webDesktop")?.sessionId)
@@ -725,7 +725,7 @@ struct WorkbenchDaemonSyncTests {
             webDesktop: { open: "/inbox" }
         """
         let client = AppDaemonBridge(controlSocketURL: server.controlSocketURL, mediaSocketURL: server.mediaSocketURL)
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: client, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         await vm.connectAndSyncWithDaemon()
         let baselineListCount = server.methodsCalled.filter { $0 == "session.list" }.count
@@ -828,7 +828,7 @@ struct WorkbenchDaemonSyncTests {
             webDesktop: { open: "/inbox" }
         """
         let appClient = AppDaemonBridge(controlSocketURL: paths.controlURL, mediaSocketURL: paths.mediaURL)
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: appClient)
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), daemonClient: appClient, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
         await vm.connectAndSyncWithDaemon()
         for _ in 0..<40 {
@@ -855,7 +855,7 @@ struct WorkbenchDaemonSyncTests {
     @Test("Inspector renders nil contrast as Unmeasured (never 21:1) and high-variance skip cleanly")
     @MainActor
     func inspectorContrastUnmeasuredAndSkip() {
-        let vm = WorkbenchViewModel()
+        let vm = WorkbenchViewModel(userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         let unmeasured = GraderContrastReport(
             minTextRatio: nil,
             minUIRatio: nil,
@@ -914,7 +914,7 @@ struct WorkbenchDaemonSyncTests {
             title: "Inbox"
             webDesktop: { open: "/inbox" }
         """
-        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml))
+        let vm = WorkbenchViewModel(manifest: try FaberManifest.parse(yaml: yaml), userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
         vm.focusTarget("webDesktop")
         vm.updateObservation(obs, for: "webDesktop")
         vm.updateAuditReceipt(receipt, for: "webDesktop")

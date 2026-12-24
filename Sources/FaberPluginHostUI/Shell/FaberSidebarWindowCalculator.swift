@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 
 /// Platform-independent window or screen rectangle in macOS screen coordinates
@@ -35,14 +36,14 @@ public enum FaberSidebarPreferences {
     public static let defaultLeftSidebarVisible = false
     public static let defaultRightInspectorVisible = false
 
-    public static func loadLeftSidebarVisible(from defaults: UserDefaults = .standard) -> Bool {
+    public static func loadLeftSidebarVisible(from defaults: UserDefaults = FaberEnvironment.defaultUserDefaults) -> Bool {
         guard defaults.object(forKey: leftSidebarVisibleKey) != nil else {
             return defaultLeftSidebarVisible
         }
         return defaults.bool(forKey: leftSidebarVisibleKey)
     }
 
-    public static func loadRightInspectorVisible(from defaults: UserDefaults = .standard) -> Bool {
+    public static func loadRightInspectorVisible(from defaults: UserDefaults = FaberEnvironment.defaultUserDefaults) -> Bool {
         guard defaults.object(forKey: rightInspectorVisibleKey) != nil else {
             return defaultRightInspectorVisible
         }
@@ -52,7 +53,7 @@ public enum FaberSidebarPreferences {
     public static func save(
         leftSidebarVisible: Bool,
         rightInspectorVisible: Bool,
-        to defaults: UserDefaults = .standard
+        to defaults: UserDefaults = FaberEnvironment.defaultUserDefaults
     ) {
         defaults.set(leftSidebarVisible, forKey: leftSidebarVisibleKey)
         defaults.set(rightInspectorVisible, forKey: rightInspectorVisibleKey)

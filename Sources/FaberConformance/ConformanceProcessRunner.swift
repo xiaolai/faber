@@ -116,16 +116,15 @@ public struct ConformanceProcessRunner: Sendable {
 
         // Standard installed user/app locations fallback (for out-of-repo CLI runs).
         let profile = FaberRuntimeProfile.current
-        let home = fm.homeDirectoryForCurrentUser
-        candidates.append(home.appendingPathComponent(".local/share/\(profile.shareDirName)/conformance", isDirectory: true).appendingPathComponent(scriptName))
+        candidates.append(FaberEnvironment.userLocalShareDirectory(shareDirName: profile.shareDirName).appendingPathComponent("conformance", isDirectory: true).appendingPathComponent(scriptName))
         if profile.shareDirName != "faber" {
-            candidates.append(home.appendingPathComponent(".local/share/faber/conformance", isDirectory: true).appendingPathComponent(scriptName))
+            candidates.append(FaberEnvironment.userLocalShareDirectory(shareDirName: "faber").appendingPathComponent("conformance", isDirectory: true).appendingPathComponent(scriptName))
         }
         candidates.append(URL(fileURLWithPath: "/Applications/\(profile.appBundleName)/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
-        candidates.append(home.appendingPathComponent("Applications/\(profile.appBundleName)/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
+        candidates.append(FaberEnvironment.userApplicationsDirectory.appendingPathComponent("\(profile.appBundleName)/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
         if profile.appBundleName != "Faber.app" {
             candidates.append(URL(fileURLWithPath: "/Applications/Faber.app/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
-            candidates.append(home.appendingPathComponent("Applications/Faber.app/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
+            candidates.append(FaberEnvironment.userApplicationsDirectory.appendingPathComponent("Faber.app/Contents/Resources/conformance", isDirectory: true).appendingPathComponent(scriptName))
         }
 
         // Development fallback from package source root (#filePath -> Sources/FaberConformance/ConformanceProcessRunner.swift).

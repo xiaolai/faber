@@ -38,23 +38,24 @@ struct SSHRunnerSupportTests {
         try data.write(to: directory.appendingPathComponent("runners.json"), options: .atomic)
     }
 
-    @Test func liveSessionManagerUsesSiblingRunnersWhenPresentAndFallsBackToDefaultWhenAbsent() throws {
+    @Test func liveSessionManagerUsesExplicitRunnersConfigAndFallsBackToDefaultWhenAbsent() throws {
         defer { cleanup() }
-        let withSiblingDir = root.appendingPathComponent("with-sibling")
+        let withRunnersDir = root.appendingPathComponent("with-runners")
         try writeSiblingRunners(
-            in: withSiblingDir,
+            in: withRunnersDir,
             macHost: "mac-sibling.example.com",
             winHost: "win-sibling.example.com"
         )
-        let siblingSessions = withSiblingDir.appendingPathComponent("live-sessions.json")
-        let siblingManager = LiveSessionManager(sessionsFileURL: siblingSessions)
-        #expect(try siblingManager.runnerRegistry.resolvedHost(for: .macos, explicitHost: nil) == "mac-sibling.example.com")
-        #expect(try siblingManager.runnerRegistry.resolvedHost(for: .windows, explicitHost: nil) == "win-sibling.example.com")
-        #expect(siblingManager.runnerRegistry.configURL == withSiblingDir.appendingPathComponent("runners.json").standardizedFileURL)
+        let explicitSessions = withRunnersDir.appendingPathComponent("live-sessions.json")
+        let explicitRunners = withRunnersDir.appendingPathComponent("runners.json")
+        let explicitManager = LiveSessionManager(sessionsFileURL: explicitSessions, runnersConfigURL: explicitRunners)
+        #expect(try explicitManager.runnerRegistry.resolvedHost(for: .macos, explicitHost: nil) == "mac-sibling.example.com")
+        #expect(try explicitManager.runnerRegistry.resolvedHost(for: .windows, explicitHost: nil) == "win-sibling.example.com")
+        #expect(explicitManager.runnerRegistry.configURL == explicitRunners.standardizedFileURL)
 
-        let withoutSiblingDir = root.appendingPathComponent("without-sibling")
-        try FileManager.default.createDirectory(at: withoutSiblingDir, withIntermediateDirectories: true)
-        let fallbackSessions = withoutSiblingDir.appendingPathComponent("live-sessions.json")
+        let withoutRunnersDir = root.appendingPathComponent("without-runners")
+        try FileManager.default.createDirectory(at: withoutRunnersDir, withIntermediateDirectories: true)
+        let fallbackSessions = withoutRunnersDir.appendingPathComponent("live-sessions.json")
         let fallbackManager = LiveSessionManager(sessionsFileURL: fallbackSessions)
         let expectedDefaultURL = FaberPaths.envRunnersConfigURL?.standardizedFileURL
             ?? RunnerProfileRegistry.defaultConfigURL.standardizedFileURL
@@ -64,14 +65,14 @@ struct SSHRunnerSupportTests {
     @Test func admissionPinsRunnerUntilLaunchAndRejectsDamagedConfiguration() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)
-        let directory = paths.databaseURL.deletingLastPathComponent()
+        let directory = paths.runnersConfigURL.deletingLastPathComponent()
         try writeSiblingRunners(in: directory, macHost: "first.example.com", winHost: "win.example.com")
         let sessions = RuntimeSessions(paths: paths)
         let pinned = try sessions.pinnedForStart()
         try writeSiblingRunners(in: directory, macHost: "second.example.com", winHost: "win.example.com")
         #expect(pinned.remoteSSHHost(for: .macos) == "first.example.com")
         #expect(try sessions.pinnedForStart().remoteSSHHost(for: .macos) == "second.example.com")
-        try Data("broken".utf8).write(to: directory.appendingPathComponent("runners.json"))
+        try Data("broken".utf8).write(to: paths.runnersConfigURL)
         #expect(throws: (any Error).self) { try sessions.pinnedForStart() }
         #expect(pinned.remoteSSHHost(for: .macos) == "first.example.com")
     }
@@ -79,7 +80,7 @@ struct SSHRunnerSupportTests {
     @Test func remoteToolAvailabilityCannotCertifyLocalVirtualization() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)
-        try writeSiblingRunners(in: paths.databaseURL.deletingLastPathComponent(),
+        try writeSiblingRunners(in: paths.runnersConfigURL.deletingLastPathComponent(),
                                 macHost: "first.example.com", winHost: "win.example.com")
         let capacity = ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in 100 << 30 })
         let doctor = try RuntimeDoctor(paths: paths, governor: capacity)
@@ -95,7 +96,7 @@ struct SSHRunnerSupportTests {
     @Test func runtimeSessionsResolvesRemoteSSHHostAndAvoidsLocalRAMReservation() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)
-        let dbDir = paths.databaseURL.deletingLastPathComponent()
+        let dbDir = paths.runnersConfigURL.deletingLastPathComponent()
         try writeSiblingRunners(
             in: dbDir,
             macHost: "mac-runner.example.com",
@@ -155,7 +156,7 @@ struct SSHRunnerSupportTests {
     @Test func capabilityGateBypassesLocalDoctorChecksForRemoteSSHRunners() throws {
         defer { cleanup() }
         let paths = DaemonPaths(rootURL: root)
-        let dbDir = paths.databaseURL.deletingLastPathComponent()
+        let dbDir = paths.runnersConfigURL.deletingLastPathComponent()
         try writeSiblingRunners(
             in: dbDir,
             macHost: "mac-runner.example.com",
@@ -201,7 +202,8 @@ struct SSHRunnerSupportTests {
         ))
 
         // Persist remote macOS, remote Windows, and local-QEMU Windows sessions.
-        let liveSessionsURL = dbDir.appendingPathComponent("live-sessions.json")
+        let liveSessionsURL = paths.liveSessionsURL
+        try FileManager.default.createDirectory(at: liveSessionsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let remoteMacLive = LiveSession(
             sessionId: "sess-mac-remote",
             platform: .macos,

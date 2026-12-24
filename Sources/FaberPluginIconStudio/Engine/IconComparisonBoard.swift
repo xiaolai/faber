@@ -1,4 +1,5 @@
 import FaberCore
+import FaberProtocol
 import Darwin
 import FaberRust
 import AppKit
@@ -111,9 +112,7 @@ public struct IconCompareBoardState: Codable, Equatable, Sendable {
 /// Shared CLI-first engine for managing and persisting unlimited multi-icon comparison boards.
 public enum IconComparisonBoard {
     public static var defaultStateURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".faber", isDirectory: true)
-            .appendingPathComponent("icon-compare-state.json")
+        FaberEnvironment.current.iconCompareStateURL
     }
 
     private static func rejectDanglingAncestorSymlinks(of directory: URL) throws {
@@ -136,18 +135,26 @@ public enum IconComparisonBoard {
     /// Loads board state fail-closed: returns an empty board only when the file does not exist;
     /// throws on symlinks, I/O, or JSON decoding errors so corrupt state or symlinks are never silently overwritten.
     public static func loadState(from url: URL = defaultStateURL) throws -> IconCompareBoardState {
-        let dir = url.deletingLastPathComponent()
+        let resolvedURL = url.standardizedFileURL
+        let dir = resolvedURL.deletingLastPathComponent()
         try rejectDanglingAncestorSymlinks(of: dir)
         var info = stat()
-        if lstat(url.path, &info) != 0 {
+        if lstat(resolvedURL.path, &info) != 0 {
             let code = errno
-            if code == ENOENT { return IconCompareBoardState() }
+            if code == ENOENT {
+                if resolvedURL == FaberEnvironment.current.iconCompareStateURL.standardizedFileURL,
+                   let legacy = FaberEnvironment.current.legacyIconCompareStateURL,
+                   FileManager.default.fileExists(atPath: legacy.path) {
+                    return try loadState(from: legacy)
+                }
+                return IconCompareBoardState()
+            }
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         guard (info.st_mode & S_IFMT) == S_IFREG else {
-            throw SafeFileIOError.notRegularFile(url.lastPathComponent)
+            throw SafeFileIOError.notRegularFile(resolvedURL.lastPathComponent)
         }
-        let data = try SafeFileIO.readRegularFile(relativePath: url.lastPathComponent, under: dir)
+        let data = try SafeFileIO.readRegularFile(relativePath: resolvedURL.lastPathComponent, under: dir)
         let state = try JSONDecoder().decode(IconCompareBoardState.self, from: data)
         guard state.schemaVersion == 1, Set(state.items.map(\.id)).count == state.items.count else {
             throw CocoaError(.fileReadCorruptFile)

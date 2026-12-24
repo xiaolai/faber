@@ -86,7 +86,7 @@ public enum WorkbenchStateStore {
         if let profileStateOverrideURL {
             return profileStateOverrideURL
         }
-        return FaberRuntimeProfile.current.dataDir.appendingPathComponent(fileName, isDirectory: false)
+        return FaberEnvironment.current.workbenchStateURL
     }
 
     public static func withProfileStateOverride<T>(_ url: URL, _ body: () throws -> T) rethrows -> T {
@@ -131,14 +131,11 @@ public enum WorkbenchStateStore {
 
     private static func isUnisolatedRealDefaultURL(_ url: URL) -> Bool {
         if profileStateOverrideURL != nil { return false }
-        if let envHome = ProcessInfo.processInfo.environment["FABER_HOME"],
-           !envHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let env = FaberEnvironment.current
+        if env.isTestIsolated || env.hasExplicitHomeOverride || FaberEnvironment.isTestProcess {
             return false
         }
-        let realDefault = FaberRuntimeProfile.current.dataDir
-            .appendingPathComponent(fileName, isDirectory: false)
-            .standardizedFileURL.path
-        return url.standardizedFileURL.path == realDefault
+        return url.standardizedFileURL.path == env.workbenchStateURL.standardizedFileURL.path
     }
 
     /// Startup guard: returns `nil` and discards the persisted record cleanly if it points
@@ -149,7 +146,8 @@ public enum WorkbenchStateStore {
         from url: URL = defaultURL,
         source: FaberLogSource = .app,
         discardStale: Bool = false,
-        allowTemp: Bool? = nil
+        allowTemp: Bool? = nil,
+        logDirectory: URL? = nil
     ) -> WorkbenchStateRecord? {
         guard let record = try? readIfPresent(from: url) else {
             return nil
@@ -162,7 +160,8 @@ public enum WorkbenchStateStore {
                 level: .warn,
                 source: source,
                 component: "workbench.state",
-                message: "Discarded stale workbench-state record (temp=\(isTemp), exists=\(exists)): \(record.manifestPath)"
+                message: "Discarded stale workbench-state record (temp=\(isTemp), exists=\(exists)): \(record.manifestPath)",
+                directory: logDirectory ?? FaberEnvironment.current.logsDir
             )
             if discardStale {
                 try? FileManager.default.removeItem(at: url)

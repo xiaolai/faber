@@ -1,6 +1,7 @@
 import AppKit
 import FaberCore
 import FaberPluginHostUI
+import FaberProtocol
 import SwiftUI
 
 /// Native macOS Settings (`⌘,`) for Faber Review (`Permissions` + `Updates` tabs).
@@ -351,11 +352,7 @@ struct FaberPermissionsSettingsView: View {
     }
 
     private func abbreviatedPath(_ path: String) -> String {
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        if path.hasPrefix(home) {
-            return "~" + path.dropFirst(home.count)
-        }
-        return path
+        FaberEnvironment.abbreviatedPath(path)
     }
 
     private static func systemSettingsIcon() -> NSImage {

@@ -337,7 +337,10 @@ struct LayerReorderAndIconCompareTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
-        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         let image = Self.makeSolidCGImage(size: 256, r: 0.2, g: 0.4, b: 0.8)
         let first = try #require(vm.addComparisonImage(image, title: ""))
         _ = vm.addComparisonImage(image, title: "")
@@ -360,7 +363,10 @@ struct LayerReorderAndIconCompareTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         vm.contextMode = .compare
         vm.ensureLiveComparisonItem()
         #expect(vm.orderedComparisonItems.count == 1)
@@ -415,7 +421,10 @@ struct LayerReorderAndIconCompareTests {
     @Test("Capture snapshots accumulate beyond 3 icons cleanly")
     @MainActor
     func snapshotsAccumulateBeyondThree() {
-        let vm = StudioViewModel(enableDebouncedIctool: false)
+        let vm = StudioViewModel(
+            enableDebouncedIctool: false,
+            sessionDirectoryURL: FileManager.default.temporaryDirectory.appendingPathComponent("faber-studio-test-\(UUID().uuidString)", isDirectory: true)
+        )
         vm.ensureLiveComparisonItem()
 
         for i in 1...6 {

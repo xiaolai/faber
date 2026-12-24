@@ -1,4 +1,5 @@
 import CryptoKit
+import FaberProtocol
 import Foundation
 
 // MARK: - Subprocess & SSH Execution Abstraction
@@ -233,16 +234,15 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         var seen = Set(baseEntries)
         var result = baseEntries
 
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
         let extraEntries = [
-            "\(home)/.local/share/mise/shims",
-            "\(home)/.local/bin",
+            FaberEnvironment.userMiseShimsDirectory.path,
+            FaberEnvironment.userLocalBinDirectory.path,
             "/opt/homebrew/bin",
             "/opt/homebrew/sbin",
             "/usr/local/bin",
             "/usr/local/sbin",
-            "\(home)/Library/Android/sdk/platform-tools",
-            "\(home)/Library/Android/sdk/emulator",
+            FaberEnvironment.userAndroidSDKDirectory.appendingPathComponent("platform-tools").path,
+            FaberEnvironment.userAndroidSDKDirectory.appendingPathComponent("emulator").path,
         ]
         for dir in extraEntries where !seen.contains(dir) {
             var isDir: ObjCBool = false
@@ -489,27 +489,26 @@ public struct SSHConnectionSpec: Codable, Equatable, Hashable, Sendable {
 
 /// Safely wraps any `RuntimeCommandSpec` for execution on a remote SSH host via `ssh -o BatchMode=yes`.
 public enum SSHCommandBuilder {
-    /// Default SSH ControlMaster socket directory template (expanded by OpenSSH).
-    public static let controlPathTemplate = "~/.faber/ssh/%C"
+    /// SSH ControlMaster socket directory template scoped strictly to `FaberEnvironment.current.sshControlDirectory`.
+    public static var controlPathTemplate: String {
+        FaberEnvironment.current.sshControlPathTemplate
+    }
     public static let controlPersistDuration = "10m"
 
     private static let controlDirLock = NSLock()
-    private nonisolated(unsafe) static var ensuredControlDir = false
+    private nonisolated(unsafe) static var ensuredControlDirs: Set<String> = []
 
-    /// Ensures `~/.faber/ssh` exists with mode `0o700` for OpenSSH ControlMaster multiplexing.
+    /// Ensures the SSH ControlMaster socket directory exists with mode `0o700`.
     public static func ensureControlDirectory(
-        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+        directory: URL = FaberEnvironment.current.sshControlDirectory
     ) {
-        let isDefaultHome = (homeDirectory.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL)
-        if isDefaultHome {
-            controlDirLock.lock()
-            if ensuredControlDir {
-                controlDirLock.unlock()
-                return
-            }
+        let dir = directory.standardizedFileURL
+        controlDirLock.lock()
+        if ensuredControlDirs.contains(dir.path), FileManager.default.fileExists(atPath: dir.path) {
             controlDirLock.unlock()
+            return
         }
-        let dir = homeDirectory.appendingPathComponent(".faber/ssh", isDirectory: true)
+        controlDirLock.unlock()
         do {
             try FileManager.default.createDirectory(
                 at: dir,
@@ -517,14 +516,17 @@ public enum SSHCommandBuilder {
                 attributes: [.posixPermissions: 0o700]
             )
             _ = chmod(dir.path, 0o700)
-            if isDefaultHome {
-                controlDirLock.lock()
-                ensuredControlDir = true
-                controlDirLock.unlock()
-            }
+            controlDirLock.lock()
+            ensuredControlDirs.insert(dir.path)
+            controlDirLock.unlock()
         } catch {
-            // Leave ensuredControlDir false so a subsequent call can retry; SSH degrades cleanly if unavailable.
+            // Leave uncached so a subsequent call can retry; SSH degrades cleanly if unavailable.
         }
+    }
+
+    /// Home-relative convenience wrapper (`<homeDirectory>/.faber/ssh`) for callers passing an explicit home URL.
+    public static func ensureControlDirectory(homeDirectory: URL) {
+        ensureControlDirectory(directory: homeDirectory.appendingPathComponent(".faber/ssh", isDirectory: true))
     }
 
     /// Strict POSIX single-quote escaping: `'foo'\''bar'`.
@@ -660,31 +662,6 @@ public struct ToolProber: Sendable {
     /// Ensures LaunchServices-launched macOS apps (`Faber.app`) discover Homebrew, mise, local user binaries,
     /// and Android platform-tools identically to interactive terminal shells.
     private static func augmentedPATH(existing: String?) -> String {
-        let baseEntries = (existing ?? "/usr/bin:/bin:/usr/sbin:/sbin")
-            .split(separator: ":")
-            .map(String.init)
-            .filter { !$0.isEmpty }
-        var seen = Set(baseEntries)
-        var result = baseEntries
-
-        let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let extraEntries = [
-            "\(home)/.local/share/mise/shims",
-            "\(home)/.local/bin",
-            "/opt/homebrew/bin",
-            "/opt/homebrew/sbin",
-            "/usr/local/bin",
-            "/usr/local/sbin",
-            "\(home)/Library/Android/sdk/platform-tools",
-            "\(home)/Library/Android/sdk/emulator",
-        ]
-        for dir in extraEntries where !seen.contains(dir) {
-            var isDir: ObjCBool = false
-            if FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue {
-                seen.insert(dir)
-                result.append(dir)
-            }
-        }
-        return result.joined(separator: ":")
+        ProcessCommandExecutor.augmentedPATH(existing: existing)
     }
 }

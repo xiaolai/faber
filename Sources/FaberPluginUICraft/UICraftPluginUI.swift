@@ -72,7 +72,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     private(set) var navigationState: FaberWorkspaceNavigationState
     private weak var iconPluginRef: (any FaberPluginUI)?
 
-    public init(defaults: UserDefaults = .standard) {
+    public init(defaults: UserDefaults = FaberEnvironment.defaultUserDefaults) {
         self.plugin = UICraftPlugin()
         let perms = FaberPermissionsManager(userDefaults: defaults)
         let vm = WorkbenchViewModel(userDefaults: defaults, permissionsManager: perms)
