@@ -123,6 +123,7 @@ enum MCPToolRegistry {
         "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
         "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 18-tool MCP lock)
         "blade",          // Backward-compatible alias for `faber plugin`
+        "stage",          // CLI-first native UX/UI mocking studio (preserves 18-tool MCP lock)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]

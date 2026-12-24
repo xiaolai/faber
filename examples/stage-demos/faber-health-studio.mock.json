@@ -1,0 +1,1117 @@
+{
+  "activeVariant" : "A",
+  "epoch" : 1,
+  "id" : "faber-health-studio",
+  "locale" : "en",
+  "localizedTitles" : {
+    "en" : "Faber Studio",
+    "ja" : "Faber スタジオ",
+    "zh" : "Faber 工作台"
+  },
+  "schema" : "stage.mock.v1",
+  "theme" : "light",
+  "title" : "Faber Studio",
+  "variants" : [
+    {
+      "id" : "A",
+      "label" : "3-Column Studio Split",
+      "localizedLabels" : {
+        "en" : "3-Column Studio Split",
+        "ja" : "3カラムスタジオ",
+        "zh" : "三栏工作室布局"
+      },
+      "localizedSummaries" : {
+        "en" : "Native NavigationSplitView with sidebar rail, grouped health canvas, and trailing inspector",
+        "ja" : "サイドバー、メインキャンバス、インスペクタを備えたネイティブ3カラム構成",
+        "zh" : "原生三栏分栏视图：左侧导航、中间健康总览画布、右侧实时检查器"
+      },
+      "root" : {
+        "children" : [
+          {
+            "children" : [
+              {
+                "children" : [
+                  {
+                    "id" : "a-nav-overview",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "Overview",
+                      "ja" : "概要",
+                      "zh" : "总览"
+                    },
+                    "selected" : true,
+                    "symbol" : "rectangle.grid.2x2.fill",
+                    "title" : "Overview",
+                    "tone" : "accent",
+                    "value" : "6"
+                  },
+                  {
+                    "id" : "a-nav-targets",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "Live Targets",
+                      "ja" : "ライブ対象",
+                      "zh" : "运行目标"
+                    },
+                    "symbol" : "macwindow.on.rectangle",
+                    "title" : "Live Targets",
+                    "tone" : "success",
+                    "value" : "4"
+                  },
+                  {
+                    "id" : "a-nav-diffs",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "Visual Diffs",
+                      "ja" : "視覚差分",
+                      "zh" : "视觉对比"
+                    },
+                    "symbol" : "square.on.square.dashed",
+                    "title" : "Visual Diffs",
+                    "tone" : "warning",
+                    "value" : "2"
+                  },
+                  {
+                    "id" : "a-nav-stage",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "Stage Mocks",
+                      "ja" : "ステージモック",
+                      "zh" : "原生原型"
+                    },
+                    "symbol" : "wand.and.stars",
+                    "title" : "Stage Mocks",
+                    "tone" : "info",
+                    "value" : "A/B/C"
+                  }
+                ],
+                "id" : "a-nav-main",
+                "kind" : "section",
+                "localizedTitle" : {
+                  "en" : "Workspace",
+                  "ja" : "ワークスペース",
+                  "zh" : "工作区"
+                },
+                "title" : "Workspace"
+              },
+              {
+                "children" : [
+                  {
+                    "id" : "a-nav-hig",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "HIG Audit",
+                      "ja" : "HIG監査",
+                      "zh" : "规范审计"
+                    },
+                    "localizedValue" : {
+                      "en" : "0 err",
+                      "ja" : "0 件",
+                      "zh" : "0 错误"
+                    },
+                    "symbol" : "checkmark.shield.fill",
+                    "title" : "HIG Audit",
+                    "tone" : "success",
+                    "value" : "0 err"
+                  },
+                  {
+                    "id" : "a-nav-settings",
+                    "kind" : "badge",
+                    "localizedTitle" : {
+                      "en" : "Environment",
+                      "ja" : "環境設定",
+                      "zh" : "环境设置"
+                    },
+                    "symbol" : "gearshape.fill",
+                    "title" : "Environment",
+                    "tone" : "neutral"
+                  }
+                ],
+                "id" : "a-nav-system",
+                "kind" : "section",
+                "localizedTitle" : {
+                  "en" : "Verification",
+                  "ja" : "検証",
+                  "zh" : "校验"
+                },
+                "title" : "Verification"
+              }
+            ],
+            "id" : "a-sidebar",
+            "kind" : "sidebar",
+            "localizedSubtitle" : {
+              "en" : "macOS 27 • Liquid Glass",
+              "ja" : "macOS 27 • リキッドグラス",
+              "zh" : "macOS 27 • 液态玻璃"
+            },
+            "localizedTitle" : {
+              "en" : "Faber Studio",
+              "ja" : "Faber スタジオ",
+              "zh" : "Faber 工作台"
+            },
+            "subtitle" : "macOS 27 • Liquid Glass",
+            "symbol" : "cube.transparent.fill",
+            "title" : "Faber Studio"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+                  {
+                    "delta" : "+100%",
+                    "id" : "a-m1",
+                    "kind" : "metric",
+                    "localizedSubtitle" : {
+                      "en" : "macOS • iOS • Android • Web",
+                      "ja" : "macOS • iOS • Android • Web",
+                      "zh" : "macOS • iOS • Android • Web"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Verified Targets",
+                      "ja" : "検証済み対象",
+                      "zh" : "已验证目标"
+                    },
+                    "subtitle" : "macOS • iOS • Android • Web",
+                    "symbol" : "checkmark.circle.fill",
+                    "title" : "Verified Targets",
+                    "tone" : "success",
+                    "value" : "4 / 4"
+                  },
+                  {
+                    "delta" : "9/9 killed",
+                    "id" : "a-m2",
+                    "kind" : "metric",
+                    "localizedSubtitle" : {
+                      "en" : "Rattle T2 • 0 escapes",
+                      "ja" : "Rattle T2 • 逸脱 0",
+                      "zh" : "Rattle T2 • 0 逃逸"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Proof Clauses",
+                      "ja" : "証明条項",
+                      "zh" : "形式化定理"
+                    },
+                    "localizedValue" : {
+                      "en" : "48",
+                      "ja" : "48",
+                      "zh" : "48"
+                    },
+                    "subtitle" : "Rattle T2 • 0 escapes",
+                    "symbol" : "lock.shield.fill",
+                    "title" : "Proof Clauses",
+                    "tone" : "accent",
+                    "value" : "48"
+                  },
+                  {
+                    "delta" : "2x PNG",
+                    "id" : "a-m3",
+                    "kind" : "metric",
+                    "localizedSubtitle" : {
+                      "en" : "SSIM perceptual match",
+                      "ja" : "SSIM 知覚一致率",
+                      "zh" : "SSIM 感知匹配度"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Visual Score",
+                      "ja" : "視覚スコア",
+                      "zh" : "视觉一致度"
+                    },
+                    "subtitle" : "SSIM perceptual match",
+                    "symbol" : "eye.fill",
+                    "title" : "Visual Score",
+                    "tone" : "info",
+                    "value" : "0.992"
+                  }
+                ],
+                "id" : "a-metrics",
+                "kind" : "hstack",
+                "spacing" : "md"
+              },
+              {
+                "children" : [
+                  {
+                    "buttonStyle" : "borderedProminent",
+                    "id" : "a-export-btn",
+                    "kind" : "button",
+                    "localizedTitle" : {
+                      "en" : "Export SwiftUI",
+                      "ja" : "SwiftUI出力",
+                      "zh" : "导出 SwiftUI"
+                    },
+                    "symbol" : "square.and.arrow.up",
+                    "title" : "Export SwiftUI"
+                  }
+                ],
+                "id" : "a-banner",
+                "kind" : "banner",
+                "localizedSubtitle" : {
+                  "en" : "Export directly with zero HTML wrappers and strict design tokens.",
+                  "ja" : "HTMLラッパー不要、デザイントークン準拠で出力します。",
+                  "zh" : "零 HTML 套壳，严格遵循设计令牌与 Liquid Glass 规范。"
+                },
+                "localizedTitle" : {
+                  "en" : "All 3 native layouts compile cleanly to SwiftUI",
+                  "ja" : "3つのネイティブ案すべてがSwiftUIコードへそのまま出力可能",
+                  "zh" : "全部 3 套原生方案均可直接导出为可编译 SwiftUI 代码"
+                },
+                "subtitle" : "Export directly with zero HTML wrappers and strict design tokens.",
+                "symbol" : "sparkles",
+                "title" : "All 3 native layouts compile cleanly to SwiftUI",
+                "tone" : "accent"
+              },
+              {
+                "children" : [
+                  {
+                    "children" : [
+                      {
+                        "id" : "a-row-mac",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "Liquid Glass • 1120 × 720 @2x",
+                          "ja" : "Liquid Glass • 1120 × 720 @2x",
+                          "zh" : "液态玻璃 • 1120 × 720 @2x"
+                        },
+                        "localizedTitle" : {
+                          "en" : "macOS 27 Studio Window",
+                          "ja" : "macOS 27 スタジオウィンドウ",
+                          "zh" : "macOS 27 工作室窗口"
+                        },
+                        "localizedValue" : {
+                          "en" : "Ready",
+                          "ja" : "準備完了",
+                          "zh" : "就绪"
+                        },
+                        "subtitle" : "Liquid Glass • 1120 × 720 @2x",
+                        "symbol" : "laptopcomputer",
+                        "title" : "macOS 27 Studio Window",
+                        "tone" : "success",
+                        "value" : "Ready"
+                      },
+                      {
+                        "id" : "a-row-ios",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "Dynamic Type • VoiceOver checked",
+                          "ja" : "Dynamic Type • VoiceOver済",
+                          "zh" : "动态字号 • 旁白已验证"
+                        },
+                        "localizedTitle" : {
+                          "en" : "iOS 26 Compact Shell",
+                          "ja" : "iOS 26 コンパクト画面",
+                          "zh" : "iOS 26 紧凑视图"
+                        },
+                        "localizedValue" : {
+                          "en" : "Passing",
+                          "ja" : "合格",
+                          "zh" : "通过"
+                        },
+                        "subtitle" : "Dynamic Type • VoiceOver checked",
+                        "symbol" : "iphone",
+                        "title" : "iOS 26 Compact Shell",
+                        "tone" : "success",
+                        "value" : "Passing"
+                      },
+                      {
+                        "id" : "a-row-zh",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "PingFang SC fallback & truncation check",
+                          "ja" : "CJKフォントフォールバック確認",
+                          "zh" : "苹方字体回退与截断保护"
+                        },
+                        "localizedTitle" : {
+                          "en" : "CJK Optical Review (zh-Hans)",
+                          "ja" : "CJK 光学チェック",
+                          "zh" : "中文排版光学检查"
+                        },
+                        "localizedValue" : {
+                          "en" : "Active",
+                          "ja" : "実行中",
+                          "zh" : "检查中"
+                        },
+                        "subtitle" : "PingFang SC fallback & truncation check",
+                        "symbol" : "character.textbox",
+                        "title" : "CJK Optical Review (zh-Hans)",
+                        "tone" : "info",
+                        "value" : "Active"
+                      }
+                    ],
+                    "id" : "a-target-list",
+                    "kind" : "list"
+                  }
+                ],
+                "id" : "a-targets-section",
+                "kind" : "section",
+                "localizedSubtitle" : {
+                  "en" : "Updated just now",
+                  "ja" : "たった今更新",
+                  "zh" : "刚刚更新"
+                },
+                "localizedTitle" : {
+                  "en" : "Connected Previews",
+                  "ja" : "接続済みプレビュー",
+                  "zh" : "已连接预览环境"
+                },
+                "subtitle" : "Updated just now",
+                "symbol" : "display.2",
+                "title" : "Connected Previews"
+              }
+            ],
+            "id" : "a-detail",
+            "kind" : "detail",
+            "localizedSubtitle" : {
+              "en" : "Isolated local VMs and proved native UI gates",
+              "ja" : "分離ローカルVMと形式検証済みネイティブUIゲート",
+              "zh" : "隔离本地虚拟机与形式化验证的原生界面闸门"
+            },
+            "localizedTitle" : {
+              "en" : "Platform Health",
+              "ja" : "プラットフォーム健全性",
+              "zh" : "平台健康总览"
+            },
+            "localizedValue" : {
+              "en" : "Variant A",
+              "ja" : "案 A",
+              "zh" : "方案 A"
+            },
+            "subtitle" : "Isolated local VMs and proved native UI gates",
+            "symbol" : "checkmark.seal.fill",
+            "title" : "Platform Health",
+            "tone" : "success",
+            "value" : "Variant A"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+                  {
+                    "id" : "a-insp-picker",
+                    "kind" : "picker",
+                    "localizedOptions" : {
+                      "en" : [
+                        "Light",
+                        "Dark",
+                        "Auto"
+                      ],
+                      "ja" : [
+                        "ライト",
+                        "ダーク",
+                        "自動"
+                      ],
+                      "zh" : [
+                        "浅色",
+                        "深色",
+                        "自动"
+                      ]
+                    },
+                    "localizedTitle" : {
+                      "en" : "Mode",
+                      "ja" : "モード",
+                      "zh" : "模式"
+                    },
+                    "options" : [
+                      "Light",
+                      "Dark",
+                      "Auto"
+                    ],
+                    "pickerStyle" : "segmented",
+                    "selectedOption" : 0,
+                    "title" : "Mode"
+                  },
+                  {
+                    "id" : "a-insp-glass",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "macOS 26+ native material",
+                      "ja" : "macOS 26+ 純正マテリアル",
+                      "zh" : "macOS 26+ 原生材质"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Liquid Glass Chrome",
+                      "ja" : "リキッドグラス",
+                      "zh" : "液态玻璃工具栏"
+                    },
+                    "subtitle" : "macOS 26+ native material",
+                    "title" : "Liquid Glass Chrome"
+                  },
+                  {
+                    "id" : "a-insp-strict",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "Zero magic numbers",
+                      "ja" : "マジックナンバー禁止",
+                      "zh" : "零硬编码数值"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Strict Token Gate",
+                      "ja" : "トークン厳格検査",
+                      "zh" : "严格令牌约束"
+                    },
+                    "subtitle" : "Zero magic numbers",
+                    "title" : "Strict Token Gate"
+                  },
+                  {
+                    "id" : "a-insp-isolation",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "Protect active desktop",
+                      "ja" : "作業デスクトップを保護",
+                      "zh" : "不干扰当前桌面"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Local VM Isolation",
+                      "ja" : "ローカルVM分離",
+                      "zh" : "本地虚拟机隔离"
+                    },
+                    "subtitle" : "Protect active desktop",
+                    "title" : "Local VM Isolation"
+                  }
+                ],
+                "id" : "a-insp-mode",
+                "kind" : "section",
+                "localizedTitle" : {
+                  "en" : "Appearance",
+                  "ja" : "外観",
+                  "zh" : "外观"
+                },
+                "title" : "Appearance"
+              },
+              {
+                "children" : [
+                  {
+                    "id" : "a-insp-note",
+                    "kind" : "text",
+                    "localizedTitle" : {
+                      "en" : "All 7 total functions passed AnTT with 0 escapes and 1,778 frozen replay vectors.",
+                      "ja" : "全7関数がAnTT証明を通過（逸脱0、凍結ベクタ1,778件）。",
+                      "zh" : "全部 7 个全函数通过 AnTT 证明，0 逃逸，已冻结 1,778 条回放向量。"
+                    },
+                    "textRole" : "caption",
+                    "title" : "All 7 total functions passed AnTT with 0 escapes and 1,778 frozen replay vectors.",
+                    "tone" : "neutral"
+                  }
+                ],
+                "id" : "a-insp-proof",
+                "kind" : "card",
+                "localizedSubtitle" : {
+                  "en" : "Gen #1 • Fenced",
+                  "ja" : "世代 #1 • フェンス済",
+                  "zh" : "代际 #1 • 栅栏保护"
+                },
+                "localizedTitle" : {
+                  "en" : "Kernel Receipt",
+                  "ja" : "カーネル証明",
+                  "zh" : "内核证明回执"
+                },
+                "localizedValue" : {
+                  "en" : "Proved",
+                  "ja" : "証明済",
+                  "zh" : "已证明"
+                },
+                "subtitle" : "Gen #1 • Fenced",
+                "symbol" : "checkmark.shield.fill",
+                "title" : "Kernel Receipt",
+                "tone" : "success",
+                "value" : "Proved"
+              },
+              {
+                "id" : "a-insp-sp",
+                "kind" : "spacer"
+              },
+              {
+                "buttonStyle" : "bordered",
+                "id" : "a-insp-cta",
+                "kind" : "button",
+                "localizedTitle" : {
+                  "en" : "Capture @2x Snapshot",
+                  "ja" : "@2x スナップショット",
+                  "zh" : "截取 @2x 实机快照"
+                },
+                "symbol" : "camera.aperture",
+                "title" : "Capture @2x Snapshot"
+              }
+            ],
+            "id" : "a-inspector",
+            "kind" : "inspector",
+            "localizedTitle" : {
+              "en" : "Inspector",
+              "ja" : "インスペクタ",
+              "zh" : "检查器"
+            },
+            "symbol" : "sidebar.trailing",
+            "title" : "Inspector"
+          }
+        ],
+        "id" : "a-split",
+        "kind" : "navigationSplit"
+      },
+      "summary" : "Native NavigationSplitView with sidebar rail, grouped health canvas, and trailing inspector"
+    },
+    {
+      "id" : "B",
+      "label" : "Compact Floating Inspector Glass",
+      "localizedLabels" : {
+        "en" : "Compact Floating Inspector Glass",
+        "ja" : "フローティングガラス案",
+        "zh" : "悬浮玻璃检查器"
+      },
+      "localizedSummaries" : {
+        "en" : "Wide editorial workspace topped by a floating GlassEffectContainer bar and detached glass inspector card",
+        "ja" : "浮遊GlassEffectContainerバーと独立ガラスインスペクタを組み合わせたワイド構成",
+        "zh" : "宽幅画布搭配顶部悬浮液态玻璃控制栏与右侧独立玻璃检查卡片"
+      },
+      "root" : {
+        "children" : [
+          {
+            "children" : [
+              {
+                "id" : "b-brand",
+                "kind" : "badge",
+                "localizedTitle" : {
+                  "en" : "Faber Stage • Variant B",
+                  "ja" : "Faber Stage • 案 B",
+                  "zh" : "Faber Stage • 方案 B"
+                },
+                "symbol" : "cube.transparent.fill",
+                "title" : "Faber Stage • Variant B",
+                "tone" : "accent"
+              },
+              {
+                "id" : "b-top-sp1",
+                "kind" : "spacer"
+              },
+              {
+                "id" : "b-top-picker",
+                "kind" : "picker",
+                "localizedOptions" : {
+                  "en" : [
+                    "Overview",
+                    "Targets",
+                    "Diffs"
+                  ],
+                  "ja" : [
+                    "概要",
+                    "対象",
+                    "差分"
+                  ],
+                  "zh" : [
+                    "总览",
+                    "目标",
+                    "对比"
+                  ]
+                },
+                "localizedTitle" : {
+                  "en" : "Canvas",
+                  "ja" : "キャンバス",
+                  "zh" : "画布"
+                },
+                "options" : [
+                  "Overview",
+                  "Targets",
+                  "Diffs"
+                ],
+                "pickerStyle" : "segmented",
+                "selectedOption" : 0,
+                "title" : "Canvas"
+              },
+              {
+                "id" : "b-top-sp2",
+                "kind" : "spacer"
+              },
+              {
+                "buttonStyle" : "glassProminent",
+                "id" : "b-run-btn",
+                "kind" : "button",
+                "localizedTitle" : {
+                  "en" : "Run Audit",
+                  "ja" : "監査を実行",
+                  "zh" : "执行审计"
+                },
+                "symbol" : "play.fill",
+                "title" : "Run Audit"
+              }
+            ],
+            "id" : "b-top-glass",
+            "kind" : "glassGroup"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+                  {
+                    "id" : "b-hero-text",
+                    "kind" : "text",
+                    "localizedTitle" : {
+                      "en" : "Live Native Readiness",
+                      "ja" : "ネイティブ準備状況",
+                      "zh" : "原生就绪看板"
+                    },
+                    "textRole" : "largeTitle",
+                    "title" : "Live Native Readiness"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "delta" : "Native",
+                        "id" : "b-m1",
+                        "kind" : "metric",
+                        "localizedSubtitle" : {
+                          "en" : "WindowServer @2x",
+                          "ja" : "WindowServer @2x",
+                          "zh" : "WindowServer @2x"
+                        },
+                        "localizedTitle" : {
+                          "en" : "Render Fidelity",
+                          "ja" : "描画忠実度",
+                          "zh" : "渲染保真度"
+                        },
+                        "localizedValue" : {
+                          "en" : "100%",
+                          "ja" : "100%",
+                          "zh" : "100%"
+                        },
+                        "subtitle" : "WindowServer @2x",
+                        "symbol" : "sparkles.rectangle.stack.fill",
+                        "title" : "Render Fidelity",
+                        "tone" : "accent",
+                        "value" : "100%"
+                      },
+                      {
+                        "delta" : "Proved",
+                        "id" : "b-m2",
+                        "kind" : "metric",
+                        "localizedSubtitle" : {
+                          "en" : "1,778 vectors",
+                          "ja" : "1,778 ベクタ",
+                          "zh" : "1,778 条向量"
+                        },
+                        "localizedTitle" : {
+                          "en" : "Replay Drift",
+                          "ja" : "リプレイ差分",
+                          "zh" : "回放偏差"
+                        },
+                        "subtitle" : "1,778 vectors",
+                        "symbol" : "checkmark.shield.fill",
+                        "title" : "Replay Drift",
+                        "tone" : "success",
+                        "value" : "0"
+                      }
+                    ],
+                    "id" : "b-metrics-grid",
+                    "kind" : "hstack",
+                    "spacing" : "md"
+                  },
+                  {
+                    "children" : [
+                      {
+                        "id" : "b-r1",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "Zero sidebar chrome maximizes review canvas width",
+                          "ja" : "サイドバーを省きレビュー面積を最大化",
+                          "zh" : "隐藏固定侧栏，为审查画布释放最大横向空间"
+                        },
+                        "localizedTitle" : {
+                          "en" : "Floating Glass Inspector",
+                          "ja" : "フローティングインスペクタ",
+                          "zh" : "悬浮玻璃检查面板"
+                        },
+                        "localizedValue" : {
+                          "en" : "Active",
+                          "ja" : "選択中",
+                          "zh" : "当前"
+                        },
+                        "subtitle" : "Zero sidebar chrome maximizes review canvas width",
+                        "symbol" : "macwindow",
+                        "title" : "Floating Glass Inspector",
+                        "tone" : "accent",
+                        "value" : "Active"
+                      },
+                      {
+                        "id" : "b-r2",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "Drop any standalone View.swift to preview in seconds",
+                          "ja" : "単体 View.swift を数秒でコンパイル・描画",
+                          "zh" : "传入独立 View.swift 文件即可秒级编译预览"
+                        },
+                        "localizedTitle" : {
+                          "en" : "SwiftUI Hot-Swap Ready",
+                          "ja" : "SwiftUI ホットスワップ対応",
+                          "zh" : "支持 SwiftUI 单文件热替换"
+                        },
+                        "localizedValue" : {
+                          "en" : "Gate OK",
+                          "ja" : "通過",
+                          "zh" : "闸门通过"
+                        },
+                        "subtitle" : "Drop any standalone View.swift to preview in seconds",
+                        "symbol" : "bolt.fill",
+                        "title" : "SwiftUI Hot-Swap Ready",
+                        "tone" : "success",
+                        "value" : "Gate OK"
+                      },
+                      {
+                        "id" : "b-r3",
+                        "kind" : "badge",
+                        "localizedSubtitle" : {
+                          "en" : "Respects Apple HIG translucent hierarchy",
+                          "ja" : "Apple HIGの透過階層ルールを遵守",
+                          "zh" : "严格遵守 Apple HIG 半透明材质层次约束"
+                        },
+                        "localizedTitle" : {
+                          "en" : "Non-Nested Glass Surface",
+                          "ja" : "非ネストガラス構成",
+                          "zh" : "无嵌套玻璃层级"
+                        },
+                        "localizedValue" : {
+                          "en" : "Clean",
+                          "ja" : "準拠",
+                          "zh" : "合规"
+                        },
+                        "subtitle" : "Respects Apple HIG translucent hierarchy",
+                        "symbol" : "square.stack.3d.up.fill",
+                        "title" : "Non-Nested Glass Surface",
+                        "tone" : "info",
+                        "value" : "Clean"
+                      }
+                    ],
+                    "id" : "b-cards",
+                    "kind" : "list"
+                  }
+                ],
+                "id" : "b-main-col",
+                "kind" : "vstack",
+                "spacing" : "lg"
+              },
+              {
+                "children" : [
+                  {
+                    "id" : "b-t1",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedTitle" : {
+                      "en" : "Dynamic Type Preview",
+                      "ja" : "Dynamic Type 確認",
+                      "zh" : "动态字号预览"
+                    },
+                    "title" : "Dynamic Type Preview"
+                  },
+                  {
+                    "id" : "b-t2",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedTitle" : {
+                      "en" : "Semantic Colors Only",
+                      "ja" : "セマンティックカラー限定",
+                      "zh" : "仅使用语义色彩"
+                    },
+                    "title" : "Semantic Colors Only"
+                  },
+                  {
+                    "id" : "b-t3",
+                    "isOn" : false,
+                    "kind" : "toggle",
+                    "localizedTitle" : {
+                      "en" : "Reduce Transparency",
+                      "ja" : "透明度を下げる",
+                      "zh" : "降低透明度"
+                    },
+                    "title" : "Reduce Transparency"
+                  },
+                  {
+                    "id" : "b-pick-loc",
+                    "kind" : "picker",
+                    "localizedTitle" : {
+                      "en" : "Locale",
+                      "ja" : "言語",
+                      "zh" : "语言"
+                    },
+                    "options" : [
+                      "EN",
+                      "中文",
+                      "日本語"
+                    ],
+                    "pickerStyle" : "segmented",
+                    "selectedOption" : 1,
+                    "title" : "Locale"
+                  },
+                  {
+                    "buttonStyle" : "glassProminent",
+                    "id" : "b-export-btn",
+                    "kind" : "button",
+                    "localizedTitle" : {
+                      "en" : "Promote to App Target",
+                      "ja" : "アプリへ反映",
+                      "zh" : "采纳并导出代码"
+                    },
+                    "symbol" : "arrow.up.forward.app.fill",
+                    "title" : "Promote to App Target"
+                  }
+                ],
+                "id" : "b-floating-card",
+                "kind" : "card",
+                "localizedSubtitle" : {
+                  "en" : "Detached Liquid Glass",
+                  "ja" : "独立リキッドグラス",
+                  "zh" : "独立液态玻璃卡片"
+                },
+                "localizedTitle" : {
+                  "en" : "Floating Inspector",
+                  "ja" : "フローティング検査",
+                  "zh" : "悬浮检查器"
+                },
+                "spacing" : "glass",
+                "subtitle" : "Detached Liquid Glass",
+                "symbol" : "slider.horizontal.below.rectangle",
+                "title" : "Floating Inspector",
+                "tone" : "accent",
+                "value" : "2x"
+              }
+            ],
+            "id" : "b-body-row",
+            "kind" : "hstack",
+            "spacing" : "top"
+          }
+        ],
+        "id" : "b-root",
+        "kind" : "vstack",
+        "spacing" : "lg"
+      },
+      "summary" : "Wide editorial workspace topped by a floating GlassEffectContainer bar and detached glass inspector card"
+    },
+    {
+      "id" : "C",
+      "label" : "Focused Single-Canvas + Toolbar Pill",
+      "localizedLabels" : {
+        "en" : "Focused Single-Canvas + Toolbar Pill",
+        "ja" : "フォーカス単一キャンバス案",
+        "zh" : "聚焦单画布 + 工具栏胶囊"
+      },
+      "localizedSummaries" : {
+        "en" : "Calm, distraction-free editorial canvas anchored by a centered glass toolbar pill and grouped form",
+        "ja" : "中央のガラスツールバーとグループ化フォームで構成された静謐な単一キャンバス",
+        "zh" : "克制极简的单画布布局，居中液态玻璃胶囊工具栏搭配分组设置表单"
+      },
+      "root" : {
+        "children" : [
+          {
+            "children" : [
+              {
+                "id" : "c-pill-title",
+                "kind" : "badge",
+                "localizedTitle" : {
+                  "en" : "Variant C",
+                  "ja" : "案 C",
+                  "zh" : "方案 C"
+                },
+                "symbol" : "target",
+                "title" : "Variant C",
+                "tone" : "accent"
+              },
+              {
+                "id" : "c-sp1",
+                "kind" : "spacer"
+              },
+              {
+                "id" : "c-pill-seg",
+                "kind" : "picker",
+                "localizedOptions" : {
+                  "en" : [
+                    "Design",
+                    "Verify",
+                    "Export"
+                  ],
+                  "ja" : [
+                    "設計",
+                    "検証",
+                    "出力"
+                  ],
+                  "zh" : [
+                    "设计",
+                    "验证",
+                    "导出"
+                  ]
+                },
+                "localizedTitle" : {
+                  "en" : "Step",
+                  "ja" : "工程",
+                  "zh" : "阶段"
+                },
+                "options" : [
+                  "Design",
+                  "Verify",
+                  "Export"
+                ],
+                "pickerStyle" : "segmented",
+                "selectedOption" : 1,
+                "title" : "Step"
+              },
+              {
+                "id" : "c-sp2",
+                "kind" : "spacer"
+              },
+              {
+                "buttonStyle" : "glassProminent",
+                "id" : "c-pill-export",
+                "kind" : "button",
+                "localizedTitle" : {
+                  "en" : "Export",
+                  "ja" : "出力",
+                  "zh" : "导出"
+                },
+                "symbol" : "square.and.arrow.up",
+                "title" : "Export"
+              }
+            ],
+            "id" : "c-pill-bar",
+            "kind" : "glassGroup"
+          },
+          {
+            "id" : "c-heading",
+            "kind" : "text",
+            "localizedTitle" : {
+              "en" : "Ready to Review Your Native Mock",
+              "ja" : "ネイティブモックの確認準備完了",
+              "zh" : "原生界面原型已就绪"
+            },
+            "textRole" : "largeTitle",
+            "title" : "Ready to Review Your Native Mock"
+          },
+          {
+            "id" : "c-sub",
+            "kind" : "text",
+            "localizedTitle" : {
+              "en" : "One focused column keeps typography, spacing, and real macOS 27 controls effortless to evaluate.",
+              "ja" : "単一カラムでタイポグラフィ、余白、macOS 27純正コントロールを落ち着いて評価できます。",
+              "zh" : "单一聚焦列让你专注审视字体层级、留白节奏与真实 macOS 27 原生控件手感。"
+            },
+            "textRole" : "callout",
+            "title" : "One focused column keeps typography, spacing, and real macOS 27 controls effortless to evaluate.",
+            "tone" : "neutral"
+          },
+          {
+            "children" : [
+              {
+                "children" : [
+                  {
+                    "id" : "c-g1",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "Verified by stage_export_purity_guard",
+                      "ja" : "出力純度ガードで検証済",
+                      "zh" : "已通过导出纯净守卫校验"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Zero HTML / Wireframe Fallbacks",
+                      "ja" : "HTML・ワイヤーフレーム禁止",
+                      "zh" : "禁止 HTML 与线框降级"
+                    },
+                    "subtitle" : "Verified by stage_export_purity_guard",
+                    "title" : "Zero HTML / Wireframe Fallbacks"
+                  },
+                  {
+                    "id" : "c-g2",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "Drops stale hot-reload frames automatically",
+                      "ja" : "古い更新フレームを自動破棄",
+                      "zh" : "自动丢弃过期热更新帧"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Monotonic Generation Fencing",
+                      "ja" : "単調世代フェンシング",
+                      "zh" : "单调代际栅栏"
+                    },
+                    "subtitle" : "Drops stale hot-reload frames automatically",
+                    "title" : "Monotonic Generation Fencing"
+                  },
+                  {
+                    "id" : "c-g3",
+                    "isOn" : true,
+                    "kind" : "toggle",
+                    "localizedSubtitle" : {
+                      "en" : "Emits zero magic numbers outside Tokens",
+                      "ja" : "Tokens外の数値直書きゼロ",
+                      "zh" : "Tokens 外零魔法数字"
+                    },
+                    "localizedTitle" : {
+                      "en" : "Compilable SwiftUI Output",
+                      "ja" : "コンパイル可能SwiftUI出力",
+                      "zh" : "可编译 SwiftUI 代码"
+                    },
+                    "subtitle" : "Emits zero magic numbers outside Tokens",
+                    "title" : "Compilable SwiftUI Output"
+                  }
+                ],
+                "id" : "c-sec-gates",
+                "kind" : "section",
+                "localizedSubtitle" : {
+                  "en" : "All green",
+                  "ja" : "すべて通過",
+                  "zh" : "全部通过"
+                },
+                "localizedTitle" : {
+                  "en" : "Quality Gates",
+                  "ja" : "品質ゲート",
+                  "zh" : "质量闸门"
+                },
+                "subtitle" : "All green",
+                "symbol" : "checkmark.shield",
+                "title" : "Quality Gates"
+              },
+              {
+                "children" : [
+                  {
+                    "buttonStyle" : "borderedProminent",
+                    "id" : "c-btn-primary",
+                    "kind" : "button",
+                    "localizedTitle" : {
+                      "en" : "Approve Variant C",
+                      "ja" : "案Cを採用",
+                      "zh" : "选定方案 C"
+                    },
+                    "symbol" : "checkmark.circle.fill",
+                    "title" : "Approve Variant C"
+                  }
+                ],
+                "id" : "c-banner",
+                "kind" : "banner",
+                "localizedSubtitle" : {
+                  "en" : "Compare Light, Dark, and Chinese layouts side-by-side before writing production UI code.",
+                  "ja" : "実装前にライト・ダーク・多言語表示を並べて確認できます。",
+                  "zh" : "在正式编写业务界面前直观对比浅色、深色与中文排版效果。"
+                },
+                "localizedTitle" : {
+                  "en" : "Switch seamlessly between Variants A, B, and C",
+                  "ja" : "案A・B・Cを瞬時に比較切り替え",
+                  "zh" : "一键切换方案 A / B / C 对比"
+                },
+                "subtitle" : "Compare Light, Dark, and Chinese layouts side-by-side before writing production UI code.",
+                "symbol" : "square.split.2x2",
+                "title" : "Switch seamlessly between Variants A, B, and C",
+                "tone" : "success"
+              }
+            ],
+            "id" : "c-form",
+            "kind" : "form"
+          }
+        ],
+        "id" : "c-root",
+        "kind" : "vstack",
+        "spacing" : "focused"
+      },
+      "summary" : "Calm, distraction-free editorial canvas anchored by a centered glass toolbar pill and grouped form"
+    }
+  ],
+  "window" : {
+    "height" : 720,
+    "scale" : 2,
+    "width" : 1120
+  }
+}

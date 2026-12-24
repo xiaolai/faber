@@ -1,0 +1,79 @@
+{
+  "schemaVersion": "1.0",
+  "id": "faber.stage-mock",
+  "version": "1.0.0",
+  "displayName": "Stage Mocks",
+  "uiTier": "tier2_native",
+  "transport": {
+    "kind": "stdio-jsonrpc",
+    "command": ["python3", "conformance/blades/stage_mock/blade.py"],
+    "timeoutMs": 10000
+  },
+  "match": {
+    "extensions": [".json", ".yaml", ".yml"],
+    "mediaTypes": ["application/vnd.faber.stage-mock+json"],
+    "magicBytes": [],
+    "priority": 90
+  },
+  "anchorSchemes": ["ui"],
+  "capabilities": {
+    "inspect": true,
+    "renderIR": "review-view.v1",
+    "diff": [],
+    "edit": false,
+    "scar": true,
+    "stream": false
+  },
+  "quotaPolicy": {
+    "maxArtifactBytes": 1048576,
+    "maxFolderBytes": 67108864
+  },
+  "permissions": {
+    "fs": "read-packet-only",
+    "network": false,
+    "exec": false
+  },
+  "conformanceProfiles": ["stage-mock-v1", "native-swiftui", "strict-tokens"],
+  "inspectorSchema": {
+    "schemaVersion": "1.0",
+    "title": "Stage Mock Properties",
+    "sections": [
+      {
+        "id": "stage",
+        "title": "Screen & Variant",
+        "fields": [
+          {"key": "variant", "label": "Active Variant", "kind": "enum", "readOnly": false, "options": ["A", "B", "C"]},
+          {"key": "theme", "label": "Theme", "kind": "enum", "readOnly": false, "options": ["light", "dark"]},
+          {"key": "locale", "label": "Locale", "kind": "enum", "readOnly": false, "options": ["en", "zh", "ja"]},
+          {"key": "schemaCode", "label": "Kernel Code", "kind": "number", "readOnly": true, "min": 0}
+        ]
+      }
+    ]
+  },
+  "actions": [
+    {
+      "id": "stage.validate",
+      "label": "Validate Mock Schema",
+      "hook": "inspect",
+      "description": "Validate stage.mock.v1 bounds, node kinds, and variant IDs through the proved stage_mock kernel.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "stage.variants",
+      "label": "List Screen Variants",
+      "hook": "render",
+      "description": "Enumerate declared A/B/C UX variants with node counts and max depth.",
+      "dryRunDefault": true,
+      "destructive": false
+    },
+    {
+      "id": "stage.export",
+      "label": "Preview SwiftUI Export",
+      "hook": "inspect",
+      "description": "Generate deterministic, token-clean SwiftUI source in dry-run mode without mutating files.",
+      "dryRunDefault": true,
+      "destructive": false
+    }
+  ]
+}

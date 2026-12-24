@@ -34,6 +34,7 @@ dependencies = [
  "faber-resources",
  "faber-review-core",
  "faber-session-authority",
+ "faber-stage-mock",
  "faber-visual",
  "faber-workbench",
  "review-anchor",
@@ -70,6 +71,10 @@ version = "0.1.0"
 
 [[package]]
 name = "faber-session-authority"
+version = "0.1.0"
+
+[[package]]
+name = "faber-stage-mock"
 version = "0.1.0"
 
 [[package]]

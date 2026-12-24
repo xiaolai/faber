@@ -346,6 +346,8 @@ enum CLIRunner {
                 return try LogsCommand.run(options)
             case .design(let command):
                 return DesignCommands.run(command)
+            case .stage(let command):
+                return StageCommands.run(command)
             }
         } catch let error as ResourceGovernor.Refusal {
             return formattedErrorOutput(message: error.localizedDescription, exitCode: 3, json: wantsJSON)
