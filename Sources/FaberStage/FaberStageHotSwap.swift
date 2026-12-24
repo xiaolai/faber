@@ -240,13 +240,23 @@ public enum FaberStageHotSwap {
             return failure(code: 5, sourcePath: sourceURL.path, viewType: viewType, error: "Failed to write host harness: \(error.localizedDescription)")
         }
 
+        let canonicalSourcePath = canonicalPath(sourceURL)
+        guard canonicalSourcePath.hasPrefix("/") else {
+            return failure(
+                code: 5,
+                sourcePath: sourceURL.path,
+                viewType: viewType,
+                error: "Hot-swap source path could not be canonicalized to an absolute path."
+            )
+        }
+
         let cLog = workDir.appendingPathComponent("swiftc.log")
         let compileResult = runWithTimeout(
             executableURL: URL(fileURLWithPath: "/usr/bin/swiftc"),
             arguments: [
                 "-parse-as-library",
                 "-swift-version", "6",
-                sourceURL.path,
+                canonicalSourcePath,
                 hostFile.path,
                 "-o", binFile.path,
             ],

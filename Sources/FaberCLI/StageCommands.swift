@@ -488,14 +488,20 @@ enum StageCommands {
     ) throws -> [StageRenderArtifact] {
         let perform: @MainActor () throws -> [StageRenderArtifact] = {
             var rendered: [StageRenderArtifact] = []
+            let outDirURL = URL(fileURLWithPath: outPath, isDirectory: true)
             for v in variants {
                 for t in themes {
                     let url: URL
                     if singleFile {
                         url = URL(fileURLWithPath: outPath)
                     } else {
-                        url = URL(fileURLWithPath: outPath, isDirectory: true)
-                            .appendingPathComponent("\(document.id)-\(v.id.lowercased())-\(t.rawValue)-\(locale.rawValue).png")
+                        url = try FaberStageRendererHost.safeBatchOutputURL(
+                            directory: outDirURL,
+                            documentID: document.id,
+                            variantID: v.id,
+                            theme: t,
+                            locale: locale
+                        )
                     }
                     let artifact = try FaberStageRendererHost.renderHeadlessPNG(
                         document: document,

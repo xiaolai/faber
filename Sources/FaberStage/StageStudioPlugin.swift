@@ -101,13 +101,18 @@ public struct StageStudioPlugin: FaberPlugin {
             .init(name: "stage export", summary: "Export deterministic compilable SwiftUI code", usage: "faber stage export <file.mock.json|yaml> [--variant A] [--out <View.swift>] [--json]"),
             .init(name: "stage render", summary: "Render native SwiftUI mock PNGs headlessly", usage: "faber stage render <file.mock.json|yaml> --out <dir> [--variant all] [--theme all] [--json]"),
             .init(name: "stage demo", summary: "Materialize built-in 3-variant native Liquid Glass demo", usage: "faber stage demo [--out <dir>] [--json]"),
-            .init(name: "stage hot-swap", summary: "Validate, compile, and render standalone SwiftUI View.swift", usage: "faber stage hot-swap <View.swift> [--out <png>] [--json]"),
+            .init(name: "stage hot-swap", summary: "Validate, compile, and render standalone SwiftUI View.swift", usage: "faber stage hot-swap <View.swift> --trust-local-swift [--out <png>] [--json]"),
         ]
     }
 
     public func match(path: URL) -> FaberPluginMatchResult {
-        var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: path.path, isDirectory: &isDir), !isDir.boolValue else {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path.path),
+              let fileType = attrs[.type] as? FileAttributeType,
+              fileType == .typeRegular else {
+            return .noMatch
+        }
+        let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        guard fileSize > 0, fileSize <= StageDocumentLoader.maxDocumentBytes else {
             return .noMatch
         }
         let ext = path.pathExtension.lowercased()
@@ -135,27 +140,59 @@ public struct StageStudioPlugin: FaberPlugin {
 
     public func inspect(request: FaberPluginInspectRequest) async throws -> ReviewCheckReceiptV2 {
         let url = request.sourceURL
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+        let pathDigest = Self.sha256Hex(Data(url.path.utf8))
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else {
             return ReviewCheckReceiptV2(
                 source: Self.pluginID,
                 status: .skipped,
                 blocking: 0,
                 advisory: 0,
-                digest: Self.sha256Hex(Data(url.path.utf8)),
+                digest: pathDigest,
                 summary: "Stage mock source missing."
             )
         }
-        let digest = Self.sha256Hex(data)
+        if let fileType = attrs[.type] as? FileAttributeType, fileType != .typeRegular {
+            return ReviewCheckReceiptV2(
+                source: Self.pluginID,
+                status: .fail,
+                blocking: 1,
+                advisory: 0,
+                digest: pathDigest,
+                summary: "Rejected fail-closed: stage mock source must be a regular file."
+            )
+        }
+        let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+        if fileSize == 0 || fileSize > StageDocumentLoader.maxDocumentBytes {
+            return ReviewCheckReceiptV2(
+                source: Self.pluginID,
+                status: .fail,
+                blocking: 1,
+                advisory: 0,
+                digest: pathDigest,
+                summary: "Rejected fail-closed: stage mock size (\(fileSize) bytes) must be within 1...\(StageDocumentLoader.maxDocumentBytes) bytes."
+            )
+        }
         guard match(path: url).matches else {
             return ReviewCheckReceiptV2(
                 source: Self.pluginID,
                 status: .fail,
                 blocking: 1,
                 advisory: 0,
-                digest: digest,
+                digest: pathDigest,
                 summary: "Rejected fail-closed: not a valid stage.mock.v1 document."
             )
         }
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+            return ReviewCheckReceiptV2(
+                source: Self.pluginID,
+                status: .skipped,
+                blocking: 0,
+                advisory: 0,
+                digest: pathDigest,
+                summary: "Stage mock source missing."
+            )
+        }
+        let digest = Self.sha256Hex(data)
         do {
             let doc = try StageDocumentLoader.load(from: url)
             let report = StageDocumentLoader.validate(doc)
@@ -214,7 +251,19 @@ public struct StageStudioPlugin: FaberPlugin {
         case "stage.export":
             let doc: StageMockDocument
             let baseDigest: String
-            if let url = context.sourceURL, let raw = try? Data(contentsOf: url) {
+            if let url = context.sourceURL {
+                let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+                if let fileType = attrs[.type] as? FileAttributeType, fileType != .typeRegular {
+                    return .failure("stageExportDenied", "Rejected fail-closed: stage mock source must be a regular file.")
+                }
+                let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+                if fileSize == 0 || fileSize > StageDocumentLoader.maxDocumentBytes {
+                    return .failure("stageExportDenied", "Rejected fail-closed: stage mock size (\(fileSize) bytes) must be within 1...\(StageDocumentLoader.maxDocumentBytes) bytes.")
+                }
+                guard match(path: url).matches else {
+                    return .failure("stageExportDenied", "Rejected fail-closed: not a valid stage.mock.v1 document.")
+                }
+                let raw = try Data(contentsOf: url)
                 doc = try StageDocumentLoader.load(from: url)
                 baseDigest = Self.sha256Hex(raw)
             } else {

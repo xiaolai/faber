@@ -1,3 +1,4 @@
+import Darwin
 import FaberRust
 import Foundation
 
@@ -609,6 +610,25 @@ public enum StageDocumentLoader {
         }
     }
 
+    public static func isSafeIdentifier(_ value: String) -> Bool {
+        guard !value.isEmpty, value.count <= 128 else { return false }
+        guard !value.hasPrefix("."),
+              !value.contains(".."),
+              !value.contains("/"),
+              !value.contains("\\"),
+              !value.contains("\0") else {
+            return false
+        }
+        return value.unicodeScalars.allSatisfy { scalar in
+            (scalar.value >= 0x30 && scalar.value <= 0x39) || // 0-9
+            (scalar.value >= 0x41 && scalar.value <= 0x5A) || // A-Z
+            (scalar.value >= 0x61 && scalar.value <= 0x7A) || // a-z
+            scalar.value == 0x2E || // .
+            scalar.value == 0x5F || // _
+            scalar.value == 0x2D    // -
+        }
+    }
+
     public static func encode(_ document: StageMockDocument) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -622,6 +642,9 @@ public enum StageDocumentLoader {
         overrideLocale: StageLocale? = nil
     ) -> StageValidationReport {
         var errors: [String] = []
+        if !Self.isSafeIdentifier(document.id) {
+            errors.append("Document id '\(document.id)' must contain only [A-Za-z0-9._-], must not start with '.', and must not contain '..', '/', '\\\\', or NUL.")
+        }
         var seenIDs: Set<String> = []
         var dupCount: UInt64 = 0
         var variantStats: [StageVariantStats] = []
@@ -634,9 +657,14 @@ public enum StageDocumentLoader {
             if trimmedVariantID.isEmpty {
                 dupCount += 1
                 errors.append("Variant id must not be empty.")
-            } else if !seenIDs.insert(trimmedVariantID).inserted {
-                dupCount += 1
-                errors.append("Duplicate variant id '\(variant.id)'.")
+            } else {
+                if !Self.isSafeIdentifier(variant.id) {
+                    errors.append("Variant id '\(variant.id)' must contain only [A-Za-z0-9._-], must not start with '.', and must not contain '..', '/', '\\\\', or NUL.")
+                }
+                if !seenIDs.insert(trimmedVariantID).inserted {
+                    dupCount += 1
+                    errors.append("Duplicate variant id '\(variant.id)'.")
+                }
             }
             var nodeCount = 0
             var maxDepth = 0
@@ -747,7 +775,7 @@ public enum StageDocumentLoader {
         }
 
         let hasNodeErrors = variantStats.contains { !$0.nodeErrors.isEmpty }
-        let accepted = schemaCode == 0 && themeLocaleCode == 0 && !hasNodeErrors
+        let accepted = schemaCode == 0 && themeLocaleCode == 0 && !hasNodeErrors && errors.isEmpty
 
         let wantedID = requestedVariantID ?? document.activeVariant
         let reqIdx = document.variants.firstIndex { $0.id == wantedID }.map(UInt64.init) ?? UInt64(document.variants.count)
@@ -825,8 +853,16 @@ public enum StageDocumentLoader {
         do {
             try proc.run()
         } catch {
+            try? out.fileHandleForReading.close()
+            try? out.fileHandleForWriting.close()
+            try? err.fileHandleForReading.close()
+            try? err.fileHandleForWriting.close()
             throw StageDocumentError.yamlConversionFailed("Failed to invoke ruby YAML parser: \(error.localizedDescription)")
         }
+
+        // Close parent's pipe write-ends immediately post-run() so EOF triggers reliably when child exits.
+        try? out.fileHandleForWriting.close()
+        try? err.fileHandleForWriting.close()
 
         // Drain stdout and stderr concurrently before waiting so payloads >64 KB never deadlock.
         let group = DispatchGroup()
@@ -882,10 +918,18 @@ public enum StageDocumentLoader {
         let waitResult = done.wait(timeout: .now() + yamlTimeoutSeconds)
         if waitResult == .timedOut {
             proc.terminate()
-            _ = done.wait(timeout: .now() + 2)
+            if done.wait(timeout: .now() + 2) == .timedOut {
+                kill(proc.processIdentifier, SIGKILL)
+                _ = done.wait(timeout: .now() + 1)
+            }
+            group.wait()
+            try? out.fileHandleForReading.close()
+            try? err.fileHandleForReading.close()
             throw StageDocumentError.yamlConversionFailed("YAML parse timed out after \(Int(yamlTimeoutSeconds))s.")
         }
         group.wait()
+        try? out.fileHandleForReading.close()
+        try? err.fileHandleForReading.close()
 
         let outSnapshot = outBuf.snapshot
         if outSnapshot.exceeded {

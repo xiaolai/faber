@@ -164,12 +164,16 @@ struct StageCLITests {
 
     @Test("P1 regression: newline comment injection and control chars are sanitized in SwiftUI codegen")
     func codegenSanitizesCommentInjectionAndControlChars() {
+        var rejectedDoc = FaberStageDemoCatalog.healthStudioDocument()
+        rejectedDoc.id = "safe\nimport Foundation // injected"
+        #expect(!FaberStageSwiftUICodegen.export(document: rejectedDoc, variantID: "A", locale: .en).ok)
+
         var doc = FaberStageDemoCatalog.healthStudioDocument()
-        doc.id = "safe\nimport Foundation // injected"
+        doc.id = "safe-screen"
         doc.variants = [
             StageVariant(
-                id: "A\r\nmalicious",
-                label: "Good\n// escaped",
+                id: "A",
+                label: "Good\nimport Foundation // injected\r\n// escaped",
                 summary: "Test",
                 root: StageNode(id: "t1", kind: .text, title: "Hello\r\n\t\0World")
             ),
@@ -330,5 +334,133 @@ struct StageCLITests {
         #expect(out.exitCode != 0)
         let parsed = try #require(JSONSerialization.jsonObject(with: Data(out.stdout.utf8)) as? [String: Any])
         #expect(parsed["ok"] as? Bool == false)
+    }
+
+    @Test("P1 regression: StageDocumentLoader and batch PNG renderer block path traversal and symlink escapes")
+    func pathTraversalAndSymlinkEscapeBlocked() throws {
+        let payloads = ["../../escape", "sub/dir", "win\\slash", "bad\0id", ".hidden", "has space"]
+        for bad in payloads {
+            var badDoc = FaberStageDemoCatalog.healthStudioDocument()
+            badDoc.id = bad
+            let docReport = StageDocumentLoader.validate(badDoc)
+            #expect(!docReport.ok)
+            #expect(docReport.errors.contains { $0.contains("Document id") })
+
+            var badVar = FaberStageDemoCatalog.healthStudioDocument()
+            badVar.variants[0].id = bad
+            badVar.activeVariant = bad
+            let varReport = StageDocumentLoader.validate(badVar)
+            #expect(!varReport.ok)
+            #expect(varReport.errors.contains { $0.contains("Variant id") })
+        }
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-stage-traversal-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        #expect(throws: Error.self) {
+            _ = try FaberStageRendererHost.safeBatchOutputURL(
+                directory: dir,
+                documentID: "../../escape",
+                variantID: "A",
+                theme: .light,
+                locale: .en
+            )
+        }
+        #expect(throws: Error.self) {
+            _ = try FaberStageRendererHost.safeBatchOutputURL(
+                directory: dir,
+                documentID: "safe-doc",
+                variantID: "../B",
+                theme: .dark,
+                locale: .en
+            )
+        }
+
+        let validURL = try FaberStageRendererHost.safeBatchOutputURL(
+            directory: dir,
+            documentID: "safe-doc",
+            variantID: "A",
+            theme: .light,
+            locale: .en
+        )
+        #expect(validURL.lastPathComponent == "safe-doc-a-light-en.png")
+
+        // Pre-existing symlink at target PNG filename must be rejected.
+        let outside = dir.appendingPathComponent("outside.png")
+        try Data("orig".utf8).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: validURL, withDestinationURL: outside)
+        #expect(throws: Error.self) {
+            _ = try FaberStageRendererHost.safeBatchOutputURL(
+                directory: dir,
+                documentID: "safe-doc",
+                variantID: "A",
+                theme: .light,
+                locale: .en
+            )
+        }
+
+        // End-to-end CLI render refuses traversal document.id without writing outside outDir.
+        var evilDoc = FaberStageDemoCatalog.healthStudioDocument()
+        evilDoc.id = "../../evil-render"
+        let evilMock = dir.appendingPathComponent("evil.mock.json")
+        try StageDocumentLoader.encode(evilDoc).write(to: evilMock)
+        let outDir = dir.appendingPathComponent("renders", isDirectory: true)
+        let renderOut = CLIRunner.run(arguments: ["stage", "render", evilMock.path, "--out", outDir.path, "--variant", "all", "--json"])
+        #expect(renderOut.exitCode != 0)
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("evil-render-a-light-en.png").path))
+    }
+
+    @Test("P2 regression: StageStudioPlugin checks size/match before read and exposes --trust-local-swift help")
+    func pluginOrderingAndHelpUsage() async throws {
+        let plugin = StageStudioPlugin()
+        let hotSwapHelp = try #require(plugin.cliCommands.first { $0.name == "stage hot-swap" })
+        #expect(hotSwapHelp.usage.contains("--trust-local-swift"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-stage-plugin-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Oversized file (> 1 MiB) fails closed via stat guard without loading contents.
+        let huge = dir.appendingPathComponent("huge.mock.json")
+        let hugeBytes = Data(repeating: 0x20, count: 1_048_600)
+        try hugeBytes.write(to: huge)
+        let receipt = try await plugin.inspect(request: .init(sourceURL: huge))
+        #expect(receipt.status == .fail)
+        #expect(receipt.summary?.contains("1048576") == true)
+
+        let exportReceipt = try await plugin.executeAction(
+            "stage.export",
+            params: [:],
+            context: .init(sourceURL: huge)
+        )
+        #expect(!exportReceipt.ok)
+        #expect(exportReceipt.code == "stageExportDenied")
+    }
+
+    @Test("P2 regression: hot-swap canonicalizes leading-dash Swift filename before passing to swiftc")
+    func hotSwapCanonicalizesLeadingDashFilename() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-hotswap-dash-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let dashFile = dir.appendingPathComponent("-LeadingDashView.swift")
+        let source = """
+        import SwiftUI
+        struct LeadingDashView: View {
+            var body: some View {
+                Text("Dash OK")
+            }
+        }
+        """
+        try source.write(to: dashFile, atomically: true, encoding: .utf8)
+
+        let result = FaberStageHotSwap.validateAndCompile(
+            sourceURL: dashFile,
+            compileOnly: true,
+            trustLocalSwift: true
+        )
+        #expect(result.ok, Comment(rawValue: "\(result.error ?? "") \(result.compilerStderr ?? "")"))
+        #expect(result.viewType == "LeadingDashView")
     }
 }

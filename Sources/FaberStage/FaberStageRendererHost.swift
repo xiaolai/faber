@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ImageIO
 import SwiftUI
@@ -16,6 +17,49 @@ public struct StageRenderArtifact: Codable, Equatable, Sendable {
 /// Pure SwiftUI offscreen `ImageRenderer` host for headless PNG generation.
 /// Never opens a window or hijacks the active desktop.
 public enum FaberStageRendererHost {
+    /// Resolves a batch PNG output URL strictly inside the canonicalized `directory`,
+    /// rejecting unsafe identifiers, path traversal (`..`, `/`, `\`, NUL), and symlink escapes.
+    public static func safeBatchOutputURL(
+        directory: URL,
+        documentID: String,
+        variantID: String,
+        theme: StageTheme,
+        locale: StageLocale
+    ) throws -> URL {
+        guard StageDocumentLoader.isSafeIdentifier(documentID) else {
+            throw StageDocumentError.validationFailed(["Unsafe document id '\(documentID)' for PNG output path."])
+        }
+        guard StageDocumentLoader.isSafeIdentifier(variantID) else {
+            throw StageDocumentError.validationFailed(["Unsafe variant id '\(variantID)' for PNG output path."])
+        }
+
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        guard let resolvedDirPtr = realpath(directory.path, nil) else {
+            throw StageDocumentError.validationFailed(["Failed to canonicalize output directory '\(directory.path)'."])
+        }
+        defer { free(resolvedDirPtr) }
+        var canonicalDir = String(cString: resolvedDirPtr)
+        while canonicalDir.count > 1 && canonicalDir.hasSuffix("/") {
+            canonicalDir.removeLast()
+        }
+
+        let filename = "\(documentID)-\(variantID.lowercased())-\(theme.rawValue)-\(locale.rawValue).png"
+        let canonicalDirURL = URL(fileURLWithPath: canonicalDir, isDirectory: true)
+        let candidate = canonicalDirURL.appendingPathComponent(filename, isDirectory: false).standardizedFileURL
+        let expectedPrefix = canonicalDir == "/" ? "/" : canonicalDir + "/"
+        guard candidate.deletingLastPathComponent().path == canonicalDir,
+              candidate.path.hasPrefix(expectedPrefix),
+              candidate.lastPathComponent == filename else {
+            throw StageDocumentError.validationFailed(["Resolved PNG output path '\(candidate.path)' escapes output directory '\(canonicalDir)'."])
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: candidate.path),
+           let fileType = attrs[.type] as? FileAttributeType,
+           fileType == .typeSymbolicLink {
+            throw StageDocumentError.validationFailed(["Refusing to overwrite symbolic link at '\(candidate.path)'."])
+        }
+        return candidate
+    }
+
     @MainActor
     public static func renderHeadlessPNG(
         document: StageMockDocument,
@@ -48,6 +92,11 @@ public enum FaberStageRendererHost {
             at: outputURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: outputURL.path),
+           let fileType = attrs[.type] as? FileAttributeType,
+           fileType == .typeSymbolicLink {
+            throw StageDocumentError.validationFailed(["Refusing to write PNG through symbolic link '\(outputURL.path)'."])
+        }
         guard let dest = CGImageDestinationCreateWithURL(
             outputURL as CFURL,
             UTType.png.identifier as CFString,

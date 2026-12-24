@@ -232,7 +232,7 @@
   "Sources/FaberCLI/StageCommands.swift": {
     "reason": "CLI parser and JSON adapter for faber stage subcommands delegating admission and gates to core/stage-mock via FaberStage.",
     "role": "adapter",
-    "sha256": "6b04ff340373c02889a02ea592a515dd7ba38d3a4169cbff113b38c2d888fcb7"
+    "sha256": "3112b168e63867e7b82d414b5a9f743cb954117a6f7a2684bef8a9805fbcbd8f"
   },
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Parses target arguments and dispatches native web or daemon effects under Rust edit mode, session identity and inventory decisions. Unsupported local edits and malformed lists return errors. Routes the target subcommands to daemon RPC.",
@@ -2052,17 +2052,17 @@
   "Sources/FaberStage/FaberStageDocument.swift": {
     "reason": "Typed stage.mock.v1 schema model, YAML/JSON loader, and thin C-ABI wrapper calling proved faber_stage_mock_eval_v1.",
     "role": "contract",
-    "sha256": "dc5d081042ef307a9410e9b4cbc19f1a35c22b75cade9b67605acb5d3569f944"
+    "sha256": "294e4d34da20c209747e0ef078d82a8bce8ff93f02a55588a743dfdb7f3f5afb"
   },
   "Sources/FaberStage/FaberStageHotSwap.swift": {
     "reason": "Method 2 single-file SwiftUI hot-swap adapter invoking swiftc gated by proved stage_hotswap_gate.",
     "role": "adapter",
-    "sha256": "c943659bf1e761ba17a185fb21dbc93b517f1e5e2b1d6426df6b2216c9b21635"
+    "sha256": "59c56993bb34c3d835b9e87b7db5ebabe13487fbc75cba6450635e4957ac7acd"
   },
   "Sources/FaberStage/FaberStageRendererHost.swift": {
     "reason": "Headless SwiftUI ImageRenderer PNG output host that never opens desktop windows.",
     "role": "presentation",
-    "sha256": "b506298b51da6194c044b03db30d0b623816145dd810c3356b993ff0a497c580"
+    "sha256": "41ad5f5eae56409276f637329bbf9f7c9381d826928feb4586b6d1ba01ebae9a"
   },
   "Sources/FaberStage/FaberStageSwiftUICodegen.swift": {
     "reason": "Deterministic SwiftUI source emitter gated by proved stage_export_purity_guard.",
@@ -2082,7 +2082,7 @@
   "Sources/FaberStage/StageStudioPlugin.swift": {
     "reason": "Tier-2 FaberPlugin contract for faber.stage-mock matching blade.v1 manifest metadata and delegating validation/codegen to StageDocumentLoader and FaberStageSwiftUICodegen.",
     "role": "contract",
-    "sha256": "b9ece04cf92a0576f7c91a3b8c3654151ae2d785272f0cc25ef52313beae9cd7"
+    "sha256": "9289ee1fb3e75e32c9220185cfe3a8cc26f8d9e98600539d3bd62dc36cbb12f8"
   },
   "Sources/FaberStage/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter mounting FaberStage inside FaberPluginUIRegistry with narrow FaberPluginHostActions and zero coupling to WorkbenchViewModel.",
@@ -2197,7 +2197,7 @@
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 stdio-jsonrpc verifier for stage.mock.v1 packets delegating validation to faber stage validate when available.",
     "role": "adapter",
-    "sha256": "7311873760a6e66b3d4db1eedd432f2cadc46ac28d77f6a785984705f2a97644"
+    "sha256": "ced02c2fe039edef622bdea01a3f970cdf54c290b37a913a389f69d9f0e828d5"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",

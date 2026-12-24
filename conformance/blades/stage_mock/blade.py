@@ -57,6 +57,14 @@ def _find_faber_bin() -> Optional[str]:
 
 
 def _load_stage_doc(path: Path) -> Dict[str, Any]:
+    try:
+        st = path.stat()
+    except OSError as exc:
+        raise BladeError("invalidMedia", f"Failed to stat stage mock file: {exc}") from exc
+    if not path.is_file():
+        raise BladeError("invalidMedia", "Stage mock path must be a regular file.")
+    if st.st_size == 0 or st.st_size > MAX_FILE_BYTES:
+        raise BladeError("invalidMedia", "Stage mock file must be 1...1048576 bytes.")
     raw = path.read_bytes()
     if len(raw) == 0 or len(raw) > MAX_FILE_BYTES:
         raise BladeError("invalidMedia", "Stage mock file must be 1...1048576 bytes.")
@@ -72,7 +80,7 @@ def _load_stage_doc(path: Path) -> Dict[str, Any]:
             data = json.loads(out.decode("utf-8"))
         else:
             data = json.loads(raw.decode("utf-8"))
-    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
         raise BladeError("invalidMedia", f"Failed to parse stage mock document: {exc}") from exc
     if not isinstance(data, dict):
         raise BladeError("invalidMedia", "Stage mock root must be an object.")
@@ -119,6 +127,8 @@ def _validate_doc_pure(doc: Dict[str, Any]) -> Dict[str, Any]:
                 errors.append(f"Leaf node '{node.get('id')}' ({kind}) cannot have children.")
             if len(children) > 64:
                 errors.append(f"Container node '{node.get('id')}' exceeds 64 children.")
+            if depth > 12:
+                return
             for child in children:
                 walk(child, depth + 1)
 
