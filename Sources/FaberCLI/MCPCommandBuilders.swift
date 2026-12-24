@@ -156,6 +156,7 @@ extension MCPServer {
         case "onboard.pair":
             let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
             return .onboard(.pair(
+                discover: (req["discover"] as? Bool) == true,
                 host: MCPTransport.nonEmptyString(req["host"]),
                 platforms: req["platforms"] as? [String] ?? [],
                 installHelpers: (req["installHelpers"] as? Bool) == true,

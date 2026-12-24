@@ -137,6 +137,7 @@ enum MCPToolRegistry {
             "properties": [
                 "dir": stringProp("Target project directory or faber.yaml path."),
                 "host": stringProp("SSH runner alias for onboard.pair."),
+                "discover": boolProp("Run read-only LAN/fleet peer discovery (Bonjour, ssh config, optional Tailscale).", defaultValue: false),
                 "platforms": arrayProp("Optional platform list."),
                 "autoAcceptLocal": boolProp("Accept local safe setup steps without downloads.", defaultValue: false),
                 "skipDownloads": boolProp("Skip multi-GB image downloads.", defaultValue: true),

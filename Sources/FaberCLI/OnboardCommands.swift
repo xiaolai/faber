@@ -20,7 +20,7 @@ enum OnboardVerb: Equatable, Sendable {
     case scan(dir: String?, lan: Bool, ai: Bool, json: Bool)
     case plan(dir: String?, json: Bool)
     case apply(OnboardApplyRequest, json: Bool)
-    case pair(host: String?, platforms: [String], installHelpers: Bool, dryRun: Bool, json: Bool)
+    case pair(discover: Bool, host: String?, platforms: [String], installHelpers: Bool, dryRun: Bool, json: Bool)
     case ai(action: String, provider: String?, kind: String?, baseURL: String?, model: String?, allowCloudAI: Bool, json: Bool)
     case project(dir: String?, write: Bool, repair: Bool, dryRun: Bool, json: Bool)
     case verify(dir: String?, platform: FaberPlatform?, deep: Bool, json: Bool)
@@ -51,8 +51,14 @@ extension OrthogonalCommands {
         case .apply(let request, let json):
             let envelope = try service.apply(request)
             return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))
-        case .pair(let host, _, _, let dryRun, let json):
-            let envelope = try service.pairSummary(host: host, dryRun: dryRun)
+        case .pair(let discover, let host, let platforms, let installHelpers, let dryRun, let json):
+            let envelope = try service.pair(
+                discover: discover,
+                host: host,
+                platforms: platforms,
+                installHelpers: installHelpers,
+                dryRun: dryRun
+            )
             return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))
         case .ai(_, _, _, _, _, _, let json):
             let envelope = try service.aiSummary()
@@ -121,6 +127,19 @@ extension OrthogonalCommands {
     private static func formatOnboardPlain(_ envelope: AgentEnvelope<OnboardPlanPayload>) -> String {
         var lines: [String] = []
         lines.append("[\(envelope.readinessTier.rawValue)] \(envelope.summary)")
+        if let peers = envelope.data.discoveredPeers, !peers.isEmpty {
+            lines.append("Discovered Peers (never auto-connected):")
+            for peer in peers {
+                let osTag = peer.osHint.map { " [\($0)]" } ?? ""
+                lines.append("  - \(peer.host) (\(peer.source.rawValue))\(osTag)")
+            }
+        }
+        if let pairing = envelope.data.pairing {
+            lines.append("Pairing: host=\(pairing.host), status=\(pairing.status.rawValue), attestation=\(pairing.attestationStatus) [scope=\(pairing.attestationScope), localTeardown=\(pairing.verifiedLocalTeardown)]")
+            for helper in pairing.helperResults {
+                lines.append("  Helper \(helper.platform)/\(helper.helper): verified=\(helper.verified) — \(helper.detail)")
+            }
+        }
         if let reason = envelope.blockingReason {
             lines.append("Blocking: \(reason)")
         }
@@ -156,6 +175,7 @@ extension CLIParser {
         var resume = false
         var lan = true
         var ai = true
+        var discover = false
         var host: String?
         var platforms: [String] = []
         var installHelpers = false
@@ -190,6 +210,7 @@ extension CLIParser {
             else if arg == "--no-lan" { lan = false; i += 1 }
             else if arg == "--ai" { ai = true; i += 1 }
             else if arg == "--no-ai" { ai = false; i += 1 }
+            else if arg == "--discover" { discover = true; i += 1 }
             else if arg == "--install-helpers" { installHelpers = true; i += 1 }
             else if arg == "--write" { write = true; i += 1 }
             else if arg == "--repair" { repair = true; i += 1 }
@@ -245,7 +266,7 @@ extension CLIParser {
                 resume: resume
             ), json: json))
         case "pair":
-            return .onboard(.pair(host: host, platforms: platforms, installHelpers: installHelpers, dryRun: explicitDryRun ? dryRun : true, json: json))
+            return .onboard(.pair(discover: discover, host: host, platforms: platforms, installHelpers: installHelpers, dryRun: explicitDryRun ? dryRun : (host == nil), json: json))
         case "ai":
             guard ["status", "scan", "probe", "set", "remove"].contains(aiAction) else {
                 throw CLIError.usage("Unknown onboard ai action '\(aiAction)'. Valid: status, scan, probe, set, remove.")

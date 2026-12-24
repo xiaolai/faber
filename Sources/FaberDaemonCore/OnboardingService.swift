@@ -107,11 +107,21 @@ public struct OnboardPlanPayload: Codable, Equatable, Sendable {
     public let state: OnboardingState
     public let doctor: DoctorReport
     public let plannedSteps: [AgentNextAction]
+    public let discoveredPeers: [DiscoveredPeer]?
+    public let pairing: RemotePairingReport?
 
-    public init(state: OnboardingState, doctor: DoctorReport, plannedSteps: [AgentNextAction]) {
+    public init(
+        state: OnboardingState,
+        doctor: DoctorReport,
+        plannedSteps: [AgentNextAction],
+        discoveredPeers: [DiscoveredPeer]? = nil,
+        pairing: RemotePairingReport? = nil
+    ) {
         self.state = state
         self.doctor = doctor
         self.plannedSteps = plannedSteps
+        self.discoveredPeers = discoveredPeers
+        self.pairing = pairing
     }
 }
 
@@ -120,15 +130,33 @@ public struct OnboardingService: Sendable {
     private let paths: DaemonPaths
     private let doctor: RuntimeDoctor
     private let cliVersion: String
+    private let discoveryService: LANDiscoveryService
+    private let pairingService: RemotePairingService
+
+    public static func resolvedRunnersConfigURL(for paths: DaemonPaths) -> URL {
+        if let envURL = FaberPaths.envRunnersConfigURL {
+            return envURL
+        }
+        if paths != .standard {
+            return paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
+        }
+        return RunnerProfileRegistry.defaultConfigURL
+    }
 
     public init(
         paths: DaemonPaths = .standard,
         doctor: RuntimeDoctor? = nil,
-        cliVersion: String = "0.5.3"
+        cliVersion: String = "0.5.3",
+        discoveryService: LANDiscoveryService = LANDiscoveryService(),
+        pairingService: RemotePairingService? = nil
     ) throws {
         self.paths = paths
         self.doctor = try doctor ?? RuntimeDoctor(paths: paths)
         self.cliVersion = cliVersion
+        self.discoveryService = discoveryService
+        self.pairingService = pairingService ?? RemotePairingService(
+            runnersConfigURL: Self.resolvedRunnersConfigURL(for: paths)
+        )
     }
 
     public func status(projectDir: String? = nil) throws -> AgentEnvelope<OnboardPlanPayload> {
@@ -221,17 +249,71 @@ public struct OnboardingService: Sendable {
     }
 
     public func pairSummary(host: String?, dryRun: Bool = true) throws -> AgentEnvelope<OnboardPlanPayload> {
+        try pair(discover: host == nil, host: host, platforms: [], installHelpers: false, dryRun: dryRun)
+    }
+
+    public func pair(
+        discover: Bool = false,
+        host: String? = nil,
+        platforms: [String] = [],
+        installHelpers: Bool = false,
+        dryRun: Bool = true,
+        discoveryOptions: LANDiscoveryOptions = LANDiscoveryOptions()
+    ) throws -> AgentEnvelope<OnboardPlanPayload> {
+        let discovered: [DiscoveredPeer]? = (discover || host == nil)
+            ? discoveryService.discover(options: discoveryOptions).peers
+            : nil
+        var pairingReport: RemotePairingReport?
+        if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            pairingReport = pairingService.pair(RemotePairingRequest(
+                host: host,
+                platforms: platforms,
+                installHelpers: installHelpers,
+                dryRun: dryRun
+            ))
+        }
+
         let report = try doctor.diagnose(DoctorOptions(layer: .lan, cliVersion: cliVersion))
-        let state = Self.syncState(
+        var state = Self.syncState(
             existing: try? OnboardingStateStore.readIfPresent(paths: paths),
             report: report,
             cliVersion: cliVersion,
             projectDir: nil
         )
-        let prefix = dryRun
-            ? "LAN pairing preview\(host.map { " for \($0)" } ?? "")"
-            : "LAN runner status\(host.map { " for \($0)" } ?? "")"
-        return makeEnvelope(state: state, report: report, summaryPrefix: prefix)
+        if !dryRun, let pairingReport, pairingReport.ok {
+            let stepStatus: OnboardingStepStatus = pairingReport.attestationStatus == AttestationStatus.verifiedRemote.rawValue
+                ? .completed
+                : .partial
+            state.setStep(.lanRunners, OnboardingStepState(
+                status: stepStatus,
+                completedAt: stepStatus == .completed ? report.checkedAt : nil,
+                summary: "Paired '\(pairingReport.host)' (\(pairingReport.pairedPlatforms.joined(separator: ", "))) as \(pairingReport.attestationStatus).",
+                pairedCount: report.layers?.lanRunnersAndHelpers?.configured
+            ))
+            try OnboardingStateStore.save(state, paths: paths)
+        }
+
+        let summaryPrefix: String
+        if let pairingReport {
+            if pairingReport.dryRun {
+                summaryPrefix = "LAN pairing preview for \(pairingReport.host)"
+            } else if pairingReport.ok {
+                summaryPrefix = "Paired LAN runner \(pairingReport.host) (\(pairingReport.attestationStatus))"
+            } else {
+                summaryPrefix = "LAN pairing failed for \(pairingReport.host)"
+            }
+        } else if let discovered {
+            summaryPrefix = "Discovered \(discovered.count) LAN/fleet peer(s) (read-only; none auto-connected)"
+        } else {
+            summaryPrefix = "LAN runner status"
+        }
+        return makeEnvelope(
+            state: state,
+            report: report,
+            summaryPrefix: summaryPrefix,
+            discoveredPeers: discovered,
+            pairing: pairingReport
+        )
     }
 
     public func aiSummary() throws -> AgentEnvelope<OnboardPlanPayload> {
@@ -357,10 +439,14 @@ public struct OnboardingService: Sendable {
     private func makeEnvelope(
         state: OnboardingState,
         report: DoctorReport,
-        summaryPrefix: String? = nil
+        summaryPrefix: String? = nil,
+        discoveredPeers: [DiscoveredPeer]? = nil,
+        pairing: RemotePairingReport? = nil
     ) -> AgentEnvelope<OnboardPlanPayload> {
         let blockingReason: String?
-        if let active = report.layers?.projectAndErrors?.activeProject, active.loadStatus == "partial" {
+        if let pairing, !pairing.ok {
+            blockingReason = pairing.errorCode ?? "SSH_PAIR_FAILED"
+        } else if let active = report.layers?.projectAndErrors?.activeProject, active.loadStatus == "partial" {
             blockingReason = active.warnings.first(where: { $0.contains("CONFIG_LINUX_MISSING_LIBADWAITA") })
                 .map { _ in "CONFIG_LINUX_MISSING_LIBADWAITA" }
                 ?? "CONFIG_PROJECT_PARTIAL"
@@ -386,20 +472,56 @@ public struct OnboardingService: Sendable {
         }
         let summary = summaryPrefix.map { "\($0): \(baseSummary)" } ?? baseSummary
         let firstAction = report.recommendedActions.first
-        let remediation: AgentRemediation? = firstAction.map {
-            AgentRemediation(
-                title: report.remediation.first ?? "Run recommended action",
-                command: $0.command,
-                safeAutoFix: $0.safe
+        let remediation: AgentRemediation?
+        if let pairing, let pairRem = pairing.remediation {
+            remediation = AgentRemediation(
+                title: pairRem,
+                command: pairing.errorCode == "SSH_KEY_NOT_AUTHORIZED" ? "ssh-copy-id \(pairing.host)" : nil,
+                safeAutoFix: false
             )
+        } else {
+            remediation = firstAction.map {
+                AgentRemediation(
+                    title: report.remediation.first ?? "Run recommended action",
+                    command: $0.command,
+                    safeAutoFix: $0.safe
+                )
+            }
         }
-        let payload = OnboardPlanPayload(state: state, doctor: report, plannedSteps: report.recommendedActions)
+        let envelopeOK: Bool
+        let envelopeExitCode: Int32
+        if let pairing {
+            if pairing.dryRun {
+                envelopeOK = pairing.ok
+                envelopeExitCode = pairing.exitCode
+            } else if pairing.ok {
+                let verified = pairing.attestationStatus == AttestationStatus.verifiedRemote.rawValue
+                envelopeOK = verified
+                envelopeExitCode = verified ? 0 : 3
+            } else {
+                envelopeOK = false
+                envelopeExitCode = pairing.exitCode
+            }
+        } else if discoveredPeers != nil {
+            envelopeOK = true
+            envelopeExitCode = 0
+        } else {
+            envelopeOK = report.ok
+            envelopeExitCode = report.exitCode
+        }
+        let payload = OnboardPlanPayload(
+            state: state,
+            doctor: report,
+            plannedSteps: report.recommendedActions,
+            discoveredPeers: discoveredPeers,
+            pairing: pairing
+        )
         return AgentEnvelope(
-            ok: report.ok,
+            ok: envelopeOK,
             readinessTier: report.readinessTier,
             blockingReason: blockingReason,
-            retryable: report.exitCode == 3 && blockingReason != "CONFIG_LINUX_MISSING_LIBADWAITA",
-            exitCode: report.exitCode,
+            retryable: (envelopeExitCode == 3) && blockingReason != "CONFIG_LINUX_MISSING_LIBADWAITA",
+            exitCode: envelopeExitCode,
             summary: summary,
             remediation: remediation,
             nextActions: report.recommendedActions,

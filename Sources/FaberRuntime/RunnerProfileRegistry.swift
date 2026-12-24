@@ -1,3 +1,4 @@
+import Darwin
 import FaberRust
 import Foundation
 
@@ -19,6 +20,11 @@ public struct RunnerProfile: Codable, Equatable, Hashable, Sendable {
     public let device: String?
     public let enabled: Bool
     public let notes: String?
+    public let goldenCache: String?
+    public let goldenSHA256: String?
+    public let lastPairedAt: String?
+    public let remoteOS: String?
+    public let helperVersion: String?
 
     public init(
         platform: LivePlatform,
@@ -27,7 +33,12 @@ public struct RunnerProfile: Codable, Equatable, Hashable, Sendable {
         vmName: String? = nil,
         device: String? = nil,
         enabled: Bool = true,
-        notes: String? = nil
+        notes: String? = nil,
+        goldenCache: String? = nil,
+        goldenSHA256: String? = nil,
+        lastPairedAt: String? = nil,
+        remoteOS: String? = nil,
+        helperVersion: String? = nil
     ) {
         self.platform = platform
         self.transport = transport
@@ -36,6 +47,11 @@ public struct RunnerProfile: Codable, Equatable, Hashable, Sendable {
         self.device = device
         self.enabled = enabled
         self.notes = notes
+        self.goldenCache = goldenCache
+        self.goldenSHA256 = goldenSHA256
+        self.lastPairedAt = lastPairedAt
+        self.remoteOS = remoteOS
+        self.helperVersion = helperVersion
     }
 }
 
@@ -47,6 +63,11 @@ public struct RunnerProfileEntry: Codable, Equatable, Hashable, Sendable {
     public let device: String?
     public let enabled: Bool?
     public let notes: String?
+    public let goldenCache: String?
+    public let goldenSHA256: String?
+    public let lastPairedAt: String?
+    public let remoteOS: String?
+    public let helperVersion: String?
 
     public init(
         transport: RunnerTransport,
@@ -54,7 +75,12 @@ public struct RunnerProfileEntry: Codable, Equatable, Hashable, Sendable {
         vmName: String? = nil,
         device: String? = nil,
         enabled: Bool? = nil,
-        notes: String? = nil
+        notes: String? = nil,
+        goldenCache: String? = nil,
+        goldenSHA256: String? = nil,
+        lastPairedAt: String? = nil,
+        remoteOS: String? = nil,
+        helperVersion: String? = nil
     ) {
         self.transport = transport
         self.host = host
@@ -62,6 +88,11 @@ public struct RunnerProfileEntry: Codable, Equatable, Hashable, Sendable {
         self.device = device
         self.enabled = enabled
         self.notes = notes
+        self.goldenCache = goldenCache
+        self.goldenSHA256 = goldenSHA256
+        self.lastPairedAt = lastPairedAt
+        self.remoteOS = remoteOS
+        self.helperVersion = helperVersion
     }
 }
 
@@ -263,7 +294,12 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
                 vmName: entry.vmName?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
                 device: entry.device?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
                 enabled: defaultEnabled,
-                notes: entry.notes
+                notes: entry.notes,
+                goldenCache: entry.goldenCache,
+                goldenSHA256: entry.goldenSHA256,
+                lastPairedAt: entry.lastPairedAt,
+                remoteOS: entry.remoteOS,
+                helperVersion: entry.helperVersion
             )
             configured.insert(platform)
         }
@@ -300,6 +336,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         let data = try encoder.encode(document)
         try data.write(to: resolvedURL, options: .atomic)
+        _ = chmod(resolvedURL.path, 0o600)
     }
 
     /// Initializes `~/.config/faber/runners.json` with clean local-first defaults.
@@ -328,6 +365,9 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         device: String? = nil,
         enabled: Bool? = nil,
         notes: String? = nil,
+        lastPairedAt: String? = nil,
+        remoteOS: String? = nil,
+        helperVersion: String? = nil,
         at configURL: URL = defaultConfigURL
     ) throws -> RunnerProfileRegistry {
         let resolvedURL = configURL.standardizedFileURL
@@ -342,7 +382,12 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
                 vmName: base.vmName,
                 device: base.device,
                 enabled: base.enabled,
-                notes: base.notes
+                notes: base.notes,
+                goldenCache: base.goldenCache,
+                goldenSHA256: base.goldenSHA256,
+                lastPairedAt: base.lastPairedAt,
+                remoteOS: base.remoteOS,
+                helperVersion: base.helperVersion
             )
         }
 
@@ -371,7 +416,12 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             vmName: nextVM,
             device: nextDevice,
             enabled: nextEnabled,
-            notes: nextNotes
+            notes: nextNotes,
+            goldenCache: current.goldenCache,
+            goldenSHA256: current.goldenSHA256,
+            lastPairedAt: lastPairedAt ?? current.lastPairedAt,
+            remoteOS: remoteOS ?? current.remoteOS,
+            helperVersion: helperVersion ?? current.helperVersion
         )
 
         try saveDocument(RunnerProfilesDocument(schemaVersion: "1.0", runners: runnersMap), to: resolvedURL)

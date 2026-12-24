@@ -468,6 +468,9 @@ public struct TargetProvisioner: Sendable {
         if let pick = cachedWindowsImage(fromLan: fromLan, rejections: &rejections) {
             return finishWindows(pick: pick, name: name, channel: channel, execute: execute, imported: false)
         }
+        if let lanPull = pullWindowsGoldenFromSSH(fromLan: fromLan, name: name, channel: channel, execute: execute, rejections: &rejections) {
+            return lanPull
+        }
         if !execute {
             var steps = [TargetProvisionStep(
                 id: "microsoft-catalog",
@@ -552,6 +555,64 @@ public struct TargetProvisioner: Sendable {
             return WindowsPick(source: "downloads", location: iso.path, sha256: try? Self.sha256File(iso), kind: iso.pathExtension.lowercased(), needsUnattend: true, rejections: rejections)
         }
         return nil
+    }
+
+    private func pullWindowsGoldenFromSSH(
+        fromLan: String?,
+        name: String,
+        channel: String,
+        execute: Bool,
+        rejections: inout [String]
+    ) -> TargetProvisionReceipt? {
+        guard let data = try? Data(contentsOf: runnersConfigURL),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let runners = json["runners"] as? [String: Any],
+              let windows = runners["windows"] as? [String: Any],
+              (windows["transport"] as? String)?.lowercased() == "ssh",
+              let host = windows["host"] as? String,
+              !host.isEmpty,
+              fromLan == nil || host == fromLan,
+              let remotePath = windows["goldenCache"] as? String,
+              !remotePath.isEmpty,
+              !FileManager.default.fileExists(atPath: remotePath),
+              let expectedSHA = (windows["goldenSHA256"] as? String)?.lowercased(),
+              ProvisionText.digest.accepts(expectedSHA) else {
+            return nil
+        }
+        let destination = vmRoot
+            .appendingPathComponent("windows", isDirectory: true)
+            .appendingPathComponent(URL(fileURLWithPath: remotePath).lastPathComponent, isDirectory: false)
+        let puller = LANGoldenCachePuller(executor: executor)
+        let source = LANGoldenCacheSource(host: host, remotePath: remotePath, expectedSHA256: expectedSHA)
+        do {
+            let pulled = try puller.pull(source: source, to: destination, dryRun: !execute)
+            guard pulled.ok else {
+                rejections.append(pulled.detail)
+                return nil
+            }
+            if !execute {
+                let step = TargetProvisionStep(
+                    id: "lan-ssh-pull",
+                    detail: pulled.detail,
+                    command: pulled.command,
+                    state: "planned"
+                )
+                return make(
+                    status: "planned", platform: "windows", name: name, channel: channel,
+                    source: "lan-ssh-golden", steps: [step], rejections: rejections,
+                    artifact: destination.path, sha256: expectedSHA, exitCode: 0
+                )
+            }
+            let pick = WindowsPick(
+                source: "lan-ssh-golden", location: destination.path, sha256: pulled.sha256,
+                kind: destination.lastPathComponent.lowercased().hasSuffix(".qcow2.zst") ? "qcow2.zst" : "qcow2",
+                needsUnattend: false, rejections: rejections
+            )
+            return finishWindows(pick: pick, name: name, channel: channel, execute: true, imported: false)
+        } catch {
+            rejections.append("LAN SSH golden pull rejected: \(error.localizedDescription)")
+            return nil
+        }
     }
 
     private func acceptedLAN(fromLan: String?, rejections: inout [String]) -> WindowsPick? {

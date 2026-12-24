@@ -137,7 +137,7 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
     "role": "transport",
-    "sha256": "59d1fa38bac3f2168eb130159d6622713c099d07eae05d33a3f040044ea8e058"
+    "sha256": "4f7dc668fb2f9839e985d4c6ab6c04663cc5a6d758a8606f6044f4257c00d835"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
@@ -152,7 +152,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes locked 18-tool schemas including polymorphic onboard mappings onto faber_doctor and faber_target.",
     "role": "transport",
-    "sha256": "dbf01949c02e22e5bccbad23a8fbf13ce311a42269eee2531a9873670f7377c6"
+    "sha256": "2ab29574acd2ef312ba673ca1b25a6d1543d491343c0c9c1ec5c546d7b667e2f"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -162,7 +162,7 @@
   "Sources/FaberCLI/OnboardCommands.swift": {
     "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope output for faber onboard verbs.",
     "role": "transport",
-    "sha256": "0e8ec6facfc2273dd163e8a5f754667ca3528284f3293bf90cf8535b39227981"
+    "sha256": "0f877276cc0cea81ed00ddcc80e289815e1dbab0edeee6d97d9496c0ba5f7356"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
@@ -437,7 +437,7 @@
   "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
     "reason": "Read-only 5-layer doctor probes, SSH remote-runner probe seam, loopback AI probe, safe deterministic --fix actions, and secret-redacted diagnostic bundle writer.",
     "role": "adapter",
-    "sha256": "9a642af2e6a9af2d6572b9c38c665d53cf9de1bb5fb48697cc38d7f5aeb0b9a0"
+    "sha256": "3ad3667f14074d7f370068face82554674d775bc081f65c7f8dd3f73dc78c360"
   },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
@@ -527,7 +527,7 @@
   "Sources/FaberDaemonCore/OnboardingService.swift": {
     "reason": "Atomic 0600 OnboardingStateStore and OnboardingService delegating probing directly to RuntimeDoctor.diagnose (zero duplicate probes).",
     "role": "adapter",
-    "sha256": "4280b7b00a509e9bf01afd74d904088eb0f3a11c2c887ed09490cc5ecd962ae4"
+    "sha256": "a01f2a2304702d3789f390dfdaacc8ae0d254bd5007806e61aa7407d60357034"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -1554,6 +1554,31 @@
     "role": "adapter",
     "sha256": "14aa787efe27789048115a470597d2d9ac4b8751e141d059740badeefb3cf111"
   },
+  "Sources/FaberRuntime/Discovery/BonjourPeerBrowser.swift": {
+    "reason": "Read-only Network.framework NWBrowser wrapper discovering _ssh._tcp and _rfb._tcp LAN peers with mockable protocol and zero auto-connects.",
+    "role": "adapter",
+    "sha256": "55bc8c43cddb5475fc182af5ce6fe7a90977e487b4faf49e3134f8524f0baca5"
+  },
+  "Sources/FaberRuntime/Discovery/LANDiscoveryService.swift": {
+    "reason": "Aggregates and deduplicates read-only ssh_config, Bonjour, and optional Tailscale peer discovery without auto-connecting or port scanning.",
+    "role": "adapter",
+    "sha256": "5f36cf96ff364554fc79704fe5aeaf2c8400bf3a60bbb8339ea94859cc10b073"
+  },
+  "Sources/FaberRuntime/Discovery/RemotePairingService.swift": {
+    "reason": "Batched BatchMode SSH capability prober, optional warm guest helper installer/verifier (macOS/Windows/mobile), and atomic 0600 runners.json pairing service.",
+    "role": "adapter",
+    "sha256": "26ee32a7fd11b5bf25e8a7d170cf6369c3d0aefe3dbd824d285c6c54dc9e120f"
+  },
+  "Sources/FaberRuntime/Discovery/SSHConfigParser.swift": {
+    "reason": "Non-intrusive OpenSSH config alias parser skipping wildcards and Match blocks without reading or exposing IdentityFile or private key material.",
+    "role": "adapter",
+    "sha256": "8b6b6687e385fe53c81747e6e89dee5ee0bc546dc8d2bf9e74c9c9689ea3880f"
+  },
+  "Sources/FaberRuntime/Discovery/TailscalePeerScanner.swift": {
+    "reason": "Optional read-only tailscale status --json peer scanner gracefully skipping absent CLI and omitting tailnet IP addresses.",
+    "role": "adapter",
+    "sha256": "fc6832b66400137763bbadd1515ea467e893c00b5edbccb3ba969ace2daf0193"
+  },
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Runs native desktop commands with Rust isolation, scene identity and foreground checks. Surfaces redacted and truncated guest stderr on non-zero exit instead of discarding it.",
     "role": "adapter",
@@ -1684,6 +1709,11 @@
     "role": "adapter",
     "sha256": "0614f04bf4867f0e4257200a8c01db96124bfac63f0e1b650f3700ed7820b745"
   },
+  "Sources/FaberRuntime/Onboarding/EnvironmentScanner.swift": {
+    "reason": "Read-only Detect-Before-Download scanner inspecting host hypervisor and already-installed local tools, SDKs, caches, AVDs, and VM images across all 7 platforms.",
+    "role": "adapter",
+    "sha256": "fc4568a2cdc28d1c668c42a2fbb2e833d6370c5fb0d588ecc07935e03a536526"
+  },
   "Sources/FaberRuntime/PlatformCapabilityMetadata.swift": {
     "reason": "Translates Rust platform capability descriptors to typed Swift metadata.",
     "role": "adapter",
@@ -1703,6 +1733,11 @@
     "reason": "Runs the selected CLI and verifies artifacts with Rust provenance and admission rules.",
     "role": "adapter",
     "sha256": "4ff91a11dc000303754b6f14a1e36ae606c0c970f6da5849ba546b28ebed1756"
+  },
+  "Sources/FaberRuntime/Provisioning/LANGoldenCachePuller.swift": {
+    "reason": "Optional BatchMode SSH/SCP golden VM cache puller with cache-hit short-circuit, safe shell quoting, and fail-closed SHA-256 verification.",
+    "role": "adapter",
+    "sha256": "10e71c70d247e30df545b1234fd80fc8d810bcb48b81b77c6ae6e7fbd9d6a632"
   },
   "Sources/FaberRuntime/Provisioning/ManagedWebDriverAgent.swift": {
     "reason": "Executes Xcode and WDA operations using Rust cache and installation plans.",
@@ -1724,10 +1759,15 @@
     "role": "adapter",
     "sha256": "e410d4db483f62595c1180cbc6f348955a7f6da2530eb0783a0206507ab29823"
   },
+  "Sources/FaberRuntime/Provisioning/ResumableDownloadManager.swift": {
+    "reason": "Resumable HTTP Range downloader with .part staging, free-disk headroom check, cooperative cancellation, cache-hit short-circuit, and fail-closed SHA-256 verification before atomic promotion.",
+    "role": "adapter",
+    "sha256": "dbaa57654fa1762744f779b6bb2f97f262fc30c610146009bdeea272ea79b048"
+  },
   "Sources/FaberRuntime/Provisioning/TargetProvisioner.swift": {
     "reason": "Stages runtime tools including the linked guest policy and runs Rust-selected provisioning and verification steps. Probes existing desktop shells and reports Windows installation media staging separately from guest readiness.",
     "role": "adapter",
-    "sha256": "aaab28e1d572136f1ecec3041a49c9a8f615a568a9f05a4b1e4a725a67d40626"
+    "sha256": "0947fde459c7a2d016b6eb74e8035d4ed80b605f91f6f66dcfe8366ec8fb8a24"
   },
   "Sources/FaberRuntime/ReviewShmChannel.swift": {
     "reason": "Swift adapter wrapping FaberShm C-ABI for zero-copy >256 KiB frame publish, range reads, BLAKE3 leaf verification, and FBC2 header validation.",
@@ -1742,7 +1782,7 @@
   "Sources/FaberRuntime/RunnerProfileRegistry.swift": {
     "reason": "Parses local JSON and SSH connection syntax. Rust supplies VM defaults, effective enablement and explicit versus configured host and device precedence.",
     "role": "adapter",
-    "sha256": "00fcbd3d943b4d3e7920c7856decd01fe513aa85b9cc91b83326814610461c54"
+    "sha256": "f9e8eabc64d9b5cc65dfae0dfe2d7f3021332910f46204da896311d7e0fb4945"
   },
   "Sources/FaberRuntime/RuntimeCapability.swift": {
     "reason": "Describes runtime capability values across the host boundary.",

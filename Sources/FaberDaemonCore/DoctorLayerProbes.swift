@@ -76,7 +76,7 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
         case .macos:
             "uname -s && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
         case .windows:
-            "cmd /c \"echo Windows && (where faber-win-agent >nul 2>nul && echo helper:1.0 || echo helper:missing)\""
+            "cmd /c \"echo Windows && if exist \\\"%USERPROFILE%\\.faber\\faber-win-agent.ps1\\\" (echo helper:1.0) else (where faber-win-agent >nul 2>nul && echo helper:1.0 || echo helper:missing)\""
         default:
             "uname -s && echo helper:missing"
         }
