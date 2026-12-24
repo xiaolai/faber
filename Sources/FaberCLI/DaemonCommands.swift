@@ -191,29 +191,64 @@ enum OrthogonalCommands {
         return CLIOutput(stdout: "mode=local status=\(inventory.status) verified=false workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) transport=\(transport) targets=\(rows.count) launches=\(launches)\n", stderr: "", exitCode: inventory.exit)
     }
 
-    static func doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool) throws -> CLIOutput {
-        if cached {
-            return try doctorCached(platform: platform, json: json)
-        }
-        let params: [String: Any] = ["platform": platform?.rawValue ?? "all", "deep": deep, "fix": fix]
-        if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) {
-            if let healthResult = try? daemonCallResult(method: "daemon.health", params: [:]),
-               healthResult.exitCode == 0,
-               let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] {
-                return annotateDaemonVersionDrift(result, daemonVersion: healthObj["version"] as? String)
-            }
-            return result
+    static func doctor(_ options: DoctorCommandOptions) throws -> CLIOutput {
+        if options.cached {
+            return try doctorCached(platform: options.platform, json: options.json)
         }
         let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
             $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
         } ?? .standard
-        do {
-            let receipt = try RuntimeDoctor(paths: paths).run(platform: platform, deep: deep, fix: fix)
-            let lines = receipt.platforms.map { report in
-                [report.platform.rawValue, report.status, report.remediation].compactMap { $0 }.joined(separator: " ")
+        // Run deep probes via running daemon for writer-lease exclusivity when available.
+        // Fast read-only 5-layer reports and --bundle/--layer/--dir execute directly in-process so they
+        // stay identical even when faberd is offline or version-drifted.
+        var report: DoctorReport?
+        var daemonVersion: String?
+        if options.deep && options.bundlePath == nil && options.layer == .all && options.projectDir == nil {
+            var params: [String: Any] = [
+                "platform": options.platform?.rawValue ?? "all",
+                "deep": options.deep,
+                "fix": options.fix,
+            ]
+            if options.includeErrorLimit != 20 { params["includeErrorLimit"] = options.includeErrorLimit }
+            if let result = try forward(method: "doctor", params: params, timeoutMs: 1_800_000) {
+                if let healthResult = try? daemonCallResult(method: "daemon.health", params: [:]),
+                   healthResult.exitCode == 0,
+                   let healthObj = (try? JSONSerialization.jsonObject(with: healthResult.data)) as? [String: Any] {
+                    return annotateDaemonVersionDrift(result, daemonVersion: healthObj["version"] as? String)
+                }
+                return result
             }
-            return emit(receipt, exit: receipt.exitCode, json: json, plain: lines.joined(separator: "\n"))
-        } catch { throw CLIError.infra("Cannot verify runtime capabilities. \(error.localizedDescription)") }
+        }
+        do {
+            let doctor = try RuntimeDoctor(paths: paths)
+            let diag = try doctor.diagnose(DoctorOptions(
+                platform: options.platform,
+                layer: options.layer,
+                projectDir: options.projectDir,
+                deep: options.deep,
+                fix: options.fix,
+                includeErrorLimit: options.includeErrorLimit,
+                cliVersion: CLIConstants.version,
+                anonymize: options.anonymize
+            ))
+            daemonVersion = diag.layers?.daemonIpcShm?.daemonVersion
+            report = diag
+        } catch {
+            throw CLIError.infra("Cannot verify runtime capabilities. \(error.localizedDescription)")
+        }
+        guard let receipt = report else {
+            throw CLIError.infra("Doctor produced no report.")
+        }
+        if let bundlePath = options.bundlePath, !bundlePath.isEmpty {
+            let bundleURL = URL(fileURLWithPath: bundlePath)
+            _ = try DoctorBundleRedactor.writeBundle(receipt, to: bundleURL, anonymize: options.anonymize)
+        }
+        let plain = formatDoctorPlain(receipt)
+        let output = emit(receipt, exit: receipt.exitCode, json: options.json, plain: plain)
+        if let daemonVersion {
+            return annotateDaemonVersionDrift(output, daemonVersion: daemonVersion)
+        }
+        return output
     }
 
     static func cachedCapabilityExit(_ capabilities: [DaemonRuntimeCapability]) -> Int32 {
@@ -285,26 +320,41 @@ enum OrthogonalCommands {
 
 extension CLIParser {
     static func parseDoctor(_ args: [String]) throws -> CLICommand {
-        var platform: FaberPlatform?
-        var deep = false
-        var fix = false
-        var cached = false
-        var json = false
+        var options = DoctorCommandOptions()
         var i = 0
         while i < args.count {
             let arg = args[i]
-            if arg == "--json" { json = true; i += 1 }
-            else if arg == "--fix" { fix = true; i += 1 }
-            else if arg == "--deep" { deep = true; i += 1 }
-            else if arg == "--cached" { cached = true; i += 1 }
-            else if let (flag, inline) = splitFlag(arg), flag == "--platform" {
-                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                platform = raw == "all" ? nil : try faberPlatform(raw)
+            if arg == "--json" { options.json = true; i += 1 }
+            else if arg == "--fix" || arg == "--fix-safe" { options.fix = true; i += 1 }
+            else if arg == "--deep" { options.deep = true; i += 1 }
+            else if arg == "--cached" { options.cached = true; i += 1 }
+            else if arg == "--anonymize" { options.anonymize = true; i += 1 }
+            else if let (flag, inline) = splitFlag(arg) {
+                switch flag {
+                case "--platform":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    options.platform = raw == "all" ? nil : try faberPlatform(raw)
+                case "--layer":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    guard let parsed = DoctorLayer(rawValue: raw.lowercased()) else {
+                        throw CLIError.usage("Unknown layer '\(raw)'. Valid: all, daemon, vms, lan, ai, project.")
+                    }
+                    options.layer = parsed
+                case "--dir":
+                    options.projectDir = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--bundle":
+                    options.bundlePath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--error-limit":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    options.includeErrorLimit = max(1, min(200, try intValue(flag, raw)))
+                default:
+                    throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.")
+                }
             }
             else if arg == "-h" || arg == "--help" { return .help(subcommand: "doctor") }
             else { throw CLIError.usage("Unknown option '\(arg)' for 'doctor'.") }
         }
-        return .doctor(platform: platform, deep: deep, fix: fix, cached: cached, json: json)
+        return .doctor(options)
     }
 
     static func parseStatus(_ args: [String]) throws -> CLICommand {

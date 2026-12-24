@@ -243,7 +243,11 @@ enum MCPServer {
                     if ttl > 0 {
                         return (MCPReadCache.inspectKey(target: target, arguments: arguments), "inspect:\(target)", min(30_000, ttl))
                     }
-                } else if name == "faber_doctor", (arguments["deep"] as? Bool) != true, (arguments["fix"] as? Bool) != true {
+                } else if name == "faber_doctor",
+                          (arguments["deep"] as? Bool) != true,
+                          (arguments["fix"] as? Bool) != true,
+                          MCPTransport.nonEmptyString(arguments["bundle"]) == nil,
+                          (MCPTransport.nonEmptyString(arguments["op"]) ?? "doctor") == "doctor" {
                     return (MCPReadCache.doctorKey(arguments: arguments), "doctor", 5_000)
                 }
                 return nil
@@ -384,6 +388,8 @@ enum MCPServer {
             return .status(json: true)
 
         case "faber_doctor":
+            let op = MCPTransport.nonEmptyString(arguments["op"]) ?? "doctor"
+            let dir = MCPTransport.nonEmptyString(arguments["dir"])
             let platform: FaberPlatform?
             if let raw = MCPTransport.nonEmptyString(arguments["platform"]), raw != "all" {
                 guard let parsed = FaberPlatform(rawValue: raw) else {
@@ -393,13 +399,40 @@ enum MCPServer {
             } else {
                 platform = nil
             }
-            return .doctor(
-                platform: platform,
-                deep: (arguments["deep"] as? Bool) == true,
-                fix: (arguments["fix"] as? Bool) == true,
-                cached: (arguments["cached"] as? Bool) == true,
-                json: true
-            )
+            switch op {
+            case "doctor":
+                let layer: DoctorLayer
+                if let rawLayer = MCPTransport.nonEmptyString(arguments["layer"]) {
+                    guard let parsed = DoctorLayer(rawValue: rawLayer) else {
+                        throw MCPDispatchError("Unknown layer '\(rawLayer)'.")
+                    }
+                    layer = parsed
+                } else {
+                    layer = .all
+                }
+                return .doctor(DoctorCommandOptions(
+                    platform: platform,
+                    layer: layer,
+                    projectDir: dir,
+                    deep: (arguments["deep"] as? Bool) == true,
+                    fix: (arguments["fix"] as? Bool) == true,
+                    cached: (arguments["cached"] as? Bool) == true,
+                    bundlePath: MCPTransport.nonEmptyString(arguments["bundle"]),
+                    anonymize: (arguments["anonymize"] as? Bool) == true,
+                    includeErrorLimit: MCPTransport.intArg(arguments["includeErrorLimit"]) ?? 20,
+                    json: true
+                ))
+            case "onboard.status":
+                return .onboard(.status(dir: dir, json: true))
+            case "onboard.scan":
+                return .onboard(.scan(dir: dir, lan: true, ai: true, json: true))
+            case "onboard.verify":
+                return .onboard(.verify(dir: dir, platform: platform, deep: (arguments["deep"] as? Bool) == true, json: true))
+            case "onboard.plan":
+                return .onboard(.plan(dir: dir, json: true))
+            default:
+                throw MCPDispatchError("Unsupported faber_doctor op '\(op)'.")
+            }
 
         case "faber_target":
             return try buildTargetCommand(arguments)

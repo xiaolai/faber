@@ -132,8 +132,11 @@ final class MCPReadCache: @unchecked Sendable {
     }
 
     static func doctorKey(arguments: [String: Any]) -> String {
+        let op = (arguments["op"] as? String) ?? "doctor"
         let platform = (arguments["platform"] as? String) ?? "all"
+        let layer = (arguments["layer"] as? String) ?? "all"
+        let dir = (arguments["dir"] as? String) ?? ""
         let cached = (arguments["cached"] as? Bool) == true
-        return "doctor:\(platform):\(cached)"
+        return "doctor:\(op):\(platform):\(layer):\(dir):\(cached)"
     }
 }

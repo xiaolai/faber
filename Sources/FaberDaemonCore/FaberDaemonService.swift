@@ -482,13 +482,39 @@ final class DaemonRouter: Sendable {
             case "session.connect_rfb":
                 return try connectRealMachineRFB(value)
             case "doctor":
-                struct Options: Decodable { let platform: String?; let deep, fix: Bool? }
+                struct Options: Decodable {
+                    let platform: String?
+                    let deep, fix: Bool?
+                    let dir: String?
+                    let layer: String?
+                    let includeErrorLimit: Int?
+                }
                 let options = try value.decode(Options.self)
                 let raw = options.platform ?? "all"
                 guard raw == "all" || FaberPlatform(rawValue: raw) != nil else {
                     throw JSONRPCError.invalid("Unknown doctor platform")
                 }
+                let layer: DoctorLayer
+                if let rawLayer = options.layer {
+                    guard let parsed = DoctorLayer(rawValue: rawLayer) else {
+                        throw JSONRPCError.invalid("Unknown doctor layer")
+                    }
+                    layer = parsed
+                } else {
+                    layer = .all
+                }
                 let doctor = try RuntimeDoctor(paths: paths, ledger: ledger, governor: governor)
+                if options.dir != nil || options.layer != nil {
+                    let report = try doctor.diagnose(DoctorOptions(
+                        platform: FaberPlatform(rawValue: raw),
+                        layer: layer,
+                        projectDir: options.dir,
+                        deep: options.deep ?? false,
+                        fix: options.fix ?? false,
+                        includeErrorLimit: options.includeErrorLimit ?? 20
+                    ))
+                    return try JSONValue(encoding: report)
+                }
                 return try JSONValue(encoding: doctor.run(platform: FaberPlatform(rawValue: raw),
                     deep: options.deep ?? false, fix: options.fix ?? false))
             case "session.list":

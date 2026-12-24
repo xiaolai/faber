@@ -42,12 +42,12 @@
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "5f00bf2eac69bb475e91811d580c43469416af83723f3c2c7021becc913ca5d4"
+    "sha256": "211ee6461568aed986a85ab0e5cf7f559113ff7f02f60618310f5122ddbd65bc"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "14faab9a2c0589bf1a72b87de9334ad254d5307fac226701cde5ef5662e9dd7e"
+    "sha256": "87b3f9ec2b869f2c9a97561fce26cf2ffcb4484838f8719a1e59f91faa283212"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -55,9 +55,9 @@
     "sha256": "036cf6b966bcbb5c7d09960c88ea5b64a3d57e6b99860c84a7e6e180a07c955f"
   },
   "Sources/FaberCLI/DaemonCommands.swift": {
-    "reason": "Reads typed inventory envelopes and maps Rust identity, liveness, cached evidence, exit status, session and drift decisions.",
+    "reason": "Reads typed inventory envelopes and runs unified 5-layer doctor reports, safe fixes, redacted bundles, and drift checks.",
     "role": "adapter",
-    "sha256": "3719924fa484b48e478a202d21c439761094691708c2def6330a04997b5d3c20"
+    "sha256": "0aceb4bb772316c908ab328c4ab9e9a2cfb8a39540d3f61822d1373bd9defc17"
   },
   "Sources/FaberCLI/DesignCommands.swift": {
     "reason": "Parses CLI syntax, performs the Rust-selected local or RPC effect, and formats profile, suite and error results.",
@@ -137,32 +137,37 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
     "role": "transport",
-    "sha256": "3d513125865c8a485949d06a29946f601a8639cd6c0b5f3cad13174b36b52d31"
+    "sha256": "59d1fa38bac3f2168eb130159d6622713c099d07eae05d33a3f040044ea8e058"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
     "role": "adapter",
-    "sha256": "c54a0c5c01e222c3a6a593a42e68ef13a92994ef1af94ae6601aabcb4b4ad37f"
+    "sha256": "881c51814c49d6383bd8e9f54da7d19873581cbba80239e3fa3d2bdebe1ce87e"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
     "role": "transport",
-    "sha256": "4fe2f349f9f3395f72ec92c958b0e084ab88dbe7d812e3df3c16a0724b6f0145"
+    "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes tool schemas, CLI mappings and human-only exclusions.",
+    "reason": "Publishes locked 18-tool schemas including polymorphic onboard mappings onto faber_doctor and faber_target.",
     "role": "transport",
-    "sha256": "8683e287e8c291f441fee632f289cf5c3555a8fb647b759bf4694afda6440bfa"
+    "sha256": "dbf01949c02e22e5bccbad23a8fbf13ce311a42269eee2531a9873670f7377c6"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
     "role": "transport",
     "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
   },
+  "Sources/FaberCLI/OnboardCommands.swift": {
+    "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope output for faber onboard verbs.",
+    "role": "transport",
+    "sha256": "0e8ec6facfc2273dd163e8a5f754667ca3528284f3293bf90cf8535b39227981"
+  },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
     "role": "presentation",
-    "sha256": "1d683edba613be5ebb0eaa85c365f420e66758d0c6015178d068f29bd915e899"
+    "sha256": "29125422820b104834ab26d43d5b4ac0d7ae1734f4e3a9e382b8730aaf67f19b"
   },
   "Sources/FaberCLI/ParityCommands.swift": {
     "reason": "parse, decode and run convert parity JSON to RPC messages and receipts.",
@@ -429,6 +434,11 @@
     "role": "adapter",
     "sha256": "fa2449c4b4aae83c1dd3171354be51bd4c14c4a258244f65ca8d52556adcc8b4"
   },
+  "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
+    "reason": "Read-only 5-layer doctor probes, SSH remote-runner probe seam, loopback AI probe, safe deterministic --fix actions, and secret-redacted diagnostic bundle writer.",
+    "role": "adapter",
+    "sha256": "9a642af2e6a9af2d6572b9c38c665d53cf9de1bb5fb48697cc38d7f5aeb0b9a0"
+  },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
     "role": "adapter",
@@ -442,7 +452,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services. Declares daemon service interfaces and distinguishes external guest detach from verified process exit.",
     "role": "adapter",
-    "sha256": "7c701d27d647fa521dc6b48c9b5bac2f2aa08f03c1dbbec2332b8d47b7c56af9"
+    "sha256": "abd268c0e6be8d8619357b40ca37e5fdff4c7b0bde1fc95207673c82d3b2485a"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -513,6 +523,11 @@
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
     "role": "adapter",
     "sha256": "3ed6f264160233d7eab0266e2a5d466477111f4426760449408e82324c768701"
+  },
+  "Sources/FaberDaemonCore/OnboardingService.swift": {
+    "reason": "Atomic 0600 OnboardingStateStore and OnboardingService delegating probing directly to RuntimeDoctor.diagnose (zero duplicate probes).",
+    "role": "adapter",
+    "sha256": "4280b7b00a509e9bf01afd74d904088eb0f3a11c2c887ed09490cc5ecd962ae4"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -595,9 +610,9 @@
     "sha256": "d25afff99d8e6ddca8c98112b1e5b644a66294c63ad21196959246136de4003e"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
-    "reason": "Collects native health evidence, manages locks and invokes canary effects. Rust decides cache use, proof sufficiency, identity and outcome.",
+    "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
     "role": "adapter",
-    "sha256": "d24d0798a699caec2f21fbdecc110cc1934c5e730127bad79fbdf57b70751ef8"
+    "sha256": "2173a0bfc345f827c2ccb9b425db68201d813940ca27222bd5121bb3e196615e"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to canonical DaemonPaths.liveSessionsURL and executes the Rust shutdown plan, preserving external VM ownership.",
@@ -1264,6 +1279,11 @@
     "role": "contract",
     "sha256": "2d5961eadb85d327e47d1e1ee81510a0a2173463e209ba39011ef77c4133b6d8"
   },
+  "Sources/FaberProtocol/DoctorModels.swift": {
+    "reason": "Canonical Codable DoctorReport v2 and 5-layer health schemas with backward-compatible v1 decoding.",
+    "role": "contract",
+    "sha256": "13e0f7c361624bc0bc3078c4acd0b2e0155913c0074af0864f09a04a921f88d8"
+  },
   "Sources/FaberProtocol/EraRuntimeDigest.swift": {
     "reason": "Presents catalog labels and reads digest evidence under Rust adoption, pin and attention rules.",
     "role": "adapter",
@@ -1353,6 +1373,11 @@
     "reason": "Native scene transport types, including explicit Rust tri-state toggle parsing.",
     "role": "contract",
     "sha256": "74cbbb4fa0b5e20c8d4d1a208826fcbe60c69be40514a60c443c6a779959fe8f"
+  },
+  "Sources/FaberProtocol/OnboardingModels.swift": {
+    "reason": "Canonical Codable OnboardingState v1, ReadinessTier, AttestationStatus, DoctorLayer, and AgentEnvelope contracts.",
+    "role": "contract",
+    "sha256": "0bf2a202ea1c6b5d00a71f5ebd3722a2c51fc65f516fa887819e94015bc7f03d"
   },
   "Sources/FaberProtocol/PNGReviewClient.swift": {
     "reason": "Review interface declarations.",

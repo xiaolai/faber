@@ -153,7 +153,8 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case mcp
-    case doctor(platform: FaberPlatform?, deep: Bool, fix: Bool, cached: Bool = false, json: Bool)
+    case doctor(DoctorCommandOptions)
+    case onboard(OnboardVerb)
     case target(TargetVerb)
     case app(AppVerb)
     case inspect(InspectCommand)
@@ -223,6 +224,8 @@ enum CLIParser {
             return try parseAudit(auditArgs)
         case "doctor":
             return try parseDoctor(Array(arguments.dropFirst()))
+        case "onboard":
+            return try parseOnboard(Array(arguments.dropFirst()))
         case "smoke":
             return try parseSmoke(Array(arguments.dropFirst()))
         case "target":

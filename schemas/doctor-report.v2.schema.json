@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.local/schemas/doctor-report.v2.schema.json",
+  "title": "Faber DoctorReport v2",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schemaVersion",
+    "reportId",
+    "generatedAt",
+    "ok",
+    "exitCode",
+    "status",
+    "overallStatus",
+    "readinessTier",
+    "scope",
+    "layer",
+    "mode",
+    "workbenchVerified",
+    "checkedAt",
+    "platforms",
+    "transport",
+    "coverage",
+    "sourceDigests",
+    "remediation",
+    "findings",
+    "recommendedActions"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "enum": [1, 2] },
+    "reportId": { "type": "string" },
+    "generatedAt": { "type": "string", "format": "date-time" },
+    "ok": { "type": "boolean" },
+    "exitCode": { "type": "integer" },
+    "status": { "type": "string" },
+    "overallStatus": { "type": "string" },
+    "readinessTier": {
+      "type": "string",
+      "enum": ["T0_AUDIT_READY", "T1_WEB_FAST", "T2_PARTIAL_NATIVE", "T3_FULL_MATRIX"]
+    },
+    "scope": { "type": "string" },
+    "layer": { "type": "string", "enum": ["all", "daemon", "vms", "lan", "ai", "project"] },
+    "mode": { "type": "string", "enum": ["fast", "deep"] },
+    "workbenchVerified": { "type": "boolean" },
+    "checkedAt": { "type": "string", "format": "date-time" },
+    "durationMs": { "type": "integer", "minimum": 0 },
+    "layers": {
+      "type": ["object", "null"],
+      "properties": {
+        "daemonIpcShm": { "type": ["object", "null"] },
+        "localVmsAndEmulators": { "type": ["object", "null"] },
+        "lanRunnersAndHelpers": { "type": ["object", "null"] },
+        "aiProviders": { "type": ["object", "null"] },
+        "projectAndErrors": { "type": ["object", "null"] }
+      }
+    },
+    "platforms": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/platformReport" }
+    },
+    "transport": { "type": "string" },
+    "coverage": { "type": "object", "additionalProperties": { "type": "integer" } },
+    "sourceDigests": { "type": "object", "additionalProperties": { "type": "string" } },
+    "remediation": { "type": "array", "items": { "type": "string" } },
+    "findings": { "type": "array", "items": { "type": "string" } },
+    "fixesApplied": { "type": "array", "items": { "type": "object" } },
+    "recommendedActions": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/nextAction" }
+    }
+  },
+  "$defs": {
+    "platformReport": {
+      "type": "object",
+      "required": ["platform", "status", "transport", "attestationScope", "verifiedLocalTeardown", "checkedAt"],
+      "properties": {
+        "platform": { "type": "string", "enum": ["macos", "ios", "android", "windows", "linux", "harmony", "web"] },
+        "status": {
+          "type": "string",
+          "enum": ["VERIFIED", "VERIFIED_LOCAL", "VERIFIED_REMOTE", "NEEDS_SETUP", "CONFIG_ERROR", "DEGRADED", "INCOMPATIBLE", "UNKNOWN"]
+        },
+        "transport": { "type": "string" },
+        "hostRef": { "type": ["string", "null"] },
+        "attestationScope": { "type": "string", "enum": ["localCanary", "remoteRunner", "cachedInventory"] },
+        "verifiedLocalTeardown": { "type": "boolean" },
+        "helperVersion": { "type": ["string", "null"] },
+        "fingerprint": { "type": ["string", "null"] },
+        "checkedAt": { "type": "string" },
+        "passed": { "type": "array", "items": { "type": "string" } },
+        "quarantined": { "type": "array", "items": { "type": "string" } },
+        "checksPassed": { "type": "array", "items": { "type": "string" } },
+        "checksPending": { "type": "array", "items": { "type": "string" } },
+        "remediation": { "type": ["string", "null"] },
+        "cacheHit": { "type": "boolean" },
+        "steps": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "nextAction": {
+      "type": "object",
+      "required": ["id", "command", "requiresHuman", "estimatedDownloadBytes", "safe"],
+      "properties": {
+        "id": { "type": "string" },
+        "command": { "type": "string" },
+        "requiresHuman": { "type": "boolean" },
+        "estimatedDownloadBytes": { "type": "integer", "minimum": 0 },
+        "safe": { "type": "boolean" },
+        "estimatedSeconds": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    }
+  }
+}

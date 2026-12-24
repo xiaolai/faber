@@ -47,7 +47,20 @@ enum MCPToolRegistry {
         let design = DesignOp.descriptors(for: profile)
             .filter(\.enabled)
             .map { CLIOpMapping(command: "design", op: $0.op.rawValue, tool: $0.tool.rawValue) }
-        guard profile == .macDesignEnabled || profile == .macDesignPilot else { return design }
+        guard profile != .offlinePortable else { return design }
+        let onboardMappings: [CLIOpMapping] = [
+            CLIOpMapping(command: "onboard", op: "status", tool: "faber_doctor"),
+            CLIOpMapping(command: "onboard", op: "scan", tool: "faber_doctor"),
+            CLIOpMapping(command: "onboard", op: "verify", tool: "faber_doctor"),
+            CLIOpMapping(command: "onboard", op: "plan", tool: "faber_doctor"),
+            CLIOpMapping(command: "onboard", op: "apply", tool: "faber_target"),
+            CLIOpMapping(command: "onboard", op: "pair", tool: "faber_target"),
+            CLIOpMapping(command: "onboard", op: "ai", tool: "faber_target"),
+            CLIOpMapping(command: "onboard", op: "project", tool: "faber_target"),
+        ]
+        guard profile == .macDesignEnabled || profile == .macDesignPilot else {
+            return design + onboardMappings
+        }
         let v1Mappings = ReviewOp.allCases.compactMap { op in
             reviewTool(for: op).map { CLIOpMapping(command: "review", op: op.rawValue, tool: $0) }
         }
@@ -60,7 +73,7 @@ enum MCPToolRegistry {
             default: return nil
             }
         }
-        return design + v1Mappings + v2Mappings
+        return design + onboardMappings + v1Mappings + v2Mappings
     }
 
     /// Maps `(command, op)` pairs for multi-tool CLI commands in the default active profile.
@@ -114,6 +127,35 @@ enum MCPToolRegistry {
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
     private static let doctorPlatforms = ["all", "macos", "ios", "android", "windows", "linux", "harmony", "web"]
+    private static let doctorLayers = ["all", "daemon", "vms", "lan", "ai", "project"]
+    private static let doctorOps = ["doctor", "onboard.status", "onboard.scan", "onboard.verify", "onboard.plan"]
+    private static var onboardRequestSchema: [String: Any] {
+        [
+            "type": "object",
+            "description": "Typed onboarding parameters for onboard.apply, onboard.pair, onboard.ai, or onboard.project.",
+            "additionalProperties": false,
+            "properties": [
+                "dir": stringProp("Target project directory or faber.yaml path."),
+                "host": stringProp("SSH runner alias for onboard.pair."),
+                "platforms": arrayProp("Optional platform list."),
+                "autoAcceptLocal": boolProp("Accept local safe setup steps without downloads.", defaultValue: false),
+                "skipDownloads": boolProp("Skip multi-GB image downloads.", defaultValue: true),
+                "allowDownloads": boolProp("Allow image downloads when applying onboarding.", defaultValue: false),
+                "fixSafe": boolProp("Execute safe deterministic doctor repairs.", defaultValue: false),
+                "preferLan": boolProp("Prefer paired LAN runners.", defaultValue: false),
+                "resume": boolProp("Resume previously interrupted onboarding steps.", defaultValue: false),
+                "installHelpers": boolProp("Install or verify warm guest helpers during pairing.", defaultValue: false),
+                "write": boolProp("Write proposed project manifest edits.", defaultValue: false),
+                "repair": boolProp("Repair quarantined platform entries in project manifest.", defaultValue: false),
+                "aiAction": enumProp(["status", "scan", "probe", "set", "remove"], "AI provider sub-action.", defaultValue: "status"),
+                "provider": stringProp("AI provider identifier."),
+                "kind": stringProp("AI provider kind (ollama, lmstudio, openai_compat, anthropic, gemini, cli)."),
+                "baseURL": stringProp("AI provider base URL."),
+                "model": stringProp("AI model identifier."),
+                "allowCloudAI": boolProp("Explicit opt-in for cloud AI providers.", defaultValue: false),
+            ],
+        ]
+    }
     private static let postures = ["phone", "tablet", "desktop", "folded", "half-open", "unfolded"]
 
     static func toolDefinitions(
@@ -382,20 +424,27 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_doctor",
-                "Verify isolated runtime capabilities and report failures by operation.",
+                "Unified 5-layer health and runtime readiness check (also serves onboard.status, onboard.scan, onboard.verify, onboard.plan).",
                 [
+                    "op": enumProp(doctorOps, "Doctor or read-only onboarding operation.", defaultValue: "doctor"),
                     "platform": enumProp(doctorPlatforms, "Target platform or 'all'.", defaultValue: "all"),
-                    "deep": boolProp("Bypass cached proof.", defaultValue: false),
-                    "fix": boolProp("Create the local artifact directory.", defaultValue: false),
+                    "layer": enumProp(doctorLayers, "Diagnostic layer filter.", defaultValue: "all"),
+                    "dir": stringProp("Optional project repository directory or faber.yaml path."),
+                    "includeErrorLimit": intProp("Maximum deduplicated recent errors returned.", min: 1, max: 200, defaultValue: 20),
+                    "bundle": stringProp("Write a secret-redacted diagnostic JSON bundle to this path."),
+                    "anonymize": boolProp("Anonymize host aliases and home paths in exported bundle.", defaultValue: false),
+                    "deep": boolProp("Bypass cached proof and run active canary checks.", defaultValue: false),
+                    "fix": boolProp("Execute safe deterministic repairs (dirs, temp-state backup/clear, stale locks).", defaultValue: false),
                     "cached": boolProp("Return cached runtime capabilities without probing guests.", defaultValue: false),
                 ],
                 annotations: annotations(readOnly: false, idempotent: true, destructive: false)
             ),
             tool(
                 "faber_target",
-                "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest. Input dispatches once against an explicit preview frame. Its effect remains unverified. Never retry automatically.",
+                "Manage a target. Smoke starts an idle target, verifies preview, inspect and live audit across all declared routes, then stops its session. Requires id and manifest. Input dispatches once against an explicit preview frame. Its effect remains unverified. Never retry automatically. Also serves onboard.apply, onboard.pair, onboard.ai, and onboard.project.",
                 [
-                    "op": enumProp(["list", "smoke", "input", "console.input", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import"] + ConsoleOperation.allCases.map(\.rawValue), "Target operation."),
+                    "op": enumProp(["list", "smoke", "input", "console.input", "up", "down", "set", "snapshot", "restore", "suspend", "resume", "provision", "import", "onboard.apply", "onboard.pair", "onboard.ai", "onboard.project"] + ConsoleOperation.allCases.map(\.rawValue), "Target operation."),
+                    "onboardRequest": onboardRequestSchema,
                     "name": stringProp("Device name for provision or import. Linux client guests use faber-linux-gnome or faber-linux-kde."),
                     "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
                     "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),

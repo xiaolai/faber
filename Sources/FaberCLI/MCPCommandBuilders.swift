@@ -1,6 +1,7 @@
 import FaberPluginIconStudio
 import FaberRust
 import FaberCore
+import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
 import FaberSpecRegistry
@@ -139,6 +140,48 @@ extension MCPServer {
             return .target(.snapshot(id: id, json: true))
         case "restore", "suspend", "resume":
             return .target(.lifecycle(op: op, id: id, json: true))
+        case "onboard.apply":
+            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            return .onboard(.apply(OnboardApplyRequest(
+                projectDir: MCPTransport.nonEmptyString(req["dir"]),
+                platforms: req["platforms"] as? [String] ?? [],
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                autoAcceptLocal: (req["autoAcceptLocal"] as? Bool) == true,
+                skipDownloads: (req["skipDownloads"] as? Bool) ?? true,
+                fixSafe: (req["fixSafe"] as? Bool) == true,
+                preferLan: (req["preferLan"] as? Bool) == true,
+                allowDownloads: (req["allowDownloads"] as? Bool) == true,
+                resume: (req["resume"] as? Bool) == true
+            ), json: true))
+        case "onboard.pair":
+            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            return .onboard(.pair(
+                host: MCPTransport.nonEmptyString(req["host"]),
+                platforms: req["platforms"] as? [String] ?? [],
+                installHelpers: (req["installHelpers"] as? Bool) == true,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                json: true
+            ))
+        case "onboard.ai":
+            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            return .onboard(.ai(
+                action: MCPTransport.nonEmptyString(req["aiAction"]) ?? "status",
+                provider: MCPTransport.nonEmptyString(req["provider"]),
+                kind: MCPTransport.nonEmptyString(req["kind"]),
+                baseURL: MCPTransport.nonEmptyString(req["baseURL"]),
+                model: MCPTransport.nonEmptyString(req["model"]),
+                allowCloudAI: (req["allowCloudAI"] as? Bool) == true,
+                json: true
+            ))
+        case "onboard.project":
+            let req = (arguments["onboardRequest"] as? [String: Any]) ?? [:]
+            return .onboard(.project(
+                dir: MCPTransport.nonEmptyString(req["dir"]),
+                write: (req["write"] as? Bool) == true,
+                repair: (req["repair"] as? Bool) == true,
+                dryRun: (arguments["dryRun"] as? Bool) ?? true,
+                json: true
+            ))
         default:
             throw MCPDispatchError("Unknown target op '\(op)'.")
         }

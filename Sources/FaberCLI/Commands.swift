@@ -302,8 +302,10 @@ enum CLIRunner {
                 MCPServer.runStdio()
                 return CLIOutput(stdout: "", stderr: "", exitCode: 0)
 
-            case .doctor(let platform, let deep, let fix, let cached, let json):
-                return try OrthogonalCommands.doctor(platform: platform, deep: deep, fix: fix, cached: cached, json: json)
+            case .doctor(let options):
+                return try OrthogonalCommands.doctor(options)
+            case .onboard(let verb):
+                return try OrthogonalCommands.onboard(verb)
             case .target(let verb):
                 return try OrthogonalCommands.target(verb)
             case .app(let verb):

@@ -10,15 +10,15 @@ struct TargetLifecycleCLITests {
     @Test("CLIParser parses doctor --cached --platform --json")
     func parseDoctorCached() throws {
         let cmd = try CLIParser.parse(["doctor", "--cached", "--platform", "macos", "--json"])
-        guard case .doctor(let platform, let deep, let fix, let cached, let json) = cmd else {
+        guard case .doctor(let options) = cmd else {
             Issue.record("Expected .doctor command")
             return
         }
-        #expect(platform == .macos)
-        #expect(deep == false)
-        #expect(fix == false)
-        #expect(cached == true)
-        #expect(json == true)
+        #expect(options.platform == .macos)
+        #expect(options.deep == false)
+        #expect(options.fix == false)
+        #expect(options.cached == true)
+        #expect(options.json == true)
     }
 
     @Test("doctor --cached --json reads daemon runtime.capabilities and local ledger identically")

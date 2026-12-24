@@ -4,92 +4,8 @@ import FaberRuntime
 import FaberRust
 import Foundation
 
-public struct DoctorPlatformReport: Codable, Sendable {
-    public let platform: FaberPlatform
-    public let status: String
-    public let fingerprint: String?
-    public let checkedAt: String
-    public let passed: [String]
-    public let quarantined: [String]
-    public let remediation: String?
-    public let cacheHit: Bool
-    public let steps: [String]
-
-    init(_ proof: RuntimeCapability, steps: [String], cacheHit: Bool = false) {
-        platform = proof.platform
-        status = proof.status
-        fingerprint = proof.fingerprint
-        checkedAt = proof.checkedAt
-        passed = proof.passed
-        quarantined = proof.quarantined
-        remediation = proof.remediation
-        self.cacheHit = cacheHit
-        self.steps = steps
-    }
-}
-
-public struct DoctorReport: Codable, Sendable {
-    public let schemaVersion: Int
-    public let ok: Bool
-    public let exitCode: Int32
-    public let status: String
-    public let scope: String
-    public let workbenchVerified: Bool
-    public let checkedAt: String
-    public let platforms: [DoctorPlatformReport]
-    public let transport: String
-    public let coverage: [String: Int]
-    public let sourceDigests: [String: String]
-    public let remediation: [String]
-    public let findings: [String]
-
-    public init(
-        schemaVersion: Int,
-        ok: Bool,
-        exitCode: Int32,
-        status: String,
-        scope: String = "runtimeCapabilities",
-        workbenchVerified: Bool = false,
-        checkedAt: String,
-        platforms: [DoctorPlatformReport],
-        transport: String,
-        coverage: [String: Int],
-        sourceDigests: [String: String],
-        remediation: [String],
-        findings: [String]
-    ) {
-        self.schemaVersion = schemaVersion
-        self.ok = ok
-        self.exitCode = exitCode
-        self.status = status
-        self.scope = scope
-        self.workbenchVerified = workbenchVerified
-        self.checkedAt = checkedAt
-        self.platforms = platforms
-        self.transport = transport
-        self.coverage = coverage
-        self.sourceDigests = sourceDigests
-        self.remediation = remediation
-        self.findings = findings
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        schemaVersion = try c.decode(Int.self, forKey: .schemaVersion)
-        ok = try c.decode(Bool.self, forKey: .ok)
-        exitCode = try c.decode(Int32.self, forKey: .exitCode)
-        status = try c.decode(String.self, forKey: .status)
-        scope = try c.decodeIfPresent(String.self, forKey: .scope) ?? "runtimeCapabilities"
-        workbenchVerified = try c.decodeIfPresent(Bool.self, forKey: .workbenchVerified) ?? false
-        checkedAt = try c.decode(String.self, forKey: .checkedAt)
-        platforms = try c.decode([DoctorPlatformReport].self, forKey: .platforms)
-        transport = try c.decode(String.self, forKey: .transport)
-        coverage = try c.decode([String: Int].self, forKey: .coverage)
-        sourceDigests = try c.decode([String: String].self, forKey: .sourceDigests)
-        remediation = try c.decode([String].self, forKey: .remediation)
-        findings = try c.decode([String].self, forKey: .findings)
-    }
-}
+public typealias DoctorPlatformReport = FaberProtocol.DoctorPlatformReport
+public typealias DoctorReport = FaberProtocol.DoctorReport
 
 struct CanaryRequirements {
     let discover: Set<String>
@@ -129,21 +45,41 @@ enum DoctorFailure: Error {
 /// The CLI and daemon share both the durable cache and a per-platform process
 /// lock. Do not hold a SQLite transaction while booting a disposable guest.
 public struct RuntimeDoctor: Sendable {
-    private let paths: DaemonPaths
+    let paths: DaemonPaths
     private let ownsWriterLease: Bool
     private let ledger: SQLiteLedger
-    private let wall: LiveWallStateStore
-    private let governor: ResourceGovernor
+    let wall: LiveWallStateStore
+    let governor: ResourceGovernor
     private let probe: any RuntimeCanary
+    let remoteProber: any RemoteRunnerProber
+    let aiProber: any LocalAIProber
 
-    public init(paths: DaemonPaths = .standard, ledger: SQLiteLedger? = nil,
-                governor: ResourceGovernor = .shared, mobileCandidate: MobileTargetInstallation? = nil) throws {
-        try self.init(paths: paths, ledger: ledger, governor: governor,
-                      probe: LocalRuntimeCanary(paths: paths, mobileCandidate: mobileCandidate))
+    public init(
+        paths: DaemonPaths = .standard,
+        ledger: SQLiteLedger? = nil,
+        governor: ResourceGovernor = .shared,
+        mobileCandidate: MobileTargetInstallation? = nil,
+        remoteProber: (any RemoteRunnerProber)? = nil,
+        aiProber: (any LocalAIProber)? = nil
+    ) throws {
+        try self.init(
+            paths: paths,
+            ledger: ledger,
+            governor: governor,
+            probe: LocalRuntimeCanary(paths: paths, mobileCandidate: mobileCandidate),
+            remoteProber: remoteProber ?? DefaultRemoteRunnerProber(),
+            aiProber: aiProber ?? DefaultLocalAIProber()
+        )
     }
 
-    init(paths: DaemonPaths, ledger: SQLiteLedger? = nil, governor: ResourceGovernor = .shared,
-         probe: any RuntimeCanary) throws {
+    init(
+        paths: DaemonPaths,
+        ledger: SQLiteLedger? = nil,
+        governor: ResourceGovernor = .shared,
+        probe: any RuntimeCanary,
+        remoteProber: any RemoteRunnerProber = DefaultRemoteRunnerProber(),
+        aiProber: any LocalAIProber = DefaultLocalAIProber()
+    ) throws {
         self.paths = paths
         self.ownsWriterLease = (ledger == nil)
         self.ledger = try ledger ?? SQLiteLedger(url: paths.databaseURL)
@@ -151,14 +87,16 @@ public struct RuntimeDoctor: Sendable {
             paths.rootURL.appendingPathComponent("live-wall-state.json"))
         self.governor = governor
         self.probe = probe
+        self.remoteProber = remoteProber
+        self.aiProber = aiProber
     }
 
     public func run(platform: FaberPlatform? = nil, deep: Bool = false, fix: Bool = false) throws -> DoctorReport {
         let writerLease = ownsWriterLease ? try DaemonWriterLease(databaseURL: paths.databaseURL) : nil
         defer { writerLease?.release() }
+        var fixes: [DoctorFixAction] = []
         if fix {
-            try FileManager.default.createDirectory(at: paths.artifactsURL, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            fixes = applySafeFixes()
         }
         let targets = platform.map { [$0] } ?? FaberPlatform.allCases
         let reports: [DoctorPlatformReport]
@@ -169,16 +107,12 @@ public struct RuntimeDoctor: Sendable {
                 return try pair.withLock { try check(target, pair: pair, deep: deep || fix) }
             }
         } else {
-            // Parallelize independent platform checks (each platform owns its own file lock;
-            // SQLiteLedger and LiveWallStateStore serialize mutations safely).
             final class ResultSlots: @unchecked Sendable {
                 let lock = NSLock()
                 var results: [Result<DoctorPlatformReport, Error>?]
                 init(count: Int) { results = Array(repeating: nil, count: count) }
             }
             let slots = ResultSlots(count: targets.count)
-            // Serialize heavy disposable-VM canary execution so concurrent checks never exhaust RAM ceiling;
-            // fingerprinting, cache hits, and read-only discovery run fully in parallel.
             let canaryLock = NSLock()
             DispatchQueue.concurrentPerform(iterations: targets.count) { index in
                 let target = targets[index]
@@ -197,31 +131,99 @@ public struct RuntimeDoctor: Sendable {
             }
             reports = ordered
         }
-        let verified = reports.filter { $0.status == "VERIFIED" }.count
-        let incompatible = reports.contains { $0.status == "INCOMPATIBLE" }
+        let verified = reports.filter {
+            $0.status == "VERIFIED"
+                || $0.status == AttestationStatus.verifiedLocal.rawValue
+                || $0.status == AttestationStatus.verifiedRemote.rawValue
+        }.count
+        let incompatible = reports.contains { $0.status == AttestationStatus.incompatible.rawValue }
         let code = faber_doctor_result_v1(!reports.isEmpty, verified == reports.count, incompatible, false)
-        return DoctorReport(schemaVersion: 1, ok: code == 0, exitCode: .init(code),
-            status: code == 0 ? "VERIFIED" : code == 5 ? "INCOMPATIBLE" : "UNKNOWN",
-            checkedAt: Self.timestamp(), platforms: reports, transport: "local",
+        let status: String
+        if code == 0 {
+            status = reports.allSatisfy({ $0.status == AttestationStatus.verifiedRemote.rawValue })
+                ? AttestationStatus.verifiedRemote.rawValue
+                : "VERIFIED"
+        } else if code == 5 {
+            status = "INCOMPATIBLE"
+        } else {
+            status = "UNKNOWN"
+        }
+        let tier = Self.computeReadinessTier(platforms: reports, projectLayer: nil)
+        return DoctorReport(
+            schemaVersion: DoctorReport.currentSchemaVersion,
+            ok: code == 0,
+            exitCode: .init(code),
+            status: status,
+            overallStatus: code == 0 ? "ready" : (code == 5 ? "incompatible" : "unknown"),
+            readinessTier: tier,
+            scope: "runtimeCapabilities",
+            layer: .all,
+            mode: deep ? "deep" : "fast",
+            workbenchVerified: false,
+            checkedAt: Self.timestamp(),
+            platforms: reports,
+            transport: reports.count == 1 ? reports[0].transport : "local",
             coverage: ["verified": verified, "requested": reports.count],
             sourceDigests: Dictionary(uniqueKeysWithValues: reports.compactMap { report in
                 report.fingerprint.map { (report.platform.rawValue, $0) }
-            }), remediation: reports.compactMap(\.remediation),
-            findings: reports.flatMap { report in report.quarantined.map { "\(report.platform.rawValue).\($0)" } })
+            }),
+            remediation: reports.compactMap(\.remediation),
+            findings: reports.flatMap { report in report.quarantined.map { "\(report.platform.rawValue).\($0)" } },
+            fixesApplied: fixes
+        )
     }
 
     private static func mobile(_ platform: FaberPlatform) -> Bool {
         faber_mobile_stamp_v1(ProjectTargetPolicy.platformID(platform), false, false, false) != 0
     }
 
-    private static func timestamp() -> String { ISO8601DateFormatter().string(from: Date()) }
+    static func timestamp() -> String { ISO8601DateFormatter().string(from: Date()) }
 
     private func invalidate(_ platform: FaberPlatform) throws {
         try ledger.invalidateRuntimeCapability(platform)
         try wall.update { $0.runtimeCapabilities?[platform.rawValue] = nil }
     }
 
+    private func configuredSSHHost(for platform: FaberPlatform) -> String? {
+        guard faber_remote_guest_v1(platform == .macos, platform == .windows, true, false, true, false),
+              let live = LivePlatform(rawValue: platform.rawValue) else { return nil }
+        let sibling = paths.databaseURL.deletingLastPathComponent().appendingPathComponent("runners.json")
+        let config = FaberPaths.envRunnersConfigURL ??
+            (FileManager.default.fileExists(atPath: sibling.path) ? sibling : RunnerProfileRegistry.defaultConfigURL)
+        return try? RunnerProfileRegistry.load(from: config).resolvedHost(for: live, explicitHost: nil)
+    }
+
     private func check(_ platform: FaberPlatform, pair: VerifiedRuntimePair, deep: Bool, canaryLock: NSLock? = nil) throws -> DoctorPlatformReport {
+        // Explicit SSH remote-runner attestation path (production LocalRuntimeCanary only — never overrides injected test fixtures).
+        let doctorDriver = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor/faber-canary").path
+        if probe is LocalRuntimeCanary,
+           !FileManager.default.isExecutableFile(atPath: doctorDriver),
+           let remoteHost = configuredSSHHost(for: platform) {
+            let probeResult = remoteProber.probe(platform: platform, host: remoteHost, timeoutSeconds: 2.0)
+            let remoteReport = Self.makeRemotePlatformReport(
+                platform: platform,
+                host: remoteHost,
+                result: probeResult,
+                checkedAt: Self.timestamp()
+            )
+            // Persist honest status (never "VERIFIED") so local VM cache gate never confuses remote SSH checks.
+            let record = RuntimeCapability(
+                platform: platform,
+                fingerprint: nil,
+                checkedAt: remoteReport.checkedAt,
+                status: remoteReport.status,
+                passed: remoteReport.passed,
+                quarantined: remoteReport.quarantined,
+                remediation: remoteReport.remediation
+            )
+            try ledger.saveRuntimeCapability(record)
+            try wall.update { state in
+                if state.runtimeCapabilities == nil { state.runtimeCapabilities = [:] }
+                state.runtimeCapabilities?[platform.rawValue] = record
+            }
+            return remoteReport
+        }
+
         let required = CanaryRequirements(platform)
         var steps = ["fingerprint"]
         var fingerprint: String?
@@ -244,20 +246,41 @@ public struct RuntimeDoctor: Sendable {
                 let active = try retained && deep && mobile && !ledger.sessions(platform: platform).isEmpty
                 let mode = faber_doctor_mode_v1(candidate, retained, deep, mobile, active)
                 if mode == 1 {
-                    return DoctorPlatformReport(old, steps: steps + ["cache"], cacheHit: true)
+                    return DoctorPlatformReport(
+                        platform: old.platform,
+                        status: old.status,
+                        transport: "local",
+                        attestationScope: "localCanary",
+                        verifiedLocalTeardown: true,
+                        fingerprint: old.fingerprint,
+                        checkedAt: old.checkedAt,
+                        passed: old.passed,
+                        quarantined: old.quarantined,
+                        remediation: old.remediation,
+                        cacheHit: true,
+                        steps: steps + ["cache"]
+                    )
                 }
-                // A mobile preview validates the receipt and retained pair on each frame.
-                // Don't revoke a matching proof under an active guest to run a disposable
-                // canary. Return a non-success to the caller requesting fresh evidence.
                 if mode == 2 {
                     let deferred = RuntimeCapability(platform: platform, fingerprint: fingerprint,
                         checkedAt: Self.timestamp(), status: "UNKNOWN", passed: [],
                         quarantined: required.all.sorted(),
                         remediation: "Stop the active \(platform.rawValue) session before running doctor --deep.")
-                    return DoctorPlatformReport(deferred, steps: steps + ["active-session"])
+                    return DoctorPlatformReport(
+                        platform: deferred.platform,
+                        status: deferred.status,
+                        transport: "local",
+                        attestationScope: "localCanary",
+                        verifiedLocalTeardown: false,
+                        fingerprint: deferred.fingerprint,
+                        checkedAt: deferred.checkedAt,
+                        passed: deferred.passed,
+                        quarantined: deferred.quarantined,
+                        remediation: deferred.remediation,
+                        steps: steps + ["active-session"]
+                    )
                 }
             }
-            // Invalidate both views before discovery, including forced rechecks.
             try invalidate(platform)
             try pair.retainPrevious(unless: identity)
             func accept(_ evidence: CanaryEvidence, requiring operations: Set<String>) throws {
@@ -297,14 +320,11 @@ public struct RuntimeDoctor: Sendable {
             guard faber_doctor_result_v1(true, required.all == passed, false, run.mayBeRunning) == 0 else {
                 throw DoctorFailure.unavailable("Incomplete proof or unverified canary stop.")
             }
-            // Verify cloned bytes before publishing the pair. A publication
-            // failure after verified teardown still refunds the reservation.
             try governor.checkDiskHeadroom(at: pair.root)
             try pair.publish(inputs, identity: identity)
             status = "VERIFIED"
         } catch {
             try invalidate(platform)
-            // A failed replacement must leave the last known-good bytes usable.
             try pair.retainPrevious(unless: nil)
             switch error {
             case DoctorFailure.incompatible(let message):
@@ -337,6 +357,20 @@ public struct RuntimeDoctor: Sendable {
             try ledger.invalidateRuntimeCapability(platform)
             throw error
         }
-        return DoctorPlatformReport(record, steps: steps)
+        let localTeardown = status == "VERIFIED" && !run.mayBeRunning &&
+            (platform == .web || passed.contains("verifiedStop") || passed.contains("verifiedProcessExit"))
+        return DoctorPlatformReport(
+            platform: record.platform,
+            status: record.status,
+            transport: "local",
+            attestationScope: "localCanary",
+            verifiedLocalTeardown: localTeardown,
+            fingerprint: record.fingerprint,
+            checkedAt: record.checkedAt,
+            passed: record.passed,
+            quarantined: record.quarantined,
+            remediation: record.remediation,
+            steps: steps
+        )
     }
 }

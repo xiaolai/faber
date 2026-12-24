@@ -6,10 +6,28 @@ enum OrthogonalHelp {
         switch subcommand?.lowercased() {
         case "doctor":
             return """
-            Usage: faber doctor [--platform all|<p>] [--deep] [--fix] [--json]
+            Usage: faber doctor [--dir <repo>] [--platform all|<p>] [--layer all|daemon|vms|lan|ai|project] [--deep] [--fix|--fix-safe] [--cached] [--bundle <file>] [--anonymize] [--json]
 
-            Verify runtime fingerprints and disposable canaries. --deep bypasses cached proof.
-            --fix also creates local artifact storage. Missing evidence exits 3, incompatibility exits 5.
+            Unified 5-layer health and runtime readiness report:
+              1. Daemon & IPC/SHM   2. Local VMs & Emulators   3. LAN/SSH Runners & Warm Helpers
+              4. AI Providers (Optional)   5. Active Project & Deduplicated Recent Errors
+            Default mode is fast read-only (< 3s, zero VM boots). --deep runs active canaries.
+            --fix executes safe deterministic repairs. --bundle writes a secret-redacted JSON report.
+            Missing setup exits 3, incompatibility exits 5.
+            """
+        case "onboard":
+            return """
+            Usage:
+              faber onboard status [--dir <repo>] [--json]
+              faber onboard scan [--dir <repo>] [--lan|--no-lan] [--ai|--no-ai] [--json]
+              faber onboard plan [--dir <repo>] [--json]
+              faber onboard apply [--dir <repo>] [--dry-run] [--auto-accept-local] [--skip-downloads|--allow-downloads] [--fix-safe] [--prefer-lan] [--resume] [--json]
+              faber onboard pair [--host <alias>] [--platforms <csv>] [--install-helpers] [--dry-run] [--json]
+              faber onboard ai <status|scan|probe|set|remove> [--provider <id>] [--kind <k>] [--base-url <url>] [--model <id>] [--allow-cloud-ai] [--json]
+              faber onboard project [--dir <repo>] [--write|--repair] [--dry-run] [--json]
+              faber onboard verify [--dir <repo>] [--platform <p>] [--deep] [--json]
+
+            Guided onboarding workflow reusing faber doctor's exact 5-layer probe engine.
             """
         case "target":
             return """

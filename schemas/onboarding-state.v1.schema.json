@@ -1,0 +1,90 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://faber.local/schemas/onboarding-state.v1.schema.json",
+  "title": "Faber OnboardingState v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "profile",
+    "faberVersion",
+    "updatedAt",
+    "dismissedBanner",
+    "readinessTier",
+    "steps",
+    "activeDownloads"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "profile": { "type": "string", "enum": ["stable", "dev"] },
+    "faberVersion": { "type": "string", "minLength": 1 },
+    "updatedAt": { "type": "string", "format": "date-time" },
+    "dismissedBanner": { "type": "boolean" },
+    "readinessTier": {
+      "type": "string",
+      "enum": ["T0_AUDIT_READY", "T1_WEB_FAST", "T2_PARTIAL_NATIVE", "T3_FULL_MATRIX"]
+    },
+    "steps": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/stepState" }
+    },
+    "lastHealthReportId": { "type": ["string", "null"] },
+    "activeDownloads": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/downloadState" }
+    },
+    "activeProjectPath": { "type": ["string", "null"] }
+  },
+  "$defs": {
+    "stepState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "not_started",
+            "scanning",
+            "planned",
+            "in_progress",
+            "completed",
+            "partial",
+            "needs_attention",
+            "skipped_optional",
+            "failed",
+            "incompatible"
+          ]
+        },
+        "completedAt": { "type": ["string", "null"] },
+        "summary": { "type": ["string", "null"] },
+        "blockingReason": { "type": ["string", "null"] },
+        "remediation": { "type": ["string", "null"] },
+        "ready": { "type": ["array", "null"], "items": { "type": "string" } },
+        "pending": { "type": ["array", "null"], "items": { "type": "string" } },
+        "skipped": { "type": ["array", "null"], "items": { "type": "string" } },
+        "pairedCount": { "type": ["integer", "null"], "minimum": 0 },
+        "reason": { "type": ["string", "null"] },
+        "lastReportId": { "type": ["string", "null"] },
+        "inputFingerprint": { "type": ["string", "null"] },
+        "operationId": { "type": ["string", "null"] }
+      }
+    },
+    "downloadState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "platform", "state", "bytesDownloaded"],
+      "properties": {
+        "id": { "type": "string" },
+        "platform": { "type": "string" },
+        "state": { "type": "string" },
+        "bytesDownloaded": { "type": "integer", "minimum": 0 },
+        "totalBytes": { "type": ["integer", "null"], "minimum": 0 },
+        "speedBps": { "type": ["integer", "null"], "minimum": 0 },
+        "etaSec": { "type": ["integer", "null"], "minimum": 0 },
+        "partPath": { "type": ["string", "null"] },
+        "sha256": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
