@@ -95,7 +95,11 @@ final class MobileVideo: @unchecked Sendable {
     private func read(_ pipe: Pipe) {
         let format = self.format
         DispatchQueue.global(qos: .utility).async { [weak self] in
-            defer { self?.finish() }
+            defer {
+                try? pipe.fileHandleForReading.close()
+                try? pipe.fileHandleForWriting.close()
+                self?.finish()
+            }
             var parser = MobileImageStream(format)
             do {
                 while let data = try pipe.fileHandleForReading.read(upToCount: 65536), !data.isEmpty {
@@ -212,6 +216,11 @@ final class MobileVideo: @unchecked Sendable {
         let input = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? input.close() }
         let pipe = Pipe()
+        var handedOff = false
+        defer {
+            try? pipe.fileHandleForWriting.close()
+            if !handedOff { try? pipe.fileHandleForReading.close() }
+        }
         let decoder = try launch(.init(executable: "ffmpeg", arguments: [
             "-nostdin", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0",
             "-threads", "1", "-flags", "low_delay", "-reinit_filter", "1", "-f", "h264", "-i", "pipe:0",
@@ -219,6 +228,7 @@ final class MobileVideo: @unchecked Sendable {
         ]), input: input, output: pipe)
         session.children.append(decoder)
         session.read(pipe)
+        handedOff = true
         return session
     }
 
@@ -226,8 +236,14 @@ final class MobileVideo: @unchecked Sendable {
         let stream = MobileVideo(format: .consentedRGBA)
         stream.cleanup = cleanup
         let pipe = Pipe()
+        var handedOff = false
+        defer {
+            try? pipe.fileHandleForWriting.close()
+            if !handedOff { try? pipe.fileHandleForReading.close() }
+        }
         stream.children.append(try launch(command, output: pipe))
         stream.read(pipe)
+        handedOff = true
         return stream
     }
 
@@ -286,9 +302,15 @@ final class MobileVideo: @unchecked Sendable {
         if let owner { stream.children.append(owner) }
         if let temporary { stream.cleanup = { try? FileManager.default.removeItem(at: temporary) } }
         let pipe = Pipe()
+        var handedOff = false
+        defer {
+            try? pipe.fileHandleForWriting.close()
+            if !handedOff { try? pipe.fileHandleForReading.close() }
+        }
         stream.children.append(try launch(.init(executable: "/usr/bin/curl",
             arguments: ["-q", "--noproxy", "*", "--silent", "--fail", "--no-buffer", "--connect-timeout", "5", mjpeg.absoluteString]), output: pipe))
         stream.read(pipe)
+        handedOff = true
         started = true
         return stream
     }

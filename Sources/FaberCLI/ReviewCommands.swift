@@ -246,22 +246,7 @@ enum ReviewCommands {
             return CLIOutput(stdout: "{\"ok\":false,\"code\":\"gap\",\"message\":\"Blade SDK script not found.\"}\n", stderr: "", exitCode: 3)
         }
         let script = root.appendingPathComponent("conformance/blades/sdk.py")
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["python3", script.path] + args
-        let out = Pipe()
-        let err = Pipe()
-        proc.standardOutput = out
-        proc.standardError = err
-        do {
-            try proc.run()
-            proc.waitUntilExit()
-            let stdout = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-            return CLIOutput(stdout: stdout, stderr: stderr, exitCode: proc.terminationStatus)
-        } catch {
-            return CLIOutput(stdout: "", stderr: "\(error.localizedDescription)\n", exitCode: 1)
-        }
+        return PluginCommands.runPythonScript(script, args: args)
     }
 
     static func runServe(outputId: String?, port: UInt16) -> CLIOutput {

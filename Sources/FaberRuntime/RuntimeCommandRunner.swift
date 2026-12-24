@@ -105,6 +105,16 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
     public init() {}
 
     public func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+        #if canImport(ObjectiveC)
+        return try autoreleasepool {
+            try executeImpl(spec)
+        }
+        #else
+        return try executeImpl(spec)
+        #endif
+    }
+
+    private func executeImpl(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
         let process = Process()
         if spec.executable.hasPrefix("/") {
             process.executableURL = URL(fileURLWithPath: spec.executable)
@@ -131,6 +141,14 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
+        defer {
+            stdoutPipe.fileHandleForReading.readabilityHandler = nil
+            stderrPipe.fileHandleForReading.readabilityHandler = nil
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
+        }
 
         do {
             try process.run()
@@ -141,6 +159,8 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
                 stderrString: "Failed to launch '\(spec.executable)': \(error.localizedDescription)"
             )
         }
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
 
         final class DataBox: @unchecked Sendable {
             var data = Data()
@@ -151,13 +171,25 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
 
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
+            #if canImport(ObjectiveC)
+            autoreleasepool {
+                outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            }
+            #else
             outBox.data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            #endif
             group.leave()
         }
 
         group.enter()
         DispatchQueue.global(qos: .userInitiated).async {
+            #if canImport(ObjectiveC)
+            autoreleasepool {
+                errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            }
+            #else
             errBox.data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            #endif
             group.leave()
         }
 

@@ -647,12 +647,40 @@ public struct ReviewV2Engine: Sendable {
         let err = Pipe()
         proc.standardOutput = out
         proc.standardError = err
+        defer {
+            out.fileHandleForReading.readabilityHandler = nil
+            err.fileHandleForReading.readabilityHandler = nil
+            try? out.fileHandleForReading.close()
+            try? out.fileHandleForWriting.close()
+            try? err.fileHandleForReading.close()
+            try? err.fileHandleForWriting.close()
+        }
         try proc.run()
+        try? out.fileHandleForWriting.close()
+        try? err.fileHandleForWriting.close()
+
+        final class DataBox: @unchecked Sendable {
+            var data = Data()
+        }
+        let outBox = DataBox()
+        let errBox = DataBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            outBox.data = out.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            errBox.data = err.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
         proc.waitUntilExit()
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
+        group.wait()
+
+        guard let decoded = try? JSONDecoder().decode(JSONValue.self, from: outBox.data),
               case .object(let obj) = decoded else {
-            let errText = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            let errText = String(data: errBox.data, encoding: .utf8) ?? ""
             throw ReviewV2Failure(receipt: .failure("failed", "hig_flywheel returned invalid JSON: \(errText)"))
         }
         return obj

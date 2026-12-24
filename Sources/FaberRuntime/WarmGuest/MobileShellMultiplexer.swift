@@ -129,6 +129,12 @@ public final class MobileShellSession: @unchecked Sendable {
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = FileHandle.nullDevice
+        defer {
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stdinPipe.fileHandleForReading.close()
+        }
 
         do {
             try proc.run()
@@ -143,10 +149,6 @@ public final class MobileShellSession: @unchecked Sendable {
 
         let readDup = dup(stdoutPipe.fileHandleForReading.fileDescriptor)
         let writeDup = dup(stdinPipe.fileHandleForWriting.fileDescriptor)
-        try? stdoutPipe.fileHandleForReading.close()
-        try? stdinPipe.fileHandleForWriting.close()
-        try? stdoutPipe.fileHandleForWriting.close()
-        try? stdinPipe.fileHandleForReading.close()
 
         guard readDup >= 0, writeDup >= 0 else {
             if readDup >= 0 { Darwin.close(readDup) }

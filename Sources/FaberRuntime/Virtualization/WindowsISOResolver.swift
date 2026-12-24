@@ -127,10 +127,19 @@ public struct URLSessionWindowsISOTransport: WindowsISOHTTPTransport {
             process.arguments = args
 
             let errPipe = Pipe()
+            let outPipe = Pipe()
             process.standardError = errPipe
-            process.standardOutput = Pipe()
+            process.standardOutput = outPipe
+            defer {
+                try? errPipe.fileHandleForReading.close()
+                try? errPipe.fileHandleForWriting.close()
+                try? outPipe.fileHandleForReading.close()
+                try? outPipe.fileHandleForWriting.close()
+            }
             do {
                 try process.run()
+                try? errPipe.fileHandleForWriting.close()
+                try? outPipe.fileHandleForWriting.close()
                 process.waitUntilExit()
             } catch {
                 throw LiveRuntimeError.ioFailed("Failed launching curl to download Windows 11 ARM64 ISO: \(error.localizedDescription)")

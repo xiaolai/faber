@@ -186,6 +186,12 @@ public struct ConformanceProcessRunner: Sendable {
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
+        defer {
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
+        }
 
         do {
             try process.run()
@@ -195,6 +201,8 @@ public struct ConformanceProcessRunner: Sendable {
                 underlying: error.localizedDescription
             )
         }
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
 
         // Read both pipes concurrently so large JSON outputs never block on pipe buffers.
         final class DataBox: @unchecked Sendable {

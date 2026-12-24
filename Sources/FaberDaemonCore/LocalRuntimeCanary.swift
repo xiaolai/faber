@@ -270,6 +270,11 @@ struct LocalRuntimeCanary: RuntimeCanary {
                      onLaunch: () -> Void = {}) throws -> Data {
         let child = Process()
         let pipe = Pipe()
+        defer {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            try? pipe.fileHandleForReading.close()
+            try? pipe.fileHandleForWriting.close()
+        }
         let finished = DispatchSemaphore(value: 0)
         child.executableURL = executable
         child.arguments = arguments
@@ -282,6 +287,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         child.standardInput = FileHandle.nullDevice
         child.terminationHandler = { _ in finished.signal() }
         try child.run()
+        try? pipe.fileHandleForWriting.close()
         onLaunch()
         guard finished.wait(timeout: .now() + timeout) == .success else {
             if child.isRunning { child.terminate() }

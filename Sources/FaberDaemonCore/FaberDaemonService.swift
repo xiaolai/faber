@@ -1349,48 +1349,52 @@ final class DaemonRouter: Sendable {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             var failures = 0
             while let self {
-                // Yield immediately to queued/active agent `act` or `inspect` RPCs.
-                if self.hasActiveAgentRequest(id) {
-                    Thread.sleep(forTimeInterval: 0.05)
-                    continue
-                }
-                do {
-                    let sampled = try self.serialized(id) { () throws -> Bool? in
-                        guard self.media.hasSubscribers(session: id), let sessions = self.runtime as? RuntimeSessions,
-                              let current = try self.ledger.sessions().first(where: { $0.session == id }) else {
-                            self.previewing.withLock { _ = $0.remove(id) }
-                            return nil
+                let shouldContinue: Bool = autoreleasepool {
+                    // Yield immediately to queued/active agent `act` or `inspect` RPCs.
+                    if self.hasActiveAgentRequest(id) {
+                        Thread.sleep(forTimeInterval: 0.05)
+                        return true
+                    }
+                    do {
+                        let sampled = try self.serialized(id) { () throws -> Bool? in
+                            guard self.media.hasSubscribers(session: id), let sessions = self.runtime as? RuntimeSessions,
+                                  let current = try self.ledger.sessions().first(where: { $0.session == id }) else {
+                                self.previewing.withLock { _ = $0.remove(id) }
+                                return nil
+                            }
+                            try self.requireCapability(.capture, for: current)
+                            return try self.publishConsoleFrame(current, sessions: sessions)
                         }
-                        try self.requireCapability(.capture, for: current)
-                        return try self.publishConsoleFrame(current, sessions: sessions)
+                        guard let sampled else { return false }
+                        failures = 0
+                        Thread.sleep(forTimeInterval: faber_preview_delay_v1(sampled, 0))
+                        return true
+                    } catch {
+                        failures += 1
+                        let failure = PreviewFailure(error, consecutive: failures)
+                        FaberErrorLog.log(
+                            level: failure.retry ? .warn : .error,
+                            source: .daemon,
+                            component: "media.preview",
+                            sessionId: id,
+                            errorCode: failure.code,
+                            message: failure.message,
+                            directory: self.paths.logsURL
+                        )
+                        if failure.retry {
+                            // The driver discarded the failed feed. Recheck the session,
+                            // subscribers and capture proof before opening another one.
+                            Thread.sleep(forTimeInterval: faber_preview_delay_v1(false, failures))
+                            return true
+                        }
+                        self.serialized(id) {
+                            self.previewing.withLock { _ = $0.remove(id) }
+                            self.media.end(session: id)
+                        }
+                        return false
                     }
-                    guard let sampled else { return }
-                    failures = 0
-                    Thread.sleep(forTimeInterval: faber_preview_delay_v1(sampled, 0))
-                } catch {
-                    failures += 1
-                    let failure = PreviewFailure(error, consecutive: failures)
-                    FaberErrorLog.log(
-                        level: failure.retry ? .warn : .error,
-                        source: .daemon,
-                        component: "media.preview",
-                        sessionId: id,
-                        errorCode: failure.code,
-                        message: failure.message,
-                        directory: self.paths.logsURL
-                    )
-                    if failure.retry {
-                        // The driver discarded the failed feed. Recheck the session,
-                        // subscribers and capture proof before opening another one.
-                        Thread.sleep(forTimeInterval: faber_preview_delay_v1(false, failures))
-                        continue
-                    }
-                    self.serialized(id) {
-                        self.previewing.withLock { _ = $0.remove(id) }
-                        self.media.end(session: id)
-                    }
-                    return
                 }
+                if !shouldContinue { return }
             }
         }
     }

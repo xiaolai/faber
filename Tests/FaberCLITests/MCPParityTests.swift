@@ -437,10 +437,22 @@ struct MCPParityTests {
         mcpProc.environment = env
         let inPipe = Pipe()
         let outPipe = Pipe()
+        let errPipe = Pipe()
         mcpProc.standardInput = inPipe
         mcpProc.standardOutput = outPipe
-        mcpProc.standardError = Pipe()
+        mcpProc.standardError = errPipe
+        defer {
+            try? inPipe.fileHandleForReading.close()
+            try? inPipe.fileHandleForWriting.close()
+            try? outPipe.fileHandleForReading.close()
+            try? outPipe.fileHandleForWriting.close()
+            try? errPipe.fileHandleForReading.close()
+            try? errPipe.fileHandleForWriting.close()
+        }
         try mcpProc.run()
+        try? inPipe.fileHandleForReading.close()
+        try? outPipe.fileHandleForWriting.close()
+        try? errPipe.fileHandleForWriting.close()
 
         let mcpReq: [String: Any] = [
             "jsonrpc": "2.0",
@@ -474,10 +486,40 @@ struct MCPParityTests {
         }
         reqData.append(try JSONSerialization.data(withJSONObject: mcpReq))
         reqData.append(0x0A)
-        inPipe.fileHandleForWriting.write(reqData)
-        inPipe.fileHandleForWriting.closeFile()
-        let mcpOut = String(decoding: outPipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        let batchData = reqData
+        final class MCPIOBox: @unchecked Sendable {
+            var stdout = Data()
+            var stderr = Data()
+            var writeError: (any Error)?
+        }
+        let mcpIO = MCPIOBox()
+        let mcpGroup = DispatchGroup()
+        mcpGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                try? inPipe.fileHandleForWriting.close()
+                mcpGroup.leave()
+            }
+            do {
+                try inPipe.fileHandleForWriting.write(contentsOf: batchData)
+            } catch {
+                mcpIO.writeError = error
+            }
+        }
+        mcpGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            mcpIO.stdout = outPipe.fileHandleForReading.readDataToEndOfFile()
+            mcpGroup.leave()
+        }
+        mcpGroup.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            mcpIO.stderr = errPipe.fileHandleForReading.readDataToEndOfFile()
+            mcpGroup.leave()
+        }
+        mcpGroup.wait()
         mcpProc.waitUntilExit()
+        if let writeError = mcpIO.writeError { throw writeError }
+        let mcpOut = String(decoding: mcpIO.stdout, as: UTF8.self)
         #expect(mcpOut.contains("web.target.hit-area"))
         #expect(mcpOut.contains("org.example.harmony") && mcpOut.contains("folded"))
         #expect(mcpOut.contains("cursor-forwarded") && mcpOut.contains("timeout-forwarded"))

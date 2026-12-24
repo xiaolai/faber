@@ -1515,7 +1515,12 @@ public final class FaberMacUpdateInstaller {
         let stderrPipe = Pipe()
         process.standardError = stderrPipe
         process.standardOutput = FileHandle.nullDevice
+        defer {
+            try? stderrPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
+        }
         try process.run()
+        try? stderrPipe.fileHandleForWriting.close()
         // Drain stderr BEFORE waitUntilExit so a verbose child never deadlocks on a full pipe buffer.
         let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()

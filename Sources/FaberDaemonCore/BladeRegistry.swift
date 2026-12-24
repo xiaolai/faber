@@ -449,6 +449,19 @@ public final class BladeWorkerPool: @unchecked Sendable {
         proc.standardOutput = outPipe
         proc.standardError = errPipe
 
+        var transferred = false
+        defer {
+            try? inPipe.fileHandleForReading.close()
+            try? outPipe.fileHandleForWriting.close()
+            try? errPipe.fileHandleForWriting.close()
+            if !transferred {
+                errPipe.fileHandleForReading.readabilityHandler = nil
+                try? inPipe.fileHandleForWriting.close()
+                try? outPipe.fileHandleForReading.close()
+                try? errPipe.fileHandleForReading.close()
+            }
+        }
+
         entry.readBuffer.removeAll(keepingCapacity: false)
         entry.resetStderr()
 
@@ -465,6 +478,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
         _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
 
         try proc.run()
+        transferred = true
         entry.process = proc
         entry.inHandle = inPipe.fileHandleForWriting
         entry.outHandle = outPipe.fileHandleForReading

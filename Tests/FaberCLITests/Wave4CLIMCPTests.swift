@@ -217,8 +217,19 @@ struct Wave4CLIMCPTests {
         proc.standardInput = stdinPipe
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
+        defer {
+            try? stdinPipe.fileHandleForReading.close()
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutPipe.fileHandleForReading.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForReading.close()
+            try? stderrPipe.fileHandleForWriting.close()
+        }
 
         try proc.run()
+        try? stdinPipe.fileHandleForReading.close()
+        try? stdoutPipe.fileHandleForWriting.close()
+        try? stderrPipe.fileHandleForWriting.close()
 
         let requests: [[String: Any]] = [
             [
@@ -319,15 +330,45 @@ struct Wave4CLIMCPTests {
             ],
         ]
 
+        var payload = Data()
         for req in requests {
-            let lineData = try JSONSerialization.data(withJSONObject: req, options: [])
-            stdinPipe.fileHandleForWriting.write(lineData)
-            stdinPipe.fileHandleForWriting.write(Data([0x0A]))
+            payload.append(try JSONSerialization.data(withJSONObject: req, options: []))
+            payload.append(0x0A)
         }
-        stdinPipe.fileHandleForWriting.closeFile()
-
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        let payloadData = payload
+        final class IOBox: @unchecked Sendable {
+            var stdout = Data()
+            var stderr = Data()
+            var writeError: (any Error)?
+        }
+        let io = IOBox()
+        let group = DispatchGroup()
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                try? stdinPipe.fileHandleForWriting.close()
+                group.leave()
+            }
+            do {
+                try stdinPipe.fileHandleForWriting.write(contentsOf: payloadData)
+            } catch {
+                io.writeError = error
+            }
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            io.stdout = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            io.stderr = stderrPipe.fileHandleForReading.readDataToEndOfFile()
+            group.leave()
+        }
+        group.wait()
         proc.waitUntilExit()
+        if let writeError = io.writeError { throw writeError }
+        let outData = io.stdout
         #expect(proc.terminationStatus == 0)
 
         let outText = try #require(String(data: outData, encoding: .utf8))

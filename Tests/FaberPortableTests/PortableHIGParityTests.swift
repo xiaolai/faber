@@ -27,6 +27,12 @@ struct PortableHIGParityTests {
     ) throws -> [PortableJSONValue] {
         let inputPipe = Pipe()
         let outputPipe = Pipe()
+        defer {
+            try? inputPipe.fileHandleForReading.close()
+            try? inputPipe.fileHandleForWriting.close()
+            try? outputPipe.fileHandleForReading.close()
+            try? outputPipe.fileHandleForWriting.close()
+        }
 
         var payload = Data()
         for msg in messages {
@@ -40,14 +46,51 @@ struct PortableHIGParityTests {
             }
         }
 
-        try inputPipe.fileHandleForWriting.write(contentsOf: payload)
-        try inputPipe.fileHandleForWriting.close()
+        let payloadData = payload
+
+        final class IOBox: @unchecked Sendable {
+            var output = Data()
+            var writeError: (any Error)?
+            var readError: (any Error)?
+        }
+        let io = IOBox()
+        let group = DispatchGroup()
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                try? inputPipe.fileHandleForWriting.close()
+                group.leave()
+            }
+            do {
+                try inputPipe.fileHandleForWriting.write(contentsOf: payloadData)
+            } catch {
+                io.writeError = error
+            }
+        }
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer {
+                try? outputPipe.fileHandleForReading.close()
+                group.leave()
+            }
+            do {
+                io.output = try outputPipe.fileHandleForReading.readToEnd() ?? Data()
+            } catch {
+                io.readError = error
+            }
+        }
 
         server.runStdio(input: inputPipe.fileHandleForReading, output: outputPipe.fileHandleForWriting)
-        try outputPipe.fileHandleForWriting.close()
+        try? outputPipe.fileHandleForWriting.close()
+        try? inputPipe.fileHandleForReading.close()
+        group.wait()
 
-        let rawOutput = try outputPipe.fileHandleForReading.readToEnd() ?? Data()
-        var buffer = rawOutput
+        if let writeError = io.writeError { throw writeError }
+        if let readError = io.readError { throw readError }
+
+        var buffer = io.output
         var responses: [PortableJSONValue] = []
         while let frame = PortableMCPServer.extractNextFrame(from: &buffer) {
             #expect(frame.usedContentLength == framedWithContentLength)
@@ -597,5 +640,23 @@ struct PortableHIGParityTests {
         #expect(throws: Error.self) {
             _ = try PortableGuidelinesStore.load(root: tmpDir)
         }
+    }
+
+    @Test("runStdioSession handles >128KB request/response traffic concurrently without pipe-buffer deadlock")
+    func runStdioSessionLargeBatchDoesNotDeadlock() throws {
+        // Exceeds both 512B throttled pipe buffers and default 64KB macOS pipe buffers.
+        var messages: [String] = [
+            #"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"pipe-deadlock-test","version":"1.0"}}}"#,
+            #"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        ]
+        for id in 1...400 {
+            let padding = String(repeating: "x", count: 256)
+            messages.append(
+                #"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"faber_hig","arguments":{"op":"list","platform":"macos","limit":5,"offset":0,"note":"\#(padding)"}}}"#
+            )
+        }
+
+        let responses = try runStdioSession(messages: messages, framedWithContentLength: false)
+        #expect(responses.count == 401)
     }
 }

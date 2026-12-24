@@ -73,7 +73,24 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                 stderrCont.yield(text)
             }
         }
-        try process.run()
+        do {
+            try process.run()
+        } catch {
+            output.fileHandleForReading.readabilityHandler = nil
+            errors.fileHandleForReading.readabilityHandler = nil
+            try? input.fileHandleForReading.close()
+            try? input.fileHandleForWriting.close()
+            try? output.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+            try? errors.fileHandleForReading.close()
+            try? errors.fileHandleForWriting.close()
+            stdoutContinuation.finish()
+            stderrContinuation.finish()
+            throw error
+        }
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? errors.fileHandleForWriting.close()
         Task { [weak self] in
             for await chunk in stdoutStream {
                 await self?.consume(chunk)
@@ -90,6 +107,12 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     deinit {
         output.fileHandleForReading.readabilityHandler = nil
         errors.fileHandleForReading.readabilityHandler = nil
+        try? input.fileHandleForReading.close()
+        try? input.fileHandleForWriting.close()
+        try? output.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+        try? errors.fileHandleForReading.close()
+        try? errors.fileHandleForWriting.close()
         stdoutContinuation.finish()
         stderrContinuation.finish()
         if process.isRunning { process.terminate() }
