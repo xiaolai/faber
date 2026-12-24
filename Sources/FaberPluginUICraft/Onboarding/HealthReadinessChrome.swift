@@ -12,7 +12,7 @@ extension QuickCheckTone {
     }
 }
 
-/// Native toolbar readiness trigger opening the unified 5-tab Health & Doctor sheet.
+/// Native toolbar readiness trigger opening the unified 5-tab Onboarding & Health sheet.
 /// Uses standard SwiftUI `Button` inside `.toolbar` (zero hand-rolled Capsule background).
 struct HealthReadinessToolbarButton: View {
     @Bindable var healthModel: HealthDoctorModel
@@ -20,15 +20,20 @@ struct HealthReadinessToolbarButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(healthModel.toolbarLabel, systemImage: healthModel.toolbarSymbolName)
-                .foregroundStyle(healthModel.allowHostWindow ? Color.orange : healthModel.toolbarTone.swiftUIColor)
+            HStack(spacing: HealthDoctorMetrics.spaceXS) {
+                Image(systemName: healthModel.toolbarSymbolName)
+                Text(healthModel.toolbarLabel)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(HealthDoctorMetrics.singleLine)
+            }
+            .foregroundStyle(healthModel.allowHostWindow ? Color.orange : healthModel.toolbarTone.swiftUIColor)
         }
         .help(
             healthModel.allowHostWindow
-                ? "Host Window mode active (explicit opt-in) — click to inspect Health & Doctor"
-                : "Open Health & Doctor (5-layer diagnostics and setup)"
+                ? "Host Window mode active (explicit opt-in) — click to inspect Onboarding & Health"
+                : "Open Onboarding & Health (5-layer setup and diagnostics, ⇧⌘D)"
         )
-        .accessibilityLabel("Health and Doctor: \(healthModel.toolbarLabel)")
+        .accessibilityLabel("Onboarding and Health: \(healthModel.toolbarLabel)")
     }
 }
 

@@ -416,7 +416,7 @@ struct DaemonErrorBannerView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                Button("Open Health & Doctor") {
+                Button("Onboarding & Health") {
                     viewModel.healthModel.open(tab: .daemon, projectDir: viewModel.projectURL?.path)
                 }
                 .buttonStyle(.bordered)
@@ -458,7 +458,7 @@ struct TargetReadinessActionBar: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(WorkbenchMetrics.compactLineLimit)
             Spacer(minLength: 0)
-            Button("Open Health & Doctor") {
+            Button("Onboarding & Health") {
                 let tab: HealthDoctorTab = readiness == .configWarning ? .projectErrors : .localVMs
                 viewModel.healthModel.open(tab: tab, projectDir: viewModel.projectURL?.path)
             }

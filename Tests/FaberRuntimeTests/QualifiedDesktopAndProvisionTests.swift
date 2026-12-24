@@ -169,6 +169,41 @@ struct QualifiedDesktopAndProvisionTests {
         #expect(usage.exitCode == 2)
     }
 
+    @Test("Provisioning macOS returns actionable 'Tart is not installed' remediation when tart is missing")
+    func missingTartRemediation() throws {
+        let root = try tempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sourceRoot = root.appendingPathComponent("src")
+        let guestDir = sourceRoot.appendingPathComponent("tools/faber-macos-guest")
+        try FileManager.default.createDirectory(at: guestDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sourceRoot.appendingPathComponent("stacks/web"), withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: sourceRoot.appendingPathComponent("stacks/web/pins.lock.json"))
+        try Data("// swift".utf8).write(to: guestDir.appendingPathComponent("faber-macos-guest.swift"))
+        try Data("// header".utf8).write(to: guestDir.appendingPathComponent("GuestPolicy.h"))
+        try Data("obj".utf8).write(to: guestDir.appendingPathComponent("GuestPolicy.o"))
+
+        let executor = RecordingExecutor()
+        executor.handler = { spec in
+            if spec.executable == "which", spec.arguments == ["tart"] {
+                return RuntimeCommandOutput(exitCode: 1, stdout: Data(), stderr: Data())
+            }
+            Issue.record("Unexpected command when tart is missing: \(spec.displayString)")
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        var provisioner = makeProvisioner(
+            executor: executor,
+            vmRoot: root.appendingPathComponent("vms"),
+            downloads: root.appendingPathComponent("Downloads"),
+            runners: root.appendingPathComponent("runners.json")
+        )
+        provisioner.sourceRoot = sourceRoot
+        let receipt = provisioner.provision(platform: "macos", execute: true)
+        #expect(receipt.status == "infra")
+        #expect(receipt.exitCode == 3)
+        #expect(receipt.remediation?.contains("Tart is not installed") == true)
+        #expect(receipt.remediation?.contains("brew install cirruslabs/cli/tart") == true)
+    }
+
     @Test("The disk gate refuses provisioning below 16 GiB plus the heavy clone reservation")
     func diskGate() throws {
         let root = try tempDir()

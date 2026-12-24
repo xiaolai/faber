@@ -163,6 +163,7 @@ struct RuntimeSessions: SessionRuntime {
             adapters = [.web: WebLiveAdapter(daemonDirectory: paths.directory.appendingPathComponent("web/\(key)"))]
         }
         return LiveSessionManager(
+            executor: windows.executor,
             sessionsFileURL: sessionsURL,
             customAdapters: adapters,
             runnerRegistry: selectedRunners,

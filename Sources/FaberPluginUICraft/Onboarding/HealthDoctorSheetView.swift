@@ -31,9 +31,9 @@ struct HealthDoctorSheetView: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
                 VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
-                    Text("Health & Doctor")
+                    Text("Onboarding & Health")
                         .font(.title3.weight(.semibold))
-                    Text("Unified 5-layer diagnostics and non-blocking setup.")
+                    Text("5-layer runtime setup, LAN & SSH pairing, AI providers, and diagnostics.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

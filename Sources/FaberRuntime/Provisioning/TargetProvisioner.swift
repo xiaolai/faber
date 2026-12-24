@@ -396,6 +396,23 @@ public struct TargetProvisioner: Sendable {
                         remediation: "Missing guest build inputs. Reinstall the CLI or run scripts/build-guest-policy.sh from source.", exitCode: 3)
         }
         var steps: [TargetProvisionStep] = []
+        if execute {
+            let tartInstalled = ToolProber(executor: executor)
+                .probeTool("tart", versionArgs: ["--version"], host: nil)
+                .available
+            guard tartInstalled else {
+                return make(
+                    status: "infra",
+                    platform: "macos",
+                    name: name,
+                    channel: channel,
+                    source: "tart",
+                    steps: steps,
+                    remediation: "Tart is not installed. Install with: brew install cirruslabs/cli/tart (or configure an SSH macOS runner in Setup & Health → LAN & Helpers).",
+                    exitCode: 3
+                )
+            }
+        }
         let clone = RuntimeCommandSpec(
             executable: "tart",
             arguments: ["clone", QualifiedDesktopDrivers.pinnedMacOSImage, name]

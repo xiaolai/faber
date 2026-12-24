@@ -90,7 +90,7 @@ struct GetStartedView: View {
                 .controlSize(.large)
 
                 Button(action: onOpenHealthDoctor) {
-                    Label("Open Health & Doctor", systemImage: "stethoscope")
+                    Label("Onboarding & Health…", systemImage: "stethoscope")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.large)

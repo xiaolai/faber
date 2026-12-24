@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "0ff93eff9dbe14e262af3f89fee3bd54eaa480e6cabd82723f4acf253c1865f0"
+    "sha256": "dc1172a5e463ff34c203ceb1f1752069447a7ac50b1c2cfecfacf02ad27c9413"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
@@ -37,7 +37,7 @@
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
     "role": "transport",
-    "sha256": "bbccd6be06e82b5f58965193b87ccd08d5d338c21b3d8cbe951fcc141f8b5ead"
+    "sha256": "49465a5008f40d6a0b1cae643123fb83444752fc3d4590d8ca01535921315c90"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
@@ -402,7 +402,7 @@
   "Sources/FaberDaemon/main.swift": {
     "reason": "Daemon entry point selects the home directory, sets process defaults, installs signal handlers and starts the service.",
     "role": "adapter",
-    "sha256": "d5366414f92daeaf4d7c448dfbca1007c130be9fb0b501ecaf1e32bbc7f72856"
+    "sha256": "1b4a6b556e1161325ccda531305af2c79c4ed5a26ddcad604c91f6040fabe67f"
   },
   "Sources/FaberDaemonCore/AnalysisRPC.swift": {
     "reason": "Converts RPC inputs, image measurements and artifact metadata. Rust selects audit scope, snapshot identity, visual region bounds and catalog pagination.",
@@ -637,7 +637,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Binds registered sessions to canonical DaemonPaths.liveSessionsURL and executes the Rust shutdown plan, preserving external VM ownership.",
     "role": "adapter",
-    "sha256": "436b6cb0d57bf7023f306fc1ab3750d712d4cff8e27fa2c10cacf408c78ad25a"
+    "sha256": "15003cadc3b2542ab11ceb04f7f2462d11e707184ab9f3553ba03b2ef0782644"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -707,7 +707,7 @@
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView from FaberPluginUICraft and LiveWall.",
     "role": "contract",
-    "sha256": "ce945528d8cc5fd26b266bae44a0322a84119e79cb53c34e4bdcf7c75dcf9e33"
+    "sha256": "89e40de7212f1b88cf031acccb508345187ce5a5f57c17b71d9ef5be637c5655"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -1102,7 +1102,7 @@
   "Sources/FaberPluginUICraft/Onboarding/GetStartedView.swift": {
     "reason": "Pure SwiftUI Liquid Glass empty-state Get Started Card with 3 live Quick Check pills and non-blocking project/health actions.",
     "role": "presentation",
-    "sha256": "cc26464bd744270e3ae8c3bc82c04902cc7550c60b7ff13f5644dedcf592c960"
+    "sha256": "12e6b331009d210d2266726b190a102bc9a062c86870e849ac41d9de7dfcf62a"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorMetrics.swift": {
     "reason": "Centralized layout, spacing, corner-radius, opacity, and sizing tokens for Onboarding and the 5-tab Health & Doctor sheet.",
@@ -1112,12 +1112,12 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Observable Health & Doctor state model delegating to RuntimeDoctor v2, OnboardingStateStore, EnvironmentScanner, LANDiscoveryService, RemotePairingService, AIProviderService, FaberKeychainStore, and faber onboard project CLI helper.",
     "role": "adapter",
-    "sha256": "52641f493345ce90735c990f1b2b03089899f2ca6b2f6baa02521c543e12eb2e"
+    "sha256": "df4a9b0f746ce10005e094fd61059875011f64f113ec47fc963216ee54a6c580"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
     "role": "presentation",
-    "sha256": "dff77f470ea602de127fa876e2571a99a283d710b5e5c2ad4e9b0ded36330288"
+    "sha256": "8bc5d3cd19ed91a09b60eb19e1e2b8c22d11e094cf4a665babe929e786e9df2d"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 (Daemon/IPC/SHM, Local VMs & Emulators, LAN & Helpers).",
@@ -1132,7 +1132,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift": {
     "reason": "Native toolbar Health & Doctor button, dismissible readiness checklist banner, and pre-click TargetReadinessBadge components.",
     "role": "presentation",
-    "sha256": "ceaad38b51a1b9ba5b154a52ccf6e53ebf755d4b2d41fd413221d3dd12dea215"
+    "sha256": "4d87cd4832484419ff770a29c25e93263edc1fbe7144e999209d9c618a40d1fe"
   },
   "Sources/FaberPluginUICraft/UICraftPlugin.swift": {
     "reason": "Plugin #2b headless contract enforcing faber_blade_magic_gate_v2 PNG polyglot checks and routing ui.diff through VisualDiffEngine.diffImages (pixel delta + SSIM).",
@@ -1142,7 +1142,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "25920b55cabbac5e5aff9477bce1149b63fe2fe3bd9d1e5a778a68ab6cbc2f38"
+    "sha256": "4d4e2cd1c657dc48b34306331d6badebb6446f307bf4f293ee3f013f96775620"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1187,7 +1187,7 @@
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "6127ba58e78c3e239028c6d2639c677c33fd5c90994467a6042364b6679da1f0"
+    "sha256": "3c3a4d036cb976cb59ccfc6645d5f3d3fb370474498472ffc25b5cb9d96be9d5"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -1862,7 +1862,7 @@
   "Sources/FaberRuntime/Provisioning/TargetProvisioner.swift": {
     "reason": "Stages runtime tools including the linked guest policy and runs Rust-selected provisioning and verification steps. Probes existing desktop shells and reports Windows installation media staging separately from guest readiness.",
     "role": "adapter",
-    "sha256": "a511225a43e5c1829d5d40ec94d31477c03ec5f8dd281f6e661766251f0e5cc7"
+    "sha256": "f06cc2ea05ed565810bcdb68deebb71f168847a4b0a125b9754303caac70f48f"
   },
   "Sources/FaberRuntime/ReviewShmChannel.swift": {
     "reason": "Swift adapter wrapping FaberShm C-ABI for zero-copy >256 KiB frame publish, range reads, BLAKE3 leaf verification, and FBC2 header validation.",
@@ -1927,7 +1927,7 @@
   "Sources/FaberRuntime/Virtualization/TartBackend.swift": {
     "reason": "Reads Tart inventory and executes native VM setup from Rust decisions. Uses canonical FaberRemediation command.",
     "role": "adapter",
-    "sha256": "442068ca7a13a84355722b0c12e3b526a820d3c6117f0ea1563796cddd2232ca"
+    "sha256": "99e726c26dba46bcb2768764fcf81eaa296a5536b854333dc870d937d44c57ba"
   },
   "Sources/FaberRuntime/Virtualization/VirtioFSMailbox.swift": {
     "reason": "enqueueRequest and waitForResponse exchange messages through the guest filesystem with safe path and atomic write handling.",

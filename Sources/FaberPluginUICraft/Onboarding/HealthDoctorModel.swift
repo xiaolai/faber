@@ -421,7 +421,7 @@ final class HealthDoctorModel {
             return "Host Window"
         }
         guard doctorReport != nil else {
-            return "Health"
+            return "Setup & Health"
         }
         let counts = readinessCounts
         if counts.degradedOrError > 0 {
@@ -431,7 +431,7 @@ final class HealthDoctorModel {
             return "Ready \(counts.ready)/\(counts.total)"
         }
         if counts.needsSetup > 0 {
-            return "\(counts.needsSetup) Setup Needed"
+            return "Setup & Health (\(counts.needsSetup))"
         }
         return "Ready \(counts.ready)/\(counts.total)"
     }

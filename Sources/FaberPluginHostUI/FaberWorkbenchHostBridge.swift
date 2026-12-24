@@ -85,6 +85,7 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     func syncIconPluginOnLaunch(restoredPendingUpdate: Bool)
     func selectLensID(_ lensID: String)
     func selectWorkspaceID(_ workspaceID: String)
+    func openOnboardingHealth()
 
     func makeMainWindowView(
         host: FaberWorkbenchShellHost,

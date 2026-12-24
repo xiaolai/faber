@@ -9,18 +9,25 @@ do {
     let profile = FaberRuntimeProfile.current
     let args = CommandLine.arguments.dropFirst()
     let paths: DaemonPaths
+    let explicitRoot: String?
     if args.isEmpty {
         if let home = ProcessInfo.processInfo.environment["FABER_HOME"], home.hasPrefix("/") {
             paths = DaemonPaths(rootURL: URL(fileURLWithPath: home, isDirectory: true))
         } else { paths = .standard }
+        explicitRoot = nil
     } else if args.count == 2, args.first == "--root", let path = args.last, path.hasPrefix("/") {
         paths = DaemonPaths(rootURL: URL(fileURLWithPath: path, isDirectory: true))
+        explicitRoot = path
     } else {
         FileHandle.standardError.write(Data("Usage: \(profile.daemonName) [--root /absolute/path]\n".utf8))
         exit(args.first == "--help" ? 0 : 2)
     }
-    // The CLI, runtime adapters and doctor must consult the same mobile installation.
-    setenv("FABER_HOME", paths.rootURL.path, 1)
+    // Only propagate FABER_HOME when --root was explicitly passed; setting FABER_HOME on
+    // standard startup would redirect ~/.config/faber/runners.json to ~/.faber/config/runners.json.
+    if let explicitRoot,
+       ProcessInfo.processInfo.environment["FABER_HOME"]?.isEmpty != false {
+        setenv("FABER_HOME", explicitRoot, 1)
+    }
     if profile.isDev {
         setenv("FABER_PROFILE", FaberRuntimeProfile.Kind.dev.rawValue, 1)
     }

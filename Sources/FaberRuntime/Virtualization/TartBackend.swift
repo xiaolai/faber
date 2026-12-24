@@ -98,7 +98,7 @@ public struct TartBackend: Sendable {
             throw LiveRuntimeError.missingTool(
                 platform: .macos,
                 tool: "tart",
-                detail: "Install Tart (`brew install cirruslabs/cli/tart`) and provision '\(vmName)' with `tart clone \(LocalVMManager.defaultMacOSImage) \(vmName)`."
+                detail: "Tart is not installed. Install with: brew install cirruslabs/cli/tart (or configure an SSH macOS runner in Setup & Health → LAN & Helpers)."
             )
         }
 

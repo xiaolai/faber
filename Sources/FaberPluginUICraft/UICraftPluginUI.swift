@@ -221,6 +221,13 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         }
     }
 
+    public func openOnboardingHealth() {
+        viewModel.healthModel.open(
+            tab: viewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors,
+            projectDir: viewModel.projectURL?.path
+        )
+    }
+
     public func configureFixtureMode(_ isFixtureMode: Bool) {}
 
     public func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome {

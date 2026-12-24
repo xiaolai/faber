@@ -133,6 +133,14 @@ struct HealthDoctorOnboardingTests {
 
         model.dismissChecklistBanner()
         #expect(model.shouldShowChecklistBanner == false)
+
+        let unscanned = HealthDoctorModel(
+            daemonPaths: DaemonPaths(rootURL: dir),
+            initialReport: nil,
+            allowHostWindow: false,
+            isFixtureBacked: true
+        )
+        #expect(unscanned.toolbarLabel == "Setup & Health")
     }
 
     @Test("Target readiness mapping separates remote, setup, config warning, degraded, and incompatible")

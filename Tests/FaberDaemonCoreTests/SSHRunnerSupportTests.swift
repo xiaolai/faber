@@ -361,4 +361,74 @@ struct SSHRunnerSupportTests {
             )
         }
     }
+
+    private struct FakeSSHStartExecutor: RuntimeCommandExecutor {
+        func execute(_ command: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+            #expect(command.executable == "/usr/bin/ssh")
+            if command.displayString.contains("sw_vers") {
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data("15.4\n".utf8), stderr: Data())
+            }
+            if let encodedToken = command.arguments.last?
+                .split(separator: " ")
+                .last(where: { $0.count > 20 }),
+               let rawData = Data(base64Encoded: String(encodedToken).trimmingCharacters(in: CharacterSet(charactersIn: "'\""))),
+               let script = String(data: rawData, encoding: .utf16LittleEndian),
+               let match = script.firstMatch(of: /windows-[a-f0-9]+/) {
+                let json = #"{"ok":true,"action":"start","session":"\#(match.output)"}"#
+                return RuntimeCommandOutput(exitCode: 0, stdout: Data(json.utf8), stderr: Data())
+            }
+            return RuntimeCommandOutput(exitCode: 1, stdout: Data(), stderr: Data("unexpected".utf8))
+        }
+    }
+
+    @Test func sessionStartHonorsEnabledSSHRunnersWithoutLocalTartOrQemu() throws {
+        defer { cleanup() }
+        let paths = DaemonPaths(rootURL: root)
+        let dbDir = paths.runnersConfigURL.deletingLastPathComponent()
+        try writeSiblingRunners(
+            in: dbDir,
+            macHost: "mac-ssh-runner.example.com",
+            winHost: "win-ssh-runner.example.com"
+        )
+        let sessions = RuntimeSessions(
+            paths: paths,
+            windows: LocalVMManager(executor: FakeSSHStartExecutor(), vmRootDirectory: root.appendingPathComponent("vms"))
+        )
+        let router = try DaemonRouter(
+            paths: paths,
+            runtime: sessions,
+            governor: .init(physicalRAM: 64 << 30, capacity: { _ in .max })
+        )
+        try router.ledger.saveRuntimeCapability(RuntimeCapability(
+            platform: .macos,
+            fingerprint: String(repeating: "c", count: 64),
+            checkedAt: "2026-12-24T00:00:00Z",
+            status: "UNKNOWN",
+            passed: [],
+            quarantined: ["boot", "clone", "tart", "verifiedStop"],
+            remediation: "local tart missing"
+        ))
+
+        let macReply = try router.handle("session.start", .object([
+            "targetId": .string("mac-remote"),
+            "platform": .string("macos"),
+        ]))
+        guard case .object(let macObj) = macReply,
+              case .string(let macSessionId) = macObj["session"] else {
+            Issue.record("Expected session.start to succeed for enabled SSH macOS runner")
+            return
+        }
+        #expect(!macSessionId.isEmpty)
+
+        let winReply = try router.handle("session.start", .object([
+            "targetId": .string("win-remote"),
+            "platform": .string("windows"),
+        ]))
+        guard case .object(let winObj) = winReply,
+              case .string(let winSessionId) = winObj["session"] else {
+            Issue.record("Expected session.start to succeed for enabled SSH Windows runner")
+            return
+        }
+        #expect(!winSessionId.isEmpty)
+    }
 }

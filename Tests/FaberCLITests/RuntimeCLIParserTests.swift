@@ -335,4 +335,14 @@ struct RuntimeCLIParserTests {
             Issue.record("Expected .live(.axTree)")
         }
     }
+
+    @Test("Top-level faber --help lists faber onboard and updated doctor flags")
+    func topLevelHelpIncludesOnboard() {
+        let help = CLIParser.helpText(for: nil)
+        #expect(help.contains("faber onboard"))
+        #expect(help.contains("faber doctor"))
+        #expect(help.contains("--dir <repo>"))
+        #expect(help.contains("--layer"))
+        #expect(help.contains("--bundle <file>"))
+    }
 }

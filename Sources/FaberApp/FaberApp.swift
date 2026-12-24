@@ -270,6 +270,13 @@ struct FaberApp: App {
         )
         .commands {
             CommandGroup(after: .appInfo) {
+                Button("Onboarding & Health…") {
+                    NSApp?.activate(ignoringOtherApps: true)
+                    openWindow(id: "workbench")
+                    uiCraftPlugin.openOnboardingHealth()
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
                 if !fixtureOutcome.active, updateController.selfUpdateEnabled {
                     if let update = updateController.availableUpdate {
                         Button(update.trayMenuTitle) {
@@ -407,6 +414,12 @@ struct FaberApp: App {
             Button("Open \(FaberRuntimeProfile.current.appName)") {
                 NSApp?.activate(ignoringOtherApps: true)
                 openWindow(id: "workbench")
+            }
+
+            Button("Onboarding & Health…") {
+                NSApp?.activate(ignoringOtherApps: true)
+                openWindow(id: "workbench")
+                uiCraftPlugin.openOnboardingHealth()
             }
 
             if !fixtureOutcome.active, updateController.selfUpdateEnabled {
