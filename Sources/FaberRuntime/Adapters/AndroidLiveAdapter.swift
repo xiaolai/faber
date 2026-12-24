@@ -371,6 +371,74 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    /// Validates a Wi-Fi ADB/HDC `host:port` endpoint strictly (no shell metacharacters, port in `1...65535`).
+    public static func validateWiFiEndpoint(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let colon = trimmed.lastIndex(of: ":") else {
+            throw LiveRuntimeError.invalidInput("Wireless device endpoint '\(raw)' must use host:port format.")
+        }
+        let hostPart = String(trimmed[..<colon])
+        let portPart = String(trimmed[trimmed.index(after: colon)...])
+        guard let port = Int(portPart), (1...65535).contains(port),
+              !hostPart.isEmpty,
+              hostPart.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,127}/) != nil else {
+            throw LiveRuntimeError.invalidInput("Invalid wireless device endpoint '\(raw)'.")
+        }
+        return "\(hostPart):\(port)"
+    }
+
+    public func buildConnectWiFiCommand(endpoint: String, host: String?) throws -> RuntimeCommandSpec {
+        let safe = try Self.validateWiFiEndpoint(endpoint)
+        return try buildADBCommand(device: nil, args: ["connect", safe], host: host)
+    }
+
+    public func connectWiFi(endpoint: String, host: String?) throws -> LiveActionReceipt {
+        let spec = try buildConnectWiFiCommand(endpoint: endpoint, host: host)
+        let out = try executor.executeChecked(spec)
+        return LiveActionReceipt(
+            ok: true,
+            platform: .android,
+            action: "connect",
+            detail: out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
+            commands: [spec.displayString]
+        )
+    }
+
+    /// Parses `adb devices -l` stdout into non-emulator physical Android phones/tablets.
+    public static func parsePhysicalADBDevices(from stdout: String) -> [DiscoveredPhysicalDevice] {
+        stdout.split(whereSeparator: \.isNewline).compactMap { rawLine in
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("List of devices") || line.hasPrefix("*") {
+                return nil
+            }
+            let parts = line.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard parts.count >= 2 else { return nil }
+            let serial = parts[0]
+            let state = parts[1]
+            if isEmulatorSerial(serial) || state != "device" { return nil }
+            let model = parts.first(where: { $0.hasPrefix("model:") })
+                .map { String($0.dropFirst("model:".count)).replacingOccurrences(of: "_", with: " ") }
+            let transport: DeviceTransport = serial.contains(":") ? .wifiADB : .usb
+            return DiscoveredPhysicalDevice(
+                platform: .android,
+                serial: serial,
+                name: model ?? serial,
+                transport: transport,
+                model: model,
+                state: state
+            )
+        }
+    }
+
+    public func discoverPhysicalDevices(host: String?) -> [DiscoveredPhysicalDevice] {
+        guard let spec = try? buildADBCommand(device: nil, args: ["devices", "-l"], host: host),
+              let out = try? executor.execute(spec),
+              out.exitCode == 0 else {
+            return []
+        }
+        return Self.parsePhysicalADBDevices(from: out.stdoutString)
+    }
+
     /// Resolve only the manifest package's main activity. Android may reject
     /// implicit launcher intents, so validate the class before explicit launch.
     package func launchInstalledApp(_ live: LiveSession, selection: String, app: String) throws {

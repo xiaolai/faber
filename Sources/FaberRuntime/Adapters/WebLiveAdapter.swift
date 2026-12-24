@@ -48,6 +48,27 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    public static func resolveWebRemoteKind(
+        host: String?,
+        metadata: [String: String]
+    ) -> WebRemoteKind? {
+        if let raw = metadata["webRemoteKind"], let parsed = WebRemoteKind.parse(raw) {
+            return parsed
+        }
+        guard let host, !host.isEmpty, host != "local" else { return nil }
+        return .remoteBrowser
+    }
+
+    public func effectiveSSHHost(for session: LiveSession?) -> String? {
+        let rawHost = sessionHost(session)
+        guard let rawHost else { return nil }
+        if Self.resolveWebRemoteKind(host: rawHost, metadata: session?.metadata ?? [:]) == .remoteURL {
+            // `remote_url` runs Playwright locally against the remote LAN URL (no SSH wrapper).
+            return nil
+        }
+        return rawHost
+    }
+
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let hostLabel = try resolvedHostLabel(options.host)
         let posture = options.posture ?? .desktop
@@ -69,6 +90,11 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         ]
         if let posture = options.posture {
             metadata["posture"] = posture.rawValue
+        }
+        if let webKind = MachinesRegistry.loadOrDefault().document.resolvedWebRemoteKind() {
+            metadata["webRemoteKind"] = webKind.rawValue
+        } else if hostLabel != "local" {
+            metadata["webRemoteKind"] = WebRemoteKind.remoteBrowser.rawValue
         }
 
         return LiveSession(
@@ -106,7 +132,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         session: LiveSession?
     ) throws -> LiveActionReceipt {
         let url = try resolveWebURL(deepLink: deepLink, session: session)
-        let host = sessionHost(session)
+        let host = effectiveSSHHost(for: session)
         let viewport = resolveViewport(session: session)
         let browser = try resolveBrowser(session: session)
         let spec = try buildPlaywrightActionCommand(
@@ -131,7 +157,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
-        let host = sessionHost(session)
+        let host = effectiveSSHHost(for: session)
         let viewport: (width: Int, height: Int)
         if case .posture(let newPosture) = action {
             viewport = newPosture.defaultViewport
@@ -180,7 +206,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
         maxDepth: Int? = nil,
         session: LiveSession?
     ) throws -> LiveAXTreeReceipt {
-        let host = sessionHost(session)
+        let host = effectiveSSHHost(for: session)
         let url = try resolveWebURL(
             deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000",
             session: session
@@ -213,7 +239,7 @@ public struct WebLiveAdapter: LiveSurfaceAdapter {
     }
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
-        let host = sessionHost(session)
+        let host = effectiveSSHHost(for: session)
         let url = try resolveWebURL(
             deepLink: session?.metadata["currentURL"] ?? session?.metadata["baseURL"] ?? "http://127.0.0.1:3000",
             session: session

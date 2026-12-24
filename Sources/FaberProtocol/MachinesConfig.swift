@@ -2,13 +2,134 @@ import Foundation
 
 // MARK: - Centralized ~/.faber/machines.json Contract (Schema v1)
 
+/// Transport used when connecting directly to a physical phone/tablet.
+public enum DeviceTransport: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case usb
+    case wifiADB = "wifi_adb"
+    case wifiHDC = "wifi_hdc"
+    case devicectl
+
+    public var wireCode: UInt64 {
+        switch self {
+        case .usb: 1
+        case .wifiADB: 2
+        case .wifiHDC: 3
+        case .devicectl: 4
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .usb: "USB"
+        case .wifiADB: "Wi-Fi (ADB)"
+        case .wifiHDC: "Wi-Fi (HDC)"
+        case .devicectl: "devicectl (iOS)"
+        }
+    }
+
+    public static func defaultTransport(for platform: FaberPlatform) -> DeviceTransport? {
+        switch platform {
+        case .ios: .devicectl
+        case .android, .harmony: .usb
+        default: nil
+        }
+    }
+
+    public static func parse(_ raw: String) -> DeviceTransport? {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+        return DeviceTransport(rawValue: normalized)
+    }
+}
+
+/// Execution strategy for remote Linux LAN SSH targets.
+public enum LinuxRemoteKind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case remoteLima = "remote_lima"
+    case bareMetalSSH = "bare_metal_ssh"
+
+    public var wireCode: UInt64 {
+        switch self {
+        case .remoteLima: 1
+        case .bareMetalSSH: 2
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .remoteLima: "Remote Lima VM"
+        case .bareMetalSSH: "Bare-Metal Linux SSH"
+        }
+    }
+
+    public static func parse(_ raw: String) -> LinuxRemoteKind? {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+        return LinuxRemoteKind(rawValue: normalized)
+    }
+}
+
+/// Execution strategy for remote Web LAN targets.
+public enum WebRemoteKind: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
+    case remoteURL = "remote_url"
+    case remoteBrowser = "remote_browser"
+
+    public var wireCode: UInt64 {
+        switch self {
+        case .remoteURL: 1
+        case .remoteBrowser: 2
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .remoteURL: "Remote URL (Local Browser)"
+        case .remoteBrowser: "Remote Browser (SSH)"
+        }
+    }
+
+    public static func parse(_ raw: String) -> WebRemoteKind? {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "-", with: "_")
+        return WebRemoteKind(rawValue: normalized)
+    }
+}
+
+public extension FaberPlatform {
+    /// Canonical `0..=6` platform index used by the proved Rattle T2 `connection_matrix` kernel (`#3074`).
+    var connectionMatrixCode: UInt64 {
+        switch self {
+        case .macos: 0
+        case .ios: 1
+        case .android: 2
+        case .windows: 3
+        case .linux: 4
+        case .harmony: 5
+        case .web: 6
+        }
+    }
+}
+
 /// Active connection/execution mode for a Faber platform.
 /// Default strictly obeys Decision #254 (never `.hostWindowOptIn`).
 public enum MachineConnectionMode: String, Codable, CaseIterable, Equatable, Hashable, Sendable {
     case localVM = "local_vm"
     case lanSSH = "lan_ssh"
     case localNative = "local_native"
+    case physicalDevice = "physical_device"
     case hostWindowOptIn = "host_window_opt_in"
+
+    public var wireCode: UInt64 {
+        switch self {
+        case .localVM: 0
+        case .localNative: 1
+        case .physicalDevice: 2
+        case .lanSSH: 3
+        case .hostWindowOptIn: 4
+        }
+    }
 
     public static func defaultMode(for platform: FaberPlatform) -> MachineConnectionMode {
         switch platform {
@@ -25,7 +146,9 @@ public enum MachineConnectionMode: String, Codable, CaseIterable, Equatable, Has
             return [.localVM, .lanSSH, .hostWindowOptIn]
         case .windows, .linux:
             return [.localVM, .lanSSH]
-        case .ios, .android, .harmony, .web:
+        case .ios, .android, .harmony:
+            return [.localNative, .physicalDevice, .lanSSH]
+        case .web:
             return [.localNative, .lanSSH]
         }
     }
@@ -35,6 +158,7 @@ public enum MachineConnectionMode: String, Codable, CaseIterable, Equatable, Has
         case .localVM: "Local VM"
         case .lanSSH: "LAN Machine (SSH)"
         case .localNative: "Local Native"
+        case .physicalDevice: "Physical Device (USB / Wi-Fi)"
         case .hostWindowOptIn: "Host Window (Opt-In)"
         }
     }
@@ -44,9 +168,16 @@ public enum MachineConnectionMode: String, Codable, CaseIterable, Equatable, Has
         case .localNative:
             switch platform {
             case .ios: "Local Simulator"
-            case .android, .harmony: "Local Emulator / Device"
+            case .android, .harmony: "Local Emulator"
             case .web: "Local Browser"
             default: "Local Native"
+            }
+        case .physicalDevice:
+            switch platform {
+            case .ios: "Physical (devicectl)"
+            case .android: "Physical (USB / Wi-Fi)"
+            case .harmony: "Physical (USB / Wi-Fi)"
+            default: displayTitle
             }
         default:
             displayTitle
@@ -67,6 +198,17 @@ public enum MachineKind: String, Codable, CaseIterable, Equatable, Hashable, Sen
     case lanSSH = "lan_ssh"
     case localSimulator = "local_simulator"
     case localBrowser = "local_browser"
+    case physicalDevice = "physical_device"
+
+    public var wireCode: UInt64 {
+        switch self {
+        case .localVM: 0
+        case .lanSSH: 1
+        case .localSimulator: 2
+        case .localBrowser: 3
+        case .physicalDevice: 4
+        }
+    }
 
     public var displayTitle: String {
         switch self {
@@ -74,6 +216,7 @@ public enum MachineKind: String, Codable, CaseIterable, Equatable, Hashable, Sen
         case .lanSSH: "LAN Machine (SSH)"
         case .localSimulator: "Local Simulator / Emulator"
         case .localBrowser: "Local Browser"
+        case .physicalDevice: "Physical Device"
         }
     }
 
@@ -167,18 +310,30 @@ public struct MachinePlatformConfig: Codable, Equatable, Hashable, Sendable {
     public var activeMode: MachineConnectionMode
     public var selectedMachineId: String?
     public var device: String?
+    public var deviceTransport: DeviceTransport?
     public var provision: MachineProvisionSettings
 
     public init(
         activeMode: MachineConnectionMode,
         selectedMachineId: String? = nil,
         device: String? = nil,
+        deviceTransport: DeviceTransport? = nil,
         provision: MachineProvisionSettings = MachineProvisionSettings()
     ) {
         self.activeMode = activeMode
         self.selectedMachineId = selectedMachineId
         self.device = device
+        self.deviceTransport = deviceTransport
         self.provision = provision
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.activeMode = try c.decode(MachineConnectionMode.self, forKey: .activeMode)
+        self.selectedMachineId = try c.decodeIfPresent(String.self, forKey: .selectedMachineId)
+        self.device = try c.decodeIfPresent(String.self, forKey: .device)
+        self.deviceTransport = try c.decodeIfPresent(DeviceTransport.self, forKey: .deviceTransport)
+        self.provision = try c.decodeIfPresent(MachineProvisionSettings.self, forKey: .provision) ?? MachineProvisionSettings()
     }
 
     public static func defaultConfig(for platform: FaberPlatform) -> MachinePlatformConfig {
@@ -208,6 +363,10 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
     public var host: String?
     public var transport: String?
     public var vmName: String?
+    public var deviceSerial: String?
+    public var deviceTransport: DeviceTransport?
+    public var linuxRemoteKind: LinuxRemoteKind?
+    public var webRemoteKind: WebRemoteKind?
     public var vncPort: Int?
     public var vncKeychainRef: String?
     public var warmHelperInstalled: Bool
@@ -228,6 +387,10 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         host: String? = nil,
         transport: String? = nil,
         vmName: String? = nil,
+        deviceSerial: String? = nil,
+        deviceTransport: DeviceTransport? = nil,
+        linuxRemoteKind: LinuxRemoteKind? = nil,
+        webRemoteKind: WebRemoteKind? = nil,
         vncPort: Int? = nil,
         vncKeychainRef: String? = nil,
         warmHelperInstalled: Bool = false,
@@ -247,6 +410,10 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         self.host = host
         self.transport = transport
         self.vmName = vmName
+        self.deviceSerial = deviceSerial
+        self.deviceTransport = deviceTransport
+        self.linuxRemoteKind = linuxRemoteKind
+        self.webRemoteKind = webRemoteKind
         self.vncPort = vncPort
         self.vncKeychainRef = vncKeychainRef
         self.warmHelperInstalled = warmHelperInstalled
@@ -269,6 +436,10 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         self.host = try c.decodeIfPresent(String.self, forKey: .host)
         self.transport = try c.decodeIfPresent(String.self, forKey: .transport)
         self.vmName = try c.decodeIfPresent(String.self, forKey: .vmName)
+        self.deviceSerial = try c.decodeIfPresent(String.self, forKey: .deviceSerial)
+        self.deviceTransport = try c.decodeIfPresent(DeviceTransport.self, forKey: .deviceTransport)
+        self.linuxRemoteKind = try c.decodeIfPresent(LinuxRemoteKind.self, forKey: .linuxRemoteKind)
+        self.webRemoteKind = try c.decodeIfPresent(WebRemoteKind.self, forKey: .webRemoteKind)
         self.vncPort = try c.decodeIfPresent(Int.self, forKey: .vncPort)
         self.vncKeychainRef = try c.decodeIfPresent(String.self, forKey: .vncKeychainRef)
         self.warmHelperInstalled = try c.decodeIfPresent(Bool.self, forKey: .warmHelperInstalled) ?? false
@@ -367,9 +538,44 @@ public struct MachinesConfigDocument: Codable, Equatable, Hashable, Sendable {
             return machines.first { $0.kind == .lanSSH && $0.enabled && $0.platforms.contains(platform) }
         case .localVM:
             return machines.first { $0.kind == .localVM && $0.platforms.contains(platform) }
+        case .physicalDevice:
+            return machines.first { $0.kind == .physicalDevice && $0.enabled && $0.platforms.contains(platform) }
         case .localNative, .hostWindowOptIn:
             return nil
         }
+    }
+
+    public func resolvedDeviceSerial(for platform: FaberPlatform) -> String? {
+        let cfg = platformConfig(for: platform)
+        if let selected = selectedMachine(for: platform),
+           let serial = selected.deviceSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !serial.isEmpty {
+            return serial
+        }
+        if let dev = cfg.device?.trimmingCharacters(in: .whitespacesAndNewlines), !dev.isEmpty {
+            return dev
+        }
+        return nil
+    }
+
+    public func resolvedDeviceTransport(for platform: FaberPlatform) -> DeviceTransport? {
+        let cfg = platformConfig(for: platform)
+        guard cfg.activeMode == .physicalDevice else { return nil }
+        return cfg.deviceTransport
+            ?? selectedMachine(for: platform)?.deviceTransport
+            ?? DeviceTransport.defaultTransport(for: platform)
+    }
+
+    public func resolvedLinuxRemoteKind(for platform: FaberPlatform = .linux) -> LinuxRemoteKind? {
+        let cfg = platformConfig(for: platform)
+        guard platform == .linux, cfg.activeMode == .lanSSH else { return nil }
+        return selectedMachine(for: .linux)?.linuxRemoteKind ?? .remoteLima
+    }
+
+    public func resolvedWebRemoteKind(for platform: FaberPlatform = .web) -> WebRemoteKind? {
+        let cfg = platformConfig(for: platform)
+        guard platform == .web, cfg.activeMode == .lanSSH else { return nil }
+        return selectedMachine(for: .web)?.webRemoteKind ?? .remoteBrowser
     }
 
     public func resolvedSSHHost(for platform: FaberPlatform) -> String? {
@@ -512,5 +718,59 @@ public struct MachinesPathReport: Codable, Equatable, Sendable {
     public init(configPath: String, exists: Bool) {
         self.configPath = configPath
         self.exists = exists
+    }
+}
+
+/// Discovered physical phone/tablet returned by `faber machines discover-devices --json`.
+public struct DiscoveredPhysicalDevice: Codable, Equatable, Hashable, Sendable, Identifiable {
+    public let platform: FaberPlatform
+    public let serial: String
+    public let name: String
+    public let transport: DeviceTransport
+    public let model: String?
+    public let osVersion: String?
+    public let state: String
+
+    public var id: String { "\(platform.rawValue):\(serial)" }
+
+    public init(
+        platform: FaberPlatform,
+        serial: String,
+        name: String,
+        transport: DeviceTransport,
+        model: String? = nil,
+        osVersion: String? = nil,
+        state: String = "connected"
+    ) {
+        self.platform = platform
+        self.serial = serial
+        self.name = name
+        self.transport = transport
+        self.model = model
+        self.osVersion = osVersion
+        self.state = state
+    }
+}
+
+/// Machine-readable report returned by `faber machines discover-devices --json`.
+public struct PhysicalDevicesDiscoveryReport: Codable, Equatable, Sendable {
+    public let ok: Bool
+    public let checkedAt: String
+    public let devices: [DiscoveredPhysicalDevice]
+    public let toolsProbed: [String: Bool]
+    public let notes: [String]
+
+    public init(
+        ok: Bool = true,
+        checkedAt: String,
+        devices: [DiscoveredPhysicalDevice],
+        toolsProbed: [String: Bool],
+        notes: [String] = []
+    ) {
+        self.ok = ok
+        self.checkedAt = checkedAt
+        self.devices = devices
+        self.toolsProbed = toolsProbed
+        self.notes = notes
     }
 }

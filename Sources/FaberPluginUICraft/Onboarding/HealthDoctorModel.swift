@@ -316,9 +316,15 @@ final class HealthDoctorModel {
     var newMachineName: String = ""
     var newMachineHost: String = ""
     var newMachinePlatforms: Set<FaberPlatform> = [.macos]
+    var newMachineLinuxRemoteKind: LinuxRemoteKind = .remoteLima
+    var newMachineWebRemoteKind: WebRemoteKind = .remoteBrowser
     var newMachineNotes: String = ""
     var newMachineInstallHelper: Bool = false
     var newMachineSetActive: Bool = true
+
+    // Physical Device Discovery (iOS devicectl / Android adb / HarmonyOS hdc)
+    var discoveredPhysicalDevices: [DiscoveredPhysicalDevice] = []
+    var isScanningPhones: Bool = false
 
     // Tab 3: LAN & Helpers
     var discoveredPeers: [DiscoveredPeer] = []
@@ -360,6 +366,7 @@ final class HealthDoctorModel {
     @ObservationIgnored private let pairRunner: PairRunner
     @ObservationIgnored private let projectRunner: ProjectRunner
     @ObservationIgnored private let machineTestRunner: @Sendable (String, URL) throws -> MachinesTestReport
+    @ObservationIgnored private let physicalDeviceScanner: @Sendable () -> PhysicalDevicesDiscoveryReport
     @ObservationIgnored private let provisionRunner: @Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt
     @ObservationIgnored private let saveOnboardingState: @Sendable (OnboardingState) throws -> Void
     @ObservationIgnored private let isFixtureBacked: Bool
@@ -376,6 +383,7 @@ final class HealthDoctorModel {
         pairRunner: PairRunner? = nil,
         projectRunner: ProjectRunner? = nil,
         machineTestRunner: (@Sendable (String, URL) throws -> MachinesTestReport)? = nil,
+        physicalDeviceScanner: (@Sendable () -> PhysicalDevicesDiscoveryReport)? = nil,
         provisionRunner: (@Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt)? = nil,
         saveOnboardingState: (@Sendable (OnboardingState) throws -> Void)? = nil,
         initialState: OnboardingState? = nil,
@@ -413,6 +421,9 @@ final class HealthDoctorModel {
         }
         self.machineTestRunner = machineTestRunner ?? { target, configURL in
             try MachinesRegistry.testTarget(target, at: configURL)
+        }
+        self.physicalDeviceScanner = physicalDeviceScanner ?? {
+            MachinesRegistry.discoverPhysicalDevices()
         }
         self.provisionRunner = provisionRunner ?? { platform, settings, execute, configURL in
             let provisioner = TargetProvisioner(
@@ -957,12 +968,35 @@ final class HealthDoctorModel {
         configuredRunners = registry.profiles.filter { $0.value.transport == .ssh }
     }
 
+    func physicalDevices(for platform: FaberPlatform) -> [DiscoveredPhysicalDevice] {
+        discoveredPhysicalDevices.filter { $0.platform == platform }
+    }
+
+    func scanPhysicalDevices() async {
+        guard !isScanningPhones else { return }
+        isScanningPhones = true
+        errorMessage = nil
+        defer { isScanningPhones = false }
+        let scanner = physicalDeviceScanner
+        let report = await Task.detached(priority: .userInitiated) {
+            scanner()
+        }.value
+        discoveredPhysicalDevices = report.devices
+        statusMessage = report.devices.isEmpty
+            ? "No physical iOS, Android, or HarmonyOS devices detected."
+            : "Found \(report.devices.count) physical device\(report.devices.count == 1 ? "" : "s")."
+    }
+
     func setPlatformMode(
         _ platform: FaberPlatform,
         mode: MachineConnectionMode,
         host: String? = nil,
         vmName: String? = nil,
-        machineId: String? = nil
+        machineId: String? = nil,
+        device: String? = nil,
+        deviceTransport: DeviceTransport? = nil,
+        linuxRemoteKind: LinuxRemoteKind? = nil,
+        webRemoteKind: WebRemoteKind? = nil
     ) {
         errorMessage = nil
         do {
@@ -971,12 +1005,37 @@ final class HealthDoctorModel {
                 errorMessage = "Add a LAN SSH machine for \(platform.displayTitle) in the LAN & SSH tab first."
                 return
             }
+            if mode == .physicalDevice, device == nil, machineId == nil {
+                let firstDiscovered = physicalDevices(for: platform).first
+                let saved = machinesDocument.machines.first { $0.kind == .physicalDevice && $0.platforms.contains(platform) }
+                if let picked = firstDiscovered {
+                    let updated = try MachinesRegistry.usePlatformMode(
+                        platform: platform,
+                        mode: mode,
+                        device: picked.serial,
+                        deviceTransport: picked.transport,
+                        at: machinesConfigURL
+                    )
+                    machinesDocument = updated.document
+                    syncDraftsFromDocument(updated.document)
+                    configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+                    statusMessage = "\(platform.displayTitle) switched to physical device '\(picked.name)'."
+                    return
+                } else if saved == nil && machinesDocument.platformConfig(for: platform).device == nil {
+                    errorMessage = "Click Scan Phones to detect a USB/Wi-Fi device for \(platform.displayTitle) first."
+                    return
+                }
+            }
             let updated = try MachinesRegistry.usePlatformMode(
                 platform: platform,
                 mode: mode,
                 host: host,
                 vmName: vmName,
                 machineId: machineId,
+                device: device,
+                deviceTransport: deviceTransport,
+                linuxRemoteKind: linuxRemoteKind,
+                webRemoteKind: webRemoteKind,
                 at: machinesConfigURL
             )
             machinesDocument = updated.document
@@ -1014,6 +1073,8 @@ final class HealthDoctorModel {
             platforms: platforms,
             host: host,
             transport: "ssh",
+            linuxRemoteKind: platforms.contains(.linux) ? newMachineLinuxRemoteKind : nil,
+            webRemoteKind: platforms.contains(.web) ? newMachineWebRemoteKind : nil,
             enabled: true,
             notes: newMachineNotes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : newMachineNotes
         )

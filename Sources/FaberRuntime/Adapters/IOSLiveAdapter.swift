@@ -29,15 +29,21 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let prober = ToolProber(executor: executor)
         let hostLabel = normalizedHostLabel(host)
         let simctlProbe = probeSimctl(host: host)
+        let devicectlProbe = probeDevicectl(host: host)
         let idbProbe = prober.probeTool("idb", versionArgs: ["--version"], host: host)
         let wdaURL = resolvedWDAURL(session: nil, host: host)
         let wdaReady = (wdaURL != nil) && checkWDAStatus(baseURL: wdaURL!)
-        let devices = simctlProbe.available ? discoverSimulators(host: host) : []
-        var tools = [simctlProbe, idbProbe]
+        var devices = simctlProbe.available ? discoverSimulators(host: host) : []
+        let physicalDevices = devicectlProbe.available ? discoverPhysicalDevices(host: host) : []
+        devices.append(contentsOf: physicalDevices.map { "physical:\($0.name) (\($0.udid))" })
+        var tools = [simctlProbe, devicectlProbe, idbProbe]
         tools.append(LiveToolProbe(tool: "wda", available: wdaReady, path: wdaURL?.absoluteString))
         let note: String = {
-            if !simctlProbe.available {
+            if !simctlProbe.available && !devicectlProbe.available {
                 return "Install Xcode Command Line Tools / CoreSimulator (or specify --host <remote-mac>)."
+            }
+            if !simctlProbe.available && devicectlProbe.available {
+                return "Physical iOS device discovery (xcrun devicectl) ready (\(physicalDevices.count) paired)."
             }
             if idbProbe.available && wdaReady {
                 return "CoreSimulator (simctl) + idb + XCUITest/WDA input & AX ready."
@@ -53,7 +59,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return LiveCapabilityStatus(
             platform: .ios,
             tier: platform.tier,
-            available: simctlProbe.available,
+            available: simctlProbe.available || devicectlProbe.available,
             implemented: true,
             host: hostLabel,
             tools: tools,
@@ -72,6 +78,50 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        if let rawRequested = options.device?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawRequested.isEmpty,
+           rawRequested != "booted",
+           (rawRequested.hasPrefix("physical:")
+                || MachinesRegistry.loadOrDefault().document.platformConfig(for: .ios).activeMode == .physicalDevice) {
+            let requested = rawRequested.hasPrefix("physical:")
+                ? String(rawRequested.dropFirst("physical:".count))
+                : rawRequested
+            if let physical = discoverPhysicalDevices(host: host).first(where: {
+                $0.udid.caseInsensitiveCompare(requested) == .orderedSame
+                    || $0.hardwareUDID?.caseInsensitiveCompare(requested) == .orderedSame
+            }) {
+                let safeUDID = try RuntimeInputSanitizer.validateDeviceIdentifier(physical.hardwareUDID ?? physical.udid)
+                var commands: [String] = []
+                if let bundle {
+                    let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host)
+                    commands.append(launchSpec.displayString)
+                    try executor.executeChecked(launchSpec)
+                }
+                var metadata: [String: String] = [
+                    "deviceTransport": DeviceTransport.devicectl.rawValue,
+                    "connectionMode": MachineConnectionMode.physicalDevice.rawValue,
+                    "physicalDeviceName": physical.name,
+                    "deviceUDID": safeUDID,
+                ]
+                metadata["bundleId"] = bundle
+                if let last = commands.last { metadata["launchCommand"] = last }
+                if let wdaURL = ProcessInfo.processInfo.environment["FABER_IOS_WDA_URL"]?
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   !wdaURL.isEmpty {
+                    metadata["wdaURL"] = wdaURL
+                }
+                return LiveSession(
+                    sessionId: "ios-dev-\(UUID().uuidString.prefix(8).lowercased())",
+                    platform: .ios,
+                    device: safeUDID,
+                    posture: options.posture ?? .phone,
+                    host: hostLabel,
+                    status: "running",
+                    startedAt: ISO8601DateFormatter().string(from: Date()),
+                    metadata: metadata
+                )
+            }
+        }
         var executedCommands: [String] = []
         let targetDevice = try ensureBootedSimulator(
             requestedDevice: options.device,
@@ -389,6 +439,25 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    public func buildListPhysicalDevicesCommand(outputPath: String, host: String?) throws -> RuntimeCommandSpec {
+        let cleanPath = try RuntimeInputSanitizer.validateArtifactPath(outputPath)
+        let local = RuntimeCommandSpec(
+            executable: "xcrun",
+            arguments: ["devicectl", "list", "devices", "--json-output", cleanPath]
+        )
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public func buildPhysicalLaunchCommand(udid: String, bundleId: String, host: String?) throws -> RuntimeCommandSpec {
+        let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(udid)
+        let safeBundle = try RuntimeInputSanitizer.validateBundleIdentifier(bundleId)
+        let local = RuntimeCommandSpec(
+            executable: "xcrun",
+            arguments: ["devicectl", "device", "process", "launch", "--device", safeDevice, safeBundle]
+        )
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
     public func buildBootCommand(device: String, host: String?) throws -> RuntimeCommandSpec {
         let safeDevice = try RuntimeInputSanitizer.validateDeviceIdentifier(device)
         let local = RuntimeCommandSpec(executable: "xcrun", arguments: ["simctl", "boot", safeDevice])
@@ -693,6 +762,107 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             )
         }
         return convert(rootDict).clipped(toMaxDepth: maxDepth)
+    }
+
+    // MARK: - Physical Device Discovery (`xcrun devicectl`)
+
+    public struct PhysicalIOSDevice: Codable, Equatable, Hashable, Sendable {
+        public let udid: String
+        public let hardwareUDID: String?
+        public let name: String
+        public let model: String?
+        public let osVersion: String?
+        public let connectionState: String
+
+        public init(
+            udid: String,
+            hardwareUDID: String? = nil,
+            name: String,
+            model: String? = nil,
+            osVersion: String? = nil,
+            connectionState: String = "available"
+        ) {
+            self.udid = udid
+            self.hardwareUDID = hardwareUDID
+            self.name = name
+            self.model = model
+            self.osVersion = osVersion
+            self.connectionState = connectionState
+        }
+    }
+
+    /// Parses `xcrun devicectl list devices --json-output <file>` JSON payload into physical iPhone/iPad records.
+    public static func parseDevicectlDevices(from data: Data) -> [PhysicalIOSDevice] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let rawDevices = result["devices"] as? [[String: Any]] else {
+            return []
+        }
+        var found: [PhysicalIOSDevice] = []
+        for entry in rawDevices {
+            let hw = entry["hardwareProperties"] as? [String: Any] ?? [:]
+            let dev = entry["deviceProperties"] as? [String: Any] ?? [:]
+            let conn = entry["connectionProperties"] as? [String: Any] ?? [:]
+            if let reality = (hw["reality"] as? String)?.lowercased(), reality != "physical" {
+                continue
+            }
+            if let transportType = (conn["transportType"] as? String)?.lowercased(), transportType == "samemachine" {
+                continue
+            }
+            let platform = ((hw["platform"] as? String) ?? (dev["platform"] as? String) ?? "").lowercased()
+            if !platform.isEmpty && !platform.contains("ios") && !platform.contains("ipados") && !platform.contains("iphone") && !platform.contains("ipad") {
+                continue
+            }
+            let identifier = (entry["identifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hwUDID = (hw["udid"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let id = (hwUDID?.isEmpty == false ? hwUDID : identifier), !id.isEmpty else { continue }
+            let name = (dev["name"] as? String) ?? (hw["marketingName"] as? String) ?? id
+            let model = (hw["marketingName"] as? String) ?? (hw["productType"] as? String)
+            let osVer = (dev["osVersionNumber"] as? String) ?? (dev["osVersion"] as? String)
+            let state = (conn["tunnelState"] as? String)
+                ?? (conn["pairingState"] as? String)
+                ?? "paired"
+            found.append(PhysicalIOSDevice(
+                udid: identifier ?? id,
+                hardwareUDID: hwUDID,
+                name: name,
+                model: model,
+                osVersion: osVer,
+                connectionState: state
+            ))
+        }
+        return found.sorted { $0.name < $1.name }
+    }
+
+    public func discoverPhysicalDevices(host: String?) -> [PhysicalIOSDevice] {
+        guard host == nil else { return [] }
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-devicectl-\(UUID().uuidString).json", isDirectory: false)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        guard let spec = try? buildListPhysicalDevicesCommand(outputPath: tempURL.path, host: nil),
+              let out = try? executor.execute(spec),
+              out.exitCode == 0,
+              let data = try? Data(contentsOf: tempURL) else {
+            return []
+        }
+        return Self.parseDevicectlDevices(from: data)
+    }
+
+    private func probeDevicectl(host: String?) -> LiveToolProbe {
+        do {
+            let spec = try SSHCommandBuilder.wrap(
+                RuntimeCommandSpec(executable: "xcrun", arguments: ["--find", "devicectl"]),
+                host: host
+            )
+            let out = try executor.execute(spec)
+            let path = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard out.exitCode == 0, !path.isEmpty else {
+                return LiveToolProbe(tool: "xcrun devicectl", available: false)
+            }
+            return LiveToolProbe(tool: "xcrun devicectl", available: true, path: path)
+        } catch {
+            return LiveToolProbe(tool: "xcrun devicectl", available: false)
+        }
     }
 
     // MARK: - Simulator Discovery & Selection Helpers (Public for Unit Tests)

@@ -1,0 +1,98 @@
+{
+  "ok": true,
+  "target": "connection_matrix",
+  "total": 9,
+  "caught": 9,
+  "mutants": [
+    {
+      "mutant": "cm_host_window_non_macos",
+      "function": "cm_mode_allowed",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_mode_allowed` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-4, line 68 : \u27e6mode \u2261 4 \u2192 result \u2261 1 \u2192 platform \u2261 0\u27e7 where platform = args.platform, mode = args.mode, result = if-platform-gt6.value"
+      ]
+    },
+    {
+      "mutant": "cm_physical_device_web",
+      "function": "cm_mode_allowed",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_mode_allowed` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-15, line 69 : \u27e6mode \u2261 2 \u2192 platform \u2261 6 \u2192 result \u2261 0\u27e7 where platform = args.platform, mode = args.mode, result = if-platform-gt6.value"
+      ]
+    },
+    {
+      "mutant": "cm_harmony_bad_dev_tr",
+      "function": "cm_subkind_check",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_subkind_check` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-11, line 136 : \u27e6result \u2261 0 \u2192 platform \u2261 5 \u2192 mode \u2261 2 \u2192 dev_tr < 3 \u2192 dev_tr \u2261 1\u27e7 where platform = args.platform, mode = args.mode, dev_tr = args.dev_tr, result = if-cm_mode_allowed-eq0.value"
+      ]
+    },
+    {
+      "mutant": "cm_bare_metal_missing_remote_display",
+      "function": "cm_probe_required",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_probe_required` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-15, line 406 : \u27e6platform \u2261 4 \u2192 mode \u2261 3 \u2192 linux_rk \u2261 2 \u2192 web_rk \u2261 0 \u2192 dev_tr \u2261 0 \u2192 1 \u2264 op \u2192 op \u2264 2 \u2192 probe_id \u2261 43 \u2192 result \u2261 1\u27e7 where platform = args.platform, mode = args.mode, op = args.op, linux_rk = args.linux_rk, web_rk = args.web_rk, dev_tr = args.dev_tr, probe_id = args.probe_id, result = if-op-gt8.value"
+      ]
+    },
+    {
+      "mutant": "cm_web_remote_url_requires_ssh",
+      "function": "cm_probe_required",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_probe_required` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-16, line 406 : \u27e6platform \u2261 6 \u2192 mode \u2261 3 \u2192 web_rk \u2261 1 \u2192 probe_id \u2261 42 \u2192 result \u2261 0\u27e7 where platform = args.platform, mode = args.mode, web_rk = args.web_rk, probe_id = args.probe_id, result = if-op-gt8.value"
+      ]
+    },
+    {
+      "mutant": "cm_start_host_window_no_consent",
+      "function": "cm_start_route",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_start_route` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-4, line 477 : \u27e6mode \u2261 4 \u2192 platform \u2261 0 \u2192 linux_rk \u2261 0 \u2192 web_rk \u2261 0 \u2192 allow_host_window \u2261 0 \u2192 result \u2261 9\u27e7 where platform = args.platform, mode = args.mode, linux_rk = args.linux_rk, web_rk = args.web_rk, allow_host_window = args.allow_host_window, result = if-cm_mode_allowed-eq0.value"
+      ]
+    },
+    {
+      "mutant": "cm_session_rfb_bypass_then_inspect",
+      "function": "cm_session_route",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_session_route` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-5, line 530 : \u27e6result \u2261 2 \u2192 (mode \u2261 0) \u00d7 (op \u2261 1) \u00d7 (then_inspect \u2261 0) \u00d7 (has_sessions \u2261 1) \u00d7 (live_kind \u2261 2)\u27e7 where mode = args.mode, op = args.op, then_inspect = args.then_inspect, has_sessions = args.has_sessions, live_kind = args.live_kind, result = if-op-gt8.value"
+      ]
+    },
+    {
+      "mutant": "cm_isolation_emulator_in_physical",
+      "function": "cm_isolation_verdict",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_isolation_verdict` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-7, line 565 : \u27e6mode \u2261 2 \u2192 result \u2261 1 \u2192 serial_is_emulator \u2261 0\u27e7 where mode = args.mode, serial_is_emulator = args.serial_is_emulator, result = if-cm_mode_allowed-eq0.value"
+      ]
+    },
+    {
+      "mutant": "cm_machine_kind_lan_allows_local_vm",
+      "function": "cm_machine_kind_compatible",
+      "exit_code": 1,
+      "caught_by_antt": true,
+      "evidence": [
+        "error: `cm_machine_kind_compatible` has goals that its tactic doesn't prove",
+        "goal returns-clause-unnamed-5, line 585 : \u27e6kind \u2261 1 \u2192 result \u2261 1 \u2192 mode \u2261 3\u27e7 where kind = args.kind, mode = args.mode, result = if-kind-gt4.value"
+      ]
+    }
+  ]
+}

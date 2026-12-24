@@ -78,7 +78,7 @@ struct MachinesCLIMCPTests {
         }
     }
 
-    @Test("Dedicated faber_onboard MCP tool exposes all 14 ops and dispatches cleanly")
+    @Test("Dedicated faber_onboard MCP tool exposes all 15 ops and dispatches cleanly")
     func mcpOnboardToolDispatch() throws {
         let dir = try makeIsolatedDir("mcp")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -90,7 +90,7 @@ struct MachinesCLIMCPTests {
         let ops = try #require(props["op"]?["enum"] as? [String])
         let expected = [
             "status", "scan", "plan", "apply", "pair", "ai", "project", "verify",
-            "machines.list", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
+            "machines.list", "machines.discover_devices", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
         ]
         #expect(Set(ops) == Set(expected))
 
@@ -131,6 +131,49 @@ struct MachinesCLIMCPTests {
                 "id": "win-mcp-test",
             ])
             #expect(rmRes["isError"] as? Bool == false)
+
+            let discoverCLI = CLIRunner.run(arguments: ["machines", "discover-devices", "--json"])
+            #expect(discoverCLI.exitCode == 0)
+            let discoverReport = try JSONDecoder().decode(PhysicalDevicesDiscoveryReport.self, from: Data(discoverCLI.stdout.utf8))
+            #expect(discoverReport.ok == true)
+
+            let discoverMCP = MCPServer.callTool(name: "faber_onboard", arguments: ["op": "machines.discover_devices"])
+            #expect(discoverMCP["isError"] as? Bool == false)
+
+            let physOut = CLIRunner.run(arguments: [
+                "machines", "use", "android",
+                "--mode", "physical_device",
+                "--serial", "R5CT99999XX",
+                "--transport", "usb",
+                "--json",
+            ])
+            #expect(physOut.exitCode == 0)
+            let physReport = try JSONDecoder().decode(MachinesListReport.self, from: Data(physOut.stdout.utf8))
+            #expect(physReport.platforms["android"]?.activeMode == .physicalDevice)
+            #expect(physReport.platforms["android"]?.deviceTransport == .usb)
+            #expect(physReport.platforms["android"]?.device == "R5CT99999XX")
+
+            let linuxBare = CLIRunner.run(arguments: [
+                "machines", "use", "linux",
+                "--mode", "lan_ssh",
+                "--host", "linux-pc.example.test",
+                "--linux-remote-kind", "bare_metal_ssh",
+                "--json",
+            ])
+            #expect(linuxBare.exitCode == 0)
+            let linuxReport = try JSONDecoder().decode(MachinesListReport.self, from: Data(linuxBare.stdout.utf8))
+            #expect(linuxReport.machines.first { $0.host == "linux-pc.example.test" }?.linuxRemoteKind == .bareMetalSSH)
+
+            let webURL = CLIRunner.run(arguments: [
+                "machines", "use", "web",
+                "--mode", "lan_ssh",
+                "--host", "web-lan.example.test",
+                "--web-remote-kind", "remote_url",
+                "--json",
+            ])
+            #expect(webURL.exitCode == 0)
+            let webReport = try JSONDecoder().decode(MachinesListReport.self, from: Data(webURL.stdout.utf8))
+            #expect(webReport.machines.first { $0.host == "web-lan.example.test" }?.webRemoteKind == .remoteURL)
         }
     }
 

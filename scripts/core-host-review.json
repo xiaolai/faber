@@ -35,9 +35,9 @@
     "sha256": "d9978578452984ab9aa08667cbf98b2d3899d5972a2a7b156783c06ee5fa364e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Command syntax, action names and examples for CLI users.",
-    "role": "transport",
-    "sha256": "e24dd5b8ad670feaaf3f67f324b00dbcd20f806e91c2acf86731057d37883969"
+    "reason": "Command syntax, action names, and examples for CLI users including faber machines discover-devices (#3074).",
+    "role": "contract",
+    "sha256": "83681b68cb78582c7bfe3da1a8dbeaf05b0bf0c38d9a1305875d98edd578077b"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
@@ -135,9 +135,9 @@
     "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
-    "reason": "Maps typed MCP arguments to shared CLI operations including comparison and console commands.",
-    "role": "transport",
-    "sha256": "87ed6047780bec27dc6804a6cc00a2000e196e0852fe65b91bca6b6cbd6ae9c5"
+    "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074).",
+    "role": "adapter",
+    "sha256": "5668d691bd5433aa2cbb1ce95e96c40aece7325792a6f84bd8ae0006209913a5"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
@@ -150,9 +150,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes locked 18-tool schemas including polymorphic onboard mappings onto faber_doctor and faber_target.",
-    "role": "transport",
-    "sha256": "cc698ace766d25263fb6bad375248a546cdb4d9437253ca894824fe814fc5675"
+    "reason": "Publishes locked 19-tool MCP schemas including faber_onboard machines.discover_devices and 7x5 mode sub-kinds (#3074).",
+    "role": "contract",
+    "sha256": "102999c0c0103318f65ea9f16c13580db70f3375b63ae0ed732c643ba2c8793a"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -160,9 +160,9 @@
     "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
   },
   "Sources/FaberCLI/MachinesCommands.swift": {
-    "role": "transport",
-    "sha256": "1cccb5437dee91655dd9dc694ef40c45c078384ccc56b771a0c12f6f576e847f",
-    "reason": "CLI parser and command handlers for faber machines list|use|add|remove|test|provision|path delegating directly to MachinesRegistry and TargetProvisioner."
+    "reason": "CLI parser and command handlers for faber machines list|discover-devices|use|add|remove|test|provision|path delegating directly to MachinesRegistry and TargetProvisioner (#3074).",
+    "role": "adapter",
+    "sha256": "d7b70f7903d1018fc42fb724fa20eb70ed422a69997394ffb2f4e5b6b2b4bedc"
   },
   "Sources/FaberCLI/OnboardAIProjectHandlers.swift": {
     "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project.",
@@ -430,9 +430,9 @@
     "sha256": "c9566868d46d57fa4c420e267aa443870ef0a5457d1c622394ddadbb6f71678f"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
-    "reason": "Checks configured VM type and live transport before probing guest services. Uses canonical FaberRemediation command for missing Linux VM diagnostics.",
+    "reason": "Routes start and session capability checks through proved Rust faber_connection_matrix_eval_v1 across all 7x5 modes, isolating per-DaemonPaths machines.json and local Windows vmPID guests (#3074).",
     "role": "adapter",
-    "sha256": "4a537d5afc9fde89703f780a965d2409dd98864037b7be32b51ee083ba8bea87"
+    "sha256": "7169387474fec969f04cc642f0292d239586e713548d4766744e76a5c597cec7"
   },
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
@@ -1110,14 +1110,14 @@
     "sha256": "12e6b331009d210d2266726b190a102bc9a062c86870e849ac41d9de7dfcf62a"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorMetrics.swift": {
-    "reason": "Centralized layout, spacing, corner-radius, opacity, and sizing tokens for Onboarding and the 5-tab Health & Doctor sheet.",
+    "reason": "Centralized layout, spacing, corner-radius, opacity, and sizing tokens for Onboarding and the 5-tab Health & Doctor sheet (#3074).",
     "role": "presentation",
-    "sha256": "e774609296386f3acf11dcd9ed0bedb85cf0dfa3134bbc79b14d24192fce494a"
+    "sha256": "96ef2b8e037e1e2c061da5f140c13a222d2be9d7fe593153dd180f4a30ba67f0"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
-    "reason": "Observable Health & Doctor state model delegating to RuntimeDoctor v2, OnboardingStateStore, EnvironmentScanner, LANDiscoveryService, RemotePairingService, AIProviderService, FaberKeychainStore, and faber onboard project CLI helper.",
-    "role": "adapter",
-    "sha256": "73a83d4710e05cc1da8df74f015942d3e73374cc77467dfd6ae33042a9cb1b42"
+    "reason": "Observable Health & Doctor state model delegating to MachinesRegistry, physical device scanning, RuntimeDoctor v2, OnboardingStateStore, and AI/LAN services (#3074).",
+    "role": "presentation",
+    "sha256": "8867a78e7602d9910a891e82edf7fd5ed45f73f0d36dfe97fe76b21ca0e0c9d0"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
@@ -1125,9 +1125,9 @@
     "sha256": "1cd0e2046472827b58d686cda352157120096b89a058918863af8b7303fff6a7"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
-    "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 (Daemon/IPC/SHM, Local VMs & Emulators, LAN & Helpers).",
+    "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 including Physical Device mode, Scan Phones, and Linux/Web remote kind selectors (#3074).",
     "role": "presentation",
-    "sha256": "a608a19fb7ae8882042e5b89e890d4f096218660fcb5341bef2efbae826ffc70"
+    "sha256": "16400084c072ec2b393aad70f7749d3c244835e7daad608609eea9342d62d918"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsSecondary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 4-5 (Optional AI Providers with Keychain opt-in, Project & Errors with side-by-side YAML repair diff).",
@@ -1435,9 +1435,9 @@
     "sha256": "6999f62e637ca86e90d33d15c8813a25a95ff600c86ab0576aeee1289e42339d"
   },
   "Sources/FaberProtocol/MachinesConfig.swift": {
+    "reason": "Centralized machines.json schema v1 Codable contracts adding physical_device, DeviceTransport, LinuxRemoteKind, WebRemoteKind, and discovery DTOs (#3074).",
     "role": "contract",
-    "sha256": "c1081108f0561a002a2eab5158c92352b07159e877926173df2114fa4b18b418",
-    "reason": "Centralized ~/.faber/machines.json schema v1 Codable contracts (connection modes, provision settings, machine entries, test/list/path DTOs) without plaintext credentials."
+    "sha256": "7f3d4d13ce1344c15e089527aed33aac09a7d23b55b974ed14e0d79fd9a5bb7a"
   },
   "Sources/FaberProtocol/MatrixEvidence.swift": {
     "reason": "Translates optional receipt fields and Rust verdict/reason codes into localized text.",
@@ -1605,19 +1605,19 @@
     "sha256": "669233932448a44c53df2a5e95f3913ada57863f3dfd1869efb3ec177391dc80"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Validates the explicit launcher class of the declared package, revalidates the selected emulator, rejects missing launcher resolution with an explicit error, and checks the activity manager receipt.",
+    "reason": "Android ADB/emulator adapter plus non-emulator physical USB/Wi-Fi discovery and validated adb connect helper (#3074).",
     "role": "adapter",
-    "sha256": "7febac4b040e6446c586b23fc5471e47e22b46450796df1740487d82b9d4e1b3"
+    "sha256": "e3533d07534f977a721d79d2228ef06cfcdc4a594046a3c60286b02bba71401c"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "Translates HDC tool output and invokes platform commands. Rust selects the target and command capability.",
+    "reason": "HarmonyOS HDC/DevEco adapter plus non-emulator physical USB/Wi-Fi discovery and validated hdc tconn helper (#3074).",
     "role": "adapter",
-    "sha256": "f6cfdf5881492ef8715c7b8da041be1363a07a4e314e20579bff6f7a518f0d32"
+    "sha256": "0b3e0c60e01f68206601aa92ed7caf7516e8dc0002a56f87f381f226305c25a4"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "CoreSimulator adapter for iPhone, iPad, Apple Watch (watchOS), Apple TV (tvOS), and paired iPhone Duo simulators.",
+    "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",
     "role": "adapter",
-    "sha256": "8bd1ded8fb19882e343177caafdbac560c0fbd5dfd1957bbfac4e930361217a4"
+    "sha256": "8b0d00bcef8628d6ada2e2797d80171d5b7d4273a5a091013f5886b62aa76b15"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1625,9 +1625,9 @@
     "sha256": "5a3603be8c7b6280b313a7aa30ca76a80a6838a5988138ddc32108bda4e39aa5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Executes the selected guest commands and reads Lima results under Rust boot, reuse and acknowledgement decisions. Starts a managed seat and supplies the guest display metadata to the local session registry. Uses canonical FaberRemediation command.",
+    "reason": "Linux Lima/QEMU adapter plus direct bare_metal_ssh capture/input/open/theme/AX/logs builders without limactl (#3074).",
     "role": "adapter",
-    "sha256": "856b47e5e0a0f0de53a45960b5d4445d5fe3a814564d792f31227da650cba2a7"
+    "sha256": "524f3355ac725f1614376a9873a69d635353298273f803d5d558502145ddd3d9"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1640,9 +1640,9 @@
     "sha256": "a242e54e649f53af1f46e65563faa35bdbb2430a27b3d1217bf1dbe523a01572"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
-    "reason": "Playwright daemon and browser IO. Rust handles engine identity and retirement acknowledgement.",
+    "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
     "role": "adapter",
-    "sha256": "dd697ec152cd25ec0540861d91d9a064f8da7d5f019e4d59131fb8e0073993d1"
+    "sha256": "3c3fc047910e444f74e403799ff90a02b66548dff0a62bf776eb01b4e6df39ca"
   },
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks. Uses canonical FaberRemediation command.",
@@ -1685,9 +1685,9 @@
     "sha256": "fc6832b66400137763bbadd1515ea467e893c00b5edbccb3ba969ace2daf0193"
   },
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
-    "reason": "Runs native desktop commands with Rust isolation, scene identity and foreground checks. Surfaces redacted and truncated guest stderr on non-zero exit instead of discarding it.",
+    "reason": "Desktop observation driver routing bare_metal_ssh Linux sessions through direct SSH builders instead of limactl (#3074).",
     "role": "adapter",
-    "sha256": "df9c29c43d59100885e331f2eacc76a4168d8d936a5ae81728d736565521b972"
+    "sha256": "11250c94ef96d2e673d909a32eb05894ae2880a579b766f4258e69de4c32955e"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1790,9 +1790,9 @@
     "sha256": "f8391fd28529ed68799bfd8950a16acb30bb8f7b8e5934c6be53402124222ab0"
   },
   "Sources/FaberRuntime/MachinesRegistry.swift": {
+    "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, physical device discovery, and reachability probing (#3074).",
     "role": "adapter",
-    "sha256": "246b24580f41382502c1d2433a537d5e3fb85f7b3e075e26e42053a310c09f05",
-    "reason": "AtomicLockedJSONStore (0600) persistence, one-time legacy runners.json auto-migration, validation, reachability probing, and RunnerProfileRegistry projection for ~/.faber/machines.json."
+    "sha256": "6230dd1e398c64186a46d15b8d89f1ffcb208917a63567e56dc47caf24da2978"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",
@@ -1984,15 +1984,20 @@
     "role": "contract",
     "sha256": "2768e97849f8c8117fbd14e3bde832873f0dde12ddb7b94c22bdc98baa704f48"
   },
+  "Sources/FaberRust/include/FaberConnectionMatrix.h": {
+    "reason": "Coarse C-ABI declaration for proved Rattle T2 faber_connection_matrix_eval_v1 entrypoint (#3074).",
+    "role": "contract",
+    "sha256": "703956e9ddbac55f2b32bf619c38084cbe3b7673e43872cc01a4fe6f5b39db3e"
+  },
   "Sources/FaberRust/include/FaberEvidence.h": {
     "reason": "C declarations for the FaberEvidence Rust ABI.",
     "role": "contract",
     "sha256": "1e46ab6c9e798f4f955a0fe6321d567280fada8d564db7551c63d6b285682aea"
   },
   "Sources/FaberRust/include/FaberExports.h": {
-    "reason": "Unified C-ABI header umbrella (faber-ffi linked into libfaber_host_bridge.a).",
+    "reason": "Unified C-ABI header umbrella including FaberConnectionMatrix.h (#3074).",
     "role": "contract",
-    "sha256": "8b6a4cba10f587762184506bde0f5c7dfe1ad6314acb42de890c90491b3eaeaa"
+    "sha256": "b4c2e0d3907627cb0a5262a04e6cadc45ea4f7c3b7ebfd1e8c90f9bb4358ac28"
   },
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",

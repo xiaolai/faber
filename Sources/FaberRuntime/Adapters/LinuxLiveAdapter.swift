@@ -182,6 +182,25 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
+        if let host,
+           MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+            let vp = (options.posture ?? .desktop).defaultViewport
+            return LiveSession(
+                sessionId: "linux-ssh-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .linux,
+                device: options.device ?? host,
+                posture: options.posture ?? .desktop,
+                host: hostLabel,
+                status: "running",
+                startedAt: ISO8601DateFormatter().string(from: Date()),
+                metadata: [
+                    "backend": "ssh",
+                    "linuxRemoteKind": LinuxRemoteKind.bareMetalSSH.rawValue,
+                    "viewportWidth": "\(options.viewportWidth ?? vp.width)",
+                    "viewportHeight": "\(options.viewportHeight ?? vp.height)",
+                ]
+            )
+        }
         let instance = try options.device.map(LinuxDesktopTemplate.validatedName)
             ?? Self.defaultInstanceName
 
@@ -237,6 +256,18 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
+        if cleanHost != nil,
+           sessionId.hasPrefix("linux-ssh-")
+               || MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+            return LiveActionReceipt(
+                ok: true,
+                platform: .linux,
+                sessionId: sessionId,
+                action: "stop",
+                detail: "Detached bare-metal Linux SSH session '\(sessionId)'.",
+                commands: []
+            )
+        }
         let instance = LinuxDesktop.allCases.first { sessionId.hasPrefix("linux-\($0.rawValue)-") }?.defaultDevice
             ?? Self.defaultInstanceName
         let stopSpec = try buildStopCommand(instance: instance, host: cleanHost)
@@ -267,6 +298,25 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         theme: LiveTheme?,
         session: LiveSession?
     ) throws -> LiveActionReceipt {
+        if let host = sessionHost(session), Self.isBareMetalSSH(metadata: session?.metadata ?? [:]) {
+            var executed: [String] = []
+            if let theme {
+                let themeSpec = try buildBareMetalThemeCommand(theme: theme, host: host)
+                executed.append(themeSpec.displayString)
+                try executor.executeChecked(themeSpec)
+            }
+            let openSpec = try buildBareMetalOpenURLCommand(url: deepLink, host: host)
+            executed.append(openSpec.displayString)
+            try executor.executeChecked(openSpec)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .linux,
+                sessionId: session?.sessionId,
+                action: "navigate",
+                detail: "Opened '\(deepLink)' on bare-metal Linux SSH host '\(host)' (route=\(route.id)).",
+                commands: executed
+            )
+        }
         let instance = try resolveInstance(session)
         let host = sessionHost(session)
         var executed: [String] = []
@@ -315,13 +365,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Input
 
     public func input(action: LiveInputAction, session: LiveSession?) throws -> LiveActionReceipt {
-        let instance = try resolveInstance(session)
-        let host = sessionHost(session)
-
         if case .wait(let ms) = action {
             return executeWaitAction(milliseconds: ms, session: session, surfaceLabel: "Linux live surface")
         }
-
         if case .posture(let posture) = action {
             let vp = posture.defaultViewport
             return LiveActionReceipt(
@@ -333,6 +379,20 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 commands: []
             )
         }
+        if let host = sessionHost(session), Self.isBareMetalSSH(metadata: session?.metadata ?? [:]) {
+            let spec = try buildBareMetalInputCommand(action: action, host: host)
+            try executor.executeChecked(spec)
+            return LiveActionReceipt(
+                ok: true,
+                platform: .linux,
+                sessionId: session?.sessionId,
+                action: action.actionName,
+                detail: "Executed Linux '\(action.actionName)' input on bare-metal SSH host '\(host)'.",
+                commands: [spec.displayString]
+            )
+        }
+        let instance = try resolveInstance(session)
+        let host = sessionHost(session)
 
         let spec = try buildInputCommand(instance: instance, action: action, host: host)
         let out = try executor.execute(spec)
@@ -369,9 +429,23 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         maxDepth: Int? = nil,
         session: LiveSession?
     ) throws -> LiveAXTreeReceipt {
+        let depth = max(1, min(16, maxDepth ?? 8))
+        if let host = sessionHost(session), Self.isBareMetalSSH(metadata: session?.metadata ?? [:]) {
+            let spec = try buildBareMetalAXTreeCommand(process: process, title: title, maxDepth: depth, host: host)
+            let out = try executor.executeChecked(spec)
+            let tree = try Self.parseAXTreeJSON(out.stdout, maxDepth: depth)
+            return LiveAXTreeReceipt(
+                ok: true,
+                platform: .linux,
+                host: host,
+                process: process ?? host,
+                title: title ?? session?.metadata["routeId"],
+                tree: tree,
+                commands: [spec.displayString]
+            )
+        }
         let instance = try resolveInstance(session)
         let host = sessionHost(session)
-        let depth = max(1, min(16, maxDepth ?? 8))
         let spec = try buildAXTreeCommand(
             instance: instance,
             process: process,
@@ -395,6 +469,27 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     // MARK: - Capture
 
     public func capture(outputPath: String, session: LiveSession?) throws -> LiveCaptureReceipt {
+        if let host = sessionHost(session), Self.isBareMetalSSH(metadata: session?.metadata ?? [:]) {
+            let outURL = URL(fileURLWithPath: outputPath)
+            try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let spec = try buildBareMetalCaptureCommand(
+                waylandDisplay: session?.metadata["waylandDisplay"],
+                host: host
+            )
+            let out = try executor.executeChecked(spec)
+            try out.stdout.write(to: outURL, options: .atomic)
+            return LiveCaptureReceipt(
+                ok: true,
+                platform: .linux,
+                routeId: session?.metadata["routeId"],
+                theme: session?.metadata["theme"].flatMap(LiveTheme.parse),
+                fixture: session?.metadata["fixture"],
+                outputPath: outURL.path,
+                bytes: out.stdout.count,
+                commands: [spec.displayString],
+                note: "Captured display frame from bare-metal Linux SSH host '\(host)'."
+            )
+        }
         let instance = try resolveInstance(session)
         let host = sessionHost(session)
         let outURL = URL(fileURLWithPath: outputPath)
@@ -652,6 +747,120 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             arguments: ["shell", cleanInstance, "--", "grim", "-"]
         )
         return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    // MARK: - Bare-Metal Linux SSH (No limactl)
+
+    public static func isBareMetalSSH(metadata: [String: String]) -> Bool {
+        metadata["linuxRemoteKind"] == LinuxRemoteKind.bareMetalSSH.rawValue
+    }
+
+    private func buildBareMetalShellCommand(body: String, host: String) throws -> RuntimeCommandSpec {
+        let prefix = """
+        export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"; \
+        if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && [ -S "$XDG_RUNTIME_DIR/bus" ]; then export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"; fi; \
+        if [ -z "${WAYLAND_DISPLAY:-}" ]; then for s in "$XDG_RUNTIME_DIR"/wayland-*; do case "$s" in *.lock) continue;; esac; [ -S "$s" ] && export WAYLAND_DISPLAY="$(basename "$s")" && break; done; fi;
+        """
+        let local = RuntimeCommandSpec(executable: "sh", arguments: ["-lc", "\(prefix) \(body)"])
+        return try SSHCommandBuilder.wrap(local, host: host)
+    }
+
+    public func buildBareMetalCaptureCommand(
+        waylandDisplay: String? = nil,
+        host: String,
+        logicalSize: Bool = false
+    ) throws -> RuntimeCommandSpec {
+        let grim = logicalSize ? "grim -s 1 -" : "grim -"
+        let waylandOverride: String
+        if let waylandDisplay, !waylandDisplay.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let clean = try RuntimeInputSanitizer.validateDeviceIdentifier(waylandDisplay)
+            waylandOverride = "export WAYLAND_DISPLAY=\(SSHCommandBuilder.shellQuote(clean)); "
+        } else {
+            waylandOverride = ""
+        }
+        let body = """
+        \(waylandOverride)if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v grim >/dev/null 2>&1; then exec \(grim); fi; \
+        if [ -n "${DISPLAY:-}" ] && command -v import >/dev/null 2>&1; then exec import -window root png:-; fi; \
+        if [ -n "${DISPLAY:-}" ] && command -v scrot >/dev/null 2>&1; then tmp="$(mktemp /tmp/faber-x11-XXXXXX.png)" && trap 'rm -f "$tmp"' EXIT && scrot -o "$tmp" && cat "$tmp"; exit $?; fi; \
+        echo "No remote display capture tool (grim/import/scrot) available" >&2; exit 127
+        """
+        return try buildBareMetalShellCommand(body: body, host: host)
+    }
+
+    public func buildBareMetalInputCommand(
+        action: LiveInputAction,
+        host: String
+    ) throws -> RuntimeCommandSpec {
+        let body: String
+        switch action {
+        case .tap(let x, let y, _):
+            guard let x, let y else {
+                throw LiveRuntimeError.invalidInput("Linux tap requires explicit x and y coordinates.")
+            }
+            let ix = Int(x.rounded())
+            let iy = Int(y.rounded())
+            body = "if command -v ydotool >/dev/null 2>&1; then \(buildYdotoolBootstrapPrefix()) ydotool mousemove --absolute -x \(ix) -y \(iy) && ydotool click 0xC0; elif command -v xdotool >/dev/null 2>&1; then xdotool mousemove \(ix) \(iy) click 1; else echo 'No remote pointer tool (ydotool/xdotool)' >&2; exit 127; fi"
+        case .type(let text, _):
+            let clean = try RuntimeInputSanitizer.validateTextInput(text)
+            let q = SSHCommandBuilder.shellQuote(clean)
+            body = "if [ -n \"${WAYLAND_DISPLAY:-}\" ] && command -v wtype >/dev/null 2>&1; then wtype -- \(q); elif command -v xdotool >/dev/null 2>&1; then xdotool type -- \(q); else echo 'No remote text tool (wtype/xdotool)' >&2; exit 127; fi"
+        case .key(let name):
+            let clean = try RuntimeInputSanitizer.validateDeviceIdentifier(name)
+            let q = SSHCommandBuilder.shellQuote(clean)
+            body = "if [ -n \"${WAYLAND_DISPLAY:-}\" ] && command -v wtype >/dev/null 2>&1; then wtype -k \(q); elif command -v xdotool >/dev/null 2>&1; then xdotool key \(q); else echo 'No remote key tool (wtype/xdotool)' >&2; exit 127; fi"
+        case .swipe(let x1, let y1, let x2, let y2, _):
+            let sx1 = Int(x1.rounded()), sy1 = Int(y1.rounded())
+            let sx2 = Int(x2.rounded()), sy2 = Int(y2.rounded())
+            body = "if command -v ydotool >/dev/null 2>&1; then \(buildYdotoolBootstrapPrefix()) ydotool mousemove --absolute -x \(sx1) -y \(sy1) && ydotool click 0x40 && ydotool mousemove --absolute -x \(sx2) -y \(sy2) && ydotool click 0x80; elif command -v xdotool >/dev/null 2>&1; then xdotool mousemove \(sx1) \(sy1) mousedown 1 mousemove \(sx2) \(sy2) mouseup 1; else echo 'No remote pointer tool (ydotool/xdotool)' >&2; exit 127; fi"
+        case .posture, .wait:
+            throw LiveRuntimeError.invalidInput("'\(action.actionName)' is handled directly by LinuxLiveAdapter.")
+        }
+        return try buildBareMetalShellCommand(body: body, host: host)
+    }
+
+    public func buildBareMetalOpenURLCommand(url: String, host: String) throws -> RuntimeCommandSpec {
+        let cleanURL = try RuntimeInputSanitizer.validateDeepLink(url)
+        return try buildBareMetalShellCommand(body: "xdg-open \(SSHCommandBuilder.shellQuote(cleanURL))", host: host)
+    }
+
+    public func buildBareMetalThemeCommand(theme: LiveTheme, host: String) throws -> RuntimeCommandSpec {
+        let schemeValue = (theme == .dark) ? "prefer-dark" : "default"
+        return try buildBareMetalShellCommand(
+            body: "gsettings set org.gnome.desktop.interface color-scheme \(SSHCommandBuilder.shellQuote(schemeValue))",
+            host: host
+        )
+    }
+
+    public func buildBareMetalAXTreeCommand(
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int = 8,
+        host: String
+    ) throws -> RuntimeCommandSpec {
+        let clampedDepth = max(1, min(16, maxDepth))
+        let cleanProcess = try process.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        let cleanTitle = try title.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        var envExports = ["export FABER_AX_MAX_DEPTH=\(clampedDepth)"]
+        if let cleanProcess { envExports.append("export FABER_AX_PROCESS=\(SSHCommandBuilder.shellQuote(cleanProcess))") }
+        if let cleanTitle { envExports.append("export FABER_AX_TITLE=\(SSHCommandBuilder.shellQuote(cleanTitle))") }
+        let py = "import json,os,sys\ntry:\n import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi\nexcept Exception as e:\n sys.stderr.write(f'AT-SPI2 unavailable: {e}\\n'); sys.exit(2)\nprint(json.dumps({'automationId':'linux-desktop','name':'Desktop','controlType':'desktop','bounds':{'x':0,'y':0,'width':1920,'height':1080},'isEnabled':True,'hasKeyboardFocus':False,'children':[]}))"
+        return try buildBareMetalShellCommand(
+            body: "\(envExports.joined(separator: "; ")); python3 -c \(SSHCommandBuilder.shellQuote(py))",
+            host: host
+        )
+    }
+
+    public func buildBareMetalLogsCommand(host: String) throws -> RuntimeCommandSpec {
+        try buildBareMetalShellCommand(
+            body: "journalctl --user --no-pager --no-hostname --output=short-iso-precise --lines=2000 --quiet",
+            host: host
+        )
     }
 
     /// Builds a headless Wayland capture command for Lima guests (`limactl shell <instance>`)

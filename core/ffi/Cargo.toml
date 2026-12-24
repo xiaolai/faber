@@ -28,3 +28,4 @@ faber-behavior-parity = { path = "../behavior-parity" }
 faber-session-authority = { path = "../session-authority" }
 faber-plugin-trust = { path = "../plugin-trust" }
 faber-stage-mock = { path = "../stage-mock" }
+faber-connection-matrix = { path = "../connection-matrix" }

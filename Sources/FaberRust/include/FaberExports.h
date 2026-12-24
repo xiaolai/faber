@@ -22,3 +22,4 @@
 #include "FaberInteraction.h"
 #include "FaberRebaselineT2.h"
 #include "FaberStageMock.h"
+#include "FaberConnectionMatrix.h"

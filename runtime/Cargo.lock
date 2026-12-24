@@ -278,6 +278,10 @@ name = "faber-conformance"
 version = "0.1.0"
 
 [[package]]
+name = "faber-connection-matrix"
+version = "0.1.0"
+
+[[package]]
 name = "faber-evidence"
 version = "0.1.0"
 
@@ -291,6 +295,7 @@ version = "0.1.0"
 dependencies = [
  "faber-behavior-parity",
  "faber-conformance",
+ "faber-connection-matrix",
  "faber-evidence",
  "faber-evidence-lattice",
  "faber-icon",

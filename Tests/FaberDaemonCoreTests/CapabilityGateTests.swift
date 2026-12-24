@@ -273,4 +273,47 @@ struct CapabilityGateTests {
         guard case .object(let data) = result else { throw POSIXError(.EPROTO) }
         #expect(data["verifiedDead"] == .bool(true))
     }
+
+    @Test("7x5 connection matrix forbids emulator probes on physical_device and local hypervisors on lan_ssh (#3074)")
+    func connectionMatrixProbeIsolation() {
+        let forbiddenEmulator: Set<String> = [
+            "avdMatch", "emulatorSerial", "devEco61", "emulatorList", "emulatorStart", "hdcEmulator", "simctl",
+        ]
+        for (platform, transport) in [
+            (FaberPlatform.ios, DeviceTransport.devicectl),
+            (.android, .usb),
+            (.android, .wifiADB),
+            (.harmony, .usb),
+            (.harmony, .wifiHDC),
+        ] {
+            for op in operations {
+                let reqs = op.requirements(for: platform, mode: .physicalDevice, deviceTransport: transport)
+                #expect(reqs.intersection(forbiddenEmulator).isEmpty,
+                        "\(platform.rawValue) \(op.rawValue) leaked emulator probes: \(reqs.intersection(forbiddenEmulator))")
+            }
+        }
+        #expect(CapabilityOperation.start.requirements(for: .ios, mode: .physicalDevice, deviceTransport: .devicectl).contains("devicectlUDID"))
+        #expect(CapabilityOperation.start.requirements(for: .android, mode: .physicalDevice, deviceTransport: .usb).contains("adbDeviceSerial"))
+        #expect(CapabilityOperation.start.requirements(for: .harmony, mode: .physicalDevice, deviceTransport: .wifiHDC).contains("hdcDeviceTarget"))
+
+        let bareMetalStart = CapabilityOperation.start.requirements(for: .linux, mode: .lanSSH, linuxRemoteKind: .bareMetalSSH)
+        let bareMetalCap = CapabilityOperation.capture.requirements(for: .linux, mode: .lanSSH, linuxRemoteKind: .bareMetalSSH)
+        #expect(bareMetalStart.contains("sshReachable"))
+        #expect(!bareMetalStart.contains("limaJSONInventory"))
+        #expect(bareMetalCap.contains("remoteDisplay"))
+        #expect(!bareMetalCap.contains("limaJSONInventory"))
+
+        let webRemoteURL = CapabilityOperation.start.requirements(for: .web, mode: .lanSSH, webRemoteKind: .remoteURL)
+        let webRemoteBrowser = CapabilityOperation.start.requirements(for: .web, mode: .lanSSH, webRemoteKind: .remoteBrowser)
+        #expect(webRemoteURL.contains("remoteUrlReachable"))
+        #expect(webRemoteURL.contains("browserRevision"))
+        #expect(!webRemoteURL.contains("sshReachable"))
+        #expect(webRemoteBrowser.contains("sshReachable"))
+        #expect(!webRemoteBrowser.contains("remoteUrlReachable"))
+
+        // Invalid combos return empty probe sets (fail closed at start/session gate).
+        #expect(CapabilityOperation.start.requirements(for: .web, mode: .physicalDevice).isEmpty)
+        #expect(CapabilityOperation.start.requirements(for: .windows, mode: .hostWindowOptIn).isEmpty)
+        #expect(CapabilityOperation.start.requirements(for: .ios, mode: .localVM).isEmpty)
+    }
 }

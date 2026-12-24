@@ -24,8 +24,9 @@ public enum HealthDoctorMetrics {
     public static let rowMinHeight: CGFloat = 44
     public static let progressBarWidth: CGFloat = 120
     public static let formFieldLabelWidth: CGFloat = 112
-    public static let modePickerWidth: CGFloat = 176
+    public static let modePickerWidth: CGFloat = 212
     public static let machinePickerWidth: CGFloat = 160
+    public static let subkindPickerWidth: CGFloat = 200
     public static let provisionLabelWidth: CGFloat = 148
     public static let provisionNumberFieldWidth: CGFloat = 72
     public static let platformChipColumns: Int = 4

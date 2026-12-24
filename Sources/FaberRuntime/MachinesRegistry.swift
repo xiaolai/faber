@@ -1,5 +1,6 @@
 import Darwin
 import FaberProtocol
+import FaberRust
 import Foundation
 
 // MARK: - Centralized ~/.faber/machines.json Registry
@@ -117,9 +118,15 @@ public struct MachinesRegistry: Equatable, Sendable {
         }
         for (rawKey, cfg) in doc.platforms {
             guard let platform = FaberPlatform(rawValue: rawKey) else { continue }
-            if cfg.activeMode == .hostWindowOptIn && platform != .macos {
+            let allowed = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                op: 0,
+                a0: platform.connectionMatrixCode,
+                a1: cfg.activeMode.wireCode,
+                a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+            ))
+            guard allowed == 1 else {
                 throw LiveRuntimeError.ioFailed(
-                    "Invalid activeMode 'host_window_opt_in' for platform '\(rawKey)' at '\(url.path)' (only permitted on macos)."
+                    "Invalid activeMode '\(cfg.activeMode.rawValue)' for platform '\(rawKey)' at '\(url.path)'."
                 )
             }
         }
@@ -430,12 +437,21 @@ public struct MachinesRegistry: Equatable, Sendable {
         vmName: String? = nil,
         machineId: String? = nil,
         device: String? = nil,
+        deviceTransport: DeviceTransport? = nil,
+        linuxRemoteKind: LinuxRemoteKind? = nil,
+        webRemoteKind: WebRemoteKind? = nil,
         at configURL: URL = defaultConfigURL
     ) throws -> MachinesRegistry {
-        guard MachineConnectionMode.allowedModes(for: platform).contains(mode) else {
-            let allowed = MachineConnectionMode.allowedModes(for: platform).map(\.rawValue).joined(separator: ", ")
+        let allowed = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+            op: 0,
+            a0: platform.connectionMatrixCode,
+            a1: mode.wireCode,
+            a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+        ))
+        guard allowed == 1 else {
+            let allowedList = MachineConnectionMode.allowedModes(for: platform).map(\.rawValue).joined(separator: ", ")
             throw LiveRuntimeError.ioFailed(
-                "Mode '\(mode.rawValue)' is not allowed for platform '\(platform.rawValue)'. Allowed: \(allowed)."
+                "Mode '\(mode.rawValue)' is not allowed for platform '\(platform.rawValue)'. Allowed: \(allowedList)."
             )
         }
 
@@ -464,6 +480,8 @@ public struct MachinesRegistry: Equatable, Sendable {
                         doc.machines[idx].platforms.append(platform)
                     }
                     if let cleanedVM { doc.machines[idx].vmName = cleanedVM; cfg.provision.vmName = cleanedVM }
+                    if platform == .linux, let linuxRemoteKind { doc.machines[idx].linuxRemoteKind = linuxRemoteKind }
+                    if platform == .web, let webRemoteKind { doc.machines[idx].webRemoteKind = webRemoteKind }
                     doc.machines[idx].enabled = true
                     cfg.selectedMachineId = doc.machines[idx].id
                 } else if let cleanedHost {
@@ -472,6 +490,8 @@ public struct MachinesRegistry: Equatable, Sendable {
                             doc.machines[idx].platforms.append(platform)
                         }
                         if let cleanedVM { doc.machines[idx].vmName = cleanedVM; cfg.provision.vmName = cleanedVM }
+                        if platform == .linux, let linuxRemoteKind { doc.machines[idx].linuxRemoteKind = linuxRemoteKind }
+                        if platform == .web, let webRemoteKind { doc.machines[idx].webRemoteKind = webRemoteKind }
                         doc.machines[idx].enabled = true
                         cfg.selectedMachineId = doc.machines[idx].id
                     } else {
@@ -484,13 +504,17 @@ public struct MachinesRegistry: Equatable, Sendable {
                             host: cleanedHost,
                             transport: "ssh",
                             vmName: cleanedVM,
+                            linuxRemoteKind: platform == .linux ? (linuxRemoteKind ?? .remoteLima) : nil,
+                            webRemoteKind: platform == .web ? (webRemoteKind ?? .remoteBrowser) : nil,
                             enabled: true
                         ))
                         if let cleanedVM { cfg.provision.vmName = cleanedVM }
                         cfg.selectedMachineId = newID
                     }
-                } else if let existing = doc.machines.first(where: { $0.kind == .lanSSH && $0.enabled && $0.platforms.contains(platform) }) {
-                    cfg.selectedMachineId = existing.id
+                } else if let idx = doc.machines.firstIndex(where: { $0.kind == .lanSSH && $0.enabled && $0.platforms.contains(platform) }) {
+                    if platform == .linux, let linuxRemoteKind { doc.machines[idx].linuxRemoteKind = linuxRemoteKind }
+                    if platform == .web, let webRemoteKind { doc.machines[idx].webRemoteKind = webRemoteKind }
+                    cfg.selectedMachineId = doc.machines[idx].id
                 } else {
                     throw LiveRuntimeError.ioFailed(
                         "Switching '\(platform.rawValue)' to lan_ssh requires --host <alias> or an existing LAN machine for \(platform.rawValue)."
@@ -528,17 +552,129 @@ public struct MachinesRegistry: Equatable, Sendable {
                 }
 
             case .localNative:
-                if let cleanedID, let match = doc.machines.first(where: { $0.id == cleanedID && ($0.kind == .localSimulator || $0.kind == .localBrowser) }) {
+                cfg.deviceTransport = nil
+                if let cleanedID,
+                   let match = doc.machines.first(where: { $0.id == cleanedID && ($0.kind == .localSimulator || $0.kind == .localBrowser) }) {
                     cfg.selectedMachineId = match.id
                 } else {
                     cfg.selectedMachineId = nil
                 }
 
+            case .physicalDevice:
+                try applyPhysicalDeviceMode(
+                    doc: &doc,
+                    cfg: &cfg,
+                    platform: platform,
+                    cleanedID: cleanedID,
+                    cleanedDevice: cleanedDevice,
+                    deviceTransport: deviceTransport
+                )
+
             case .hostWindowOptIn:
+                cfg.deviceTransport = nil
                 cfg.selectedMachineId = nil
             }
 
             doc.platforms[platform.rawValue] = cfg
+        }
+    }
+
+    private static func applyPhysicalDeviceMode(
+        doc: inout MachinesConfigDocument,
+        cfg: inout MachinePlatformConfig,
+        platform: FaberPlatform,
+        cleanedID: String?,
+        cleanedDevice: String?,
+        deviceTransport: DeviceTransport?
+    ) throws {
+        let inferredSerial: String?
+        if let cleanedDevice {
+            inferredSerial = cleanedDevice
+        } else if let cleanedID,
+                  let match = doc.machines.first(where: { $0.id == cleanedID && $0.kind == .physicalDevice }),
+                  let serial = match.deviceSerial {
+            inferredSerial = serial
+        } else if let existingDev = cfg.device {
+            inferredSerial = existingDev
+        } else {
+            inferredSerial = doc.machines.first(where: {
+                $0.kind == .physicalDevice && $0.enabled && $0.platforms.contains(platform)
+            })?.deviceSerial
+        }
+        let isEmulatorSerial: Bool
+        if let s = inferredSerial {
+            let isAndroidEmu = platform == .android && AndroidLiveAdapter.isEmulatorSerial(s)
+            let isHarmonyEmu = platform == .harmony && HarmonyOSLiveAdapter.isLocalEmulatorTarget(s)
+            isEmulatorSerial = isAndroidEmu || isHarmonyEmu
+        } else {
+            isEmulatorSerial = false
+        }
+        let verdict = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+            op: 5,
+            a0: platform.connectionMatrixCode,
+            a1: MachineConnectionMode.physicalDevice.wireCode,
+            a2: 1,
+            a3: isEmulatorSerial ? 1 : 0,
+            a4: inferredSerial != nil ? 1 : 0,
+            a5: 0, a6: 0, a7: 0
+        ))
+        guard verdict == 1, let resolvedSerial = inferredSerial else {
+            throw LiveRuntimeError.ioFailed(
+                verdict == 6
+                    ? "Cannot bind emulator serial '\(inferredSerial ?? "")' in physical_device mode."
+                    : "Switching '\(platform.rawValue)' to physical_device requires --device/--serial <id> or a saved physical device entry."
+            )
+        }
+        let resolvedTransport: DeviceTransport
+        if let deviceTransport {
+            resolvedTransport = deviceTransport
+        } else if platform == .ios {
+            resolvedTransport = .devicectl
+        } else if resolvedSerial.contains(":") {
+            resolvedTransport = platform == .android ? .wifiADB : .wifiHDC
+        } else {
+            resolvedTransport = .usb
+        }
+        let subkindCheck = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+            op: 1,
+            a0: platform.connectionMatrixCode,
+            a1: MachineConnectionMode.physicalDevice.wireCode,
+            a2: 0,
+            a3: 0,
+            a4: resolvedTransport.wireCode,
+            a5: 0, a6: 0, a7: 0
+        ))
+        guard subkindCheck == 0 else {
+            throw LiveRuntimeError.ioFailed(
+                "Device transport '\(resolvedTransport.rawValue)' is invalid for physical \(platform.rawValue)."
+            )
+        }
+        cfg.device = resolvedSerial
+        cfg.deviceTransport = resolvedTransport
+        if let cleanedID, let idx = doc.machines.firstIndex(where: { $0.id == cleanedID && $0.kind == .physicalDevice }) {
+            doc.machines[idx].deviceSerial = resolvedSerial
+            doc.machines[idx].deviceTransport = resolvedTransport
+            doc.machines[idx].enabled = true
+            cfg.selectedMachineId = doc.machines[idx].id
+        } else if let idx = doc.machines.firstIndex(where: {
+            $0.kind == .physicalDevice && $0.platforms.contains(platform) && $0.deviceSerial == resolvedSerial
+        }) {
+            doc.machines[idx].deviceTransport = resolvedTransport
+            doc.machines[idx].enabled = true
+            cfg.selectedMachineId = doc.machines[idx].id
+        } else {
+            let newID = sanitizedMachineID(from: "\(platform.rawValue)-\(resolvedSerial)", existing: Set(doc.machines.map(\.id)))
+            doc.machines.append(MachineEntry(
+                id: newID,
+                name: "\(platform.rawValue.capitalized) (\(resolvedSerial))",
+                kind: .physicalDevice,
+                platforms: [platform],
+                transport: resolvedTransport.rawValue,
+                deviceSerial: resolvedSerial,
+                deviceTransport: resolvedTransport,
+                enabled: true
+            ))
+            cfg.selectedMachineId = newID
         }
     }
 
@@ -571,6 +707,24 @@ public struct MachinesRegistry: Equatable, Sendable {
             }
             entry.host = try SSHConnectionSpec.parse(rawHost).canonicalHostString
             entry.transport = entry.transport ?? "ssh"
+        } else if entry.kind == .physicalDevice {
+            guard let serial = entry.deviceSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !serial.isEmpty else {
+                throw LiveRuntimeError.ioFailed("Physical device '\(validID)' requires a non-empty --serial <id>.")
+            }
+            let primaryPlat = entry.platforms[0]
+            if (primaryPlat == .android && AndroidLiveAdapter.isEmulatorSerial(serial))
+                || (primaryPlat == .harmony && HarmonyOSLiveAdapter.isLocalEmulatorTarget(serial)) {
+                throw LiveRuntimeError.ioFailed("Refusing to register emulator target '\(serial)' as a physical_device.")
+            }
+            entry.host = nil
+            entry.deviceSerial = serial
+            if entry.deviceTransport == nil {
+                entry.deviceTransport = primaryPlat == .ios
+                    ? .devicectl
+                    : (serial.contains(":") ? (primaryPlat == .android ? .wifiADB : .wifiHDC) : .usb)
+            }
+            entry.transport = entry.deviceTransport?.rawValue ?? "usb"
         } else {
             entry.host = nil
             if entry.transport == nil {
@@ -607,6 +761,10 @@ public struct MachinesRegistry: Equatable, Sendable {
                         if let vm = entry.vmName { cfg.provision.vmName = vm }
                     case .localSimulator, .localBrowser:
                         cfg.activeMode = .localNative
+                    case .physicalDevice:
+                        cfg.activeMode = .physicalDevice
+                        cfg.device = entry.deviceSerial
+                        cfg.deviceTransport = entry.deviceTransport
                     }
                 }
                 doc.platforms[platform.rawValue] = cfg
@@ -633,8 +791,9 @@ public struct MachinesRegistry: Equatable, Sendable {
                 var cfg = doc.platformConfig(for: platform)
                 if cfg.selectedMachineId == trimmed {
                     cfg.selectedMachineId = nil
-                    if cfg.activeMode == .lanSSH || cfg.activeMode == .localVM {
+                    if cfg.activeMode == .lanSSH || cfg.activeMode == .localVM || cfg.activeMode == .physicalDevice {
                         cfg.activeMode = MachineConnectionMode.defaultMode(for: platform)
+                        cfg.deviceTransport = nil
                     }
                     doc.platforms[platform.rawValue] = cfg
                 }
@@ -718,7 +877,7 @@ public struct MachinesRegistry: Equatable, Sendable {
                 target: trimmed,
                 platform: machine.platforms.first,
                 machineId: machine.id,
-                mode: machine.kind == .lanSSH ? .lanSSH : (machine.kind == .localVM ? .localVM : .localNative),
+                mode: machine.kind == .lanSSH ? .lanSSH : (machine.kind == .localVM ? .localVM : (machine.kind == .physicalDevice ? .physicalDevice : .localNative)),
                 host: machine.host,
                 status: result.status,
                 detail: result.detail,
@@ -738,9 +897,18 @@ public struct MachinesRegistry: Equatable, Sendable {
 
         switch pCfg.activeMode {
         case .lanSSH:
-            if let selected, selected.kind == .lanSSH {
+            if platform == .web, registry.document.resolvedWebRemoteKind() == .remoteURL {
+                let probe = probeLocalNative(platform: .web, executor: executor)
+                result = (probe.ok, probe.ok ? "remote_url_ready" : probe.status,
+                          probe.ok ? "Local Playwright ready for remote URL target (\(selected?.host ?? "configured"))." : probe.detail,
+                          probe.remediation, selected?.host)
+            } else if let selected, selected.kind == .lanSSH {
                 let probe = probeMachineEntry(selected, executor: executor, timeoutSeconds: timeoutSeconds)
-                result = (probe.ok, probe.status, probe.detail, probe.remediation, selected.host)
+                if platform == .linux, probe.ok, selected.linuxRemoteKind == .bareMetalSSH {
+                    result = (true, "bare_metal_ssh_ready", "\(probe.detail) (bare-metal Linux SSH, no limactl required)", nil, selected.host)
+                } else {
+                    result = (probe.ok, probe.status, probe.detail, probe.remediation, selected.host)
+                }
             } else {
                 result = (
                     false,
@@ -756,6 +924,10 @@ public struct MachinesRegistry: Equatable, Sendable {
         case .localNative:
             let probe = probeLocalNative(platform: platform, executor: executor)
             result = (probe.ok, probe.status, probe.detail, probe.remediation, "local")
+        case .physicalDevice:
+            let serial = registry.document.resolvedDeviceSerial(for: platform)
+            let probe = probePhysicalDevice(platform: platform, serial: serial, executor: executor)
+            result = (probe.ok, probe.status, probe.detail, probe.remediation, "physical")
         case .hostWindowOptIn:
             result = (
                 true,
@@ -825,6 +997,116 @@ public struct MachinesRegistry: Equatable, Sendable {
             return probeLocalVM(platform: machine.platforms.first ?? .linux, vmName: machine.vmName ?? machine.id, executor: executor)
         case .localSimulator, .localBrowser:
             return probeLocalNative(platform: machine.platforms.first ?? .web, executor: executor)
+        case .physicalDevice:
+            return probePhysicalDevice(platform: machine.platforms.first ?? .android, serial: machine.deviceSerial, executor: executor)
+        }
+    }
+
+    /// Scans live `xcrun devicectl`, `adb devices -l`, and `hdc list targets` for physical phones/tablets.
+    /// Excludes all emulators (`emulator-*`, `127.0.0.1:*`).
+    public static func discoverPhysicalDevices(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor()
+    ) -> PhysicalDevicesDiscoveryReport {
+        var devices: [DiscoveredPhysicalDevice] = []
+        var toolsProbed: [String: Bool] = [:]
+        var notes: [String] = []
+
+        // 1. iOS (`xcrun devicectl`)
+        let hasXcrun = findExecutable("xcrun") != nil
+        if hasXcrun {
+            let iosAdapter = IOSLiveAdapter(executor: executor)
+            let findSpec = RuntimeCommandSpec(executable: "xcrun", arguments: ["--find", "devicectl"])
+            let devicectlOK = (try? executor.execute(findSpec))?.exitCode == 0
+            toolsProbed["devicectl"] = devicectlOK
+            if devicectlOK {
+                let iosFound = iosAdapter.discoverPhysicalDevices(host: nil)
+                for dev in iosFound {
+                    devices.append(DiscoveredPhysicalDevice(
+                        platform: .ios,
+                        serial: dev.hardwareUDID ?? dev.udid,
+                        name: dev.name,
+                        transport: .devicectl,
+                        model: dev.model,
+                        osVersion: dev.osVersion,
+                        state: dev.connectionState
+                    ))
+                }
+            } else {
+                notes.append("xcrun devicectl not available.")
+            }
+        } else {
+            toolsProbed["devicectl"] = false
+        }
+
+        // 2. Android (`adb`)
+        let adbPath = findExecutable("adb")
+        toolsProbed["adb"] = adbPath != nil
+        if let adbPath {
+            let androidAdapter = AndroidLiveAdapter(executor: executor, adbExecutable: adbPath)
+            devices.append(contentsOf: androidAdapter.discoverPhysicalDevices(host: nil))
+        } else {
+            notes.append("adb not installed.")
+        }
+
+        // 3. HarmonyOS (`hdc`)
+        let hdcPath = findExecutable("hdc")
+        toolsProbed["hdc"] = hdcPath != nil
+        if hdcPath != nil {
+            let harmonyAdapter = HarmonyOSLiveAdapter(executor: executor)
+            devices.append(contentsOf: harmonyAdapter.discoverPhysicalDevices(host: nil))
+        } else {
+            notes.append("hdc not installed.")
+        }
+
+        return PhysicalDevicesDiscoveryReport(
+            ok: true,
+            checkedAt: timestamp(),
+            devices: devices,
+            toolsProbed: toolsProbed,
+            notes: notes
+        )
+    }
+
+    private static func probePhysicalDevice(
+        platform: FaberPlatform,
+        serial: String?,
+        executor: any RuntimeCommandExecutor
+    ) -> (ok: Bool, status: String, detail: String, remediation: String?) {
+        guard let serial = serial?.trimmingCharacters(in: .whitespacesAndNewlines), !serial.isEmpty else {
+            return (false, "unconfigured", "No physical device serial configured for \(platform.rawValue).",
+                    "Run 'faber machines discover-devices' and 'faber machines use \(platform.rawValue) --mode physical_device --serial <id>'.")
+        }
+        switch platform {
+        case .ios:
+            let ios = IOSLiveAdapter(executor: executor)
+            let found = ios.discoverPhysicalDevices(host: nil)
+            if let match = found.first(where: { $0.udid == serial || $0.hardwareUDID == serial }) {
+                return (true, "connected", "Physical iOS device '\(match.name)' (\(serial)) detected via devicectl.", nil)
+            }
+            return (false, "disconnected", "iOS device '\(serial)' not found in `xcrun devicectl list devices`.",
+                    "Connect and unlock the iPhone/iPad, then re-run 'faber machines discover-devices'.")
+        case .android:
+            guard let adbPath = findExecutable("adb") else {
+                return (false, "missing_tool", "adb is not installed.", "Install Android platform-tools.")
+            }
+            let found = AndroidLiveAdapter(executor: executor, adbExecutable: adbPath).discoverPhysicalDevices(host: nil)
+            if let match = found.first(where: { $0.serial == serial }) {
+                return (true, "connected", "Physical Android device '\(match.name)' (\(serial)) ready via \(match.transport.rawValue).", nil)
+            }
+            return (false, "disconnected", "Android device '\(serial)' not connected in `adb devices`.",
+                    "Reconnect USB or run 'adb connect <host:port>'.")
+        case .harmony:
+            guard findExecutable("hdc") != nil else {
+                return (false, "missing_tool", "hdc is not installed.", "Install DevEco Studio SDK command-line tools (`hdc`).")
+            }
+            let found = HarmonyOSLiveAdapter(executor: executor).discoverPhysicalDevices(host: nil)
+            if let match = found.first(where: { $0.serial == serial }) {
+                return (true, "connected", "Physical HarmonyOS target '\(match.serial)' ready via \(match.transport.rawValue).", nil)
+            }
+            return (false, "disconnected", "HarmonyOS target '\(serial)' not connected in `hdc list targets`.",
+                    "Reconnect USB or run 'hdc tconn <host:port>'.")
+        default:
+            return (false, "unsupported", "physical_device mode is only valid for ios, android, and harmony.", nil)
         }
     }
 
@@ -969,6 +1251,15 @@ public struct MachinesRegistry: Equatable, Sendable {
                 vmName = cfg.provision.vmName
                 enabled = true
                 notes = cfg.activeMode == .hostWindowOptIn ? "Host Window opt-in enabled" : selected?.notes
+                lastPairedAt = nil
+                remoteOS = nil
+                helperVersion = nil
+            case .physicalDevice:
+                transport = .local
+                host = nil
+                vmName = nil
+                enabled = selected?.enabled ?? true
+                notes = selected?.notes ?? "Physical device (\(cfg.deviceTransport?.rawValue ?? "usb"))"
                 lastPairedAt = nil
                 remoteOS = nil
                 helperVersion = nil

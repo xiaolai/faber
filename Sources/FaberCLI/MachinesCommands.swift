@@ -5,6 +5,7 @@ import Foundation
 
 enum MachinesVerb: Equatable, Sendable {
     case list(json: Bool)
+    case discoverDevices(json: Bool)
     case use(
         platform: FaberPlatform,
         mode: MachineConnectionMode,
@@ -12,6 +13,9 @@ enum MachinesVerb: Equatable, Sendable {
         vmName: String?,
         machineId: String?,
         device: String?,
+        deviceTransport: DeviceTransport?,
+        linuxRemoteKind: LinuxRemoteKind?,
+        webRemoteKind: WebRemoteKind?,
         json: Bool
     )
     case add(
@@ -21,6 +25,10 @@ enum MachinesVerb: Equatable, Sendable {
         platforms: [FaberPlatform],
         host: String?,
         vmName: String?,
+        deviceSerial: String?,
+        deviceTransport: DeviceTransport?,
+        linuxRemoteKind: LinuxRemoteKind?,
+        webRemoteKind: WebRemoteKind?,
         imageRef: String?,
         virtioDriversPath: String?,
         vncPort: Int?,
@@ -72,7 +80,20 @@ extension OrthogonalCommands {
             let report = registry.listReport()
             return emit(report, exit: 0, json: json, plain: formatMachinesListPlain(report))
 
-        case .use(let platform, let mode, let host, let vmName, let machineId, let device, let json):
+        case .discoverDevices(let json):
+            let report = MachinesRegistry.discoverPhysicalDevices()
+            let plain: String = {
+                if report.devices.isEmpty {
+                    let noteText = report.notes.isEmpty ? "" : " (\(report.notes.joined(separator: "; ")))"
+                    return "No physical iOS, Android, or HarmonyOS devices detected\(noteText)."
+                }
+                return report.devices.map {
+                    "  - [\($0.platform.rawValue)] \($0.name) serial=\($0.serial) transport=\($0.transport.rawValue) state=\($0.state)"
+                }.joined(separator: "\n")
+            }()
+            return emit(report, exit: 0, json: json, plain: plain)
+
+        case .use(let platform, let mode, let host, let vmName, let machineId, let device, let deviceTransport, let linuxRemoteKind, let webRemoteKind, let json):
             let updated: MachinesRegistry
             do {
                 updated = try MachinesRegistry.usePlatformMode(
@@ -82,6 +103,9 @@ extension OrthogonalCommands {
                     vmName: vmName,
                     machineId: machineId,
                     device: device,
+                    deviceTransport: deviceTransport,
+                    linuxRemoteKind: linuxRemoteKind,
+                    webRemoteKind: webRemoteKind,
                     at: configURL
                 )
             } catch {
@@ -97,15 +121,19 @@ extension OrthogonalCommands {
                 plain: "Updated \(platform.rawValue) -> \(cfg.activeMode.rawValue)\(machineText) in \(report.configPath)"
             )
 
-        case .add(let id, let name, let kind, let platforms, let host, let vmName, let imageRef, let virtioDriversPath, let vncPort, let vncKeychainRef, let notes, let setActive, let json):
+        case .add(let id, let name, let kind, let platforms, let host, let vmName, let deviceSerial, let deviceTransport, let linuxRemoteKind, let webRemoteKind, let imageRef, let virtioDriversPath, let vncPort, let vncKeychainRef, let notes, let setActive, let json):
             let entry = MachineEntry(
                 id: id,
                 name: name ?? id,
                 kind: kind,
                 platforms: platforms,
                 host: host,
-                transport: kind == .lanSSH ? "ssh" : nil,
+                transport: kind == .lanSSH ? "ssh" : deviceTransport?.rawValue,
                 vmName: vmName,
+                deviceSerial: deviceSerial,
+                deviceTransport: deviceTransport,
+                linuxRemoteKind: linuxRemoteKind,
+                webRemoteKind: webRemoteKind,
                 vncPort: vncPort,
                 vncKeychainRef: vncKeychainRef,
                 enabled: true,
@@ -246,7 +274,7 @@ extension OrthogonalCommands {
 extension CLIParser {
     static func parseMachines(_ args: [String]) throws -> CLICommand {
         guard let verb = args.first else {
-            throw CLIError.usage("Usage: faber machines <list|use|add|remove|test|provision|path> [options] [--json]")
+            throw CLIError.usage("Usage: faber machines <list|discover-devices|use|add|remove|test|provision|path> [options] [--json]")
         }
         if verb == "-h" || verb == "--help" { return .help(subcommand: "machines") }
         let rest = Array(args.dropFirst())
@@ -257,6 +285,10 @@ extension CLIParser {
         var vmName: String?
         var machineId: String?
         var device: String?
+        var deviceSerial: String?
+        var deviceTransportRaw: String?
+        var linuxRemoteKindRaw: String?
+        var webRemoteKindRaw: String?
         var id: String?
         var name: String?
         var kindRaw: String?
@@ -299,6 +331,14 @@ extension CLIParser {
                     machineId = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
                 case "--device":
                     device = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+                case "--serial":
+                    deviceSerial = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+                case "--transport":
+                    deviceTransportRaw = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+                case "--linux-remote-kind":
+                    linuxRemoteKindRaw = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
+                case "--web-remote-kind":
+                    webRemoteKindRaw = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
                 case "--id":
                     id = try consumeValue(flag: flag, inlineValue: inline, args: rest, index: &i)
                 case "--name":
@@ -350,18 +390,42 @@ extension CLIParser {
             }
         }
 
+        let parsedTransport: DeviceTransport? = try {
+            guard let deviceTransportRaw else { return nil }
+            guard let parsed = DeviceTransport.parse(deviceTransportRaw) else {
+                throw CLIError.usage("Invalid --transport '\(deviceTransportRaw)'. Valid: usb, wifi_adb, wifi_hdc, devicectl.")
+            }
+            return parsed
+        }()
+        let parsedLinuxRemoteKind: LinuxRemoteKind? = try {
+            guard let linuxRemoteKindRaw else { return nil }
+            guard let parsed = LinuxRemoteKind.parse(linuxRemoteKindRaw) else {
+                throw CLIError.usage("Invalid --linux-remote-kind '\(linuxRemoteKindRaw)'. Valid: remote_lima, bare_metal_ssh.")
+            }
+            return parsed
+        }()
+        let parsedWebRemoteKind: WebRemoteKind? = try {
+            guard let webRemoteKindRaw else { return nil }
+            guard let parsed = WebRemoteKind.parse(webRemoteKindRaw) else {
+                throw CLIError.usage("Invalid --web-remote-kind '\(webRemoteKindRaw)'. Valid: remote_url, remote_browser.")
+            }
+            return parsed
+        }()
+
         switch verb {
         case "list":
             return .machines(.list(json: json))
+        case "discover-devices":
+            return .machines(.discoverDevices(json: json))
         case "path":
             return .machines(.path(json: json))
         case "use":
             guard let rawPlat = positional.first else {
-                throw CLIError.usage("Usage: faber machines use <platform> --mode local_vm|lan_ssh|local_native|host_window_opt_in [--host <alias>] [--vm <name>] [--machine-id <id>] [--json]")
+                throw CLIError.usage("Usage: faber machines use <platform> --mode local_vm|lan_ssh|local_native|physical_device|host_window_opt_in [--host <alias>] [--vm <name>] [--machine-id <id>] [--serial <id>] [--transport usb|wifi_adb|wifi_hdc|devicectl] [--linux-remote-kind remote_lima|bare_metal_ssh] [--web-remote-kind remote_url|remote_browser] [--json]")
             }
             let platform = try faberPlatform(rawPlat)
             guard let modeRaw, let mode = MachineConnectionMode.parse(modeRaw) else {
-                throw CLIError.usage("Option '--mode' is required (local_vm, lan_ssh, local_native, host_window_opt_in).")
+                throw CLIError.usage("Option '--mode' is required (local_vm, lan_ssh, local_native, physical_device, host_window_opt_in).")
             }
             return .machines(.use(
                 platform: platform,
@@ -369,15 +433,18 @@ extension CLIParser {
                 host: host,
                 vmName: vmName,
                 machineId: machineId,
-                device: device,
+                device: deviceSerial ?? device,
+                deviceTransport: parsedTransport,
+                linuxRemoteKind: parsedLinuxRemoteKind,
+                webRemoteKind: parsedWebRemoteKind,
                 json: json
             ))
         case "add":
             guard let id, !id.isEmpty else {
-                throw CLIError.usage("Usage: faber machines add --id <id> --kind local_vm|lan_ssh --platforms <csv> [--host <alias>] [--vm <name>] [--image <ref>] [--virtio <path>] [--notes <text>] [--set-active] [--json]")
+                throw CLIError.usage("Usage: faber machines add --id <id> --kind local_vm|lan_ssh|physical_device|local_simulator|local_browser --platforms <csv> [--host <alias>] [--vm <name>] [--serial <id>] [--transport usb|wifi_adb|wifi_hdc|devicectl] [--linux-remote-kind remote_lima|bare_metal_ssh] [--web-remote-kind remote_url|remote_browser] [--image <ref>] [--virtio <path>] [--notes <text>] [--set-active] [--json]")
             }
             guard let kindRaw, let kind = MachineKind.parse(kindRaw) else {
-                throw CLIError.usage("Option '--kind' is required (local_vm, lan_ssh, local_simulator, local_browser).")
+                throw CLIError.usage("Option '--kind' is required (local_vm, lan_ssh, local_simulator, local_browser, physical_device).")
             }
             guard !platforms.isEmpty else {
                 throw CLIError.usage("Option '--platforms <csv>' is required.")
@@ -389,6 +456,10 @@ extension CLIParser {
                 platforms: platforms,
                 host: host,
                 vmName: vmName,
+                deviceSerial: deviceSerial ?? device,
+                deviceTransport: parsedTransport,
+                linuxRemoteKind: parsedLinuxRemoteKind,
+                webRemoteKind: parsedWebRemoteKind,
                 imageRef: imageRef,
                 virtioDriversPath: virtioDriversPath,
                 vncPort: vncPort,
@@ -429,7 +500,7 @@ extension CLIParser {
                 json: json
             ))
         default:
-            throw CLIError.usage("Unknown machines verb '\(verb)'. Valid: list, use, add, remove, test, provision, path.")
+            throw CLIError.usage("Unknown machines verb '\(verb)'. Valid: list, discover-devices, use, add, remove, test, provision, path.")
         }
     }
 }

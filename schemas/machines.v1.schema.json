@@ -32,10 +32,14 @@
       "properties": {
         "activeMode": {
           "type": "string",
-          "enum": ["local_vm", "lan_ssh", "local_native", "host_window_opt_in"]
+          "enum": ["local_vm", "lan_ssh", "local_native", "physical_device", "host_window_opt_in"]
         },
         "selectedMachineId": { "type": ["string", "null"] },
         "device": { "type": ["string", "null"] },
+        "deviceTransport": {
+          "type": ["string", "null"],
+          "enum": ["usb", "wifi_adb", "wifi_hdc", "devicectl", null]
+        },
         "provision": { "$ref": "#/$defs/provisionSettings" }
       }
     },
@@ -70,7 +74,20 @@
         "name": { "type": "string", "minLength": 1 },
         "kind": {
           "type": "string",
-          "enum": ["local_vm", "lan_ssh", "local_simulator", "local_browser"]
+          "enum": ["local_vm", "lan_ssh", "local_simulator", "local_browser", "physical_device"]
+        },
+        "deviceSerial": { "type": ["string", "null"] },
+        "deviceTransport": {
+          "type": ["string", "null"],
+          "enum": ["usb", "wifi_adb", "wifi_hdc", "devicectl", null]
+        },
+        "linuxRemoteKind": {
+          "type": ["string", "null"],
+          "enum": ["remote_lima", "bare_metal_ssh", null]
+        },
+        "webRemoteKind": {
+          "type": ["string", "null"],
+          "enum": ["remote_url", "remote_browser", null]
         },
         "platforms": {
           "type": "array",

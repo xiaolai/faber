@@ -478,6 +478,48 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
+    public func buildConnectWiFiCommand(endpoint: String, host: String?) throws -> RuntimeCommandSpec {
+        let safe = try AndroidLiveAdapter.validateWiFiEndpoint(endpoint)
+        return try buildHDCCommand(target: nil, args: ["tconn", safe], host: host)
+    }
+
+    public func connectWiFi(endpoint: String, host: String?) throws -> LiveActionReceipt {
+        let spec = try buildConnectWiFiCommand(endpoint: endpoint, host: host)
+        let out = try executor.executeChecked(spec)
+        return LiveActionReceipt(
+            ok: true,
+            platform: .harmony,
+            action: "connect",
+            detail: out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
+            commands: [spec.displayString]
+        )
+    }
+
+    /// Parses `hdc list targets` output into non-emulator physical HarmonyOS targets.
+    public static func parsePhysicalHDCTargets(from stdout: String) -> [DiscoveredPhysicalDevice] {
+        parseHDCTargets(stdout)
+            .filter { !isLocalEmulatorTarget($0) }
+            .map { target in
+                let transport: DeviceTransport = target.contains(":") ? .wifiHDC : .usb
+                return DiscoveredPhysicalDevice(
+                    platform: .harmony,
+                    serial: target,
+                    name: target,
+                    transport: transport,
+                    state: "connected"
+                )
+            }
+    }
+
+    public func discoverPhysicalDevices(host: String?) -> [DiscoveredPhysicalDevice] {
+        guard let spec = try? buildHDCCommand(target: nil, args: ["list", "targets"], host: host),
+              let out = try? executor.execute(spec),
+              out.exitCode == 0 else {
+            return []
+        }
+        return Self.parsePhysicalHDCTargets(from: out.stdoutString)
+    }
+
     public func buildDeepLinkCommand(target: String?, url: String, host: String?) throws -> RuntimeCommandSpec {
         let safeURL = try RuntimeInputSanitizer.validateDeepLink(url)
         return try buildHDCCommand(

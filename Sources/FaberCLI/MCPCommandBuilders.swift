@@ -572,7 +572,7 @@ extension MCPServer {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
             throw MCPDispatchError(
                 "Missing faber_onboard op.",
-                hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
+                hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.discover_devices, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
             )
         }
         let dir = MCPTransport.nonEmptyString(arguments["dir"])
@@ -634,21 +634,29 @@ extension MCPServer {
             ))
         case "machines.list":
             return .machines(.list(json: true))
+        case "machines.discover_devices":
+            return .machines(.discoverDevices(json: true))
         case "machines.use":
             guard let platform else {
                 throw MCPDispatchError("faber_onboard(op='machines.use') requires 'platform'.")
             }
             guard let rawMode = MCPTransport.nonEmptyString(arguments["mode"]),
                   let mode = MachineConnectionMode.parse(rawMode) else {
-                throw MCPDispatchError("faber_onboard(op='machines.use') requires valid 'mode' (local_vm, lan_ssh, local_native, host_window_opt_in).")
+                throw MCPDispatchError("faber_onboard(op='machines.use') requires valid 'mode' (local_vm, lan_ssh, local_native, physical_device, host_window_opt_in).")
             }
+            let deviceTransport = MCPTransport.nonEmptyString(arguments["deviceTransport"]).flatMap(DeviceTransport.parse)
+            let linuxRemoteKind = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]).flatMap(LinuxRemoteKind.parse)
+            let webRemoteKind = MCPTransport.nonEmptyString(arguments["webRemoteKind"]).flatMap(WebRemoteKind.parse)
             return .machines(.use(
                 platform: platform,
                 mode: mode,
                 host: MCPTransport.nonEmptyString(arguments["host"]),
                 vmName: MCPTransport.nonEmptyString(arguments["vmName"]),
                 machineId: MCPTransport.nonEmptyString(arguments["machineId"]),
-                device: MCPTransport.nonEmptyString(arguments["device"]),
+                device: MCPTransport.nonEmptyString(arguments["deviceSerial"] ?? arguments["device"]),
+                deviceTransport: deviceTransport,
+                linuxRemoteKind: linuxRemoteKind,
+                webRemoteKind: webRemoteKind,
                 json: true
             ))
         case "machines.add":
@@ -657,7 +665,7 @@ extension MCPServer {
             }
             guard let rawKind = MCPTransport.nonEmptyString(arguments["machineKind"]),
                   let kind = MachineKind.parse(rawKind) else {
-                throw MCPDispatchError("faber_onboard(op='machines.add') requires valid 'machineKind' (local_vm, lan_ssh, local_simulator, local_browser).")
+                throw MCPDispatchError("faber_onboard(op='machines.add') requires valid 'machineKind' (local_vm, lan_ssh, local_simulator, local_browser, physical_device).")
             }
             let parsedPlatforms: [FaberPlatform]
             if !platformsList.isEmpty {
@@ -667,6 +675,9 @@ extension MCPServer {
             } else {
                 throw MCPDispatchError("faber_onboard(op='machines.add') requires 'platforms' or 'platform'.")
             }
+            let deviceTransport = MCPTransport.nonEmptyString(arguments["deviceTransport"]).flatMap(DeviceTransport.parse)
+            let linuxRemoteKind = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]).flatMap(LinuxRemoteKind.parse)
+            let webRemoteKind = MCPTransport.nonEmptyString(arguments["webRemoteKind"]).flatMap(WebRemoteKind.parse)
             return .machines(.add(
                 id: id,
                 name: MCPTransport.nonEmptyString(arguments["name"]),
@@ -674,6 +685,10 @@ extension MCPServer {
                 platforms: parsedPlatforms,
                 host: MCPTransport.nonEmptyString(arguments["host"]),
                 vmName: MCPTransport.nonEmptyString(arguments["vmName"]),
+                deviceSerial: MCPTransport.nonEmptyString(arguments["deviceSerial"] ?? arguments["device"]),
+                deviceTransport: deviceTransport,
+                linuxRemoteKind: linuxRemoteKind,
+                webRemoteKind: webRemoteKind,
                 imageRef: MCPTransport.nonEmptyString(arguments["imageRef"]),
                 virtioDriversPath: MCPTransport.nonEmptyString(arguments["virtioDriversPath"]),
                 vncPort: MCPTransport.intArg(arguments["vncPort"]),

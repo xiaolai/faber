@@ -115,9 +115,17 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             command = macCommand
             scale = 1 // The guest explicitly sizes the stream to display points.
         case .linux:
-            command = try LinuxLiveAdapter().buildHeadlessCaptureCommand(
-                instance: lima(session), waylandDisplay: session.metadata["waylandDisplay"],
-                host: remoteHost(session), logicalSize: true)
+            if let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
+                command = try LinuxLiveAdapter().buildBareMetalCaptureCommand(
+                    waylandDisplay: session.metadata["waylandDisplay"],
+                    host: host,
+                    logicalSize: true
+                )
+            } else {
+                command = try LinuxLiveAdapter().buildHeadlessCaptureCommand(
+                    instance: lima(session), waylandDisplay: session.metadata["waylandDisplay"],
+                    host: remoteHost(session), logicalSize: true)
+            }
             scale = 1 // grim -s 1 matches AT-SPI layout coordinates.
         case .windows:
             if let warmPNG = tryWindowsWarmCapture(session) {
@@ -176,8 +184,15 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             }
             scale = 1
         case .linux:
-            let command = try LinuxLiveAdapter().buildAXTreeCommand(
-                instance: lima(session), process: process, title: title, maxDepth: 16, host: remoteHost(session))
+            let command: RuntimeCommandSpec
+            if let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
+                command = try LinuxLiveAdapter().buildBareMetalAXTreeCommand(
+                    process: process, title: title, maxDepth: 16, host: host
+                )
+            } else {
+                command = try LinuxLiveAdapter().buildAXTreeCommand(
+                    instance: lima(session), process: process, title: title, maxDepth: 16, host: remoteHost(session))
+            }
             root = try LinuxLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
             scale = 1
             // The guest synthesizes a desktop container in multi-app mode.
@@ -215,11 +230,15 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         case .macos:
             command = try mac(session, ["logs"] + bundleArguments(session))
         case .linux:
-            let journal = try RuntimeCommandSpec(executable: "limactl", arguments: [
-                "shell", lima(session), "--", "journalctl", "--user", "--no-pager", "--no-hostname",
-                "--output=short-iso-precise", "--lines=2000", "--quiet"
-            ])
-            command = try SSHCommandBuilder.wrap(journal, host: remoteHost(session))
+            if let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
+                command = try LinuxLiveAdapter().buildBareMetalLogsCommand(host: host)
+            } else {
+                let journal = try RuntimeCommandSpec(executable: "limactl", arguments: [
+                    "shell", lima(session), "--", "journalctl", "--user", "--no-pager", "--no-hostname",
+                    "--output=short-iso-precise", "--lines=2000", "--quiet"
+                ])
+                command = try SSHCommandBuilder.wrap(journal, host: remoteHost(session))
+            }
         case .windows:
             let target = try windows(session)
             command = try WindowsLiveAdapter().buildAgentCommand(
@@ -246,8 +265,14 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             let payload = try macInput(action)
             command = try mac(session, ["input", payload] + bundleArguments(session))
         case .linux:
-            command = try LinuxLiveAdapter().buildInputCommand(
-                instance: lima(session), action: scaled(mappedAction, by: 1), host: remoteHost(session))
+            if let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
+                command = try LinuxLiveAdapter().buildBareMetalInputCommand(
+                    action: scaled(mappedAction, by: 1), host: host
+                )
+            } else {
+                command = try LinuxLiveAdapter().buildInputCommand(
+                    instance: lima(session), action: scaled(mappedAction, by: 1), host: remoteHost(session))
+            }
         case .windows:
             if try tryWindowsWarmSend(mappedAction, session: session) {
                 return

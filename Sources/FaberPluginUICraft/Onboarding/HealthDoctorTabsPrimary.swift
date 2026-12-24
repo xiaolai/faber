@@ -343,6 +343,17 @@ struct HealthLocalVMsTabView: View {
                             .foregroundStyle(.secondary)
                     }
                     Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
+                    Button {
+                        Task { await healthModel.scanPhysicalDevices() }
+                    } label: {
+                        Label(
+                            healthModel.isScanningPhones ? "Scanning Phones…" : "Scan Phones",
+                            systemImage: "iphone.radiowaves.left.and.right"
+                        )
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(healthModel.isScanningPhones)
                     if let free = healthModel.doctorReport?.layers?.localVmsAndEmulators?.diskFreeBytes {
                         Text("Disk Free: \(HealthDoctorModel.formatBytes(free))")
                             .font(.caption.monospacedDigit())
@@ -400,12 +411,20 @@ struct HealthLocalVMsTabView: View {
                         HealthStatusBadge(label: HealthDoctorModel.humanStatusLabel(statusRaw), tone: tone)
                         if pCfg.activeMode == .lanSSH {
                             HealthStatusBadge(label: "LAN SSH", tone: .remote)
+                        } else if pCfg.activeMode == .physicalDevice {
+                            HealthStatusBadge(label: "Physical Device", tone: .ready)
                         } else if pCfg.activeMode == .hostWindowOptIn {
                             HealthStatusBadge(label: "Opt-In Override", tone: .warning)
                         }
                     }
 
-                    if let selected = healthModel.machinesDocument.selectedMachine(for: platform),
+                    if pCfg.activeMode == .physicalDevice {
+                        let serial = healthModel.machinesDocument.resolvedDeviceSerial(for: platform) ?? "unselected"
+                        let tr = healthModel.machinesDocument.resolvedDeviceTransport(for: platform)?.displayTitle ?? "USB"
+                        Text("Active device: \(serial) · \(tr)")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if let selected = healthModel.machinesDocument.selectedMachine(for: platform),
                        pCfg.activeMode == .lanSSH {
                         Text("Active LAN host: \(selected.host ?? selected.name)\(selected.helperVersion.map { " · Helper v\($0)" } ?? "")")
                             .font(.caption)
@@ -487,6 +506,91 @@ struct HealthLocalVMsTabView: View {
                     Color.orange.opacity(HealthDoctorMetrics.warningBannerOpacity),
                     in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
                 )
+            }
+
+            if pCfg.activeMode == .physicalDevice && (platform == .ios || platform == .android || platform == .harmony) {
+                let discovered = healthModel.physicalDevices(for: platform)
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Text("Physical Device")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if discovered.isEmpty {
+                        Text("No devices scanned yet — connect USB/Wi-Fi and click Scan Phones.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker(
+                            "Device Serial",
+                            selection: Binding<String>(
+                                get: { healthModel.machinesDocument.resolvedDeviceSerial(for: platform) ?? discovered.first?.serial ?? "" },
+                                set: { serial in
+                                    let picked = discovered.first { $0.serial == serial }
+                                    healthModel.setPlatformMode(
+                                        platform,
+                                        mode: .physicalDevice,
+                                        device: serial,
+                                        deviceTransport: picked?.transport
+                                    )
+                                }
+                            )
+                        ) {
+                            ForEach(discovered) { dev in
+                                Text("\(dev.name) (\(dev.serial) · \(dev.transport.displayTitle))").tag(dev.serial)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: HealthDoctorMetrics.subkindPickerWidth)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if pCfg.activeMode == .lanSSH && platform == .linux {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Text("Linux Remote Kind")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        "Linux Remote Kind",
+                        selection: Binding<LinuxRemoteKind>(
+                            get: { healthModel.machinesDocument.resolvedLinuxRemoteKind() ?? .remoteLima },
+                            set: { kind in
+                                healthModel.setPlatformMode(.linux, mode: .lanSSH, linuxRemoteKind: kind)
+                            }
+                        )
+                    ) {
+                        ForEach(LinuxRemoteKind.allCases, id: \.self) { kind in
+                            Text(kind.displayTitle).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: HealthDoctorMetrics.subkindPickerWidth)
+                    Spacer(minLength: 0)
+                }
+            }
+
+            if pCfg.activeMode == .lanSSH && platform == .web {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Text("Web Remote Kind")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker(
+                        "Web Remote Kind",
+                        selection: Binding<WebRemoteKind>(
+                            get: { healthModel.machinesDocument.resolvedWebRemoteKind() ?? .remoteBrowser },
+                            set: { kind in
+                                healthModel.setPlatformMode(.web, mode: .lanSSH, webRemoteKind: kind)
+                            }
+                        )
+                    ) {
+                        ForEach(WebRemoteKind.allCases, id: \.self) { kind in
+                            Text(kind.displayTitle).tag(kind)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: HealthDoctorMetrics.subkindPickerWidth)
+                    Spacer(minLength: 0)
+                }
             }
 
             if pCfg.activeMode == .lanSSH && lanCandidates.count > 1 {
@@ -917,6 +1021,34 @@ struct HealthLANHelpersTabView: View {
                         }
                     }
                 }
+                if healthModel.newMachinePlatforms.contains(.linux) {
+                    GridRow {
+                        Text("Linux Remote Mode")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker("Linux Remote Mode", selection: $healthModel.newMachineLinuxRemoteKind) {
+                            ForEach(LinuxRemoteKind.allCases, id: \.self) { kind in
+                                Text(kind.displayTitle).tag(kind)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: HealthDoctorMetrics.subkindPickerWidth, alignment: .leading)
+                    }
+                }
+                if healthModel.newMachinePlatforms.contains(.web) {
+                    GridRow {
+                        Text("Web Remote Mode")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Picker("Web Remote Mode", selection: $healthModel.newMachineWebRemoteKind) {
+                            ForEach(WebRemoteKind.allCases, id: \.self) { kind in
+                                Text(kind.displayTitle).tag(kind)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: HealthDoctorMetrics.subkindPickerWidth, alignment: .leading)
+                    }
+                }
                 GridRow {
                     Text("Notes")
                         .font(.caption)
@@ -1006,13 +1138,14 @@ struct HealthLANHelpersTabView: View {
                             HStack(spacing: HealthDoctorMetrics.spaceSM) {
                                 Text(machine.name)
                                     .font(.callout.weight(.semibold))
+                                    .lineLimit(HealthDoctorMetrics.singleLine)
                                 if !activePlatforms.isEmpty {
                                     HealthStatusBadge(label: "Active", tone: .ready)
                                 }
                                 if let status = machine.lastTestStatus, !status.isEmpty {
                                     HealthStatusBadge(
-                                        label: status.replacingOccurrences(of: "_", with: " ").capitalized,
-                                        tone: status == "reachable" || status == "ready" ? .ready : .warning
+                                        label: Self.humanMachineTestStatus(status),
+                                        tone: Self.machineTestStatusTone(status)
                                     )
                                 }
                                 if let helper = machine.helperVersion {
@@ -1021,9 +1154,10 @@ struct HealthLANHelpersTabView: View {
                                         .foregroundStyle(.secondary)
                                 }
                             }
-                            Text((machine.host ?? machine.id) + " · " + machine.platforms.map(\.displayTitle).joined(separator: ", "))
+                            Text(Self.machineSubtitle(machine))
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
+                                .lineLimit(HealthDoctorMetrics.singleLine)
                         }
                         Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
 
@@ -1044,6 +1178,22 @@ struct HealthLANHelpersTabView: View {
                             ForEach(machine.platforms, id: \.rawValue) { plat in
                                 Button("Use for \(plat.displayTitle)") {
                                     healthModel.setPlatformMode(plat, mode: .lanSSH, machineId: machine.id)
+                                }
+                            }
+                            if machine.platforms.contains(.linux) {
+                                Divider()
+                                ForEach(LinuxRemoteKind.allCases, id: \.self) { kind in
+                                    Button("Linux: \(kind.displayTitle)") {
+                                        healthModel.setPlatformMode(.linux, mode: .lanSSH, machineId: machine.id, linuxRemoteKind: kind)
+                                    }
+                                }
+                            }
+                            if machine.platforms.contains(.web) {
+                                Divider()
+                                ForEach(WebRemoteKind.allCases, id: \.self) { kind in
+                                    Button("Web: \(kind.displayTitle)") {
+                                        healthModel.setPlatformMode(.web, mode: .lanSSH, machineId: machine.id, webRemoteKind: kind)
+                                    }
                                 }
                             }
                         }
@@ -1068,5 +1218,37 @@ struct HealthLANHelpersTabView: View {
             Color.primary.opacity(HealthDoctorMetrics.cardFillOpacity),
             in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusMD, style: .continuous)
         )
+    }
+
+    private static func humanMachineTestStatus(_ raw: String) -> String {
+        switch raw {
+        case "reachable": "Reachable"
+        case "ready": "Ready"
+        case "connected": "Connected"
+        case "bare_metal_ssh_ready": "Bare-Metal SSH Ready"
+        case "remote_url_ready": "Remote URL Ready"
+        case "tool_ready": "Tool Ready"
+        default: raw.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    private static func machineTestStatusTone(_ raw: String) -> QuickCheckTone {
+        switch raw {
+        case "reachable", "ready", "connected", "bare_metal_ssh_ready", "remote_url_ready", "tool_ready":
+            .ready
+        default:
+            .warning
+        }
+    }
+
+    private static func machineSubtitle(_ machine: MachineEntry) -> String {
+        var parts = [machine.host ?? machine.id, machine.platforms.map(\.displayTitle).joined(separator: ", ")]
+        if let linuxKind = machine.linuxRemoteKind, machine.platforms.contains(.linux) {
+            parts.append(linuxKind.displayTitle)
+        }
+        if let webKind = machine.webRemoteKind, machine.platforms.contains(.web) {
+            parts.append(webKind.displayTitle)
+        }
+        return parts.joined(separator: " · ")
     }
 }

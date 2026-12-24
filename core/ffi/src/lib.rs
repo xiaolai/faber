@@ -8,6 +8,7 @@ mod document_abi;
 mod history;
 mod manifest_abi;
 mod rebaseline_t2;
+mod connection_matrix;
 mod stage_mock;
 mod review;
 #[path = "scheduling.rs"]
@@ -25,6 +26,8 @@ pub use faber_evidence_lattice;
 pub use faber_icon;
 pub use faber_parity;
 pub use faber_plugin_trust;
+pub use connection_matrix::*;
+pub use faber_connection_matrix;
 pub use faber_stage_mock;
 pub use faber_policy;
 pub use faber_project;
