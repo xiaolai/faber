@@ -292,6 +292,10 @@ struct DoctorV2AndOnboardingTests {
         #expect(fixed.fixesApplied.contains { $0.id == "clear-temp-workbench-state" && $0.applied })
         #expect(fixed.fixesApplied.contains { $0.id == "preserve-active-daemon-ledger" && $0.applied })
         #expect(!FileManager.default.fileExists(atPath: stateURL.path))
+
+        let deep = try doctor.diagnose(DoctorOptions(platform: .web, deep: true, fix: false))
+        #expect(deep.platforms.count == 1)
+        #expect(deep.platforms[0].platform == .web)
     }
 
     @Test("RuntimeDoctor.diagnose(fix: true, deep: true) skips writer.lock cleanly when external lease is held")
@@ -311,8 +315,20 @@ struct DoctorV2AndOnboardingTests {
         let deepFallback = try doctor.diagnose(DoctorOptions(platform: .web, deep: true, fix: false))
         #expect(deepFallback.findings.contains("daemon.writer_lease_held"))
 
+        let allCases: [SQLiteLedger.Failure] = [
+            .sqlite("database is locked"),
+            .invalidSession,
+            .corruptRecord,
+            .readOnly,
+            .writerLeaseHeld(path: paths.databaseURL.path),
+        ]
+        for failure in allCases {
+            let localized = failure.localizedDescription
+            #expect(!localized.isEmpty)
+            #expect(!localized.contains("couldn't be completed"))
+            #expect(!localized.contains("SQLiteLedger.Failure error"))
+        }
         let desc = SQLiteLedger.Failure.writerLeaseHeld(path: paths.databaseURL.path).localizedDescription
-        #expect(!desc.contains("couldn't be completed"))
         #expect(desc.contains("writer lease"))
         let catalog = FaberErrorCatalog.describe(SQLiteLedger.Failure.writerLeaseHeld(path: paths.databaseURL.path))
         #expect(catalog.code == "WRITER_LEASE_HELD")

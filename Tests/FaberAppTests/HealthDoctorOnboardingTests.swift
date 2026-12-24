@@ -362,6 +362,10 @@ struct HealthDoctorOnboardingTests {
         await model.runSafeFixes()
         #expect(model.errorMessage == nil)
         #expect(model.doctorReport?.fixesApplied.contains { $0.id == "preserve-active-daemon-ledger" && $0.applied } == true)
+
+        await model.verifyPlatform(.web)
+        #expect(model.errorMessage == nil)
+        #expect(model.doctorReport?.platforms.contains { $0.platform == .web } == true)
     }
 
     @Test("HealthDoctorModel routes thrown Errors through FaberErrorCatalog in plain English")
