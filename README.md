@@ -1,124 +1,153 @@
-# Faber Review
+# Faber
 
-*A workbench for producers*
+**Native UI verification, live review, icon studio, and rapid native UX mocking — built CLI- and MCP-first for AI agents and founders.**
 
-Review a changing PNG, compare one page in three browsers, or inspect native clients in isolated guests. Pin a note to the version you saw. An agent can read it through the CLI or MCP and deliver a revision for review.
+Faber lets AI coding agents and humans inspect, compare, audit, mock, and verify real native applications across **7 target platforms** — **macOS, iOS, Android, Windows 11, Linux (GTK4/Libadwaita & KDE/Kirigami), HarmonyOS NEXT, and Web** — without hijacking your active desktop.
 
-## Install and update
+- **~99% AI-Agent Traffic:** Headless `faberd` daemon, `--json` CLI, and a locked **19-tool MCP server** (`faber mcp`) with deterministic receipts, bounded deltas, and warm guest helpers.
+- **~1% Founder Control Glass (`Faber.app`):** Pure declarative SwiftUI macOS 26/27 app for visual A/B review, frozen-frame pinning (`⇧⌘A`), Icon Studio, Faber Stage (`⌘6`), and 1-page **Onboarding & Health (`⇧⌘D`)**.
 
-Faber Review includes Icon Studio in the same app and uses direct distribution only. The Mac App Store is outside the Review release and acceptance process.
+---
 
-Faber requires an Apple silicon Mac running macOS 26 or later. Homebrew installs the signed, notarized app, `faber` and `faberd`.
+## Install & Update
+
+Requires an **Apple silicon Mac running macOS 26 (Tahoe) or later**. Distributed directly via signed, notarized DMG, Homebrew Cask, and Sparkle.
 
 ```sh
 brew install --cask xiaolai/tap/faber
 ```
 
-**Upgrading from 0.3.x** — The app identifier changed to `review.faber.app`. Close active previews, quit Faber and run `brew upgrade --cask xiaolai/tap/faber` once for existing cask installations. If you installed manually, move the old app out of Applications before installing the cask. Check `which -a faber faberd` for older copies on your path.
+This installs `/Applications/Faber.app`, the `faber` CLI, and the `faberd` background daemon.
 
-Starting with 0.4.0 build 11, use **Check for Updates** in Faber. Sparkle checks a signed feed. Choose **Update & Restart** when your sessions and guests are idle. To manage upgrades through Homebrew instead, use `brew upgrade --cask --greedy xiaolai/tap/faber`.
+- **In-app updates (Sparkle):** Choose **Check for Updates** in `Faber.app`. Faber verifies the Ed25519 signature and SHA-256 checksum, coordinates a daemon-safe atomic swap, and restarts cleanly.
+- **Homebrew updates:** `brew upgrade --cask --greedy xiaolai/tap/faber`
 
-[Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Release process](docs/RELEASING.md)
+[Support](SUPPORT.md) · [Privacy](PRIVACY.md) · [Architecture](docs/ARCHITECTURE.md) · [Release Process](docs/RELEASING.md)
 
 ---
 
-## Unified Engine
+## Quick Start (Human & Agent)
 
-### Remote desktops
+### 1. Onboard Your Machine (Zero Manual JSON Editing)
 
-Faber Review uses QEMU with Apple Hypervisor Framework (HVF) for new managed Windows 11 ARM64, GNOME Shell and KDE Plasma desktops. Lima manages Linux guest disks and startup. The embedded display and macOS Screen Sharing use separate private QEMU VNC endpoints. Keep older VZ guest disks intact. They need a separate QEMU guest for this handoff.
+Faber stores all local VM provision settings and paired LAN machines in one centralized, atomic `0600` config file: **`~/.faber/machines.json`**.
 
-Use the embedded view for direct input and annotations. To open a running local guest in a separate window, choose **Open in Screen Sharing** from its context menu. Enter the temporary code in Screen Sharing with **Remember password** unchecked. Keep the sheet open during the connection. Disconnect before annotating.
-
-Choose **Connect to Machine…** to open an existing VNC server on a computer you own. Enter its computer name or IP address and VNC port. Authentication stays in macOS Screen Sharing. This opens an external viewer and does not enroll the computer as a managed VM or an inspection target. Use a trusted network or a protected tunnel.
+- **In `Faber.app`:** Open **Setup & Health** from the toolbar or press **`⇧⌘D`** (`Onboarding & Health…`) to view 5-layer readiness, switch any platform between **Local VM / Native** and **LAN Machine (SSH)**, scan Bonjour / `~/.ssh/config` / Tailscale peers, configure optional local/cloud AI providers, or inspect & repair `faber.yaml`.
+- **In CLI / AI Agents:**
 
 ```sh
-faber screen-sharing --host workstation.local --port 5900 --json
-faber screen-sharing --guest windows --name faber-windows --json
+# Fast 5-layer health & readiness report (daemon, local VMs, LAN/SSH, AI, project)
+faber doctor --json
+faber doctor --fix --json
+
+# Guided, non-interactive onboarding (detect-before-download; never forces 15 GB VMs)
+faber onboard status --json
+faber onboard apply --dir /path/to/repo --auto-accept-local --skip-downloads --fix-safe --json
+
+# Inspect, switch, add, test, or provision local VMs and LAN machines
+faber machines list --json
+faber machines use macos --mode lan_ssh --host my-mac-mini --json
+faber machines test macos --json
+faber machines provision linux --dry-run --json
 ```
 
-Guest sharing requires a foreground terminal. For a guest already running in a Review session, also pass its current `--session` and `--epoch`. The one-time code appears only on the terminal. JSON for a physical machine reports application launch only.
+### 2. Inspect a Project or Review a PNG
 
-### Compare GNOME and KDE
+Open any project with a `faber.yaml` (or let `faber onboard project --dir <repo> --dry-run --json` auto-discover targets and propose repairs), or open a standalone PNG via **File → Open Project or PNG… (`⌘O`)** to watch revisions and pin structured notes back to your agent.
 
-The Direct build can run Mochie’s GTK and Kirigami clients side by side in separate local Linux guests. [Set up both previews](examples/linux-desktops.md), apply the same scene, and pin feedback to one client. New guests run GNOME Shell and Plasma on virtual displays. Check the observed desktop to distinguish them from legacy Sway sessions.
+```sh
+# Discover and preview project targets without mutating faber.yaml
+faber onboard project --dir /path/to/repo --dry-run --json
 
-### Review a PNG
+# Run static HIG & conformance audit
+faber audit --dir /path/to/repo --json
 
-Use **File → Open Project or PNG…** (⌘O) to watch a single PNG in Focus. Faber previews the file locally. A matching daemon stores versions and shares that file’s review with local clients of the same profile. Click the image to pin a note. Press ⌘Return to save it against the version you were viewing. **Show Latest** catches up after an edit. Use **Remove Access** to end the grant.
-
-Agents can discover the contract offline with `faber review describe --json`. The [PNG walkthrough](examples/review-png.md) covers the command line, MCP, and the difference between reported delivery and a file Faber has actually observed. No project or VM is needed.
-
-### Icon Smith (`FaberCore`, `FaberApp/IconStudio`, `faber`)
-Authors a single layered icon source document (native Apple `.icon` bundle + `faber.json`) and compiles pixel-accurate, HIG-compliant icons for every major platform:
-- **Apple:** macOS 26/27 `.icon` (Liquid Glass) → `Assets.car` via `xcrun actool`, iOS/iPadOS/watchOS `.appiconset`, `MenuBarIcon.imageset` (`@1x/@2x/@3x` + 18pt PDF), and `.icns` (via `iconutil`)
-- **Android:** Adaptive Icons (`mipmap-*/`, foreground/background/monochrome)
-- **Windows:** Multi-resolution `.ico` and MSIX / Fluent 2 assets
-- **Linux:** Freedesktop `hicolor` PNG ladder + scalable SVG
-- **HarmonyOS NEXT:** Layered foreground/background resources
-- **Web / PWA:** `favicon.ico`, `apple-touch-icon.png`, and `manifest.webmanifest`
-
-### Living Spec Registry & 21-Scar Conformance Gate (`FaberSpecRegistry`, `FaberConformance`, `conformance/`)
-Enforces native platform fidelity across 7 target OS families (macOS, iOS/iPadOS, Android, Windows 11, Linux GTK4/Libadwaita, HarmonyOS NEXT, and Modern Web):
-- **21-Scar Conformance Gate (`conformance/gate.py`):** Hybrid `tree-sitter` AST + structural analyzer catching cross-platform anti-patterns, Apple HIG violations, hardcoded colors/radii, and regressions via ratchet baselines
-- **Structured-SDK Spec Harvester (`conformance/harvest.py`):** Read-only drift detector comparing `.swiftinterface`, `.gir`, Maven metadata, and MDN BCD against `stacks/*/pins.lock.json` without ever auto-mutating lockfiles
-
-### CLI-First Multi-OS Live Verifier & Operate Workbench (`FaberRuntime`, `FaberDaemonCore`, `FaberCLI`, `tools/`)
-Runs, captures, inspects, diffs, and grades real native apps across local and remote OS targets:
-- **Live Adapters & Guest Agents:** macOS (`Virtualization.framework` + `tools/faber-macos-guest`), iOS Simulator (`simctl`), Android Emulator (`adb`), Linux desktops (Lima / QEMU + HVF / Wayland), Windows 11 (`tools/faber-win-agent`, `tools/faber-win-agent-ps`), HarmonyOS (`tools/faber-oh-capture`), and Web (`playwright` / headless)
-- **CLI-First Workflows:** `faber target`, `faber app`, `faber inspect`, `faber act`, `faber matrix`, `faber hig`, `faber pins`, `faber gate`, `faber audit`, `faber diff`, `faber baseline`, `faber contact-sheet`, `faber spec`, and `faber mcp`
+# Start the 19-tool MCP server for AI agents (Antigravity, Codex, Claude, Cursor)
+faber mcp
+```
 
 ---
 
-## Package Targets
+## Core Capabilities
 
-| Target | Role |
-| --- | --- |
-| `FaberSpecRegistry` | Canonical platform specs, stack lock pins (`stacks/`), and SDK freshness auditor |
-| `FaberProtocol` | Wire protocol types, manifest/route schemas, and JSON-RPC contracts |
-| `FaberConformance` | Swift bridge to `conformance/` 21-scar gate, provenance ledger, and grading reports |
-| `FaberRuntime` | Live OS adapters, capture drivers, perceptual diff engine, and remote runner registry |
-| `FaberDaemonCore` | Persistent `faberd` session ledger, media hub, checkpointing, and RPC services |
-| `FaberDaemon` | `faberd` background daemon executable |
-| `FaberCore` | Icon document model, layer normalizer, compositor, and 6-platform icon compilers |
-| `FaberCLI` | Headless `faber` CLI & MCP server for agents, Makefiles, and CI/CD pipelines |
-| `FaberApp` | Pure SwiftUI macOS 26/27 Studio (`@main struct FaberApp: App`, Decision `#210`) |
+### 1. Live Multi-OS Workbench & Warm Guest Helpers
+Runs, captures, inspects, diffs, and drives real native apps across local isolated VMs and LAN machines while keeping your host desktop untouched by default:
+
+- **Local-First Isolation:** macOS (Tart / `Virtualization.framework`), iOS (`simctl`), Android (Emulator / `adb`), Linux (Lima / QEMU+HVF GNOME & KDE), Windows 11 ARM64 (QEMU+HVF), HarmonyOS NEXT (DevEco / `hdc`), and Web (Playwright Chromium/WebKit).
+- **LAN / Remote Offload & Screen Sharing:** Pair existing Macs, Linux boxes, or Windows machines over `BatchMode=yes` SSH (`faber onboard pair`, `faber machines`), or open an interactive view via `faber screen-sharing`.
+- **Persistent Warm Guest Helpers:** `faber-macos-guest --serve`, `faber-win-agent serve` (C# / PowerShell), and multiplexed `adb`/`hdc` shell pools eliminate cold-spawn latency across agent loops.
+- **Freeze & Pin (`⇧⌘A`):** Freeze any live frame, drop rational-coordinate pins bound to the exact observed version, and route structured feedback back to an agent.
+
+### 2. Faber Stage — Instant Native UX/UI Mocking (`⌘6`)
+Rapidly mock native macOS UX/UI with **100% real SwiftUI & Liquid Glass controls** — zero HTML and zero fake wireframes:
+
+- **`stage.mock.v1` Declarative Native Screens:** Define A/B/C layout variants in JSON/YAML, validate them through the formally proved `core/stage-mock` Rust kernel, and render crisp `@2x` native Light / Dark / CJK previews in under a second.
+- **Deterministic SwiftUI Codegen:** Export any winning variant directly to clean, token-compliant, compilable SwiftUI source (`faber stage export`).
+- **Sandboxed Single-File Hot-Swap:** Preview standalone SwiftUI views safely under `sandbox-exec` (`faber stage hot-swap <View.swift> --trust-local-swift`).
+
+```sh
+faber stage validate examples/stage-demos/faber-health-studio.mock.json --json
+faber stage export examples/stage-demos/faber-health-studio.mock.json --variant C --out View.swift --json
+```
+
+### 3. Icon Studio (6-Platform Native Icon Compiler)
+Authors a single layered icon source document (`.icon` bundle + `faber.json`) and compiles pixel-accurate, HIG-compliant icons for every platform:
+
+- **Apple:** macOS 26/27 `.icon` (Liquid Glass) → `Assets.car` via `xcrun actool`, iOS/iPadOS/watchOS `.appiconset`, `MenuBarIcon.imageset`, and `.icns`.
+- **Android:** Adaptive Icons (`mipmap-*/`, foreground/background/monochrome).
+- **Windows:** Multi-resolution `.ico` & MSIX / Fluent 2 assets.
+- **Linux:** Freedesktop `hicolor` PNG ladder + SVG.
+- **HarmonyOS NEXT:** Layered foreground/background resources.
+- **Web / PWA:** `favicon.ico`, `apple-touch-icon.png`, and `manifest.webmanifest`.
+
+### 4. Conformance Gate, Behavioral Parity & `blade.v1` Bus
+- **Cross-Platform HIG & Scar Gate (`conformance/`):** Structural & `tree-sitter` AST checks enforcing platform-native rules, strict design tokens, and ratchet baselines (`faber audit`, `faber gate`).
+- **Behavioral Parity & Fault-Injection Gate:** `faber smoke --behavioral-parity --json` runs 5 cross-platform pilot journeys and 10 fault-injection fixtures (`5/5 FAIL` on real app faults, `5/5 INCONCLUSIVE` on infra noise).
+- **Out-of-Process `blade.v1` Verifiers:** Attach domain-specific stdio verifiers (see `examples/custom-blade` and `conformance/blades/stage_mock`) behind a single fail-closed admission gate without recompiling `Faber.app`.
+- **Living Spec Registry (`stacks/`):** Read-only SDK drift detection comparing `.swiftinterface`, `.gir`, Maven metadata, and MDN BCD against pinned lockfiles (`faber spec check-freshness`).
 
 ---
 
-## Build from source
+## Architecture Overview
 
-All builds require a recent stable Rust toolchain with Cargo on the build machine. The [Rust workspace](docs/RUST-CORE.md) links statically into the Swift host. The [model verification workflow](verification/README.md) runs separately. Users need neither toolchain.
+Faber splits deterministic logic and host integration cleanly across **acyclic Rust crates** (`core/`, `runtime/`) and **modular Swift packages** (`Sources/`):
 
-```bash
-# Exercise SwiftPM plugin and packaged builds with the same Rust core
-swift test
-bash scripts/with-rust.sh test
-bash scripts/check-review-core.sh
+| Layer | Modules | Responsibility |
+| --- | --- | --- |
+| **Rust Core (`core/`, `runtime/`)** | `anchor`, `blade-abi`, `conformance`, `evidence`, `icon`, `parity`, `policy`, `project`, `review`, `stage-mock`, `visual`, `workbench`, `ffi`, `review-shm` | Zero-float formally proved decision kernels (`<100` coarse C-ABI ops in single `core/ffi`), `loom`/`miri`-verified shared-memory ring buffer, icon compositor, and policy evaluators. |
+| **Protocol & Environment** | `FaberSpecRegistry`, `FaberProtocol`, `FaberCore`, `FaberRust`, `FaberShm` | Single `FaberEnvironment` path authority, `SafeSubprocess`, `AtomicLockedJSONStore`, `FaberVersion`, `FaberErrorCatalog`, `MachinesConfigDocument`, and `DoctorReport` v2. |
+| **Runtime & Daemon** | `FaberRuntime`, `FaberDaemonCore`, `FaberDaemon`, `FaberConformance` | Live OS adapters, warm guest pools, LAN discovery & Keychain-backed AI probes, single-writer `SQLiteLedger`, O(1) `<1 ms` `daemon.health`, and `faberd` JSON-RPC/media server. |
+| **CLI & MCP** | `FaberCLI` | Headless `faber` CLI (`doctor`, `onboard`, `machines`, `stage`, `target`, `app`, `inspect`, `act`, `audit`, `gate`, `icon`, `review`, `smoke`, `spec`) and locked **19-tool MCP server** (`faber_onboard`, `faber_doctor`, `faber_target`, etc.). |
+| **macOS Studio UI** | `FaberApp`, `FaberPluginHostUI`, `FaberPluginUICraft`, `FaberPluginIconStudio`, `FaberPluginConformance`, `FaberStage` | Pure declarative SwiftUI macOS 26/27 app (`@main struct FaberApp: App`) with isolated 1st-party module lenses (`Workbench`, `Icon Studio`, `Stage`, `Onboarding & Health`). |
 
-# Run Python conformance & capture driver test suite
+---
+
+## Build & Verify From Source
+
+Building from source requires **Xcode / Swift 6+** and a **stable Rust toolchain (`cargo`)**. End users installing via Homebrew or DMG need neither.
+
+```sh
+# 1. Run Rust workspace tests (core + review-shm runtime)
+cargo test --workspace --manifest-path core/Cargo.toml
+cargo test --workspace --manifest-path runtime/Cargo.toml
+
+# 2. Run Swift tests with zero-home-drift verification (ensures tests never touch ~/.faber)
+python3 scripts/check-zero-home-drift.py ./scripts/with-rust.sh test
+
+# 3. Run boundary, migration, and Python conformance gates
+python3 scripts/check-core-boundaries.py
+python3 scripts/audit-core-migration.py --require-complete
 pytest conformance/tests -q
 
-# Build & install local ~/Applications/Faber.app + ~/.local/bin/faber
-./scripts/build-app.sh
-
-# Inspect CLI commands & live runners
-faber --help
-faber live runners --json
+# 4. Build & install locally to /Applications/Faber.app + ~/.local/bin/faber*
+./scripts/install-local.sh --stable --force
 ```
 
 ---
 
-## Architecture & Packaging
+## Guides & Reference Docs
 
-- [Capture the macOS export sheet from a manifest](examples/export-sheet.md)
-- [Review one live page side by side in three browsers and pin evidence](examples/web-parity.md)
-- [Compare two local builds in Safari, Chrome and Firefox](examples/web-matrix.md)
-- The cask stays on the last pinned release until the final public DMG matches the local copy. After publication, run `scripts/pin-cask.sh /absolute/path/to/Faber-<version>-arm64.dmg` with the release filename.
-
-- [Guest capacity, checkpoints and memory pressure](docs/RESOURCE-GOVERNOR.md)
-- [Runtime doctor and verified fallbacks](docs/RUNTIME-DOCTOR.md)
-- [Project eras and reproducible guideline releases](docs/GUIDELINES-LOCK.md)
-- Architecture overview: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- Entitlements & distribution templates: `packaging/FaberDirect.entitlements`, `packaging/faber.rb`, `packaging/review.faber.daemon.plist`, `packaging/review.faber.radar.plist`, `packaging/review.faber.harvest.plist`
-- CI & monthly spec drift workflows: `.github/workflows/ci.yml`, `.github/workflows/spec-harvest.yml`
+- [Architecture Overview](docs/ARCHITECTURE.md) · [Rust Core](docs/RUST-CORE.md) · [Formal Verification (`verification/`)](verification/README.md)
+- [Runtime Doctor & Fallbacks](docs/RUNTIME-DOCTOR.md) · [Resource Governor](docs/RESOURCE-GOVERNOR.md) · [Guidelines Lock](docs/GUIDELINES-LOCK.md)
+- [Mobile Provisioning](docs/MOBILE-PROVISIONING.md) · [Linux Desktop Acceptance](docs/LINUX-DESKTOP-ACCEPTANCE.md) · [Release Process](docs/RELEASING.md)
+- **Walkthroughs:** [Review a PNG](examples/review-png.md) · [Web Parity](examples/web-parity.md) · [Web Matrix](examples/web-matrix.md) · [Linux Desktops](examples/linux-desktops.md) · [macOS Export Sheet](examples/export-sheet.md)
