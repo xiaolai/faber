@@ -62,14 +62,18 @@ def _load_stage_doc(path: Path) -> Dict[str, Any]:
         raise BladeError("invalidMedia", "Stage mock file must be 1...1048576 bytes.")
     if b"<script" in raw.lower():
         raise BladeError("invalidMedia", "Rejected HTML/script payload inside stage mock.")
-    if path.suffix.lower() in {".yaml", ".yml"}:
-        out = subprocess.check_output(
-            ["/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(path)],
-            timeout=10,
-        )
-        data = json.loads(out.decode("utf-8"))
-    else:
-        data = json.loads(raw.decode("utf-8"))
+    try:
+        if path.suffix.lower() in {".yaml", ".yml"}:
+            out = subprocess.check_output(
+                ["/usr/bin/ruby", "-ryaml", "-rjson", "-e", "puts JSON.generate(YAML.safe_load(File.read(ARGV[0])))", str(path)],
+                stderr=subprocess.PIPE,
+                timeout=10,
+            )
+            data = json.loads(out.decode("utf-8"))
+        else:
+            data = json.loads(raw.decode("utf-8"))
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BladeError("invalidMedia", f"Failed to parse stage mock document: {exc}") from exc
     if not isinstance(data, dict):
         raise BladeError("invalidMedia", "Stage mock root must be an object.")
     return data

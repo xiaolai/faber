@@ -121,7 +121,6 @@ let package = Package(
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
-                "FaberStage",
             ],
             path: "Sources/FaberPluginUICraft"
         ),

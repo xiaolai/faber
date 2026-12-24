@@ -232,7 +232,7 @@
   "Sources/FaberCLI/StageCommands.swift": {
     "reason": "CLI parser and JSON adapter for faber stage subcommands delegating admission and gates to core/stage-mock via FaberStage.",
     "role": "adapter",
-    "sha256": "3bf16e2743929b1717d9667caac75352740e42ac40553fbe8c3ab5d88ac0537a"
+    "sha256": "6b04ff340373c02889a02ea592a515dd7ba38d3a4169cbff113b38c2d888fcb7"
   },
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Parses target arguments and dispatches native web or daemon effects under Rust edit mode, session identity and inventory decisions. Unsupported local edits and malformed lists return errors. Routes the target subcommands to daemon RPC.",
@@ -1132,7 +1132,7 @@
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator. Renders daemonError once above stage content and surfaces partial-load quarantined platform warnings.",
     "role": "presentation",
-    "sha256": "e71236b5477b51caedca9393ded5daa41a2a6afac2a2c9895fede31d1e54b26f"
+    "sha256": "aa3effd5cf6cb9b0179281c774c7d63d0bf097a6133a4b94cbcc8b8847a8306c"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure.",
@@ -2052,12 +2052,12 @@
   "Sources/FaberStage/FaberStageDocument.swift": {
     "reason": "Typed stage.mock.v1 schema model, YAML/JSON loader, and thin C-ABI wrapper calling proved faber_stage_mock_eval_v1.",
     "role": "contract",
-    "sha256": "59885a5e07e83565a3a4aa6d751a0f96d7374538afba14339736007643d72150"
+    "sha256": "dc5d081042ef307a9410e9b4cbc19f1a35c22b75cade9b67605acb5d3569f944"
   },
   "Sources/FaberStage/FaberStageHotSwap.swift": {
     "reason": "Method 2 single-file SwiftUI hot-swap adapter invoking swiftc gated by proved stage_hotswap_gate.",
     "role": "adapter",
-    "sha256": "1baceee09399d17b3df2f3f1ab22b7d99da9eafb943d64c579d6b335ffc2c6a4"
+    "sha256": "c943659bf1e761ba17a185fb21dbc93b517f1e5e2b1d6426df6b2216c9b21635"
   },
   "Sources/FaberStage/FaberStageRendererHost.swift": {
     "reason": "Headless SwiftUI ImageRenderer PNG output host that never opens desktop windows.",
@@ -2067,12 +2067,12 @@
   "Sources/FaberStage/FaberStageSwiftUICodegen.swift": {
     "reason": "Deterministic SwiftUI source emitter gated by proved stage_export_purity_guard.",
     "role": "adapter",
-    "sha256": "3be60b52b9a1f2925aaa6e371176904dd8ac20bea6c9a7dd8792c44e3a91ed86"
+    "sha256": "2c2908924ea0913e8e56ccc442facc3e5e98ddbb4b7d23c872188d2f121fe8c2"
   },
   "Sources/FaberStage/FaberStageSwiftUIRenderer.swift": {
     "reason": "Pure declarative macOS 26/27 SwiftUI renderer for all 22 stage.mock.v1 native control kinds.",
     "role": "presentation",
-    "sha256": "7dd30dbb1756e22fb95bd6d2b6cb18e0a735075e12f8d1a9090f5bbb219c0c61"
+    "sha256": "39f73ab65b7fcacf744a99024f43ff2bdfcbea9ff70456dfd6f3448e12eebc03"
   },
   "Sources/FaberStage/FaberStageTokens.swift": {
     "reason": "Centralized layout, radius, typography, and opacity design tokens for FaberStage.",
@@ -2087,7 +2087,7 @@
   "Sources/FaberStage/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter mounting FaberStage inside FaberPluginUIRegistry with narrow FaberPluginHostActions and zero coupling to WorkbenchViewModel.",
     "role": "presentation",
-    "sha256": "737e234f2fdd72b470146d92d304cddbe81fd67ca830991fe5f102d90fa5f599"
+    "sha256": "27b840c5724701029597f95e0f1fd1a22bd3b8795dc27f63690f82415f601bfd"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",
@@ -2197,7 +2197,7 @@
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 stdio-jsonrpc verifier for stage.mock.v1 packets delegating validation to faber stage validate when available.",
     "role": "adapter",
-    "sha256": "d3101ed7e7524fe7730627f63528587dd4be5c997922251eab80d10d863e1c5a"
+    "sha256": "7311873760a6e66b3d4db1eedd432f2cadc46ac28d77f6a785984705f2a97644"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",

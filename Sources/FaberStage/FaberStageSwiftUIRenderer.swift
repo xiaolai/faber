@@ -530,9 +530,18 @@ public struct FaberStageSwiftUIRenderer: View {
     }
 
     private func renderScroll(_ node: StageNode) -> some View {
-        VStack(alignment: .leading, spacing: FaberStageTokens.spaceMD) {
+        let content = VStack(alignment: .leading, spacing: FaberStageTokens.spaceMD) {
             ForEach(node.children ?? []) { child in
                 renderNode(child)
+            }
+        }
+        return Group {
+            if liveControls {
+                ScrollView(.vertical) {
+                    content
+                }
+            } else {
+                content
             }
         }
     }
@@ -703,15 +712,7 @@ public struct FaberStageSwiftUIRenderer: View {
     private func renderPicker(_ node: StageNode) -> some View {
         let options = node.resolvedOptions(for: locale)
         let title = node.resolvedTitle(for: locale) ?? ""
-        let contextualDefault: Int
-        if node.id == "a-insp-picker" {
-            contextualDefault = theme == .dark ? 1 : 0
-        } else if node.id == "b-pick-loc" {
-            contextualDefault = locale == .en ? 0 : (locale == .zh ? 1 : 2)
-        } else {
-            contextualDefault = node.selectedOption ?? 0
-        }
-        let defaultIdx = min(max(0, contextualDefault), max(0, options.count - 1))
+        let defaultIdx = min(max(0, node.selectedOption ?? 0), max(0, options.count - 1))
         let binding = Binding<Int>(
             get: { pickerStates[node.id] ?? defaultIdx },
             set: { pickerStates[node.id] = $0 }

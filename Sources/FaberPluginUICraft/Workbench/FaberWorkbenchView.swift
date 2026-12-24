@@ -494,12 +494,12 @@ struct FaberWorkbenchStageView: View {
                         } else {
                             ContentUnavailableView("Artifacts", systemImage: "doc.viewfinder")
                         }
-                    }
-                case .stage:
-                    if let stagePlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue) {
-                        stagePlugin.makeStageView()
-                    } else {
-                        ContentUnavailableView("Stage Mocks", systemImage: "wand.and.stars")
+                    case .stage:
+                        if let stagePlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue) {
+                            stagePlugin.makeStageView()
+                        } else {
+                            ContentUnavailableView("Stage Mocks", systemImage: "wand.and.stars")
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

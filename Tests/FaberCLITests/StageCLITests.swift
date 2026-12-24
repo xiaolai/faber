@@ -161,4 +161,174 @@ struct StageCLITests {
         #expect(expJSON["ok"] as? Bool == true)
         #expect((expJSON["source"] as? String)?.contains("FaberHealthStudioCView") == true)
     }
+
+    @Test("P1 regression: newline comment injection and control chars are sanitized in SwiftUI codegen")
+    func codegenSanitizesCommentInjectionAndControlChars() {
+        var doc = FaberStageDemoCatalog.healthStudioDocument()
+        doc.id = "safe\nimport Foundation // injected"
+        doc.variants = [
+            StageVariant(
+                id: "A\r\nmalicious",
+                label: "Good\n// escaped",
+                summary: "Test",
+                root: StageNode(id: "t1", kind: .text, title: "Hello\r\n\t\0World")
+            ),
+        ]
+        doc.activeVariant = doc.variants[0].id
+        let exported = FaberStageSwiftUICodegen.export(document: doc, variantID: doc.activeVariant, locale: .en)
+        #expect(exported.ok)
+        let headerLines = exported.source.split(separator: "\n", omittingEmptySubsequences: false).prefix(6)
+        for line in headerLines where line.contains("Screen:") {
+            #expect(line.hasPrefix("// Screen:"))
+        }
+        #expect(!exported.source.contains("\nimport Foundation // injected"))
+        #expect(!exported.source.contains("\n// escaped"))
+        #expect(exported.source.contains(#""Hello\r\n\t\0World""#))
+    }
+
+    @Test("P1 regression: id containing 'tokens' produces valid CardSurface identifier")
+    func codegenHandlesTokensInDocumentID() {
+        var doc = FaberStageDemoCatalog.healthStudioDocument()
+        doc.id = "design-tokens"
+        doc.activeVariant = "A"
+        doc.variants = [
+            StageVariant(
+                id: "A",
+                label: "Tokens Card",
+                summary: "Card with Tokens in doc id",
+                root: StageNode(
+                    id: "root-card",
+                    kind: .card,
+                    title: "Card",
+                    children: [StageNode(id: "inner", kind: .text, title: "Ok")]
+                )
+            ),
+        ]
+        let exported = FaberStageSwiftUICodegen.export(document: doc, variantID: "A", locale: .en)
+        #expect(exported.ok)
+        #expect(exported.source.contains("private struct DesignTokensAViewCardSurface: ViewModifier"))
+        #expect(exported.source.contains(".modifier(DesignTokensAViewCardSurface())"))
+        #expect(!exported.source.contains(".modifier(DesignAViewCardSurface())"))
+    }
+
+    @Test("P1 regression: Int.max and negative window scale never trap")
+    func scaleOverflowRejectedCleanly() {
+        var maxDoc = FaberStageDemoCatalog.healthStudioDocument()
+        maxDoc.window = StageWindowSpec(width: 1120, height: 720, scale: Int.max)
+        let rMax = StageDocumentLoader.validate(maxDoc)
+        #expect(!rMax.ok)
+        #expect(rMax.themeLocaleCode == 3)
+
+        var minDoc = FaberStageDemoCatalog.healthStudioDocument()
+        minDoc.window = StageWindowSpec(width: 1120, height: 720, scale: Int.min)
+        let rMin = StageDocumentLoader.validate(minDoc)
+        #expect(!rMin.ok)
+        #expect(rMin.themeLocaleCode == 3)
+    }
+
+    @Test("P1 regression: hot-swap enforces --trust-local-swift opt-in, size cap, and sandboxed exec")
+    func hotSwapOptInSizeCapAndSandbox() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-hotswap-sec-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let viewFile = dir.appendingPathComponent("SimpleView.swift")
+        let simpleSource = """
+        import SwiftUI
+        struct SimpleView: View {
+            var body: some View {
+                Text("Sandboxed").padding()
+            }
+        }
+        """
+        try simpleSource.write(to: viewFile, atomically: true, encoding: .utf8)
+
+        // Default must refuse without --trust-local-swift
+        let denied = FaberStageHotSwap.validateAndCompile(sourceURL: viewFile, compileOnly: true)
+        #expect(!denied.ok)
+        #expect(denied.gateCode == 3)
+        #expect(denied.error?.contains("--trust-local-swift") == true)
+
+        // Oversized file (> 262_144 bytes) rejected before execution
+        let giant = dir.appendingPathComponent("Giant.swift")
+        let payload = "import SwiftUI\n// " + String(repeating: "x", count: 270_000)
+        try payload.write(to: giant, atomically: true, encoding: .utf8)
+        let giantRes = FaberStageHotSwap.validateAndCompile(sourceURL: giant, compileOnly: true, trustLocalSwift: true)
+        #expect(!giantRes.ok)
+        #expect(giantRes.gateCode == 4)
+
+        // Opted-in valid SwiftUI view compiles and renders inside sandbox-exec
+        let outPNG = dir.appendingPathComponent("sandboxed.png")
+        let allowed = FaberStageHotSwap.validateAndCompile(
+            sourceURL: viewFile,
+            outputPNG: outPNG,
+            width: 320,
+            height: 240,
+            scale: 1,
+            trustLocalSwift: true
+        )
+        #expect(allowed.ok, Comment(rawValue: "\(allowed.error ?? "") \(allowed.compilerStderr ?? "")"))
+        #expect(FileManager.default.fileExists(atPath: outPNG.path))
+    }
+
+    @Test("P1 regression: >64 KB YAML document decodes cleanly without pipe deadlock")
+    func largeYAMLDecodesWithoutDeadlock() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-stage-yaml-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        var doc = FaberStageDemoCatalog.healthStudioDocument()
+        // Pad subtitles to push serialized YAML past the 64 KB pipe buffer.
+        let pad = String(repeating: "A", count: 16_000)
+        doc.variants[0].root = StageNode(
+            id: "yaml-root",
+            kind: .vstack,
+            children: (0..<6).map { idx in
+                StageNode(id: "y-\(idx)", kind: .text, title: "Row \(idx)", subtitle: pad)
+            }
+        )
+        let jsonData = try StageDocumentLoader.encode(doc)
+        #expect(jsonData.count > 90_000)
+        let yamlURL = dir.appendingPathComponent("large.mock.yaml")
+        // JSON is valid YAML 1.2, so Ruby YAML.safe_load emits >90 KB JSON over stdout pipe.
+        try jsonData.write(to: yamlURL)
+
+        let loaded = try StageDocumentLoader.load(from: yamlURL)
+        #expect(loaded.id == doc.id)
+        let report = StageDocumentLoader.validate(loaded)
+        #expect(report.ok)
+    }
+
+    @Test("P2 regression: empty variant.id and duplicate node.id are rejected; multiline CLI JSON errors remain valid JSON")
+    func emptyVariantDupNodeAndJSONErrorEncoding() throws {
+        var emptyVar = FaberStageDemoCatalog.healthStudioDocument()
+        emptyVar.variants = [StageVariant(id: "  ", label: "Empty", summary: "Bad", root: StageNode(id: "r1", kind: .text, title: "x"))]
+        let rEmpty = StageDocumentLoader.validate(emptyVar)
+        #expect(!rEmpty.ok)
+        #expect(rEmpty.schemaCode == 6)
+
+        var dupNode = FaberStageDemoCatalog.healthStudioDocument()
+        dupNode.variants = [
+            StageVariant(
+                id: "A",
+                label: "Dup",
+                summary: "Dup node",
+                root: StageNode(
+                    id: "same",
+                    kind: .vstack,
+                    children: [StageNode(id: "same", kind: .text, title: "x")]
+                )
+            ),
+        ]
+        let rDup = StageDocumentLoader.validate(dupNode)
+        #expect(!rDup.ok)
+        #expect(rDup.variantStats[0].nodeErrors.contains { $0.contains("Duplicate node id") })
+
+        // Multiline error message passed through CLI `--json` must still parse as valid JSON.
+        let badPath = "/tmp/nonexistent-\nline2-\(UUID().uuidString).mock.json"
+        let out = CLIRunner.run(arguments: ["stage", "validate", badPath, "--json"])
+        #expect(out.exitCode != 0)
+        let parsed = try #require(JSONSerialization.jsonObject(with: Data(out.stdout.utf8)) as? [String: Any])
+        #expect(parsed["ok"] as? Bool == false)
+    }
 }

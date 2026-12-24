@@ -570,19 +570,37 @@ public enum StageDocumentError: Error, LocalizedError, Sendable {
 }
 
 public enum StageDocumentLoader {
+    public static let maxDocumentBytes: UInt64 = 1_048_576
+    private static let maxYAMLOutputBytes: Int = 4 * 1_048_576
+    private static let yamlTimeoutSeconds: TimeInterval = 10
+    private static let maxRecursionDepth: Int = 12
+
     public static func load(from url: URL) throws -> StageMockDocument {
-        let data: Data
         do {
-            data = try Data(contentsOf: url)
+            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+            if let fileType = attrs[.type] as? FileAttributeType, fileType != .typeRegular {
+                throw StageDocumentError.unreadable("Stage mock path '\(url.path)' must be a regular file.")
+            }
+            let fileSize = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+            if fileSize == 0 || fileSize > maxDocumentBytes {
+                throw StageDocumentError.unreadable("Stage mock file '\(url.lastPathComponent)' size (\(fileSize) bytes) must be within 1...\(maxDocumentBytes) bytes.")
+            }
+        } catch let err as StageDocumentError {
+            throw err
         } catch {
-            throw StageDocumentError.unreadable("Failed to read '\(url.path)': \(error.localizedDescription)")
+            throw StageDocumentError.unreadable("Failed to stat '\(url.path)': \(error.localizedDescription)")
         }
+
         let ext = url.pathExtension.lowercased()
         let jsonData: Data
         if ext == "yaml" || ext == "yml" {
             jsonData = try convertYAMLToJSON(url: url)
         } else {
-            jsonData = data
+            do {
+                jsonData = try Data(contentsOf: url)
+            } catch {
+                throw StageDocumentError.unreadable("Failed to read '\(url.path)': \(error.localizedDescription)")
+            }
         }
         do {
             return try JSONDecoder().decode(StageMockDocument.self, from: jsonData)
@@ -612,7 +630,11 @@ public enum StageDocumentLoader {
         var totalUnknownKinds = 0
 
         for variant in document.variants {
-            if !seenIDs.insert(variant.id).inserted {
+            let trimmedVariantID = variant.id.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedVariantID.isEmpty {
+                dupCount += 1
+                errors.append("Variant id must not be empty.")
+            } else if !seenIDs.insert(trimmedVariantID).inserted {
                 dupCount += 1
                 errors.append("Duplicate variant id '\(variant.id)'.")
             }
@@ -620,10 +642,16 @@ public enum StageDocumentLoader {
             var maxDepth = 0
             var unknownKinds = 0
             var nodeErrors: [String] = []
+            var seenNodeIDs: Set<String> = []
 
             func walk(_ node: StageNode, depth: Int) {
                 nodeCount += 1
                 if depth > maxDepth { maxDepth = depth }
+                if node.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    nodeErrors.append("Node id must not be empty (kind '\(node.rawKind)').")
+                } else if !seenNodeIDs.insert(node.id).inserted {
+                    nodeErrors.append("Duplicate node id '\(node.id)' in variant '\(variant.id)'.")
+                }
                 let childCount = node.children?.count ?? 0
                 if let known = node.kind {
                     let nodeCode = StageKernelBridge.nodeKindCheck(
@@ -639,6 +667,8 @@ public enum StageDocumentLoader {
                     let _ = StageKernelBridge.nodeKindCheck(kind: 99, isContainer: false, childCount: 0)
                     nodeErrors.append("Node '\(node.id)' uses unknown kind '\(node.rawKind)'.")
                 }
+                // Cap recursion right past max allowed depth (12) so deep crafted inputs cannot blow the stack.
+                guard depth <= maxRecursionDepth else { return }
                 if let children = node.children {
                     for child in children {
                         walk(child, depth: depth + 1)
@@ -698,7 +728,13 @@ public enum StageDocumentLoader {
             resolvedLocale = 99
         }
 
-        let scaleX10 = UInt64(max(0, document.window.scale) * 10)
+        let scaleX10: UInt64
+        if (1...3).contains(document.window.scale) {
+            let (product, overflow) = document.window.scale.multipliedReportingOverflow(by: 10)
+            scaleX10 = overflow ? 0 : UInt64(product)
+        } else {
+            scaleX10 = 0
+        }
         let themeLocaleCode = StageKernelBridge.themeLocaleCheck(
             theme: resolvedTheme,
             locale: resolvedLocale,
@@ -782,17 +818,83 @@ public enum StageDocumentLoader {
         let err = Pipe()
         proc.standardOutput = out
         proc.standardError = err
+
+        let done = DispatchSemaphore(value: 0)
+        proc.terminationHandler = { _ in done.signal() }
+
         do {
             try proc.run()
-            proc.waitUntilExit()
         } catch {
             throw StageDocumentError.yamlConversionFailed("Failed to invoke ruby YAML parser: \(error.localizedDescription)")
         }
-        let stdout = out.fileHandleForReading.readDataToEndOfFile()
-        let stderr = String(data: err.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+
+        // Drain stdout and stderr concurrently before waiting so payloads >64 KB never deadlock.
+        let group = DispatchGroup()
+        final class LockedBuffer: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storage = Data()
+            private var overflowed = false
+            let limit: Int
+            init(limit: Int) { self.limit = limit }
+            func append(_ chunk: Data) -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                if storage.count + chunk.count > limit {
+                    overflowed = true
+                    return false
+                }
+                storage.append(chunk)
+                return true
+            }
+            var snapshot: (data: Data, exceeded: Bool) {
+                lock.lock()
+                defer { lock.unlock() }
+                return (storage, overflowed)
+            }
+        }
+        let outBuf = LockedBuffer(limit: maxYAMLOutputBytes)
+        let errBuf = LockedBuffer(limit: 65_536)
+
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let handle = out.fileHandleForReading
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                if !outBuf.append(chunk) {
+                    proc.terminate()
+                    break
+                }
+            }
+            group.leave()
+        }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let handle = err.fileHandleForReading
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                if !errBuf.append(chunk) { break }
+            }
+            group.leave()
+        }
+
+        let waitResult = done.wait(timeout: .now() + yamlTimeoutSeconds)
+        if waitResult == .timedOut {
+            proc.terminate()
+            _ = done.wait(timeout: .now() + 2)
+            throw StageDocumentError.yamlConversionFailed("YAML parse timed out after \(Int(yamlTimeoutSeconds))s.")
+        }
+        group.wait()
+
+        let outSnapshot = outBuf.snapshot
+        if outSnapshot.exceeded {
+            throw StageDocumentError.yamlConversionFailed("Expanded YAML output exceeds \(maxYAMLOutputBytes) bytes.")
+        }
         guard proc.terminationStatus == 0 else {
+            let stderr = String(data: errBuf.snapshot.data, encoding: .utf8) ?? ""
             throw StageDocumentError.yamlConversionFailed("YAML parse failed: \(stderr.trimmingCharacters(in: .whitespacesAndNewlines))")
         }
-        return stdout
+        return outSnapshot.data
     }
 }

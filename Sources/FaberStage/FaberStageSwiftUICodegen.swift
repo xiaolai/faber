@@ -105,10 +105,38 @@ public enum FaberStageSwiftUICodegen {
         return joined + "View"
     }
 
+    private static func sanitizeComment(_ value: String) -> String {
+        var result = ""
+        result.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            if scalar.value < 0x20 || scalar.value == 0x7F {
+                result.append(" ")
+            } else {
+                result.unicodeScalars.append(scalar)
+            }
+        }
+        return result.trimmingCharacters(in: .whitespaces)
+    }
+
     private static func swiftString(_ value: String) -> String {
-        var escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
-        escaped = escaped.replacingOccurrences(of: "\"", with: "\\\"")
-        escaped = escaped.replacingOccurrences(of: "\n", with: "\\n")
+        var escaped = ""
+        escaped.reserveCapacity(value.count)
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\\": escaped.append("\\\\")
+            case "\"": escaped.append("\\\"")
+            case "\n": escaped.append("\\n")
+            case "\r": escaped.append("\\r")
+            case "\t": escaped.append("\\t")
+            case "\0": escaped.append("\\0")
+            default:
+                if scalar.value < 0x20 || scalar.value == 0x7F {
+                    escaped.append(String(format: "\\u{%X}", scalar.value))
+                } else {
+                    escaped.unicodeScalars.append(scalar)
+                }
+            }
+        }
         return "\"\(escaped)\""
     }
 
@@ -119,11 +147,14 @@ public enum FaberStageSwiftUICodegen {
         structName: String
     ) -> String {
         let tokensName = structName + "Tokens"
+        let safeDocID = sanitizeComment(document.id)
+        let safeVariantID = sanitizeComment(variant.id)
+        let safeVariantLabel = sanitizeComment(variant.resolvedLabel(for: locale))
         var lines: [String] = []
         lines.append("import SwiftUI")
         lines.append("")
         lines.append("// Generated deterministically by Faber Stage (`stage.mock.v1`).")
-        lines.append("// Screen: \(document.id) | Variant: \(variant.id) (\(variant.resolvedLabel(for: locale))) | Locale: \(locale.rawValue)")
+        lines.append("// Screen: \(safeDocID) | Variant: \(safeVariantID) (\(safeVariantLabel)) | Locale: \(locale.rawValue)")
         lines.append("")
         lines.append("enum \(tokensName) {")
         lines.append("    static let spaceSM: CGFloat = 8")
@@ -142,7 +173,7 @@ public enum FaberStageSwiftUICodegen {
         lines.append("    @State private var pickerStates: [String: Int] = [:]")
         lines.append("")
         lines.append("    var body: some View {")
-        lines.append(contentsOf: emitNode(variant.root, locale: locale, tokens: tokensName, indent: "        "))
+        lines.append(contentsOf: emitNode(variant.root, locale: locale, structName: structName, tokens: tokensName, indent: "        "))
         lines.append("    }")
         lines.append("")
         lines.append("    private func toggleBinding(_ key: String, defaultValue: Bool) -> Binding<Bool> {")
@@ -175,7 +206,7 @@ public enum FaberStageSwiftUICodegen {
         return lines.joined(separator: "\n")
     }
 
-    private static func emitNode(_ node: StageNode, locale: StageLocale, tokens: String, indent: String) -> [String] {
+    private static func emitNode(_ node: StageNode, locale: StageLocale, structName: String, tokens: String, indent: String) -> [String] {
         guard let kind = node.kind else {
             return ["\(indent)EmptyView()"]
         }
@@ -190,26 +221,26 @@ public enum FaberStageSwiftUICodegen {
             let inspector = children.first { $0.kind == .inspector }
             out.append("\(indent)NavigationSplitView {")
             if let sidebar {
-                out.append(contentsOf: emitNode(sidebar, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(sidebar, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             } else {
                 out.append("\(nextIndent)List {}")
             }
             out.append("\(indent)} detail: {")
             if let detail {
-                out.append(contentsOf: emitNode(detail, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(detail, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             } else {
                 out.append("\(nextIndent)VStack {}")
             }
             out.append("\(indent)}")
             if let inspector {
                 out.append("\(indent).inspector(isPresented: .constant(true)) {")
-                out.append(contentsOf: emitNode(inspector, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(inspector, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
                 out.append("\(indent)}")
             }
         case .sidebar:
             out.append("\(indent)List {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
             out.append("\(indent).listStyle(.sidebar)")
@@ -218,7 +249,7 @@ public enum FaberStageSwiftUICodegen {
             out.append("\(indent)ScrollView {")
             out.append("\(nextIndent)VStack(alignment: .leading, spacing: \(tokens).spaceLG) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent + "    "))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent + "    "))
             }
             out.append("\(nextIndent)}")
             out.append("\(nextIndent).padding(\(tokens).spaceLG)")
@@ -228,7 +259,7 @@ public enum FaberStageSwiftUICodegen {
             out.append("\(indent)ScrollView {")
             out.append("\(nextIndent)VStack(alignment: .leading, spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent + "    "))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent + "    "))
             }
             out.append("\(nextIndent)}")
             out.append("\(nextIndent).padding(\(tokens).spaceLG)")
@@ -237,7 +268,7 @@ public enum FaberStageSwiftUICodegen {
         case .toolbar:
             out.append("\(indent)HStack(spacing: \(tokens).spaceSM) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
             out.append("\(indent).padding(.horizontal, \(tokens).spaceLG)")
@@ -245,13 +276,13 @@ public enum FaberStageSwiftUICodegen {
         case .list:
             out.append("\(indent)VStack(alignment: .leading, spacing: \(tokens).spaceSM) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
         case .form:
             out.append("\(indent)Form {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
             out.append("\(indent).formStyle(.grouped)")
@@ -263,7 +294,7 @@ public enum FaberStageSwiftUICodegen {
                 out.append("\(indent)Section(\(swiftString(header))) {")
             }
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
         case .card:
@@ -272,18 +303,18 @@ public enum FaberStageSwiftUICodegen {
                 out.append("\(nextIndent)Text(\(swiftString(title))).font(.headline)")
             }
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
             out.append("\(indent).padding(\(tokens).spaceLG)")
             out.append("\(indent).frame(maxWidth: .infinity, alignment: .leading)")
-            out.append("\(indent).modifier(\(tokens.replacingOccurrences(of: "Tokens", with: ""))CardSurface())")
+            out.append("\(indent).modifier(\(structName)CardSurface())")
         case .glassGroup:
             out.append("\(indent)if #available(macOS 26, *) {")
             out.append("\(nextIndent)GlassEffectContainer(spacing: \(tokens).spaceSM) {")
             out.append("\(nextIndent)    HStack(spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent + "        "))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent + "        "))
             }
             out.append("\(nextIndent)    }")
             out.append("\(nextIndent)    .padding(\(tokens).spaceMD)")
@@ -292,7 +323,7 @@ public enum FaberStageSwiftUICodegen {
             out.append("\(indent)} else {")
             out.append("\(nextIndent)HStack(spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent + "    "))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent + "    "))
             }
             out.append("\(nextIndent)}")
             out.append("\(nextIndent).padding(\(tokens).spaceMD)")
@@ -379,7 +410,7 @@ public enum FaberStageSwiftUICodegen {
             out.append("\(nextIndent)}")
             out.append("\(nextIndent)Spacer()")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
             out.append("\(indent).padding(\(tokens).spaceMD)")
@@ -387,20 +418,20 @@ public enum FaberStageSwiftUICodegen {
         case .vstack:
             out.append("\(indent)VStack(alignment: .leading, spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
         case .hstack:
             out.append("\(indent)HStack(alignment: .center, spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent))
             }
             out.append("\(indent)}")
         case .scroll:
             out.append("\(indent)ScrollView {")
             out.append("\(nextIndent)VStack(alignment: .leading, spacing: \(tokens).spaceMD) {")
             for child in children {
-                out.append(contentsOf: emitNode(child, locale: locale, tokens: tokens, indent: nextIndent + "    "))
+                out.append(contentsOf: emitNode(child, locale: locale, structName: structName, tokens: tokens, indent: nextIndent + "    "))
             }
             out.append("\(nextIndent)}")
             out.append("\(indent)}")
@@ -431,7 +462,7 @@ public enum FaberStageSwiftUICodegen {
 
     private static func detectHTML(_ source: String) -> Bool {
         let lower = source.lowercased()
-        let markers = ["<html", "<div", "<span", "wkwebview", "webviews"]
+        let markers = ["<html", "<div", "<span", "wkwebview", "webview"]
         return markers.contains { lower.contains($0) }
     }
 

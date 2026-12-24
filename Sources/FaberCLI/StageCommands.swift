@@ -23,6 +23,7 @@ enum StageCommand: Equatable, Sendable {
         height: Int,
         scale: Int,
         compileOnly: Bool,
+        trustLocalSwift: Bool,
         json: Bool
     )
 }
@@ -36,7 +37,7 @@ enum StageCommands {
           faber stage export <file.mock.json|yaml> [--variant <id>] [--locale en|zh|ja] [--out <View.swift>] [--json]
           faber stage render <file.mock.json|yaml> [--variant <id|all>] [--theme light|dark|all] [--locale en|zh|ja] --out <path> [--mode headless] [--json]
           faber stage demo [--out <dir>] [--json]
-          faber stage hot-swap <View.swift> [--out <png>] [--theme light|dark] [--width 1120] [--height 720] [--scale 2] [--compile-only] [--json]
+          faber stage hot-swap <View.swift> --trust-local-swift [--out <png>] [--theme light|dark] [--width 1120] [--height 720] [--scale 2] [--compile-only] [--json]
 
         Faber Stage is a CLI-first native macOS 26/27 SwiftUI UX/UI mocking studio backed by
         the formally proved `stage_mock` Rattle T2 kernel (zero HTML, zero fake wireframes).
@@ -81,7 +82,7 @@ enum StageCommands {
             return runRender(path: path, variant: variant, theme: theme, locale: locale, outPath: outPath, mode: mode, json: json)
         case .demo(let outDir, let json):
             return runDemo(outDir: outDir, json: json)
-        case .hotSwap(let sourcePath, let outPath, let theme, let width, let height, let scale, let compileOnly, let json):
+        case .hotSwap(let sourcePath, let outPath, let theme, let width, let height, let scale, let compileOnly, let trustLocalSwift, let json):
             return runHotSwap(
                 sourcePath: sourcePath,
                 outPath: outPath,
@@ -90,6 +91,7 @@ enum StageCommands {
                 height: height,
                 scale: scale,
                 compileOnly: compileOnly,
+                trustLocalSwift: trustLocalSwift,
                 json: json
             )
         }
@@ -267,12 +269,14 @@ enum StageCommands {
         var height = 720
         var scale = 2
         var compileOnly = false
+        var trustLocalSwift = false
         var json = false
         var i = 0
         while i < args.count {
             switch args[i] {
             case "--json": json = true
             case "--compile-only": compileOnly = true
+            case "--trust-local-swift": trustLocalSwift = true
             case "--out":
                 i += 1
                 guard i < args.count else { throw CLIError.usage("--out requires a PNG path.") }
@@ -302,7 +306,7 @@ enum StageCommands {
             i += 1
         }
         guard let sourcePath else {
-            throw CLIError.usage("Usage: faber stage hot-swap <View.swift> [--out <png>] [--theme light|dark] [--compile-only] [--json]")
+            throw CLIError.usage("Usage: faber stage hot-swap <View.swift> --trust-local-swift [--out <png>] [--theme light|dark] [--compile-only] [--json]")
         }
         return .hotSwap(
             sourcePath: sourcePath,
@@ -312,6 +316,7 @@ enum StageCommands {
             height: height,
             scale: scale,
             compileOnly: compileOnly,
+            trustLocalSwift: trustLocalSwift,
             json: json
         )
     }
@@ -560,6 +565,7 @@ enum StageCommands {
         height: Int,
         scale: Int,
         compileOnly: Bool,
+        trustLocalSwift: Bool,
         json: Bool
     ) -> CLIOutput {
         let res = FaberStageHotSwap.validateAndCompile(
@@ -569,7 +575,8 @@ enum StageCommands {
             width: width,
             height: height,
             scale: scale,
-            compileOnly: compileOnly
+            compileOnly: compileOnly,
+            trustLocalSwift: trustLocalSwift
         )
         if json {
             return CLIOutput(stdout: encode(res) + "\n", stderr: "", exitCode: res.ok ? 0 : 1)
@@ -590,12 +597,15 @@ enum StageCommands {
         return string
     }
 
+    private struct CLIErrorPayload: Encodable {
+        let ok: Bool
+        let error: String
+    }
+
     private static func errorOutput(_ message: String, json: Bool, exitCode: Int32 = 1) -> CLIOutput {
         if json {
-            let escaped = message
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            return CLIOutput(stdout: "{\"ok\":false,\"error\":\"\(escaped)\"}\n", stderr: "", exitCode: exitCode)
+            let encoded = encode(CLIErrorPayload(ok: false, error: message))
+            return CLIOutput(stdout: encoded + "\n", stderr: "", exitCode: exitCode)
         }
         return CLIOutput(stdout: "", stderr: "faber stage: \(message)\n", exitCode: exitCode)
     }

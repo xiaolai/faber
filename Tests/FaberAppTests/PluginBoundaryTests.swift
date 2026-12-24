@@ -193,6 +193,7 @@ struct PluginBoundaryTests {
         let forbidden = [
             "import FaberPluginIconStudio",
             "import FaberPluginConformance",
+            "import FaberStage",
             "import SQLite3",
             "SQLiteLedger",
             "sqlite3_",

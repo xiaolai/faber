@@ -8,40 +8,66 @@ import SwiftUI
 @Observable
 @MainActor
 public final class StageStudioViewModel {
-    public var document: StageMockDocument
-    public var activeVariantID: String
-    public var activeTheme: StageTheme
-    public var activeLocale: StageLocale
+    public var document: StageMockDocument {
+        didSet { refreshDerivedState() }
+    }
+    public var activeVariantID: String {
+        didSet { refreshDerivedState() }
+    }
+    public var activeTheme: StageTheme {
+        didSet { refreshDerivedState() }
+    }
+    public var activeLocale: StageLocale {
+        didSet { refreshDerivedState() }
+    }
     public var showExportPreview: Bool = false
     public var statusNote: String = "Validated by stage_mock kernel (0 escapes)"
 
+    public private(set) var validationReport: StageValidationReport
+    public private(set) var exportPreview: StageExportResult
+
     public init(document: StageMockDocument = FaberStageDemoCatalog.healthStudioDocument()) {
+        let theme = StageTheme(rawValue: document.theme) ?? .light
+        let locale = StageLocale(rawValue: document.locale) ?? .en
+        let initialVariantID = document.activeVariant
         self.document = document
-        self.activeVariantID = document.activeVariant
-        self.activeTheme = StageTheme(rawValue: document.theme) ?? .light
-        self.activeLocale = StageLocale(rawValue: document.locale) ?? .en
+        self.activeVariantID = initialVariantID
+        self.activeTheme = theme
+        self.activeLocale = locale
+        let report = StageDocumentLoader.validate(
+            document,
+            requestedVariantID: initialVariantID,
+            overrideTheme: theme,
+            overrideLocale: locale
+        )
+        self.validationReport = report
+        let resolvedID = report.activeVariantID ?? document.variants.first?.id ?? initialVariantID
+        self.exportPreview = FaberStageSwiftUICodegen.export(
+            document: document,
+            variantID: resolvedID,
+            locale: locale
+        )
     }
 
-    public var validationReport: StageValidationReport {
-        StageDocumentLoader.validate(
+    public var activeVariant: StageVariant? {
+        if let found = document.variants.first(where: { $0.id == activeVariantID }) {
+            return found
+        }
+        return document.variants.first
+    }
+
+    private func refreshDerivedState() {
+        let report = StageDocumentLoader.validate(
             document,
             requestedVariantID: activeVariantID,
             overrideTheme: activeTheme,
             overrideLocale: activeLocale
         )
-    }
-
-    public var activeVariant: StageVariant {
-        if let found = document.variants.first(where: { $0.id == activeVariantID }) {
-            return found
-        }
-        return document.variants[0]
-    }
-
-    public var exportPreview: StageExportResult {
-        FaberStageSwiftUICodegen.export(
+        validationReport = report
+        let resolvedID = report.activeVariantID ?? activeVariant?.id ?? activeVariantID
+        exportPreview = FaberStageSwiftUICodegen.export(
             document: document,
-            variantID: activeVariant.id,
+            variantID: resolvedID,
             locale: activeLocale
         )
     }
@@ -213,7 +239,7 @@ private struct StageStudioSidebarView: View {
                         .foregroundStyle(.secondary)
                         .textCase(.uppercase)
                     ForEach(Array(zip(viewModel.document.variants, report.variantStats)), id: \.0.id) { variant, stat in
-                        let selected = variant.id == viewModel.activeVariant.id
+                        let selected = variant.id == viewModel.activeVariant?.id
                         Button {
                             viewModel.activeVariantID = variant.id
                         } label: {
@@ -284,9 +310,9 @@ private struct StageStudioHeaderBar: View {
     var body: some View {
         HStack(spacing: FaberStageTokens.spaceMD) {
             VStack(alignment: .leading, spacing: FaberStageTokens.zero) {
-                Text(viewModel.activeVariant.resolvedLabel(for: viewModel.activeLocale))
+                Text(viewModel.activeVariant?.resolvedLabel(for: viewModel.activeLocale) ?? "No Variant")
                     .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
-                Text(viewModel.activeVariant.resolvedSummary(for: viewModel.activeLocale))
+                Text(viewModel.activeVariant?.resolvedSummary(for: viewModel.activeLocale) ?? "Load a stage.mock.v1 document to preview.")
                     .font(.system(size: FaberStageTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -322,13 +348,20 @@ private struct StageStudioStageView: View {
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                 }
             }
-        } else {
+        } else if let variant = viewModel.activeVariant {
             FaberStageSwiftUIRenderer(
                 document: viewModel.document,
-                variant: viewModel.activeVariant,
+                variant: variant,
                 theme: viewModel.activeTheme,
                 locale: viewModel.activeLocale,
                 liveControls: true
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView(
+                "No Stage Variants",
+                systemImage: "wand.and.stars",
+                description: Text("This stage.mock.v1 document has no variants to render.")
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -349,7 +382,7 @@ private struct StageStudioInspectorView: View {
                 VStack(alignment: .leading, spacing: FaberStageTokens.spaceSM) {
                     inspectorRow(label: "Schema", value: viewModel.document.schema)
                     inspectorRow(label: "Kernel Gate", value: report.ok ? "Accepted (0)" : "Code \(report.schemaCode)")
-                    inspectorRow(label: "Active Variant", value: viewModel.activeVariant.id)
+                    inspectorRow(label: "Active Variant", value: viewModel.activeVariant?.id ?? "None")
                     inspectorRow(label: "Export Guard", value: exported.ok ? "Pure SwiftUI (0)" : "Code \(exported.purityCode)")
                     inspectorRow(label: "Status", value: viewModel.statusNote)
                 }
