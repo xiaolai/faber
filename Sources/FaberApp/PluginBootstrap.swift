@@ -3,6 +3,7 @@ import FaberPluginHostUI
 import FaberPluginIconStudio
 import FaberPluginUICraft
 import FaberProtocol
+import FaberStage
 import Foundation
 
 /// Sole compile-time Tier-2 plugin registration bootstrapper in `FaberApp`.
@@ -12,6 +13,7 @@ enum FaberPluginBootstrap {
         let iconStudio: any FaberPluginUI
         let conformance: any FaberPlugin
         let uiCraft: any FaberWorkbenchHostUI
+        let stageStudio: any FaberPluginUI
     }
 
     @MainActor
@@ -22,14 +24,17 @@ enum FaberPluginBootstrap {
         let iconStudio = IconStudioPluginUI(fixtureMode: fixtureMode)
         let conformance = ConformancePlugin()
         let uiCraft = UICraftPluginUI(defaults: defaults)
+        let stageStudio = StageStudioPluginUI()
 
         FaberPluginUIRegistry.shared.register(iconStudio)
         FaberPluginUIRegistry.shared.register(uiCraft)
+        FaberPluginUIRegistry.shared.register(stageStudio)
 
         return RegisteredPlugins(
             iconStudio: iconStudio,
             conformance: conformance,
-            uiCraft: uiCraft
+            uiCraft: uiCraft,
+            stageStudio: stageStudio
         )
     }
 }

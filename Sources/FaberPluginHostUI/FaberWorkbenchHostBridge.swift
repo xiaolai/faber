@@ -32,17 +32,20 @@ public struct FaberWorkbenchShellHost {
     public var makeArtifactsLens: (_ projectRootURL: URL?) -> AnyView
     public var isFixtureMode: Bool
     public var iconPlugin: any FaberPluginUI
+    public var stagePlugin: (any FaberPluginUI)?
     public var registerOpenSettings: (@escaping () -> Void) -> Void
 
     public init(
         makeArtifactsLens: @escaping (_ projectRootURL: URL?) -> AnyView,
         isFixtureMode: Bool,
         iconPlugin: any FaberPluginUI,
+        stagePlugin: (any FaberPluginUI)? = nil,
         registerOpenSettings: @escaping (@escaping () -> Void) -> Void = { _ in }
     ) {
         self.makeArtifactsLens = makeArtifactsLens
         self.isFixtureMode = isFixtureMode
         self.iconPlugin = iconPlugin
+        self.stagePlugin = stagePlugin
         self.registerOpenSettings = registerOpenSettings
     }
 }

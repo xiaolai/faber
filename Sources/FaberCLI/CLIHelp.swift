@@ -16,6 +16,8 @@ extension CLIParser {
             return LogsCommand.helpText()
         case "design":
             return DesignCommands.helpText()
+        case "stage":
+            return StageCommands.helpText()
         case "init":
             return """
             Usage:

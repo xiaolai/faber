@@ -2,12 +2,12 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "e6eadf0cb4d45bcc0cebed64286b952a63d3bf0c22b773574ebca3508957b816"
+    "sha256": "a24f25f26ba4c5873a6e1d7684ab1212d6b74eee5765632bd2daddafb98a7619"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
     "role": "adapter",
-    "sha256": "134108db9fec99064de0c76541836b66f720515fc623439085d381020bb865e8"
+    "sha256": "43b7a9d97ff721f42f1a47d76fe1c71b27eb6dad83aa57f7fff431f73fbaa79c"
   },
   "Sources/FaberApp/Settings/FaberSettingsView.swift": {
     "reason": "Settings controls, permission badges and abbreviated paths.",
@@ -37,17 +37,17 @@
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names and examples for CLI users.",
     "role": "transport",
-    "sha256": "2823b253074b807693c134dc820f0be7ede831c4ea4ce56798220d88e5293c6c"
+    "sha256": "bbccd6be06e82b5f58965193b87ccd08d5d338c21b3d8cbe951fcc141f8b5ead"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "211ee6461568aed986a85ab0e5cf7f559113ff7f02f60618310f5122ddbd65bc"
+    "sha256": "1e2671f9fd7da86ee312d2f198af64766e307c306916f8a05bf4fa0030cd5ff7"
   },
   "Sources/FaberCLI/Commands.swift": {
     "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
     "role": "transport",
-    "sha256": "87b3f9ec2b869f2c9a97561fce26cf2ffcb4484838f8719a1e59f91faa283212"
+    "sha256": "2a279452e5e272925c39ee19345942fa61d3fbf54864a14aafaa3c34fdd5a68c"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -152,7 +152,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes locked 18-tool schemas including polymorphic onboard mappings onto faber_doctor and faber_target.",
     "role": "transport",
-    "sha256": "2ab29574acd2ef312ba673ca1b25a6d1543d491343c0c9c1ec5c546d7b667e2f"
+    "sha256": "c02210c978954314f24dcc707d4dc59ee65edeccecf72f90ed3793c66b3d9ce2"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -228,6 +228,11 @@
     "reason": "runList, runInspect, runCheckFreshness and runHarvest call specification components and format reports.",
     "role": "adapter",
     "sha256": "d93e7c852076613542f1354b8c2005acb6f8a71863f97347936cb54d453a4d38"
+  },
+  "Sources/FaberCLI/StageCommands.swift": {
+    "reason": "CLI parser and JSON adapter for faber stage subcommands delegating admission and gates to core/stage-mock via FaberStage.",
+    "role": "adapter",
+    "sha256": "3bf16e2743929b1717d9667caac75352740e42ac40553fbe8c3ab5d88ac0537a"
   },
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Parses target arguments and dispatches native web or daemon effects under Rust edit mode, session identity and inventory decisions. Unsupported local edits and malformed lists return errors. Routes the target subcommands to daemon RPC.",
@@ -687,7 +692,7 @@
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView from FaberPluginUICraft and LiveWall.",
     "role": "contract",
-    "sha256": "53c3fb5a45ae77091e88e7c3bffaffa2f0166e9083b2232f11d4bd943ff21fe9"
+    "sha256": "ce945528d8cc5fd26b266bae44a0322a84119e79cb53c34e4bdcf7c75dcf9e33"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -1087,7 +1092,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow.",
     "role": "presentation",
-    "sha256": "92641525a59a15548ba3f804d42b5001c99ded7728eb4e745f2656aee3c4f1df"
+    "sha256": "4049423848b948a8ab01b22096a30d95852fb42373eb87301bee7f2c882caa64"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1127,7 +1132,7 @@
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator. Renders daemonError once above stage content and surfaces partial-load quarantined platform warnings.",
     "role": "presentation",
-    "sha256": "a9c7b77175db270355fb7283fa204a3b82c449c3e6e9a7949a4dda6734c22657"
+    "sha256": "e71236b5477b51caedca9393ded5daa41a2a6afac2a2c9895fede31d1e54b26f"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure.",
@@ -1182,7 +1187,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data and Codable models. Session resets, class selection and summaries follow shared Workbench policy. Identifies multiple Web tiles by manifest target.",
     "role": "contract",
-    "sha256": "16e8b7de20f35049ae296ac58131dcf853db21ee6585279a784d1ca548b7a16d"
+    "sha256": "ac7f50929714ea162fce450f0a47c164b34c02714193fb58a6595f2564979833"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them. Guards optional manifest before assembling pin records.",
@@ -1877,7 +1882,7 @@
   "Sources/FaberRust/include/FaberExports.h": {
     "reason": "Unified C-ABI header umbrella (faber-ffi linked into libfaber_host_bridge.a).",
     "role": "contract",
-    "sha256": "3ccd8086817c45b9ec931c4708d5c0e5e39d95406ae55468baf8fc7304452c43"
+    "sha256": "8b6a4cba10f587762184506bde0f5c7dfe1ad6314acb42de890c90491b3eaeaa"
   },
   "Sources/FaberRust/include/FaberIcon.h": {
     "reason": "C declarations for icon policies, board plans and layer ordering.",
@@ -1928,6 +1933,11 @@
     "reason": "Declares the desktop decisions, typed VNC address and authenticated relay ABI.",
     "role": "contract",
     "sha256": "b8107f51945741720ea2f5726059b0da950fc29013910f8c03cb8aa67d49fb37"
+  },
+  "Sources/FaberRust/include/FaberStageMock.h": {
+    "reason": "Single coarse C-ABI header declaration for faber_stage_mock_eval_v1 exported by core/ffi.",
+    "role": "contract",
+    "sha256": "e5d0471100b0c5d7bf6c6632d2ba919087f73a26a12ce53fe6e5c256cb4065d6"
   },
   "Sources/FaberRust/include/FaberUniversalReview.h": {
     "reason": "C-ABI declarations for Universal Artifact Reviewer Rust exports (no executable bodies).",
@@ -2034,6 +2044,51 @@
     "role": "adapter",
     "sha256": "16e420d93c99c12cb48609299764886734d7bb5e4103bdc0a8c18606dffb4bb8"
   },
+  "Sources/FaberStage/FaberStageDemoCatalog.swift": {
+    "reason": "Declarative 3-variant native macOS 27 studio demo fixture with localized en/zh/ja copy.",
+    "role": "presentation",
+    "sha256": "e51e880f981e38ff03340b53e74e13b5db64af77a03c60182be470469118da0a"
+  },
+  "Sources/FaberStage/FaberStageDocument.swift": {
+    "reason": "Typed stage.mock.v1 schema model, YAML/JSON loader, and thin C-ABI wrapper calling proved faber_stage_mock_eval_v1.",
+    "role": "contract",
+    "sha256": "59885a5e07e83565a3a4aa6d751a0f96d7374538afba14339736007643d72150"
+  },
+  "Sources/FaberStage/FaberStageHotSwap.swift": {
+    "reason": "Method 2 single-file SwiftUI hot-swap adapter invoking swiftc gated by proved stage_hotswap_gate.",
+    "role": "adapter",
+    "sha256": "1baceee09399d17b3df2f3f1ab22b7d99da9eafb943d64c579d6b335ffc2c6a4"
+  },
+  "Sources/FaberStage/FaberStageRendererHost.swift": {
+    "reason": "Headless SwiftUI ImageRenderer PNG output host that never opens desktop windows.",
+    "role": "presentation",
+    "sha256": "b506298b51da6194c044b03db30d0b623816145dd810c3356b993ff0a497c580"
+  },
+  "Sources/FaberStage/FaberStageSwiftUICodegen.swift": {
+    "reason": "Deterministic SwiftUI source emitter gated by proved stage_export_purity_guard.",
+    "role": "adapter",
+    "sha256": "3be60b52b9a1f2925aaa6e371176904dd8ac20bea6c9a7dd8792c44e3a91ed86"
+  },
+  "Sources/FaberStage/FaberStageSwiftUIRenderer.swift": {
+    "reason": "Pure declarative macOS 26/27 SwiftUI renderer for all 22 stage.mock.v1 native control kinds.",
+    "role": "presentation",
+    "sha256": "7dd30dbb1756e22fb95bd6d2b6cb18e0a735075e12f8d1a9090f5bbb219c0c61"
+  },
+  "Sources/FaberStage/FaberStageTokens.swift": {
+    "reason": "Centralized layout, radius, typography, and opacity design tokens for FaberStage.",
+    "role": "presentation",
+    "sha256": "b77a3796a301f1184f4b5a8aabf0da87a1d48542b776b6fd9a8c37ab6190b475"
+  },
+  "Sources/FaberStage/StageStudioPlugin.swift": {
+    "reason": "Tier-2 FaberPlugin contract for faber.stage-mock matching blade.v1 manifest metadata and delegating validation/codegen to StageDocumentLoader and FaberStageSwiftUICodegen.",
+    "role": "contract",
+    "sha256": "b9ece04cf92a0576f7c91a3b8c3654151ae2d785272f0cc25ef52313beae9cd7"
+  },
+  "Sources/FaberStage/StageStudioPluginUI.swift": {
+    "reason": "Pure SwiftUI FaberPluginUI adapter mounting FaberStage inside FaberPluginUIRegistry with narrow FaberPluginHostActions and zero coupling to WorkbenchViewModel.",
+    "role": "presentation",
+    "sha256": "737e234f2fdd72b470146d92d304cddbe81fd67ca830991fe5f102d90fa5f599"
+  },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",
     "role": "contract",
@@ -2138,6 +2193,11 @@
     "reason": "Custom Blade SDK CLI for scaffolding, validating, and conformance-testing external stdio blades.",
     "role": "adapter",
     "sha256": "b2e5819da408d6a2f853770fb1a9fce790fdfe039c10e4b7d610d4d39d3aded4"
+  },
+  "conformance/blades/stage_mock/blade.py": {
+    "reason": "External blade.v1 stdio-jsonrpc verifier for stage.mock.v1 packets delegating validation to faber stage validate when available.",
+    "role": "adapter",
+    "sha256": "d3101ed7e7524fe7730627f63528587dd4be5c997922251eab80d10d863e1c5a"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",

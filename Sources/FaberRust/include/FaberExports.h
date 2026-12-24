@@ -21,3 +21,4 @@
 #include "live.h"
 #include "FaberInteraction.h"
 #include "FaberRebaselineT2.h"
+#include "FaberStageMock.h"

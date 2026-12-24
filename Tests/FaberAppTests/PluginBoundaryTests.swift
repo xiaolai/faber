@@ -4,6 +4,7 @@ import FaberPluginHostUI
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 import FaberProtocol
+@testable import FaberStage
 import Foundation
 import ImageIO
 import Testing
@@ -77,11 +78,17 @@ struct PluginBoundaryTests {
             ("FaberWorkbenchSidebarView", #"\bFaberWorkbenchSidebarView\b"#),
             ("FaberWorkbenchStageView", #"\bFaberWorkbenchStageView\b"#),
             ("WorkbenchViewModel", #"\bWorkbenchViewModel\b"#),
+            // Stage Mocks (#2973)
+            ("import FaberStage", #"\bimport\s+FaberStage\b"#),
+            ("StageStudioPluginUI", #"\bStageStudioPluginUI\b"#),
+            ("StageStudioPlugin", #"\bStageStudioPlugin\b"#),
+            ("StageStudioViewModel", #"\bStageStudioViewModel\b"#),
         ]
 
         var iconImporters: [String] = []
         var conformanceImporters: [String] = []
         var uiCraftImporters: [String] = []
+        var stageImporters: [String] = []
         var violations: [String] = []
 
         for file in appFiles {
@@ -98,6 +105,9 @@ struct PluginBoundaryTests {
             if active.range(of: #"\bimport\s+FaberPluginUICraft\b"#, options: .regularExpression) != nil {
                 uiCraftImporters.append(rel)
             }
+            if active.range(of: #"\bimport\s+FaberStage\b"#, options: .regularExpression) != nil {
+                stageImporters.append(rel)
+            }
             guard rel != "Sources/FaberApp/PluginBootstrap.swift" else {
                 continue
             }
@@ -109,6 +119,7 @@ struct PluginBoundaryTests {
         #expect(iconImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
         #expect(conformanceImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
         #expect(uiCraftImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
+        #expect(stageImporters == ["Sources/FaberApp/PluginBootstrap.swift"])
         #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
     }
 
@@ -401,5 +412,72 @@ struct PluginBoundaryTests {
         #expect(!diffRes.ok)
         #expect(diffRes.code == "uiDiffFailed")
         #expect(diffRes.message.contains("ssim="))
+    }
+
+    @Test("FaberStage (#2973) stays isolated from WorkbenchViewModel, sibling plugins, daemon, and SQLiteLedger")
+    func stagePluginIsIsolated() throws {
+        let pluginFiles = Self.swiftFiles(under: "Sources/FaberStage")
+        #expect(!pluginFiles.isEmpty)
+
+        let forbidden = [
+            "import FaberDaemonCore",
+            "import FaberRuntime",
+            "import FaberPluginIconStudio",
+            "import FaberPluginConformance",
+            "import FaberPluginUICraft",
+            "import SQLite3",
+            "WorkbenchViewModel",
+            "SQLiteLedger",
+            "sqlite3_",
+        ]
+        var violations: [String] = []
+        for file in pluginFiles {
+            let rel = file.path.replacingOccurrences(of: Self.repoRoot.path + "/", with: "")
+            let active = Self.codeLines(try String(contentsOf: file, encoding: .utf8)).joined(separator: "\n")
+            for token in forbidden where active.contains(token) {
+                violations.append("\(rel) references forbidden dependency '\(token)'")
+            }
+        }
+        #expect(violations.isEmpty, Comment(rawValue: violations.joined(separator: "\n")))
+    }
+
+    @Test("StageStudioPluginUI mounts via FaberPluginUIRegistry, matches blade.json, and runs dry-run export")
+    @MainActor
+    func stageStudioPluginMountsAndMatchesBladeManifest() async throws {
+        let bladeURL = Self.repoRoot.appendingPathComponent("conformance/blades/stage_mock/blade.json")
+        let decoded = try JSONDecoder().decode(BladeManifestV1.self, from: Data(contentsOf: bladeURL))
+        #expect(decoded.id == StageStudioPlugin.pluginID)
+        #expect(decoded.uiTier == .tier2Native)
+        #expect(decoded.inspectorSchema == StageStudioPlugin.canonicalManifest.inspectorSchema)
+        #expect(decoded.actions == StageStudioPlugin.canonicalManifest.actions)
+
+        let uiRegistry = FaberPluginUIRegistry()
+        let stageUI = StageStudioPluginUI()
+        uiRegistry.register(stageUI)
+        let mounted = try #require(uiRegistry.plugin(forLensID: "stage"))
+        #expect(mounted.plugin.id == "faber.stage-mock")
+        #expect(mounted.plugin.anchorSchemes == [.ui])
+
+        let demoPath = Self.repoRoot.appendingPathComponent("examples/stage-demos/faber-health-studio.mock.json")
+        let original = try String(contentsOf: demoPath, encoding: .utf8)
+        #expect(mounted.plugin.match(path: demoPath).matches)
+        let inspect = try await mounted.plugin.inspect(request: .init(sourceURL: demoPath))
+        #expect(inspect.status == .pass)
+
+        let exportReceipt = try await mounted.plugin.executeAction(
+            "stage.export",
+            params: ["variant": .string("B"), "locale": .string("zh")],
+            context: FaberPluginActionContext(sourceURL: demoPath, dryRun: true, writeInPlace: false)
+        )
+        #expect(exportReceipt.ok)
+        #expect(exportReceipt.patch?.dryRun == true)
+        #expect(try String(contentsOf: demoPath, encoding: .utf8) == original)
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-stage-blade-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let spoofHTML = tmpDir.appendingPathComponent("evil.json")
+        try Data("<html>stage.mock.v1</html>".utf8).write(to: spoofHTML)
+        #expect(!mounted.plugin.match(path: spoofHTML).matches)
     }
 }

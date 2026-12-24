@@ -43,6 +43,7 @@ struct FaberApp: App {
     private let fixtureOutcome: FaberPluginFixtureOutcome
     private let iconPlugin: any FaberPluginUI
     private let uiCraftPlugin: any FaberWorkbenchHostUI
+    private let stagePlugin: any FaberPluginUI
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -80,6 +81,7 @@ struct FaberApp: App {
         self.fixtureOutcome = outcome
         self.iconPlugin = registered.iconStudio
         self.uiCraftPlugin = registered.uiCraft
+        self.stagePlugin = registered.stageStudio
         self.appStorageDefaults = defaults
         _leftSidebarVisible = AppStorage(
             wrappedValue: FaberSidebarPreferences.defaultLeftSidebarVisible,
@@ -195,7 +197,8 @@ struct FaberApp: App {
                 AnyView(UniversalReviewView(transport: uiCraftPlugin.reviewV2Transport, projectRootURL: projectRootURL))
             },
             isFixtureMode: fixtureOutcome.active,
-            iconPlugin: iconPlugin
+            iconPlugin: iconPlugin,
+            stagePlugin: stagePlugin
         )
 
         Window(uiCraftPlugin.appDisplayTitle, id: "workbench") {
@@ -223,6 +226,9 @@ struct FaberApp: App {
                     uiCraftPlugin.selectWorkspaceID("workbench")
                     uiCraftPlugin.selectLensID("icon")
                     uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: false)
+                } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "stage" {
+                    uiCraftPlugin.selectWorkspaceID("workbench")
+                    uiCraftPlugin.selectLensID("stage")
                 } else {
                     var restoredPlugin = false
                     restoredPlugin = iconPlugin.restorePendingUpdateSnapshotIfPresent()

@@ -123,6 +123,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
             case .review: "3"
             case .icon: "4"
             case .artifacts: "5"
+            case .stage: "6"
             }
             return FaberWorkbenchLensDescriptor(
                 id: lens.rawValue,
@@ -308,6 +309,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
                 activeWorkspace: navigationState.binding,
                 workbenchViewModel: viewModel,
                 iconPlugin: host.iconPlugin,
+                stagePlugin: host.stagePlugin,
                 atlasViewModel: atlasViewModel,
                 makeArtifactsLens: host.makeArtifactsLens,
                 leftSidebarVisible: leftSidebarVisible,
@@ -331,6 +333,7 @@ struct FaberMainWindowView: View {
     @Binding var activeWorkspace: WorkbenchMode
     @Bindable var workbenchViewModel: WorkbenchViewModel
     let iconPlugin: any FaberPluginUI
+    var stagePlugin: (any FaberPluginUI)? = nil
     @Bindable var atlasViewModel: HIGAtlasViewModel
     var makeArtifactsLens: (_ projectRootURL: URL?) -> AnyView = { _ in AnyView(EmptyView()) }
     @Binding var leftSidebarVisible: Bool
@@ -346,6 +349,14 @@ struct FaberMainWindowView: View {
 
     private var isAppIconLensActive: Bool {
         activeWorkspace == .workbench && workbenchViewModel.activeLens.rawValue == iconPlugin.lensID
+    }
+
+    private var activeStagePlugin: (any FaberPluginUI)? {
+        stagePlugin ?? FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue)
+    }
+
+    private var isStageLensActive: Bool {
+        activeWorkspace == .workbench && workbenchViewModel.activeLens == .stage
     }
 
     private var focusedPNG: PNGReviewSession? {
@@ -391,6 +402,8 @@ struct FaberMainWindowView: View {
                     }
                 } else if workbenchViewModel.activeLens.rawValue == iconPlugin.lensID {
                     iconPlugin.makeSidebarView()
+                } else if isStageLensActive, let stage = activeStagePlugin {
+                    stage.makeSidebarView()
                 } else {
                     FaberWorkbenchSidebarView(
                         viewModel: workbenchViewModel,
@@ -412,6 +425,12 @@ struct FaberMainWindowView: View {
                         Divider()
                         iconPlugin.makeStageView()
                     }
+                } else if isStageLensActive, let stage = activeStagePlugin {
+                    VStack(spacing: 0) {
+                        stage.makeStageHeaderBar(host: hostActions)
+                        Divider()
+                        stage.makeStageView()
+                    }
                 } else {
                     FaberWorkbenchStageView(
                         viewModel: workbenchViewModel,
@@ -431,6 +450,8 @@ struct FaberMainWindowView: View {
                     PNGReviewNotes(session: focusedPNG)
                 } else if workbenchViewModel.activeLens.rawValue == iconPlugin.lensID {
                     iconPlugin.makeInspectorView()
+                } else if isStageLensActive, let stage = activeStagePlugin {
+                    stage.makeInspectorView()
                 } else if workbenchViewModel.isBrowserCompareActive {
                     BrowserParityInspector(model: workbenchViewModel.browserParity)
                 } else {
@@ -534,7 +555,7 @@ struct FaberMainWindowView: View {
                         }
                         .help("Show or hide browser notes and findings")
                         .accessibilityLabel("Browser Notes")
-                    } else if !isAppIconLensActive {
+                    } else if !isAppIconLensActive && !isStageLensActive {
                         Toggle(isOn: Binding(
                             get: { workbenchViewModel.scaleMode == .oneToOne },
                             set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
@@ -639,7 +660,7 @@ struct FaberMainWindowView: View {
             }
         }
         .onKeyPress { press in
-            guard activeWorkspace == .workbench && !isAppIconLensActive,
+            guard activeWorkspace == .workbench && !isAppIconLensActive && !isStageLensActive,
                   focusedPNG == nil else { return .ignored }
             return FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: workbenchViewModel)
         }
@@ -750,6 +771,7 @@ private extension WorkbenchLens {
         case .review: "Review Lens (⌘3)"
         case .icon: "App Icon Lens (⌘4 / ⇧⌘I)"
         case .artifacts: "Universal Artifact Reviewer (⌘5)"
+        case .stage: "Stage Mock Lens (⌘6)"
         }
     }
 }

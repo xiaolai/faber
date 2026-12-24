@@ -495,13 +495,19 @@ struct FaberWorkbenchStageView: View {
                             ContentUnavailableView("Artifacts", systemImage: "doc.viewfinder")
                         }
                     }
+                case .stage:
+                    if let stagePlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue) {
+                        stagePlugin.makeStageView()
+                    } else {
+                        ContentUnavailableView("Stage Mocks", systemImage: "wand.and.stars")
+                    }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            if viewModel.activeLens != .review && viewModel.activeLens != .icon && viewModel.activeLens != .artifacts && !viewModel.isBrowserCompareActive {
+            if viewModel.activeLens != .review && viewModel.activeLens != .icon && viewModel.activeLens != .artifacts && viewModel.activeLens != .stage && !viewModel.isBrowserCompareActive {
                 floatingStageHUD
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
             }

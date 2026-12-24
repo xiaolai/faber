@@ -26,6 +26,7 @@ let package = Package(
         .library(name: "FaberPluginIconStudio", targets: ["FaberPluginIconStudio"]),
         .library(name: "FaberPluginConformance", targets: ["FaberPluginConformance"]),
         .library(name: "FaberPluginUICraft", targets: ["FaberPluginUICraft"]),
+        .library(name: "FaberStage", targets: ["FaberStage"]),
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
         .executable(name: "FaberPortableProbe", targets: ["FaberPortableProbe"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
@@ -105,6 +106,11 @@ let package = Package(
             path: "Sources/FaberDaemonCore"
         ),
         .target(
+            name: "FaberStage",
+            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberPluginHostUI"],
+            path: "Sources/FaberStage"
+        ),
+        .target(
             name: "FaberPluginUICraft",
             dependencies: [
                 "FaberRust",
@@ -115,6 +121,7 @@ let package = Package(
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
+                "FaberStage",
             ],
             path: "Sources/FaberPluginUICraft"
         ),
@@ -135,6 +142,7 @@ let package = Package(
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
+                "FaberStage",
             ],
             path: "Sources/FaberCLI",
             resources: [
@@ -150,6 +158,7 @@ let package = Package(
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
+                "FaberStage",
                 "Sparkle",
                 "FaberRuntime",
                 "FaberDaemonCore",
@@ -191,7 +200,7 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberCLITests",
-            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberCLI", "FaberRuntime", "FaberDaemonCore"],
+            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberCLI", "FaberRuntime", "FaberDaemonCore", "FaberStage"],
             path: "Tests/FaberCLITests"
         ),
         .testTarget(
@@ -204,6 +213,7 @@ let package = Package(
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
+                "FaberStage",
                 "Sparkle",
                 "FaberRuntime",
                 "FaberDaemonCore",
