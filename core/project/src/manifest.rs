@@ -141,6 +141,11 @@ pub fn validate(m: &Value) -> Result<(), String> {
                 ));
             }
         }
+        if let Some(s) = t.get("serve") {
+            if !matches!(s, Value::Null) {
+                validate_serve(id, s)?;
+            }
+        }
     }
     let fixtures = m.field("fixtures");
     for (id, f) in fixtures.fields()? {
@@ -234,6 +239,80 @@ pub fn validate(m: &Value) -> Result<(), String> {
     }
     Ok(())
 }
+fn is_loopback_http_url(raw: &str) -> bool {
+    let Some(rest) = raw
+        .strip_prefix("http://")
+        .or_else(|| raw.strip_prefix("HTTP://"))
+    else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = if let Some(after) = authority.strip_prefix('[') {
+        let Some((ipv6, _)) = after.split_once(']') else {
+            return false;
+        };
+        ipv6
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "127.0.0.1" | "localhost" | "::1"
+    )
+}
+
+fn validate_serve(target_id: &str, serve: &Value) -> Result<(), String> {
+    let _ = serve.fields()?;
+    let Some(Value::Array(argv)) = serve.get("argv") else {
+        return Err(format!("targets.{target_id}.serve.argv must be an array"));
+    };
+    let Some(first) = argv.first() else {
+        return Err(format!("targets.{target_id}.serve.argv must not be empty"));
+    };
+    if first.blank() || argv.iter().any(|a| a.text().contains('\0')) {
+        return Err(format!(
+            "targets.{target_id}.serve.argv needs a nonempty executable and no NUL bytes"
+        ));
+    }
+    if first.text() == "__faber_static__" {
+        if argv.len() != 2 {
+            return Err(format!(
+                "targets.{target_id}.serve.argv with __faber_static__ requires one relative directory"
+            ));
+        }
+        let dir = argv[1].text();
+        if dir.trim().is_empty()
+            || dir.starts_with('/')
+            || dir.contains('\\')
+            || dir.split('/').any(|seg| seg == "..")
+        {
+            return Err(format!(
+                "targets.{target_id}.serve static directory must be a safe relative path"
+            ));
+        }
+    }
+    if let Some(cwd) = serve.get("cwd") {
+        if !matches!(cwd, Value::Null) && (cwd.blank() || cwd.text().contains('\0')) {
+            return Err(format!("targets.{target_id}.serve.cwd must be non-blank"));
+        }
+    }
+    if let Some(timeout) = serve.get("startupTimeoutMs") {
+        if !matches!(timeout, Value::Null) && !matches!(timeout, Value::Integer(1..)) {
+            return Err(format!(
+                "targets.{target_id}.serve.startupTimeoutMs must be positive"
+            ));
+        }
+    }
+    if let Some(ready) = serve.get("readyUrl") {
+        if !matches!(ready, Value::Null) && !is_loopback_http_url(ready.text()) {
+            return Err(format!(
+                "targets.{target_id}.serve.readyUrl must be an http:// loopback URL"
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -244,5 +323,17 @@ mod tests {
             let v = crate::yaml::parse(&s.replace("target: web", &format!("target: {t}"))).unwrap();
             assert_eq!(validate(&v).is_ok(), t == "web")
         }
+    }
+
+    #[test]
+    fn validate_optional_serve_hook() {
+        let ok_static = "version: 1\nproject: {id: a, name: A}\ntargets: {web: {platform: web, app: \"http://127.0.0.1:4173\", serve: {argv: [\"__faber_static__\", \"web/dist\"], readyUrl: \"http://127.0.0.1:4173/\", startupTimeoutMs: 5000, stopOnClose: true}}}\nfixtures: {}\nflows: {}\nroutes: {}\nmatrix: {}";
+        assert!(validate(&crate::yaml::parse(ok_static).unwrap()).is_ok());
+
+        let bad_traversal = "version: 1\nproject: {id: a, name: A}\ntargets: {web: {platform: web, serve: {argv: [\"__faber_static__\", \"../secret\"]}}}\nfixtures: {}\nflows: {}\nroutes: {}\nmatrix: {}";
+        assert!(validate(&crate::yaml::parse(bad_traversal).unwrap()).is_err());
+
+        let bad_remote_ready = "version: 1\nproject: {id: a, name: A}\ntargets: {web: {platform: web, serve: {argv: [\"npm\", \"run\", \"dev\"], readyUrl: \"https://example.com/\"}}}\nfixtures: {}\nflows: {}\nroutes: {}\nmatrix: {}";
+        assert!(validate(&crate::yaml::parse(bad_remote_ready).unwrap()).is_err());
     }
 }

@@ -58,6 +58,31 @@ public struct FaberManifest: Codable, Equatable, Sendable {
         public let timeoutMs: Int
     }
 
+    /// Additive optional loopback dev-server or built-in static server hook (`__faber_static__`).
+    /// Argv-only (never `/bin/sh -c`) and strictly loopback-bound.
+    public struct Serve: Codable, Equatable, Sendable {
+        public static let staticSentinel = "__faber_static__"
+        public let argv: [String]
+        public let cwd: String?
+        public let readyUrl: String?
+        public let startupTimeoutMs: Int?
+        public let stopOnClose: Bool?
+
+        public init(
+            argv: [String],
+            cwd: String? = nil,
+            readyUrl: String? = nil,
+            startupTimeoutMs: Int? = nil,
+            stopOnClose: Bool? = nil
+        ) {
+            self.argv = argv
+            self.cwd = cwd
+            self.readyUrl = readyUrl
+            self.startupTimeoutMs = startupTimeoutMs
+            self.stopOnClose = stopOnClose
+        }
+    }
+
     public struct Target: Codable, Equatable, Sendable {
         public let platform: FaberPlatform
         public let desktop: LinuxDesktop?
@@ -70,6 +95,7 @@ public struct FaberManifest: Codable, Equatable, Sendable {
         public let build: Command?
         public let install: Command?
         public let launchArgs: [String]?
+        public let serve: Serve?
     }
 
     public struct Fixture: Codable, Equatable, Sendable {
@@ -244,6 +270,44 @@ extension FaberManifest.Command {
     }
 }
 
+extension FaberManifest.Serve {
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.strictFields(CodingKeys.self)
+        argv = try c.decode([String].self, forKey: .argv)
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        readyUrl = try c.decodeIfPresent(String.self, forKey: .readyUrl)
+        startupTimeoutMs = try c.decodeIfPresent(Int.self, forKey: .startupTimeoutMs)
+        stopOnClose = try c.decodeIfPresent(Bool.self, forKey: .stopOnClose)
+        guard let first = argv.first, !first.isBlank, !argv.contains(where: { $0.contains("\0") }) else {
+            throw ManifestError("serve.argv needs a nonempty executable and no NUL bytes")
+        }
+        if first == Self.staticSentinel {
+            guard argv.count == 2 else {
+                throw ManifestError("serve.argv with __faber_static__ requires exactly one relative directory argument")
+            }
+            let dir = argv[1]
+            let parts = dir.split(separator: "/").map(String.init)
+            guard !dir.isBlank, !dir.hasPrefix("/"), !dir.contains("\\"), !parts.contains("..") else {
+                throw ManifestError("serve static directory must be a safe relative path")
+            }
+        }
+        if let cwd, cwd.isBlank || cwd.contains("\0") {
+            throw ManifestError("serve.cwd must be non-blank")
+        }
+        if let timeout = startupTimeoutMs, timeout <= 0 {
+            throw ManifestError("serve.startupTimeoutMs must be positive")
+        }
+        if let readyUrl {
+            guard let components = URLComponents(string: readyUrl),
+                  components.scheme?.lowercased() == "http",
+                  let host = components.host?.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased(),
+                  ["127.0.0.1", "localhost", "::1"].contains(host) else {
+                throw ManifestError("serve.readyUrl must be an http:// loopback URL")
+            }
+        }
+    }
+}
+
 extension FaberManifest.Target {
     public init(from decoder: Decoder) throws {
         let c = try decoder.strictFields(CodingKeys.self)
@@ -265,6 +329,7 @@ extension FaberManifest.Target {
         build = try c.decodeIfPresent(FaberManifest.Command.self, forKey: .build)
         install = try c.decodeIfPresent(FaberManifest.Command.self, forKey: .install)
         launchArgs = try c.decodeIfPresent([String].self, forKey: .launchArgs)
+        serve = try c.decodeIfPresent(FaberManifest.Serve.self, forKey: .serve)
     }
 }
 

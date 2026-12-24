@@ -60,12 +60,26 @@ extension OrthogonalCommands {
                 dryRun: dryRun
             )
             return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))
-        case .ai(_, _, _, _, _, _, let json):
-            let envelope = try service.aiSummary()
-            return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))
-        case .project(let dir, _, _, _, let json):
-            let envelope = try service.projectSummary(projectDir: dir)
-            return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))
+        case .ai(let action, let provider, let kind, let baseURL, let model, let allowCloudAI, let json):
+            return try onboardAI(
+                paths: paths,
+                action: action,
+                provider: provider,
+                kind: kind,
+                baseURL: baseURL,
+                model: model,
+                allowCloudAI: allowCloudAI,
+                json: json
+            )
+        case .project(let dir, let write, let repair, let dryRun, let json):
+            return try onboardProject(
+                paths: paths,
+                dir: dir,
+                write: write,
+                repair: repair,
+                dryRun: dryRun,
+                json: json
+            )
         case .verify(let dir, let platform, let deep, let json):
             let envelope = try service.verify(projectDir: dir, platform: platform, deep: deep)
             return emit(envelope, exit: envelope.exitCode, json: json, plain: formatOnboardPlain(envelope))

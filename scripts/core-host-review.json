@@ -159,10 +159,15 @@
     "role": "transport",
     "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
   },
-  "Sources/FaberCLI/OnboardCommands.swift": {
-    "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope output for faber onboard verbs.",
+  "Sources/FaberCLI/OnboardAIProjectHandlers.swift": {
+    "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project.",
     "role": "transport",
-    "sha256": "0f877276cc0cea81ed00ddcc80e289815e1dbab0edeee6d97d9496c0ba5f7356"
+    "sha256": "12aa93212b929f45460eae97dd32b2125b06f2f3f81f4cd93147f348a26e1ef4"
+  },
+  "Sources/FaberCLI/OnboardCommands.swift": {
+    "reason": "CLI parser, plain 5-layer doctor table formatter, and AgentEnvelope dispatch for faber onboard verbs including wired pair, ai, and project handlers.",
+    "role": "transport",
+    "sha256": "f35f06ba30a56aef9946fd06ddc4beb98f91769e393ab7f5872ac483239aa47f"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
@@ -195,9 +200,14 @@
     "sha256": "1dadd947b910569365e2ebd149f73e45ee73e3e1ce43b50e9fdc4fb02983257b"
   },
   "Sources/FaberCLI/RepoInitAnalyzer.swift": {
-    "reason": "Collects project structure and source tokens. Rust selects route eligibility, ordering, naming and limits.",
+    "reason": "Collects project structure, bundle IDs, ports, static dist sites, and source tokens; delegates route/slug eligibility to Rust and emits non-destructive project repair diffs.",
     "role": "adapter",
-    "sha256": "d4206ac3218ce6a59582360efe5b40add2b9832f12315cc4397b56916168edf6"
+    "sha256": "348d042efc78078b073a902ff288bf9847b7c16c40251c64c97cf9c9e618c439"
+  },
+  "Sources/FaberCLI/RepoProjectDiscovery.swift": {
+    "reason": "Multi-platform bundle ID, port, static dist, and toolkit extractor plus comment-preserving YAML repair diff generator for RepoInitAnalyzer.",
+    "role": "adapter",
+    "sha256": "f04c2be9111e020eb97385289afc31fc2395fc5537348a13dd349199dcebb77c"
   },
   "Sources/FaberCLI/ReviewCommands.swift": {
     "reason": "CLI and MCP argument codec, daemon calls and transport error mapping for shared Review admission and receipts.",
@@ -435,9 +445,9 @@
     "sha256": "fa2449c4b4aae83c1dd3171354be51bd4c14c4a258244f65ca8d52556adcc8b4"
   },
   "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
-    "reason": "Read-only 5-layer doctor probes, SSH remote-runner probe seam, loopback AI probe, safe deterministic --fix actions, and secret-redacted diagnostic bundle writer.",
+    "reason": "Read-only 5-layer doctor probes reusing AIProviderStore/AIProviderScanner for optional Layer 4, SSH remote-runner probe seam, safe --fix actions, and redacted bundle writer.",
     "role": "adapter",
-    "sha256": "3ad3667f14074d7f370068face82554674d775bc081f65c7f8dd3f73dc78c360"
+    "sha256": "fcd84cae9c6da872908a87bccbcdc9f7b324e55a7adca537966305580d410bc3"
   },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
@@ -640,9 +650,9 @@
     "sha256": "b013a2a4bcec7ecda00b8a9abb2b95c85a4bf31ed58bebfca5be93289a215508"
   },
   "Sources/FaberDaemonCore/VNCKeychainStore.swift": {
-    "reason": "macOS Security.framework Keychain adapter for VNC/RFB credentials with volatile memory zeroization and zero plaintext persistence.",
+    "reason": "VNC/RFB Keychain credential adapter delegating storage, error mapping, and zeroization to generalized FaberKeychainStore.",
     "role": "adapter",
-    "sha256": "0a2fedca0ccffc6e82b5a08c913801300c78281f4541acc31e6866ccc5aa265d"
+    "sha256": "1d5565369ec99dbd9a4b86b20aeaf926e2ece00486ff0a4e738e295ed6ca64b0"
   },
   "Sources/FaberDaemonCore/VerifiedRuntimePair.swift": {
     "reason": "Native identity hashing, locking, clonefile and atomic rename effects using Rust component admission, retention and copy decisions.",
@@ -1290,8 +1300,8 @@
     "sha256": "9b37708549304a2e3c72f852e004f4737190d132751706a0384f4a09662b2d4c"
   },
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
-    "role": "presentation",
     "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and redacted guest stderr into user-facing error presentations with collapsible technical details.",
+    "role": "presentation",
     "sha256": "17dd2bffc61eb8b9905a977d31435cca5a2a0e6e023f3929d4289bc0372769c7"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
@@ -1300,13 +1310,13 @@
     "sha256": "2f6506764f96ee0698331487345ff3f74fff30e63e811724798e078e9c8ca3b0"
   },
   "Sources/FaberProtocol/FaberManifest.swift": {
-    "reason": "Codable project records and file reads. Rust determines legacy fallback, toolkits, target bindings and command eligibility.",
-    "role": "adapter",
-    "sha256": "54fc56d54f6035856c5017e6621d7fce46b44f3a368cbdc1feaceb4d8206b80d"
+    "reason": "Codable project records including additive optional Target.serve loopback hook and file reads; Rust validates manifest rules and serve safety invariants.",
+    "role": "contract",
+    "sha256": "84536b53beefa2a6c557926a0c41243bc4e9f4dad3e3e9344bc106fd88a4807f"
   },
   "Sources/FaberProtocol/FaberManifestResilient.swift": {
-    "role": "adapter",
     "reason": "Partial-load manifest adapter that isolates invalid optional platform sections (e.g. incomplete Linux toolkit pair) while preserving fail-closed strict FaberManifest.load for gates.",
+    "role": "adapter",
     "sha256": "8f07bb7b15e1261fe9bec781bfcdee745834bb58c6cf33279fa56128d170c199"
   },
   "Sources/FaberProtocol/FaberPlugin.swift": {
@@ -1315,8 +1325,8 @@
     "sha256": "3a51e4e1825c18149b2e5c40141891703a40eb68ec70df1e08d9646b14efb0ef"
   },
   "Sources/FaberProtocol/FaberRemediation.swift": {
-    "role": "presentation",
     "reason": "Single source of truth for canonical CLI provisioning remediation command strings across doctor, canaries, VM backends, live adapters, and warm guest helpers.",
+    "role": "presentation",
     "sha256": "375c2d021508e17bc1d881fa330da6ab0249cffc82b74ba489b4402cd1212e8c"
   },
   "Sources/FaberProtocol/FaberRuntimeProfile.swift": {
@@ -1498,6 +1508,21 @@
     "reason": "Reconstructs the Swift value tree from the native parser events.",
     "role": "adapter",
     "sha256": "86b96c094aba56c5b6b31a899f55ba39cd14e5f2bb0919d2a766a37dce38d3c9"
+  },
+  "Sources/FaberRuntime/AI/AIProviderModels.swift": {
+    "reason": "Codable 4-axis optional AI provider models, URL/cloud-opt-in classifier, and atomic 0600 non-secret ai-providers.json store with leak rejection.",
+    "role": "contract",
+    "sha256": "672372dc308840c71b3feea288d3e020a260b2caf277cd32e5da436567aad877"
+  },
+  "Sources/FaberRuntime/AI/AIProviderScanner.swift": {
+    "reason": "Optional loopback-only local AI endpoint scanner, PATH CLI existence check, synthetic vision/JSON capability prober, and AIProviderService facade.",
+    "role": "adapter",
+    "sha256": "5cd0cc1bf74b8b5a6204c26aa067a9d64334fa47edf310aca7ba6a3f96b8ad82"
+  },
+  "Sources/FaberRuntime/AI/FaberKeychainStore.swift": {
+    "reason": "Generalized macOS Security.framework Keychain adapter (WhenUnlockedThisDeviceOnly) with volatile buffer zeroization and injectable in-memory test backend.",
+    "role": "adapter",
+    "sha256": "afc96a92ea078a0fbaa3dcc1f6d9542ce7cb25c339bbc54c585f044a6a850aa1"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
     "reason": "Validates the explicit launcher class of the declared package, revalidates the selected emulator, rejects missing launcher resolution with an explicit error, and checks the activity manager receipt.",
@@ -1793,6 +1818,11 @@
     "reason": "Executes native processes and SSH commands and projects safe diagnostics for private invocations.",
     "role": "adapter",
     "sha256": "1cabe7b2fd2b85de16e6bc5273e79a4031b94b788f8fed2d8b1924f16ea9fce5"
+  },
+  "Sources/FaberRuntime/Serve/LoopbackServeManager.swift": {
+    "reason": "Pure POSIX 127.0.0.1 static file HTTP server and managed argv subprocess lifecycle helper with realpath containment and deterministic teardown.",
+    "role": "adapter",
+    "sha256": "f16bacf521672f26878d84b2066029a0c87f762bb8e4b19ef921824145c24521"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
     "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions. Uses canonical FaberRemediation command.",

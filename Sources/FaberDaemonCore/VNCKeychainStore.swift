@@ -1,15 +1,11 @@
 import Darwin
+import FaberRuntime
 import Foundation
 import Security
-import Synchronization
 
-/// Backend abstraction for VNC/RFB credential storage.
+/// Backend abstraction for VNC/RFB credential storage (re-exporting the generalized `FaberKeychainBackend`).
 /// Production uses macOS Keychain (`Security.framework`); tests may inject an ephemeral in-memory backend.
-public protocol VNCKeychainBackend: Sendable {
-    func save(service: String, account: String, secret: [UInt8]) throws
-    func load(service: String, account: String) throws -> [UInt8]?
-    func delete(service: String, account: String) throws
-}
+public protocol VNCKeychainBackend: FaberKeychainBackend {}
 
 public enum VNCKeychainError: Error, LocalizedError, Equatable, Sendable {
     case invalidEndpoint
@@ -28,100 +24,75 @@ public enum VNCKeychainError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Production macOS Keychain backend (`Security.framework`).
-/// Secrets are stored exclusively in Keychain with `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`
-/// and are never written to plaintext JSON, SQLite, UserDefaults, or log files.
+/// Production macOS Keychain backend delegating to `FaberMacOSKeychainBackend`
+/// (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
 public struct MacOSKeychainBackend: VNCKeychainBackend, Sendable {
+    private let inner = FaberMacOSKeychainBackend()
+
     public init() {}
 
     public func save(service: String, account: String, secret: [UInt8]) throws {
-        var mutable = secret
-        defer { VNCKeychainStore.zeroize(&mutable) }
-        let data = Data(mutable)
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let attributes: [String: Any] = [
-            kSecValueData as String: data,
-            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
-        ]
-        let updateStatus = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
-        if updateStatus == errSecSuccess { return }
-        if updateStatus != errSecItemNotFound {
-            throw VNCKeychainError.keychainStatus(updateStatus)
-        }
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        guard addStatus == errSecSuccess else {
-            throw VNCKeychainError.keychainStatus(addStatus)
+        do {
+            try inner.save(service: service, account: account, secret: secret)
+        } catch let error as FaberKeychainError {
+            throw Self.map(error)
         }
     }
 
     public func load(service: String, account: String) throws -> [UInt8]? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = item as? Data else {
-            throw VNCKeychainError.keychainStatus(status)
+        do {
+            return try inner.load(service: service, account: account)
+        } catch let error as FaberKeychainError {
+            throw Self.map(error)
         }
-        return Array(data)
     }
 
     public func delete(service: String, account: String) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw VNCKeychainError.keychainStatus(status)
+        do {
+            try inner.delete(service: service, account: account)
+        } catch let error as FaberKeychainError {
+            throw Self.map(error)
+        }
+    }
+
+    private static func map(_ error: FaberKeychainError) -> VNCKeychainError {
+        switch error {
+        case .invalidIdentifier: .invalidEndpoint
+        case .emptySecret: .emptySecret
+        case .keychainStatus(let status): .keychainStatus(status)
         }
     }
 }
 
-/// Ephemeral in-memory backend strictly for deterministic unit tests.
+/// Ephemeral in-memory backend strictly for deterministic unit tests, delegating to `InMemoryFaberKeychainBackend`.
 public final class InMemoryVNCKeychainBackend: VNCKeychainBackend, Sendable {
-    private let storage = Mutex<[String: [UInt8]]>([:])
+    private let inner = InMemoryFaberKeychainBackend()
 
     public init() {}
 
     public func save(service: String, account: String, secret: [UInt8]) throws {
-        storage.withLock { $0["\(service)::\(account)"] = secret }
+        try inner.save(service: service, account: account, secret: secret)
     }
 
     public func load(service: String, account: String) throws -> [UInt8]? {
-        storage.withLock { $0["\(service)::\(account)"] }
+        try inner.load(service: service, account: account)
     }
 
     public func delete(service: String, account: String) throws {
-        storage.withLock { state in
-            if var old = state.removeValue(forKey: "\(service)::\(account)") {
-                VNCKeychainStore.zeroize(&old)
-            }
-        }
+        try inner.delete(service: service, account: account)
     }
 }
 
-/// High-level VNC/RFB Keychain credential store.
+/// High-level VNC/RFB Keychain credential store backed by the generalized `FaberKeychainStore`.
 /// Never logs secrets, never persists plaintext to disk/SQLite/JSON, and zeroes buffers after use.
 public struct VNCKeychainStore: Sendable {
-    public static let serviceName = "review.faber.vnc.credentials"
+    public static let serviceName = FaberKeychainStore.vncServiceName
     public let backend: any VNCKeychainBackend
+    private let store: FaberKeychainStore
 
     public init(backend: any VNCKeychainBackend = MacOSKeychainBackend()) {
         self.backend = backend
+        self.store = FaberKeychainStore(backend: backend)
     }
 
     public static func accountKey(host: String, port: Int) throws -> String {
@@ -133,29 +104,41 @@ public struct VNCKeychainStore: Sendable {
     }
 
     public static func zeroize(_ buffer: inout [UInt8]) {
-        guard !buffer.isEmpty else { return }
-        buffer.withUnsafeMutableBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            _ = memset_s(base, raw.count, 0, raw.count)
-        }
-        buffer.removeAll(keepingCapacity: false)
+        FaberKeychainStore.zeroize(&buffer)
     }
 
     public func savePassword(_ password: String, host: String, port: Int) throws {
-        var bytes = Array(password.utf8)
-        defer { Self.zeroize(&bytes) }
-        guard !bytes.isEmpty else { throw VNCKeychainError.emptySecret }
         let account = try Self.accountKey(host: host, port: port)
-        try backend.save(service: Self.serviceName, account: account, secret: bytes)
+        do {
+            try store.saveSecret(password, service: Self.serviceName, account: account)
+        } catch FaberKeychainError.emptySecret {
+            throw VNCKeychainError.emptySecret
+        } catch FaberKeychainError.invalidIdentifier {
+            throw VNCKeychainError.invalidEndpoint
+        } catch FaberKeychainError.keychainStatus(let status) {
+            throw VNCKeychainError.keychainStatus(status)
+        }
     }
 
     public func loadPasswordBytes(host: String, port: Int) throws -> [UInt8]? {
         let account = try Self.accountKey(host: host, port: port)
-        return try backend.load(service: Self.serviceName, account: account)
+        do {
+            return try store.loadSecretBytes(service: Self.serviceName, account: account)
+        } catch FaberKeychainError.invalidIdentifier {
+            throw VNCKeychainError.invalidEndpoint
+        } catch FaberKeychainError.keychainStatus(let status) {
+            throw VNCKeychainError.keychainStatus(status)
+        }
     }
 
     public func deletePassword(host: String, port: Int) throws {
         let account = try Self.accountKey(host: host, port: port)
-        try backend.delete(service: Self.serviceName, account: account)
+        do {
+            try store.deleteSecret(service: Self.serviceName, account: account)
+        } catch FaberKeychainError.invalidIdentifier {
+            throw VNCKeychainError.invalidEndpoint
+        } catch FaberKeychainError.keychainStatus(let status) {
+            throw VNCKeychainError.keychainStatus(status)
+        }
     }
 }

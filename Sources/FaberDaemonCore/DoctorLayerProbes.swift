@@ -164,65 +164,23 @@ public protocol LocalAIProber: Sendable {
 }
 
 public struct DefaultLocalAIProber: LocalAIProber {
-    public init() {}
+    private let scanner: AIProviderScanner
+
+    public init(scanner: AIProviderScanner = AIProviderScanner(requestTimeoutSeconds: 0.5)) {
+        self.scanner = scanner
+    }
 
     public func probeLoopback() -> [DoctorAIProviderSummary] {
-        let targets: [(id: String, kind: String, url: String)] = [
-            ("ollama", "ollama", "http://127.0.0.1:11434/api/tags"),
-            ("lmstudio", "lmstudio", "http://127.0.0.1:1234/v1/models"),
-        ]
-        final class AISlots: @unchecked Sendable {
-            let lock = NSLock()
-            var found: [DoctorAIProviderSummary] = []
+        scanner.scanLocal().map { item in
+            DoctorAIProviderSummary(
+                id: item.id,
+                kind: item.kind.rawValue,
+                execution: item.execution.rawValue,
+                reachable: item.reachable,
+                endpoint: item.baseURL ?? item.cliBinary,
+                modelCount: item.kind == .cli ? nil : item.models.count
+            )
         }
-        let aiSlots = AISlots()
-        DispatchQueue.concurrentPerform(iterations: targets.count) { idx in
-            let item = targets[idx]
-            guard let url = URL(string: item.url) else { return }
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 0.4)
-            request.httpMethod = "GET"
-            let sem = DispatchSemaphore(value: 0)
-            final class Box: @unchecked Sendable { var count: Int? }
-            let box = Box()
-            let config = URLSessionConfiguration.ephemeral
-            config.timeoutIntervalForRequest = 0.4
-            config.timeoutIntervalForResource = 0.5
-            let session = URLSession(configuration: config)
-            let task = session.dataTask(with: request) { data, response, error in
-                defer { sem.signal() }
-                guard error == nil,
-                      let http = response as? HTTPURLResponse,
-                      (200..<300).contains(http.statusCode),
-                      let data,
-                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                    return
-                }
-                if let models = obj["models"] as? [Any] {
-                    box.count = models.count
-                } else if let dataList = obj["data"] as? [Any] {
-                    box.count = dataList.count
-                } else {
-                    box.count = 0
-                }
-            }
-            task.resume()
-            if sem.wait(timeout: .now() + 0.6) != .success {
-                task.cancel()
-            }
-            session.invalidateAndCancel()
-            if let modelCount = box.count {
-                let summary = DoctorAIProviderSummary(
-                    id: item.id,
-                    kind: item.kind,
-                    execution: "local_self_hosted",
-                    reachable: true,
-                    endpoint: item.url,
-                    modelCount: modelCount
-                )
-                aiSlots.lock.withLock { aiSlots.found.append(summary) }
-            }
-        }
-        return aiSlots.found.sorted { $0.id < $1.id }
     }
 }
 
@@ -995,15 +953,8 @@ extension RuntimeDoctor {
     // MARK: - Layer 4: AI Providers (Optional)
 
     private func probeAILayer() -> DoctorAILayer {
-        let configURL = paths.rootURL.deletingLastPathComponent()
-            .appendingPathComponent(".config/faber/ai-providers.json")
-        var configuredCount = 0
-        if FileManager.default.fileExists(atPath: configURL.path),
-           let data = try? Data(contentsOf: configURL),
-           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-           let providers = obj["providers"] as? [Any] {
-            configuredCount = providers.count
-        }
+        let store = AIProviderStore(fileURL: AIProviderStore.defaultURL(daemonRoot: paths.rootURL))
+        let configuredCount = (try? store.load().providers.count) ?? 0
         let detected = aiProber.probeLoopback()
         let status: String
         if configuredCount > 0 {

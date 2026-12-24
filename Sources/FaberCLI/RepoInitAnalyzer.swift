@@ -230,6 +230,21 @@ enum RepoInitAnalyzer {
 
         let linuxClients = detectLinuxClients(in: files)
         if !linuxClients.isEmpty { platforms.insert(.linux) }
+
+        let discoveryEntries = files.map { RepoProjectDiscovery.FileEntry(relativePath: $0.relativePath, url: $0.url) }
+        let discovery = RepoProjectDiscovery.discover(
+            files: discoveryEntries,
+            platforms: platforms,
+            sourcePaths: platformSourcePaths,
+            repoURL: repoURL
+        )
+        if discovery.webStaticDir != nil || discovery.webPackageDir != nil {
+            platforms.insert(.web)
+        }
+        if discovery.linuxPackageName != nil {
+            platforms.insert(.linux)
+        }
+
         let orderedPlatforms = FaberPlatform.allCases.filter { platforms.contains($0) }
         let detectedPlatformNames = orderedPlatforms.map(\.rawValue)
 
@@ -281,7 +296,8 @@ enum RepoInitAnalyzer {
             discoveredWebRoutes: discoveredWebRoutes,
             routesInfo: bestRoutesInfo,
             legacyManifest: legacyManifest,
-            detectedNextJS: detectedNextJS
+            detectedNextJS: detectedNextJS,
+            discovery: discovery
         )
 
         // Guarantee generated YAML round-trips cleanly through BOTH FaberManifest and requirePlatformEras()
@@ -316,6 +332,154 @@ enum RepoInitAnalyzer {
             generatedYaml: generatedYaml,
             wroteFile: wroteFile,
             faberYamlPath: faberYamlURL.path
+        )
+    }
+
+    static func inspectProject(
+        directory: String,
+        write: Bool,
+        repair: Bool,
+        dryRun: Bool,
+        backupRoot: URL? = nil
+    ) throws -> RepoProjectReport {
+        let fm = FileManager.default
+        let expanded = (directory as NSString).expandingTildeInPath
+        let repoURL = URL(fileURLWithPath: expanded, isDirectory: true).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: repoURL.path, isDirectory: &isDir), isDir.boolValue else {
+            throw CLIError.runtime("Directory does not exist: \(repoURL.path)")
+        }
+
+        let files = collectFiles(under: repoURL, maxDepth: maxScanDepth, maxFiles: maxVisitedFiles)
+        var platforms = Set<FaberPlatform>()
+        var platformSourcePaths: [FaberPlatform: [String]] = [:]
+        for entry in files {
+            let rel = entry.relativePath
+            let ext = entry.url.pathExtension.lowercased()
+            let topDir = topDirectory(of: rel)
+            let probe = ProjectProbe(rel)
+            let source = ext == "xcodeproj" ? entry.url.appendingPathComponent("project.pbxproj") : entry.url
+            let text = probe.needsText ? readSmallText(at: source) : nil
+            let result = text.map { ProjectProbe(rel, contents: $0) } ?? probe
+            for platform in result.platforms {
+                platforms.insert(platform)
+                addSourcePath(topDir, for: platform, into: &platformSourcePaths)
+            }
+            if entry.url.lastPathComponent.lowercased() == "package.json", let pkg = parsePackageJSON(at: entry.url), pkg.hasWebMarkers {
+                platforms.insert(.web)
+                addSourcePath(topDir, for: .web, into: &platformSourcePaths)
+            }
+        }
+        let linuxClients = detectLinuxClients(in: files)
+        if !linuxClients.isEmpty { platforms.insert(.linux) }
+
+        let discoveryEntries = files.map { RepoProjectDiscovery.FileEntry(relativePath: $0.relativePath, url: $0.url) }
+        let discovery = RepoProjectDiscovery.discover(
+            files: discoveryEntries,
+            platforms: platforms,
+            sourcePaths: platformSourcePaths,
+            repoURL: repoURL
+        )
+
+        let faberYamlURL = repoURL.appendingPathComponent(FaberManifest.defaultRelativePath)
+        let shouldMutate = (write || repair) && !dryRun
+
+        guard fm.fileExists(atPath: faberYamlURL.path) else {
+            let initReport = try analyze(directory: repoURL.path, write: shouldMutate && write, force: false)
+            let diff = RepoProjectDiscovery.unifiedDiff(oldText: "", newText: initReport.generatedYaml)
+            let finding = ProjectFinding(
+                code: "CONFIG_MISSING_MANIFEST",
+                severity: "info",
+                platform: nil,
+                targetID: nil,
+                message: "No faber.yaml found; generated a proposed multi-platform manifest covering \(initReport.detectedPlatforms.count) platform(s).",
+                suggestedFix: "Run 'faber onboard project --dir \(repoURL.path) --write' to create faber.yaml.",
+                autoFixable: true
+            )
+            return RepoProjectReport(
+                repoPath: repoURL.path,
+                faberYamlPath: faberYamlURL.path,
+                exists: false,
+                loadStatus: "missing",
+                quarantinedPlatforms: [],
+                findings: [finding],
+                discoveredTargets: discovery.discoveredTargets,
+                hasChanges: true,
+                diffPreview: diff,
+                proposedYaml: initReport.generatedYaml,
+                wroteFile: initReport.wroteFile,
+                backupPath: nil
+            )
+        }
+
+        let originalYaml = try String(contentsOf: faberYamlURL, encoding: .utf8)
+        let loadResult: ManifestLoadResult
+        do {
+            loadResult = try FaberManifest.parseResilient(yaml: originalYaml)
+        } catch {
+            return RepoProjectReport(
+                repoPath: repoURL.path,
+                faberYamlPath: faberYamlURL.path,
+                exists: true,
+                loadStatus: "failed",
+                quarantinedPlatforms: [],
+                findings: [ProjectFinding(
+                    code: "CONFIG_MANIFEST_INVALID",
+                    severity: "error",
+                    platform: nil,
+                    targetID: nil,
+                    message: "faber.yaml could not be parsed: \(error.localizedDescription)",
+                    suggestedFix: "Fix syntax errors in faber.yaml or regenerate with 'faber init --force'.",
+                    autoFixable: false
+                )],
+                discoveredTargets: discovery.discoveredTargets,
+                hasChanges: false,
+                diffPreview: "",
+                proposedYaml: originalYaml,
+                wroteFile: false,
+                backupPath: nil
+            )
+        }
+
+        let quarantined = loadResult.quarantinedPlatforms.keys.map(\.rawValue).sorted()
+        let repaired = RepoProjectDiscovery.computeRepair(
+            originalYaml: originalYaml,
+            loadResult: loadResult,
+            discovery: discovery
+        )
+        let hasChanges = repaired.proposedYaml != originalYaml
+        let diff = RepoProjectDiscovery.unifiedDiff(oldText: originalYaml, newText: repaired.proposedYaml)
+
+        var wroteFile = false
+        var backupPath: String?
+        if shouldMutate && hasChanges {
+            if let backupRoot {
+                try fm.createDirectory(
+                    at: backupRoot,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                let backupURL = backupRoot.appendingPathComponent("faber.yaml.\(Int(Date().timeIntervalSince1970)).bak")
+                try SafeFileIO.writeRegularFileAtomically(Data(originalYaml.utf8), to: backupURL, mode: 0o600)
+                backupPath = backupURL.path
+            }
+            try SafeFileIO.writeRegularFileAtomically(Data(repaired.proposedYaml.utf8), to: faberYamlURL, mode: 0o644)
+            wroteFile = true
+        }
+
+        return RepoProjectReport(
+            repoPath: repoURL.path,
+            faberYamlPath: faberYamlURL.path,
+            exists: true,
+            loadStatus: loadResult.isPartial ? "partial" : "ok",
+            quarantinedPlatforms: quarantined,
+            findings: repaired.findings,
+            discoveredTargets: discovery.discoveredTargets,
+            hasChanges: hasChanges,
+            diffPreview: diff,
+            proposedYaml: repaired.proposedYaml,
+            wroteFile: wroteFile,
+            backupPath: backupPath
         )
     }
 
@@ -654,7 +818,8 @@ enum RepoInitAnalyzer {
         discoveredWebRoutes: [String],
         routesInfo: RoutesJSONInfo?,
         legacyManifest: FaberManifest?,
-        detectedNextJS: Bool
+        detectedNextJS: Bool,
+        discovery: RepoTargetDiscoverySnapshot
     ) -> String {
         var lines: [String] = []
         lines.append("version: 1")
@@ -694,7 +859,8 @@ enum RepoInitAnalyzer {
                 platform: platform,
                 routesInfo: routesInfo,
                 legacyManifest: legacyManifest,
-                detectedNextJS: detectedNextJS
+                detectedNextJS: detectedNextJS,
+                discovery: discovery
             ) {
                 lines.append("    app: \(yamlQuoted(app))")
                 if platform == .web { webHasAppURL = true }
@@ -708,6 +874,13 @@ enum RepoInitAnalyzer {
             lines.append("    posture: \(defaultPosture(for: platform).rawValue)")
             if platform == .web {
                 lines.append("    viewport: [1440, 900]")
+                if let staticDir = discovery.webStaticDir {
+                    lines.append("    serve:")
+                    lines.append("      argv: [\(yamlQuoted(FaberManifest.Serve.staticSentinel)), \(yamlQuoted(staticDir))]")
+                    lines.append("      readyUrl: \"http://127.0.0.1:4173/\"")
+                    lines.append("      startupTimeoutMs: 5000")
+                    lines.append("      stopOnClose: true")
+                }
             }
         }
 
@@ -983,20 +1156,24 @@ enum RepoInitAnalyzer {
         platform: FaberPlatform,
         routesInfo: RoutesJSONInfo?,
         legacyManifest: FaberManifest?,
-        detectedNextJS: Bool
+        detectedNextJS: Bool,
+        discovery: RepoTargetDiscoverySnapshot
     ) -> String? {
         if let legacyApp = trimmedNonEmpty(legacyManifest?.targets[platform.rawValue]?.app) {
             return legacyApp
         }
         switch platform {
         case .web:
-            return routesInfo?.webBaseURL ?? (detectedNextJS ? "http://127.0.0.1:3000" : "http://127.0.0.1:5173")
-        case .macos: return routesInfo?.macOSBundleID
-        case .ios: return routesInfo?.iosBundleID
-        case .android: return routesInfo?.androidPackage
-        case .windows: return routesInfo?.windowsProcess
-        case .harmony: return routesInfo?.harmonyBundleID
-        case .linux: return nil
+            if let fromRoutes = routesInfo?.webBaseURL { return fromRoutes }
+            if discovery.webStaticDir != nil { return "http://127.0.0.1:4173" }
+            if let port = discovery.webDetectedPort { return "http://127.0.0.1:\(port)" }
+            return detectedNextJS ? "http://127.0.0.1:3000" : "http://127.0.0.1:5173"
+        case .macos: return routesInfo?.macOSBundleID ?? discovery.appIDs[.macos]
+        case .ios: return routesInfo?.iosBundleID ?? discovery.appIDs[.ios]
+        case .android: return routesInfo?.androidPackage ?? discovery.appIDs[.android]
+        case .windows: return routesInfo?.windowsProcess ?? discovery.appIDs[.windows]
+        case .harmony: return routesInfo?.harmonyBundleID ?? discovery.appIDs[.harmony]
+        case .linux: return discovery.appIDs[.linux]
         }
     }
 
