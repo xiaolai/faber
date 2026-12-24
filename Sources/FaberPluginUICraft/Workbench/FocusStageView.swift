@@ -47,19 +47,13 @@ struct FocusStageView: View {
                 focusedTileCard(target: target)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if viewModel.manifest == nil {
-                VStack(spacing: WorkbenchMetrics.spaceMD) {
-                    ContentUnavailableView(
-                        "No Project Open",
-                        systemImage: "folder",
-                        description: Text("Open a project folder with faber.yaml to inspect configured targets.")
-                    )
-                    Button {
-                        viewModel.isShowingProjectImporter = true
-                    } label: {
-                        Label("Open Project…", systemImage: "folder.badge.plus")
+                GetStartedView(
+                    healthModel: viewModel.healthModel,
+                    onOpenProject: { viewModel.isShowingProjectImporter = true },
+                    onOpenHealthDoctor: {
+                        viewModel.healthModel.open(tab: .daemon, projectDir: viewModel.projectURL?.path)
                     }
-                    .buttonStyle(.borderedProminent)
-                }
+                )
             } else {
                 ContentUnavailableView(
                     "Not configured in faber.yaml",
@@ -176,6 +170,11 @@ struct FocusStageView: View {
 
             if target.lastError != nil && hasFrame {
                 TargetErrorBannerView(target: target, viewModel: viewModel)
+            } else if target.lastError == nil && !hasFrame && !target.isRunning {
+                let readiness = viewModel.targetReadinessKind(for: target)
+                if !readiness.canStartWithoutSetup && readiness != .offline {
+                    TargetReadinessActionBar(target: target, readiness: readiness, viewModel: viewModel)
+                }
             }
         }
         .background(
@@ -417,6 +416,11 @@ struct DaemonErrorBannerView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
+                Button("Open Health & Doctor") {
+                    viewModel.healthModel.open(tab: .daemon, projectDir: viewModel.projectURL?.path)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
                 Button {
                     viewModel.daemonError = nil
                 } label: {
@@ -436,6 +440,44 @@ struct DaemonErrorBannerView: View {
             Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity),
             in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
         )
+    }
+}
+
+/// Calm pre-click readiness bar shown beneath an unconfigured or unready target tile
+/// so users get actionable guidance instead of firing doomed `-32003` RPCs.
+struct TargetReadinessActionBar: View {
+    let target: WorkbenchTargetState
+    let readiness: TargetReadinessKind
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        HStack(spacing: WorkbenchMetrics.spaceSM) {
+            TargetReadinessBadge(kind: readiness, compact: false)
+            Text(target.runtimeRemediation ?? defaultHint)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(WorkbenchMetrics.compactLineLimit)
+            Spacer(minLength: 0)
+            Button("Open Health & Doctor") {
+                let tab: HealthDoctorTab = readiness == .configWarning ? .projectErrors : .localVMs
+                viewModel.healthModel.open(tab: tab, projectDir: viewModel.projectURL?.path)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceMD)
+        .padding(.vertical, WorkbenchMetrics.spaceSM)
+        .background(readiness.tone.swiftUIColor.opacity(WorkbenchMetrics.cardFillOpacity))
+    }
+
+    private var defaultHint: String {
+        switch readiness {
+        case .needsSetup: "\(target.displayTitle) isn't set up on this Mac yet."
+        case .configWarning: "Check \(target.displayTitle) configuration in faber.yaml."
+        case .degraded: "\(target.displayTitle) needs attention before running checks."
+        case .incompatible: "\(target.displayTitle) runtime version is incompatible."
+        case .live, .ready, .remoteReady, .offline: ""
+        }
     }
 }
 

@@ -1094,15 +1094,50 @@
     "role": "presentation",
     "sha256": "2876a16d0541d5b3f6c9bed3fe100fa4eaa7407e16b54d15a0d4a2451f82cc4f"
   },
+  "Sources/FaberPluginUICraft/Onboarding/GetStartedView.swift": {
+    "reason": "Pure SwiftUI Liquid Glass empty-state Get Started Card with 3 live Quick Check pills and non-blocking project/health actions.",
+    "role": "presentation",
+    "sha256": "cc26464bd744270e3ae8c3bc82c04902cc7550c60b7ff13f5644dedcf592c960"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthDoctorMetrics.swift": {
+    "reason": "Centralized layout, spacing, corner-radius, opacity, and sizing tokens for Onboarding and the 5-tab Health & Doctor sheet.",
+    "role": "presentation",
+    "sha256": "9c005a255730986bb74221faf03a3bb9668b7efc9afa611a94dca014be8ebf6c"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
+    "reason": "Observable Health & Doctor state model delegating to RuntimeDoctor v2, OnboardingStateStore, EnvironmentScanner, LANDiscoveryService, RemotePairingService, AIProviderService, FaberKeychainStore, and faber onboard project CLI helper.",
+    "role": "adapter",
+    "sha256": "1eb2edbd6dc9919c1a27088b88229dd151f21b9ee58a405048c19dedd5c92c65"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
+    "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
+    "role": "presentation",
+    "sha256": "dff77f470ea602de127fa876e2571a99a283d710b5e5c2ad4e9b0ded36330288"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
+    "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 (Daemon/IPC/SHM, Local VMs & Emulators, LAN & Helpers).",
+    "role": "presentation",
+    "sha256": "f5e8bfd53fd59855c9a398691a5e31f3593a15f6b455cddde93f58861492cb62"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsSecondary.swift": {
+    "reason": "Pure SwiftUI views for Health & Doctor tabs 4-5 (Optional AI Providers with Keychain opt-in, Project & Errors with side-by-side YAML repair diff).",
+    "role": "presentation",
+    "sha256": "8349facceb43a0f1f98c8181f4921819be094876f7011f2bde3cc3bccef190a2"
+  },
+  "Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift": {
+    "reason": "Native toolbar Health & Doctor button, dismissible readiness checklist banner, and pre-click TargetReadinessBadge components.",
+    "role": "presentation",
+    "sha256": "ceaad38b51a1b9ba5b154a52ccf6e53ebf755d4b2d41fd413221d3dd12dea215"
+  },
   "Sources/FaberPluginUICraft/UICraftPlugin.swift": {
     "reason": "Plugin #2b headless contract enforcing faber_blade_magic_gate_v2 PNG polyglot checks and routing ui.diff through VisualDiffEngine.diffImages (pixel delta + SSIM).",
     "role": "adapter",
     "sha256": "1ec96ba0127f404d3bd4706937ba0839a0c5a7bae5ce5382d25e4dccaa07e4c8"
   },
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
-    "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow.",
+    "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "4049423848b948a8ab01b22096a30d95852fb42373eb87301bee7f2c882caa64"
+    "sha256": "978abfadeecf27038470527415ec460ecd60ada7c537ed022da75be88ce71f98"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1140,14 +1175,14 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
-    "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator. Renders daemonError once above stage content and surfaces partial-load quarantined platform warnings.",
+    "reason": "Displays the available screen actions and dispatches the chosen scenario through the coordinator. Renders daemonError once above stage content and surfaces partial-load quarantined platform warnings; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "aa3effd5cf6cb9b0179281c774c7d63d0bf097a6133a4b94cbcc8b8847a8306c"
+    "sha256": "4769c669ea574cea5078eea7462f969ad7441ac7c2f4b72f418cc6faf7d0fb51"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
-    "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure.",
+    "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "74c9f3a9889a955751eff6aeaff4c8e69a17f5121a923d26adcf4a4e91ff47d1"
+    "sha256": "6127ba58e78c3e239028c6d2639c677c33fd5c90994467a6042364b6679da1f0"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -1185,9 +1220,9 @@
     "sha256": "f31b4eac64946a828e322833241eeda3ae256b91468bdc6b7880d8904d2f2824"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment. Handles optional manifest and refuses starting unconfigured targets.",
+    "reason": "Presents validated subscription recovery and restarts the media listener only for a current attachment. Handles optional manifest and refuses starting unconfigured targets; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "adapter",
-    "sha256": "e0941f82488da16a22c9c200d7c6f5f65cc08df46bbf214ddca94ce2b00cb01c"
+    "sha256": "a34b66dec8ac2afe8585249074f71ff72256ad3b8abd44a0a58e3cbe8345cbec"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects. Removes starter manifest fallback, uses loadResilient on project open, and skips temp/missing saved paths on startup.",
@@ -1215,9 +1250,9 @@
     "sha256": "bd88bb74f288f8a9ba296ebb3736d70750d332f548b75a602c978de5cda01a58"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
-    "reason": "Holds visible tile presentation caches and exposes Rust-backed 13-surface matrix profiles and iPhone Duo target bindings. Removes silent starter fallback (optional manifest), tracks quarantined platforms, enforces startup temp-manifest guard, and passes guiLocal write owner.",
+    "reason": "Holds visible tile presentation caches and exposes Rust-backed 13-surface matrix profiles and iPhone Duo target bindings. Removes silent starter fallback (optional manifest), tracks quarantined platforms, enforces startup temp-manifest guard, and passes guiLocal write owner; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "4fb1b8702adc729e390af51e670c9f59b50f5d78a729697f0fb97d1af161c0ca"
+    "sha256": "c0540e911a1c7c1eba224d9fb72fdc76319348f5eb906d018c67c82f2487a6cb"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",

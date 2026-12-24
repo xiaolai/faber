@@ -532,6 +532,15 @@ struct FaberMainWindowView: View {
                 }
             }
 
+            ToolbarItem(placement: .automatic) {
+                HealthReadinessToolbarButton(healthModel: workbenchViewModel.healthModel) {
+                    workbenchViewModel.healthModel.open(
+                        tab: workbenchViewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors,
+                        projectDir: workbenchViewModel.projectURL?.path
+                    )
+                }
+            }
+
             ToolbarItemGroup(placement: .automatic) {
                 switch activeWorkspace {
                 case .workbench, .iconStudio:
@@ -628,8 +637,18 @@ struct FaberMainWindowView: View {
         } message: {
             Text(HIGAtlasWindowView.eraAdoptionConfirmMessage(for: pendingEraAdoption))
         }
+        .sheet(isPresented: $workbenchViewModel.healthModel.isPresented) {
+            HealthDoctorSheetView(
+                healthModel: workbenchViewModel.healthModel,
+                projectDir: workbenchViewModel.projectURL?.path,
+                onDismiss: { workbenchViewModel.healthModel.isPresented = false }
+            )
+        }
         .task {
             await workbenchViewModel.connectAndSyncWithDaemon()
+            if !fixtureMode {
+                await workbenchViewModel.healthModel.refreshFast(projectDir: workbenchViewModel.projectURL?.path)
+            }
             reloadAtlasDigest()
         }
         .onAppear {
@@ -699,7 +718,12 @@ struct FaberMainWindowView: View {
             workbenchViewModel.selectLens(resolvedLens)
         }
         reloadAtlasDigest()
-        Task { await workbenchViewModel.connectAndSyncWithDaemon() }
+        Task {
+            await workbenchViewModel.connectAndSyncWithDaemon()
+            if !fixtureMode {
+                await workbenchViewModel.healthModel.refreshFast(projectDir: workbenchViewModel.projectURL?.path)
+            }
+        }
         if fromExternal, let requestSeq {
             workbenchViewModel.markSwitchApplied(seq: requestSeq)
         } else if !fromExternal {

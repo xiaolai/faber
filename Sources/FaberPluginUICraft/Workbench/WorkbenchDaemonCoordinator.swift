@@ -975,13 +975,26 @@ extension WorkbenchViewModel {
         let context = projectContext
         guard await refreshRuntimeCapabilities(), context == projectContext else { return }
         let readyIds = targets
-            .filter { WorkbenchWorkflow.allows(.startAll, busy: $0.isBusy, session: $0.sessionId != nil, verified: $0.runtimeStatus == "VERIFIED") }
+            .filter {
+                quarantinedPlatforms[$0.platform] == nil &&
+                WorkbenchWorkflow.allows(
+                    .startAll,
+                    busy: $0.isBusy,
+                    session: $0.sessionId != nil,
+                    verified: HealthDoctorModel.isHealthyStatus($0.runtimeStatus)
+                )
+            }
             .map(\.id)
         for id in readyIds {
             guard context == projectContext else { return }
             guard let target = targetState(id: id),
-                  WorkbenchWorkflow.allows(.startAll, busy: target.isBusy, session: target.sessionId != nil,
-                                           verified: target.runtimeStatus == "VERIFIED") else { continue }
+                  quarantinedPlatforms[target.platform] == nil,
+                  WorkbenchWorkflow.allows(
+                    .startAll,
+                    busy: target.isBusy,
+                    session: target.sessionId != nil,
+                    verified: HealthDoctorModel.isHealthyStatus(target.runtimeStatus)
+                  ) else { continue }
             await startTarget(id)
         }
     }

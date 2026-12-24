@@ -265,9 +265,7 @@ struct FaberWorkbenchSidebarView: View {
                         }
                     }
 
-                    Circle()
-                        .fill(target.statusWord.badgeColor)
-                        .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                    TargetReadinessBadge(kind: viewModel.targetReadinessKind(for: target), compact: true)
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceSM)
                 .padding(.vertical, WorkbenchMetrics.spaceSMTight)
@@ -469,6 +467,14 @@ struct FaberWorkbenchStageView: View {
                         .padding(.horizontal, WorkbenchMetrics.spaceLG)
                         .padding(.top, WorkbenchMetrics.spaceMD)
                 }
+                if viewModel.healthModel.shouldShowChecklistBanner {
+                    OnboardingChecklistBanner(healthModel: viewModel.healthModel) {
+                        let targetTab: HealthDoctorTab = viewModel.quarantinedPlatforms.isEmpty ? .localVMs : .projectErrors
+                        viewModel.healthModel.open(tab: targetTab, projectDir: viewModel.projectURL?.path)
+                    }
+                    .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                    .padding(.top, WorkbenchMetrics.spaceSM)
+                }
                 if !viewModel.quarantinedPlatforms.isEmpty {
                     quarantinedPlatformsBanner
                         .padding(.horizontal, WorkbenchMetrics.spaceLG)
@@ -529,6 +535,11 @@ struct FaberWorkbenchStageView: View {
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
+            Button("Review Fix…") {
+                viewModel.healthModel.open(tab: .projectErrors, projectDir: viewModel.projectURL?.path)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
         .padding(.horizontal, WorkbenchMetrics.spaceMD)
         .padding(.vertical, WorkbenchMetrics.spaceSM)

@@ -46,6 +46,7 @@ final class WorkbenchViewModel {
     // The window's onKeyPress can see keystrokes while its sheet is editing text.
     var stageInputSuspended: Bool {
         if sharingDestination != nil { return true }
+        if healthModel.isPresented { return true }
         return isShowingProjectImporter
     }
 
@@ -265,6 +266,7 @@ final class WorkbenchViewModel {
     var isRunningStaticAudit: Bool = false
     var lastStaticAuditSummary: String?
     var runLedger: [RunLedgerEntry] = []
+    var healthModel: HealthDoctorModel
 
     let daemonClient: any AppDaemonBridgeProtocol
     let userDefaults: UserDefaults
@@ -282,7 +284,8 @@ final class WorkbenchViewModel {
         userDefaults: UserDefaults = .standard,
         permissionsManager: FaberPermissionsManager? = nil,
         workbenchStateURL: URL? = nil,
-        allowTempManifests: Bool? = nil
+        allowTempManifests: Bool? = nil,
+        healthModel: HealthDoctorModel? = nil
     ) {
         self.allowTempManifests = allowTempManifests
         self.manifest = manifest
@@ -292,6 +295,7 @@ final class WorkbenchViewModel {
         self.userDefaults = userDefaults
         self.permissionsManager = permissionsManager
         self.workbenchStateURL = workbenchStateURL ?? WorkbenchStateStore.defaultURL
+        self.healthModel = healthModel ?? HealthDoctorModel()
         if let rawSeq = userDefaults.string(forKey: Self.lastAppliedSwitchSeqKey),
            let parsedSeq = UInt64(rawSeq) {
             self.lastAppliedSwitchSeq = parsedSeq
@@ -305,6 +309,18 @@ final class WorkbenchViewModel {
 
         restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
         refreshEraAttention()
+        self.healthModel.onProjectFixed = { [weak self] in
+            guard let self, let url = self.sessionManifestURL ?? self.projectURL else { return }
+            self.loadProject(at: url)
+        }
+    }
+
+    func targetReadinessKind(for target: WorkbenchTargetState) -> TargetReadinessKind {
+        HealthDoctorModel.readinessKind(
+            for: target,
+            quarantined: quarantinedPlatforms,
+            doctorReport: healthModel.doctorReport
+        )
     }
 
     @discardableResult
