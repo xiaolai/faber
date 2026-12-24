@@ -46,11 +46,25 @@ struct FocusStageView: View {
             } else if let target = viewModel.focusedTarget {
                 focusedTileCard(target: target)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if viewModel.manifest == nil {
+                VStack(spacing: WorkbenchMetrics.spaceMD) {
+                    ContentUnavailableView(
+                        "No Project Open",
+                        systemImage: "folder",
+                        description: Text("Open a project folder with faber.yaml to inspect configured targets.")
+                    )
+                    Button {
+                        viewModel.isShowingProjectImporter = true
+                    } label: {
+                        Label("Open Project…", systemImage: "folder.badge.plus")
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             } else {
                 ContentUnavailableView(
-                    "No Target Available",
+                    "Not configured in faber.yaml",
                     systemImage: "macwindow",
-                    description: Text("Open a project with faber.yaml to inspect live targets.")
+                    description: Text("Add a target entry in faber.yaml to inspect this platform.")
                 )
             }
 
@@ -107,6 +121,7 @@ struct FocusStageView: View {
 
             Divider()
 
+            let hasFrame = target.lastGoodFrame != nil || loadFallbackImage(path: target.fallbackImagePath) != nil
             MediaSocketFrameView(
                 platform: target.platform,
                 targetTitle: target.displayTitle,
@@ -159,7 +174,7 @@ struct FocusStageView: View {
             .consoleSurface(target: target, viewModel: viewModel)
             .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
 
-            if target.lastError != nil {
+            if target.lastError != nil && hasFrame {
                 TargetErrorBannerView(target: target, viewModel: viewModel)
             }
         }
@@ -344,36 +359,127 @@ struct TargetHeaderLifecycleControls: View {
     }
 }
 
-/// Shared inline error banner with Retry / Provision actions for Focus, Compare, and Overflow cards.
+/// Shared collapsible, copyable technical detail disclosure for raw error diagnostics.
+struct TechnicalDetailsDisclosure: View {
+    let details: String
+    @State private var isExpanded = false
+
+    var body: some View {
+        DisclosureGroup("Technical Details", isExpanded: $isExpanded) {
+            HStack(alignment: .top, spacing: WorkbenchMetrics.spaceXS) {
+                Text(details)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(details, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption2)
+                }
+                .buttonStyle(.borderless)
+                .help("Copy technical details")
+                .accessibilityLabel("Copy technical details")
+            }
+            .padding(.top, WorkbenchMetrics.spaceXXS)
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Renders `viewModel.daemonError` exactly once above the stage lens switcher.
+struct DaemonErrorBannerView: View {
+    let rawError: String
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        let presentation = FaberErrorCatalog.describe(rawError)
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                    Text(presentation.title)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(presentation.summary)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(WorkbenchMetrics.compactLineLimit)
+                }
+                Spacer(minLength: 0)
+                Button("Reconnect") {
+                    Task { await viewModel.connectAndSyncWithDaemon() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                Button {
+                    viewModel.daemonError = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Dismiss daemon error")
+            }
+            if let details = presentation.technicalDetails, !details.isEmpty {
+                TechnicalDetailsDisclosure(details: details)
+            }
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceMD)
+        .padding(.vertical, WorkbenchMetrics.spaceSM)
+        .background(
+            Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+        )
+    }
+}
+
+/// Shared inline error banner with plain-English copy, Retry / Provision actions, and collapsible details.
 struct TargetErrorBannerView: View {
     let target: WorkbenchTargetState
     @Bindable var viewModel: WorkbenchViewModel
 
     var body: some View {
         if let error = target.lastError {
-            HStack(spacing: WorkbenchMetrics.spaceXS) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(.red)
-                Text(error)
-                    .font(.caption2)
-                    .foregroundStyle(.primary)
-                    .lineLimit(WorkbenchMetrics.compactLineLimit)
-                Spacer(minLength: 0)
-                if target.needsProvisioning {
-                    Button("Provision") {
-                        Task { await viewModel.provisionTarget(target.id) }
+            let presentation = FaberErrorCatalog.describe(error, platform: target.platform)
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(presentation.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        Text(presentation.summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(WorkbenchMetrics.compactLineLimit)
+                    }
+                    Spacer(minLength: 0)
+                    if target.needsProvisioning {
+                        Button("Provision") {
+                            Task { await viewModel.provisionTarget(target.id) }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .disabled(target.isBusy)
+                    }
+                    Button("Retry") {
+                        Task { await viewModel.startTarget(target.id) }
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)
                     .disabled(target.isBusy)
                 }
-                Button("Retry") {
-                    Task { await viewModel.startTarget(target.id) }
+                if let details = presentation.technicalDetails, !details.isEmpty {
+                    TechnicalDetailsDisclosure(details: details)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-                .disabled(target.isBusy)
             }
             .padding(.horizontal, WorkbenchMetrics.spaceMD)
             .padding(.vertical, WorkbenchMetrics.spaceXS)

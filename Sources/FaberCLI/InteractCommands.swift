@@ -190,6 +190,7 @@ extension OrthogonalCommands {
             source: source,
             projectId: loaded.project.id,
             projectName: loaded.project.name,
+            owner: .statelessFallback,
             to: stateURL
         )
         let receipt = AppOpenReceipt(
@@ -202,7 +203,7 @@ extension OrthogonalCommands {
             workspace: record.workspace,
             lens: record.lens,
             statePath: stateURL.path,
-            deliveredTo: "state-file"
+            deliveredTo: "state-file-fallback"
         )
         return emit(
             receipt,

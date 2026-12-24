@@ -205,11 +205,14 @@ struct Wave4CLIMCPTests {
         let proc = Process()
         proc.executableURL = binaryURL
         proc.arguments = ["mcp"]
-        var env = ProcessInfo.processInfo.environment
-        env["FABER_LIVE_SESSIONS_PATH"] = dir.appendingPathComponent("sessions.json").path
-        env["FABER_LIVE_WALL_STATE_PATH"] = dir.appendingPathComponent("live-wall-state.json").path
-        env["FABER_BASELINES_DIR"] = baselinesDir.path
-        proc.environment = env
+        proc.environment = try TestFaberEnvironment.isolated(
+            root: dir,
+            overrides: [
+                "FABER_LIVE_SESSIONS_PATH": dir.appendingPathComponent("sessions.json").path,
+                "FABER_LIVE_WALL_STATE_PATH": dir.appendingPathComponent("live-wall-state.json").path,
+                "FABER_BASELINES_DIR": baselinesDir.path,
+            ]
+        )
 
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()

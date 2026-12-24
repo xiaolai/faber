@@ -49,7 +49,7 @@ extension LinuxPreview {
               let guest = try? JSONDecoder().decode(Guest.self, from: output.stdout),
               guest.name == name, !console || guest.vmType == "qemu", ["running", "stopped"].contains(guest.status.lowercased()) else {
             let cli = FaberRuntimeProfile.current.cliName
-            throw JSONRPCError.offline("Cannot verify \(name). Check \(cli) vm list or run \(cli) vm setup linux --name \(name).")
+            throw JSONRPCError.offline("Cannot verify \(name). Check \(cli) vm list or run \(FaberRemediation.command(for: .linux, name: name, cliName: cli)).")
         }
         return guest.status.lowercased()
     }

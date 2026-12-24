@@ -463,27 +463,40 @@ struct FaberWorkbenchStageView: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Group {
-                switch viewModel.activeLens {
-                case .focus:
-                    FocusStageView(viewModel: viewModel)
-                case .compare:
-                    compareStage
-                case .review:
-                    ReviewStageView(viewModel: viewModel)
-                case .icon:
-                    if let iconPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.icon.rawValue) {
-                        iconPlugin.makeStageView()
-                    } else {
-                        EmptyView()
-                    }
-                case .artifacts:
-                    if let makeArtifactsLens {
-                        makeArtifactsLens(viewModel.projectURL)
-                    } else {
-                        ContentUnavailableView("Artifacts", systemImage: "doc.viewfinder")
+            VStack(spacing: 0) {
+                if let daemonError = viewModel.daemonError, !daemonError.isEmpty {
+                    DaemonErrorBannerView(rawError: daemonError, viewModel: viewModel)
+                        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                        .padding(.top, WorkbenchMetrics.spaceMD)
+                }
+                if !viewModel.quarantinedPlatforms.isEmpty {
+                    quarantinedPlatformsBanner
+                        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                        .padding(.top, WorkbenchMetrics.spaceSM)
+                }
+                Group {
+                    switch viewModel.activeLens {
+                    case .focus:
+                        FocusStageView(viewModel: viewModel)
+                    case .compare:
+                        compareStage
+                    case .review:
+                        ReviewStageView(viewModel: viewModel)
+                    case .icon:
+                        if let iconPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.icon.rawValue) {
+                            iconPlugin.makeStageView()
+                        } else {
+                            EmptyView()
+                        }
+                    case .artifacts:
+                        if let makeArtifactsLens {
+                            makeArtifactsLens(viewModel.projectURL)
+                        } else {
+                            ContentUnavailableView("Artifacts", systemImage: "doc.viewfinder")
+                        }
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
@@ -493,6 +506,30 @@ struct FaberWorkbenchStageView: View {
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
             }
         }
+    }
+
+    private var quarantinedPlatformsBanner: some View {
+        let items = viewModel.quarantinedPlatforms.keys.sorted { $0.rawValue < $1.rawValue }
+        return HStack(spacing: WorkbenchMetrics.spaceSM) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                Text("Partial project loaded (\(items.map(\.displayTitle).joined(separator: ", ")) quarantined)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(items.compactMap { viewModel.quarantinedPlatforms[$0]?.message }.joined(separator: " "))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, WorkbenchMetrics.spaceMD)
+        .padding(.vertical, WorkbenchMetrics.spaceSM)
+        .background(
+            Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity),
+            in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+        )
     }
 
     @ViewBuilder

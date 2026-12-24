@@ -89,7 +89,7 @@ extension LinuxLiveAdapter {
         }
         let result = try executor.execute(guestCommand(instance, script: LinuxPreviewGuest.identity))
         guard result.exitCode == 0, result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == desktop.rawValue else {
-            throw LiveRuntimeError.ioFailed("Expected an isolated \(desktop.title) preview guest. Run \(FaberRuntimeProfile.current.cliName) vm setup linux --name \(instance) with the Faber desktop template.")
+            throw LiveRuntimeError.ioFailed("Expected an isolated \(desktop.title) preview guest. Run \(FaberRemediation.command(for: .linux, name: instance)) with the Faber desktop template.")
         }
     }
 

@@ -262,7 +262,7 @@ public struct MacOSVMConfigurationSpec: Codable, Equatable, Hashable, Sendable {
 public struct MacOSLiveAdapter: LiveSurfaceAdapter {
     public static let defaultVMName = "faber-macos"
     public static let noLocalVMProvisionedMessage =
-        "No local macOS VM provisioned — run 'faber vm setup macos' (or pass --allow-host-window to explicitly target your host desktop)."
+        "No local macOS VM provisioned — run '\(FaberRemediation.command(for: .macos))' (or pass --allow-host-window to explicitly target your host desktop)."
 
     public let platform: LivePlatform = .macos
     public let isImplemented: Bool = true
@@ -303,7 +303,7 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
                 return "Isolated macOS VM(s) ready via Tart / Virtualization.framework (\(vms.joined(separator: ", ")))."
             }
             if tart.available {
-                return "Tart installed; run 'faber vm setup macos' to provision '\(Self.defaultVMName)' (or pass --allow-host-window to target host desktop)."
+                return "Tart installed; run '\(FaberRemediation.command(for: .macos))' to provision '\(Self.defaultVMName)' (or pass --allow-host-window to target host desktop)."
             }
             if vz.available {
                 return Self.noLocalVMProvisionedMessage

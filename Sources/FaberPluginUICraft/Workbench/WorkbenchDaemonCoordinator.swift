@@ -25,7 +25,7 @@ extension WorkbenchViewModel {
         defer { isRunningStaticAudit = false }
 
         let platform = target.platform
-        let paths = manifest.targets[target.id]?.sourcePaths ?? []
+        let paths = manifest?.targets[target.id]?.sourcePaths ?? []
         let desktop = target.desktop
         let id = target.id
         do {
@@ -95,6 +95,7 @@ extension WorkbenchViewModel {
                 await refreshInspectionAndAudit(targetId: focus.id, sessionId: ready.session, epoch: ready.epoch)
                 stage = .inspected
             case .pins:
+                guard let manifest else { return }
                 let project = manifest.project.id
                 do {
                     let remote = try await daemonClient.listPins(projectId: project)
@@ -259,7 +260,9 @@ extension WorkbenchViewModel {
         if let route = session.routeId {
             // Before the first navigation the guest reports its demo scene, which can
             // have a different name from the manifest's route ID.
-            targets[idx].appliedRouteID = WorkbenchWorkflow.scene(route, target: session.targetId, manifest: manifest)
+            if let manifest {
+                targets[idx].appliedRouteID = WorkbenchWorkflow.scene(route, target: session.targetId, manifest: manifest)
+            }
         }
         if let theme = session.theme, ["system", "light", "dark"].contains(theme) {
             targets[idx].appliedAppearance = theme.capitalized
@@ -504,7 +507,8 @@ extension WorkbenchViewModel {
         // Capture one request before the first await. Switching focus or receiving an
         // inspection from column A must not change what is sent to column B.
         let route = selectedScreenId
-        guard WorkbenchWorkflow.scenario(populated: !scopeIds.isEmpty, declared: !manifest.routes.isEmpty,
+        guard let manifest,
+              WorkbenchWorkflow.scenario(populated: !scopeIds.isEmpty, declared: !manifest.routes.isEmpty,
             bound: orderedRouteIDs.contains(route)) == .dispatch else {
             liveRuntimeGuidanceBanner = "Choose targets with a shared screen before applying this scenario."
             return
@@ -746,6 +750,10 @@ extension WorkbenchViewModel {
         }
         let context = projectContext
         let viewport = linuxPreviewScope.contains(where: { $0.id == target.id }) ? linuxViewport : target.viewport
+        guard let manifest, manifest.targets[target.id] != nil else {
+            targets[idx].lastError = "Not configured in faber.yaml"
+            return
+        }
         let start: WorkbenchWorkflow.Start
         do {
             start = try WorkbenchRequests(manifest: manifest, id: target.id, path: context.url?.path,
@@ -1174,7 +1182,7 @@ extension WorkbenchViewModel {
     func updateObservation(_ observation: InspectObservation, for targetId: String) {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].latestObservation = observation
-        if let observed = observation.routeObserved,
+        if let manifest, let observed = observation.routeObserved,
            let route = WorkbenchWorkflow.scene(observed, target: targetId, manifest: manifest) {
             switch WorkbenchWorkflow.observed(route: true, desktop: targets[idx].desktop != nil,
                                               focused: targetId == focusedTargetId) {

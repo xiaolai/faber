@@ -37,14 +37,7 @@ struct FaberV3CLIIntegrationTests {
         process.arguments = arguments
         process.currentDirectoryURL = currentDirectoryURL ?? Self.packageRootURL
 
-        var env = ProcessInfo.processInfo.environment
-        env["FABER_LIVE_SESSIONS_PATH"] = extraEnvironment["FABER_LIVE_SESSIONS_PATH"] ?? autoTmp.appendingPathComponent("sessions.json").path
-        env["FABER_LIVE_WALL_STATE_PATH"] = extraEnvironment["FABER_LIVE_WALL_STATE_PATH"] ?? autoTmp.appendingPathComponent("live-wall-state.json").path
-        env["FABER_RUNNERS_CONFIG_PATH"] = extraEnvironment["FABER_RUNNERS_CONFIG_PATH"] ?? autoTmp.appendingPathComponent("runners.json").path
-        env["FABER_VM_ROOT"] = extraEnvironment["FABER_VM_ROOT"] ?? autoTmp.appendingPathComponent("vms", isDirectory: true).path
-        for (k, v) in extraEnvironment {
-            env[k] = v
-        }
+        let env = try TestFaberEnvironment.isolated(root: autoTmp, overrides: extraEnvironment)
         process.environment = env
 
         let stdoutPipe = Pipe()
@@ -509,7 +502,7 @@ struct FaberV3CLIIntegrationTests {
         if macSnapRes.exitCode != 0 {
             let errJSON = try JSONSerialization.jsonObject(with: Data(macSnapRes.stdout.utf8)) as? [String: Any]
             let errText = (errJSON?["error"] as? [String: Any])?["message"] as? String ?? (errJSON?["error"] as? String ?? "")
-            #expect(errText.contains("faber vm setup macos") || errText.contains("tart"))
+            #expect(errText.contains("faber target provision macos") || errText.contains("tart"))
 
             let errorsRes = try runCLI(["live", "errors", "--platform", "macos", "--json"], extraEnvironment: env)
             #expect(errorsRes.exitCode == 0)
@@ -706,6 +699,6 @@ struct FaberV3CLIIntegrationTests {
         let macRefusal = try runCLI(["live", "ax-tree", "--platform", "macos", "--json"], extraEnvironment: env)
         #expect(macRefusal.exitCode != 0)
         let combined = macRefusal.stdout + "\n" + macRefusal.stderr
-        #expect(combined.contains("faber vm setup macos") || combined.contains("--allow-host-window"))
+        #expect(combined.contains("faber target provision macos") || combined.contains("--allow-host-window"))
     }
 }

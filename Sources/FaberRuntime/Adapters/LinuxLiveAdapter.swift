@@ -198,7 +198,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         ) {
         case .reuse: break
         case .unavailable:
-            throw LiveRuntimeError.invalidInput("No Linux VM provisioned. Run faber vm setup linux.")
+            throw LiveRuntimeError.invalidInput("No Linux VM provisioned. \(FaberRemediation.instruction(for: .linux))")
         case .start:
             let startSpec = try buildStartCommand(instance: instance, host: host)
             let out = try executor.execute(startSpec)

@@ -84,7 +84,7 @@ struct WarmGuestCLITests {
         let receipt = try JSONDecoder().decode(WarmGuestPingReceipt.self, from: Data(out.stdout.utf8))
         #expect(!receipt.ok)
         #expect(receipt.errorCode == .hostIsolationRefused)
-        #expect(receipt.remediation?.contains("faber vm setup macos") == true)
+        #expect(receipt.remediation?.contains("faber target provision macos") == true)
     }
 
     @Test("faber vm helpers ping macos --socket succeeds against a real Unix socket mock server")

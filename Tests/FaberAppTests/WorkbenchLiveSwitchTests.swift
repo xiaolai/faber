@@ -46,7 +46,7 @@ struct WorkbenchLiveSwitchTests {
             try? FileManager.default.removeItem(at: repoB)
         }
 
-        let vm = WorkbenchViewModel(userDefaults: defaults, workbenchStateURL: stateURL)
+        let vm = WorkbenchViewModel(userDefaults: defaults, workbenchStateURL: stateURL, allowTempManifests: true)
 
         // seq=2 valid applies (4)
         let r2 = try WorkbenchStateStore.publish(

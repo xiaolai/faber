@@ -268,7 +268,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
         let result: Data
         do {
-            result = try run(command)
+            result = try run(command, includeRedactedStderr: false)
         } catch {
             dpiCache.invalidate(sessionId: session.sessionId)
             throw error
@@ -551,14 +551,32 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         return try MacOSLiveAdapter.parseCleanQuitJSON(output.stdout, exitCode: output.exitCode)
     }
 
-    /// Guest failures must not echo input text, host addresses, log contents
-    /// or even the encoded command back into daemon error receipts.
-    private func run(_ command: RuntimeCommandSpec) throws -> Data {
+    /// Guest failures must not echo input text, host addresses, or the encoded
+    /// command back into daemon error receipts. Guest stderr is redacted and
+    /// truncated so agent errors (e.g. PowerShell/UIAutomation failures) stay diagnosable.
+    private func run(_ command: RuntimeCommandSpec, includeRedactedStderr: Bool = true) throws -> Data {
+        let output: RuntimeCommandOutput
         do {
-            return try executor.executeChecked(command.redactingFailures(as: "desktop guest command")).stdout
-        } catch LiveRuntimeError.commandFailed(_, let code, _) {
-            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(code)). Check its agent and permissions.")
+            output = try executor.execute(command.redactingFailures(as: "desktop guest command"))
+        } catch let cancellation as CancellationError {
+            throw cancellation
+        } catch {
+            throw LiveRuntimeError.ioFailed("Could not execute desktop guest command. Check the guest connection and agent.")
         }
+        guard output.exitCode == 0 else {
+            if includeRedactedStderr {
+                let rawStderr = output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                let echoesCommand = !command.displayString.isEmpty && rawStderr.contains(command.displayString)
+                if !echoesCommand {
+                    let redacted = SecretRedactor().logField(rawStderr, maxBytes: 1024)
+                    if !redacted.isEmpty {
+                        throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)): \(redacted)")
+                    }
+                }
+            }
+            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)). Check its agent and permissions.")
+        }
+        return output.stdout
     }
 
     private func mac(_ session: LiveSession, _ args: [String]) throws -> RuntimeCommandSpec {

@@ -1,4 +1,5 @@
 import Darwin
+import FaberProtocol
 import Foundation
 import Synchronization
 
@@ -30,10 +31,10 @@ public enum WarmGuestPlatform: String, Codable, CaseIterable, Equatable, Hashabl
 
     public var setupRemediation: String {
         switch self {
-        case .macos: "Run 'faber vm setup macos' (or pass --socket <path> / --host <ssh>)."
-        case .windows: "Run 'faber vm setup windows' (or pass --host <ssh> / loopback --port <n>)."
-        case .android: "Run 'faber vm setup android' and ensure 'adb' sees a booted emulator-* target."
-        case .harmony: "Run 'faber vm setup harmony' and ensure 'hdc list targets' shows a booted emulator."
+        case .macos: "Run '\(FaberRemediation.command(for: .macos))' (or pass --socket <path> / --host <ssh>)."
+        case .windows: "Run '\(FaberRemediation.command(for: .windows))' (or pass --host <ssh> / loopback --port <n>)."
+        case .android: "Run '\(FaberRemediation.command(for: .android))' and ensure 'adb' sees a booted emulator-* target."
+        case .harmony: "Run '\(FaberRemediation.command(for: .harmony))' and ensure 'hdc list targets' shows a booted emulator."
         }
     }
 }

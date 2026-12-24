@@ -383,11 +383,21 @@ struct MediaSocketFrameView: View {
                     .multilineTextAlignment(.center)
                     .lineLimit(LiveWallMetrics.remediationLineLimit)
                 if let errorMessage, !errorMessage.isEmpty, errorMessage != remediationMessage {
-                    Text(errorMessage)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                    let presentation = FaberErrorCatalog.describe(errorMessage, platform: platform)
+                    VStack(spacing: LiveWallMetrics.spaceXS) {
+                        Text(presentation.title)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
+                        Text(presentation.summary)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(LiveWallMetrics.remediationLineLimit)
+                        if let details = presentation.technicalDetails, !details.isEmpty {
+                            TechnicalDetailsDisclosure(details: details)
+                        }
+                    }
                 }
                 if onProvision != nil || onStart != nil {
                     HStack(spacing: LiveWallMetrics.spaceSM) {
@@ -414,15 +424,37 @@ struct MediaSocketFrameView: View {
                 Image(systemName: platform.symbolName)
                     .font(.title2)
                     .foregroundStyle(.secondary)
-                Text("\(targetTitle ?? platform.displayTitle) is Offline")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .multilineTextAlignment(.center)
-                Text(errorMessage ?? emptyMessage)
-                    .font(.caption)
-                    .foregroundStyle(errorMessage != nil ? Color.red : Color.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(LiveWallMetrics.remediationLineLimit)
+                if let errorMessage, !errorMessage.isEmpty {
+                    let presentation = FaberErrorCatalog.describe(errorMessage, platform: platform)
+                    Text(presentation.title)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                    Text(presentation.summary)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                    if let remediation = presentation.remediation, !remediation.isEmpty {
+                        Text(remediation)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    if let details = presentation.technicalDetails, !details.isEmpty {
+                        TechnicalDetailsDisclosure(details: details)
+                    }
+                } else {
+                    Text("\(targetTitle ?? platform.displayTitle) is Offline")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .multilineTextAlignment(.center)
+                    Text(emptyMessage)
+                        .font(.caption)
+                        .foregroundStyle(Color.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                }
                 if let onStart {
                     Button {
                         onStart()

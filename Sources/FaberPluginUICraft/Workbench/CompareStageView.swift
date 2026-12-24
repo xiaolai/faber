@@ -186,11 +186,13 @@ private struct CompareColumn: View {
 
             Divider()
 
+            let fallbackImage = loadFallbackImage(path: target.fallbackImagePath)
+            let hasFrame = target.lastGoodFrame != nil || fallbackImage != nil
             MediaSocketFrameView(
                 platform: target.platform,
                 targetTitle: target.displayTitle,
                 frame: target.lastGoodFrame,
-                fallbackImage: loadFallbackImage(path: target.fallbackImagePath),
+                fallbackImage: fallbackImage,
                 statusWord: target.statusWord,
                 scaleMode: viewModel.scaleMode,
                 overlayMode: viewModel.inspectionOverlay,
@@ -238,7 +240,7 @@ private struct CompareColumn: View {
             )
             .consoleSurface(target: target, viewModel: viewModel)
 
-            if target.lastError != nil {
+            if target.lastError != nil && hasFrame {
                 TargetErrorBannerView(target: target, viewModel: viewModel)
             }
         }

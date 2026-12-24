@@ -96,8 +96,8 @@ public struct LimaBackend: Sendable {
                 ? "Lima installed; '\(defaultName)' not created yet."
                 : "Lima (limactl) not installed.",
             nextStep: lima.available
-                ? "faber vm setup linux"
-                : "brew install lima && faber vm setup linux"
+                ? FaberRemediation.command(for: .linux)
+                : "brew install lima && \(FaberRemediation.command(for: .linux))"
         )
     }
 
@@ -178,7 +178,7 @@ public struct LimaBackend: Sendable {
             throw LiveRuntimeError.missingTool(
                 platform: .linux,
                 tool: "limactl",
-                detail: "Install Lima (`brew install lima`) then run `\(FaberRuntimeProfile.current.cliName) vm setup linux --name \(vmName)`."
+                detail: "Install Lima (`brew install lima`) then run `\(FaberRemediation.command(for: .linux, name: vmName))`."
             )
         }
 

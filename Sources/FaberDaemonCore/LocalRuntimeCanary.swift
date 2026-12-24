@@ -78,7 +78,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         guard let limactl = limactlExecutableURL(),
               let instance = preferredLimaInstance(limactl: limactl) else {
             throw DoctorFailure.unavailable(
-                "Install Lima and a Faber Linux VM (faber vm setup linux), then run faber doctor --platform linux --deep."
+                "Install Lima and a Faber Linux VM (\(FaberRemediation.command(for: .linux))), then run faber doctor --platform linux --deep."
             )
         }
         let versionOut = (try? run(limactl, ["--version"], timeout: 5))
@@ -170,7 +170,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         default: break
         }
         let missing = DoctorFailure.unavailable(
-            "Install the isolated \(platform.rawValue) doctor driver and verified image with faber target provision \(platform.rawValue).")
+            "Install the isolated \(platform.rawValue) doctor driver and verified image with \(FaberRemediation.command(for: platform)).")
         let names = ["toolchain", "agent", "image", "faber-canary"]
         let files = Dictionary(uniqueKeysWithValues: names.map { ($0, RuntimeComponent(directory.appendingPathComponent($0))) })
         guard let adapter = files["faber-canary"], let executable = files["toolchain"],

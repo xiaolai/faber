@@ -1,4 +1,5 @@
 import FaberRust
+import FaberProtocol
 import Foundation
 
 /// Shared lightweight inventory record returned by hypervisor backends.
@@ -38,8 +39,8 @@ public struct TartBackend: Sendable {
                 ? "Tart installed; '\(defaultName)' not cloned yet."
                 : "Virtualization.framework \(vzOK ? "present" : "unavailable"); Tart not installed.",
             nextStep: tart.available
-                ? "faber vm setup macos"
-                : "brew install cirruslabs/cli/tart && faber vm setup macos"
+                ? FaberRemediation.command(for: .macos)
+                : "brew install cirruslabs/cli/tart && \(FaberRemediation.command(for: .macos))"
         )
     }
 

@@ -24,14 +24,20 @@ struct FaberCLIv2Tests {
 
     private func runCLI(_ arguments: [String]) throws -> CLIResult {
         let executable = try cliExecutableURL()
+        let autoTmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cliv2-iso-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: autoTmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: autoTmp) }
+
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
         process.currentDirectoryURL = Self.packageRootURL
 
-        var env = ProcessInfo.processInfo.environment
-        env["FABER_CONFORMANCE_DIR"] = Self.packageRootURL.appendingPathComponent("conformance").path
-        process.environment = env
+        process.environment = try TestFaberEnvironment.isolated(
+            root: autoTmp,
+            overrides: ["FABER_CONFORMANCE_DIR": Self.packageRootURL.appendingPathComponent("conformance").path]
+        )
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

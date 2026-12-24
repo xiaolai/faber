@@ -231,7 +231,7 @@ struct WarmGuestHelpersTests {
             Issue.record("Expected helperUnavailable error")
         } catch let err as WarmGuestError {
             #expect(err.code == .helperUnavailable)
-            #expect(err.remediation?.contains("faber vm setup macos") == true)
+            #expect(err.remediation?.contains("faber target provision macos") == true)
         }
     }
 
@@ -294,7 +294,7 @@ struct WarmGuestHelpersTests {
             Issue.record("Expected HOST_ISOLATION_REFUSED for unisolated local macOS session")
         } catch let err as WarmGuestError {
             #expect(err.code == .hostIsolationRefused)
-            #expect(err.remediation?.contains("faber vm setup macos") == true)
+            #expect(err.remediation?.contains("faber target provision macos") == true)
         }
 
         let localWindow = LiveSession(

@@ -20,9 +20,15 @@ struct FaberCLITests {
 
     private func runCLI(_ arguments: [String]) throws -> CLIResult {
         let executable = try cliExecutableURL()
+        let autoTmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cli-iso-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: autoTmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: autoTmp) }
+
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        process.environment = try TestFaberEnvironment.isolated(root: autoTmp)
 
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()

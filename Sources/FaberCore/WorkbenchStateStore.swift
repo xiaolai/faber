@@ -43,6 +43,7 @@ public enum WorkbenchStateStoreError: Error, LocalizedError, Equatable, Sendable
     case invalidWorkspace(String)
     case invalidLens(String)
     case invalidManifestPath(String)
+    case tempManifestDisallowed(String)
     case corruptState(String)
     case ioFailed(String)
 
@@ -54,12 +55,22 @@ public enum WorkbenchStateStoreError: Error, LocalizedError, Equatable, Sendable
             return "Invalid lens '\(value)'. Expected: focus, compare, review, or icon."
         case .invalidManifestPath(let value):
             return "Invalid manifest path '\(value)'."
+        case .tempManifestDisallowed(let value):
+            return "Refused to write temporary directory manifest '\(value)' into workbench-state.json."
         case .corruptState(let detail):
             return "Corrupt workbench state: \(detail)"
         case .ioFailed(let detail):
             return "Workbench state I/O failed: \(detail)"
         }
     }
+}
+
+/// Identifies which layer requested a `workbench-state.json` mutation to keep the
+/// single-writer `faberd` ownership contract explicit across CLI, daemon, and GUI.
+public enum WorkbenchStateWriteOwner: String, Sendable {
+    case daemon
+    case statelessFallback = "stateless-fallback"
+    case guiLocal = "gui-local"
 }
 
 /// Profile-isolated atomic store backing live Workbench project switching across CLI, MCP, daemon, and GUI.
@@ -93,6 +104,72 @@ public enum WorkbenchStateStore {
         if let lens, !validLenses.contains(lens) {
             throw WorkbenchStateStoreError.invalidLens(lens)
         }
+    }
+
+    /// Returns `true` when `path` resides under a temporary directory (`/var/folders/.../T/`, `/tmp/`, etc.).
+    public static func isTempManifestPath(_ path: String) -> Bool {
+        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let standardized = URL(fileURLWithPath: trimmed).standardizedFileURL.path
+        let prefixes = ["/tmp/", "/private/tmp/"]
+        if prefixes.contains(where: { standardized.hasPrefix($0) }) || standardized == "/tmp" || standardized == "/private/tmp" {
+            return true
+        }
+        if (standardized.hasPrefix("/var/folders/") || standardized.hasPrefix("/private/var/folders/")),
+           standardized.contains("/T/") {
+            return true
+        }
+        let nsTemp = URL(fileURLWithPath: NSTemporaryDirectory()).standardizedFileURL.path
+        if !nsTemp.isEmpty {
+            let normalizedTemp = nsTemp.hasSuffix("/") ? nsTemp : nsTemp + "/"
+            if standardized.hasPrefix(normalizedTemp) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isUnisolatedRealDefaultURL(_ url: URL) -> Bool {
+        if profileStateOverrideURL != nil { return false }
+        if let envHome = ProcessInfo.processInfo.environment["FABER_HOME"],
+           !envHome.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return false
+        }
+        let realDefault = FaberRuntimeProfile.current.dataDir
+            .appendingPathComponent(fileName, isDirectory: false)
+            .standardizedFileURL.path
+        return url.standardizedFileURL.path == realDefault
+    }
+
+    /// Startup guard: returns `nil` and discards the persisted record cleanly if it points
+    /// to a temporary directory or a missing manifest path (unless `FABER_ALLOW_TEMP_MANIFEST=1`).
+    /// Startup guard: returns `nil` and discards the persisted record cleanly if it points
+    /// to a temporary directory or a missing manifest path (unless `allowTemp` or `FABER_ALLOW_TEMP_MANIFEST=1`).
+    public static func readValidForStartup(
+        from url: URL = defaultURL,
+        source: FaberLogSource = .app,
+        discardStale: Bool = false,
+        allowTemp: Bool? = nil
+    ) -> WorkbenchStateRecord? {
+        guard let record = try? readIfPresent(from: url) else {
+            return nil
+        }
+        let permitTemp = allowTemp ?? (ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] == "1")
+        let isTemp = !permitTemp && isTempManifestPath(record.manifestPath)
+        let exists = FileManager.default.fileExists(atPath: record.manifestPath)
+        if isTemp || !exists {
+            FaberErrorLog.log(
+                level: .warn,
+                source: source,
+                component: "workbench.state",
+                message: "Discarded stale workbench-state record (temp=\(isTemp), exists=\(exists)): \(record.manifestPath)"
+            )
+            if discardStale {
+                try? FileManager.default.removeItem(at: url)
+            }
+            return nil
+        }
+        return record
     }
 
     /// Reads the state record fail-closed on symlinks or corrupt JSON; returns `nil` only on `ENOENT`.
@@ -144,6 +221,7 @@ public enum WorkbenchStateStore {
         requestId: String? = nil,
         projectId: String? = nil,
         projectName: String? = nil,
+        owner: WorkbenchStateWriteOwner = .daemon,
         to url: URL = defaultURL
     ) throws -> WorkbenchStateRecord {
         let trimmed = manifestPath.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -151,6 +229,12 @@ public enum WorkbenchStateStore {
             throw WorkbenchStateStoreError.invalidManifestPath(manifestPath)
         }
         try validate(workspace: workspace, lens: lens)
+        if isUnisolatedRealDefaultURL(url),
+           ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] != "1",
+           isTempManifestPath(trimmed) {
+            throw WorkbenchStateStoreError.tempManifestDisallowed(trimmed)
+        }
+        _ = owner
 
         let dir = url.deletingLastPathComponent()
         if !FileManager.default.fileExists(atPath: dir.path) {

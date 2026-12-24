@@ -287,7 +287,7 @@ public enum HostCapabilityEvaluator {
         let remediation: String
         if result == 3 {
             reason = "Controller OS '\(environment.controllerOS)' / executor OS '\(environment.executorOS)' cannot execute Apple target '\(target)' ('\(product)') for operation '\(operation)'. No daemon, VM, or fallback browser was launched."
-            remediation = "Run this operation on a macOS host with the full 'faber' CLI and a provisioned isolated macOS guest VM ('faber vm setup macos')."
+            remediation = "Run this operation on a macOS host with the full 'faber' CLI and a provisioned isolated macOS guest VM ('faber target provision macos')."
         } else if result == 4 {
             reason = "Offline portable probe on '\(environment.executorOS)' does not launch host daemons, VMs, or live browsers; target '\(target)' ('\(product)') operation '\(operation)' is unavailable."
             remediation = "Use the full macOS 'faber' CLI with 'faberd' and an isolated guest environment ('faber doctor --json' to verify prerequisites)."

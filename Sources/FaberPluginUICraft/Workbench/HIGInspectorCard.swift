@@ -81,7 +81,7 @@ struct HIGInspectorCard: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
-                        .disabled(viewModel.isApplyingScenario || (!viewModel.manifest.routes.isEmpty
+                        .disabled(viewModel.isApplyingScenario || viewModel.manifest == nil || (!(viewModel.manifest?.routes.isEmpty ?? true)
                             && !viewModel.orderedRouteIDs.contains(viewModel.selectedScreenId)))
 
                         Menu {

@@ -912,7 +912,7 @@ struct SmokeFaultMatrix {
         let pidMismatchRejected = faber_runtime_linux_console_owner_v1(true, true, false, true) == 2
         let pidMatchAccepted = faber_runtime_linux_console_owner_v1(true, true, true, true) == 1
 
-        let ok = vzRejected && unmanagedRejected && pidMismatchRejected && pidMatchAccepted && vzRemediation.contains("vm setup linux")
+        let ok = vzRejected && unmanagedRejected && pidMismatchRejected && pidMatchAccepted && vzRemediation.contains("target provision linux")
         return CaseResult(
             index: 15,
             id: "legacy_vz_or_unmanaged_linux_vm_rejected",

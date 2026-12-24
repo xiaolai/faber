@@ -287,7 +287,7 @@ public final class LiveSessionManager: Sendable {
                 let guest = owner.probeWindowsVM(name: resolvedDevice)
                 guard guest.provisioned, guest.backend == PlatformVMBackend.qemuHVF.rawValue,
                       guest.vmName == (resolvedDevice ?? LocalVMManager.defaultVMName(for: .windows)) else {
-                    throw LiveRuntimeError.invalidInput("A matching managed Windows VM is required. Run faber vm setup windows.")
+                    throw LiveRuntimeError.invalidInput("A matching managed Windows VM is required. \(FaberRemediation.instruction(for: .windows))")
                 }
             }
             let started: LiveSession

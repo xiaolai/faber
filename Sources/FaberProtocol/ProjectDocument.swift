@@ -32,6 +32,11 @@ package struct ProjectDocument {
         return try FaberManifest.load(fromRepo: root)
     }
 
+    package func loadResilient() throws -> ManifestLoadResult {
+        if let source { return try FaberManifest.loadResilient(from: source) }
+        return try FaberManifest.loadResilient(fromRepo: root)
+    }
+
     package var yamlURL: URL? {
         let yaml = source ?? root.appendingPathComponent(FaberManifest.defaultRelativePath)
         let suffix = yaml.pathExtension.lowercased()

@@ -67,6 +67,7 @@ extension DaemonRouter {
             requestId: requestId,
             projectId: loaded.project.id,
             projectName: loaded.project.name,
+            owner: .daemon,
             to: workbenchStateURL
         )
 

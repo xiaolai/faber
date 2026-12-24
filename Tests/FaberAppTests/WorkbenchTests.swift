@@ -208,7 +208,7 @@ struct WorkbenchTests {
     @Test("Review lens never wakes sleeping VMs and opens Focus frozen with Split Wipe & Onion-Skin Diff")
     @MainActor
     func reviewNeverWakesAndOpensFrozenDiff() throws {
-        let vm = WorkbenchViewModel()
+        let vm = WorkbenchViewModel(manifest: .starter)
         vm.focusTarget("macosMain")
         if let idx = vm.targets.firstIndex(where: { $0.id == "macosMain" }) {
             vm.targets[idx].statusWord = .asleep
@@ -262,7 +262,7 @@ struct WorkbenchTests {
         #expect(vm.loadError == nil)
 
         // Pure SwiftUI body evaluation smoke check across Workbench views
-        let wb = WorkbenchViewModel()
+        let wb = WorkbenchViewModel(manifest: .starter)
         _ = ReviewStageView(viewModel: wb).body
         _ = HIGInspectorCard(viewModel: wb).body
         _ = PinConfirmPopover(viewModel: wb).body
@@ -621,7 +621,7 @@ struct WorkbenchTests {
         #expect(PinVerifyBadge.title(.cleared) == "Cleared")
         #expect(PinVerifyBadge.title(.needsALook) == "Needs a look")
 
-        let vm = WorkbenchViewModel()
+        let vm = WorkbenchViewModel(manifest: .starter)
         vm.focusTarget("iosMain")
         let node = InspectNode(
             ref: "@e4",
@@ -675,7 +675,7 @@ struct WorkbenchTests {
         #expect(!plain.contains("https://developer.apple.com"))
         #expect(!plain.contains("[Apple default control size]"))
 
-        let vm = WorkbenchViewModel()
+        let vm = WorkbenchViewModel(manifest: .starter)
         vm.selectDeviceClass(.phone)
         #expect(vm.focusedTargetId == "iosMain")
 
@@ -743,7 +743,7 @@ struct WorkbenchTests {
             #expect(column.designSystemName == expected[column.id])
         }
 
-        let workbenchVM = WorkbenchViewModel()
+        let workbenchVM = WorkbenchViewModel(manifest: .starter)
         let iconPlugin = IconStudioPluginUI()
         let atlasVM = HIGAtlasViewModel()
         var leftVisible = true
@@ -766,7 +766,7 @@ struct WorkbenchTests {
     @Test("Canonical 7-OS target ordering, all-OS Focus filmstrip, and Desktop/Mobile sidebar groups (#2178)")
     @MainActor
     func canonicalSevenOSOrderAndAllOSFocusFilmstrip() throws {
-        let manifest = WorkbenchManifestStore.makeStarterManifest()
+        let manifest = FaberManifest.starter
         let vm = WorkbenchViewModel(manifest: manifest)
 
         // Canonical 7-OS order: macOS, iOS, Android, HarmonyOS, Windows, Linux, Web (desktop before phone)
@@ -803,7 +803,7 @@ struct WorkbenchTests {
         #expect(fallback.initialLens == nil)
 
         // Switching to App Icon lens never wakes sleeping guests
-        let wb = WorkbenchViewModel()
+        let wb = WorkbenchViewModel(manifest: .starter)
         if let idx = wb.targets.firstIndex(where: { $0.id == "macosMain" }) {
             wb.targets[idx].statusWord = .asleep
             wb.targets[idx].isAsleep = true

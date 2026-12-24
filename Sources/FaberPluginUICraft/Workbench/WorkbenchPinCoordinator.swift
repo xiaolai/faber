@@ -131,7 +131,7 @@ extension WorkbenchViewModel {
             pendingPinDraft = nil
             lastPinFeedback = "The preview changed. Place the pin again."
         }
-        guard plan == .commit, let draft, let target else { return nil }
+        guard plan == .commit, let draft, let target, let manifest else { return nil }
         let chosenNode = draft.selectedNode
         let measuredRules = WorkbenchWorkflow.pinRuleIDs(node: chosenNode, audit: target.auditReceipt)
         let scenario = draft.scenario

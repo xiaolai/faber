@@ -120,9 +120,9 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
                     return "Local Windows 11 ARM64 VM '\(vmInfo.vmName)' (\(vmInfo.backend)) \(vmInfo.state). Run 'faber vm start windows' (or pass --host <ssh>)."
                 }
                 if vmInfo.hypervisorInstalled {
-                    return "QEMU+HVF ready; run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                    return "QEMU+HVF ready; run '\(FaberRemediation.command(for: .windows)) --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
                 }
-                return "Install QEMU (`brew install qemu`) and run 'faber vm setup windows', or pass --host <ssh>."
+                return "Install QEMU (`brew install qemu`) and run '\(FaberRemediation.command(for: .windows))', or pass --host <ssh>."
             }()
 
             return LiveCapabilityStatus(
@@ -259,7 +259,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             )
             guard plan != .unavailable else {
                 throw LiveRuntimeError.unavailable(
-                    "No local Windows 11 ARM64 VM provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
+                    "No local Windows 11 ARM64 VM provisioned — run '\(FaberRemediation.command(for: .windows)) --image <Win11_ARM64.iso>' (or pass --host <ssh> for optional remote runner)."
                 )
             }
             guard let config = try? LocalWindowsVMConfig.load(name: vmName, root: vmManager.vmRootDirectory),

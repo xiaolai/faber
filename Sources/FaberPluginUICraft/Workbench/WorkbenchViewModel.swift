@@ -25,14 +25,16 @@ final class WorkbenchViewModel {
         let project: String
     }
     var projectContext: ProjectContext {
-        ProjectContext(generation: projectGeneration, url: sessionManifestURL, project: manifest.project.id)
+        ProjectContext(generation: projectGeneration, url: sessionManifestURL, project: manifest?.project.id ?? "")
     }
     var projectURL: URL?
     var openedManifestURL: URL?
     var sessionManifestURL: URL? {
         openedManifestURL ?? projectURL?.appendingPathComponent(FaberManifest.defaultRelativePath)
     }
-    var manifest: FaberManifest
+    var manifest: FaberManifest?
+    var quarantinedPlatforms: [FaberPlatform: ManifestDiagnostic] = [:]
+    var projectWarnings: [ManifestDiagnostic] = []
     var projectLoadError: String?
     var isShowingProjectImporter = false {
         didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
@@ -135,7 +137,7 @@ final class WorkbenchViewModel {
     let browserParity: BrowserParityViewModel
 
     var suggestedBrowserURL: String? {
-        manifest.targets.sorted { $0.key < $1.key }.first { $0.value.platform == .web }?.value.app
+        manifest?.targets.sorted { $0.key < $1.key }.first { $0.value.platform == .web }?.value.app
     }
     var selectedDeviceClass: WorkbenchDeviceClass = .desktop
     var focusedTargetId: String = "" {
@@ -174,7 +176,8 @@ final class WorkbenchViewModel {
     }
 
     var canBroadcastSelectedScreen: Bool {
-        !targets.isEmpty && (manifest.routes.isEmpty || targets.allSatisfy {
+        guard let manifest else { return false }
+        return !targets.isEmpty && (manifest.routes.isEmpty || targets.allSatisfy {
             manifest.routes[selectedScreenId]?.targets[$0.id] != nil
         })
     }
@@ -266,6 +269,7 @@ final class WorkbenchViewModel {
     let daemonClient: any AppDaemonBridgeProtocol
     let userDefaults: UserDefaults
     let permissionsManager: FaberPermissionsManager?
+    let allowTempManifests: Bool?
     var workbenchStateURL: URL
     private(set) var lastAppliedSwitchSeq: UInt64 = 0
     var pendingSwitchRecord: WorkbenchStateRecord?
@@ -277,10 +281,11 @@ final class WorkbenchViewModel {
         daemonClient: (any AppDaemonBridgeProtocol)? = nil,
         userDefaults: UserDefaults = .standard,
         permissionsManager: FaberPermissionsManager? = nil,
-        workbenchStateURL: URL? = nil
+        workbenchStateURL: URL? = nil,
+        allowTempManifests: Bool? = nil
     ) {
-        let initialManifest = manifest ?? WorkbenchManifestStore.makeStarterManifest()
-        self.manifest = initialManifest
+        self.allowTempManifests = allowTempManifests
+        self.manifest = manifest
         let resolvedDaemon = daemonClient ?? AppDaemonBridge()
         self.daemonClient = resolvedDaemon
         self.browserParity = BrowserParityViewModel { try await resolvedDaemon.parity($0) }
@@ -292,7 +297,11 @@ final class WorkbenchViewModel {
             self.lastAppliedSwitchSeq = parsedSeq
         }
 
-        rebuildFromManifest(initialManifest)
+        if let manifest {
+            rebuildFromManifest(manifest)
+        } else {
+            targets = []
+        }
 
         restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
         refreshEraAttention()
@@ -317,15 +326,18 @@ final class WorkbenchViewModel {
             lens: lens?.rawValue,
             source: "gui",
             requestId: requestId,
-            projectId: manifest.project.id,
-            projectName: manifest.project.name,
+            projectId: manifest?.project.id,
+            projectName: manifest?.project.name,
+            owner: .guiLocal,
             to: workbenchStateURL
         )
     }
 
     func evaluateExternalSwitch(_ record: WorkbenchStateRecord) -> UInt8 {
         let isSelfOrigin = localRequestIds.contains(record.requestId)
-        let hasValidManifest = (try? ProjectDocument(URL(fileURLWithPath: record.manifestPath)).load()) != nil
+        let allowTemp = allowTempManifests ?? (ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] == "1")
+        let isStaleTemp = !allowTemp && WorkbenchStateStore.isTempManifestPath(record.manifestPath)
+        let hasValidManifest = !isStaleTemp && (try? ProjectDocument(URL(fileURLWithPath: record.manifestPath)).loadResilient()) != nil
         return faber_workbench_switch_v1(
             hasValidManifest,
             record.seq,
@@ -375,10 +387,11 @@ final class WorkbenchViewModel {
     // MARK: - Computed Projections
 
     var projectDisplayName: String {
-        manifest.project.name
+        manifest?.project.name ?? "No Project Open"
     }
 
     var primaryBundleIdentifier: String? {
+        guard let manifest else { return nil }
         let ranked: [(rank: UInt8, app: String)] = manifest.targets.keys.sorted().compactMap { id in
             guard let spec = manifest.targets[id], let app = spec.app?.trimmingCharacters(in: .whitespacesAndNewlines),
                   let rank = WorkbenchWorkflow.appRank(spec.platform, value: app) else { return nil }
@@ -446,7 +459,7 @@ final class WorkbenchViewModel {
     }
 
     var linuxViewportOptions: [[Int]] {
-        let declared = linuxPreviewScope.compactMap { manifest.targets[$0.id]?.viewport }
+        let declared = linuxPreviewScope.compactMap { manifest?.targets[$0.id]?.viewport }
         let current = linuxPreviewScope.map(\.viewport) + [selectedLinuxViewport].compactMap { $0 }
         return (declared + current + WorkbenchMetrics.linuxViewports).reduce(into: []) { options, size in
             if WorkbenchWorkflow.option(valid: WorkbenchMetrics.supportsLinuxViewport(size), duplicate: options.contains(size)) { options.append(size) }
@@ -459,7 +472,8 @@ final class WorkbenchViewModel {
     }
 
     private var scopedRoutes: (ids: [String], preferred: String) {
-        WorkbenchWorkflow.routes(manifest, targets: targetIDsForScope(), desktops: linuxPreviewScope.map(\.id))
+        guard let manifest else { return ([], "") }
+        return WorkbenchWorkflow.routes(manifest, targets: targetIDsForScope(), desktops: linuxPreviewScope.map(\.id))
     }
 
     var defaultScreenID: String { scopedRoutes.preferred }
@@ -467,7 +481,7 @@ final class WorkbenchViewModel {
 
     var orderedScenarioOptions: [String] {
         var list = Self.standardScenarios
-        for key in manifest.fixtures.keys.sorted() {
+        for key in (manifest?.fixtures.keys.sorted() ?? []) {
             let cap = key.prefix(1).uppercased() + key.dropFirst()
             if WorkbenchWorkflow.option(valid: !cap.isEmpty, duplicate: list.contains(where: { $0.caseInsensitiveCompare(cap) == .orderedSame })) {
                 list.append(cap)
@@ -480,14 +494,15 @@ final class WorkbenchViewModel {
     }
 
     var declaredMatrixScenarios: [(id: String, scenario: FaberManifest.Scenario)] {
-        manifest.matrix.keys.sorted().compactMap { key in
+        guard let manifest else { return [] }
+        return manifest.matrix.keys.sorted().compactMap { key in
             manifest.matrix[key].map { (key, $0) }
         }
     }
 
     var availableLocales: [WorkbenchLocaleOption] {
         var options = WorkbenchLocaleOption.defaultLocales
-        for cell in manifest.matrix.values {
+        for cell in (manifest?.matrix.values.map { $0 } ?? []) {
             if let loc = cell.locale, WorkbenchWorkflow.option(valid: !loc.isEmpty, duplicate: options.contains(where: { $0.code == loc })) {
                 options.append(WorkbenchLocaleOption(code: loc, displayName: loc, isPinned: false))
             }
@@ -502,15 +517,18 @@ final class WorkbenchViewModel {
     }
 
     var projectPins: [PinRecord] {
-        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id)
+        guard let manifest else { return [] }
+        return WorkbenchWorkflow.projectPins(pins, project: manifest.project.id)
     }
 
     var openPins: [PinRecord] {
-        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .open)
+        guard let manifest else { return [] }
+        return WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .open)
     }
 
     var resolvedPins: [PinRecord] {
-        WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .resolved)
+        guard let manifest else { return [] }
+        return WorkbenchWorkflow.projectPins(pins, project: manifest.project.id, status: .resolved)
     }
 
     var allTargetsApplyEstimateCount: Int {
@@ -518,7 +536,7 @@ final class WorkbenchViewModel {
     }
 
     func screenDisplayTitle(for routeId: String) -> String {
-        manifest.routes[routeId]?.title ?? routeId
+        manifest?.routes[routeId]?.title ?? routeId
     }
 
     func targetState(id: String) -> WorkbenchTargetState? {

@@ -1,6 +1,7 @@
 import FaberRust
 import CryptoKit
 import Darwin
+import FaberProtocol
 import Foundation
 
 // Re-check the file's identity as well as its contents before escalation or
@@ -115,7 +116,7 @@ public struct QEMUBackend: Sendable {
                 return LocalVMSetupReceipt(
                     ok: true, platform: .windows, vmName: vmName, backend: PlatformVMBackend.qemuHVF.rawValue,
                     vmRootPath: vmRootDirectory.path, artifactPath: cleanedOverrideISO, state: "dry-run",
-                    commands: [], nextSteps: ["faber vm setup windows --iso \(cleanedOverrideISO)"],
+                    commands: [], nextSteps: ["\(FaberRemediation.command(for: .windows)) --iso \(cleanedOverrideISO)"],
                     detail: "Dry-run verified local Windows 11 ARM64 ISO at '\(cleanedOverrideISO)'."
                 )
             }
@@ -124,7 +125,7 @@ public struct QEMUBackend: Sendable {
             return LocalVMSetupReceipt(
                 ok: true, platform: .windows, vmName: vmName, backend: PlatformVMBackend.qemuHVF.rawValue,
                 vmRootPath: vmRootDirectory.path, artifactPath: nil, state: "resolved", commands: [],
-                nextSteps: ["faber vm setup windows", "faber vm setup windows --iso /path/to/Win11_ARM64.iso"],
+                nextSteps: [FaberRemediation.command(for: .windows), "\(FaberRemediation.command(for: .windows)) --iso /path/to/Win11_ARM64.iso"],
                 detail: "Resolved official Microsoft \(resolution.edition) ISO '\(resolution.fileName)' (\(sizeText), HTTP \(resolution.httpStatus)).",
                 isoResolution: resolution
             )
@@ -235,9 +236,9 @@ public struct QEMUBackend: Sendable {
         let detail: String
         if cleanedISO == nil {
             nextSteps = [
-                "Run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO, or pass --iso /path/to/Win11_ARM64.iso",
+                "Run '\(FaberRemediation.command(for: .windows))' to auto-fetch the official Microsoft Windows 11 ARM64 ISO, or pass --iso /path/to/Win11_ARM64.iso",
             ]
-            detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; run 'faber vm setup windows' to auto-fetch the official Microsoft Windows 11 ARM64 ISO or pass '--iso'."
+            detail = "Initialized local QEMU+HVF Windows 11 ARM64 workspace at '\(dir.path)'; run '\(FaberRemediation.command(for: .windows))' to auto-fetch the official Microsoft Windows 11 ARM64 ISO or pass '--iso'."
         } else {
             nextSteps = config.usbInstaller == true ? [
                 "Place a trusted VirtIO ISO with signed ARM64 storage and network drivers at \(dir.appendingPathComponent("virtio-win.iso").path).",
@@ -263,7 +264,7 @@ public struct QEMUBackend: Sendable {
               let cfgData = try? Data(contentsOf: cfgURL),
               let cfg = try? JSONDecoder().decode(LocalWindowsVMConfig.self, from: cfgData) else {
             throw LiveRuntimeError.invalidInput(
-                "No local Windows 11 ARM64 VM '\(vmName)' provisioned — run 'faber vm setup windows --image <Win11_ARM64.iso>' (or configure optional SSH host in ~/.config/faber/runners.json)."
+                "No local Windows 11 ARM64 VM '\(vmName)' provisioned — run '\(FaberRemediation.command(for: .windows)) --image <Win11_ARM64.iso>' (or configure optional SSH host in ~/.config/faber/runners.json)."
             )
         }
         _ = try cfg.toolsEndpoint()
@@ -277,7 +278,7 @@ public struct QEMUBackend: Sendable {
             )
         }
         guard FileManager.default.fileExists(atPath: cfg.diskImagePath) else {
-            throw LiveRuntimeError.ioFailed("Missing QEMU disk image at '\(cfg.diskImagePath)'; re-run 'faber vm setup windows'.")
+            throw LiveRuntimeError.ioFailed("Missing QEMU disk image at '\(cfg.diskImagePath)'; re-run '\(FaberRemediation.command(for: .windows))'.")
         }
 
         guard cfg.vmName == vmName else { throw LiveRuntimeError.invalidInput("Windows VM name mismatch.") }
@@ -509,7 +510,7 @@ public struct QEMUBackend: Sendable {
             details: hypervisorReady
                 ? "QEMU+HVF installed; local Windows 11 ARM64 VM image not provisioned yet.\(isoNote)"
                 : "QEMU or HVF unavailable.\(isoNote)",
-            nextStep: hypervisorReady ? "faber vm setup windows" : "brew install qemu && faber vm setup windows"
+            nextStep: hypervisorReady ? FaberRemediation.command(for: .windows) : "brew install qemu && \(FaberRemediation.command(for: .windows))"
         )
     }
 
@@ -566,7 +567,7 @@ public struct QEMUBackend: Sendable {
                 hypervisorInstalled: qemuAvailable && hvAvailable && cfg.accelerator == "hvf", provisioned: provisioned, state: state,
                 details: "QEMU accelerator=\(cfg.accelerator), disk=\(cfg.diskImagePath), sshPort=\(cfg.sshPort)\(isoSummary)",
                 nextStep: state != offline ? nil : (cfg.attachOnlyPID != nil ? "Use the external launcher and update attachOnlyPID."
-                    : provisioned ? "faber vm start windows --name \(cfg.vmName)" : "faber vm setup windows")
+                    : provisioned ? "faber vm start windows --name \(cfg.vmName)" : FaberRemediation.command(for: .windows))
             ))
         }
         return items

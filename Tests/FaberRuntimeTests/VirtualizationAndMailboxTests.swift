@@ -819,14 +819,14 @@ struct VirtualizationAndMailboxTests {
         let adapter = MacOSLiveAdapter(executor: hostSpyMock, activationSettleMilliseconds: 0)
         let cap = adapter.probe(host: nil)
         #expect(cap.available == false)
-        #expect(cap.notes?.contains("faber vm setup macos") == true)
+        #expect(cap.notes?.contains("faber target provision macos") == true)
 
         // 1. start without tart or allowHostWindow refuses cleanly
         do {
             _ = try adapter.start(options: LiveStartOptions(bundleId: "im.mochie.app"))
             Issue.record("Expected start to refuse host desktop without --allow-host-window")
         } catch let err as LiveRuntimeError {
-            #expect(err.localizedDescription.contains("faber vm setup macos"))
+            #expect(err.localizedDescription.contains("faber target provision macos"))
             #expect(err.localizedDescription.contains("--allow-host-window"))
         }
 

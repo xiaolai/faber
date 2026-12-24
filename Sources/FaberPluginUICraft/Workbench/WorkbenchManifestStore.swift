@@ -1,4 +1,5 @@
 import FaberConformance
+import FaberCore
 import FaberProtocol
 import Foundation
 
@@ -41,10 +42,6 @@ enum WorkbenchManifestStore {
             return WorkbenchWorkflow.precedes(lhsRank, rhsRank, classesDiffer: lhs.deviceClass != rhs.deviceClass,
                 desktop: lhs.deviceClass == .desktop, name: lhs.id.localizedStandardCompare(rhs.id) == .orderedAscending)
         }
-    }
-
-    static func makeStarterManifest() -> FaberManifest {
-        FaberManifest.starter
     }
 }
 
@@ -112,13 +109,20 @@ extension WorkbenchViewModel {
         _ = permissionsManager?.grantFolderAccess(for: repoURL)
 
         do {
-            let loaded = try document.load()
-            manifest = loaded
+            let result = try document.loadResilient()
+            manifest = result.manifest
+            quarantinedPlatforms = result.quarantinedPlatforms
+            projectWarnings = result.warnings
             projectURL = repoURL
             openedManifestURL = document.source
             projectLoadError = nil
             userDefaults.set((document.source ?? repoURL).path, forKey: Self.lastOpenedManifestKey)
-            rebuildFromManifest(loaded)
+            rebuildFromManifest(result.manifest)
+            if !result.quarantinedPlatforms.isEmpty {
+                let names = result.quarantinedPlatforms.keys.map(\.displayTitle).sorted().joined(separator: ", ")
+                let detail = result.quarantinedPlatforms.values.map(\.message).joined(separator: " ")
+                liveRuntimeGuidanceBanner = "Opened with \(names) quarantined: \(detail)"
+            }
         } catch {
             projectLoadError = error.localizedDescription
             FaberErrorLog.log(
@@ -131,9 +135,18 @@ extension WorkbenchViewModel {
     }
 
     func restoreLastOpenedProjectIfAvailable(explicit: Bool = false) {
-        guard WorkbenchWorkflow.restoreProject(explicit: explicit), let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
+        guard WorkbenchWorkflow.restoreProject(explicit: explicit) else { return }
+        let allowTemp = allowTempManifests ?? (ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] == "1")
+        // Startup guard: discard stale temp-dir or missing workbench-state records without crashing or loading ghosts.
+        _ = WorkbenchStateStore.readValidForStartup(from: workbenchStateURL, discardStale: false, allowTemp: allowTemp)
+
+        guard let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !saved.isEmpty else {
+            return
+        }
+        if !allowTemp && WorkbenchStateStore.isTempManifestPath(saved) {
+            userDefaults.removeObject(forKey: Self.lastOpenedManifestKey)
             return
         }
         // The bookmark covers a directory. A selected manifest can live alongside
