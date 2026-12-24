@@ -138,7 +138,7 @@ extension WorkbenchViewModel {
         guard WorkbenchWorkflow.restoreProject(explicit: explicit) else { return }
         let allowTemp = allowTempManifests ?? (ProcessInfo.processInfo.environment["FABER_ALLOW_TEMP_MANIFEST"] == "1")
         // Startup guard: discard stale temp-dir or missing workbench-state records without crashing or loading ghosts.
-        _ = WorkbenchStateStore.readValidForStartup(from: workbenchStateURL, discardStale: false, allowTemp: allowTemp)
+        _ = WorkbenchStateStore.readValidForStartup(from: workbenchStateURL, discardStale: true, allowTemp: allowTemp)
 
         guard let saved = userDefaults.string(forKey: Self.lastOpenedManifestKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -160,6 +160,10 @@ extension WorkbenchViewModel {
         }
         let available = source.map { FileManager.default.fileExists(atPath: $0.path) }
             ?? ProjectDocument(root).available
+        if !available {
+            userDefaults.removeObject(forKey: Self.lastOpenedManifestKey)
+            return
+        }
         if WorkbenchWorkflow.restoreProject(explicit: explicit, saved: true, available: available) {
             loadProject(at: source ?? root)
         }

@@ -22,7 +22,7 @@ public struct DoctorOptions: Equatable, Sendable {
         deep: Bool = false,
         fix: Bool = false,
         includeErrorLimit: Int = 20,
-        cliVersion: String = "0.5.3",
+        cliVersion: String = FaberVersion.current,
         anonymize: Bool = false
     ) {
         self.platform = platform

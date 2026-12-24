@@ -100,7 +100,13 @@ final class LiveWallViewModel {
         captureOutputDirectory: URL? = nil,
         userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults
     ) {
-        let initialManifest = manifest ?? RouteManifest.sampleStarter()
+        let initialManifest = manifest ?? RouteManifest(
+            version: RouteManifest.currentVersion,
+            app: "No Project Open",
+            deepLinkScheme: "faber",
+            routes: [],
+            flows: []
+        )
         self.manifest = initialManifest
         self.validationResult = RouteValidator.validate(initialManifest)
         self.selectedRouteId = initialManifest.routes.first?.id ?? ""
@@ -197,7 +203,7 @@ final class LiveWallViewModel {
         if let repoURL {
             return repoURL.lastPathComponent
         }
-        return "\(manifest.app) (Starter)"
+        return manifest.routes.isEmpty ? "No Project Open" : manifest.app
     }
 
     var hasHTTPWebURL: Bool {

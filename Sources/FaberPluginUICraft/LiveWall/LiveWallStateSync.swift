@@ -71,10 +71,12 @@ extension LiveWallViewModel {
         if let bundle = plan.bundle { targetBundleId = bundle }
     }
 
+    #if DEBUG
     func loadSample() {
         install(.sampleStarter())
-        persistStudioWallState(actionMessage: "Loaded Sample App starter", clearRepository: true, deliberate: true)
+        persistStudioWallState(actionMessage: "Loaded Sample App fixture", clearRepository: true, deliberate: true)
     }
+    #endif
 
     private var savedRepository: URL? {
         LiveWallPolicy.setting(userDefaults.string(forKey: Self.lastOpenedRepoDefaultsKey))

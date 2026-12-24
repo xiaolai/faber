@@ -31,6 +31,12 @@ direct_path_rules = {
 }
 
 PATH_AUTHORITY_FILE = "Sources/FaberProtocol/FaberEnvironment.swift"
+VERSION_AUTHORITY_FILE = "Sources/FaberSpecRegistry/FaberVersion.swift"
+
+# Wave 2 Anti-Regression Gate #6: forbid starter remnants in production Sources/ and core/**/src/.
+STARTER_PATTERN = re.compile(r"com\.example\.starter|Starter\.exe|Faber Starter")
+# Wave 3 Anti-Regression Gate #4: single FaberVersion.current constant across Sources/.
+VERSION_LITERAL_PATTERN = re.compile(r'"0\.5\.')
 
 RATTLE_DEP = re.compile(r"\b(?:rattle|antt)\b", re.IGNORECASE)
 FORBIDDEN_BRIDGES = ("core/bridge", "core/kernel-bridge", "core/plugin-bridge")
@@ -51,6 +57,24 @@ for source in sorted((root / "Sources").rglob("*.swift")):
             for reason, (pattern, allowlist) in direct_path_rules.items():
                 if rel not in allowlist and re.search(pattern, line):
                     violations.append(f"{rel}:{n} {reason} (route through FaberEnvironment)")
+        if rel != VERSION_AUTHORITY_FILE and VERSION_LITERAL_PATTERN.search(line):
+            violations.append(f"{rel}:{n} hardcoded version literal (use FaberVersion.current)")
+        if STARTER_PATTERN.search(line):
+            violations.append(f"{rel}:{n} starter remnant in production Swift source")
+
+# 1b. Rust anti-starter lint (core/**/src/ outside #[cfg(test)] test fixtures).
+for rs_file in sorted((root / "core").rglob("src/**/*.rs")):
+    rel = rs_file.relative_to(root).as_posix()
+    in_test_mod = False
+    for n, line in enumerate(rs_file.read_text().splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith("#[cfg(test)]"):
+            in_test_mod = True
+            continue
+        if in_test_mod or stripped.startswith("//"):
+            continue
+        if STARTER_PATTERN.search(line):
+            violations.append(f"{rel}:{n} starter remnant in production Rust source")
 
 # 2. Zero Rattle/AnTT runtime dependencies in core/ Cargo manifests.
 for manifest in sorted((root / "core").glob("Cargo.toml")) + sorted((root / "core").glob("*/Cargo.toml")):

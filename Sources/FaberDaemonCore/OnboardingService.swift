@@ -140,7 +140,7 @@ public struct OnboardingService: Sendable {
     public init(
         paths: DaemonPaths = .standard,
         doctor: RuntimeDoctor? = nil,
-        cliVersion: String = "0.5.3",
+        cliVersion: String = FaberVersion.current,
         discoveryService: LANDiscoveryService = LANDiscoveryService(),
         pairingService: RemotePairingService? = nil
     ) throws {

@@ -929,15 +929,16 @@ struct LiveWallTests {
         let sessionsA = tmpRoot.appendingPathComponent("sessionsA.json")
         let managerA = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsA)
 
-        // 1. Fresh launch with no opened repo starts cleanly on Sample App (Starter), never Gravitas
+        // 1. Fresh launch with no opened repo starts cleanly on an empty state, never Gravitas or Starter
         let freshVM = LiveWallViewModel(
             sessionManager: managerA,
             captureOutputDirectory: tmpRoot.appendingPathComponent("capA", isDirectory: true),
             userDefaults: defaults
         )
         #expect(freshVM.repoURL == nil)
-        #expect(freshVM.manifest.app == "Sample App")
-        #expect(freshVM.repoDisplayName == "Sample App (Starter)")
+        #expect(freshVM.manifest.app == "No Project Open")
+        #expect(freshVM.manifest.routes.isEmpty)
+        #expect(freshVM.repoDisplayName == "No Project Open")
 
         // 2. Opening a repo persists path to UserDefaults & live-wall-state.json
         let repoManifest = RouteManifest(
@@ -978,7 +979,7 @@ struct LiveWallTests {
         #expect(relaunchedVM.webBaseURL == "https://app.mochie.cn")
         #expect(relaunchedVM.targetBundleId == "im.mochie.app")
 
-        // 4. If saved repo folder is deleted on disk, relaunch falls back cleanly to Sample App (Starter) with no error
+        // 4. If saved repo folder is deleted on disk, relaunch falls back cleanly to an empty state with no error
         try FileManager.default.removeItem(at: repoDir)
         let sessionsC = tmpRoot.appendingPathComponent("sessionsC.json")
         let managerC = LiveSessionManager(executor: StubLiveWallExecutor(), sessionsFileURL: sessionsC)
@@ -988,8 +989,9 @@ struct LiveWallTests {
             userDefaults: defaults
         )
         #expect(missingFallbackVM.repoURL == nil)
-        #expect(missingFallbackVM.manifest.app == "Sample App")
-        #expect(missingFallbackVM.repoDisplayName == "Sample App (Starter)")
+        #expect(missingFallbackVM.manifest.app == "No Project Open")
+        #expect(missingFallbackVM.manifest.routes.isEmpty)
+        #expect(missingFallbackVM.repoDisplayName == "No Project Open")
         #expect(missingFallbackVM.repoLoadError == nil)
     }
 

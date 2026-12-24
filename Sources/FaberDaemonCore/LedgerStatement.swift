@@ -3,6 +3,10 @@
 enum LedgerStatement: String, CaseIterable {
     // SQLiteLedger
     case createSession
+    case stopSessionWithReason
+    case deleteSuspendedGuest
+    case recordBootGCedSession
+    case sessionRecordSummary
     case sessions
     case suspendedRAM
     case advanceEpoch

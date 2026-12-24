@@ -429,26 +429,60 @@ struct ReviewEngine {
     }
 }
 
-/// One polling loop per daemon, independent of window count. Changes to metadata
-/// wake up a stable read. A periodic full read catches missed replacements.
+/// One polling loop per daemon, independent of window count. Remains dormant
+/// (zero idle timer wakeups) whenever no review source is actively following.
 final class ReviewWatcher: @unchecked Sendable {
     private let engine: ReviewEngine
-    private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "faber.review", qos: .utility))
-    // Only accessed on the timer's serial queue.
+    private let queue = DispatchQueue(label: "faber.review", qos: .utility)
+    private let stateLock = NSLock()
+    private var timer: DispatchSourceTimer?
+    // Only accessed on `queue`.
     private var stamps: [String: String] = [:]
     private var ticks = 0
 
     init(engine: ReviewEngine) {
         self.engine = engine
-        timer.setEventHandler { [weak self] in self?.poll() }
-        timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(20))
-        timer.activate()
+        if let sources = try? engine.following(), !sources.isEmpty {
+            wake()
+        }
     }
 
-    deinit { timer.cancel() }
+    deinit {
+        goDormant()
+    }
+
+    var isActive: Bool {
+        stateLock.withLock { timer != nil }
+    }
+
+    func wake() {
+        stateLock.withLock {
+            guard timer == nil else { return }
+            let source = DispatchSource.makeTimerSource(queue: queue)
+            source.setEventHandler { [weak self] in self?.poll() }
+            source.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250), leeway: .milliseconds(20))
+            source.activate()
+            timer = source
+        }
+    }
+
+    private func goDormant() {
+        let existing: DispatchSourceTimer? = stateLock.withLock {
+            let current = timer
+            timer = nil
+            return current
+        }
+        existing?.cancel()
+    }
 
     private func poll() {
         guard let sources = try? engine.following() else { return }
+        if sources.isEmpty {
+            stamps.removeAll()
+            ticks = 0
+            goDormant()
+            return
+        }
         ticks = (ticks + 1) % 20
         let active = Set(sources.map(\.output.id))
         stamps = stamps.filter { active.contains($0.key) }

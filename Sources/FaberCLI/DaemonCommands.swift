@@ -11,6 +11,17 @@ enum DaemonVerb: Equatable, Sendable {
 }
 
 enum OrthogonalCommands {
+    static func computeStatusActiveErrorCount(
+        daemonHealth: [String: Any],
+        wallActiveErrorCount: Int,
+        runtimeErrorCount: Int
+    ) -> Int {
+        let daemonCount = (daemonHealth["activeErrorCount"] as? Int) ?? 0
+        let daemonGuiCount = (daemonHealth["guiActiveErrorCount"] as? Int) ?? 0
+        let daemonRuntimeOnlyCount = max(0, daemonCount - daemonGuiCount)
+        return max(runtimeErrorCount, wallActiveErrorCount + daemonRuntimeOnlyCount)
+    }
+
     static func daemonVersionDrift(
         daemonVersion: String?,
         cliVersion: String = CLIConstants.version
@@ -81,7 +92,9 @@ enum OrthogonalCommands {
                 sessionsArray = inventory.raw
                 listed = true
             }
-            let errors = try LiveWallStateStore().errorsReport(limit: 10)
+            // Avoid a duplicate full JSONL scan: reuse the O(1) rolling summary from daemon.health
+            // and read only active slots from live-wall-state.json.
+            let errors = LiveWallStateStore().activeErrorsOnly(limit: 10)
             let evictionError = (healthObj["evictionError"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             var runtimeErrors = (healthObj["runtimeErrors"] as? [String]) ?? []
             if let evictionError, !runtimeErrors.contains(where: { $0.contains(evictionError) }) {
@@ -99,19 +112,39 @@ enum OrthogonalCommands {
                 let entry = "gui.\(platformError.platform.rawValue): \(platformError.message)"
                 if !runtimeErrors.contains(entry) { runtimeErrors.append(entry) }
             }
+            let recentErrorCount1h = (healthObj["recentErrorCount1h"] as? Int)
+                ?? (healthObj["workbenchErrorCount"] as? Int)
+                ?? 0
+            let recentWarningCount1h = (healthObj["recentWarningCount1h"] as? Int) ?? 0
+            let workbenchObj: Any = healthObj["workbench"] ?? [
+                "verification": "notRun",
+                "since": FaberErrorLog.formatTimestamp(Date().addingTimeInterval(-3600)),
+                "errorCount": recentErrorCount1h,
+                "warningCount": recentWarningCount1h,
+                "recent": healthObj["recentErrors"] ?? [],
+            ]
             let daemonHealthy = faber_cmd_health_v1(
                 (healthObj["pid"] as? Int ?? 0) > 0, healthObj["ok"] as? Bool != false,
                 daemonVersion?.isEmpty == false
             )
             let hasRuntimeErrors = evictionError != nil || !runtimeErrors.isEmpty
             let healthy = daemonHealthy && !hasRuntimeErrors
-            let inventory = inventoryResult(
-                listed: listed, active: states.contains(1), errors: errors, current: !drift.mismatch,
-                healthy: healthy, valid: !states.contains(2)
+            let inventoryResultCode = faber_cmd_inventory_v1(
+                listed, states.contains(1), faber_cmd_diagnostics_v1(errors.ok, !states.contains(2), false),
+                !drift.mismatch, healthy, recentErrorCount1h > 0
+            )
+            let inventory = (
+                ok: inventoryResultCode == 0,
+                status: inventoryResultCode == 0 ? "INVENTORY" : (inventoryResultCode == 3 ? "SKIPPED" : "FAIL"),
+                exit: Int32(faber_cmd_inventory_exit_v1(listed, healthy))
             )
             let verdict = !inventory.ok ? "FAIL" : (!listed ? "INCONCLUSIVE" : "INVENTORY")
-            let daemonCount = (healthObj["activeErrorCount"] as? Int) ?? 0
-            let totalActiveErrors = max(runtimeErrors.count, errors.activeErrorCount + daemonCount)
+            // daemon.health.activeErrorCount already includes guiActiveErrorCount — subtract to prevent double-counting.
+            let totalActiveErrors = Self.computeStatusActiveErrorCount(
+                daemonHealth: healthObj,
+                wallActiveErrorCount: errors.activeErrorCount,
+                runtimeErrorCount: runtimeErrors.count
+            )
             var payload: [String: Any] = [
                 "ok": inventory.ok,
                 "status": inventory.status,
@@ -120,8 +153,10 @@ enum OrthogonalCommands {
                 "scope": "daemonAndDiagnostics",
                 "sessionListAvailable": listed,
                 "activeErrorCount": totalActiveErrors,
+                "recentErrorCount1h": recentErrorCount1h,
+                "recentWarningCount1h": recentWarningCount1h,
                 "runtimeErrors": runtimeErrors,
-                "workbench": try JSONSerialization.jsonObject(with: JSONEncoder().encode(errors.workbench)),
+                "workbench": workbenchObj,
                 "mode": "daemon",
                 "profile": FaberRuntimeProfile.current.kind.rawValue,
                 "version": daemonVersion ?? CLIConstants.version,
@@ -142,7 +177,7 @@ enum OrthogonalCommands {
                 return CLIOutput(stdout: String(decoding: encoded, as: UTF8.self) + "\n", stderr: warningStderr, exitCode: inventory.exit)
             }
             let mismatchSuffix = drift.mismatch ? " daemonVersionMismatch=true" : ""
-            return CLIOutput(stdout: "mode=daemon status=\(inventory.status) verified=false workbench=notRun recentErrors=\(errors.workbench?.errorCount ?? 0) sessions=\(listed ? String(sessionsArray.count) : "unknown")\(mismatchSuffix)\n", stderr: warningStderr, exitCode: inventory.exit)
+            return CLIOutput(stdout: "mode=daemon status=\(inventory.status) verified=false workbench=notRun recentErrors=\(recentErrorCount1h) sessions=\(listed ? String(sessionsArray.count) : "unknown")\(mismatchSuffix)\n", stderr: warningStderr, exitCode: inventory.exit)
         }
         let plane = try SharedWebControl.plane()
         let slots = try SyncBridge.wait { await plane.list() }

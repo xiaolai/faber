@@ -53,8 +53,18 @@ extension WorkbenchViewModel {
         }
     }
 
+    /// Fast idle launch health check (<10 ms local `daemon.health` RPC only; zero SSH/AI probes).
+    func checkLocalDaemonHealthIfIdle() async {
+        do {
+            _ = try await daemonClient.health()
+            daemonConnected = true
+        } catch {
+            daemonConnected = false
+            daemonError = error.localizedDescription
+        }
+    }
+
     func connectAndSyncWithDaemon() async {
-        startMediaConsumerIfNeeded()
         let context = projectContext
         let ticket = UUID()
         syncTicket = ticket
@@ -86,7 +96,10 @@ extension WorkbenchViewModel {
             case .visit:
                 let session = sessions[index]
                 index += 1
-                guard let target = targetState(id: session.targetId),
+                // Never auto-subscribe unverified or mismatched-manifest sessions.
+                guard session.resolvedStatus.lowercased() != "unverified",
+                      let target = targetState(id: session.targetId),
+                      matchesProject(session, target: target),
                       WorkbenchWorkflow.subscribe(bound: target.sessionId == session.session, sleeping: target.isAsleep,
                                                   stopping: target.lifecycleOperation == .stopping) else { continue }
                 await subscribePreview(targetId: session.targetId, session: session.session)
@@ -124,8 +137,34 @@ extension WorkbenchViewModel {
     private func reportSyncFailure(_ method: String, _ error: Error) {
         daemonError = error.localizedDescription
         recordLedgerEntry(kind: method, verdict: "ERROR", detail: error.localizedDescription)
-        FaberErrorLog.log(level: .error, source: .app, component: "workbench.daemon",
-                          rpcMethod: method, message: error.localizedDescription)
+        logLocalUIErrorIfUnlogged(component: "workbench.daemon", rpcMethod: method, error: error)
+    }
+
+    /// Single-owner logging: skip errors already logged by `faberd` (`rpcError`/`agentFailure`)
+    /// or `AppDaemonBridge` (`daemonUnavailable`/`invalidResponse`).
+    private func logLocalUIErrorIfUnlogged(
+        component: String,
+        platform: String? = nil,
+        sessionId: String? = nil,
+        rpcMethod: String,
+        errorCode: String? = nil,
+        error: Error,
+        remediation: String? = nil
+    ) {
+        if error is DaemonClientError || error is JSONRPCError || error is AgentFailure {
+            return
+        }
+        FaberErrorLog.log(
+            level: .error,
+            source: .app,
+            component: component,
+            platform: platform,
+            sessionId: sessionId,
+            rpcMethod: rpcMethod,
+            errorCode: errorCode,
+            message: error.localizedDescription,
+            remediation: remediation
+        )
     }
 
     @discardableResult
@@ -298,6 +337,7 @@ extension WorkbenchViewModel {
             self.targets[i].statusWord = .issues
         }
         do {
+            startMediaConsumerIfNeeded()
             _ = try await daemonClient.subscribeMedia(session: session, codecPref: "jpeg", maxFps: 30,
                                                       disconnected: failed)
         } catch {
@@ -822,13 +862,11 @@ extension WorkbenchViewModel {
                 surfacedError = error.localizedDescription
             }
             targets[updatedIdx].lastError = surfacedError
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
+            logLocalUIErrorIfUnlogged(
                 component: "workbench.session",
                 platform: target.platform.rawValue,
                 rpcMethod: "session.start",
-                message: surfacedError,
+                error: error,
                 remediation: surfacedRemediation
             )
         }
@@ -867,14 +905,12 @@ extension WorkbenchViewModel {
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             targets[updatedIdx].statusWord = .issues
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
+            logLocalUIErrorIfUnlogged(
                 component: "workbench.session",
                 platform: targets[updatedIdx].platform.rawValue,
                 sessionId: sid,
                 rpcMethod: "session.stop",
-                message: error.localizedDescription
+                error: error
             )
             await refreshSessionsFromDaemon(preservingErrors: true)
         }
@@ -955,13 +991,11 @@ extension WorkbenchViewModel {
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].lastError = error.localizedDescription
             targets[updatedIdx].statusWord = .offline
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
+            logLocalUIErrorIfUnlogged(
                 component: "workbench.provision",
                 platform: target.platform.rawValue,
                 rpcMethod: "target.provision",
-                message: error.localizedDescription
+                error: error
             )
             recordLedgerEntry(
                 kind: "target.provision",
@@ -1035,12 +1069,10 @@ extension WorkbenchViewModel {
         } catch {
             guard context == projectContext else { return }
             daemonError = error.localizedDescription
-            FaberErrorLog.log(
-                level: .error,
-                source: .app,
+            logLocalUIErrorIfUnlogged(
                 component: "workbench.matrix",
                 rpcMethod: "matrix.run",
-                message: error.localizedDescription
+                error: error
             )
         }
     }
@@ -1179,10 +1211,13 @@ extension WorkbenchViewModel {
         let code = agentFailure?.code.rawValue ?? (uncertain ? "OUTCOME_UNKNOWN" : nil)
         targets[idx].lastError = agentFailure.map { "\($0.code.rawValue): \(message)" } ?? message
         if plan.issues { targets[idx].statusWord = .issues }
-        FaberErrorLog.log(
-            level: .error, source: .app, component: "workbench.\(actionKind)",
-            platform: targets[idx].platform.rawValue, sessionId: targets[idx].sessionId,
-            rpcMethod: actionKind, errorCode: code, message: message,
+        logLocalUIErrorIfUnlogged(
+            component: "workbench.\(actionKind)",
+            platform: targets[idx].platform.rawValue,
+            sessionId: targets[idx].sessionId,
+            rpcMethod: actionKind,
+            errorCode: code,
+            error: error,
             remediation: (error as? DaemonClientError)?.remediationMessage
         )
         recordLedgerEntry(kind: actionKind, verdict: code ?? "ERROR",

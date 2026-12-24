@@ -299,6 +299,8 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
     public let stateFilePath: String
     public let updatedAt: String?
     public let activeErrorCount: Int
+    public let recentErrorCount1h: Int
+    public let recentWarningCount1h: Int
     public let lastErrorMessage: String?
     public let lastBannerError: LiveBannerError?
     public let platformErrors: [LiveWallActivePlatformError]
@@ -310,6 +312,8 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
         stateFilePath: String,
         updatedAt: String? = nil,
         activeErrorCount: Int,
+        recentErrorCount1h: Int? = nil,
+        recentWarningCount1h: Int? = nil,
         lastErrorMessage: String? = nil,
         lastBannerError: LiveBannerError? = nil,
         platformErrors: [LiveWallActivePlatformError] = [],
@@ -320,6 +324,8 @@ public struct LiveWallErrorsReport: Codable, Equatable, Hashable, Sendable {
     ) {
         self.readError = readError
         self.workbench = workbench
+        self.recentErrorCount1h = recentErrorCount1h ?? workbench?.errorCount ?? 0
+        self.recentWarningCount1h = recentWarningCount1h ?? workbench?.warningCount ?? 0
         self.ok = ok && (workbench?.errorCount ?? 0) == 0
         self.stateFilePath = stateFilePath
         self.updatedAt = updatedAt
@@ -791,6 +797,54 @@ public final class LiveWallStateStore: @unchecked Sendable {
             errorHistory: history,
             cleared: clear,
             workbench: diagnostics
+        )
+    }
+
+    /// Reads ONLY active errors from `live-wall-state.json` without scanning JSONL logs on disk.
+    /// Used by O(1) hot paths such as `daemon.health` and `faber status`.
+    public func activeErrorsOnly(platform filter: LivePlatform? = nil, limit: Int = 10) -> LiveWallErrorsReport {
+        let state: LiveWallState
+        do {
+            if let existing = try readIfPresent() {
+                state = existing
+            } else {
+                return LiveWallErrorsReport(ok: true, stateFilePath: fileURL.path, activeErrorCount: 0)
+            }
+        } catch {
+            return LiveWallErrorsReport(
+                ok: false,
+                stateFilePath: fileURL.path,
+                activeErrorCount: 1,
+                lastErrorMessage: error.localizedDescription,
+                readError: error.localizedDescription
+            )
+        }
+        let active = state.activePlatformErrors(platform: filter)
+        let history = state.normalizedErrorHistory(platform: filter, limit: limit)
+        let banner: LiveBannerError? = {
+            guard let b = state.lastBannerError else { return nil }
+            guard LiveWallPolicy.matches(filter, b.platform) else { return nil }
+            return b
+        }()
+        let topErr: String? = {
+            if let banner { return banner.message }
+            guard let err = state.lastErrorMessage, !err.isEmpty else { return nil }
+            guard LiveWallPolicy.dismiss(platform: filter?.rawValue, structured: false, same: false,
+                empty: false, legacy: err) else { return nil }
+            return err
+        }()
+        let count = LiveWallPolicy.activeErrors(platforms: active.count, banner: banner != nil, legacy: topErr)
+        return LiveWallErrorsReport(
+            ok: count == 0,
+            stateFilePath: fileURL.path,
+            updatedAt: state.updatedAt,
+            activeErrorCount: count,
+            lastErrorMessage: topErr,
+            lastBannerError: banner,
+            platformErrors: active,
+            errorHistory: history,
+            cleared: false,
+            workbench: nil
         )
     }
 

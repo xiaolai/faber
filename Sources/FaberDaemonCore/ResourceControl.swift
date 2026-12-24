@@ -333,7 +333,18 @@ extension DaemonRouter {
         )
         var vmStateByGuestKey: [String: String] = [:]
         let hasTrackedVM = try scheduler.store.activeGuestInstances().contains { $0.host == "local" && $0.guest.hasPrefix("vm:") }
-        if let runtimeSessions, hasTrackedVM {
+        func parseLivePID(_ live: LiveSession) -> Int32? {
+            guard let raw = (live.metadata["vmPID"] ?? live.metadata["pid"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let pid = Int32(raw), pid > 0 else { return nil }
+            return pid
+        }
+        let hasUnpidLocalLiveVM = liveRegistrations.contains { live in
+            live.platform != .web
+                && live.host == "local"
+                && LocalVMManager.supportedPlatforms.contains(live.platform)
+                && parseLivePID(live) == nil
+        }
+        if let runtimeSessions, hasTrackedVM || hasUnpidLocalLiveVM {
             for vm in runtimeSessions.windows.list().vms {
                 let faberPlatform = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform
                 let key = LocalVMManager.canonicalGuestKey(platform: faberPlatform, vmName: vm.vmName)
@@ -342,6 +353,30 @@ extension DaemonRouter {
         }
         let vmStatesSnapshot = vmStateByGuestKey
         let hasLiveRuntimeProbe = runtimeSessions != nil
+
+        enum RegistrationLiveness { case alive, dead, indeterminate }
+        func probeLiveRegistration(_ live: LiveSession) -> RegistrationLiveness {
+            if live.status.lowercased() == "stopped" {
+                return .dead
+            }
+            if let pid = parseLivePID(live) {
+                return (kill(pid, 0) == 0 || errno == EPERM) ? .alive : .dead
+            }
+            if live.host == "local",
+               let platform = FaberPlatform(rawValue: live.platform.rawValue),
+               LocalVMManager.supportedPlatforms.contains(live.platform) {
+                let device = live.metadata["vmName"] ?? live.metadata["instance"] ?? live.device
+                let guest = LocalVMManager.canonicalGuestKey(
+                    platform: platform,
+                    vmName: device ?? LocalVMManager.defaultVMName(for: live.platform)
+                )
+                let state = vmStatesSnapshot[guest]
+                return (state == "running" || state == "paused") ? .alive : .dead
+            }
+            // Non-VM mobile simulator or remote registration without a recorded PID cannot be
+            // proved dead without querying its platform driver; retain as unverified until verified stop.
+            return .indeterminate
+        }
 
         // Reconcile persisted GuestReservationStore records first.
         let report = try scheduler.recover(
@@ -401,8 +436,32 @@ extension DaemonRouter {
                                   live.metadata["vmPID"] != nil, false, true)
         }
 
+        // Reconcile dead live-sessions.json entries already present in SQLiteLedger first
+        // so they transition cleanly to stopped(stopReason: "boot_gc") without charging RAM.
+        var bootGCedSessionIds: Set<String> = []
+        if let runtime = runtimeSessions {
+            for live in liveRegistrations where live.platform != .web {
+                if probeLiveRegistration(live) == .dead {
+                    if let existing = sessionById[live.sessionId] {
+                        try? ledger.stopSession(existing.session, reason: "boot_gc")
+                        bootGCedSessionIds.insert(existing.session)
+                        try? runtime.forgetLiveRegistration(platform: live.platform, sessionId: live.sessionId)
+                        FaberErrorLog.log(
+                            level: .info,
+                            source: .daemon,
+                            component: "daemon.boot_gc",
+                            platform: live.platform.rawValue,
+                            sessionId: live.sessionId,
+                            message: "Transitioned dead pre-boot session to stopped (stopReason=boot_gc)",
+                            directory: paths.logsURL
+                        )
+                    }
+                }
+            }
+        }
+
         // Recover ONLY legacy SQLiteLedger sessions that predate or sit outside GuestReservationStore.
-        for session in sessions where !trackedSessionIds.contains(session.session) {
+        for session in sessions where !trackedSessionIds.contains(session.session) && !bootGCedSessionIds.contains(session.session) {
             let state = ResourceGovernor.State(rawValue: session.status) ?? .running
             let ram = state == .suspended ? try ledger.suspendedRAM(session.session) : session.ramReservedBytes
             let overhead = ResourceGovernor.Reservation(platform: session.platform, guestRAMBytes: 0).ramBytes
@@ -416,14 +475,34 @@ extension DaemonRouter {
             governor.recoverHostGuest(session.session, reservation: charge, state: state)
         }
 
-        // A crash can interrupt the hand-off between the adapter registry
-        // and SQLite. Keep the guest charged and allow only verified cleanup,
-        // without double-charging guests already tracked in GuestReservationStore.
+        // Reconcile orphaned live-sessions.json entries strictly via OS PID / hypervisor liveness.
+        // Dead pre-boot rows are NEVER resurrected as unverified; they are recorded stopped (boot_gc)
+        // and pruned from live-sessions.json.
         if let runtime = runtimeSessions {
             let known = Set(sessions.map(\.session))
             for live in liveRegistrations where live.platform != .web && !known.contains(live.sessionId) {
                 guard let platform = FaberPlatform(rawValue: live.platform.rawValue) else { continue }
                 let device = live.metadata["vmName"] ?? live.metadata["instance"] ?? live.device
+                if probeLiveRegistration(live) == .dead {
+                    try? ledger.recordBootGCedSession(
+                        sessionId: live.sessionId,
+                        targetId: live.metadata["targetId"] ?? live.sessionId,
+                        platform: platform,
+                        device: device,
+                        posture: live.posture?.rawValue
+                    )
+                    try? runtime.forgetLiveRegistration(platform: live.platform, sessionId: live.sessionId)
+                    FaberErrorLog.log(
+                        level: .info,
+                        source: .daemon,
+                        component: "daemon.boot_gc",
+                        platform: platform.rawValue,
+                        sessionId: live.sessionId,
+                        message: "Pruned dead live-sessions.json entry (stopReason=boot_gc)",
+                        directory: paths.logsURL
+                    )
+                    continue
+                }
                 let guest = LocalVMManager.supportedPlatforms.contains(live.platform)
                     ? LocalVMManager.canonicalGuestKey(
                         platform: platform,

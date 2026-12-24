@@ -707,12 +707,17 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         error: DaemonClientError,
         logsDirectory: URL
     ) {
+        // Single-owner logging: faberd already logs daemon-originated RPC errors and AgentFailures
+        // once with correlation ID in faberd.jsonl. Log here ONLY transport/local failures where
+        // faberd was unreachable or returned invalid wire framing.
         let errorCode: String
         switch error {
-        case .daemonUnavailable: errorCode = "DAEMON_UNAVAILABLE"
-        case .invalidResponse: errorCode = "INVALID_RESPONSE"
-        case .rpcError(let code, _, _): errorCode = String(code)
-        case .agentFailure(let failure): errorCode = failure.code.rawValue
+        case .daemonUnavailable:
+            errorCode = "DAEMON_UNAVAILABLE"
+        case .invalidResponse:
+            errorCode = "INVALID_RESPONSE"
+        case .rpcError, .agentFailure:
+            return
         }
         FaberErrorLog.log(
             level: .error,

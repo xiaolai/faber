@@ -113,6 +113,7 @@ struct LiveWallView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
 
+                    #if DEBUG
                     Button {
                         viewModel.loadSample()
                     } label: {
@@ -123,6 +124,7 @@ struct LiveWallView: View {
                     .buttonStyle(.bordered)
                     .controlSize(.small)
                     .help("Load Sample App")
+                    #endif
                 }
 
                 if let error = viewModel.repoLoadError {

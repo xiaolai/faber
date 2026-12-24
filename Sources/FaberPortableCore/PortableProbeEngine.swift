@@ -58,7 +58,7 @@ private enum OfflineCommands {
 
 public enum PortableProbeCLI {
     public static let toolName = "faber"
-    public static let version = "0.5.3"
+    public static let version = FaberVersion.current
 
     public static func encodeJSON<T: Encodable>(_ value: T) throws -> String {
         let encoder = JSONEncoder()

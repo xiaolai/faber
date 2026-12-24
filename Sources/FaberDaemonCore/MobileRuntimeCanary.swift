@@ -198,9 +198,16 @@ struct MobileRuntimeCanary {
         child.environment = ProcessInfo.processInfo.environment.filter { ["HOME", "TMPDIR", "PATH", "ANDROID_AVD_HOME"].contains($0.key) }
         child.environment?["ANDROID_HOME"] = sdk
         child.standardOutput = FileHandle.nullDevice
-        child.standardError = FileHandle.nullDevice
+        let androidStderr = BoundedStderrTail(maxBytes: 2048)
+        child.standardError = androidStderr.pipe
         child.standardInput = FileHandle.nullDevice
-        try child.run()
+        do {
+            try child.run()
+        } catch {
+            androidStderr.cancelBeforeStart()
+            throw error
+        }
+        androidStderr.startDraining()
         run.mayBeRunning = true
         let live = session(run, device: serial, metadata: ["serial": serial, "avdName": name,
             "installationAgent": install.agent, "adb": adb])
@@ -233,7 +240,29 @@ struct MobileRuntimeCanary {
         if child.isRunning { child.terminate() }
         for _ in 0..<250 where child.isRunning { Thread.sleep(forTimeInterval: 0.1) }
         guard !child.isRunning, kill(child.processIdentifier, 0) == -1, errno == ESRCH else {
+            if let tail = androidStderr.finishRedacted() {
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .daemon,
+                    component: "canary.android",
+                    platform: "android",
+                    errorCode: "AVD_STOP_UNVERIFIED",
+                    message: "Android canary termination unverified: \(tail)"
+                )
+            }
             throw DoctorFailure.unavailable("Could not confirm disposable AVD termination.")
+        }
+        if case .failure = result, let tail = androidStderr.finishRedacted() {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "canary.android",
+                platform: "android",
+                errorCode: "AVD_CANARY_FAILED",
+                message: "Android canary failed: \(tail)"
+            )
+        } else {
+            _ = androidStderr.finishRedacted(waitTimeout: .milliseconds(50))
         }
         run.mayBeRunning = false
         try result.get()
@@ -261,6 +290,7 @@ struct MobileRuntimeCanary {
                                                           "emulatorName": name, "canary": "sampled"])
         run.mayBeRunning = true
         var launcher: Process?
+        var harmonyStderr: BoundedStderrTail?
         let result = Result {
             // DevEco 6.1.1 supports CLI startup but rejects -noWindow. Newer
             // releases advertise the additional switch in their own help.
@@ -274,8 +304,16 @@ struct MobileRuntimeCanary {
                 child.arguments = args
                 child.standardInput = FileHandle.nullDevice
                 child.standardOutput = FileHandle.nullDevice
-                child.standardError = FileHandle.nullDevice
-                try child.run()
+                let stderrCapture = BoundedStderrTail(maxBytes: 2048)
+                child.standardError = stderrCapture.pipe
+                do {
+                    try child.run()
+                } catch {
+                    stderrCapture.cancelBeforeStart()
+                    throw error
+                }
+                stderrCapture.startDraining()
+                harmonyStderr = stderrCapture
                 launcher = child
             } else { _ = try command(tool, args) }
             for _ in 0..<120 {
@@ -294,7 +332,29 @@ struct MobileRuntimeCanary {
             Thread.sleep(forTimeInterval: 0.25)
         }
         guard faber_resource_canary_idle_v1(try !connected(), launcher?.isRunning != true) else {
+            if let tail = harmonyStderr?.finishRedacted() {
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .daemon,
+                    component: "canary.harmony",
+                    platform: "harmony",
+                    errorCode: "HVD_STOP_UNVERIFIED",
+                    message: "HarmonyOS canary termination unverified: \(tail)"
+                )
+            }
             throw DoctorFailure.unavailable("Cannot confirm that the disposable HarmonyOS guest stopped.")
+        }
+        if case .failure = result, let tail = harmonyStderr?.finishRedacted() {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "canary.harmony",
+                platform: "harmony",
+                errorCode: "HVD_CANARY_FAILED",
+                message: "HarmonyOS canary failed: \(tail)"
+            )
+        } else {
+            _ = harmonyStderr?.finishRedacted(waitTimeout: .milliseconds(50))
         }
         _ = try command(tool, ["-delete", name, "-force"])
         run.mayBeRunning = false

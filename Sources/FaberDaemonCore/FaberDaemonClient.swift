@@ -306,7 +306,7 @@ public struct FaberDaemonClient: Sendable {
                 return result
             case .error(id, let error):
                 shouldReturnToPool = Self.safeIdempotentRetryMethods.contains(method)
-                if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
+                if let failure = Self.decodeAgentFailure(from: error.data) { throw failure }
                 throw error
             default:
                 throw POSIXError(.EPROTO)
@@ -336,7 +336,7 @@ public struct FaberDaemonClient: Sendable {
                     return result
                 case .error(id, let error):
                     freshHealthy = true
-                    if let failure = try? error.data?.decode(AgentFailure.self) { throw failure }
+                    if let failure = Self.decodeAgentFailure(from: error.data) { throw failure }
                     throw error
                 default:
                     throw POSIXError(.EPROTO)
@@ -347,6 +347,16 @@ public struct FaberDaemonClient: Sendable {
             if case .object(let fields) = params, case .string(let value) = fields["actionId"] { actionId = value }
             throw AgentFailure(code: .outcomeUnknown, message: "No valid reply after dispatch.", actionId: actionId)
         }
+    }
+
+    private static func decodeAgentFailure(from data: JSONValue?) -> AgentFailure? {
+        guard let data else { return nil }
+        if case .object(var fields) = data {
+            fields.removeValue(forKey: "requestId")
+            fields.removeValue(forKey: "correlationId")
+            return try? JSONValue.object(fields).decode(AgentFailure.self)
+        }
+        return try? data.decode(AgentFailure.self)
     }
 
     /// Low-level framed JSON-RPC exchange preserving raw response bytes for CLI/daemon forwarding.

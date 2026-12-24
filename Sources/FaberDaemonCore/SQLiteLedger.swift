@@ -144,7 +144,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     /// The daemon has just acquired both sockets. Keep durable identities and
     /// action outcomes, but never dispatch a new action using pre-boot refs.
     func beginBoot() throws {
-        try transaction { try db.session(.boot, now: nowMs()) }
+        _ = try transaction { try db.session(.boot, now: nowMs()) }
     }
 
     /// Persist the original charge separately. A suspended guest consumes no
@@ -158,20 +158,53 @@ public final class SQLiteLedger: @unchecked Sendable {
     }
 
     func confirmSuspension(_ id: String) throws {
-        try transaction { try db.session(.suspend, now: nowMs(), id: id) }
+        _ = try transaction { try db.session(.suspend, now: nowMs(), id: id) }
     }
 
     /// Persist the charge before dispatch so a crash cannot refund a running guest.
     func beginResume(_ id: String) throws {
-        try transaction { try db.session(.prepareResume, now: nowMs(), id: id) }
+        _ = try transaction { try db.session(.prepareResume, now: nowMs(), id: id) }
     }
 
     func finishResume(_ id: String, running: Bool) throws {
-        try transaction { try db.session(running ? .resume : .undoResume, now: nowMs(), id: id) }
+        _ = try transaction { try db.session(running ? .resume : .undoResume, now: nowMs(), id: id) }
     }
 
     public func stopSession(_ session: String) throws {
-        try transaction { try db.session(.stop, now: nowMs(), id: session) }
+        _ = try transaction { try db.session(.stop, now: nowMs(), id: session) }
+    }
+
+    public func stopSession(_ session: String, reason: String) throws {
+        _ = try transaction {
+            try query(.stopSessionWithReason, [reason, String(nowMs()), session])
+            guard db.changes == 1 else { throw Failure.invalidSession }
+            try query(.deleteSuspendedGuest, [session])
+        }
+    }
+
+    func recordBootGCedSession(
+        sessionId: String,
+        targetId: String,
+        platform: FaberPlatform,
+        device: String?,
+        posture: String?
+    ) throws {
+        let now = String(nowMs())
+        _ = try transaction {
+            try query(.recordBootGCedSession, [
+                sessionId, targetId, platform.rawValue, device, posture, now, now
+            ])
+        }
+    }
+
+    public func sessionRecordSummary(_ sessionId: String) throws -> (status: String, stopReason: String?)? {
+        try lock.withLock {
+            guard let row = try query(.sessionRecordSummary, [sessionId]).first,
+                  let status = row[0] else {
+                return nil
+            }
+            return (status: status, stopReason: row[1])
+        }
     }
 
     @discardableResult
@@ -350,7 +383,7 @@ public final class SQLiteLedger: @unchecked Sendable {
     }
 
     func insertPin(_ pin: PinRecord, source: InspectObservation, contextDigest: String) throws {
-        try transaction {
+        _ = try transaction {
             guard let snapshot = try currentSnapshot(pin.session, pin: pin, source: source) else { throw Self.stale() }
             try query(.createPin, [pin.pinId, pin.projectId, pin.session, pin.targetId, pin.platform.rawValue, pin.deviceClass.rawValue,
                       pin.screenId, try Self.json(pin.scenario), String(pin.nx), String(pin.ny), try pin.node.map(Self.json),
@@ -393,7 +426,7 @@ public final class SQLiteLedger: @unchecked Sendable {
 
     func verifyPin(_ pin: PinRecord, against observation: InspectObservation,
                    crop: String, state: PinRecord.Verification) throws {
-        try transaction {
+        _ = try transaction {
             guard try currentSnapshot(pin.session, pin: pin, source: observation) != nil else { throw Self.stale() }
             try query(.verifyPin,
                       [crop, state.rawValue, pin.pinId])

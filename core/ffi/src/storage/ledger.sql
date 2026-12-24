@@ -2,7 +2,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY NOT NULL, target_id TEXT NOT NULL, platform TEXT NOT NULL,
     device TEXT, posture TEXT, host TEXT, manifest_path TEXT, status TEXT NOT NULL, capture_kind TEXT NOT NULL,
     epoch INTEGER NOT NULL, ram_reserved_bytes INTEGER NOT NULL DEFAULT 0,
-    disk_reserved_bytes INTEGER NOT NULL DEFAULT 0, pid INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+    disk_reserved_bytes INTEGER NOT NULL DEFAULT 0, pid INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+    stop_reason TEXT
 );
 CREATE TABLE IF NOT EXISTS suspended_guests (
     session_id TEXT PRIMARY KEY NOT NULL REFERENCES sessions(session_id), ram_bytes INTEGER NOT NULL

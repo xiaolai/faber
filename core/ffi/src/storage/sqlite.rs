@@ -211,6 +211,23 @@ impl Connection {
         }
         if !self.batch(include_str!("ledger.sql")) || !self.batch(include_str!("design.sql")) ||
            !self.exec(c"INSERT OR REPLACE INTO design_schema_meta(key, value) VALUES ('design_schema_version', '2')"){return false}
+        if kind != 3 {
+            let mut session_cols = Vec::new();
+            if !self.query(c"PRAGMA table_info(sessions)", &[], &[], |i, v| {
+                if i == 1 {
+                    if let Some(v) = v {
+                        session_cols.push(v.to_vec());
+                    }
+                }
+            }) {
+                return false;
+            }
+            if !session_cols.iter().any(|s| s == b"stop_reason")
+                && !self.batch("ALTER TABLE sessions ADD COLUMN stop_reason TEXT")
+            {
+                return false;
+            }
+        }
         if kind == 1 {
             return true;
         }

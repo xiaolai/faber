@@ -754,8 +754,8 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
         )
     }
 
-    /// Built-in 12-route / 4-flow starter manifest used by Faber Studio Live Wall only when no
-    /// repository has been opened yet (`Sample App (Starter)`).
+    #if DEBUG
+    /// Built-in 12-route / 4-flow test fixture manifest (excluded from release builds).
     public static func sampleStarter() -> RouteManifest {
         let base = gravitasStarter()
         let rewrittenRoutes = base.routes.map { route in
@@ -779,6 +779,7 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
             flows: base.flows
         )
     }
+    #endif
 }
 
 // MARK: - Strict Route Validator

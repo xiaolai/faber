@@ -128,18 +128,44 @@ extension DaemonRouter {
         process.environment = ["HOME": home, "PATH": paths.joined(separator: ":")]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        let stderrTail = BoundedStderrTail(maxBytes: 2048)
+        process.standardError = stderrTail.pipe
         let done = DispatchSemaphore(value: 0)
         process.terminationHandler = { _ in done.signal() }
         do { try process.run() }
-        catch { throw JSONRPCError.offline("Could not start the declared build command.") }
+        catch {
+            stderrTail.cancelBeforeStart()
+            throw JSONRPCError.offline("Could not start the declared build command.")
+        }
+        stderrTail.startDraining()
         if done.wait(timeout: .now() + .milliseconds(timeoutMs)) == .timedOut {
             if process.isRunning { process.terminate() }
             if done.wait(timeout: .now() + .seconds(1)) == .timedOut, process.isRunning {
                 _ = Darwin.kill(process.processIdentifier, SIGKILL)
             }
+            if let tail = stderrTail.finishRedacted() {
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .daemon,
+                    component: "app.buildHook",
+                    errorCode: "BUILD_HOOK_TIMEOUT",
+                    message: "Build hook '\(executable.lastPathComponent)' timed out: \(tail)"
+                )
+            }
             throw JSONRPCError.offline("The declared command exceeded its timeout.")
         }
-        return process.terminationStatus
+        let status = process.terminationStatus
+        if status != 0, let tail = stderrTail.finishRedacted() {
+            FaberErrorLog.log(
+                level: .error,
+                source: .daemon,
+                component: "app.buildHook",
+                errorCode: "BUILD_HOOK_EXIT_\(status)",
+                message: "Build hook '\(executable.lastPathComponent)' exited \(status): \(tail)"
+            )
+        } else {
+            _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
+        }
+        return status
     }
 }

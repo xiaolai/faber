@@ -112,12 +112,12 @@ struct FaberErrorLogTests {
         #expect(fm.fileExists(atPath: baseFile.path + ".3"))
         #expect(!fm.fileExists(atPath: baseFile.path + ".4"))
 
-        let allRetained = FaberErrorLog.read(source: .daemon, level: .info, limit: 100, directory: logsDir)
+        let allRetained = FaberErrorLog.read(source: .daemon, level: .info, limit: 100, directory: logsDir, maxBackups: 3)
         #expect(allRetained.count >= 4)
         #expect(allRetained.last?.message.hasPrefix("entry-18 ") == true)
 
         // Requesting a subset returns the newest N entries in chronological order.
-        let latestThree = FaberErrorLog.read(source: .daemon, level: .info, limit: 3, directory: logsDir)
+        let latestThree = FaberErrorLog.read(source: .daemon, level: .info, limit: 3, directory: logsDir, maxBackups: 3)
         #expect(latestThree.count == 3)
         #expect(latestThree[0].message.hasPrefix("entry-16 ") == true)
         #expect(latestThree[1].message.hasPrefix("entry-17 ") == true)

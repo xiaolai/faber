@@ -551,6 +551,10 @@ struct RuntimeSessions: SessionRuntime {
 
     func registrations() throws -> [LiveSession] { try manager().loadSessions() }
 
+    func forgetLiveRegistration(platform: LivePlatform, sessionId: String) throws {
+        try manager().forgetStoppedSession(platform: platform, sessionId: sessionId)
+    }
+
     func discardStart(_ live: LiveSession) throws {
         // A successful attach is not proof that this request started the VM.
         // Preserve ambiguous registrations for reconciliation on restart.

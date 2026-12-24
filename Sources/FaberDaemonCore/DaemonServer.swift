@@ -13,6 +13,8 @@ public final class DaemonServer: @unchecked Sendable {
     private let mediaHub: MediaHub
     /// Present only during a client callback, never supplied by the request.
     @TaskLocal static var requestPeer: Data?
+    /// Request/correlation ID attached to RPC error envelopes and daemon error logs.
+    @TaskLocal static var currentRequestId: String?
     private let handler: Handler
     // All lifecycle state, including both listeners, is protected by this lock.
     private let lock = NSLock()
@@ -209,23 +211,66 @@ public final class DaemonServer: @unchecked Sendable {
             let replies = messages.compactMap { response(to: $0, handler: handler) }
             return replies.isEmpty ? nil : .batch(replies)
         case .request(let id, let method, let params):
+            let reqId = Self.requestIdString(from: id) ?? UUID().uuidString
             let error: JSONRPCError
             do {
-                let value = try handler(method, params)
+                let value = try Self.$currentRequestId.withValue(reqId) {
+                    try handler(method, params)
+                }
                 return id.map { .result(id: $0, value: value) }
             } catch let rpc as JSONRPCError {
-                error = rpc
+                error = Self.attachingRequestId(reqId, to: rpc)
             } catch let failure as AgentFailure {
-                error = .init(code: -32001, message: failure.code.rawValue, data: try? .init(encoding: failure))
+                error = .init(
+                    code: -32001,
+                    message: failure.code.rawValue,
+                    data: Self.attachingRequestId(reqId, toData: try? .init(encoding: failure))
+                )
             } catch is DecodingError {
-                error = .init(code: -32602, message: "Invalid params")
+                error = Self.attachingRequestId(reqId, to: .init(code: -32602, message: "Invalid params"))
             } catch {
-                return id.map { .error(id: $0, error: .init(code: -32603, message: "Internal error")) }
+                return id.map {
+                    .error(id: $0, error: Self.attachingRequestId(reqId, to: .init(code: -32603, message: "Internal error")))
+                }
             }
             return id.map { .error(id: $0, error: error) }
         case .result, .error:
             return .error(id: .null, error: .init(code: -32600, message: "Invalid Request"))
         }
+    }
+    private static func requestIdString(from id: JSONValue?) -> String? {
+        guard let id else { return nil }
+        switch id {
+        case .string(let s): return s.isEmpty ? nil : s
+        case .integer(let i): return String(i)
+        case .unsigned(let u): return String(u)
+        case .number(let n): return String(n)
+        default: return nil
+        }
+    }
+
+    private static func attachingRequestId(_ requestId: String, to error: JSONRPCError) -> JSONRPCError {
+        JSONRPCError(code: error.code, message: error.message, data: attachingRequestId(requestId, toData: error.data))
+    }
+
+    private static func attachingRequestId(_ requestId: String, toData data: JSONValue?) -> JSONValue {
+        if case .object(var obj) = data {
+            if obj["requestId"] == nil {
+                obj["requestId"] = .string(requestId)
+            }
+            if obj["correlationId"] == nil {
+                obj["correlationId"] = .string(requestId)
+            }
+            return .object(obj)
+        }
+        var obj: [String: JSONValue] = [
+            "requestId": .string(requestId),
+            "correlationId": .string(requestId),
+        ]
+        if let data {
+            obj["detail"] = data
+        }
+        return .object(obj)
     }
 }
 

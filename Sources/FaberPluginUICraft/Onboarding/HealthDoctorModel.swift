@@ -726,7 +726,7 @@ final class HealthDoctorModel {
 
     func dismissChecklistBanner() {
         dismissedBanner = true
-        var updated = onboardingState ?? OnboardingState(faberVersion: "0.5.3")
+        var updated = onboardingState ?? OnboardingState(faberVersion: FaberVersion.current)
         updated.dismissedBanner = true
         updated.updatedAt = ISO8601DateFormatter().string(from: Date())
         onboardingState = updated
@@ -1057,7 +1057,7 @@ final class HealthDoctorModel {
     }
 
     func skipAIProviders() {
-        var updated = onboardingState ?? OnboardingState(faberVersion: "0.5.3")
+        var updated = onboardingState ?? OnboardingState(faberVersion: FaberVersion.current)
         updated.setStep(.aiProviders, OnboardingStepState(status: .skippedOptional, reason: "user_skipped"))
         updated.updatedAt = ISO8601DateFormatter().string(from: Date())
         onboardingState = updated

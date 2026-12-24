@@ -96,9 +96,27 @@ enum DaemonLaunchAgent {
         process.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
+        let stderrTail = BoundedStderrTail(maxBytes: 1024)
+        process.standardError = stderrTail.pipe
+        do {
+            try process.run()
+        } catch {
+            stderrTail.cancelBeforeStart()
+            throw error
+        }
+        stderrTail.startDraining()
         process.waitUntilExit()
+        if process.terminationStatus != 0, let tail = stderrTail.finishRedacted() {
+            FaberErrorLog.log(
+                level: .warn,
+                source: .daemon,
+                component: "daemon.launchctl",
+                errorCode: "LAUNCHCTL_EXIT_\(process.terminationStatus)",
+                message: "launchctl \(arguments.first ?? "") exited \(process.terminationStatus): \(tail)"
+            )
+        } else {
+            _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
+        }
         return process.terminationStatus == 0
     }
 }

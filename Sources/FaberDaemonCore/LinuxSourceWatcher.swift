@@ -37,23 +37,60 @@ struct LinuxSourceStamp {
 }
 
 final class LinuxSourceWatcher: @unchecked Sendable {
-    private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "faber.linux.watch", qos: .utility))
+    private let queue = DispatchQueue(label: "faber.linux.watch", qos: .utility)
+    private let stateLock = NSLock()
+    private var timer: DispatchSourceTimer?
     private let router: DaemonRouter
-    // Confined to the serial timer queue. A session never has two builds in flight.
+    // Confined to `queue`. A session never has two builds in flight.
     private var stamps: [String: LinuxSourceStamp] = [:]
     private var unavailable = Set<String>()
 
     init(router: DaemonRouter) {
         self.router = router
-        timer.setEventHandler { [weak self] in self?.poll() }
-        timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
-        timer.activate()
+        if let sessions = try? router.ledger.sessions(platform: .linux), !sessions.isEmpty {
+            wake()
+        }
     }
 
-    deinit { timer.cancel() }
+    deinit {
+        goDormant()
+    }
+
+    var isActive: Bool {
+        stateLock.withLock { timer != nil }
+    }
+
+    func wake() {
+        stateLock.withLock {
+            guard timer == nil else { return }
+            let source = DispatchSource.makeTimerSource(queue: queue)
+            source.setEventHandler { [weak self] in self?.poll() }
+            source.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
+            source.activate()
+            timer = source
+        }
+    }
+
+    private func goDormant() {
+        let existing: DispatchSourceTimer? = stateLock.withLock {
+            let current = timer
+            timer = nil
+            return current
+        }
+        existing?.cancel()
+    }
 
     private func poll() {
         guard let runtime = router.runtime as? RuntimeSessions, let sessions = try? router.ledger.sessions(platform: .linux) else { return }
+        if sessions.isEmpty {
+            stamps.removeAll()
+            unavailable.removeAll()
+            router.linuxRefreshErrors.withLock { errors in
+                if !errors.isEmpty { errors.removeAll() }
+            }
+            goDormant()
+            return
+        }
         let active = Set(sessions.map(\.session))
         stamps = stamps.filter { active.contains($0.key) }
         unavailable.formIntersection(active)

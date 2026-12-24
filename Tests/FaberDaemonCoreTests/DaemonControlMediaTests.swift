@@ -248,10 +248,22 @@ struct DaemonControlMediaTests {
         let count = length.reduce(0) { $0 << 8 | Int($1) }
         #expect(count > 0 && count < 1_000)
         let response = try JSONRPCCodec.decode(length + client.readExactly(count))
-        #expect(response == .batch([
-            .result(id: .integer(42), value: params),
-            .error(id: .null, error: .init(code: -32601, message: "Method not found"))
-        ]))
+        guard case .batch(let replies) = response, replies.count == 2,
+              replies[0] == .result(id: .integer(42), value: params),
+              case .error(id: .null, error: let rpcErr) = replies[1] else {
+            Issue.record("Unexpected batch response: \(response)")
+            return
+        }
+        #expect(rpcErr.code == -32601)
+        #expect(rpcErr.message == "Method not found")
+        if case .object(let dataObj) = rpcErr.data,
+           case .string(let reqId) = dataObj["requestId"],
+           case .string(let corrId) = dataObj["correlationId"] {
+            #expect(!reqId.isEmpty)
+            #expect(reqId == corrId)
+        } else {
+            Issue.record("Expected requestId/correlationId on RPC error data: \(String(describing: rpcErr.data))")
+        }
         try client.write(JSONRPCCodec.encode(.request(method: "echo")))
         try fixture.ping(client)
         fixture.server.stop()

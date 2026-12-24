@@ -141,8 +141,12 @@ public final class FaberDaemonService: Sendable {
                 try router.ledger.beginBoot()
                 try router.recoverReservations()
                 monitor.withLock { $0 = MemoryPressureMonitor(router: router) }
-                linuxWatcher.withLock { $0 = LinuxSourceWatcher(router: router) }
-                reviewWatcher.withLock { $0 = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts)) }
+                let linux = LinuxSourceWatcher(router: router)
+                let review = ReviewWatcher(engine: .init(ledger: router.ledger, artifacts: router.artifacts))
+                linuxWatcher.withLock { $0 = linux }
+                reviewWatcher.withLock { $0 = review }
+                router.onLinuxSessionMutated.withLock { $0 = { [weak linux] in linux?.wake() } }
+                router.onReviewMutated.withLock { $0 = { [weak review] in review?.wake() } }
             }
             FaberErrorLog.log(
                 level: .info,
@@ -163,6 +167,8 @@ public final class FaberDaemonService: Sendable {
         }
     }
     public func stop() {
+        router.onLinuxSessionMutated.withLock { $0 = nil }
+        router.onReviewMutated.withLock { $0 = nil }
         linuxWatcher.withLock { $0 = nil }
         reviewWatcher.withLock { $0 = nil }
         monitor.withLock { $0 = nil }
@@ -349,6 +355,8 @@ final class DaemonRouter: Sendable {
     // Bounded ring of recent snapshots per session for `sinceSnapshot` delta responses.
     private let recentSnapshots = Mutex<[String: [RecentSnapshot]]>([:])
     private let boot = DispatchTime.now().uptimeNanoseconds
+    let onLinuxSessionMutated = Mutex<(@Sendable () -> Void)?>(nil)
+    let onReviewMutated = Mutex<(@Sendable () -> Void)?>(nil)
 
     func withAgentPriority<T>(_ sessionId: String, _ body: () throws -> T) rethrows -> T {
         activeAgentRequests.withLock { $0[sessionId, default: 0] += 1 }
@@ -419,10 +427,24 @@ final class DaemonRouter: Sendable {
             ? LocalVMManager.defaultVMRootDirectory : paths.rootURL.appendingPathComponent("vms"))
         self.paths = paths
         let shmDir = paths.rootURL.appendingPathComponent("review-shm", isDirectory: true)
+        let resolvedShmChannel: ReviewShmChannel?
+        do {
+            resolvedShmChannel = try ReviewShmChannel(rootURL: shmDir)
+        } catch {
+            resolvedShmChannel = nil
+            FaberErrorLog.log(
+                level: .warn,
+                source: .daemon,
+                component: "review.shm",
+                errorCode: "SHM_INIT_FAILED",
+                message: "ReviewShmChannel initialization failed; falling back to socket transport: \(error.localizedDescription)",
+                directory: paths.logsURL
+            )
+        }
         self.media = MediaHub(
             allowsListeners: true,
             logsDirectory: paths.logsURL,
-            shmChannel: try? ReviewShmChannel(rootURL: shmDir)
+            shmChannel: resolvedShmChannel
         )
         self.runtime = runtime
         self.rfbClient = rfbClient
@@ -478,7 +500,11 @@ final class DaemonRouter: Sendable {
                 guard !request.targetId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       request.viewport.map({ faber_open_viewport_v1($0.count, Int64($0.first ?? 0), Int64($0.last ?? 0)) }) != false
                 else { throw JSONRPCError.invalid() }
-                return try withOwnership(request.platform) { try startSession(request) }
+                let result = try withOwnership(request.platform) { try startSession(request) }
+                if request.platform == .linux {
+                    onLinuxSessionMutated.withLock { $0 }?()
+                }
+                return result
             case "session.connect_rfb":
                 return try connectRealMachineRFB(value)
             case "doctor":
@@ -546,12 +572,16 @@ final class DaemonRouter: Sendable {
             case "matrix.web.observe": return try observeWebMatrix(value)
             case "matrix.web.evaluate": return try webMatrixEvaluate(value)
             case "pins.op": return try pins(value)
-            case "review.run": return try review(value)
+            case "review.run":
+                let response = try review(value)
+                onReviewMutated.withLock { $0 }?()
+                return response
             case "review.v2.run":
                 guard let req = try? value.decode(ReviewV2Request.self) else {
                     return try JSONValue(encoding: ReviewV2Receipt.failure("invalidRequest", "Invalid review.v2 request."))
                 }
                 let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(req)
+                onReviewMutated.withLock { $0 }?()
                 return try JSONValue(encoding: receipt)
             case "workbench.open": return try workbenchOpen(value)
             case "workbench.state": return try workbenchState()
@@ -633,6 +663,7 @@ final class DaemonRouter: Sendable {
                 sessionId: Self.stringField("session", in: fields),
                 rpcMethod: method,
                 errorCode: failure.code.rawValue,
+                requestId: DaemonServer.currentRequestId,
                 message: failure.message,
                 directory: paths.logsURL
             )
@@ -646,6 +677,7 @@ final class DaemonRouter: Sendable {
                 sessionId: Self.stringField("session", in: fields),
                 rpcMethod: method,
                 errorCode: error is DecodingError ? "-32602" : "-32603",
+                requestId: DaemonServer.currentRequestId,
                 message: error.localizedDescription,
                 directory: paths.logsURL
             )
@@ -673,6 +705,12 @@ final class DaemonRouter: Sendable {
            !rem.isEmpty {
             resolvedRemediation = rem
         }
+        var resolvedCode = String(error.code)
+        if case .object(let dataObj) = error.data,
+           case .string(let c) = dataObj["code"],
+           !c.isEmpty {
+            resolvedCode = c
+        }
         FaberErrorLog.log(
             level: .error,
             source: .daemon,
@@ -680,7 +718,8 @@ final class DaemonRouter: Sendable {
             platform: Self.stringField("platform", in: fields),
             sessionId: Self.stringField("session", in: fields),
             rpcMethod: method,
-            errorCode: String(error.code),
+            errorCode: resolvedCode,
+            requestId: DaemonServer.currentRequestId,
             message: error.message,
             remediation: resolvedRemediation,
             directory: paths.logsURL
@@ -964,7 +1003,10 @@ final class DaemonRouter: Sendable {
         let refreshErrors = linuxRefreshErrors.withLock { $0 }
         let wall = LiveWallStateStore(fileURL: paths == .standard ? nil :
             paths.rootURL.appendingPathComponent("live-wall-state.json"))
-        let guiErrors = (try? wall.errorsReport(limit: 10)) ?? .empty(stateFilePath: wall.fileURL.path)
+        // O(1) hot path: read only live-wall-state.json active slots and in-memory rolling ring buffer.
+        // Never synchronously scan JSONL files on disk during daemon.health.
+        let guiErrors = wall.activeErrorsOnly(limit: 10)
+        let rolling = FaberErrorLog.rollingSummary(directory: paths.logsURL)
         var runtimeErrors: [String] = []
         if let eviction, !eviction.isEmpty {
             runtimeErrors.append("eviction: \(eviction)")
@@ -981,11 +1023,12 @@ final class DaemonRouter: Sendable {
         for platformError in guiErrors.platformErrors {
             runtimeErrors.append("gui.\(platformError.platform.rawValue): \(platformError.message)")
         }
-        let workbenchErrorCount = guiErrors.workbench?.errorCount ?? 0
+        let recentErrorCount1h = rolling.errorCount
+        let recentWarningCount1h = rolling.warningCount
         let totalActiveErrors = guiErrors.activeErrorCount + (eviction?.isEmpty == false ? 1 : 0) + refreshErrors.values.filter { !$0.isEmpty }.count
-        let hasErrors = totalActiveErrors > 0 || workbenchErrorCount > 0 || !runtimeErrors.isEmpty
+        let hasErrors = totalActiveErrors > 0 || recentErrorCount1h > 0 || !runtimeErrors.isEmpty
         return .object([
-            "pid": .integer(Int64(getpid())), "version": .string("0.5.3"),
+            "pid": .integer(Int64(getpid())), "version": .string(FaberVersion.current),
             "profile": .string(FaberRuntimeProfile.current.kind.rawValue),
             "uptimeMs": .integer(Int64((DispatchTime.now().uptimeNanoseconds - boot) / 1_000_000)),
             "memoryCeilingBytes": .unsigned(usage.memoryCeilingBytes),
@@ -995,7 +1038,17 @@ final class DaemonRouter: Sendable {
             "evictionError": eviction.map(JSONValue.string) ?? .null,
             "activeErrorCount": .integer(Int64(totalActiveErrors)),
             "guiActiveErrorCount": .integer(Int64(guiErrors.activeErrorCount)),
-            "workbenchErrorCount": .integer(Int64(workbenchErrorCount)),
+            "recentErrorCount1h": .integer(Int64(recentErrorCount1h)),
+            "recentWarningCount1h": .integer(Int64(recentWarningCount1h)),
+            "workbenchErrorCount": .integer(Int64(recentErrorCount1h)),
+            "recentErrors": try JSONValue(encoding: rolling.recent),
+            "workbench": .object([
+                "verification": .string("notRun"),
+                "since": .string(rolling.since),
+                "errorCount": .integer(Int64(recentErrorCount1h)),
+                "warningCount": .integer(Int64(recentWarningCount1h)),
+                "recent": try JSONValue(encoding: rolling.recent),
+            ]),
             "runtimeErrors": .array(runtimeErrors.map(JSONValue.string)),
             "healthStatus": .string(hasErrors ? "FAIL" : "INVENTORY"),
             "verified": .bool(false)

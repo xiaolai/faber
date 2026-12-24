@@ -280,10 +280,17 @@ struct LocalRuntimeCanary: RuntimeCanary {
         child.environment = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
         child.environment?["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"
         child.standardOutput = pipe
-        child.standardError = FileHandle.nullDevice
+        let stderrTail = BoundedStderrTail(maxBytes: 2048)
+        child.standardError = stderrTail.pipe
         child.standardInput = FileHandle.nullDevice
         child.terminationHandler = { _ in finished.signal() }
-        try child.run()
+        do {
+            try child.run()
+        } catch {
+            stderrTail.cancelBeforeStart()
+            throw error
+        }
+        stderrTail.startDraining()
         try? pipe.fileHandleForWriting.close()
         onLaunch()
         guard finished.wait(timeout: .now() + timeout) == .success else {
@@ -291,11 +298,27 @@ struct LocalRuntimeCanary: RuntimeCanary {
             if finished.wait(timeout: .now() + 2) != .success, child.isRunning {
                 _ = kill(child.processIdentifier, SIGKILL)
             }
-            throw DoctorFailure.unavailable("Runtime check timed out. Check the isolated driver and retry.")
+            let detail = stderrTail.finishRedacted().map { " (stderr: \($0))" } ?? ""
+            throw DoctorFailure.unavailable("Runtime check timed out. Check the isolated driver and retry.\(detail)")
         }
         let status = faber_resource_canary_status_v1(child.terminationStatus == 0, child.terminationStatus == 5)
-        if status == 5 { throw DoctorFailure.incompatible("Incompatible runtime. Repair the installed toolchain.") }
-        guard status == 0 else { throw POSIXError(.EIO) }
+        if status == 5 {
+            let detail = stderrTail.finishRedacted().map { " (\($0))" } ?? ""
+            throw DoctorFailure.incompatible("Incompatible runtime. Repair the installed toolchain.\(detail)")
+        }
+        guard status == 0 else {
+            if let tail = stderrTail.finishRedacted() {
+                FaberErrorLog.log(
+                    level: .error,
+                    source: .daemon,
+                    component: "canary.local",
+                    errorCode: "CANARY_EXIT_\(child.terminationStatus)",
+                    message: "Local canary '\(executable.lastPathComponent)' exited \(child.terminationStatus): \(tail)"
+                )
+            }
+            throw POSIXError(.EIO)
+        }
+        _ = stderrTail.finishRedacted(waitTimeout: .milliseconds(50))
         let reader = pipe.fileHandleForReading
         guard fcntl(reader.fileDescriptor, F_SETFL, O_NONBLOCK) == 0,
               let data = try reader.read(upToCount: 16_385), data.count <= 16_384 else { throw POSIXError(.EPROTO) }

@@ -33,6 +33,13 @@ catalog! {
     ("createSession", 12) => c"INSERT INTO sessions(session_id,target_id,platform,device,posture,status,capture_kind,epoch,
                              created_at,updated_at,manifest_path,ram_reserved_bytes,disk_reserved_bytes)
         VALUES (?,?,?,?,?,?,?,1,?,?,?,?,?)",
+    ("stopSessionWithReason", 3) => c"UPDATE sessions SET status='stopped',stop_reason=?1,updated_at=?2,ram_reserved_bytes=0,disk_reserved_bytes=0,pid=NULL
+        WHERE session_id=?3 AND status IN ('running','suspended','paused','unverified')",
+    ("deleteSuspendedGuest", 1) => c"DELETE FROM suspended_guests WHERE session_id=?",
+    ("recordBootGCedSession", 7) => c"INSERT OR IGNORE INTO sessions(session_id,target_id,platform,device,posture,status,stop_reason,capture_kind,epoch,
+                             ram_reserved_bytes,disk_reserved_bytes,created_at,updated_at)
+        VALUES (?,?,?,?,?,'stopped','boot_gc','sampledPreview',1,0,0,?,?)",
+    ("sessionRecordSummary", 1) => c"SELECT status,stop_reason FROM sessions WHERE session_id=?",
     ("sessions", 3) => c"SELECT session_id,target_id,platform,device,posture,capture_kind,epoch,status,manifest_path,
                ram_reserved_bytes,disk_reserved_bytes FROM sessions
         WHERE (status='running' OR (?3='1' AND status IN ('suspended','paused','unverified')))

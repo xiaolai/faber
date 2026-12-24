@@ -786,9 +786,6 @@ struct FaberWorkbenchView: View {
                 Task { await viewModel.connectAndSyncWithDaemon() }
             }
         }
-        .task {
-            await viewModel.connectAndSyncWithDaemon()
-        }
         .onKeyPress { press in
             FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: viewModel)
         }

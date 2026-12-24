@@ -647,7 +647,7 @@ struct FaberMainWindowView: View {
         .task {
             await workbenchViewModel.connectAndSyncWithDaemon()
             if !fixtureMode {
-                await workbenchViewModel.healthModel.refreshFast(projectDir: workbenchViewModel.projectURL?.path)
+                await workbenchViewModel.checkLocalDaemonHealthIfIdle()
             }
             reloadAtlasDigest()
         }
@@ -720,7 +720,7 @@ struct FaberMainWindowView: View {
         reloadAtlasDigest()
         Task {
             await workbenchViewModel.connectAndSyncWithDaemon()
-            if !fixtureMode {
+            if !fixtureMode, workbenchViewModel.healthModel.isPresented {
                 await workbenchViewModel.healthModel.refreshFast(projectDir: workbenchViewModel.projectURL?.path)
             }
         }
