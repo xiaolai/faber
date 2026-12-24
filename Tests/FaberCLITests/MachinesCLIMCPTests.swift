@@ -174,6 +174,31 @@ struct MachinesCLIMCPTests {
             #expect(webURL.exitCode == 0)
             let webReport = try JSONDecoder().decode(MachinesListReport.self, from: Data(webURL.stdout.utf8))
             #expect(webReport.machines.first { $0.host == "web-lan.example.test" }?.webRemoteKind == .remoteURL)
+
+            // Invalid enum strings for sub-kind fields must fail closed in MCP dispatch instead of silently dropping.
+            for (field, bad) in [
+                ("deviceTransport", "bluetooth_magic"),
+                ("linuxRemoteKind", "telepathy_ssh"),
+                ("webRemoteKind", "carrier_pigeon"),
+            ] {
+                let badUse = MCPServer.callTool(name: "faber_onboard", arguments: [
+                    "op": "machines.use",
+                    "platform": "android",
+                    "mode": "physical_device",
+                    "deviceSerial": "R5CT99999XX",
+                    field: bad,
+                ])
+                #expect(badUse["isError"] as? Bool == true)
+                let badAdd = MCPServer.callTool(name: "faber_onboard", arguments: [
+                    "op": "machines.add",
+                    "id": "bad-\(field)",
+                    "machineKind": "physical_device",
+                    "platforms": ["android"],
+                    "deviceSerial": "R5CT99999XX",
+                    field: bad,
+                ])
+                #expect(badAdd["isError"] as? Bool == true)
+            }
         }
     }
 
@@ -185,5 +210,9 @@ struct MachinesCLIMCPTests {
         let machinesHelp = CLIParser.helpText(for: "machines")
         #expect(machinesHelp.contains("machines.json"))
         #expect(machinesHelp.contains("faber machines provision"))
+        #expect(machinesHelp.contains("physical_device"))
+        #expect(machinesHelp.contains("discover-devices"))
+        #expect(machinesHelp.contains("--linux-remote-kind"))
+        #expect(machinesHelp.contains("--web-remote-kind"))
     }
 }

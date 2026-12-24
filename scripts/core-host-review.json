@@ -137,7 +137,7 @@
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
     "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074).",
     "role": "adapter",
-    "sha256": "5668d691bd5433aa2cbb1ce95e96c40aece7325792a6f84bd8ae0006209913a5"
+    "sha256": "40ee302dbc3248c41980e89b1615a9d79d6e8583f5de6b261149ffff7da2663a"
   },
   "Sources/FaberCLI/MCPServer.swift": {
     "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
@@ -177,7 +177,7 @@
   "Sources/FaberCLI/OrthogonalHelp.swift": {
     "reason": "Describes console operations in CLI help.",
     "role": "presentation",
-    "sha256": "fcc81a906bdc5d72c6e79c5f2e4bfba53039ad8c5565e15f320d1286dd41d19b"
+    "sha256": "84b30a8ac59c960f8fbcce5647fd7ec992fa53f87a73b7b852909e24c950fa85"
   },
   "Sources/FaberCLI/ParityCommands.swift": {
     "reason": "parse, decode and run convert parity JSON to RPC messages and receipts.",
@@ -432,7 +432,7 @@
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Routes start and session capability checks through proved Rust faber_connection_matrix_eval_v1 across all 7x5 modes, isolating per-DaemonPaths machines.json and local Windows vmPID guests (#3074).",
     "role": "adapter",
-    "sha256": "7169387474fec969f04cc642f0292d239586e713548d4766744e76a5c597cec7"
+    "sha256": "7ebf3148cb20f92aa4b76d5ac8a6d814a12ac493de39e078d06da8b17f1ee010"
   },
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
@@ -1607,17 +1607,17 @@
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
     "reason": "Android ADB/emulator adapter plus non-emulator physical USB/Wi-Fi discovery and validated adb connect helper (#3074).",
     "role": "adapter",
-    "sha256": "e3533d07534f977a721d79d2228ef06cfcdc4a594046a3c60286b02bba71401c"
+    "sha256": "79cb35f479f8495a7fb996749edadc7f324085c897366ce7a5d5f32111f2b23b"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter plus non-emulator physical USB/Wi-Fi discovery and validated hdc tconn helper (#3074).",
     "role": "adapter",
-    "sha256": "0b3e0c60e01f68206601aa92ed7caf7516e8dc0002a56f87f381f226305c25a4"
+    "sha256": "c8ac9a99cbab1bc75c93b941d8571a8b4348c6ac7064b23f73f0c042962fde29"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",
     "role": "adapter",
-    "sha256": "8b0d00bcef8628d6ada2e2797d80171d5b7d4273a5a091013f5886b62aa76b15"
+    "sha256": "1fe7297b8ceb7196e7f91738c2a664545cd4194cc4b78c386f691d7a8f3e4a47"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1627,7 +1627,7 @@
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
     "reason": "Linux Lima/QEMU adapter plus direct bare_metal_ssh capture/input/open/theme/AX/logs builders without limactl (#3074).",
     "role": "adapter",
-    "sha256": "524f3355ac725f1614376a9873a69d635353298273f803d5d558502145ddd3d9"
+    "sha256": "44b605db2e2ab5e3aafcc806baea5ca7bea87e517062d472f5bb05b7d62185a5"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1792,7 +1792,7 @@
   "Sources/FaberRuntime/MachinesRegistry.swift": {
     "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, physical device discovery, and reachability probing (#3074).",
     "role": "adapter",
-    "sha256": "6230dd1e398c64186a46d15b8d89f1ffcb208917a63567e56dc47caf24da2978"
+    "sha256": "1f352d2512515cf7786f5d32f204f7850e7f50a11fd4ec2359453c79f5ad149e"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",

@@ -110,6 +110,122 @@ public struct MachinesRegistry: Equatable, Sendable {
         return doc
     }
 
+    private static func expectedMode(for kind: MachineKind) -> MachineConnectionMode {
+        switch kind {
+        case .localVM: .localVM
+        case .lanSSH: .lanSSH
+        case .localSimulator, .localBrowser: .localNative
+        case .physicalDevice: .physicalDevice
+        }
+    }
+
+    private static func validateMatrixCompatibility(
+        kind: MachineKind,
+        platforms: [FaberPlatform],
+        deviceSerial: String?,
+        deviceTransport: DeviceTransport?,
+        linuxRemoteKind: LinuxRemoteKind?,
+        webRemoteKind: WebRemoteKind?
+    ) throws {
+        let mode = expectedMode(for: kind)
+        for platform in platforms {
+            let allowed = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                op: 0,
+                a0: platform.connectionMatrixCode,
+                a1: mode.wireCode,
+                a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+            ))
+            guard allowed == 1 else {
+                throw LiveRuntimeError.ioFailed(
+                    "Connection mode '\(mode.rawValue)' (from kind '\(kind.rawValue)') is not allowed for platform '\(platform.rawValue)'."
+                )
+            }
+            let kindOK = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                op: 6,
+                a0: kind.wireCode,
+                a1: mode.wireCode,
+                a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+            ))
+            guard kindOK == 1 else {
+                throw LiveRuntimeError.ioFailed(
+                    "Machine kind '\(kind.rawValue)' is incompatible with mode '\(mode.rawValue)'."
+                )
+            }
+            let linuxRK: UInt64
+            if mode == .lanSSH && platform == .linux {
+                linuxRK = (linuxRemoteKind ?? .remoteLima).wireCode
+            } else if mode == .lanSSH && platforms.contains(.linux) {
+                linuxRK = 0
+            } else {
+                linuxRK = linuxRemoteKind?.wireCode ?? 0
+            }
+            let webRK: UInt64
+            if mode == .lanSSH && platform == .web {
+                webRK = (webRemoteKind ?? .remoteBrowser).wireCode
+            } else if mode == .lanSSH && platforms.contains(.web) {
+                webRK = 0
+            } else {
+                webRK = webRemoteKind?.wireCode ?? 0
+            }
+            let devTr: UInt64
+            if mode == .physicalDevice {
+                let inferred: DeviceTransport?
+                if let deviceTransport {
+                    inferred = deviceTransport
+                } else if platform == .ios {
+                    inferred = .devicectl
+                } else if let serial = deviceSerial, serial.contains(":") {
+                    inferred = platform == .android ? .wifiADB : (platform == .harmony ? .wifiHDC : nil)
+                } else {
+                    inferred = DeviceTransport.defaultTransport(for: platform)
+                }
+                devTr = inferred?.wireCode ?? 0
+            } else {
+                devTr = deviceTransport?.wireCode ?? 0
+            }
+            let subkind = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                op: 1,
+                a0: platform.connectionMatrixCode,
+                a1: mode.wireCode,
+                a2: linuxRK,
+                a3: webRK,
+                a4: devTr,
+                a5: 0, a6: 0, a7: 0
+            ))
+            guard subkind == 0 else {
+                throw LiveRuntimeError.ioFailed(
+                    "Invalid sub-kind configuration (code \(subkind)) for kind '\(kind.rawValue)' on platform '\(platform.rawValue)'."
+                )
+            }
+            if mode == .physicalDevice {
+                let isEmulatorSerial: Bool
+                if let s = deviceSerial {
+                    let isAndroidEmu = platform == .android && AndroidLiveAdapter.isEmulatorSerial(s)
+                    let isHarmonyEmu = platform == .harmony && HarmonyOSLiveAdapter.isLocalEmulatorTarget(s)
+                    isEmulatorSerial = isAndroidEmu || isHarmonyEmu
+                } else {
+                    isEmulatorSerial = false
+                }
+                let verdict = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                    op: 5,
+                    a0: platform.connectionMatrixCode,
+                    a1: mode.wireCode,
+                    a2: 1,
+                    a3: isEmulatorSerial ? 1 : 0,
+                    a4: deviceSerial != nil ? 1 : 0,
+                    a5: 0, a6: 0, a7: 0
+                ))
+                guard verdict == 1 else {
+                    throw LiveRuntimeError.ioFailed(
+                        verdict == 6
+                            ? "Refusing to register emulator target '\(deviceSerial ?? "")' as a physical_device for '\(platform.rawValue)'."
+                            : "Physical device '\(platform.rawValue)' failed isolation check (code \(verdict))."
+                    )
+                }
+            }
+        }
+    }
+
     private static func validateDocument(_ doc: MachinesConfigDocument, at url: URL) throws {
         guard doc.schemaVersion == MachinesConfigDocument.currentSchemaVersion else {
             throw LiveRuntimeError.ioFailed(
@@ -127,6 +243,46 @@ public struct MachinesRegistry: Equatable, Sendable {
             guard allowed == 1 else {
                 throw LiveRuntimeError.ioFailed(
                     "Invalid activeMode '\(cfg.activeMode.rawValue)' for platform '\(rawKey)' at '\(url.path)'."
+                )
+            }
+            let selected = doc.selectedMachine(for: platform)
+            if let selected {
+                let kindOK = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                    op: 6,
+                    a0: selected.kind.wireCode,
+                    a1: cfg.activeMode.wireCode,
+                    a2: 0, a3: 0, a4: 0, a5: 0, a6: 0, a7: 0
+                ))
+                guard kindOK == 1 else {
+                    throw LiveRuntimeError.ioFailed(
+                        "Selected machine '\(selected.id)' (kind '\(selected.kind.rawValue)') is incompatible with activeMode '\(cfg.activeMode.rawValue)' for platform '\(rawKey)' at '\(url.path)'."
+                    )
+                }
+            }
+            let linuxRK: UInt64 = (platform == .linux && cfg.activeMode == .lanSSH)
+                ? (selected?.linuxRemoteKind ?? .remoteLima).wireCode
+                : 0
+            let webRK: UInt64 = (platform == .web && cfg.activeMode == .lanSSH)
+                ? (selected?.webRemoteKind ?? .remoteBrowser).wireCode
+                : 0
+            let devTr: UInt64
+            if cfg.activeMode == .physicalDevice {
+                devTr = (cfg.deviceTransport ?? selected?.deviceTransport ?? DeviceTransport.defaultTransport(for: platform))?.wireCode ?? 0
+            } else {
+                devTr = cfg.deviceTransport?.wireCode ?? 0
+            }
+            let subkind = faber_connection_matrix_eval_v1(FaberConnectionMatrixInput(
+                op: 1,
+                a0: platform.connectionMatrixCode,
+                a1: cfg.activeMode.wireCode,
+                a2: linuxRK,
+                a3: webRK,
+                a4: devTr,
+                a5: 0, a6: 0, a7: 0
+            ))
+            guard subkind == 0 else {
+                throw LiveRuntimeError.ioFailed(
+                    "Invalid sub-kind configuration (code \(subkind)) for platform '\(rawKey)' mode '\(cfg.activeMode.rawValue)' at '\(url.path)'."
                 )
             }
         }
@@ -601,8 +757,14 @@ public struct MachinesRegistry: Equatable, Sendable {
                 $0.kind == .physicalDevice && $0.enabled && $0.platforms.contains(platform)
             })?.deviceSerial
         }
+        let safeSerial: String?
+        if let raw = inferredSerial {
+            safeSerial = try RuntimeInputSanitizer.validateDeviceIdentifier(raw)
+        } else {
+            safeSerial = nil
+        }
         let isEmulatorSerial: Bool
-        if let s = inferredSerial {
+        if let s = safeSerial {
             let isAndroidEmu = platform == .android && AndroidLiveAdapter.isEmulatorSerial(s)
             let isHarmonyEmu = platform == .harmony && HarmonyOSLiveAdapter.isLocalEmulatorTarget(s)
             isEmulatorSerial = isAndroidEmu || isHarmonyEmu
@@ -615,13 +777,13 @@ public struct MachinesRegistry: Equatable, Sendable {
             a1: MachineConnectionMode.physicalDevice.wireCode,
             a2: 1,
             a3: isEmulatorSerial ? 1 : 0,
-            a4: inferredSerial != nil ? 1 : 0,
+            a4: safeSerial != nil ? 1 : 0,
             a5: 0, a6: 0, a7: 0
         ))
-        guard verdict == 1, let resolvedSerial = inferredSerial else {
+        guard verdict == 1, let resolvedSerial = safeSerial else {
             throw LiveRuntimeError.ioFailed(
                 verdict == 6
-                    ? "Cannot bind emulator serial '\(inferredSerial ?? "")' in physical_device mode."
+                    ? "Cannot bind emulator serial '\(safeSerial ?? "")' in physical_device mode."
                     : "Switching '\(platform.rawValue)' to physical_device requires --device/--serial <id> or a saved physical device entry."
             )
         }
@@ -708,23 +870,13 @@ public struct MachinesRegistry: Equatable, Sendable {
             entry.host = try SSHConnectionSpec.parse(rawHost).canonicalHostString
             entry.transport = entry.transport ?? "ssh"
         } else if entry.kind == .physicalDevice {
-            guard let serial = entry.deviceSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !serial.isEmpty else {
+            guard let rawSerial = entry.deviceSerial?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawSerial.isEmpty else {
                 throw LiveRuntimeError.ioFailed("Physical device '\(validID)' requires a non-empty --serial <id>.")
             }
-            let primaryPlat = entry.platforms[0]
-            if (primaryPlat == .android && AndroidLiveAdapter.isEmulatorSerial(serial))
-                || (primaryPlat == .harmony && HarmonyOSLiveAdapter.isLocalEmulatorTarget(serial)) {
-                throw LiveRuntimeError.ioFailed("Refusing to register emulator target '\(serial)' as a physical_device.")
-            }
+            let serial = try RuntimeInputSanitizer.validateDeviceIdentifier(rawSerial)
             entry.host = nil
             entry.deviceSerial = serial
-            if entry.deviceTransport == nil {
-                entry.deviceTransport = primaryPlat == .ios
-                    ? .devicectl
-                    : (serial.contains(":") ? (primaryPlat == .android ? .wifiADB : .wifiHDC) : .usb)
-            }
-            entry.transport = entry.deviceTransport?.rawValue ?? "usb"
         } else {
             entry.host = nil
             if entry.transport == nil {
@@ -735,6 +887,23 @@ public struct MachinesRegistry: Equatable, Sendable {
             if entry.kind == .localVM && entry.vmName == nil {
                 entry.vmName = validID
             }
+        }
+        try validateMatrixCompatibility(
+            kind: entry.kind,
+            platforms: entry.platforms,
+            deviceSerial: entry.deviceSerial,
+            deviceTransport: entry.deviceTransport,
+            linuxRemoteKind: entry.linuxRemoteKind,
+            webRemoteKind: entry.webRemoteKind
+        )
+        if entry.kind == .physicalDevice, let serial = entry.deviceSerial {
+            let primaryPlat = entry.platforms[0]
+            if entry.deviceTransport == nil {
+                entry.deviceTransport = primaryPlat == .ios
+                    ? .devicectl
+                    : (serial.contains(":") ? (primaryPlat == .android ? .wifiADB : .wifiHDC) : .usb)
+            }
+            entry.transport = entry.deviceTransport?.rawValue ?? "usb"
         }
 
         return try update(at: configURL) { doc in

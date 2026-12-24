@@ -78,49 +78,70 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let bundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
-        if let rawRequested = options.device?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawRequested.isEmpty,
-           rawRequested != "booted",
-           (rawRequested.hasPrefix("physical:")
-                || MachinesRegistry.loadOrDefault().document.platformConfig(for: .ios).activeMode == .physicalDevice) {
-            let requested = rawRequested.hasPrefix("physical:")
-                ? String(rawRequested.dropFirst("physical:".count))
-                : rawRequested
-            if let physical = discoverPhysicalDevices(host: host).first(where: {
-                $0.udid.caseInsensitiveCompare(requested) == .orderedSame
-                    || $0.hardwareUDID?.caseInsensitiveCompare(requested) == .orderedSame
-            }) {
-                let safeUDID = try RuntimeInputSanitizer.validateDeviceIdentifier(physical.hardwareUDID ?? physical.udid)
-                var commands: [String] = []
-                if let bundle {
-                    let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host)
-                    commands.append(launchSpec.displayString)
-                    try executor.executeChecked(launchSpec)
-                }
-                var metadata: [String: String] = [
-                    "deviceTransport": DeviceTransport.devicectl.rawValue,
-                    "connectionMode": MachineConnectionMode.physicalDevice.rawValue,
-                    "physicalDeviceName": physical.name,
-                    "deviceUDID": safeUDID,
-                ]
-                metadata["bundleId"] = bundle
-                if let last = commands.last { metadata["launchCommand"] = last }
-                if let wdaURL = ProcessInfo.processInfo.environment["FABER_IOS_WDA_URL"]?
-                    .trimmingCharacters(in: .whitespacesAndNewlines),
-                   !wdaURL.isEmpty {
-                    metadata["wdaURL"] = wdaURL
-                }
-                return LiveSession(
-                    sessionId: "ios-dev-\(UUID().uuidString.prefix(8).lowercased())",
-                    platform: .ios,
-                    device: safeUDID,
-                    posture: options.posture ?? .phone,
-                    host: hostLabel,
-                    status: "running",
-                    startedAt: ISO8601DateFormatter().string(from: Date()),
-                    metadata: metadata
+        let rawRequested = options.device?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let isExplicitPhysical = rawRequested.hasPrefix("physical:")
+        let machinesDoc = MachinesRegistry.loadOrDefault().document
+        let activeIOSMode = machinesDoc.platformConfig(for: .ios).activeMode
+        if isExplicitPhysical || activeIOSMode == .physicalDevice {
+            let requested: String?
+            if isExplicitPhysical {
+                let stripped = String(rawRequested.dropFirst("physical:".count))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                requested = stripped.isEmpty ? nil : stripped
+            } else if !rawRequested.isEmpty && rawRequested != "booted" {
+                requested = rawRequested
+            } else {
+                requested = machinesDoc.resolvedDeviceSerial(for: .ios)
+            }
+            let physicalDevices = discoverPhysicalDevices(host: host)
+            let isConnectedState: (String) -> Bool = { state in
+                let lower = state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return lower != "disconnected" && lower != "unavailable"
+            }
+            guard let requested,
+                  let physical = physicalDevices.first(where: {
+                      ($0.udid.caseInsensitiveCompare(requested) == .orderedSame
+                          || $0.hardwareUDID?.caseInsensitiveCompare(requested) == .orderedSame)
+                          && isConnectedState($0.connectionState)
+                  }) else {
+                let availableSummary = physicalDevices.isEmpty
+                    ? "none discovered"
+                    : physicalDevices.map { "\($0.hardwareUDID ?? $0.udid) (\($0.connectionState))" }.joined(separator: ", ")
+                let label = requested ?? "<unspecified>"
+                throw LiveRuntimeError.ioFailed(
+                    "Physical iOS device '\(label)' is not connected via xcrun devicectl (available: \(availableSummary)). Refusing to fall back to Simulator in physical_device mode. Connect/unlock the device or run 'faber machines use ios --mode local_native'."
                 )
             }
+            let safeUDID = try RuntimeInputSanitizer.validateDeviceIdentifier(physical.hardwareUDID ?? physical.udid)
+            var commands: [String] = []
+            if let bundle {
+                let launchSpec = try buildPhysicalLaunchCommand(udid: safeUDID, bundleId: bundle, host: host)
+                commands.append(launchSpec.displayString)
+                try executor.executeChecked(launchSpec)
+            }
+            var metadata: [String: String] = [
+                "deviceTransport": DeviceTransport.devicectl.rawValue,
+                "connectionMode": MachineConnectionMode.physicalDevice.rawValue,
+                "physicalDeviceName": physical.name,
+                "deviceUDID": safeUDID,
+            ]
+            metadata["bundleId"] = bundle
+            if let last = commands.last { metadata["launchCommand"] = last }
+            if let wdaURL = ProcessInfo.processInfo.environment["FABER_IOS_WDA_URL"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !wdaURL.isEmpty {
+                metadata["wdaURL"] = wdaURL
+            }
+            return LiveSession(
+                sessionId: "ios-dev-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .ios,
+                device: safeUDID,
+                posture: options.posture ?? .phone,
+                host: hostLabel,
+                status: "running",
+                startedAt: ISO8601DateFormatter().string(from: Date()),
+                metadata: metadata
+            )
         }
         var executedCommands: [String] = []
         let targetDevice = try ensureBootedSimulator(
@@ -803,7 +824,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let hw = entry["hardwareProperties"] as? [String: Any] ?? [:]
             let dev = entry["deviceProperties"] as? [String: Any] ?? [:]
             let conn = entry["connectionProperties"] as? [String: Any] ?? [:]
-            if let reality = (hw["reality"] as? String)?.lowercased(), reality != "physical" {
+            guard (hw["reality"] as? String)?.lowercased() == "physical" else {
                 continue
             }
             if let transportType = (conn["transportType"] as? String)?.lowercased(), transportType == "samemachine" {

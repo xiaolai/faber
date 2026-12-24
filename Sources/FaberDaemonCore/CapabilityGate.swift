@@ -252,7 +252,6 @@ extension DaemonRouter {
         let liveIsPhysical = live?.metadata["connectionMode"] == MachineConnectionMode.physicalDevice.rawValue
             || (machinesDoc.platformConfig(for: session.platform).activeMode == .physicalDevice && !liveIsRemote)
         let liveIsHostWindow = live?.metadata["allowHostWindow"] == "1"
-            || (machinesDoc.platformConfig(for: session.platform).activeMode == .hostWindowOptIn && session.platform == .macos)
         let activeMode: MachineConnectionMode = {
             if liveIsPhysical { return .physicalDevice }
             if liveIsHostWindow && session.platform == .macos { return .hostWindowOptIn }

@@ -644,9 +644,33 @@ extension MCPServer {
                   let mode = MachineConnectionMode.parse(rawMode) else {
                 throw MCPDispatchError("faber_onboard(op='machines.use') requires valid 'mode' (local_vm, lan_ssh, local_native, physical_device, host_window_opt_in).")
             }
-            let deviceTransport = MCPTransport.nonEmptyString(arguments["deviceTransport"]).flatMap(DeviceTransport.parse)
-            let linuxRemoteKind = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]).flatMap(LinuxRemoteKind.parse)
-            let webRemoteKind = MCPTransport.nonEmptyString(arguments["webRemoteKind"]).flatMap(WebRemoteKind.parse)
+            let deviceTransport: DeviceTransport?
+            if let raw = MCPTransport.nonEmptyString(arguments["deviceTransport"]) {
+                guard let parsed = DeviceTransport.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'deviceTransport' '\(raw)' (expected usb, wifi_adb, wifi_hdc, or devicectl).")
+                }
+                deviceTransport = parsed
+            } else {
+                deviceTransport = nil
+            }
+            let linuxRemoteKind: LinuxRemoteKind?
+            if let raw = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]) {
+                guard let parsed = LinuxRemoteKind.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'linuxRemoteKind' '\(raw)' (expected remote_lima or bare_metal_ssh).")
+                }
+                linuxRemoteKind = parsed
+            } else {
+                linuxRemoteKind = nil
+            }
+            let webRemoteKind: WebRemoteKind?
+            if let raw = MCPTransport.nonEmptyString(arguments["webRemoteKind"]) {
+                guard let parsed = WebRemoteKind.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'webRemoteKind' '\(raw)' (expected remote_url or remote_browser).")
+                }
+                webRemoteKind = parsed
+            } else {
+                webRemoteKind = nil
+            }
             return .machines(.use(
                 platform: platform,
                 mode: mode,
@@ -675,9 +699,33 @@ extension MCPServer {
             } else {
                 throw MCPDispatchError("faber_onboard(op='machines.add') requires 'platforms' or 'platform'.")
             }
-            let deviceTransport = MCPTransport.nonEmptyString(arguments["deviceTransport"]).flatMap(DeviceTransport.parse)
-            let linuxRemoteKind = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]).flatMap(LinuxRemoteKind.parse)
-            let webRemoteKind = MCPTransport.nonEmptyString(arguments["webRemoteKind"]).flatMap(WebRemoteKind.parse)
+            let deviceTransport: DeviceTransport?
+            if let raw = MCPTransport.nonEmptyString(arguments["deviceTransport"]) {
+                guard let parsed = DeviceTransport.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'deviceTransport' '\(raw)' (expected usb, wifi_adb, wifi_hdc, or devicectl).")
+                }
+                deviceTransport = parsed
+            } else {
+                deviceTransport = nil
+            }
+            let linuxRemoteKind: LinuxRemoteKind?
+            if let raw = MCPTransport.nonEmptyString(arguments["linuxRemoteKind"]) {
+                guard let parsed = LinuxRemoteKind.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'linuxRemoteKind' '\(raw)' (expected remote_lima or bare_metal_ssh).")
+                }
+                linuxRemoteKind = parsed
+            } else {
+                linuxRemoteKind = nil
+            }
+            let webRemoteKind: WebRemoteKind?
+            if let raw = MCPTransport.nonEmptyString(arguments["webRemoteKind"]) {
+                guard let parsed = WebRemoteKind.parse(raw) else {
+                    throw MCPDispatchError("Invalid 'webRemoteKind' '\(raw)' (expected remote_url or remote_browser).")
+                }
+                webRemoteKind = parsed
+            } else {
+                webRemoteKind = nil
+            }
             return .machines(.add(
                 id: id,
                 name: MCPTransport.nonEmptyString(arguments["name"]),

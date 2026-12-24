@@ -33,8 +33,9 @@ enum OrthogonalHelp {
             return """
             Usage:
               faber machines list [--json]
-              faber machines use <platform> --mode local_vm|lan_ssh|local_native|host_window_opt_in [--host <alias>] [--vm <name>] [--machine-id <id>] [--device <id>] [--json]
-              faber machines add --id <id> --kind local_vm|lan_ssh --platforms <csv> [--host <alias>] [--vm <name>] [--image <ref>] [--virtio <path>] [--notes <text>] [--set-active] [--json]
+              faber machines discover-devices [--json]
+              faber machines use <platform> --mode local_vm|lan_ssh|local_native|physical_device|host_window_opt_in [--host <alias>] [--vm <name>] [--machine-id <id>] [--device|--serial <id>] [--transport usb|wifi_adb|wifi_hdc|devicectl] [--linux-remote-kind remote_lima|bare_metal_ssh] [--web-remote-kind remote_url|remote_browser] [--json]
+              faber machines add --id <id> --kind local_vm|lan_ssh|local_simulator|local_browser|physical_device --platforms <csv> [--host <alias>] [--vm <name>] [--serial <id>] [--transport usb|wifi_adb|wifi_hdc|devicectl] [--linux-remote-kind remote_lima|bare_metal_ssh] [--web-remote-kind remote_url|remote_browser] [--image <ref>] [--virtio <path>] [--notes <text>] [--set-active] [--json]
               faber machines remove <id> [--json]
               faber machines test <platform|id> [--json]
               faber machines provision <platform> [--image <ref>] [--virtio <path>] [--golden-host <alias>] [--golden-path <path>] [--golden-sha256 <sha>] [--cpus <n>] [--memory-gb <n>] [--disk-gb <n>] [--dry-run] [--execute] [--json]

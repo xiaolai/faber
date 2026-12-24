@@ -256,9 +256,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     public func stop(sessionId: String, host: String?) throws -> LiveActionReceipt {
         let cleanHost = try normalizedRemoteHost(host).map(RuntimeInputSanitizer.validateRemoteHost)
-        if cleanHost != nil,
-           sessionId.hasPrefix("linux-ssh-")
-               || MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+        if cleanHost != nil, sessionId.hasPrefix("linux-ssh-") {
             return LiveActionReceipt(
                 ok: true,
                 platform: .linux,
@@ -849,9 +847,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         var envExports = ["export FABER_AX_MAX_DEPTH=\(clampedDepth)"]
         if let cleanProcess { envExports.append("export FABER_AX_PROCESS=\(SSHCommandBuilder.shellQuote(cleanProcess))") }
         if let cleanTitle { envExports.append("export FABER_AX_TITLE=\(SSHCommandBuilder.shellQuote(cleanTitle))") }
-        let py = "import json,os,sys\ntry:\n import gi; gi.require_version('Atspi','2.0'); from gi.repository import Atspi\nexcept Exception as e:\n sys.stderr.write(f'AT-SPI2 unavailable: {e}\\n'); sys.exit(2)\nprint(json.dumps({'automationId':'linux-desktop','name':'Desktop','controlType':'desktop','bounds':{'x':0,'y':0,'width':1920,'height':1080},'isEnabled':True,'hasKeyboardFocus':False,'children':[]}))"
         return try buildBareMetalShellCommand(
-            body: "\(envExports.joined(separator: "; ")); python3 -c \(SSHCommandBuilder.shellQuote(py))",
+            body: "\(envExports.joined(separator: "; ")); python3 -c \(SSHCommandBuilder.shellQuote(Self.axTreeWalkerScript))",
             host: host
         )
     }
@@ -895,26 +892,8 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
-    /// Builds an AT-SPI2 Python accessibility tree dump command executed inside the Lima Linux guest.
-    public func buildAXTreeCommand(
-        instance: String,
-        process: String? = nil,
-        title: String? = nil,
-        maxDepth: Int = 8,
-        host: String? = nil
-    ) throws -> RuntimeCommandSpec {
-        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
-        let clampedDepth = max(1, min(16, maxDepth))
-        let cleanProcess = try process.flatMap { raw -> String? in
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
-        }
-        let cleanTitle = try title.flatMap { raw -> String? in
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
-        }
-
-        let pyScript = """
+    /// Shared AT-SPI2 desktop walker executed inside Lima guests and bare-metal Linux SSH sessions.
+    private static let axTreeWalkerScript = """
         import json, math, os, subprocess, sys
         try:
             import gi
@@ -1066,6 +1045,27 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         root['fontCJKVerified'] = cjk_verified
         print(json.dumps(root))
         """
+
+    /// Builds an AT-SPI2 Python accessibility tree dump command executed inside the Lima Linux guest.
+    public func buildAXTreeCommand(
+        instance: String,
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int = 8,
+        host: String? = nil
+    ) throws -> RuntimeCommandSpec {
+        let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
+        let clampedDepth = max(1, min(16, maxDepth))
+        let cleanProcess = try process.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        let cleanTitle = try title.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+
+        let pyScript = Self.axTreeWalkerScript
 
         var envExports = ["export FABER_AX_MAX_DEPTH=\(clampedDepth)"]
         if let desktop = LinuxDesktopTemplate.profile(cleanInstance) {

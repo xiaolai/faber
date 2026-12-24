@@ -395,11 +395,23 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public func connectWiFi(endpoint: String, host: String?) throws -> LiveActionReceipt {
         let spec = try buildConnectWiFiCommand(endpoint: endpoint, host: host)
         let out = try executor.executeChecked(spec)
+        let detail = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let combined = "\(detail)\n\(out.stderrString)".lowercased()
+        if combined.contains("failed to connect")
+            || combined.contains("unable to connect")
+            || combined.contains("fail") {
+            let errText = detail.isEmpty ? out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines) : detail
+            throw LiveRuntimeError.commandFailed(
+                command: spec.displayString,
+                exitCode: out.exitCode,
+                stderr: errText
+            )
+        }
         return LiveActionReceipt(
             ok: true,
             platform: .android,
             action: "connect",
-            detail: out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines),
+            detail: detail,
             commands: [spec.displayString]
         )
     }
