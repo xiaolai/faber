@@ -725,7 +725,7 @@ extension RuntimeDoctor {
         var running = false
         var daemonVersion: String?
         if socketExists {
-            let client = FaberDaemonClient(paths: paths, timeout: 0.8)
+            let client = FaberDaemonClient(paths: paths, timeout: 6.0)
             if let result = try? client.callResult(method: "daemon.health", params: [:], autoLaunch: false),
                result.exitCode == 0,
                let obj = (try? JSONSerialization.jsonObject(with: result.data)) as? [String: Any] {
@@ -1126,9 +1126,10 @@ extension RuntimeDoctor {
             }
         }
 
-        // 3. Clean stale daemon sockets/locks ONLY when faberd is not reachable.
+        // 3. Clean stale daemon sockets/locks ONLY when faberd is neither reachable nor holding writer.lock.
         let daemonRunning = Self.isDaemonReachable(paths: paths)
-        if !daemonRunning {
+        let leaseHeld = Self.isWriterLeaseHeld(databaseURL: paths.databaseURL)
+        if !daemonRunning && !leaseHeld {
             for sock in [paths.controlURL, paths.mediaURL] where fm.fileExists(atPath: sock.path) {
                 if (try? fm.removeItem(at: sock)) != nil {
                     actions.append(DoctorFixAction(
@@ -1190,7 +1191,7 @@ extension RuntimeDoctor {
 
     private static func isDaemonReachable(paths: DaemonPaths) -> Bool {
         guard FileManager.default.fileExists(atPath: paths.controlURL.path) else { return false }
-        let client = FaberDaemonClient(paths: paths, timeout: 0.5)
+        let client = FaberDaemonClient(paths: paths, timeout: 6.0)
         guard let res = try? client.callResult(method: "daemon.health", params: [:], autoLaunch: false) else {
             return false
         }

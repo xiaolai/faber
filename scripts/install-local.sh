@@ -210,7 +210,17 @@ else
     write_daemon_plist "${STABLE_PLIST}" "${STABLE_LABEL}" "${STABLE_HELPER}" "0"
     echo "==> Recycling ${DOMAIN}/${STABLE_LABEL}..."
     /bin/launchctl bootout "${DOMAIN}/${STABLE_LABEL}" 2>/dev/null || true
-    /bin/launchctl bootstrap "${DOMAIN}" "${STABLE_PLIST}"
+    # bootout can return before launchd releases the old label.
+    for attempt in 1 2 3 4 5 6; do
+        if /bin/launchctl bootstrap "${DOMAIN}" "${STABLE_PLIST}"; then
+            break
+        fi
+        if [[ "${attempt}" == 6 ]]; then
+            echo "ERROR: could not register ${STABLE_LABEL} after bootout." >&2
+            exit 1
+        fi
+        sleep 1
+    done
     /bin/launchctl kickstart -k "${DOMAIN}/${STABLE_LABEL}"
 
     echo "==> Verifying faber daemon health..."

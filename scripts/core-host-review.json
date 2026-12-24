@@ -452,7 +452,7 @@
   "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
     "reason": "Read-only 5-layer doctor probes reusing AIProviderStore/AIProviderScanner for optional Layer 4, SSH remote-runner probe seam, safe --fix actions, and redacted bundle writer.",
     "role": "adapter",
-    "sha256": "fcd84cae9c6da872908a87bccbcdc9f7b324e55a7adca537966305580d410bc3"
+    "sha256": "bf39599a65d1be76293f8788a8105a3f50020d9a44b0a408147f50f9a96b6f9c"
   },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
