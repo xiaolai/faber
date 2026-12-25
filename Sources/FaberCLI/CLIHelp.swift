@@ -332,6 +332,8 @@ extension CLIParser {
             Operate Runtime & Verification Commands:
               faber plugin new | test | check | validate [options] (alias: faber blade)
               faber review <op> [--request <json|->] [--json]
+              faber design <op> [options] [--request -] --json
+              faber stage <validate|variants|export|render|demo|hot-swap> [options] [--json]
               faber status [--json]
               faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]
               faber doctor [--dir <repo>] [--platform all|<p>] [--layer all|daemon|vms|lan|ai|project] [--deep] [--fix] [--bundle <file>] [--json]

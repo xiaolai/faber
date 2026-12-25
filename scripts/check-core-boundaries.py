@@ -1,6 +1,7 @@
 """Enforce Faber architectural boundaries without mandating direct micro-FFI in UI view models."""
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 root = Path(__file__).resolve().parents[1]
@@ -143,6 +144,21 @@ for crate in ACYCLIC_LEAF_CRATES:
 package_text = (root / "Package.swift").read_text()
 if "DirectStudio" in package_text:
     violations.append("Package.swift: retired DirectStudio dual-graph trait must stay removed")
+
+# 6. Anti-Toy Gate B (B1-B5).
+anti_toy_script = root / "scripts/check-anti-toy-gates.py"
+if not anti_toy_script.is_file():
+    violations.append("scripts/check-anti-toy-gates.py missing")
+else:
+    anti_toy = subprocess.run(
+        [sys.executable, str(anti_toy_script), "--root", str(root)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if anti_toy.returncode != 0:
+        detail = (anti_toy.stderr or anti_toy.stdout).strip()
+        violations.extend(detail.splitlines() if detail else ["anti-toy Gate B failed"])
 
 if violations:
     sys.exit("\n".join(violations))

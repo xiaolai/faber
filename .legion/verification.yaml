@@ -1,6 +1,8 @@
 version: "1"
 always_required:
+  - "anti-toy-static"
   - "cargo-core"
+  - "swift-test-isolated"
   - "desktop"
   - "editor"
   - "console"
@@ -87,3 +89,25 @@ verifiers:
     replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"
+  anti-toy-static:
+    command: "python3 scripts/check-anti-toy-gates.py && python3 scripts/check-core-boundaries.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "Package.swift"
+      - "Sources/**"
+      - "core/**"
+      - "scripts/check-anti-toy-gates.py"
+      - "scripts/anti-toy-baseline.json"
+      - "scripts/check-core-boundaries.py"
+  swift-test-isolated:
+    command: "python3 scripts/check-zero-home-drift.py swift test"
+    replay_target: REAL_IMPL
+    timeout_sec: 900
+    watch_paths:
+      - "Package.swift"
+      - "Package.resolved"
+      - "Sources/**"
+      - "Tests/**"
+      - "core/**"
+      - "runtime/**"
+      - "scripts/check-zero-home-drift.py"

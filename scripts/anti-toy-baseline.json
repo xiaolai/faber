@@ -1,0 +1,31 @@
+{
+  "description": "Shrink-only ratchet for raw .localizedDescription in Sources/FaberApp and Sources/FaberPlugin* (Gate B3). Never increase total or per-file counts; route errors through FaberErrorCatalog.",
+  "ui_raw_localized_description": {
+    "max_total": 72,
+    "files": {
+      "Sources/FaberApp/Updates/FaberUpdateController.swift": 2,
+      "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": 2,
+      "Sources/FaberPluginIconStudio/Engine/AppleIconBundleCodec.swift": 1,
+      "Sources/FaberPluginIconStudio/Engine/CrossPlatformCompilers/HarmonyOSCompiler.swift": 1,
+      "Sources/FaberPluginIconStudio/Engine/CrossPlatformCompilers/WebPWACompiler.swift": 1,
+      "Sources/FaberPluginIconStudio/Engine/IconExportWorkflow.swift": 1,
+      "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift": 3,
+      "Sources/FaberPluginIconStudio/IconStudioPlugin.swift": 1,
+      "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": 6,
+      "Sources/FaberPluginIconStudio/UI/ExportSceneFixture.swift": 2,
+      "Sources/FaberPluginIconStudio/UI/ExportSheetView.swift": 2,
+      "Sources/FaberPluginIconStudio/UI/StudioViewModel.swift": 6,
+      "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift": 4,
+      "Sources/FaberPluginUICraft/LiveWall/LiveWallSessionActions.swift": 5,
+      "Sources/FaberPluginUICraft/LiveWall/LiveWallStateSync.swift": 4,
+      "Sources/FaberPluginUICraft/LiveWall/MediaFrameDecoder.swift": 1,
+      "Sources/FaberPluginUICraft/UICraftPlugin.swift": 1,
+      "Sources/FaberPluginUICraft/UICraftPluginUI.swift": 1,
+      "Sources/FaberPluginUICraft/Workbench/ConsolePresentation.swift": 3,
+      "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": 1,
+      "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": 17,
+      "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": 2,
+      "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": 5
+    }
+  }
+}

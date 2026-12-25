@@ -35,9 +35,9 @@
     "sha256": "d9978578452984ab9aa08667cbf98b2d3899d5972a2a7b156783c06ee5fa364e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "sha256": "db170d2babfd216f3f983b00ec94cfce5363e36335df2f61780c6fc91a8d7aa8",
+    "sha256": "fadf088c8d685418b7470eb3954d634976c69c4cf62ff92e95266e9aa93ccbc5",
     "role": "presentation",
-    "reason": "Command syntax, action names, and examples for CLI users including faber screen-sharing --machine/--protocol/--ssh-tunnel/--probe (#3096)."
+    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103)."
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
