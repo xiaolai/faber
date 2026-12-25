@@ -321,7 +321,24 @@ struct MobileRuntimeCanary {
                 stderrCapture.startDraining()
                 harmonyStderr = stderrCapture
                 launcher = child
-                hideSession = HarmonyOSWindowHider.WatchSession(pid: child.processIdentifier)
+                let childPID = child.processIdentifier
+                hideSession = HarmonyOSWindowHider.WatchSession(
+                    pid: childPID,
+                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
+                    keepWatching: true,
+                    onOutcome: { outcome in
+                        guard outcome.isFailure else { return }
+                        FaberErrorLog.log(
+                            level: .warn,
+                            source: .daemon,
+                            component: "canary.harmony",
+                            platform: "harmony",
+                            errorCode: "HVD_WINDOW_HIDE_FAILED",
+                            message: "HarmonyOS canary window hiding reported '\(outcome.rawValue)' for pid=\(childPID).",
+                            remediation: outcome.remediation
+                        )
+                    }
+                )
             } else { _ = try command(tool, args) }
             for _ in 0..<120 {
                 if let launcher, !launcher.isRunning, faber_resource_canary_child_v1(!launcher.isRunning, launcher.terminationStatus != 0) {
@@ -331,8 +348,37 @@ struct MobileRuntimeCanary {
                 Thread.sleep(forTimeInterval: 1)
             }
             guard try connected() else { throw DoctorFailure.unavailable("The disposable HDC endpoint did not appear.") }
-            _ = hideSession?.hideNowIfNeeded()
+            if let hideSession {
+                let beforeOutcome = hideSession.hideNowIfNeeded()
+                if beforeOutcome.isFailure {
+                    FaberErrorLog.log(
+                        level: .warn,
+                        source: .daemon,
+                        component: "canary.harmony",
+                        platform: "harmony",
+                        errorCode: "HVD_WINDOW_HIDE_FAILED",
+                        message: "HarmonyOS canary could not hide emulator window before verification (\(beforeOutcome.rawValue)).",
+                        remediation: beforeOutcome.remediation
+                    )
+                }
+            }
+            // Note: sampled preview verifies HDC frame + AX tree delivery; full headless
+            // visual/multi-frame assertions require running against a live DevEco host.
             try verify(live, kind: .sampledPreview)
+            if let hideSession {
+                let afterOutcome = hideSession.hideNowIfNeeded()
+                if afterOutcome.isFailure {
+                    FaberErrorLog.log(
+                        level: .warn,
+                        source: .daemon,
+                        component: "canary.harmony",
+                        platform: "harmony",
+                        errorCode: "HVD_WINDOW_HIDE_FAILED",
+                        message: "HarmonyOS canary detected window hide failure after verification (\(afterOutcome.rawValue)).",
+                        remediation: afterOutcome.remediation
+                    )
+                }
+            }
         }
         let stopped = (try? command(tool, ["-stop", name])) != nil
         for _ in 0..<40 {

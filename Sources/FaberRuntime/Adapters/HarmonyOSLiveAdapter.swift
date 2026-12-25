@@ -195,19 +195,68 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         )
         try startup.launch(command, detached: startSpec, host: host, executor: executor)
         let hideSession = (host == nil && executor is ProcessCommandExecutor)
-            ? startup.launchedProcessIdentifier.map { HarmonyOSWindowHider.WatchSession(pid: $0) }
+            ? startup.launchedProcessIdentifier.map { pid in
+                HarmonyOSWindowHider.WatchSession(
+                    pid: pid,
+                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
+                    keepWatching: true,
+                    onOutcome: { outcome in
+                        guard outcome.isFailure else { return }
+                        FaberErrorLog.log(
+                            level: .warn,
+                            source: .daemon,
+                            component: "adapter.harmony.headless",
+                            platform: "harmony",
+                            errorCode: "HARMONY_WINDOW_HIDE_FAILED",
+                            message: "HarmonyOS emulator window hiding reported '\(outcome.rawValue)' for pid=\(pid).",
+                            remediation: outcome.remediation
+                        )
+                    }
+                )
+            }
             : nil
-        defer { hideSession?.stop() }
-        let bootedTarget = try waitForBootedHDCTarget(
-            emulatorName: emulatorName, startCommand: startSpec.displayString,
-            host: host, expected: "127.0.0.1:\(port)")
-        hideSession?.hideNowIfNeeded()
+        let bootedTarget: String
+        do {
+            bootedTarget = try waitForBootedHDCTarget(
+                emulatorName: emulatorName, startCommand: startSpec.displayString,
+                host: host, expected: "127.0.0.1:\(port)")
+        } catch {
+            hideSession?.stop()
+            throw error
+        }
+        if let hideSession {
+            // Leave the bounded watcher alive after start() returns so late or secondary
+            // Qt windows created after HDC readiness are still hidden until timeout or exit.
+            let immediate = hideSession.hideNowIfNeeded()
+            let recorded = hideSession.lastOutcome
+            let effective = immediate.isFailure ? immediate : (recorded?.isFailure == true ? recorded! : immediate)
+            metadata["headlessHideOutcome"] = effective == .alreadyHidden ? "watching" : effective.rawValue
+            metadata["headlessHideCount"] = String(hideSession.hiddenCount)
+            if effective.isFailure {
+                let warning = "HarmonyOS emulator window hiding failed (\(effective.rawValue)): \(effective.remediation)"
+                metadata["headlessHideWarning"] = warning
+                FaberErrorLog.log(
+                    level: .warn,
+                    source: .daemon,
+                    component: "adapter.harmony.headless",
+                    platform: "harmony",
+                    errorCode: "HARMONY_WINDOW_HIDE_FAILED",
+                    message: warning,
+                    remediation: effective.remediation
+                )
+            }
+        }
         metadata["emulatorName"] = emulatorName
         if emuInfo.flags.isSuperset(of: ["-instance", "-foldedState"]) {
             metadata["foldControl"] = "emulator"
         }
         metadata["startCommand"] = host == nil ? command.displayString : startSpec.displayString
-        return try session(bootedTarget)
+        do {
+            return try session(bootedTarget)
+        } catch {
+            hideSession?.stop()
+            throw error
+        }
     }
 
     /// DevEco connects via local TCP. Never mistake an attached handset for a newly booted emulator.
@@ -1111,19 +1160,46 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 public typealias HarmonyLiveAdapter = HarmonyOSLiveAdapter
 
 /// PID-scoped macOS window hider for DevEco Studio's Qt5 Cocoa `Emulator` process.
-/// When launched with `QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1`, `Emulator` runs with
-/// `.prohibited` activation policy (zero Dock icon / Cmd+Tab entry), where `NSRunningApplication.hide()`
-/// returns `false`. Setting `kAXHiddenAttribute = true` on that exact PID's `AXUIElement` removes its
-/// desktop window (`CGWindowListCopyWindowInfo([.optionOnScreenOnly])` count == 0) while
-/// `hdc shell uitest screenCap` continues capturing live non-black frames.
+/// When launched with `QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1`, `Emulator` avoids
+/// foreground app transformation; setting `kAXHiddenAttribute = true` on that exact PID's
+/// `AXUIElement` requests hiding its onscreen windows while HDC remains active.
+/// Accessibility permission is required; live multi-frame non-black rendering and zero Dock/window
+/// visibility must be verified on a real DevEco host (unit tests cover only the bridge contract).
 public enum HarmonyOSWindowHider {
-    public enum HideOutcome: Equatable, Sendable {
+    public static let defaultWatchTimeout: TimeInterval = 30.0
+
+    public enum HideOutcome: String, Equatable, Sendable {
         case hidden
-        case alreadyHidden
-        case accessibilityNotTrusted
-        case invalidPID
-        case processExited
-        case timedOut
+        case alreadyHidden = "already_hidden"
+        case accessibilityNotTrusted = "accessibility_not_trusted"
+        case axHideFailed = "ax_hide_failed"
+        case invalidPID = "invalid_pid"
+        case processExited = "process_exited"
+        case timedOut = "timed_out"
+
+        public var isFailure: Bool {
+            switch self {
+            case .accessibilityNotTrusted, .axHideFailed, .invalidPID, .timedOut:
+                true
+            case .hidden, .alreadyHidden, .processExited:
+                false
+            }
+        }
+
+        public var remediation: String {
+            switch self {
+            case .accessibilityNotTrusted:
+                "Grant Accessibility permission to Faber/Terminal in System Settings > Privacy & Security > Accessibility."
+            case .axHideFailed:
+                "macOS Accessibility rejected kAXHiddenAttribute for the HarmonyOS Emulator process; verify Accessibility access and inspect DevEco Emulator state."
+            case .invalidPID:
+                "Refused to hide an invalid or self process identifier."
+            case .timedOut:
+                "No HarmonyOS Emulator window appeared or could be hidden before the watcher timeout elapsed."
+            case .hidden, .alreadyHidden, .processExited:
+                "No action required."
+            }
+        }
     }
 
     public struct SystemBridge: Sendable {
@@ -1197,7 +1273,7 @@ public enum HarmonyOSWindowHider {
         guard bridge.isProcessAlive(pid) else { return .processExited }
         guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
         guard bridge.onscreenWindowCount(pid) > 0 else { return .alreadyHidden }
-        return bridge.setApplicationHidden(pid) ? .hidden : .timedOut
+        return bridge.setApplicationHidden(pid) ? .hidden : .axHideFailed
     }
 
     @discardableResult
@@ -1205,61 +1281,134 @@ public enum HarmonyOSWindowHider {
         pid: pid_t,
         timeout: TimeInterval = 15.0,
         pollInterval: TimeInterval = 0.1,
+        keepWatching: Bool = false,
         shouldStop: @escaping @Sendable () -> Bool = { false },
+        onOutcome: (@Sendable (HideOutcome) -> Void)? = nil,
         bridge: SystemBridge = .live
     ) -> HideOutcome {
-        guard pid > 1, pid != bridge.currentProcessIdentifier() else { return .invalidPID }
-        guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
+        guard pid > 1, pid != bridge.currentProcessIdentifier() else {
+            onOutcome?(.invalidPID)
+            return .invalidPID
+        }
+        guard bridge.isAccessibilityTrusted() else {
+            onOutcome?(.accessibilityNotTrusted)
+            return .accessibilityNotTrusted
+        }
 
         let clampedPoll = max(0.01, pollInterval)
+        let settledPoll = max(clampedPoll, 0.25)
         let deadline = Date().addingTimeInterval(max(0.0, timeout))
-        while true {
-            if shouldStop() { return .timedOut }
-            guard bridge.isProcessAlive(pid) else { return .processExited }
-            if bridge.onscreenWindowCount(pid) > 0, bridge.setApplicationHidden(pid) {
-                return .hidden
+        var hideSucceededCount = 0
+        var sawAXFailure = false
+        var lastReported: HideOutcome?
+
+        func report(_ outcome: HideOutcome) {
+            if lastReported != outcome {
+                lastReported = outcome
+                onOutcome?(outcome)
             }
-            if Date() >= deadline || shouldStop() { return .timedOut }
-            bridge.sleep(clampedPoll)
+        }
+
+        while true {
+            if shouldStop() {
+                if hideSucceededCount > 0 { return .hidden }
+                return sawAXFailure ? .axHideFailed : .timedOut
+            }
+            guard bridge.isProcessAlive(pid) else {
+                if hideSucceededCount > 0 { return .hidden }
+                return .processExited
+            }
+            if bridge.onscreenWindowCount(pid) > 0 {
+                if bridge.setApplicationHidden(pid) {
+                    hideSucceededCount += 1
+                    report(.hidden)
+                    if !keepWatching {
+                        return .hidden
+                    }
+                } else {
+                    sawAXFailure = true
+                    report(.axHideFailed)
+                }
+            }
+            if Date() >= deadline || shouldStop() {
+                if hideSucceededCount > 0 { return .hidden }
+                if sawAXFailure { return .axHideFailed }
+                return keepWatching ? .alreadyHidden : .timedOut
+            }
+            bridge.sleep(hideSucceededCount > 0 ? settledPoll : clampedPoll)
         }
     }
 
     public final class WatchSession: Sendable {
-        private final class CancelToken: Sendable {
+        private final class State: Sendable {
             let cancelled = Mutex(false)
+            let lastOutcome = Mutex<HideOutcome?>(nil)
+            let hiddenCount = Mutex(0)
         }
 
         private let pid: pid_t
         private let bridge: SystemBridge
-        private let token = CancelToken()
+        private let state = State()
+        private let onOutcome: (@Sendable (HideOutcome) -> Void)?
+
+        public var lastOutcome: HideOutcome? {
+            state.lastOutcome.withLock { $0 }
+        }
+
+        public var hiddenCount: Int {
+            state.hiddenCount.withLock { $0 }
+        }
 
         public init(
             pid: pid_t,
-            timeout: TimeInterval = 15.0,
+            timeout: TimeInterval = HarmonyOSWindowHider.defaultWatchTimeout,
             pollInterval: TimeInterval = 0.1,
+            keepWatching: Bool = true,
+            onOutcome: (@Sendable (HideOutcome) -> Void)? = nil,
             bridge: SystemBridge = .live
         ) {
             self.pid = pid
             self.bridge = bridge
-            let token = self.token
+            self.onOutcome = onOutcome
+            let state = self.state
             DispatchQueue.global(qos: .utility).async {
-                _ = HarmonyOSWindowHider.watchAndHide(
+                let finalOutcome = HarmonyOSWindowHider.watchAndHide(
                     pid: pid,
                     timeout: timeout,
                     pollInterval: pollInterval,
-                    shouldStop: { token.cancelled.withLock { $0 } },
+                    keepWatching: keepWatching,
+                    shouldStop: { state.cancelled.withLock { $0 } },
+                    onOutcome: { outcome in
+                        state.lastOutcome.withLock { $0 = outcome }
+                        if outcome == .hidden {
+                            state.hiddenCount.withLock { $0 += 1 }
+                        }
+                        onOutcome?(outcome)
+                    },
                     bridge: bridge
                 )
+                state.lastOutcome.withLock { $0 = finalOutcome }
+                if finalOutcome.isFailure {
+                    onOutcome?(finalOutcome)
+                }
             }
         }
 
         @discardableResult
         public func hideNowIfNeeded() -> HideOutcome {
-            HarmonyOSWindowHider.hideOnce(pid: pid, bridge: bridge)
+            let outcome = HarmonyOSWindowHider.hideOnce(pid: pid, bridge: bridge)
+            state.lastOutcome.withLock { $0 = outcome }
+            if outcome == .hidden {
+                state.hiddenCount.withLock { $0 += 1 }
+            }
+            if outcome.isFailure {
+                onOutcome?(outcome)
+            }
+            return outcome
         }
 
         public func stop() {
-            token.cancelled.withLock { $0 = true }
+            state.cancelled.withLock { $0 = true }
         }
     }
 }

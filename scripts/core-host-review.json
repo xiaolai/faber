@@ -532,7 +532,7 @@
   "Sources/FaberDaemonCore/MobileRuntimeCanary.swift": {
     "reason": "Collects mobile driver startup, headless HarmonyOS launch env/hiding, frame and shutdown observations (#3179).",
     "role": "adapter",
-    "sha256": "7dfb0e3951dddfe67bf5610e208966185723aeb78a8a1cec90667a63fefc067f"
+    "sha256": "53df223b63180a6fcf0b107a5c716cfb24cde2e74d26a3c6442e3fc8d0914ed8"
   },
   "Sources/FaberDaemonCore/MobileRuntimeIdentity.swift": {
     "reason": "Native filesystem stat, image digest and cached stamp retrieval. Rust checks mobile applicability, legacy retention, identity acceptance and reuse.",
@@ -1622,7 +1622,7 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179).",
     "role": "adapter",
-    "sha256": "abc0922f422145cfa18bfc8235e846322a890bbc13674937f9294c08719000a7"
+    "sha256": "a6724866f12ab029fe24f9362519e319d59307f80df74b590e159e85e9d9eecd"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",
