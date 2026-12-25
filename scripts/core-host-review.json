@@ -642,7 +642,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218).",
     "role": "adapter",
-    "sha256": "4381ac0b91188171ee722538ecff885705f553f947f40e8a235fedb66b700251"
+    "sha256": "7c619bcffb57dbca5a082f8f8c29b7a65da71c0f9f22c6a87650750ce36ca58c"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1747,7 +1747,7 @@
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
     "reason": "Brackets captures with DOM measurements, verifies paired screenshots for occluded Safari, and exposes performPointerSwipe with per-request HTTP timeout override (#3169/#3218).",
     "role": "adapter",
-    "sha256": "a0b24dd6d2bf81af148bb63b39c9155cece189e18fb689f4b80fa4fb73940330"
+    "sha256": "6cf6d90fdfdbb1f2eb65723b99c7cc93f60c50a1cc69dddcba66d5ce04b05c54"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",

@@ -1607,9 +1607,18 @@ public actor W3CWebDriverClient {
             _ = try await sendRaw(method: "POST", url: url, bodyObject: payload, timeoutSeconds: timeout)
         } catch {
             if let lifetime, consoleLifetimes[sessionId] == lifetime {
-                await Task<Void, Never> {
-                    _ = try? await self.sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                let releasedOK = await Task<Bool, Never> {
+                    let response = try? await self.sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                    return response?["value"] is NSNull
                 }.value
+                if session.proof.product == .safari, consoleLifetimes[sessionId] == lifetime {
+                    if releasedOK {
+                        safariWheels[lifetime] = nil
+                        uncertainWheels.remove(lifetime)
+                    } else {
+                        uncertainWheels.insert(lifetime)
+                    }
+                }
             }
             throw error
         }

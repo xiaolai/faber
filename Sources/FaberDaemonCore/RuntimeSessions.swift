@@ -1662,10 +1662,11 @@ private final class WebDriverPool: @unchecked Sendable {
                 guard dom.url == previous.routeObserved, dom.stableAcrossTwoFrames,
                       Double(dom.viewport.innerWidth) == viewport.width, Double(dom.viewport.innerHeight) == viewport.height,
                       dom.viewport.devicePixelRatio == previous.frame.toPx.first else { throw stale }
-                let before = try await w3cClient.probeInteractionState(sessionId: id)
+                var effectBaseline = try await w3cClient.probeInteractionState(sessionId: id)
                 let action = request.action
-                func resolvePoint(from action: ActRequest.Action) throws -> (Double, Double) {
+                func resolveTarget(from action: ActRequest.Action) throws -> (point: (Double, Double), node: InspectNode?) {
                     let x: Double, y: Double
+                    var matchedNode: InspectNode?
                     if let coordinates = action.xy {
                         x = coordinates[0]
                         y = coordinates[1]
@@ -1679,11 +1680,12 @@ private final class WebDriverPool: @unchecked Sendable {
                         }
                         guard matches.count == 1, let node = matches.first, node.visible == true, node.enabled,
                               node.interactive, try Self.inspectNodes(dom).contains(node) else { throw stale }
+                        matchedNode = node
                         x = node.bounds.x + node.bounds.width / 2
                         y = node.bounds.y + node.bounds.height / 2
                     }
                     guard x >= 0, x < viewport.width, y >= 0, y < viewport.height else { throw stale }
-                    return (x, y)
+                    return ((x, y), matchedNode)
                 }
                 func rejectedReceipt() throws -> ActReceipt {
                     try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
@@ -1691,16 +1693,38 @@ private final class WebDriverPool: @unchecked Sendable {
                 }
                 switch action.op {
                 case .tap:
-                    let (x, y) = try resolvePoint(from: action)
+                    let (x, y) = try resolveTarget(from: action).point
                     dispatched = true
                     try await w3cClient.performPointerClick(sessionId: id, x: Int(x), y: Int(y))
                 case .type, .key:
                     guard let value = action.text ?? action.key, !value.isEmpty else { throw stale }
                     let hasTarget = action.ref != nil || action.target != nil || action.norm != nil || action.xy != nil
-                    let focusPoint = hasTarget ? try resolvePoint(from: action) : nil
+                    let focusTarget = hasTarget ? try resolveTarget(from: action) : nil
                     dispatched = true
-                    if let focusPoint {
-                        try await w3cClient.performPointerClick(sessionId: id, x: Int(focusPoint.0), y: Int(focusPoint.1))
+                    if let focusTarget {
+                        try await w3cClient.performPointerClick(
+                            sessionId: id,
+                            x: Int(focusTarget.point.0),
+                            y: Int(focusTarget.point.1)
+                        )
+                        let focused = try await w3cClient.probeInteractionState(sessionId: id)
+                        let descriptor = focused.activeElementDescriptor.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let expectedNativeId = focusTarget.node?.nativeId?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let focusMatched: Bool
+                        if let expectedNativeId, !expectedNativeId.isEmpty {
+                            focusMatched = descriptor.hasSuffix("#\(expectedNativeId)")
+                        } else {
+                            focusMatched = !descriptor.isEmpty && !["body", "html"].contains(descriptor.lowercased())
+                        }
+                        guard focusMatched else {
+                            throw AgentFailure(
+                                code: .outcomeUnknown,
+                                message: "Focus did not land on the requested target element before keyboard input.",
+                                actionId: request.actionId
+                            )
+                        }
+                        // Use post-focus state as baseline so clicking alone cannot verify typing.
+                        effectBaseline = focused
                     }
                     try await w3cClient.performKeyboardActions(sessionId: id,
                         keys: action.op == .key ? [value] : value.unicodeScalars.map(String.init))
@@ -1740,8 +1764,8 @@ private final class WebDriverPool: @unchecked Sendable {
                 let after = try await w3cClient.probeInteractionState(sessionId: id)
                 // Keydown and click counters alone prove dispatch, not an effect.
                 let changed = AdapterWorkflow.effectChange(
-                    route: after.url != before.url, focus: after.activeElementDescriptor != before.activeElementDescriptor,
-                    inputs: after.inputCount > before.inputCount, nodes: sample.nodes != previous.nodes
+                    route: after.url != effectBaseline.url, focus: after.activeElementDescriptor != effectBaseline.activeElementDescriptor,
+                    inputs: after.inputCount > effectBaseline.inputCount, nodes: sample.nodes != previous.nodes
                 )
                 let matched = request.expect.map {
                     $0.route == sample.routeObserved || ($0.route.hasPrefix("/") &&

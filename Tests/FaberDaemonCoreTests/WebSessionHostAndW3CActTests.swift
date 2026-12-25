@@ -36,6 +36,8 @@ struct WebSessionHostAndW3CActTests {
         private(set) var events: [ActionEvent] = []
         private var clickCount = 0
         private var keyCount = 0
+        private var overrideActiveElement: String?
+        func setActiveElementOverride(_ value: String?) { overrideActiveElement = value }
         private let pngBase64 = WebSessionHostAndW3CActTests.makePNG().base64EncodedString()
 
         func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
@@ -80,12 +82,13 @@ struct WebSessionHostAndW3CActTests {
             if request.method == "POST" && path.hasSuffix("/execute/sync") {
                 let bodyText = request.body.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 if bodyText.contains("__faberInteractionProbeInstalled") {
+                    let active = overrideActiveElement ?? (clickCount > 0 ? "input#email" : "body")
                     return try json(["value": [
                         "url": currentURL,
-                        "activeElement": clickCount > 0 ? "input#email" : "body",
+                        "activeElement": active,
                         "keyCount": keyCount,
                         "clickCount": clickCount,
-                        "lastClicked": clickCount > 0 ? "input#email" : "",
+                        "lastClicked": clickCount > 0 ? active : "",
                     ]])
                 }
                 return try json(["value": [
@@ -181,10 +184,34 @@ struct WebSessionHostAndW3CActTests {
         #expect(typeReceipt.settle == .stable)
         let eventsAfterType = await transport.events.filter { !$0.payload.contains("\"id\":\"probe\"") }
         try #require(eventsAfterType.count == 2)
-        #expect(eventsAfterType[0].payload.contains("\"pointerDown\""))
-        #expect(eventsAfterType[1].payload.contains("\"keyDown\""))
+        let clickJSON = try #require(JSONSerialization.jsonObject(with: Data(eventsAfterType[0].payload.utf8)) as? [String: Any])
+        let clickActions = try #require(((clickJSON["actions"] as? [[String: Any]])?.first?["actions"]) as? [[String: Any]])
+        #expect(clickActions.first?["x"] as? Int == 120)
+        #expect(clickActions.first?["y"] as? Int == 60)
+        #expect(clickActions.contains { ($0["type"] as? String) == "pointerDown" })
+        let keyJSON = try #require(JSONSerialization.jsonObject(with: Data(eventsAfterType[1].payload.utf8)) as? [String: Any])
+        let keyActions = try #require(((keyJSON["actions"] as? [[String: Any]])?.first?["actions"]) as? [[String: Any]])
+        let typed = keyActions.compactMap { $0["type"] as? String == "keyDown" ? $0["value"] as? String : nil }
+        #expect(typed == ["h", "i"])
 
-        // P1 #4: In-bounds swipe dispatches pointer drag with timeout > 30s for 30s duration.
+        // P0 regression: wrong post-click focus aborts before dispatching keyboard actions.
+        await transport.setActiveElementOverride("input#other")
+        let countBeforeWrongFocus = await transport.events.count
+        let wrongFocusReq = try ActRequest(
+            session: started.session, epoch: sessionRecord.epoch, snapshot: initial.snapshot,
+            actionId: "w3c-type-wrong-focus",
+            action: try ActRequest.Action(op: .type, target: "email", text: "secret"),
+            timeoutMs: 10_000, thenInspect: false
+        )
+        #expect(throws: AgentFailure.self) {
+            _ = try runtime.act(wrongFocusReq, session: sessionRecord, previous: initial)
+        }
+        let wrongFocusEvents = await transport.events.dropFirst(countBeforeWrongFocus)
+        #expect(wrongFocusEvents.contains { $0.payload.contains("\"pointerDown\"") })
+        #expect(!wrongFocusEvents.contains { $0.payload.contains("\"keyDown\"") })
+        await transport.setActiveElementOverride(nil)
+
+        // P1 #4: In-bounds swipe dispatches ordered pointer drag with timeout > 30s for 30s duration.
         let swipeReq = try ActRequest(
             session: started.session, epoch: sessionRecord.epoch, snapshot: initial.snapshot,
             actionId: "w3c-swipe-1",
@@ -194,7 +221,12 @@ struct WebSessionHostAndW3CActTests {
         let swipeReceipt = try runtime.act(swipeReq, session: sessionRecord, previous: initial)
         #expect(swipeReceipt.dispatch == .sent)
         let swipeEvent = try #require(await transport.events.last)
-        #expect(swipeEvent.payload.contains("\"duration\":30000"))
+        let swipeJSON = try #require(JSONSerialization.jsonObject(with: Data(swipeEvent.payload.utf8)) as? [String: Any])
+        let swipeActions = try #require(((swipeJSON["actions"] as? [[String: Any]])?.first?["actions"]) as? [[String: Any]])
+        #expect(swipeActions.compactMap { $0["type"] as? String } == ["pointerMove", "pointerDown", "pointerMove", "pointerUp"])
+        #expect(swipeActions[0]["x"] as? Int == 50 && swipeActions[0]["y"] as? Int == 50)
+        #expect(swipeActions[2]["x"] as? Int == 200 && swipeActions[2]["y"] as? Int == 300)
+        #expect(swipeActions[2]["duration"] as? Int == 30_000)
         #expect((swipeEvent.timeoutSeconds ?? 0) >= 40.0)
 
         // Out-of-bounds swipe returns dispatch=rejected without dispatching.
@@ -209,16 +241,18 @@ struct WebSessionHostAndW3CActTests {
         #expect(badSwipeReceipt.dispatch == .rejected)
         #expect(await transport.events.count == eventCountBeforeReject)
 
-        // P1 #4: Short wait succeeds cleanly.
+        // P1 #4: Bounded wait actually sleeps before returning.
+        let waitStart = ContinuousClock.now
         let waitReq = try ActRequest(
             session: started.session, epoch: sessionRecord.epoch, snapshot: initial.snapshot,
             actionId: "w3c-wait-1",
-            action: try ActRequest.Action(op: .wait, durationMs: 20),
+            action: try ActRequest.Action(op: .wait, durationMs: 50),
             timeoutMs: 10_000, thenInspect: false
         )
         let waitReceipt = try runtime.act(waitReq, session: sessionRecord, previous: initial)
         #expect(waitReceipt.dispatch == .sent)
         #expect(waitReceipt.settle == .stable)
+        #expect(waitStart.duration(to: .now) >= .milliseconds(40))
     }
 
     @Test("GuestWebDriverTransport propagates request.timeoutSeconds into curl --max-time and command timeout")
@@ -243,10 +277,8 @@ struct WebSessionHostAndW3CActTests {
             timeoutSeconds: 40.0
         ))
         let longSpec = try #require(executor.lastSpec.withLock { $0 })
-        #expect(longSpec.arguments.contains("--max-time"))
-        if let idx = longSpec.arguments.firstIndex(of: "--max-time") {
-            #expect(longSpec.arguments[idx + 1] == "40")
-        }
+        let longIdx = try #require(longSpec.arguments.firstIndex(of: "--max-time"))
+        #expect(longSpec.arguments[longIdx + 1] == "40")
         #expect((longSpec.timeout ?? 0) >= 45.0)
 
         _ = try await transport.send(WebDriverHTTPRequest(
@@ -254,9 +286,8 @@ struct WebSessionHostAndW3CActTests {
             url: URL(string: "http://127.0.0.1:9515/status")!
         ))
         let defaultSpec = try #require(executor.lastSpec.withLock { $0 })
-        if let idx = defaultSpec.arguments.firstIndex(of: "--max-time") {
-            #expect(defaultSpec.arguments[idx + 1] == "30")
-        }
+        let defaultIdx = try #require(defaultSpec.arguments.firstIndex(of: "--max-time"))
+        #expect(defaultSpec.arguments[defaultIdx + 1] == "30")
         #expect((defaultSpec.timeout ?? 0) >= 35.0)
     }
 }
