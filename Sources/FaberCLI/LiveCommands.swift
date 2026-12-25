@@ -244,6 +244,13 @@ protocol LiveDaemonRPCClient: Sendable {
     func isAvailable() -> Bool
     func listSessions(platform: FaberPlatform) throws -> [DaemonSessionSummary]
     func call(_ method: String, params: JSONValue?) throws -> JSONValue
+    func call(_ method: String, params: JSONValue?, timeout: TimeInterval?) throws -> JSONValue
+}
+
+extension LiveDaemonRPCClient {
+    func call(_ method: String, params: JSONValue?, timeout: TimeInterval?) throws -> JSONValue {
+        try call(method, params: params)
+    }
 }
 
 struct DefaultLiveDaemonRPCClient: LiveDaemonRPCClient {
@@ -274,8 +281,12 @@ struct DefaultLiveDaemonRPCClient: LiveDaemonRPCClient {
     }
 
     func call(_ method: String, params: JSONValue?) throws -> JSONValue {
-        let client = FaberDaemonClient(paths: paths, timeout: timeout)
-        return try client.call(method, params: params, autoLaunch: false)
+        try call(method, params: params, timeout: nil)
+    }
+
+    func call(_ method: String, params: JSONValue?, timeout overrideTimeout: TimeInterval?) throws -> JSONValue {
+        let client = FaberDaemonClient(paths: paths, timeout: overrideTimeout ?? timeout)
+        return try client.call(method, params: params, autoLaunch: false, timeout: overrideTimeout)
     }
 }
 
@@ -311,6 +322,54 @@ enum LiveDaemonRouter {
         return roots
     }
 
+    static func targetUpHint(for platform: LivePlatform) -> String {
+        platform == .web
+            ? "faber target up --id <target> --url <url> --platform web"
+            : "faber target up --id <target> --platform \(platform.rawValue)"
+    }
+
+    private static func isEmulatorDeviceIdentifier(_ value: String, platform: LivePlatform) -> Bool {
+        switch platform {
+        case .android:
+            return AndroidLiveAdapter.isEmulatorSerial(value) || value.hasPrefix("avd:")
+        case .harmony:
+            return HarmonyOSLiveAdapter.isLocalEmulatorTarget(value) || value.hasPrefix("emulator:")
+        case .ios:
+            return UUID(uuidString: value) != nil
+        default:
+            return false
+        }
+    }
+
+    static func devicesMatch(platform: LivePlatform, sessionDevice: String, requestedDevice: String) -> Bool {
+        if sessionDevice == requestedDevice { return true }
+        guard platform == .ios || platform == .android || platform == .harmony else {
+            return false
+        }
+        let physicalPrefix = "physical:"
+        let reqHasPrefix = requestedDevice.hasPrefix(physicalPrefix)
+        let sessHasPrefix = sessionDevice.hasPrefix(physicalPrefix)
+        guard reqHasPrefix || sessHasPrefix else {
+            return false
+        }
+        let reqBody = (reqHasPrefix ? String(requestedDevice.dropFirst(physicalPrefix.count)) : requestedDevice)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let sessBody = (sessHasPrefix ? String(sessionDevice.dropFirst(physicalPrefix.count)) : sessionDevice)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reqBody.isEmpty, !sessBody.isEmpty else {
+            return false
+        }
+        if platform == .android || platform == .harmony {
+            guard !isEmulatorDeviceIdentifier(reqBody, platform: platform),
+                  !isEmulatorDeviceIdentifier(sessBody, platform: platform) else {
+                return false
+            }
+            return reqBody == sessBody
+        }
+        // iOS hardware UDIDs are matched case-insensitively across `physical:<udid>` and stripped forms.
+        return reqBody.caseInsensitiveCompare(sessBody) == .orderedSame
+    }
+
     static func resolveSession(
         client: any LiveDaemonRPCClient,
         platform: LivePlatform,
@@ -327,7 +386,8 @@ enum LiveDaemonRouter {
             guard session.platform == faberPlatform.rawValue else { return false }
             guard isActiveDaemonStatus(session.status) else { return false }
             if let normDevice {
-                guard let dev = LiveSessionStore.normalizedOptional(session.device), dev == normDevice else {
+                guard let dev = LiveSessionStore.normalizedOptional(session.device),
+                      devicesMatch(platform: platform, sessionDevice: dev, requestedDevice: normDevice) else {
                     return false
                 }
             }
@@ -351,7 +411,7 @@ enum LiveDaemonRouter {
         }
         guard !matches.isEmpty else {
             throw CLIError.runtime(
-                "No active matching faberd session found for '\(platform.rawValue)' (host=\(normHost ?? "any"), device=\(normDevice ?? "any"), repo=\(repoPath ?? "any")). Start one via 'faber target up --platform \(platform.rawValue)' (direct live-sessions.json writes are disabled while faberd holds writer.lock)."
+                "No active matching faberd session found for '\(platform.rawValue)' (host=\(normHost ?? "any"), device=\(normDevice ?? "any"), repo=\(repoPath ?? "any")). Start one via '\(targetUpHint(for: platform))' (direct live-sessions.json writes are disabled while faberd holds writer.lock)."
             )
         }
         guard matches.count == 1, let selected = matches.first else {
@@ -534,11 +594,12 @@ enum LiveDaemonRouter {
         host: String?
     ) throws -> LiveActionReceipt {
         let session = try resolveSession(client: client, platform: platform, device: device, host: host)
-        // Refresh web snapshot so an intervening tree-only ax-tree call cannot leave a stale binding.
+        // Always capture a fresh snapshot so neither web nor native actions reuse a stale
+        // pre-interaction or tree-only snapshot.
         let snapshot = try resolveSnapshot(
             client: client,
             session: session,
-            forceRefresh: platform == .web
+            forceRefresh: true
         )
         let rpcAction: ActRequest.Action
         var timeoutMs: UInt = 10_000
@@ -556,17 +617,23 @@ enum LiveDaemonRouter {
         case .key(let name):
             rpcAction = try ActRequest.Action(op: .key, key: name)
         case .swipe(let x1, let y1, let x2, let y2, let durationMs):
+            if let durationMs, (durationMs < 0 || durationMs > 30_000) {
+                throw CLIError.usage("Invalid swipe durationMs '\(durationMs)': expected 0...30000.")
+            }
             rpcAction = try ActRequest.Action(
                 op: .swipe,
                 xy: [x1, y1],
                 endXY: [x2, y2],
-                durationMs: durationMs.map { UInt(max(0, $0)) }
+                durationMs: durationMs.map { UInt($0) }
             )
             if let durationMs, durationMs > 0 {
                 timeoutMs = max(10_000, UInt(durationMs) + 5_000)
             }
         case .wait(let ms):
-            let clampedMs = UInt(max(0, ms))
+            guard ms >= 0, ms <= 30_000 else {
+                throw CLIError.usage("Invalid wait duration '\(ms)': expected 0...30000 ms.")
+            }
+            let clampedMs = UInt(ms)
             rpcAction = try ActRequest.Action(op: .wait, durationMs: clampedMs)
             timeoutMs = max(10_000, clampedMs + 5_000)
         case .posture(let state):
@@ -579,17 +646,19 @@ enum LiveDaemonRouter {
             actionId: UUID().uuidString,
             action: rpcAction,
             timeoutMs: timeoutMs,
-            thenInspect: false
+            thenInspect: true
         )
-        let raw = try client.call("act", params: try JSONValue(encoding: actRequest))
+        let rpcTimeout = max(30.0, TimeInterval(timeoutMs) / 1000.0 + 10.0)
+        let raw = try client.call("act", params: try JSONValue(encoding: actRequest), timeout: rpcTimeout)
         let receipt = try raw.decode(ActReceipt.self)
-        let ok = receipt.dispatch == .sent && receipt.effect != .failed
+        let outcome = receipt.outcome(for: actRequest)
+        let ok = outcome != .failed
         return LiveActionReceipt(
             ok: ok,
             platform: platform,
             sessionId: session.session,
             action: action.actionName,
-            detail: "Executed '\(action.actionName)' on daemon session '\(session.session)' via faberd (dispatch=\(receipt.dispatch.rawValue), effect=\(receipt.effect.rawValue)).",
+            detail: "Executed '\(action.actionName)' on daemon session '\(session.session)' via faberd (dispatch=\(receipt.dispatch.rawValue), effect=\(receipt.effect.rawValue), settle=\(receipt.settle.rawValue)).",
             commands: ["faberd:act"]
         )
     }
@@ -851,7 +920,7 @@ enum LiveCommands {
         case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let allowHostWindow, let json):
             if try requireDaemonOrStandalone() {
                 throw CLIError.runtime(
-                    "faberd owns session persistence while running; start sessions via 'faber target up --platform \(platform.rawValue)' instead of legacy 'faber live start'."
+                    "faberd owns session persistence while running; start sessions via '\(LiveDaemonRouter.targetUpHint(for: platform))' instead of legacy 'faber live start'."
                 )
             }
             let scheduler = try GuestScheduler.sharedPersistentScheduler()
@@ -1273,7 +1342,7 @@ enum LiveCommands {
         case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let allowHostWindow, let verifyVisual, let json):
             if try requireDaemonOrStandalone() {
                 throw CLIError.runtime(
-                    "faberd owns session persistence while running; capture snapshots via 'faber target inspect' or stop faberd before running legacy 'faber live snapshot'."
+                    "faberd owns session persistence while running; capture snapshots via 'faber inspect --target <id>' or stop faberd before running legacy 'faber live snapshot'."
                 )
             }
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
@@ -1342,7 +1411,7 @@ enum LiveCommands {
         case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
             if try requireDaemonOrStandalone() {
                 throw CLIError.runtime(
-                    "faberd owns session persistence while running; run flows via 'faber app run' instead of legacy 'faber live flow'."
+                    "faberd owns session persistence while running; run flows via 'faber app route' / 'faber act' or stop faberd before running legacy 'faber live flow'."
                 )
             }
             let (document, manifest) = try routeDocument(at: repoPath)

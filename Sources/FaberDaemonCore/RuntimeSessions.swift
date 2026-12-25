@@ -1145,6 +1145,16 @@ struct RuntimeSessions: SessionRuntime {
         return live
     }
 
+    func webGuest(_ session: Session) -> LiveSession? {
+        guard session.platform == .web,
+              let live = manager(for: session).activeSession(for: .web, sessionId: session.session),
+              live.sessionId == session.session,
+              live.status != "suspended" else {
+            return nil
+        }
+        return live
+    }
+
     func consoleWebFrame(_ session: Session) throws -> NativeFrame {
         guard let live = manager(for: session).activeSession(for: .web, sessionId: session.session) else {
             throw JSONRPCError.offline("Missing live browser.")
@@ -1654,8 +1664,7 @@ private final class WebDriverPool: @unchecked Sendable {
                       dom.viewport.devicePixelRatio == previous.frame.toPx.first else { throw stale }
                 let before = try await w3cClient.probeInteractionState(sessionId: id)
                 let action = request.action
-                switch action.op {
-                case .tap:
+                func resolvePoint(from action: ActRequest.Action) throws -> (Double, Double) {
                     let x: Double, y: Double
                     if let coordinates = action.xy {
                         x = coordinates[0]
@@ -1666,7 +1675,7 @@ private final class WebDriverPool: @unchecked Sendable {
                     } else {
                         let matches = previous.nodes.filter { node in
                             if let ref = action.ref { return node.ref == ref }
-                            return action.target == node.nativeId
+                            return action.target == node.nativeId || action.target == node.name
                         }
                         guard matches.count == 1, let node = matches.first, node.visible == true, node.enabled,
                               node.interactive, try Self.inspectNodes(dom).contains(node) else { throw stale }
@@ -1674,14 +1683,53 @@ private final class WebDriverPool: @unchecked Sendable {
                         y = node.bounds.y + node.bounds.height / 2
                     }
                     guard x >= 0, x < viewport.width, y >= 0, y < viewport.height else { throw stale }
+                    return (x, y)
+                }
+                func rejectedReceipt() throws -> ActReceipt {
+                    try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
+                        actionId: request.actionId, dispatch: .rejected, effect: .unverified, settle: .timeout)
+                }
+                switch action.op {
+                case .tap:
+                    let (x, y) = try resolvePoint(from: action)
                     dispatched = true
                     try await w3cClient.performPointerClick(sessionId: id, x: Int(x), y: Int(y))
                 case .type, .key:
-                    guard action.ref == nil, action.target == nil, action.norm == nil, action.xy == nil,
-                          let value = action.text ?? action.key, !value.isEmpty else { throw stale }
+                    guard let value = action.text ?? action.key, !value.isEmpty else { throw stale }
+                    let hasTarget = action.ref != nil || action.target != nil || action.norm != nil || action.xy != nil
+                    let focusPoint = hasTarget ? try resolvePoint(from: action) : nil
                     dispatched = true
+                    if let focusPoint {
+                        try await w3cClient.performPointerClick(sessionId: id, x: Int(focusPoint.0), y: Int(focusPoint.1))
+                    }
                     try await w3cClient.performKeyboardActions(sessionId: id,
                         keys: action.op == .key ? [value] : value.unicodeScalars.map(String.init))
+                case .swipe:
+                    guard let start = action.xy, start.count == 2, let end = action.endXY, end.count == 2 else {
+                        return try rejectedReceipt()
+                    }
+                    let duration = action.durationMs ?? 200
+                    let inBounds = start[0] >= 0 && start[0] < viewport.width && start[1] >= 0 && start[1] < viewport.height
+                        && end[0] >= 0 && end[0] < viewport.width && end[1] >= 0 && end[1] < viewport.height
+                    guard inBounds, duration <= min(request.timeoutMs, 30_000) else {
+                        return try rejectedReceipt()
+                    }
+                    dispatched = true
+                    try await w3cClient.performPointerSwipe(
+                        sessionId: id,
+                        fromX: Int(start[0]), fromY: Int(start[1]),
+                        toX: Int(end[0]), toY: Int(end[1]),
+                        durationMs: duration
+                    )
+                case .wait:
+                    let duration = action.durationMs ?? 0
+                    guard duration <= min(request.timeoutMs, 30_000) else {
+                        return try rejectedReceipt()
+                    }
+                    dispatched = true
+                    if duration > 0 {
+                        try await Task.sleep(for: .milliseconds(Int(clamping: duration)))
+                    }
                 default:
                     throw JSONRPCError.invalid("Unsupported WebDriver action.")
                 }

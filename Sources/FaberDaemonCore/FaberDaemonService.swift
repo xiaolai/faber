@@ -514,7 +514,16 @@ final class DaemonRouter: Sendable {
     func withInspectionPolicy(_ result: JSONValue, session: Session, started: LiveSession? = nil) -> JSONValue {
         guard case .object(var row) = result else { return result }
         let runtimeSessions = runtime as? RuntimeSessions
-        let live = started ?? (try? runtimeSessions?.nativeGuest(session))
+        let live: LiveSession?
+        if let started {
+            live = started
+        } else if let runtimeSessions {
+            live = session.platform == .web
+                ? runtimeSessions.webGuest(session)
+                : (try? runtimeSessions.nativeGuest(session))
+        } else {
+            live = nil
+        }
         let cachedForeground = runtimeSessions?.native.foregroundState(for: session.session)
         if let live {
             if let transport = live.metadata["transport"], !transport.isEmpty {

@@ -33,7 +33,12 @@ struct DaemonServiceTests {
         let phone = try open("webPhone")
         #expect(phone.session != desktop.session)
         let filter: JSONValue = .object(["targetId": .string("webPhone")])
-        #expect(try client.call("session.list", params: filter) == .object(["sessions": .array([try JSONValue(encoding: phone)])]))
+        var expectedPhone = try JSONValue(encoding: phone)
+        if case .object(var fields) = expectedPhone {
+            fields["host"] = .string("local")
+            expectedPhone = .object(fields)
+        }
+        #expect(try client.call("session.list", params: filter) == .object(["sessions": .array([expectedPhone])]))
         let stop: JSONValue = .object(["session": .string(desktop.session)])
         #expect(try client.call("session.stop", params: stop) == .object([
             "ok": .bool(true), "verifiedDead": .bool(false), "detached": .bool(true)

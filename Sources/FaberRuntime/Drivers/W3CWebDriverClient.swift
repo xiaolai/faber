@@ -486,11 +486,13 @@ public struct WebDriverHTTPRequest: Equatable, Sendable {
     public let method: String
     public let url: URL
     public let body: Data?
+    public let timeoutSeconds: TimeInterval?
 
-    public init(method: String, url: URL, body: Data? = nil) {
+    public init(method: String, url: URL, body: Data? = nil, timeoutSeconds: TimeInterval? = nil) {
         self.method = method
         self.url = url
         self.body = body
+        self.timeoutSeconds = timeoutSeconds
     }
 }
 
@@ -518,7 +520,7 @@ public struct URLSessionWebDriverTransport: WebDriverHTTPTransport {
     public func send(_ request: WebDriverHTTPRequest) async throws -> WebDriverHTTPResponse {
         var urlRequest = URLRequest(url: request.url)
         urlRequest.httpMethod = request.method
-        urlRequest.timeoutInterval = timeoutSeconds
+        urlRequest.timeoutInterval = request.timeoutSeconds ?? timeoutSeconds
         urlRequest.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
         urlRequest.httpBody = request.body
@@ -1574,6 +1576,47 @@ public actor W3CWebDriverClient {
         markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-pointer")
     }
 
+    public func performPointerSwipe(
+        sessionId: String,
+        fromX: Int,
+        fromY: Int,
+        toX: Int,
+        toY: Int,
+        durationMs: UInt = 200
+    ) async throws {
+        let session = try requireOwnedSession(sessionId)
+        let lifetime = consoleLifetimes[sessionId]
+        let url = sessionURL(session, suffix: "actions")
+        let timeout = max(30.0, TimeInterval(durationMs) / 1000.0 + 10.0)
+        let payload: [String: Any] = [
+            "actions": [
+                [
+                    "type": "pointer",
+                    "id": "mouse",
+                    "parameters": ["pointerType": "mouse"],
+                    "actions": [
+                        ["type": "pointerMove", "duration": 0, "x": fromX, "y": fromY],
+                        ["type": "pointerDown", "button": 0],
+                        ["type": "pointerMove", "duration": durationMs, "x": toX, "y": toY],
+                        ["type": "pointerUp", "button": 0],
+                    ],
+                ],
+            ],
+        ]
+        do {
+            _ = try await sendRaw(method: "POST", url: url, bodyObject: payload, timeoutSeconds: timeout)
+        } catch {
+            if let lifetime, consoleLifetimes[sessionId] == lifetime {
+                await Task<Void, Never> {
+                    _ = try? await self.sendRaw(method: "DELETE", url: url, bodyObject: nil)
+                }.value
+            }
+            throw error
+        }
+        await finishBalancedActions(session)
+        markCapabilityProven(sessionId: sessionId, key: "input", source: "webdriver-live-pointer")
+    }
+
     /// Keeps the session registered and budgeted until `DELETE /session/{id}` confirms exit.
     /// If `DELETE` fails, the session remains tracked in `ownedSessions` so callers retain budget accounting.
     public func deleteSession(sessionId: String) async throws {
@@ -1723,14 +1766,14 @@ public actor W3CWebDriverClient {
     }
 
     private func sendRaw(method: String, url: URL, bodyObject: [String: Any]?,
-                         deletingSession: Bool = false) async throws -> [String: Any] {
+                         deletingSession: Bool = false, timeoutSeconds: TimeInterval? = nil) async throws -> [String: Any] {
         let bodyData: Data?
         if let bodyObject {
             bodyData = try JSONSerialization.data(withJSONObject: bodyObject)
         } else {
             bodyData = nil
         }
-        let response = try await transport.send(WebDriverHTTPRequest(method: method, url: url, body: bodyData))
+        let response = try await transport.send(WebDriverHTTPRequest(method: method, url: url, body: bodyData, timeoutSeconds: timeoutSeconds))
         let decoded = (try? JSONSerialization.jsonObject(with: response.body)) as? [String: Any] ?? [:]
         if !(200...299).contains(response.statusCode) {
             let errObj = decoded["value"] as? [String: Any]

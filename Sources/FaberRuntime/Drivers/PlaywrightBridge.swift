@@ -255,7 +255,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     public func perform(session: String, action: ActRequest.Action) async throws -> WebPageSnapshot {
         dispatchCount += 1
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(action))
-        let reply = try await rpc(["op": "perform", "session": session, "action": encoded])
+        let actionTimeout = max(30.0, TimeInterval(action.durationMs ?? 0) / 1000.0 + 15.0)
+        let reply = try await rpc(["op": "perform", "session": session, "action": encoded], timeout: actionTimeout)
         if (reply["code"] as? String) == "STALE_REF" {
             throw AgentFailure(code: .staleRef, message: "No actionable web target.")
         }
@@ -301,8 +302,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         waiters.removeAll()
     }
 
-    private func rpc(_ fields: [String: Any]) async throws -> [String: Any] {
-        let responseData = try await rawRPC(fields)
+    private func rpc(_ fields: [String: Any], timeout: TimeInterval = 30.0) async throws -> [String: Any] {
+        let responseData = try await rawRPC(fields, timeout: timeout)
         guard let object = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
             throw WebTransportFault.unavailable("Invalid JSON response from playwright helper")
         }
@@ -316,7 +317,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         return try await rawRPC(["command": payload])
     }
 
-    private func rawRPC(_ fields: [String: Any]) async throws -> Data {
+    private func rawRPC(_ fields: [String: Any], timeout: TimeInterval = 30.0) async throws -> Data {
         guard isRunning, !outputEnded else { throw WebTransportFault.unavailable(failureDetail("Playwright helper exited")) }
         nextID += 1
         let id = nextID
@@ -324,6 +325,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         body["id"] = id
         var line = try JSONSerialization.data(withJSONObject: body)
         line.append(0x0A)
+        let clampedTimeoutNs = UInt64(max(1.0, timeout) * 1_000_000_000.0)
         let responseData: Data = try await withCheckedThrowingContinuation { continuation in
             waiters[id] = continuation
             do {
@@ -335,7 +337,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
                 return
             }
             Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 30_000_000_000)
+                try? await Task.sleep(nanoseconds: clampedTimeoutNs)
                 await self?.timeoutRequest(id: id)
             }
         }

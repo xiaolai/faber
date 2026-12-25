@@ -314,38 +314,94 @@ public enum SafeSubprocess {
         )
     }
 
+    private static func processExists(_ pid: Int32) -> Bool {
+        guard pid > 0 else { return false }
+        if Darwin.kill(pid, 0) == 0 {
+            return true
+        }
+        return errno != ESRCH
+    }
+
+    private static func decodeWaitStatus(_ status: Int32) -> Int32 {
+        let signal = status & 0x7f
+        if signal == 0 {
+            return (status >> 8) & 0xff
+        }
+        if signal != 0x7f {
+            return 128 + signal
+        }
+        return -1
+    }
+
+    private static func waitForExitFlag(_ process: Process, pid: Int32, timeoutMs: Int) -> Bool {
+        let deadline = ContinuousClock.now + .milliseconds(max(10, timeoutMs))
+        while process.isRunning && ContinuousClock.now < deadline {
+            if !processExists(pid) {
+                // The kernel confirms no process remains for this PID; give NSConcreteTask
+                // a short bounded window to flip `isRunning`, never blocking indefinitely.
+                let settleDeadline = min(deadline, ContinuousClock.now + .milliseconds(150))
+                while process.isRunning && ContinuousClock.now < settleDeadline {
+                    Thread.sleep(forTimeInterval: 0.005)
+                }
+                return !process.isRunning
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return !process.isRunning
+    }
+
     /// Deterministically terminates a long-lived child `Process` (`SIGTERM`, grace wait, `SIGKILL` escalation)
-    /// and reaps its exit status without hanging on an already-exited `NSConcreteTask`.
+    /// and reaps its exit status without blocking indefinitely in `-[NSConcreteTask waitUntilExit]`.
     @discardableResult
     public static func terminateAndReap(_ process: Process, gracePeriod: TimeInterval = 0.3) -> Int32 {
         let pid = process.processIdentifier
         guard pid > 0 else { return 0 }
         if !process.isRunning {
+            if processExists(pid) {
+                var status: Int32 = 0
+                if Darwin.waitpid(pid, &status, WNOHANG) == pid {
+                    return decodeWaitStatus(status)
+                }
+            }
             return process.terminationStatus
         }
-        process.terminate()
-        let deadline = ContinuousClock.now + .milliseconds(Int(max(50, gracePeriod * 1000)))
-        while process.isRunning && ContinuousClock.now < deadline {
-            Thread.sleep(forTimeInterval: 0.01)
+        let graceMs = Int(max(50, gracePeriod * 1000))
+        if process.isRunning && processExists(pid) {
+            process.terminate()
+            _ = waitForExitFlag(process, pid: pid, timeoutMs: graceMs)
+        }
+        if process.isRunning && processExists(pid) {
+            _ = Darwin.kill(pid, SIGKILL)
+            _ = waitForExitFlag(process, pid: pid, timeoutMs: 2_000)
         }
         if process.isRunning {
-            _ = Darwin.kill(pid, SIGKILL)
-            let killDeadline = ContinuousClock.now + .milliseconds(2000)
-            while process.isRunning && ContinuousClock.now < killDeadline {
-                Thread.sleep(forTimeInterval: 0.01)
+            // Avoid an unbounded `waitUntilExit()` or throwing `terminationStatus` if Foundation
+            // stalled after the child exited or was externally reaped.
+            if processExists(pid) {
+                var status: Int32 = 0
+                if Darwin.waitpid(pid, &status, WNOHANG) == pid {
+                    return decodeWaitStatus(status)
+                }
             }
-        }
-        guard !process.isRunning else {
             return -1
         }
-        process.waitUntilExit()
+        if processExists(pid) {
+            var status: Int32 = 0
+            if Darwin.waitpid(pid, &status, WNOHANG) == pid {
+                return decodeWaitStatus(status)
+            }
+        }
         return process.terminationStatus
     }
 
-    /// Waits for an already-terminated or cancelling `Process` to exit without leaking raw `waitUntilExit` calls.
-    public static func reap(_ process: Process) {
-        if process.processIdentifier > 0 && process.isRunning {
-            process.waitUntilExit()
+    /// Waits briefly for a terminating `Process` to exit without blocking indefinitely in `waitUntilExit()`.
+    public static func reap(_ process: Process, timeout: TimeInterval = 2.0) {
+        let pid = process.processIdentifier
+        guard pid > 0, process.isRunning else { return }
+        _ = waitForExitFlag(process, pid: pid, timeoutMs: Int(max(50, timeout * 1000)))
+        if process.isRunning && processExists(pid) {
+            var status: Int32 = 0
+            _ = Darwin.waitpid(pid, &status, WNOHANG)
         }
     }
 

@@ -12,10 +12,14 @@ struct LiveDaemonRoutingTests {
         struct CallRecord: Equatable, Sendable {
             let method: String
             let params: JSONValue?
+            let timeout: TimeInterval?
         }
         let available: Bool
         let sessions: [DaemonSessionSummary]
         let actDispatch: String
+        let actEffectOverride: String?
+        let actSettle: String
+        let forceMismatchedActionId: Bool
         let targetSetStatus: String?
         let targetSetUnverified: [String]
         let calls = Mutex<[CallRecord]>([])
@@ -24,12 +28,18 @@ struct LiveDaemonRoutingTests {
             available: Bool = true,
             sessions: [DaemonSessionSummary],
             actDispatch: String = "sent",
+            actEffectOverride: String? = nil,
+            actSettle: String = "stable",
+            forceMismatchedActionId: Bool = false,
             targetSetStatus: String? = "settled",
             targetSetUnverified: [String] = []
         ) {
             self.available = available
             self.sessions = sessions
             self.actDispatch = actDispatch
+            self.actEffectOverride = actEffectOverride
+            self.actSettle = actSettle
+            self.forceMismatchedActionId = forceMismatchedActionId
             self.targetSetStatus = targetSetStatus
             self.targetSetUnverified = targetSetUnverified
         }
@@ -37,12 +47,16 @@ struct LiveDaemonRoutingTests {
         func isAvailable() -> Bool { available }
 
         func listSessions(platform: FaberPlatform) throws -> [DaemonSessionSummary] {
-            calls.withLock { $0.append(CallRecord(method: "session.list", params: .object(["platform": .string(platform.rawValue)]))) }
+            calls.withLock { $0.append(CallRecord(method: "session.list", params: .object(["platform": .string(platform.rawValue)]), timeout: nil)) }
             return sessions.filter { $0.platform == platform.rawValue }
         }
 
         func call(_ method: String, params: JSONValue?) throws -> JSONValue {
-            calls.withLock { $0.append(CallRecord(method: method, params: params)) }
+            try call(method, params: params, timeout: nil)
+        }
+
+        func call(_ method: String, params: JSONValue?, timeout: TimeInterval?) throws -> JSONValue {
+            calls.withLock { $0.append(CallRecord(method: method, params: params, timeout: timeout)) }
             let sid = sessions.first?.session ?? "sess-1"
             switch method {
             case "target.set":
@@ -111,14 +125,29 @@ struct LiveDaemonRoutingTests {
                     "settle": .string("stable")
                 ])
             case "act":
+                var reqSession = sid
+                var reqEpoch: UInt64 = 1
+                var reqSnapshot = "snap-abc"
+                var reqActionId = "act-1"
+                if case .object(let p)? = params {
+                    if case .string(let s)? = p["session"] { reqSession = s }
+                    if case .unsigned(let e)? = p["epoch"] { reqEpoch = e }
+                    else if case .integer(let e)? = p["epoch"], e >= 0 { reqEpoch = UInt64(e) }
+                    if case .string(let snap)? = p["snapshot"] { reqSnapshot = snap }
+                    if case .string(let aid)? = p["actionId"] { reqActionId = aid }
+                }
+                if forceMismatchedActionId {
+                    reqActionId = "wrong-action-id"
+                }
+                let effect = actEffectOverride ?? (actDispatch == "rejected" ? "unverified" : "verified")
                 return .object([
-                    "session": .string(sid),
-                    "epoch": .unsigned(1),
-                    "snapshot": .string("snap-abc"),
-                    "actionId": .string("act-1"),
+                    "session": .string(reqSession),
+                    "epoch": .unsigned(reqEpoch),
+                    "snapshot": .string(reqSnapshot),
+                    "actionId": .string(reqActionId),
                     "dispatch": .string(actDispatch),
-                    "effect": .string(actDispatch == "rejected" ? "unverified" : "verified"),
-                    "settle": .string("stable")
+                    "effect": .string(effect),
+                    "settle": .string(actSettle)
                 ])
             case "session.stop":
                 return .object(["ok": .bool(true)])
@@ -365,6 +394,158 @@ struct LiveDaemonRoutingTests {
                 .axTree(platform: .windows, process: "notepad", title: "Doc", maxDepth: 4, device: nil, host: nil, port: nil, proxyJump: nil, allowHostWindow: false, json: true),
                 manager: manager, daemonClient: noSnapStub
             )
+        }
+    }
+
+    @Test("Wave 2 #3169 P1 polish: settle=timeout, physical: prefix, 30s RPC timeout, native thenInspect/refresh, and valid fallback hints")
+    func wave2LiveCommandsPolish() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-wave2-p1-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let manifestURL = try writeRouteManifest(in: root)
+        let manager = makeManager(in: root)
+
+        // P1 #1: dispatch=sent, effect=unverified, settle=timeout => ok=false, exitCode=1.
+        let webSess = DaemonSessionSummary(
+            session: "web-settle", targetId: "web", platform: "web", status: "running",
+            epoch: 1, snapshot: "snap-old", manifestPath: manifestURL.path, host: "local"
+        )
+        let timeoutStub = StubDaemonClient(sessions: [webSess], actDispatch: "sent", actEffectOverride: "unverified", actSettle: "timeout")
+        let timeoutOut = try LiveCommands.run(
+            .tap(platform: .web, x: 10, y: 10, target: nil, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
+            manager: manager, daemonClient: timeoutStub
+        )
+        #expect(timeoutOut.exitCode == 1)
+        let timeoutReceipt = try JSONDecoder().decode(LiveActionReceipt.self, from: Data(timeoutOut.stdout.utf8))
+        #expect(!timeoutReceipt.ok)
+        #expect(timeoutReceipt.detail.contains("settle=timeout"))
+
+        // Mismatched actionId fails closed via ActReceipt.outcome(for:).
+        let mismatchStub = StubDaemonClient(sessions: [webSess], forceMismatchedActionId: true)
+        let mismatchOut = try LiveCommands.run(
+            .tap(platform: .web, x: 10, y: 10, target: nil, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
+            manager: manager, daemonClient: mismatchStub
+        )
+        #expect(mismatchOut.exitCode == 1)
+
+        // P1 #3: physical: prefix matches stripped stored serials/endpoints/UDIDs, never emulators.
+        let androidPhys = DaemonSessionSummary(session: "and-1", targetId: "android", platform: "android", status: "running", epoch: 1, snapshot: "s", device: "HW-SERIAL-01", host: "local")
+        #expect(try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [androidPhys]), platform: .android, device: "physical:HW-SERIAL-01", host: "local").session == "and-1")
+        let harmonyPhys = DaemonSessionSummary(session: "har-1", targetId: "harmony", platform: "harmony", status: "running", epoch: 1, snapshot: "s", device: "198.51.100.10:5555", host: "local")
+        #expect(try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [harmonyPhys]), platform: .harmony, device: "physical:198.51.100.10:5555", host: "local").session == "har-1")
+        let iosPhys = DaemonSessionSummary(session: "ios-1", targetId: "ios", platform: "ios", status: "running", epoch: 1, snapshot: "s", device: "00008110-0011223344556677", host: "local")
+        #expect(try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [iosPhys]), platform: .ios, device: "physical:00008110-0011223344556677", host: "local").session == "ios-1")
+        let androidEmu = DaemonSessionSummary(session: "and-emu", targetId: "android", platform: "android", status: "running", epoch: 1, snapshot: "s", device: "emulator-5554", host: "local")
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [androidEmu]), platform: .android, device: "physical:emulator-5554", host: "local")
+        }
+        let harmonyEmu = DaemonSessionSummary(session: "har-emu", targetId: "harmony", platform: "harmony", status: "running", epoch: 1, snapshot: "s", device: "emulator:local", host: "local")
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [harmonyEmu]), platform: .harmony, device: "physical:emulator:local", host: "local")
+        }
+
+        // P1 #5: 30s wait & swipe propagate RPC timeout > 30s (45s for 35s action budget) and reject out-of-range durations.
+        let waitStub = StubDaemonClient(sessions: [webSess])
+        let waitOut = try LiveCommands.run(
+            .wait(platform: .web, milliseconds: 30_000, device: nil, host: "local", port: nil, proxyJump: nil, json: true),
+            manager: manager, daemonClient: waitStub
+        )
+        #expect(waitOut.exitCode == 0)
+        let waitCall = waitStub.calls.withLock { $0.last(where: { $0.method == "act" }) }
+        #expect((waitCall?.timeout ?? 0) >= 45.0)
+        if case .object(let p)? = waitCall?.params, case .unsigned(let t)? = p["timeoutMs"] {
+            #expect(t == 35_000)
+        } else if case .object(let p)? = waitCall?.params, case .integer(let t)? = p["timeoutMs"] {
+            #expect(t == 35_000)
+        } else {
+            Issue.record("expected wait timeoutMs=35000")
+        }
+
+        let swipeStub = StubDaemonClient(sessions: [webSess])
+        let swipeOut = try LiveCommands.run(
+            .swipe(platform: .web, x1: 10, y1: 10, x2: 10, y2: 200, durationMs: 30_000, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
+            manager: manager, daemonClient: swipeStub
+        )
+        #expect(swipeOut.exitCode == 0)
+        let swipeCall = swipeStub.calls.withLock { $0.last(where: { $0.method == "act" }) }
+        #expect((swipeCall?.timeout ?? 0) >= 45.0)
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.performAction(client: swipeStub, platform: .web, action: .wait(durationMs: 30_001), device: nil, host: "local")
+        }
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.performAction(client: swipeStub, platform: .web, action: .wait(durationMs: -1), device: nil, host: "local")
+        }
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.performAction(client: swipeStub, platform: .web, action: .swipe(x1: 0, y1: 0, x2: 10, y2: 10, durationMs: 30_001), device: nil, host: "local")
+        }
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.performAction(client: swipeStub, platform: .web, action: .swipe(x1: 0, y1: 0, x2: 10, y2: 10, durationMs: -5), device: nil, host: "local")
+        }
+
+        // P1 #6: Native actions refresh snapshot (do not reuse stale snap-old) and set thenInspect=true.
+        let macSess = DaemonSessionSummary(
+            session: "mac-1", targetId: "mac", platform: "macos", status: "running",
+            epoch: 2, snapshot: "snap-old", manifestPath: manifestURL.path, host: "local"
+        )
+        let macStub = StubDaemonClient(sessions: [macSess])
+        let macOut = try LiveCommands.run(
+            .tap(platform: .macos, x: 50, y: 50, target: nil, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
+            manager: manager, daemonClient: macStub
+        )
+        #expect(macOut.exitCode == 0)
+        let macInspect = macStub.calls.withLock { $0.first(where: { $0.method == "inspect" }) }
+        #expect(macInspect != nil)
+        let macAct = macStub.calls.withLock { $0.last(where: { $0.method == "act" }) }
+        if case .object(let p)? = macAct?.params {
+            #expect(p["snapshot"] == .string("snap-full"))
+            #expect(p["thenInspect"] == .bool(true))
+        } else {
+            Issue.record("expected macOS act payload with refreshed snapshot and thenInspect=true")
+        }
+
+        // P1 #7: Fallback recovery instructions emit valid CLI invocations.
+        let emptyStub = StubDaemonClient(sessions: [])
+        do {
+            _ = try LiveDaemonRouter.resolveSession(client: emptyStub, platform: .web, device: nil, host: "local")
+            Issue.record("expected missing web session error")
+        } catch {
+            #expect(error.localizedDescription.contains("faber target up --id <target> --url <url> --platform web"))
+        }
+        do {
+            _ = try LiveDaemonRouter.resolveSession(client: emptyStub, platform: .macos, device: nil, host: "local")
+            Issue.record("expected missing macos session error")
+        } catch {
+            #expect(error.localizedDescription.contains("faber target up --id <target> --platform macos"))
+        }
+        do {
+            _ = try LiveCommands.run(
+                .start(platform: .web, device: nil, posture: nil, host: nil, port: nil, proxyJump: nil, baseURL: nil, bundleId: nil, allowHostWindow: false, json: true),
+                manager: manager, daemonClient: emptyStub
+            )
+            Issue.record("expected live start refusal")
+        } catch {
+            #expect(error.localizedDescription.contains("faber target up --id <target> --url <url> --platform web"))
+        }
+        do {
+            _ = try LiveCommands.run(
+                .snapshot(platform: .web, outputPath: root.appendingPathComponent("out.png").path, theme: nil, waylandDisplay: nil, device: nil, host: nil, port: nil, proxyJump: nil, bundleId: nil, url: nil, repoPath: nil, allowHostWindow: false, verifyVisual: false, json: true),
+                manager: manager, daemonClient: emptyStub
+            )
+            Issue.record("expected live snapshot refusal")
+        } catch {
+            #expect(error.localizedDescription.contains("faber inspect --target <id>"))
+            #expect(!error.localizedDescription.contains("faber target inspect"))
+        }
+        do {
+            _ = try LiveCommands.run(
+                .flow(flowId: "f1", repoPath: root.path, platform: .web, outputDirectory: root.path, theme: nil, device: nil, host: nil, port: nil, proxyJump: nil, bundleId: nil, settleMs: nil, allowHostWindow: false, verifyVisual: false, json: true),
+                manager: manager, daemonClient: emptyStub
+            )
+            Issue.record("expected live flow refusal")
+        } catch {
+            #expect(!error.localizedDescription.contains("faber app run"))
+            #expect(error.localizedDescription.contains("faber app route"))
         }
     }
 

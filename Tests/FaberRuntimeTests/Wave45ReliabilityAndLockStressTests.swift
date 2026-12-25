@@ -131,6 +131,53 @@ struct Wave45ReliabilityAndLockStressTests {
         #expect(FileManager.default.fileExists(atPath: unrelated.path))
     }
 
+    @Test("SafeSubprocess.terminateAndReap and rapid PlaywrightBridge deinit never hang")
+    func terminateAndReapAndPlaywrightDeinitBounded() throws {
+        // 1. Unlaunched Process returns 0 immediately.
+        let unlaunched = Process()
+        #expect(SafeSubprocess.terminateAndReap(unlaunched, gracePeriod: 0.1) == 0)
+
+        // 2. Already-exited Process returns exit code without calling waitUntilExit().
+        let exited = Process()
+        exited.executableURL = URL(fileURLWithPath: "/bin/sh")
+        exited.arguments = ["-c", "exit 7"]
+        try exited.run()
+        let exitedDeadline = ContinuousClock.now + .seconds(2)
+        while exited.isRunning && ContinuousClock.now < exitedDeadline {
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        #expect(SafeSubprocess.terminateAndReap(exited, gracePeriod: 0.1) == 7)
+
+        // 3. Externally reaped Process (no remaining OS child) finishes strictly bounded without hanging.
+        let external = Process()
+        external.executableURL = URL(fileURLWithPath: "/bin/sh")
+        external.arguments = ["-c", "exit 42"]
+        try external.run()
+        let externalPID = external.processIdentifier
+        var waitStatus: Int32 = 0
+        #expect(waitpid(externalPID, &waitStatus, 0) == externalPID)
+        let extStart = ContinuousClock.now
+        let extCode = SafeSubprocess.terminateAndReap(external, gracePeriod: 0.1)
+        #expect(extStart.duration(to: .now) < .seconds(2))
+        #expect(kill(externalPID, 0) == -1 && errno == ESRCH)
+        #expect([0, 42, -1].contains(extCode))
+
+        // 4. Rapid repeated PlaywrightBridge init/deinit with exiting & sleeping helpers never hangs.
+        let start = ContinuousClock.now
+        for idx in 0..<12 {
+            let cmd = idx.isMultiple(of: 2) ? "exit 0" : "sleep 30"
+            let bridge = try PlaywrightBridge(
+                launch: PlaywrightBridge.Launch(
+                    executable: "/bin/sh",
+                    arguments: ["-c", cmd],
+                    environment: [:]
+                )
+            )
+            withExtendedLifetime(bridge) {}
+        }
+        #expect(start.duration(to: .now) < .seconds(8))
+    }
+
     @Test("Gate #7: Concurrent RunnerProfileRegistry.setProfile preserves all updates with mode 0600")
     func runnerProfileConcurrentStress() async throws {
         let dir = try makeTempDir("runner-stress")

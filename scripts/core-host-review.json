@@ -110,9 +110,9 @@
     "sha256": "a63f3bcd11f7f6203ead8e1243fab4d540bf47e711361882f508e9a91be1d25a"
   },
   "Sources/FaberCLI/LiveCommands.swift": {
-    "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors via MobileDeviceSelector before GuestScheduler admission, passes pre-stop session context to reconcileLiveStop, and renders receipts (#3182).",
+    "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors (including physical: matching against stripped daemon identities), verifies ActReceipt.outcome(for:), refreshes/persists snapshots, propagates >30s RPC timeouts for bounded swipe/wait, and emits valid CLI fallback hints (#3169/#3218).",
     "role": "adapter",
-    "sha256": "49e97620559807309e1742ab0dcbd43b5548a7c5fc5783d6c0a5317ba2063b81"
+    "sha256": "c03dcffc0b2d2c93459fbc6990290bef398a6da2e4e1d00a85d5135ade1a34c1"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -475,9 +475,9 @@
     "sha256": "109475f73cf9c964ccb11678d919801f0a0cd887c7021db78ee687947e2a2358"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, skipping emulator posture probe for physical mobile sessions (#3182), and Bug G foreground/launchError wire fields + throttled background refresh (#3219).",
+    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, skipping emulator posture probe for physical mobile sessions (#3182), Bug G foreground/launchError wire fields + throttled background refresh (#3219), and populating web session host in withInspectionPolicy for session.list (#3169/#3218).",
     "role": "adapter",
-    "sha256": "d51e3b5691c63ea5856cff5f6ea31dfceb0a217255337037d4a2a6963d844cc1"
+    "sha256": "fd400a15405b58f18a5804723b8b429640a7942ff87112ce089bcd0b2da00a0a"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -640,9 +640,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Session binding; rejects 'local' bare-metal SSH override, fails closed on physical iOS CoreDevice discovery errors/ambiguity, and canonicalizes physical mobile selectors (#3182).",
+    "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218).",
     "role": "adapter",
-    "sha256": "4dbdadb3f0e8271db2d92d29bfd9f1c74b75f4c080a558e82f4f701e989d0a0d"
+    "sha256": "4381ac0b91188171ee722538ecff885705f553f947f40e8a235fedb66b700251"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1540,9 +1540,9 @@
     "sha256": "b9d1506a40f90b8765c0877fc32acbd818925af80f12f7ca51af6efaa1c88639"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
-    "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout with SIGTERM->SIGKILL escalation and reaping, redacted stderrTail, and SafeSubprocessToolchainRunner host adapter.",
+    "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",
     "role": "adapter",
-    "sha256": "b0dccceea08e4ac7f585abbb58d077e96e184f1c843f49b9cb9c03cabef443c5"
+    "sha256": "07004e8e57e903362b8b0563c1a8292be2ffd92eefe6a52f01cd0a9748416638"
   },
   "Sources/FaberProtocol/SecretRedactor.swift": {
     "reason": "Runs native regular expressions with the Rust pattern and replacement table, then takes the Rust UTF-8 prefix.",
@@ -1730,9 +1730,9 @@
     "sha256": "e7b8460c191d4895ec7c58ac04694971fd2a9187c47be77a97f5eb0ee40c8c8b"
   },
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
-    "reason": "Browser process and script transport. Rust validates scale, engine selection and session state.",
+    "reason": "Browser process and script transport with bounded deinit teardown and per-action RPC timeout propagation for long swipe/wait durations (#3218).",
     "role": "adapter",
-    "sha256": "3bc665aac9c96cf0322c1f3d66e0e5e5bcd4b105957424c84e2f7d84601d3e74"
+    "sha256": "c7d640debfff582663c38125ccf09d5a51b384893770ec06434c089cb6a37931"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",
@@ -1745,9 +1745,9 @@
     "sha256": "a219996de20915fb1902dd399b8eab0ec5126f857aaaa43cdcce9aff892267bd"
   },
   "Sources/FaberRuntime/Drivers/W3CWebDriverClient.swift": {
-    "reason": "Brackets captures with DOM measurements and verifies paired screenshots for occluded Safari.",
+    "reason": "Brackets captures with DOM measurements, verifies paired screenshots for occluded Safari, and exposes performPointerSwipe with per-request HTTP timeout override (#3169/#3218).",
     "role": "adapter",
-    "sha256": "a4463af0ddb74338b250682157bf34d2f50731e083cb3bf3ca5c8a35ea5449fd"
+    "sha256": "a0b24dd6d2bf81af148bb63b39c9155cece189e18fb689f4b80fa4fb73940330"
   },
   "Sources/FaberRuntime/Drivers/WebControlPlane.swift": {
     "reason": "Executes Rust browser workflow steps and transfers typed themes through driver navigation. Projects the new epoch and clears obsolete snapshots after success.",
