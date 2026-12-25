@@ -23,10 +23,139 @@ final class NativeObservations: Sendable {
         let px: [Int]
     }
 
+    struct SessionForegroundState: Sendable {
+        let expectedApp: String?
+        let foregroundApp: String?
+        let foregroundWindowTitle: String?
+        let launchError: String?
+        let updatedAt: ContinuousClock.Instant
+    }
+
     private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex)]>([:])
     private let tails = Mutex<[String: Tail]>([:])
     private let sceneReports = Mutex<[String: NativeSceneReport]>([:])
     private let persistBuffers = Mutex<[String: PersistBuffer]>([:])
+    private let foregroundStates = Mutex<[String: SessionForegroundState]>([:])
+
+    func foregroundState(for sessionId: String) -> SessionForegroundState? {
+        foregroundStates.withLock { $0[sessionId] }
+    }
+
+    func recordForegroundObservation(
+        sessionId: String,
+        expectedApp: String?,
+        foregroundApp: String?,
+        foregroundWindowTitle: String?,
+        launchError: String? = nil
+    ) {
+        foregroundStates.withLock { map in
+            let prior = map[sessionId]
+            map[sessionId] = SessionForegroundState(
+                expectedApp: Self.nonEmpty(expectedApp) ?? prior?.expectedApp,
+                foregroundApp: Self.nonEmpty(foregroundApp),
+                foregroundWindowTitle: Self.nonEmpty(foregroundWindowTitle),
+                launchError: Self.nonEmpty(launchError) ?? prior?.launchError,
+                updatedAt: ContinuousClock.now
+            )
+        }
+    }
+
+    /// Best-effort throttled foreground query used during background live previews
+    /// on targets where `autoInspection == false` (Windows `ssh-win-agent` and bare-metal Linux).
+    func refreshForegroundIfStale(_ live: LiveSession, minInterval: Duration = .seconds(10)) {
+        guard live.platform == .windows || live.platform == .linux,
+              let desktopDriver = driver(live) as? DesktopObservationDriver else {
+            return
+        }
+        let now = ContinuousClock.now
+        let isFresh = foregroundStates.withLock { map -> Bool in
+            guard let existing = map[live.sessionId] else { return false }
+            return existing.updatedAt.duration(to: now) < minInterval
+        }
+        guard !isFresh else { return }
+        if let info = desktopDriver.foregroundWindowInfo(live) {
+            recordForegroundObservation(
+                sessionId: live.sessionId,
+                expectedApp: Self.expectedApp(from: live),
+                foregroundApp: info.foregroundApp,
+                foregroundWindowTitle: info.foregroundWindowTitle,
+                launchError: Self.launchError(from: live)
+            )
+        } else {
+            // Preserve prior values on transient failure while still throttling retries.
+            foregroundStates.withLock { map in
+                let prior = map[live.sessionId]
+                map[live.sessionId] = SessionForegroundState(
+                    expectedApp: prior?.expectedApp ?? Self.expectedApp(from: live),
+                    foregroundApp: prior?.foregroundApp,
+                    foregroundWindowTitle: prior?.foregroundWindowTitle,
+                    launchError: prior?.launchError ?? Self.launchError(from: live),
+                    updatedAt: now
+                )
+            }
+        }
+    }
+
+    static func nonEmpty(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    static func expectedApp(from live: LiveSession) -> String? {
+        nonEmpty(live.metadata["bundleId"])
+            ?? nonEmpty(live.metadata["process"])
+            ?? nonEmpty(live.metadata["app"])
+    }
+
+    static func launchError(from live: LiveSession) -> String? {
+        nonEmpty(live.metadata["launchError"])
+            ?? nonEmpty(live.metadata["linuxLaunchError"])
+    }
+
+    static func extractForeground(
+        from nodes: [InspectNode],
+        evidence: NativeObservationMetadata?,
+        platform: FaberPlatform
+    ) -> (app: String?, windowTitle: String?) {
+        let ignored: Set<String> = [
+            "desktop", "taskbar", "program manager", "explorer", "finder", "dock",
+            "window server", "gnome shell", "plasmashell", "shell", "start", "search",
+            "notification center", "system tray", "control center", "untitled",
+        ]
+        func clean(_ raw: String?) -> String? {
+            guard let value = nonEmpty(raw), !ignored.contains(value.lowercased()) else { return nil }
+            return value
+        }
+
+        var app: String?
+        var windowTitle: String?
+
+        if platform == .macos, let identity = evidence?.processIdentity {
+            let meta = MacOSLiveAdapter.foregroundMetadata(from: identity)
+            app = clean(meta.app)
+            windowTitle = clean(meta.windowTitle)
+        }
+
+        let appRoles: Set<String> = ["application", "axapplication", "app"]
+        let windowRoles: Set<String> = ["window", "axwindow", "frame", "dialog"]
+
+        let rootNodes = nodes.filter { $0.parentRef == nil }
+        for node in rootNodes + nodes {
+            let role = node.role.lowercased().filter(\.isLetter)
+            if app == nil && appRoles.contains(role), let name = clean(node.name) {
+                app = name
+            }
+            if windowTitle == nil && windowRoles.contains(role), let name = clean(node.name) {
+                windowTitle = name
+            }
+            if app != nil && windowTitle != nil {
+                break
+            }
+        }
+        return (app, windowTitle)
+    }
 
     func takePersistBuffer(session: String, snapshot: String) -> PersistBuffer? {
         persistBuffers.withLock { $0.removeValue(forKey: "\(session)|\(snapshot)") }
@@ -97,6 +226,7 @@ final class NativeObservations: Sendable {
         bindings.withLock { $0[live.sessionId] = nil }
         tails.withLock { $0[live.sessionId] = nil }
         sceneReports.withLock { $0[live.sessionId] = nil }
+        foregroundStates.withLock { $0[live.sessionId] = nil }
         if live.platform == .macos,
            live.metadata["cleanQuitOnClose"] == "1",
            let desktopDriver = driver(live) as? DesktopObservationDriver {
@@ -264,11 +394,26 @@ final class NativeObservations: Sendable {
         let consistency: InspectObservation.Consistency = sample.bracketed
             ? .bracketed
             : (request.mode == "fast" ? .instrumented : .unstable)
+        let expected = Self.expectedApp(from: live)
+        let extractedFG = Self.extractForeground(from: sample.nodes, evidence: sample.evidence, platform: platform)
+        let fgApp = extractedFG.app ?? Self.nonEmpty(live.metadata["foregroundApp"])
+        let fgTitle = extractedFG.windowTitle ?? Self.nonEmpty(live.metadata["foregroundWindowTitle"])
+        let launchErr = Self.launchError(from: live)
+        if fgApp != nil || fgTitle != nil || launchErr != nil || expected != nil {
+            recordForegroundObservation(
+                sessionId: live.sessionId,
+                expectedApp: expected,
+                foregroundApp: fgApp,
+                foregroundWindowTitle: fgTitle,
+                launchError: launchErr
+            )
+        }
         let result = try InspectObservation(session: request.session, epoch: request.epoch, snapshot: snapshotId,
             revision: revision, platform: platform, routeObserved: sample.routeObserved, frame: frame, nodes: nodes,
             consistency: consistency, settle: sample.stable ? .stable : .timeout,
             viewport: AgentRect(x: 0, y: 0, width: Double(px[0]) / scale, height: Double(px[1]) / scale),
-            skewBoundMs: sample.bracketed ? sample.skewMs : nil, logs: page)
+            skewBoundMs: sample.bracketed ? sample.skewMs : nil, logs: page,
+            expectedApp: expected, foregroundApp: fgApp, foregroundWindowTitle: fgTitle, launchError: launchErr)
         persistBuffers.withLock { map in
             if map.count > 16 { map.removeAll(keepingCapacity: true) }
             map["\(request.session)|\(snapshotId)"] = PersistBuffer(

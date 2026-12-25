@@ -598,5 +598,176 @@ struct FilmstripAndErrorUXTests {
             vm.targets[idx].bindSession("s-win-2")
         }
         #expect(vm.targetState(id: "windows")?.appMismatchMessage == nil)
+        #expect(vm.targetState(id: "windows")?.lastError == nil)
+    }
+
+    // MARK: - Follow-Up Wave 1: Daemon-Side Bug G Fields & #3213 P1 Polish
+
+    @Test("Wave 1: DaemonSessionSummary and InspectObservation wire fields are backward-compatible and drive Bug G when autoInspection is false")
+    func daemonBugGWireFieldsAndNoAutoInspect() async throws {
+        // Backward-compatible decode without the 4 new optional fields.
+        let legacySummaryJSON = Data(#"{"session":"s1","targetId":"windows","platform":"windows","epoch":1}"#.utf8)
+        let legacySummary = try JSONDecoder().decode(DaemonSessionSummary.self, from: legacySummaryJSON)
+        #expect(legacySummary.expectedApp == nil)
+        #expect(legacySummary.foregroundApp == nil)
+        #expect(legacySummary.foregroundWindowTitle == nil)
+        #expect(legacySummary.launchError == nil)
+
+        // Round-trip with all 4 fields populated on InspectObservation (strictFields decoder).
+        let enrichedObs = try InspectObservation(
+            session: "s-win",
+            epoch: 1,
+            snapshot: "p1",
+            revision: 1,
+            platform: .windows,
+            frame: InspectFrame(clean: .init(image: "/tmp/a.png", px: [100, 100]), unit: .dip, toPx: [1, 0, 0, 1, 0, 0], captureKind: .sampledPreview),
+            nodes: [],
+            consistency: .bracketed,
+            settle: .stable,
+            skewBoundMs: 5,
+            expectedApp: "dist/Claviger.exe",
+            foregroundApp: "Mochie",
+            foregroundWindowTitle: "Mochie Studio",
+            launchError: "Executable not found"
+        )
+        let obsData = try JSONEncoder().encode(enrichedObs)
+        let decodedObs = try JSONDecoder().decode(InspectObservation.self, from: obsData)
+        #expect(decodedObs.expectedApp == "dist/Claviger.exe")
+        #expect(decodedObs.foregroundApp == "Mochie")
+        #expect(decodedObs.foregroundWindowTitle == "Mochie Studio")
+        #expect(decodedObs.launchError == "Executable not found")
+
+        // Direct daemon foreground fields catch wrong app even with autoInspection == false and NO InspectObservation.
+        let bridge = FilmstripTestDaemonBridge()
+        let (vm, manifestURL, cleanup) = try makeViewModel(yaml: multiPlatformYAML(), bridge: bridge)
+        defer { cleanup() }
+
+        bridge.sessions = [
+            DaemonSessionSummary(
+                session: "s-win",
+                targetId: "windows",
+                platform: "windows",
+                status: "running",
+                captureKind: .sampledPreview,
+                epoch: 1,
+                manifestPath: manifestURL.path,
+                autoInspection: false,
+                host: "win-runner",
+                expectedApp: "dist/Claviger.exe",
+                foregroundApp: "Mochie",
+                foregroundWindowTitle: "Mochie — Main"
+            ),
+        ]
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: false)
+        #expect(vm.targetState(id: "windows")?.autoInspection == false)
+        #expect(vm.targetState(id: "windows")?.statusWord == .issues)
+        #expect(vm.targetState(id: "windows")?.appMismatchMessage == "Expected Claviger (dist/Claviger.exe), but captured desktop shows Mochie — launch Claviger on win-runner")
+
+        // Already-bound session (action == .keep) updates foreground mismatch live and clears when matching app returns.
+        bridge.sessions = [
+            DaemonSessionSummary(
+                session: "s-win",
+                targetId: "windows",
+                platform: "windows",
+                status: "running",
+                captureKind: .sampledPreview,
+                epoch: 1,
+                manifestPath: manifestURL.path,
+                autoInspection: false,
+                host: "win-runner",
+                expectedApp: "dist/Claviger.exe",
+                foregroundApp: "Claviger",
+                foregroundWindowTitle: "Claviger — Vault"
+            ),
+        ]
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: true)
+        #expect(vm.targetState(id: "windows")?.appMismatchMessage == nil)
+        #expect(vm.targetState(id: "windows")?.lastError == nil)
+        #expect(vm.targetState(id: "windows")?.statusWord == .sampled)
+
+        // Daemon launchError sets Issues and survives fresh media frames until cleared.
+        bridge.sessions = [
+            DaemonSessionSummary(
+                session: "s-win",
+                targetId: "windows",
+                platform: "windows",
+                status: "running",
+                captureKind: .sampledPreview,
+                epoch: 1,
+                manifestPath: manifestURL.path,
+                autoInspection: false,
+                host: "win-runner",
+                expectedApp: "dist/Claviger.exe",
+                foregroundApp: "Claviger",
+                launchError: "App crashed on launch (exit 0xc000027b)"
+            ),
+        ]
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: true)
+        #expect(vm.targetState(id: "windows")?.statusWord == .issues)
+        #expect(vm.targetState(id: "windows")?.lastError == "App crashed on launch (exit 0xc000027b)")
+        vm.ingestMediaFrame(try makeFrame(sessionId: "s-win", generation: 1, seq: 9))
+        #expect(vm.targetState(id: "windows")?.lastError == "App crashed on launch (exit 0xc000027b)")
+    }
+
+    @Test("Wave 1 (#3213 P1): Skip suspended auto-subscribe, continue stopAllForeignSessions, clear lastError on rebind, and check media error before desktop command failed")
+    func wave1PolishFixes() async throws {
+        // 1. Suspended sessions are skipped during auto-subscribe.
+        let bridge = FilmstripTestDaemonBridge()
+        let (vm, manifestURL, cleanup) = try makeViewModel(yaml: multiPlatformYAML(), bridge: bridge)
+        defer { cleanup() }
+
+        bridge.sessions = [
+            DaemonSessionSummary(session: "s-mac", targetId: "macos", platform: "macos", status: "suspended", epoch: 1, manifestPath: manifestURL.path),
+            DaemonSessionSummary(session: "s-web", targetId: "web", platform: "web", status: "running", epoch: 1, manifestPath: manifestURL.path),
+        ]
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: false)
+        #expect(bridge.subscriptions == ["s-web"])
+
+        // 2. Rebinding a fresh session clears stale lastError alongside appMismatchMessage / launchError
+        //    without erasing unrelated errors preserved across initial attach.
+        let idx = try #require(vm.targets.firstIndex(where: { $0.id == "web" }))
+        vm.targets[idx].appMismatchMessage = "Expected Claviger (Claviger.app), but captured desktop shows Mochie — launch Claviger on local"
+        vm.targets[idx].lastError = vm.targets[idx].appMismatchMessage
+        vm.targets[idx].bindSession("s-web-2")
+        #expect(vm.targets[idx].appMismatchMessage == nil)
+        #expect(vm.targets[idx].lastError == nil)
+        vm.targets[idx].launchError = "Launch failed (exit 1)"
+        vm.targets[idx].lastError = vm.targets[idx].launchError
+        vm.targets[idx].bindSession("s-web-3")
+        #expect(vm.targets[idx].launchError == nil)
+        #expect(vm.targets[idx].lastError == nil)
+
+        // 3. stopAllForeignSessions continues past a session that vanished during refresh.
+        let otherManifest = manifestURL.deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("other/faber.yaml").path
+        bridge.sessions = [
+            DaemonSessionSummary(session: "f1", targetId: "macos", platform: "macos", status: "running", epoch: 1, manifestPath: otherManifest),
+            DaemonSessionSummary(session: "f2", targetId: "windows", platform: "windows", status: "running", epoch: 1, manifestPath: otherManifest),
+            DaemonSessionSummary(session: "f3", targetId: "ios", platform: "ios", status: "running", epoch: 1, manifestPath: otherManifest),
+        ]
+        bridge.onStopSession = { stoppedId in
+            if stoppedId == "f1" {
+                bridge.sessions.removeAll { $0.session == "f2" }
+            }
+        }
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: true)
+        #expect(vm.foreignProjectSessions.map(\.session) == ["f1", "f2", "f3"])
+        await vm.stopAllForeignSessions()
+        #expect(bridge.stoppedSessions == ["f1", "f3"])
+        #expect(vm.foreignProjectSessions.isEmpty)
+
+        // 4. Media error substring takes precedence over "desktop guest command failed".
+        #expect(WorkbenchViewModel.shouldAutoClearOnFreshFrame(
+            error: "Media frame capture failed: desktop guest command failed (exit 1)",
+            mediaError: nil,
+            linuxRefreshError: nil,
+            appMismatchMessage: nil
+        ) == true)
+        #expect(WorkbenchViewModel.shouldAutoClearOnFreshFrame(
+            error: "Desktop guest command failed (exit 1)",
+            mediaError: nil,
+            linuxRefreshError: nil,
+            appMismatchMessage: nil
+        ) == false)
     }
 }

@@ -926,6 +926,38 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
     }
 
+    /// Best-effort foreground app/window query for live preview sessions where `autoInspection == false`.
+    /// Returns `nil` when unsupported or unreachable so callers never interrupt video preview streaming.
+    public func foregroundWindowInfo(
+        _ session: LiveSession
+    ) -> (foregroundApp: String?, foregroundWindowTitle: String?)? {
+        switch session.platform {
+        case .windows:
+            guard session.metadata["transport"] == "ssh-win-agent" else { return nil }
+            if let endpoint = try? windowsWarmEndpoint(for: session),
+               let (resp, _) = try? windowsWarmPool.call(endpoint: endpoint, method: "foreground", timeout: 3.0, mutating: false),
+               let obj = resp.result?.objectValue {
+                let rawApp = obj["foregroundApp"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawTitle = obj["foregroundWindowTitle"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return ((rawApp?.isEmpty == false) ? rawApp : nil, (rawTitle?.isEmpty == false) ? rawTitle : nil)
+            }
+            guard let info = try? WindowsLiveAdapter(executor: executor).foregroundWindow(session: session),
+                  info.ok else {
+                return nil
+            }
+            let rawApp = info.foregroundApp?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawTitle = info.foregroundWindowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return ((rawApp?.isEmpty == false) ? rawApp : nil, (rawTitle?.isEmpty == false) ? rawTitle : nil)
+        case .linux:
+            guard let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) else {
+                return nil
+            }
+            return try? LinuxLiveAdapter(executor: executor).foregroundWindow(host: host)
+        default:
+            return nil
+        }
+    }
+
     private func unsupported(_ session: LiveSession) -> LiveRuntimeError {
         .adapterNotImplemented(platform: session.platform, note: "Not a desktop session.")
     }

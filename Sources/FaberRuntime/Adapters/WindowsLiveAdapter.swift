@@ -14,6 +14,8 @@ public struct WindowsHealthStatus: Codable, Equatable, Hashable, Sendable {
     public let dotnetVersion: String
     public let powershellVersion: String?
     public let hostname: String?
+    public let foregroundApp: String?
+    public let foregroundWindowTitle: String?
 
     public init(
         ok: Bool = true,
@@ -24,7 +26,9 @@ public struct WindowsHealthStatus: Codable, Equatable, Hashable, Sendable {
         theme: String,
         dotnetVersion: String,
         powershellVersion: String? = nil,
-        hostname: String? = nil
+        hostname: String? = nil,
+        foregroundApp: String? = nil,
+        foregroundWindowTitle: String? = nil
     ) {
         self.ok = ok
         self.agentVersion = agentVersion
@@ -35,6 +39,21 @@ public struct WindowsHealthStatus: Codable, Equatable, Hashable, Sendable {
         self.dotnetVersion = dotnetVersion
         self.powershellVersion = powershellVersion
         self.hostname = hostname
+        self.foregroundApp = foregroundApp
+        self.foregroundWindowTitle = foregroundWindowTitle
+    }
+}
+
+/// Foreground process/window identity reported by `faber-win-agent.ps1 foreground`.
+public struct WindowsForegroundInfo: Codable, Equatable, Hashable, Sendable {
+    public let ok: Bool
+    public let foregroundApp: String?
+    public let foregroundWindowTitle: String?
+
+    public init(ok: Bool = true, foregroundApp: String? = nil, foregroundWindowTitle: String? = nil) {
+        self.ok = ok
+        self.foregroundApp = foregroundApp
+        self.foregroundWindowTitle = foregroundWindowTitle
     }
 }
 
@@ -256,21 +275,26 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - LiveSurfaceAdapter Lifecycle
 
+    private struct LifecycleReply: Decodable {
+        let ok: Bool
+        let action: String
+        let session: String
+        let foregroundApp: String?
+        let foregroundWindowTitle: String?
+    }
+
     // A successful SSH exit only proves the process returned. Bind both
     // lifecycle acknowledgements to the requested operation and session.
-    private func requireLifecycleReply(_ spec: RuntimeCommandSpec, action: String, session: String) throws {
-        struct Reply: Decodable {
-            let ok: Bool
-            let action: String
-            let session: String
-        }
+    @discardableResult
+    private func requireLifecycleReply(_ spec: RuntimeCommandSpec, action: String, session: String) throws -> LifecycleReply {
         let output = try executor.executeChecked(spec)
         let payload = Self.extractJSONPayload(from: output.stdout)
-        let reply = try? JSONDecoder().decode(Reply.self, from: payload)
-        guard AdapterWorkflow.driverContext(known: reply != nil, matching: reply?.session == session,
-                                            observed: reply?.action == action, ready: reply?.ok == true) else {
+        let reply = try? JSONDecoder().decode(LifecycleReply.self, from: payload)
+        guard let reply, AdapterWorkflow.driverContext(known: true, matching: reply.session == session,
+                                                       observed: reply.action == action, ready: reply.ok == true) else {
             throw LiveRuntimeError.ioFailed("Windows agent did not confirm \(action) for this session.")
         }
+        return reply
     }
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
@@ -318,7 +342,7 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             port: sshSpec?.port,
             proxyJump: sshSpec?.proxyJump
         )
-        try requireLifecycleReply(startSpec, action: "start", session: sessionId)
+        let startReply = try requireLifecycleReply(startSpec, action: "start", session: sessionId)
 
         var metadata: [String: String] = [
             "transport": "ssh-win-agent",
@@ -327,6 +351,12 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
             "viewportHeight": "\(height)",
             "startCommand": startSpec.displayString,
         ]
+        if let fgApp = startReply.foregroundApp?.trimmingCharacters(in: .whitespacesAndNewlines), !fgApp.isEmpty {
+            metadata["foregroundApp"] = fgApp
+        }
+        if let fgTitle = startReply.foregroundWindowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !fgTitle.isEmpty {
+            metadata["foregroundWindowTitle"] = fgTitle
+        }
         if let managedPID {
             metadata["vmPID"] = String(managedPID)
             metadata["vmName"] = managed?.vmName
@@ -845,6 +875,39 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
     }
 
     // MARK: - Response Parsing Helpers (Public for Unit Tests)
+
+    public func buildForegroundCommand(
+        host: String?,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> RuntimeCommandSpec {
+        try buildAgentCommand(args: ["foreground"], host: host, port: port, proxyJump: proxyJump)
+    }
+
+    public func foregroundWindow(session: LiveSession) throws -> WindowsForegroundInfo {
+        let conn = try connectionParams(from: session)
+        return try foregroundWindow(host: conn.host, port: conn.port, proxyJump: conn.proxyJump)
+    }
+
+    public func foregroundWindow(
+        host: String?,
+        port: Int? = nil,
+        proxyJump: String? = nil
+    ) throws -> WindowsForegroundInfo {
+        let spec = try buildForegroundCommand(host: host, port: port, proxyJump: proxyJump)
+        let out = try executor.executeChecked(spec)
+        return try Self.parseForegroundJSON(out.stdout)
+    }
+
+    /// Parses JSON stdout from `faber-win-agent.ps1 foreground`.
+    public static func parseForegroundJSON(_ data: Data) throws -> WindowsForegroundInfo {
+        let jsonData = extractJSONPayload(from: data)
+        do {
+            return try JSONDecoder().decode(WindowsForegroundInfo.self, from: jsonData)
+        } catch {
+            throw LiveRuntimeError.ioFailed("Failed to parse Windows foreground JSON: \(error.localizedDescription)")
+        }
+    }
 
     /// Parses JSON stdout from `faber-win-agent.ps1 health` (tolerant of leading/trailing whitespace or BOM).
     public static func parseHealthJSON(_ data: Data) throws -> WindowsHealthStatus {

@@ -323,4 +323,61 @@ struct NativeObservationTests {
         #expect(report.incomparableReasons.contains(.unverifiedCleanLaunch))
         #expect(!report.isPass)
     }
+
+    @Test("Wave 1: NativeObservations extracts foreground app/title across platforms and ignores desktop chrome")
+    func extractForegroundMetadataAcrossPlatforms() throws {
+        let chromeNode = InspectNode(
+            ref: "@e1",
+            role: "window",
+            name: "Program Manager",
+            bounds: try AgentRect(x: 0, y: 0, width: 1920, height: 1080),
+            interactive: false,
+            enabled: true
+        )
+        let appNode = InspectNode(
+            ref: "@e2",
+            role: "application",
+            name: "Mochie",
+            bounds: try AgentRect(x: 0, y: 0, width: 1280, height: 720),
+            interactive: false,
+            enabled: true
+        )
+        let winNode = InspectNode(
+            ref: "@e3",
+            role: "window",
+            name: "Mochie — Studio",
+            bounds: try AgentRect(x: 0, y: 0, width: 1280, height: 720),
+            interactive: false,
+            enabled: true
+        )
+        let winFG = NativeObservations.extractForeground(
+            from: [chromeNode, appNode, winNode],
+            evidence: nil,
+            platform: .windows
+        )
+        #expect(winFG.app == "Mochie")
+        #expect(winFG.windowTitle == "Mochie — Studio")
+
+        // When macOS identity says another app is frontmost, never attribute target bundleId as foregroundApp.
+        let occludedEvidence = NativeObservationMetadata(
+            processIdentity: GuestProcessIdentity(
+                bundleIdentifier: "com.lixiaolai.claviger",
+                pid: 42,
+                launchGeneration: "g1",
+                executablePath: "/Applications/Claviger.app/Contents/MacOS/Claviger",
+                binarySHA256: String(repeating: "b", count: 64),
+                isFrontmost: false,
+                foregroundWindowTitle: "Mochie",
+                foregroundWindowOwnerPID: 99,
+                foregroundWindowID: 7
+            )
+        )
+        let macFG = NativeObservations.extractForeground(
+            from: [chromeNode],
+            evidence: occludedEvidence,
+            platform: .macos
+        )
+        #expect(macFG.app == nil)
+        #expect(macFG.windowTitle == "Mochie")
+    }
 }

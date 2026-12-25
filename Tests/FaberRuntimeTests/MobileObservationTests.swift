@@ -1046,4 +1046,72 @@ extension MobileObservationTests {
         #expect(countSession.hiddenCount == 2)
         countSession.stop()
     }
+
+    @Test("Wave 1 (#3179): WatchSession unifies state and hideNowCapturingState reads priorFailure atomically")
+    func watchSessionUnifiedStateSnapshot() {
+        let winState = Mutex(1)
+        let hideResult = Mutex(false)
+        let events = Mutex<[HarmonyOSWindowHider.HideOutcome]>([])
+        let bridge = HarmonyOSWindowHider.SystemBridge(
+            currentProcessIdentifier: { 9001 },
+            isProcessAlive: { _ in true },
+            isAccessibilityTrusted: { true },
+            onscreenWindowCount: { _ in winState.withLock { $0 } },
+            setApplicationHidden: { _ in hideResult.withLock { $0 } },
+            sleep: { _ in }
+        )
+        let session = HarmonyOSWindowHider.WatchSession(
+            pid: 4242,
+            timeout: 1.0,
+            pollInterval: 0.05,
+            keepWatching: true,
+            onOutcome: { o in events.withLock { $0.append(o) } },
+            bridge: bridge
+        )
+        // First failure recorded and emitted once.
+        let first = session.hideNowCapturingState()
+        #expect(first.immediate == .axHideFailed)
+        #expect(session.lastFailureOutcome == .axHideFailed)
+        let second = session.hideNowCapturingState()
+        #expect(second.priorFailure == .axHideFailed)
+        #expect(second.immediate == .axHideFailed)
+        #expect(events.withLock { $0.filter { $0 == .axHideFailed }.count } == 1)
+
+        // Transitioning to 0 windows without verified hide preserves priorFailure atomically.
+        winState.withLock { $0 = 0 }
+        let third = session.hideNowCapturingState()
+        #expect(third.priorFailure == .axHideFailed)
+        #expect(third.immediate == .alreadyHidden)
+        #expect(session.lastFailureOutcome == .axHideFailed)
+        #expect(session.lastOutcome == .axHideFailed)
+
+        // Once a window appears and hides cleanly, state clears failure and increments hiddenCount.
+        winState.withLock { $0 = 1 }
+        hideResult.withLock { $0 = true }
+        let calls = Mutex(0)
+        let clearBridge = HarmonyOSWindowHider.SystemBridge(
+            currentProcessIdentifier: { 9001 },
+            isProcessAlive: { _ in true },
+            isAccessibilityTrusted: { true },
+            onscreenWindowCount: { _ in calls.withLock { n in n += 1; return n == 1 ? 1 : 0 } },
+            setApplicationHidden: { _ in true },
+            sleep: { _ in }
+        )
+        let clearSession = HarmonyOSWindowHider.WatchSession(
+            pid: 4242,
+            timeout: 1.0,
+            pollInterval: 0.05,
+            keepWatching: false,
+            bridge: clearBridge
+        )
+        for _ in 0..<40 {
+            if clearSession.hiddenCount >= 1 { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        #expect(clearSession.hiddenCount == 1)
+        #expect(clearSession.lastFailureOutcome == nil)
+        #expect(clearSession.lastOutcome == .hidden)
+        session.stop()
+        clearSession.stop()
+    }
 }

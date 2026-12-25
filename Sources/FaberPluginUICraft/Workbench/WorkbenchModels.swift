@@ -281,6 +281,10 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var mediaTicket: UUID?
     var mediaError: String?
     var appMismatchMessage: String? = nil
+    var expectedApp: String? = nil
+    var foregroundApp: String? = nil
+    var foregroundWindowTitle: String? = nil
+    var launchError: String? = nil
 
     var displayTitle: String {
         if id.hasPrefix("real-machine"), let dev = sessionDevice, !dev.isEmpty {
@@ -302,14 +306,25 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
         if mask.clear_diagnostic {
             lastError = nil
             appMismatchMessage = nil
+            launchError = nil
         }
         if mask.reset_epoch_and_session_meta {
+            let priorMismatch = appMismatchMessage
+            let priorLaunchError = launchError
             epoch = 0
             sessionDevice = nil
             sessionTransport = nil
             sessionHost = nil
             autoInspection = true
+            expectedApp = nil
+            foregroundApp = nil
+            foregroundWindowTitle = nil
+            launchError = nil
             appMismatchMessage = nil
+            if (priorMismatch != nil && lastError == priorMismatch)
+                || (priorLaunchError != nil && lastError == priorLaunchError) {
+                lastError = nil
+            }
         }
         if mask.clear_media {
             mediaTicket = nil

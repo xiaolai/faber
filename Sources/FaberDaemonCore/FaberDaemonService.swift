@@ -513,7 +513,9 @@ final class DaemonRouter: Sendable {
     /// The hint only controls unsolicited requests. Explicit inspection still runs.
     func withInspectionPolicy(_ result: JSONValue, session: Session, started: LiveSession? = nil) -> JSONValue {
         guard case .object(var row) = result else { return result }
-        let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session))
+        let runtimeSessions = runtime as? RuntimeSessions
+        let live = started ?? (try? runtimeSessions?.nativeGuest(session))
+        let cachedForeground = runtimeSessions?.native.foregroundState(for: session.session)
         if let live {
             if let transport = live.metadata["transport"], !transport.isEmpty {
                 row["transport"] = .string(transport)
@@ -523,6 +525,26 @@ final class DaemonRouter: Sendable {
             if !live.host.isEmpty {
                 row["host"] = .string(live.host)
             }
+            if let expectedApp = NativeObservations.expectedApp(from: live) {
+                row["expectedApp"] = .string(expectedApp)
+            }
+        }
+        if let fgApp = cachedForeground?.foregroundApp ?? live.flatMap({ NativeObservations.nonEmpty($0.metadata["foregroundApp"]) }) {
+            row["foregroundApp"] = .string(fgApp)
+        }
+        if let fgTitle = cachedForeground?.foregroundWindowTitle ?? live.flatMap({ NativeObservations.nonEmpty($0.metadata["foregroundWindowTitle"]) }) {
+            row["foregroundWindowTitle"] = .string(fgTitle)
+        }
+        let refreshErr: String? = {
+            if case .string(let existing)? = row["linuxRefreshError"] {
+                return NativeObservations.nonEmpty(existing)
+            }
+            return NativeObservations.nonEmpty(linuxRefreshErrors.withLock { $0[session.session] })
+        }()
+        if let launchErr = cachedForeground?.launchError
+            ?? live.flatMap({ NativeObservations.launchError(from: $0) })
+            ?? refreshErr {
+            row["launchError"] = .string(launchErr)
         }
         if let live, live.metadata["transport"] == RealMachineRFBClient.transportTag {
             row["autoInspection"] = .bool(false)
@@ -1497,8 +1519,16 @@ final class DaemonRouter: Sendable {
     }
 
     private func publishConsoleFrame(_ current: Session, sessions: RuntimeSessions) throws -> Bool {
-        let frame = try current.platform == .web ? sessions.consoleWebFrame(current)
-            : sessions.native.preview(sessions.nativeGuest(current))
+        let frame: NativeFrame
+        if current.platform == .web {
+            frame = try sessions.consoleWebFrame(current)
+        } else {
+            let live = try sessions.nativeGuest(current)
+            frame = try sessions.native.preview(live)
+            if current.platform == .windows || current.platform == .linux {
+                sessions.native.refreshForegroundIfStale(live)
+            }
+        }
         let packet = try Self.previewFrame(frame, session: current.session, epoch: current.epoch)
         try ledger.recordCaptureKind(packet.header.captureKind, session: current)
         try media.publish(packet)

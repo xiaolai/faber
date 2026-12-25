@@ -894,6 +894,69 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         )
     }
 
+    public func buildBareMetalForegroundCommand(host: String) throws -> RuntimeCommandSpec {
+        let script = """
+        import json, subprocess
+        app = None
+        title = None
+        def run(cmd):
+            try:
+                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=2)
+                return out.decode('utf-8', 'replace').strip()
+            except Exception:
+                return ''
+        wid = run(['xdotool', 'getactivewindow'])
+        if wid:
+            t = run(['xdotool', 'getwindowname', wid])
+            if t: title = t
+            pid = run(['xdotool', 'getwindowpid', wid])
+            if pid.isdigit():
+                c = run(['ps', '-p', pid, '-o', 'comm='])
+                if c: app = c
+        if not title:
+            lines = run(['wmctrl', '-lp']).splitlines()
+            if lines:
+                active = run(['xprop', '-root', '_NET_ACTIVE_WINDOW'])
+                if '0x' in active:
+                    hex_id = active.split()[-1].lower().lstrip('0x')
+                    for line in lines:
+                        parts = line.split(None, 4)
+                        if len(parts) >= 5 and parts[0].lower().lstrip('0x') == hex_id:
+                            title = parts[4].strip() or None
+                            if parts[2].isdigit() and not app:
+                                c = run(['ps', '-p', parts[2], '-o', 'comm='])
+                                if c: app = c
+                            break
+        print(json.dumps({'ok': True, 'foregroundApp': app, 'foregroundWindowTitle': title}))
+        """
+        return try buildBareMetalShellCommand(
+            body: "python3 -c \(SSHCommandBuilder.shellQuote(script))",
+            host: host
+        )
+    }
+
+    public func foregroundWindow(host: String) throws -> (foregroundApp: String?, foregroundWindowTitle: String?) {
+        let spec = try buildBareMetalForegroundCommand(host: host)
+        let out = try executor.executeChecked(spec)
+        return try Self.parseForegroundJSON(out.stdout)
+    }
+
+    public static func parseForegroundJSON(_ data: Data) throws -> (foregroundApp: String?, foregroundWindowTitle: String?) {
+        struct Payload: Decodable {
+            let ok: Bool?
+            let foregroundApp: String?
+            let foregroundWindowTitle: String?
+        }
+        let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}") else {
+            throw LiveRuntimeError.ioFailed("Linux foreground output did not contain JSON.")
+        }
+        let decoded = try JSONDecoder().decode(Payload.self, from: Data(raw[start...end].utf8))
+        let app = decoded.foregroundApp?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = decoded.foregroundWindowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ((app?.isEmpty == false) ? app : nil, (title?.isEmpty == false) ? title : nil)
+    }
+
     /// Builds a headless Wayland capture command for Lima guests (`limactl shell <instance>`)
     /// that ensures `XDG_RUNTIME_DIR` and `WAYLAND_DISPLAY` are exported before invoking `grim -`.
     public func buildHeadlessCaptureCommand(

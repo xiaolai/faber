@@ -475,9 +475,9 @@
     "sha256": "109475f73cf9c964ccb11678d919801f0a0cd887c7021db78ee687947e2a2358"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, and skipping emulator posture probe for physical mobile sessions (#3182).",
+    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, skipping emulator posture probe for physical mobile sessions (#3182), and Bug G foreground/launchError wire fields + throttled background refresh (#3219).",
     "role": "adapter",
-    "sha256": "7e90dfd363a7743bbb1a2d4056e0365e8a89ad1731781489b77239175d9ef925"
+    "sha256": "d51e3b5691c63ea5856cff5f6ea31dfceb0a217255337037d4a2a6963d844cc1"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -540,9 +540,9 @@
     "sha256": "d7682010cd0accd30ff995e80cb684c3fbdccff085b3780cf3fbe141d2571fb1"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
-    "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames.",
+    "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219).",
     "role": "adapter",
-    "sha256": "481ef1480acae0656e5fb28dc733bae23284de7ccd5d7c354f1c8f454889553b"
+    "sha256": "19b9dcaa4654e51c34cd841f2cb73035e60939b065e551a6906045725c493ac4"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1240,9 +1240,9 @@
     "sha256": "c7a71948bbc1051beccb119f392ae305419f4bcdd102eee526fd25c2085b7ec9"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription on refresh, fresh-frame error auto-clear, and declared-app mismatch guard (#3213).",
+    "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
     "role": "adapter",
-    "sha256": "6cce03015f55835b3cbf79d30c440158be5c8db7a148edf1d4b9d761fb33086f"
+    "sha256": "9ea7e3abb18e2732143d0c7450eb97c2b9878f71e63d409f4df76c23239c3c80"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
@@ -1250,9 +1250,9 @@
     "sha256": "51bdb9854e481b09ed98f4f7b3cce2792e114fe7983a48c50fa18dee190d2d73"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchModels.swift": {
-    "reason": "SwiftUI view data tracking appMismatchMessage reset on session bind (#3213).",
+    "reason": "SwiftUI view data tracking expectedApp/foregroundApp/foregroundWindowTitle/launchError/appMismatchMessage and clearing stale lastError on fresh session rebind (#3213/#3219).",
     "role": "presentation",
-    "sha256": "5c1d895494fe7c11d06b5030084560ff44de083ad7ae06c1850c7d8620812317"
+    "sha256": "8568623a18c28abc7d3fad6c461c0e25d082a0c96fc5a46e69f2f9981111c6ec"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them. Guards optional manifest before assembling pin records.",
@@ -1345,9 +1345,9 @@
     "sha256": "5041cfc386818582b0f77ddce7aaa93ff277a8ac7c850fe71c3be78966bff627"
   },
   "Sources/FaberProtocol/DaemonTypes.swift": {
-    "reason": "Shared daemon status and session DTOs including optional transport and host metadata for remote lan_ssh distinction (#3096).",
+    "reason": "Shared daemon status and session DTOs including optional transport, host, expectedApp, foregroundApp, foregroundWindowTitle, and launchError fields (#3096/#3219).",
     "role": "contract",
-    "sha256": "3d5355dbd7bdb2614cec286227ab1a1d99ff3b1aeaf1ac8e9ade28377a624969"
+    "sha256": "cd3d7cb4f9440d3db8f8d38689a1b66d7f52fbcc72470525d3c3191d585902f4"
   },
   "Sources/FaberProtocol/DesignContract.swift": {
     "reason": "Typed protocol DTOs, JSON decoding and normalized digests. Rust accepts value ranges, suite, failure, dry-run, metadata and verification flags.",
@@ -1415,9 +1415,9 @@
     "sha256": "54bc330942c06e6d0ff7f7efd3ccb3fbb07581167fb167142af4f7ed461fe5e2"
   },
   "Sources/FaberProtocol/Inspect.swift": {
-    "reason": "Codable records and UTF-8 packing. Cross-checks the inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
+    "reason": "Codable records and UTF-8 packing with optional backward-compatible Bug G foreground/launchError fields. Cross-checks inputMode wire value against a unique UIA marker. Rust validates snapshot nodes, tokens, viewport, sequence and cursor constraints.",
     "role": "contract",
-    "sha256": "ac8b2f803e71a96a385fd06f93cda03aa486232d90cb4eb2772cd2952c9fe06a"
+    "sha256": "9213dff7eedd66e53c0246609f34630ce78bc3bfb97a7c94407728eab2b9790e"
   },
   "Sources/FaberProtocol/InteractionPolicy.swift": {
     "reason": "Decodes named setting values, compares supplied data and forwards identity and stability to Rust.",
@@ -1620,9 +1620,9 @@
     "sha256": "479b0817cda1cfc7fba538f2be2a9cc322f9f394071ffaaca5afef0e24940b17"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179); verifies physical foldable posture via hidumper instead of emulator-only input(.posture) and tags non-local attached targets physical (#3182).",
+    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182).",
     "role": "adapter",
-    "sha256": "ddfea8a89e45e10624611b3215ff32bbb29a3a7788ecd1ef21a3dd3092c46904"
+    "sha256": "49e99c6635226a9125a168a80f868d69a5c608f8a04b5bb3f40d89117f5cbeb7"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; exposes throwing queryPhysicalDevices for fail-closed CoreDevice-to-hardware UDID admission discovery (#3182).",
@@ -1635,9 +1635,9 @@
     "sha256": "5a3603be8c7b6280b313a7aa30ca76a80a6838a5988138ddc32108bda4e39aa5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, and aligned 1260s timeout (#3182).",
+    "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219).",
     "role": "adapter",
-    "sha256": "eace2c29bebbd20be1d2ff17c75372aacea7f1c2e7cfa910f829b0ee55429062"
+    "sha256": "2d7f63dfc84813bf97d0b1dfbc6e9b9157dd2befa7add2d6b2fb6974b95e4b2c"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1645,9 +1645,9 @@
     "sha256": "53c0501fc20175b953c620e10a3eaeab4a7b23d8f88521f795603706fb4fc899"
   },
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
-    "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane. Uses canonical FaberRemediation command.",
+    "reason": "Native VM, SSH and opted-in window effects plus foregroundMetadata helper avoiding false attribution when another app is frontmost (#3219). Rust admits the isolated or explicit host execution lane.",
     "role": "adapter",
-    "sha256": "1ab18c5b5c9ad32f696add4659bcbb8c28e434ccacaff07a9d2cfdf72b700367"
+    "sha256": "d248a74d0418959313b8a76077f4aa2e628ddb76b01a1f5426b44362d7045d5f"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
@@ -1655,9 +1655,9 @@
     "sha256": "3c3fc047910e444f74e403799ff90a02b66548dff0a62bf776eb01b4e6df39ca"
   },
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
-    "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks. Uses canonical FaberRemediation command.",
+    "reason": "QEMU and guest agent observations/commands including optional foregroundApp/foregroundWindowTitle health, start, and foreground query support (#3219). Rust checks agent proof, host isolation and reuse.",
     "role": "adapter",
-    "sha256": "1182fd11c0bc08cf522b422b8549b9601be10e926aacb15f647b95d803a2d1c0"
+    "sha256": "c8f78baeafb0cc17be70699aeb80916787c67380ec8ede930b1e5b69fc138d33"
   },
   "Sources/FaberRuntime/BehavioralParityHarness.swift": {
     "reason": "Loads behavioral parity fixtures, validates crosswalk contract IDs, and delegates verdict/coverage math to core/ffi T2 kernels and LiveFlowRunner.",
@@ -1695,9 +1695,9 @@
     "sha256": "fc6832b66400137763bbadd1515ea467e893c00b5edbccb3ba969ace2daf0193"
   },
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
-    "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213).",
+    "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219).",
     "role": "adapter",
-    "sha256": "c8e7d8d43b8cbe2a4015d1716c2f6aab440ad9e483dadad1c1526ee7f30f79b3"
+    "sha256": "292521dfe990773281ec69e79ae04f397aba409e7dcf9aa0aa1a5c37a901b086"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",

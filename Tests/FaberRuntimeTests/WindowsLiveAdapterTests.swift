@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRuntime
 import Foundation
 import Testing
@@ -696,5 +697,85 @@ struct WindowsLiveAdapterTests {
             else if ch == "}" { braceDepth -= 1 }
         }
         #expect(braceDepth == 0)
+        #expect(script.contains("GetForegroundWindowInfo"))
+        #expect(script.contains("'foreground'"))
+    }
+
+    @Test("Wave 1: Windows/macOS/Linux foreground metadata helpers stay backward-compatible and accurate")
+    func wave1ForegroundMetadataParsing() throws {
+        // Legacy health JSON without foreground fields decodes cleanly as nil.
+        let legacyHealth = try WindowsLiveAdapter.parseHealthJSON(Data(
+            #"{"ok":true,"osVersion":"Windows 11","arch":"ARM64","dpiScale":1.0,"theme":"dark","dotnetVersion":"8.0"}"#.utf8
+        ))
+        #expect(legacyHealth.foregroundApp == nil)
+        #expect(legacyHealth.foregroundWindowTitle == nil)
+
+        // Enriched health & foreground JSON preserve values.
+        let enrichedHealth = try WindowsLiveAdapter.parseHealthJSON(Data(
+            #"{"ok":true,"osVersion":"Windows 11","arch":"ARM64","dpiScale":1.0,"theme":"dark","dotnetVersion":"8.0","foregroundApp":"Mochie","foregroundWindowTitle":"Mochie Studio"}"#.utf8
+        ))
+        #expect(enrichedHealth.foregroundApp == "Mochie")
+        #expect(enrichedHealth.foregroundWindowTitle == "Mochie Studio")
+
+        let fg = try WindowsLiveAdapter.parseForegroundJSON(Data(
+            #"{"ok":true,"foregroundApp":"Claviger","foregroundWindowTitle":"Claviger — Vault"}"#.utf8
+        ))
+        #expect(fg.foregroundApp == "Claviger")
+        #expect(fg.foregroundWindowTitle == "Claviger — Vault")
+
+        // start() records optional foreground metadata when returned by agent, while accepting legacy replies.
+        let startExec = MockCommandExecutor { spec in
+            let encoded = spec.arguments.last?.components(separatedBy: "-EncodedCommand ").last ?? ""
+            let decoded = WindowsLiveAdapter.decodePowerShellCommand(encoded) ?? ""
+            let marker = "'start' '--session' '"
+            let range = decoded.range(of: marker)!
+            let end = decoded[range.upperBound...].firstIndex(of: "'")!
+            let sid = decoded[range.upperBound..<end]
+            return RuntimeCommandOutput(
+                exitCode: 0,
+                stdoutString: #"{"ok":true,"action":"start","session":"\#(sid)","foregroundApp":"Mochie","foregroundWindowTitle":"Mochie Window"}"#
+            )
+        }
+        let session = try WindowsLiveAdapter(executor: startExec).start(options: .init(host: "desktop.example.invalid"))
+        #expect(session.metadata["foregroundApp"] == "Mochie")
+        #expect(session.metadata["foregroundWindowTitle"] == "Mochie Window")
+
+        // MacOSLiveAdapter never falsely claims target bundleId is foreground when another app owns focus.
+        let occludedID = GuestProcessIdentity(
+            bundleIdentifier: "com.lixiaolai.claviger",
+            pid: 100,
+            launchGeneration: "gen-1",
+            executablePath: "/Applications/Claviger.app/Contents/MacOS/Claviger",
+            binarySHA256: String(repeating: "a", count: 64),
+            isFrontmost: false,
+            foregroundWindowTitle: "Mochie",
+            foregroundWindowOwnerPID: 200,
+            foregroundWindowID: 42
+        )
+        let occludedMeta = MacOSLiveAdapter.foregroundMetadata(from: occludedID)
+        #expect(occludedMeta.app == nil)
+        #expect(occludedMeta.windowTitle == "Mochie")
+
+        let frontID = GuestProcessIdentity(
+            bundleIdentifier: "com.lixiaolai.claviger",
+            pid: 100,
+            launchGeneration: "gen-1",
+            executablePath: "/Applications/Claviger.app/Contents/MacOS/Claviger",
+            binarySHA256: String(repeating: "a", count: 64),
+            isFrontmost: true,
+            foregroundWindowTitle: "Claviger — Vault",
+            foregroundWindowOwnerPID: 100,
+            foregroundWindowID: 42
+        )
+        let frontMeta = MacOSLiveAdapter.foregroundMetadata(from: frontID)
+        #expect(frontMeta.app == "com.lixiaolai.claviger")
+        #expect(frontMeta.windowTitle == "Claviger — Vault")
+
+        // Linux bare-metal foreground JSON parser.
+        let linuxFG = try LinuxLiveAdapter.parseForegroundJSON(Data(
+            #"{"ok":true,"foregroundApp":"claviger-gtk","foregroundWindowTitle":"Claviger"}"#.utf8
+        ))
+        #expect(linuxFG.foregroundApp == "claviger-gtk")
+        #expect(linuxFG.foregroundWindowTitle == "Claviger")
     }
 }

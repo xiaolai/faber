@@ -1246,6 +1246,18 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         return envelope.terminatedPIDs
     }
 
+    /// Extracts observed foreground app/window fields from a verified `GuestProcessIdentity`.
+    /// Never attributes the target `bundleIdentifier` as `foregroundApp` when another app is frontmost.
+    public static func foregroundMetadata(from identity: GuestProcessIdentity) -> (app: String?, windowTitle: String?) {
+        let rawTitle = identity.foregroundWindowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = (rawTitle?.isEmpty == false) ? rawTitle : nil
+        let isOwnerFrontmost = identity.isFrontmost
+            || (identity.foregroundWindowOwnerPID != nil && identity.foregroundWindowOwnerPID == identity.pid)
+        let rawBundle = identity.bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        let app = (isOwnerFrontmost && !rawBundle.isEmpty) ? rawBundle : nil
+        return (app, title)
+    }
+
     public static func nativeLocalAXTree(bundleId: String?, title: String?, maxDepth: Int) -> LiveAXNode? {
         #if canImport(AppKit) && canImport(ApplicationServices)
         let pid: pid_t? = {

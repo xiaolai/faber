@@ -337,6 +337,10 @@ public struct InspectObservation: Codable, Hashable, Sendable {
     public let viewport: AgentRect?
     public let skewBoundMs: UInt?
     public let logs: InspectLogs?
+    public let expectedApp: String?
+    public let foregroundApp: String?
+    public let foregroundWindowTitle: String?
+    public let launchError: String?
 
     public var isGradable: Bool {
         faber_contrast_plan_v1(settle == .stable, consistency == .unstable, false, false) == 1
@@ -346,7 +350,9 @@ public struct InspectObservation: Codable, Hashable, Sendable {
                 platform: FaberPlatform, routeObserved: String? = nil, observedURLSHA256: String? = nil,
                 frame: InspectFrame, nodes: [InspectNode],
                 consistency: Consistency, settle: ActReceipt.Settle, viewport: AgentRect? = nil,
-                skewBoundMs: UInt? = nil, logs: InspectLogs? = nil) throws {
+                skewBoundMs: UInt? = nil, logs: InspectLogs? = nil,
+                expectedApp: String? = nil, foregroundApp: String? = nil,
+                foregroundWindowTitle: String? = nil, launchError: String? = nil) throws {
         guard faber_snapshot_v1(!session.isEmpty && !snapshot.isEmpty, expiresInMs > 0, consistency == .bracketed, skewBoundMs != nil) else {
             throw AgentContractError.invalid("missing snapshot identity, expiration or bracketed skew")
         }
@@ -383,6 +389,10 @@ public struct InspectObservation: Codable, Hashable, Sendable {
         self.viewport = viewport
         self.skewBoundMs = skewBoundMs
         self.logs = logs
+        self.expectedApp = expectedApp
+        self.foregroundApp = foregroundApp
+        self.foregroundWindowTitle = foregroundWindowTitle
+        self.launchError = launchError
     }
 
     public init(from decoder: Decoder) throws {
@@ -396,7 +406,11 @@ public struct InspectObservation: Codable, Hashable, Sendable {
             frame: c.decode(InspectFrame.self, forKey: .frame),
             nodes: c.decode([InspectNode].self, forKey: .nodes), consistency: c.decode(Consistency.self, forKey: .consistency),
             settle: c.decode(ActReceipt.Settle.self, forKey: .settle), viewport: c.decodeIfPresent(AgentRect.self, forKey: .viewport),
-            skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs)
+            skewBoundMs: c.decodeIfPresent(UInt.self, forKey: .skewBoundMs), logs: c.decodeIfPresent(InspectLogs.self, forKey: .logs),
+            expectedApp: c.decodeIfPresent(String.self, forKey: .expectedApp),
+            foregroundApp: c.decodeIfPresent(String.self, forKey: .foregroundApp),
+            foregroundWindowTitle: c.decodeIfPresent(String.self, forKey: .foregroundWindowTitle),
+            launchError: c.decodeIfPresent(String.self, forKey: .launchError)
         )
         // Older artifacts omit the derived field. If supplied, it must be a
         // concrete mode backed by the observed marker.

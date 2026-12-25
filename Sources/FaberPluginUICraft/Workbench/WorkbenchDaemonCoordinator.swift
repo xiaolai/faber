@@ -217,8 +217,10 @@ extension WorkbenchViewModel {
             // cards display live thumbnails without waiting for a manual reconnect.
             for session in sessions {
                 guard context == projectContext else { return false }
-                guard session.resolvedStatus.lowercased() != "unverified",
-                      session.resolvedStatus.lowercased() != "stopped",
+                let statusLower = session.resolvedStatus.lowercased()
+                guard statusLower != "unverified",
+                      statusLower != "stopped",
+                      statusLower != "suspended",
                       let target = targetState(id: session.targetId),
                       matchesProject(session, target: target),
                       pinInspections[target.id] == nil,
@@ -323,6 +325,7 @@ extension WorkbenchViewModel {
                 let action = WorkbenchWorkflow.binding(session, current: targets[idx].sessionId, busy: targets[idx].isBusy,
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
                 guard action != .keep else {
+                    applySessionForegroundState(session, at: idx)
                     if targets[idx].statusWord == .offline && !targets[idx].isAsleep && !targets[idx].isBusy {
                         applyFrameStatus(at: idx)
                     }
@@ -340,8 +343,12 @@ extension WorkbenchViewModel {
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
                 targets[idx].isAsleep = WorkbenchWorkflow.sceneState(session.session, status) == .asleep
+                applySessionForegroundState(session, at: idx)
                 if let mismatch = targets[idx].appMismatchMessage {
                     targets[idx].lastError = mismatch
+                    targets[idx].statusWord = .issues
+                } else if let launchError = targets[idx].launchError {
+                    targets[idx].lastError = launchError
                     targets[idx].statusWord = .issues
                 } else {
                     switch WorkbenchWorkflow.status(media: targets[idx].mediaError != nil,
@@ -399,9 +406,9 @@ extension WorkbenchViewModel {
         let context = projectContext
         let ids = foreignProjectSessions.map(\.session)
         for id in ids {
-            guard context == projectContext,
-                  foreignProjectSessions.contains(where: { $0.session == id }) else {
-                break
+            guard context == projectContext else { break }
+            guard foreignProjectSessions.contains(where: { $0.session == id }) else {
+                continue
             }
             await stopForeignSession(id)
         }
@@ -498,19 +505,24 @@ extension WorkbenchViewModel {
         error: String,
         mediaError: String?,
         linuxRefreshError: String?,
-        appMismatchMessage: String?
+        appMismatchMessage: String?,
+        launchError: String? = nil
     ) -> Bool {
         if let linuxRefreshError, error == linuxRefreshError { return false }
         if let appMismatchMessage, error == appMismatchMessage { return false }
+        if let launchError, error == launchError { return false }
         let lower = error.lowercased()
         if lower.hasPrefix("expected ") && lower.contains("captured desktop shows") { return false }
         if let mediaError, error == mediaError { return true }
+        if lower.contains("media frame capture failed")
+            || lower.contains("media socket disconnected")
+            || lower.contains("media subscription failed") {
+            return true
+        }
         if lower.contains("desktop guest command failed") || lower.contains("could not execute desktop guest") {
             return lower.contains("[capture]") || lower.contains("guest capture command")
         }
-        return lower.contains("media frame capture failed")
-            || lower.contains("media socket disconnected")
-            || lower.contains("media subscription failed")
+        return false
     }
 
     func ingestMediaFrame(_ frame: MediaFrame) {
@@ -539,7 +551,8 @@ extension WorkbenchViewModel {
             error: currentError,
             mediaError: previousMediaError,
             linuxRefreshError: targets[idx].linuxRefreshError,
-            appMismatchMessage: targets[idx].appMismatchMessage
+            appMismatchMessage: targets[idx].appMismatchMessage,
+            launchError: targets[idx].launchError
            ) {
             targets[idx].lastError = nil
         }
@@ -998,6 +1011,8 @@ extension WorkbenchViewModel {
             let captureKind = summary.resolvedCaptureKind
             targets[updatedIdx].bindSession(summary.session)
             targets[updatedIdx].sessionDevice = summary.device
+            targets[updatedIdx].sessionTransport = summary.transport
+            targets[updatedIdx].sessionHost = summary.host
             targets[updatedIdx].autoInspection = summary.autoInspection ?? true
             if target.desktop != nil {
                 targets[updatedIdx].viewport = summary.viewport ?? viewport
@@ -1012,6 +1027,7 @@ extension WorkbenchViewModel {
             targets[updatedIdx].lifecycleOperation = nil
             targets[updatedIdx].unverifiedSettings = []
             targets[updatedIdx].statusWord = captureKind == .sampledPreview ? .sampled : .live
+            applySessionForegroundState(summary, at: updatedIdx)
             await attachPreview(target.id, session: summary.session, epoch: summary.epoch)
         } catch {
             guard context == projectContext, let updatedIdx = targets.firstIndex(where: { $0.id == targetId }) else { return }
@@ -1403,8 +1419,59 @@ extension WorkbenchViewModel {
 
     // MARK: - Observation, Contrast & Audit Updates
 
-    /// Detects when a desktop/mobile observation's root window/app clearly belongs to a different
-    /// application than the target's declared `app` / `bundleId` (e.g., showing `Mochie` under `Claviger`).
+    private static let ignoredForegroundNames: Set<String> = [
+        "desktop", "taskbar", "program manager", "explorer", "finder", "dock",
+        "window server", "gnome shell", "plasmashell", "shell", "start", "search",
+        "notification center", "system tray", "control center", "untitled",
+    ]
+
+    private static func cleanForegroundValue(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              !ignoredForegroundNames.contains(trimmed.lowercased()) else {
+            return nil
+        }
+        return trimmed
+    }
+
+    /// Detects when daemon-reported foreground app/window fields clearly belong to a different
+    /// application than the target's declared `app` / `bundleId` (works even when `autoInspection == false`).
+    static func detectDeclaredAppMismatch(
+        declaredApp: String?,
+        foregroundApp: String?,
+        foregroundWindowTitle: String?,
+        platform: FaberPlatform,
+        hostLabel: String?
+    ) -> String? {
+        guard platform != .web,
+              let raw = declaredApp?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        let lowerRaw = raw.lowercased()
+        if lowerRaw.hasPrefix("http://") || lowerRaw.hasPrefix("https://") || raw.hasPrefix("/") {
+            return nil
+        }
+        let (displayName, tokens) = expectedAppIdentity(from: raw)
+        guard !tokens.isEmpty else { return nil }
+
+        let cleanApp = cleanForegroundValue(foregroundApp)
+        let cleanTitle = cleanForegroundValue(foregroundWindowTitle)
+        guard cleanApp != nil || cleanTitle != nil else { return nil }
+
+        let combined = [cleanApp, cleanTitle].compactMap { $0 }.joined(separator: " ").lowercased()
+        if tokens.contains(where: { combined.contains($0) }) {
+            return nil
+        }
+
+        let observedName = cleanApp ?? cleanTitle!
+        let host = hostLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostPhrase = (host?.isEmpty == false) ? host! : "target"
+        return "Expected \(displayName) (\(raw)), but captured desktop shows \(observedName) — launch \(displayName) on \(hostPhrase)"
+    }
+
+    /// Detects when a desktop/mobile observation's foreground app/window (or root AX node) clearly
+    /// belongs to a different application than the target's declared `app` / `bundleId`.
     static func detectDeclaredAppMismatch(
         declaredApp: String?,
         observation: InspectObservation,
@@ -1422,11 +1489,18 @@ extension WorkbenchViewModel {
         let (displayName, tokens) = expectedAppIdentity(from: raw)
         guard !tokens.isEmpty else { return nil }
 
-        let ignoredNames: Set<String> = [
-            "desktop", "taskbar", "program manager", "explorer", "finder", "dock",
-            "window server", "gnome shell", "plasmashell", "shell", "start", "search",
-            "notification center", "system tray", "control center", "untitled",
-        ]
+        let daemonApp = cleanForegroundValue(observation.foregroundApp)
+        let daemonTitle = cleanForegroundValue(observation.foregroundWindowTitle)
+        if daemonApp != nil || daemonTitle != nil {
+            return detectDeclaredAppMismatch(
+                declaredApp: raw,
+                foregroundApp: daemonApp,
+                foregroundWindowTitle: daemonTitle,
+                platform: observation.platform,
+                hostLabel: hostLabel
+            )
+        }
+
         let windowRoles: Set<String> = [
             "window", "axwindow", "application", "axapplication", "frame", "app", "dialog",
         ]
@@ -1440,8 +1514,7 @@ extension WorkbenchViewModel {
             let role = $0.role.lowercased().filter(\.isLetter)
             return role == "application" || role == "axapplication"
         }).filter {
-            let trimmed = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !trimmed.isEmpty && !ignoredNames.contains(trimmed.lowercased())
+            cleanForegroundValue($0.name) != nil
         }
         guard !candidates.isEmpty else { return nil }
 
@@ -1456,6 +1529,55 @@ extension WorkbenchViewModel {
         let host = hostLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hostPhrase = (host?.isEmpty == false) ? host! : "target"
         return "Expected \(displayName) (\(raw)), but captured desktop shows \(observedName) — launch \(displayName) on \(hostPhrase)"
+    }
+
+    private func applySessionForegroundState(_ session: DaemonSessionSummary, at idx: Int) {
+        let targetId = targets[idx].id
+        let expected = session.expectedApp ?? manifest?.targets[targetId]?.app
+        if let expected, !expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            targets[idx].expectedApp = expected
+        }
+        if let fgApp = session.foregroundApp {
+            targets[idx].foregroundApp = fgApp
+        }
+        if let fgTitle = session.foregroundWindowTitle {
+            targets[idx].foregroundWindowTitle = fgTitle
+        }
+        let priorLaunchError = targets[idx].launchError
+        let nextLaunchError = session.launchError?.trimmingCharacters(in: .whitespacesAndNewlines)
+        targets[idx].launchError = (nextLaunchError?.isEmpty == false) ? nextLaunchError : nil
+        if targets[idx].launchError == nil, let priorLaunchError, targets[idx].lastError == priorLaunchError {
+            targets[idx].lastError = nil
+            applyFrameStatus(at: idx)
+        }
+
+        let hasForegroundSignal = Self.cleanForegroundValue(session.foregroundApp) != nil
+            || Self.cleanForegroundValue(session.foregroundWindowTitle) != nil
+        if hasForegroundSignal {
+            let hostLabel = session.host ?? targets[idx].sessionHost ?? session.device ?? targets[idx].sessionDevice
+            if let mismatch = Self.detectDeclaredAppMismatch(
+                declaredApp: expected,
+                foregroundApp: session.foregroundApp,
+                foregroundWindowTitle: session.foregroundWindowTitle,
+                platform: targets[idx].platform,
+                hostLabel: hostLabel
+            ) {
+                targets[idx].appMismatchMessage = mismatch
+                targets[idx].lastError = mismatch
+                targets[idx].statusWord = .issues
+            } else if let priorMismatch = targets[idx].appMismatchMessage {
+                targets[idx].appMismatchMessage = nil
+                if targets[idx].lastError == priorMismatch {
+                    targets[idx].lastError = nil
+                }
+                applyFrameStatus(at: idx)
+            }
+        }
+        if targets[idx].appMismatchMessage == nil, let launchErr = targets[idx].launchError,
+           targets[idx].linuxRefreshError == nil {
+            targets[idx].lastError = launchErr
+            targets[idx].statusWord = .issues
+        }
     }
 
     private static func expectedAppIdentity(from declaredApp: String) -> (display: String, tokens: [String]) {
@@ -1487,7 +1609,19 @@ extension WorkbenchViewModel {
     func updateObservation(_ observation: InspectObservation, for targetId: String) {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].latestObservation = observation
-        let declaredApp = manifest?.targets[targetId]?.app
+        let declaredApp = observation.expectedApp ?? targets[idx].expectedApp ?? manifest?.targets[targetId]?.app
+        if let expected = observation.expectedApp {
+            targets[idx].expectedApp = expected
+        }
+        if let fgApp = observation.foregroundApp {
+            targets[idx].foregroundApp = fgApp
+        }
+        if let fgTitle = observation.foregroundWindowTitle {
+            targets[idx].foregroundWindowTitle = fgTitle
+        }
+        if let launchErr = observation.launchError {
+            targets[idx].launchError = launchErr
+        }
         let hostLabel = targets[idx].sessionHost ?? targets[idx].sessionDevice
         if let mismatch = Self.detectDeclaredAppMismatch(
             declaredApp: declaredApp,
@@ -1502,7 +1636,15 @@ extension WorkbenchViewModel {
             if targets[idx].lastError == priorMismatch {
                 targets[idx].lastError = nil
             }
-            applyFrameStatus(at: idx)
+            if let launchErr = targets[idx].launchError, targets[idx].linuxRefreshError == nil {
+                targets[idx].lastError = launchErr
+                targets[idx].statusWord = .issues
+            } else {
+                applyFrameStatus(at: idx)
+            }
+        } else if let launchErr = observation.launchError, targets[idx].linuxRefreshError == nil {
+            targets[idx].lastError = launchErr
+            targets[idx].statusWord = .issues
         }
         if let manifest, let observed = observation.routeObserved,
            let route = WorkbenchWorkflow.scene(observed, target: targetId, manifest: manifest) {

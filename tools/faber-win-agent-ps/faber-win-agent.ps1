@@ -8,6 +8,7 @@
     Commands:
       --version | version
       health
+      foreground
       logs
       theme <light|dark> | theme --mode <light|dark>
       open <uri-or-exe> [--args <str>]
@@ -278,6 +279,41 @@ namespace FaberWinAgent
             {
                 try { SetProcessDPIAware(); } catch { }
             }
+        }
+
+        public static Dictionary<string, object> GetForegroundWindowInfo()
+        {
+            var info = new Dictionary<string, object>();
+            info["foregroundApp"] = null;
+            info["foregroundWindowTitle"] = null;
+            try
+            {
+                IntPtr fg = GetForegroundWindow();
+                if (fg == IntPtr.Zero) return info;
+                var sb = new StringBuilder(512);
+                int len = GetWindowText(fg, sb, sb.Capacity);
+                if (len > 0)
+                {
+                    string title = sb.ToString().Trim();
+                    if (!string.IsNullOrEmpty(title)) info["foregroundWindowTitle"] = title;
+                }
+                uint pid = 0;
+                GetWindowThreadProcessId(fg, out pid);
+                if (pid > 0)
+                {
+                    try
+                    {
+                        using (var proc = Process.GetProcessById((int)pid))
+                        {
+                            string name = (proc.ProcessName ?? "").Trim();
+                            if (!string.IsNullOrEmpty(name)) info["foregroundApp"] = name;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return info;
         }
 
         public static double GetDpiScale()
@@ -1275,7 +1311,7 @@ if ($RawArgs.Count -gt 1) {
     $rest = $RawArgs[1..($RawArgs.Count - 1)]
 }
 
-$session1Commands = @('capture', 'ax-tree', 'open', 'launch', 'navigate', 'tap', 'type', 'key', 'input', 'theme')
+$session1Commands = @('capture', 'ax-tree', 'open', 'launch', 'navigate', 'tap', 'type', 'key', 'input', 'theme', 'foreground')
 if (-not $noSessionBridge -and ($cmd -in $session1Commands)) {
     try {
         $currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -1315,6 +1351,17 @@ try {
             exit 0
         }
 
+        'foreground' {
+            Ensure-NativeBridge
+            $fg = [FaberWinAgent.NativeBridge]::GetForegroundWindowInfo()
+            Write-JsonOut ([ordered]@{
+                ok                    = $true
+                foregroundApp         = $fg['foregroundApp']
+                foregroundWindowTitle = $fg['foregroundWindowTitle']
+            })
+            exit 0
+        }
+
         'health' {
             Ensure-NativeBridge
             $osVer = [System.Environment]::OSVersion.VersionString
@@ -1323,16 +1370,19 @@ try {
             $theme = Get-CurrentTheme
             $dotnetVer = [System.Environment]::Version.ToString()
             $psVer = $PSVersionTable.PSVersion.ToString()
+            $fg = [FaberWinAgent.NativeBridge]::GetForegroundWindowInfo()
             Write-JsonOut ([ordered]@{
-                ok                = $true
-                agentVersion      = $AgentVersion
-                osVersion         = $osVer
-                arch              = $arch
-                dpiScale          = $dpi
-                theme             = $theme
-                dotnetVersion     = $dotnetVer
-                powershellVersion = $psVer
-                hostname          = $env:COMPUTERNAME
+                ok                    = $true
+                agentVersion          = $AgentVersion
+                osVersion             = $osVer
+                arch                  = $arch
+                dpiScale              = $dpi
+                theme                 = $theme
+                dotnetVersion         = $dotnetVer
+                powershellVersion     = $psVer
+                hostname              = $env:COMPUTERNAME
+                foregroundApp         = $fg['foregroundApp']
+                foregroundWindowTitle = $fg['foregroundWindowTitle']
             })
             exit 0
         }
@@ -1589,13 +1639,16 @@ try {
             Ensure-NativeBridge
             $sessionId = if ($parsed.Options.ContainsKey('session')) { [string]$parsed.Options['session'] } else { 'windows-session' }
             $dpi = [FaberWinAgent.NativeBridge]::GetDpiScale()
+            $fg = [FaberWinAgent.NativeBridge]::GetForegroundWindowInfo()
             Write-JsonOut ([ordered]@{
-                ok           = $true
-                action       = 'start'
-                session      = $sessionId
-                agentVersion = $AgentVersion
-                dpiScale     = $dpi
-                theme        = Get-CurrentTheme
+                ok                    = $true
+                action                = 'start'
+                session               = $sessionId
+                agentVersion          = $AgentVersion
+                dpiScale              = $dpi
+                theme                 = Get-CurrentTheme
+                foregroundApp         = $fg['foregroundApp']
+                foregroundWindowTitle = $fg['foregroundWindowTitle']
             })
             exit 0
         }
@@ -1636,7 +1689,16 @@ try {
                         'ping' {
                             $res = [ordered]@{ ok = $true; pong = $true; agentVersion = $AgentVersion; serveProtocol = 'json-rpc-2.0'; requestsServed = $script:requestsServed }
                         }
+                        'foreground' {
+                            $fg = [FaberWinAgent.NativeBridge]::GetForegroundWindowInfo()
+                            $res = [ordered]@{
+                                ok                    = $true
+                                foregroundApp         = $fg['foregroundApp']
+                                foregroundWindowTitle = $fg['foregroundWindowTitle']
+                            }
+                        }
                         'health' {
+                            $fg = [FaberWinAgent.NativeBridge]::GetForegroundWindowInfo()
                             $res = [ordered]@{
                                 ok = $true; agentVersion = $AgentVersion; serveProtocol = 'json-rpc-2.0'
                                 osVersion = [System.Environment]::OSVersion.VersionString
@@ -1646,6 +1708,8 @@ try {
                                 dotnetVersion = [System.Environment]::Version.ToString()
                                 powershellVersion = $PSVersionTable.PSVersion.ToString()
                                 hostname = $env:COMPUTERNAME
+                                foregroundApp = $fg['foregroundApp']
+                                foregroundWindowTitle = $fg['foregroundWindowTitle']
                                 requestsServed = $script:requestsServed
                             }
                         }

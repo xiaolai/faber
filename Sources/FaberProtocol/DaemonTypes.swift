@@ -46,6 +46,10 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
     public let viewport: [Int]?
     public let transport: String?
     public let host: String?
+    public let expectedApp: String?
+    public let foregroundApp: String?
+    public let foregroundWindowTitle: String?
+    public let launchError: String?
 
     public init(
         session: String,
@@ -62,7 +66,11 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         viewport: [Int]? = nil,
         autoInspection: Bool? = nil,
         transport: String? = nil,
-        host: String? = nil
+        host: String? = nil,
+        expectedApp: String? = nil,
+        foregroundApp: String? = nil,
+        foregroundWindowTitle: String? = nil,
+        launchError: String? = nil
     ) {
         self.session = session
         self.targetId = targetId
@@ -81,6 +89,10 @@ public struct DaemonSessionSummary: Codable, Equatable, Hashable, Sendable {
         self.viewport = viewport
         self.transport = transport
         self.host = host
+        self.expectedApp = expectedApp
+        self.foregroundApp = foregroundApp
+        self.foregroundWindowTitle = foregroundWindowTitle
+        self.launchError = launchError
     }
 }
 
