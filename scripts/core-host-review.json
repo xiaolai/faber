@@ -112,7 +112,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors via MobileDeviceSelector before GuestScheduler admission, passes pre-stop session context to reconcileLiveStop, and renders receipts (#3182).",
     "role": "adapter",
-    "sha256": "49a80fcf870544b9c62817dcb4d0841ad1a3242ab27bed0e74267fd2e3f5ce89"
+    "sha256": "c3d1e0241c1ddde200f1646bb41eec22b52e2472ba0598d894282403a6a05e62"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -1782,7 +1782,7 @@
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and clears sticky allowHostWindow whenever a request passes allowHostWindow: false.",
     "role": "adapter",
-    "sha256": "1f5fcd6147e80f217c81ed22654a4458d4f875c6f33fc843aa9ca510fa5e4233"
+    "sha256": "60fef8ec51a6fa0f764a6ebb469bb79bab4b3a05b53d51ac5a9cb8fc7787daa3"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",

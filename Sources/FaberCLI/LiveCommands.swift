@@ -291,9 +291,7 @@ struct DaemonTreeSnapshot: Decodable, Sendable {
 
 enum LiveDaemonRouter {
     static func isWriterLockHeld(sessionsFileURL: URL) -> Bool {
-        let writerLock = sessionsFileURL.deletingLastPathComponent()
-            .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
-        return FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock)
+        LiveSessionStore.isWriterLockHeld(sessionsFileURL: sessionsFileURL)
     }
 
     private static func isActiveDaemonStatus(_ status: String?) -> Bool {
@@ -334,11 +332,10 @@ enum LiveDaemonRouter {
                 }
             }
             if let normHost {
-                let sessionHost = LiveSessionStore.normalizedOptional(session.host)
-                if normHost == "local" {
-                    if let sessionHost, sessionHost != "local" { return false }
-                } else {
-                    guard sessionHost == normHost else { return false }
+                // Require explicit matching host metadata; missing host must NOT match --host local.
+                guard let sessionHost = LiveSessionStore.normalizedOptional(session.host),
+                      sessionHost == normHost else {
+                    return false
                 }
             }
             if let expectedRoots {
@@ -368,12 +365,14 @@ enum LiveDaemonRouter {
 
     static func resolveSnapshot(
         client: any LiveDaemonRPCClient,
-        session: DaemonSessionSummary
+        session: DaemonSessionSummary,
+        forceRefresh: Bool = false
     ) throws -> String {
-        if let snap = session.snapshot, !snap.isEmpty {
+        if !forceRefresh, let snap = session.snapshot, !snap.isEmpty {
             return snap
         }
-        // Must request includeImage=true so faberd persists a usable action snapshot in SQLiteLedger.
+        // Always request includeImage=true so faberd persists a fresh, driver-bound snapshot
+        // (avoids reusing a ledger snapshot invalidated by an intervening tree-only ax-tree call).
         let raw = try client.call(
             "inspect",
             params: .object([
@@ -486,7 +485,26 @@ enum LiveDaemonRouter {
     ) throws -> LiveActionReceipt {
         let resolvedSessionId: String
         if let explicit = LiveSessionStore.normalizedOptional(sessionId) {
-            resolvedSessionId = explicit
+            let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+            let normHost = LiveSessionStore.normalizedOptional(host)
+            let matches = try client.listSessions(platform: faberPlatform).filter { candidate in
+                guard candidate.session == explicit, candidate.platform == faberPlatform.rawValue else {
+                    return false
+                }
+                if let normHost {
+                    guard let candidateHost = LiveSessionStore.normalizedOptional(candidate.host),
+                          candidateHost == normHost else {
+                        return false
+                    }
+                }
+                return true
+            }
+            guard matches.count == 1, let matched = matches.first else {
+                throw CLIError.runtime(
+                    "No faberd session '\(explicit)' matches platform '\(platform.rawValue)' (host=\(normHost ?? "any")). Refusing cross-platform/host stop."
+                )
+            }
+            resolvedSessionId = matched.session
         } else {
             let session = try resolveSession(client: client, platform: platform, device: device, host: host)
             resolvedSessionId = session.session
@@ -516,7 +534,12 @@ enum LiveDaemonRouter {
         host: String?
     ) throws -> LiveActionReceipt {
         let session = try resolveSession(client: client, platform: platform, device: device, host: host)
-        let snapshot = try resolveSnapshot(client: client, session: session)
+        // Refresh web snapshot so an intervening tree-only ax-tree call cannot leave a stale binding.
+        let snapshot = try resolveSnapshot(
+            client: client,
+            session: session,
+            forceRefresh: platform == .web
+        )
         let rpcAction: ActRequest.Action
         var timeoutMs: UInt = 10_000
         switch action {

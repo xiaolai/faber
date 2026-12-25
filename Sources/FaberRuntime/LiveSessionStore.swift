@@ -48,10 +48,33 @@ public final class LiveSessionStore: Sendable {
             || error.localizedDescription == writerLockRefusalMessage
     }
 
+    public static func writerLockURLs(for sessionsFileURL: URL) -> [URL] {
+        let stdSessions = sessionsFileURL.standardizedFileURL
+        var urls = [
+            stdSessions.deletingLastPathComponent()
+                .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
+                .standardizedFileURL
+        ]
+        // Also check the active profile's canonical state/faber.db.writer.lock when
+        // FABER_LIVE_SESSIONS_PATH relocates the shared session file away from state/.
+        let env = FaberEnvironment.current
+        if stdSessions == env.liveSessionsURL.standardizedFileURL {
+            let canonical = FaberProcessLeases.writerLockURL(forDataRoot: env.dataDir)
+            if !urls.contains(canonical) {
+                urls.append(canonical)
+            }
+        }
+        return urls
+    }
+
+    public static func isWriterLockHeld(sessionsFileURL: URL) -> Bool {
+        writerLockURLs(for: sessionsFileURL).contains {
+            FaberProcessLeases.isLeaseHeldByOtherProcess(at: $0)
+        }
+    }
+
     public func ensureDirectWriteAllowed() throws {
-        let writerLock = sessionsFileURL.deletingLastPathComponent()
-            .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
-        if FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock) {
+        if Self.isWriterLockHeld(sessionsFileURL: sessionsFileURL) {
             throw LiveRuntimeError.ioFailed(Self.writerLockRefusalMessage)
         }
     }
@@ -60,6 +83,8 @@ public final class LiveSessionStore: Sendable {
         try ensureDirectWriteAllowed()
         try sessionsLock.withLock { _ in
             try withFileLock(exclusive: true) {
+                // Re-check inside the exclusive file lock to close the TOCTOU race with faberd startup.
+                try ensureDirectWriteAllowed()
                 let updated = try transform(loadSessionsUnlocked())
                 try saveSessionsUnlocked(updated)
             }
