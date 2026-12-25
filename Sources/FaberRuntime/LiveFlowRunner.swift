@@ -176,6 +176,10 @@ public struct LiveFlowRunner: Sendable {
         navigate: (RouteManifest, String, LivePlatform, LiveTheme?, String?, String?, String?, Int?, String?, String?, String?, Bool, String?, String) throws -> LiveActionReceipt,
         input: (LivePlatform, LiveInputAction, String?, String?, Int?, String?, Bool, String?, String) throws -> LiveActionReceipt
     ) throws -> LiveFlowReport {
+        // Refuse direct session writes BEFORE running any flow steps while faberd holds writer.lock.
+        if source != "studio" {
+            try sessionStore.ensureDirectWriteAllowed()
+        }
         let cleanBundleId = try LiveSessionStore.normalizedBundleId(bundleId)
         let resolvedSettleMs = try LiveSessionStore.validatedSettleMs(settleMs)
 
@@ -324,7 +328,7 @@ public struct LiveFlowRunner: Sendable {
                 state.bindManifest(at: repoPath)
                 state.selectedFlowId = flow.id
                 if let err = errors.first {
-                    if !err.contains("writer.lock") {
+                    if !err.hasSuffix(LiveSessionStore.writerLockRefusalMessage) {
                         state.recordError(
                             platform: platform, source: source, action: "flow", message: err,
                             routeId: stepReceipts.last?.observedRoute, theme: theme ?? state.appearance, fixture: state.fixture

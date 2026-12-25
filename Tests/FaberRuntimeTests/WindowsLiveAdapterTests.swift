@@ -640,10 +640,26 @@ struct WindowsLiveAdapterTests {
         let explicitReceipt = try adapter.axTree(maxDepth: 4, session: explicitSession)
         #expect(explicitReceipt.process == "CustomApp.exe")
         #expect(decodedCommands.last?.contains("'--process' 'CustomApp.exe'") == true)
+
+        // Explicit --title without explicit process must NOT inject an inferred URL-scheme --process.
+        let titleOnlySession = LiveSession(
+            sessionId: "win-ax-3",
+            platform: .windows,
+            device: "win-vm",
+            posture: .desktop,
+            host: "win-runner.example.test",
+            status: "running",
+            startedAt: "2026-12-25T00:00:00Z",
+            metadata: ["currentURL": "demo://home"]
+        )
+        _ = try adapter.axTree(title: "File Explorer", maxDepth: 4, session: titleOnlySession)
+        #expect(decodedCommands.last?.contains("'--title' 'File Explorer'") == true)
+        #expect(decodedCommands.last?.contains("'--process'") == false)
     }
 
-    @Test("Bug #4: faber-win-agent.ps1 skips console windows in ax-tree and enforces Session 1+ GUI launch")
+    @Test("Bug #4: faber-win-agent.ps1 script contract skips console windows, allows File Explorer title lookups, and verifies Session 1+ task launch")
     func windowsAgentScriptStructureAndSessionBridge() throws {
+        // Note: validates PowerShell script contract on macOS; live Windows Session 1+ execution requires a Windows host.
         let scriptURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -651,24 +667,29 @@ struct WindowsLiveAdapterTests {
             .appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")
         let script = try String(contentsOf: scriptURL, encoding: .utf8)
 
-        // Non-console AX enumeration guards
+        // Non-console AX enumeration guards + File Explorer explicit title carve-out
         #expect(script.contains("IsConsoleOrShellWindow"))
+        #expect(script.contains("allowFileExplorer"))
+        #expect(script.contains("CabinetWClass"))
+        #expect(script.contains("ExploreWClass"))
         #expect(script.contains("ConsoleWindowClass"))
         #expect(script.contains("CASCADIA_HOSTING_WINDOW_CLASS"))
         #expect(script.contains("windowsterminal"))
         #expect(script.contains("AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)"))
         #expect(script.contains("$parsed.Options.ContainsKey('app')"))
 
-        // Session 0 -> Session 1+ interactive launch bridge
+        // Session 0 -> Session 1+ interactive launch bridge sets $registered AFTER Start-ScheduledTask and verifies execution.
         #expect(script.contains("Start-ProcessInInteractiveSession"))
-        #expect(script.contains("Register-ScheduledTask"))
+        let startIdx = script.range(of: "Start-ScheduledTask -TaskName $taskName -ErrorAction Stop")
+        let regIdx = script.range(of: "$registered = $true")
+        #expect(startIdx != nil && regIdx != nil && startIdx!.lowerBound < regIdx!.lowerBound)
+        #expect(script.contains("Get-ScheduledTaskInfo -TaskName $taskName"))
+        #expect(script.contains("LastTaskResult"))
         #expect(script.contains("schtasks /Create /TN \"$taskName\""))
-        #expect(script.contains("/SC ONCE"))
-        #expect(script.contains("/IT /F"))
+        #expect(script.contains("schtasks /Query /TN \"$taskName\" /V /FO LIST"))
         #expect(script.contains("0xc000027b"))
         #expect(script.contains("@('capture', 'ax-tree', 'open', 'launch', 'navigate'"))
 
-        // Sanity balance check for braces/parens outside single-quoted literals & comments
         var braceDepth = 0
         for ch in script {
             if ch == "{" { braceDepth += 1 }

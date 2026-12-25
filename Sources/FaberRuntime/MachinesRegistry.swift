@@ -1247,13 +1247,24 @@ public struct MachinesRegistry: Equatable, Sendable {
             do {
                 let out = try executor.execute(spec)
                 if out.exitCode == 0 {
-                    if checkConsole, let consoleUser = parseConsoleUser(from: out.stdoutString), isLoginScreenConsoleUser(consoleUser) {
-                        return (
-                            false,
-                            "login_screen_locked",
-                            "Remote Mac '\(conn.canonicalHostString)' is at the macOS login screen (loginwindow). Log into a desktop user session on '\(conn.canonicalHostString)' (or switch to another Mac) to enable screen capture.",
-                            "Log into a desktop user session on '\(conn.canonicalHostString)' (or switch macOS to another Mac with 'faber machines use macos --mode lan_ssh --host <other-host>')."
-                        )
+                    if checkConsole {
+                        let consoleUser = parseConsoleUser(from: out.stdoutString)
+                        guard let consoleUser, consoleUser.lowercased() != "unknown" else {
+                            return (
+                                false,
+                                "console_unknown",
+                                "SSH succeeded on '\(conn.canonicalHostString)', but the macOS console session could not be verified (uname/stat failed or missing CONSOLE_USER marker).",
+                                "Verify '\(conn.canonicalHostString)' is running macOS with an active desktop session and retry."
+                            )
+                        }
+                        if isLoginScreenConsoleUser(consoleUser) {
+                            return (
+                                false,
+                                "login_screen_locked",
+                                "Remote Mac '\(conn.canonicalHostString)' is at the macOS login screen (loginwindow). Log into a desktop user session on '\(conn.canonicalHostString)' (or switch to another Mac) to enable screen capture.",
+                                "Log into a desktop user session on '\(conn.canonicalHostString)' (or switch macOS to another Mac with 'faber machines use macos --mode lan_ssh --host <other-host>')."
+                            )
+                        }
                     }
                     return (true, "reachable", "SSH BatchMode probe succeeded on '\(conn.canonicalHostString)'.", nil)
                 }

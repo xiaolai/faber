@@ -129,19 +129,25 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
             .first(where: { $0.hasPrefix("console:") })
             .map { String($0.dropFirst("console:".count)).trimmingCharacters(in: .whitespacesAndNewlines) }
             .flatMap { $0.isEmpty ? nil : $0 }
-        let atLoginScreen = platform == .macos && MachinesRegistry.isLoginScreenConsoleUser(consoleUser)
+        let consoleKnown = platform != .macos || (consoleUser != nil && consoleUser?.lowercased() != "unknown")
+        let atLoginScreen = platform == .macos && consoleKnown && MachinesRegistry.isLoginScreenConsoleUser(consoleUser)
         let helperVersion: String? = lines
             .first(where: { $0.hasPrefix("helper:") })
             .map { String($0.dropFirst("helper:".count)) }
             .flatMap { $0 == "missing" || $0.isEmpty ? nil : $0 }
+        let detail: String? = if atLoginScreen {
+            "Remote Mac '\(host)' is at the macOS login screen (loginwindow)."
+        } else if !consoleKnown {
+            "SSH succeeded on '\(host)', but the macOS console session could not be determined."
+        } else {
+            nil
+        }
         return RemoteRunnerProbeResult(
-            reachable: !atLoginScreen,
+            reachable: !atLoginScreen && consoleKnown,
             osName: osName,
             helperVersion: helperVersion,
             latencyMs: max(0, elapsedMs),
-            detail: atLoginScreen
-                ? "Remote Mac '\(host)' is at the macOS login screen (loginwindow)."
-                : nil,
+            detail: detail,
             consoleUser: consoleUser,
             atLoginScreen: atLoginScreen
         )
@@ -964,6 +970,27 @@ extension RuntimeDoctor {
             )
         }
         if result.reachable, let helperVersion = result.helperVersion {
+            let macConsoleUnverified = platform == .macos
+                && (result.consoleUser == nil || result.consoleUser?.lowercased() == "unknown")
+            if macConsoleUnverified {
+                return DoctorPlatformReport(
+                    platform: platform,
+                    status: "console_unknown",
+                    transport: "ssh",
+                    hostRef: host,
+                    attestationScope: "remoteRunner",
+                    verifiedLocalTeardown: false,
+                    helperVersion: helperVersion,
+                    checkedAt: checkedAt,
+                    passed: ["ssh", "helper_ping"],
+                    quarantined: ["console_session"],
+                    checksPassed: ["ssh", "helper_ping"],
+                    checksPending: ["console_session"],
+                    remediation: "Could not verify an active macOS GUI console user on '\(host)'. Verify desktop login and retry.",
+                    cacheHit: false,
+                    steps: ["ssh_probe", "console_check", "helper_ping"]
+                )
+            }
             return DoctorPlatformReport(
                 platform: platform,
                 status: AttestationStatus.verifiedRemote.rawValue,

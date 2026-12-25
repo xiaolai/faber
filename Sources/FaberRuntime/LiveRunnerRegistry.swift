@@ -443,6 +443,8 @@ public struct LiveRunnerRegistry: Sendable {
         }
 
         let adapter = try adapter(for: platform)
+        // Refuse direct session updates BEFORE navigating any target while faberd owns writer.lock.
+        try sessionStore.ensureDirectWriteAllowed()
         let (session, isNewlySynthesized) = try sessionStore.effectiveSession(
             for: platform, sessionId: sessionId, host: host, device: device,
             port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
@@ -504,7 +506,7 @@ public struct LiveRunnerRegistry: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
+            if source != "studio" && !LiveSessionStore.isWriterLockRefusal(error) {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(
                         platform: platform, source: source, action: "navigate",

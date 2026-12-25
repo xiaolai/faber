@@ -328,15 +328,17 @@ namespace FaberWinAgent
             "explorer"
         };
 
-        public static bool IsConsoleOrShellWindow(IntPtr hWnd)
+        public static bool IsConsoleOrShellWindow(IntPtr hWnd, bool allowFileExplorer = false)
         {
             if (hWnd == IntPtr.Zero) return true;
+            string className = "";
             try
             {
                 var cls = new StringBuilder(256);
                 if (GetClassName(hWnd, cls, cls.Capacity) > 0)
                 {
-                    if (ConsoleWindowClasses.Contains(cls.ToString()))
+                    className = cls.ToString();
+                    if (ConsoleWindowClasses.Contains(className))
                     {
                         return true;
                     }
@@ -351,6 +353,13 @@ namespace FaberWinAgent
                 {
                     var proc = Process.GetProcessById((int)pid);
                     var pname = (proc.ProcessName ?? "").Trim();
+                    if (allowFileExplorer
+                        && pname.Equals("explorer", StringComparison.OrdinalIgnoreCase)
+                        && (className.Equals("CabinetWClass", StringComparison.OrdinalIgnoreCase)
+                            || className.Equals("ExploreWClass", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        return false;
+                    }
                     if (ConsoleProcessNames.Contains(pname))
                     {
                         return true;
@@ -380,7 +389,7 @@ namespace FaberWinAgent
             EnumWindows((hWnd, lParam) =>
             {
                 if (!IsWindowVisible(hWnd)) return true;
-                if (normProc == null && IsConsoleOrShellWindow(hWnd)) return true;
+                if (normProc == null && IsConsoleOrShellWindow(hWnd, normTitle != null)) return true;
 
                 RECT r;
                 if (!GetWindowBounds(hWnd, out r)) return true;
@@ -959,9 +968,10 @@ function Start-ProcessInInteractiveSession {
                 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
                 Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
                 $created = $true
-                $registered = $true
                 Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+                $registered = $true
             } catch {
+                $registered = $false
                 if ($created) {
                     Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
                     $created = $false
@@ -981,7 +991,38 @@ function Start-ProcessInInteractiveSession {
                 throw "Failed to trigger one-shot interactive scheduled task '$taskName'."
             }
         }
-        Start-Sleep -Milliseconds 500
+        $confirmed = $false
+        $lastResult = $null
+        for ($i = 0; $i -lt 12; $i++) {
+            Start-Sleep -Milliseconds 250
+            if (Get-Command Get-ScheduledTaskInfo -ErrorAction SilentlyContinue) {
+                $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+                $taskObj = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+                if ($null -ne $info) {
+                    $lastResult = [int]$info.LastTaskResult
+                    # 267009 = SCHED_S_TASK_RUNNING; 0 = completed cleanly; 267011 = not yet run.
+                    if ($lastResult -eq 0 -or $lastResult -eq 267009 -or ($null -ne $taskObj -and $taskObj.State -eq 'Running')) {
+                        $confirmed = $true
+                        break
+                    }
+                    if ($lastResult -ne 267011) {
+                        throw "Interactive scheduled task '$taskName' failed to launch '$FilePath' (LastTaskResult=$lastResult)."
+                    }
+                }
+            } else {
+                $queryOut = (schtasks /Query /TN "$taskName" /V /FO LIST 2>&1) | Out-String
+                if ($queryOut -match 'Status:\s+Running' -or $queryOut -match 'Last Result:\s+(0|267009)\b') {
+                    $confirmed = $true
+                    break
+                }
+                if ($queryOut -match 'Last Result:\s+(\d+)' -and $Matches[1] -ne '267011') {
+                    throw "Interactive scheduled task '$taskName' failed to launch '$FilePath' (Last Result=$($Matches[1]))."
+                }
+            }
+        }
+        if (-not $confirmed) {
+            throw "Timed out waiting for Task Scheduler to confirm interactive launch of '$FilePath' (LastTaskResult=$lastResult)."
+        }
     } finally {
         if ($created) {
             if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {

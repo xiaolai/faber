@@ -19,7 +19,7 @@ struct P2bOnboardingPairingIntegrationTests {
 
     private struct FakeRemoteProber: RemoteRunnerProber {
         func probe(platform: FaberPlatform, host: String, timeoutSeconds: TimeInterval) -> RemoteRunnerProbeResult {
-            RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.0", latencyMs: 12)
+            RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.0", latencyMs: 12, consoleUser: platform == .macos ? "builder" : nil)
         }
     }
 
@@ -200,5 +200,32 @@ struct P2bOnboardingPairingIntegrationTests {
         #expect(report.quarantined == ["console_session"])
         #expect(report.remediation?.contains("loginwindow") == true)
         #expect(report.remediation?.contains("mac-login.example.test") == true)
+
+        // Unknown/missing macOS console must NEVER yield VERIFIED_REMOTE.
+        let unknownReport = RuntimeDoctor.makeRemotePlatformReport(
+            platform: .macos,
+            host: "mac-login.example.test",
+            result: RemoteRunnerProbeResult(
+                reachable: true,
+                osName: "Darwin",
+                helperVersion: "1.0",
+                latencyMs: 12,
+                detail: nil,
+                consoleUser: "unknown",
+                atLoginScreen: false
+            ),
+            checkedAt: "2026-12-25T00:00:00Z"
+        )
+        #expect(unknownReport.status == "console_unknown")
+        #expect(unknownReport.quarantined == ["console_session"])
+
+        // Local macOS Screen Recording error uses local guidance, not remote switch guidance.
+        let presentation = FaberErrorCatalog.describe(
+            "macOS cannot capture the display (likely at the login screen / loginwindow or missing Screen Recording permission). Log into a desktop user session and grant Screen Recording permission, then retry.",
+            platform: .macos
+        )
+        #expect(presentation.code == "MACOS_DISPLAY_CAPTURE_UNAVAILABLE")
+        #expect(presentation.remediation?.contains("Screen Recording") == true)
+        #expect(presentation.remediation?.contains("switch to another Mac") != true)
     }
 }

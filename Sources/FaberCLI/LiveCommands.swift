@@ -279,6 +279,16 @@ struct DefaultLiveDaemonRPCClient: LiveDaemonRPCClient {
     }
 }
 
+/// Matches both `TreeOnlySnapshot` (`includeImage=false`) and full `InspectObservation`.
+struct DaemonTreeSnapshot: Decodable, Sendable {
+    let session: String
+    let epoch: UInt64
+    let snapshot: String
+    let platform: FaberPlatform
+    let routeObserved: String?
+    let nodes: [InspectNode]
+}
+
 enum LiveDaemonRouter {
     static func isWriterLockHeld(sessionsFileURL: URL) -> Bool {
         let writerLock = sessionsFileURL.deletingLastPathComponent()
@@ -286,29 +296,71 @@ enum LiveDaemonRouter {
         return FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock)
     }
 
+    private static func isActiveDaemonStatus(_ status: String?) -> Bool {
+        guard let status = status?.trimmingCharacters(in: .whitespacesAndNewlines), !status.isEmpty else {
+            return true
+        }
+        return ["running", "active", "ready"].contains(status.lowercased())
+    }
+
+    private static func normalizedRepoRoots(for path: String) -> Set<String> {
+        let std = URL(fileURLWithPath: path).standardizedFileURL
+        var roots: Set<String> = [std.path]
+        if let src = LiveWallPolicy.location(std).source?.standardizedFileURL.path {
+            roots.insert(src)
+        }
+        roots.insert(LiveWallPolicy.location(std).root.standardizedFileURL.path)
+        return roots
+    }
+
     static func resolveSession(
         client: any LiveDaemonRPCClient,
         platform: LivePlatform,
         device: String?,
-        host: String?
+        host: String?,
+        repoPath: String? = nil
     ) throws -> DaemonSessionSummary {
         let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
         let all = try client.listSessions(platform: faberPlatform)
         let normHost = LiveSessionStore.normalizedOptional(host)
         let normDevice = LiveSessionStore.normalizedOptional(device)
+        let expectedRoots = repoPath.map { normalizedRepoRoots(for: $0) }
         let matches = all.filter { session in
             guard session.platform == faberPlatform.rawValue else { return false }
-            if let normDevice, let dev = session.device, !dev.isEmpty, dev != normDevice {
-                return false
+            guard isActiveDaemonStatus(session.status) else { return false }
+            if let normDevice {
+                guard let dev = LiveSessionStore.normalizedOptional(session.device), dev == normDevice else {
+                    return false
+                }
             }
-            if let normHost, normHost != "local", let h = session.host, !h.isEmpty, h != normHost {
-                return false
+            if let normHost {
+                let sessionHost = LiveSessionStore.normalizedOptional(session.host)
+                if normHost == "local" {
+                    if let sessionHost, sessionHost != "local" { return false }
+                } else {
+                    guard sessionHost == normHost else { return false }
+                }
+            }
+            if let expectedRoots {
+                guard let manifestPath = LiveSessionStore.normalizedOptional(session.manifestPath) else {
+                    return false
+                }
+                let sessionRoots = normalizedRepoRoots(for: manifestPath)
+                guard !expectedRoots.isDisjoint(with: sessionRoots) else {
+                    return false
+                }
             }
             return true
         }
-        guard let selected = matches.first else {
+        guard !matches.isEmpty else {
             throw CLIError.runtime(
-                "No active faberd session found for '\(platform.rawValue)'. Start one via 'faber target up --platform \(platform.rawValue)' (direct live-sessions.json writes are disabled while faberd holds writer.lock)."
+                "No active matching faberd session found for '\(platform.rawValue)' (host=\(normHost ?? "any"), device=\(normDevice ?? "any"), repo=\(repoPath ?? "any")). Start one via 'faber target up --platform \(platform.rawValue)' (direct live-sessions.json writes are disabled while faberd holds writer.lock)."
+            )
+        }
+        guard matches.count == 1, let selected = matches.first else {
+            let ids = matches.map { "\($0.session)(host=\($0.host ?? "local"),device=\($0.device ?? "-"))" }.joined(separator: ", ")
+            throw CLIError.runtime(
+                "Ambiguous faberd sessions for '\(platform.rawValue)': \(ids). Disambiguate with --host and/or --device."
             )
         }
         return selected
@@ -321,12 +373,13 @@ enum LiveDaemonRouter {
         if let snap = session.snapshot, !snap.isEmpty {
             return snap
         }
+        // Must request includeImage=true so faberd persists a usable action snapshot in SQLiteLedger.
         let raw = try client.call(
             "inspect",
             params: .object([
                 "session": .string(session.session),
                 "epoch": .unsigned(session.epoch),
-                "includeImage": .bool(false),
+                "includeImage": .bool(true),
                 "timeoutMs": .integer(10_000),
             ])
         )
@@ -334,16 +387,44 @@ enum LiveDaemonRouter {
         return obs.snapshot
     }
 
+    private static func parseTargetSetOutcome(
+        response: JSONValue,
+        sessionId: String
+    ) -> (status: String, unverifiedSettings: [String]) {
+        guard case .object(let root) = response,
+              case .object(let bySession)? = root["resultsBySession"],
+              case .object(let item)? = bySession[sessionId] else {
+            return ("unknown", [])
+        }
+        let status: String
+        if case .string(let s)? = item["status"], !s.isEmpty {
+            status = s
+        } else {
+            status = "unknown"
+        }
+        var unverified: [String] = []
+        if case .array(let list)? = item["unverifiedSettings"] {
+            unverified = list.compactMap { entry in
+                if case .string(let s) = entry { return s }
+                return nil
+            }
+        }
+        return (status, unverified)
+    }
+
     static func performRoute(
         client: any LiveDaemonRPCClient,
         platform: LivePlatform,
         routeId: String,
+        repoPath: String,
         theme: LiveTheme?,
         fixture: String?,
         device: String?,
         host: String?
     ) throws -> LiveActionReceipt {
-        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        let session = try resolveSession(
+            client: client, platform: platform, device: device, host: host, repoPath: repoPath
+        )
         var params: [String: JSONValue] = [
             "session": .string(session.session),
             "routeId": .string(routeId),
@@ -351,19 +432,17 @@ enum LiveDaemonRouter {
         if let theme { params["theme"] = .string(theme.rawValue) }
         if let fixture = LiveSessionStore.normalizedOptional(fixture) { params["fixture"] = .string(fixture) }
         let response = try client.call("target.set", params: .object(params))
-        var status = "settled"
-        if case .object(let root) = response,
-           case .object(let bySession)? = root["resultsBySession"],
-           case .object(let item)? = bySession[session.session],
-           case .string(let s)? = item["status"] {
-            status = s
-        }
+        let outcome = parseTargetSetOutcome(response: response, sessionId: session.session)
+        let ok = outcome.status == "settled" && outcome.unverifiedSettings.isEmpty
+        let unverifiedSuffix = outcome.unverifiedSettings.isEmpty
+            ? ""
+            : ", unverified=[\(outcome.unverifiedSettings.joined(separator: ","))]"
         return LiveActionReceipt(
-            ok: true,
+            ok: ok,
             platform: platform,
             sessionId: session.session,
             action: "navigate",
-            detail: "Routed \(platform.rawValue) daemon session '\(session.session)' to '\(routeId)' via faberd (status=\(status)).",
+            detail: "Routed \(platform.rawValue) daemon session '\(session.session)' to '\(routeId)' via faberd (status=\(outcome.status)\(unverifiedSuffix)).",
             commands: ["faberd:target.set"]
         )
     }
@@ -376,20 +455,56 @@ enum LiveDaemonRouter {
         host: String?
     ) throws -> LiveActionReceipt {
         let session = try resolveSession(client: client, platform: platform, device: device, host: host)
-        _ = try client.call(
+        let response = try client.call(
             "target.set",
             params: .object([
                 "session": .string(session.session),
                 "posture": .string(state.rawValue),
             ])
         )
+        let outcome = parseTargetSetOutcome(response: response, sessionId: session.session)
+        let ok = outcome.status == "settled" && outcome.unverifiedSettings.isEmpty
+        let unverifiedSuffix = outcome.unverifiedSettings.isEmpty
+            ? ""
+            : ", unverified=[\(outcome.unverifiedSettings.joined(separator: ","))]"
         return LiveActionReceipt(
-            ok: true,
+            ok: ok,
             platform: platform,
             sessionId: session.session,
             action: "posture",
-            detail: "Updated posture of \(platform.rawValue) daemon session '\(session.session)' to '\(state.rawValue)' via faberd.",
+            detail: "Updated posture of \(platform.rawValue) daemon session '\(session.session)' to '\(state.rawValue)' via faberd (status=\(outcome.status)\(unverifiedSuffix)).",
             commands: ["faberd:target.set"]
+        )
+    }
+
+    static func performStop(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        sessionId: String?,
+        device: String?,
+        host: String?
+    ) throws -> LiveActionReceipt {
+        let resolvedSessionId: String
+        if let explicit = LiveSessionStore.normalizedOptional(sessionId) {
+            resolvedSessionId = explicit
+        } else {
+            let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+            resolvedSessionId = session.session
+        }
+        let raw = try client.call("session.stop", params: .object(["session": .string(resolvedSessionId)]))
+        var ok = true
+        if case .object(let obj) = raw, case .bool(let stopped)? = obj["ok"] {
+            ok = stopped
+        }
+        return LiveActionReceipt(
+            ok: ok,
+            platform: platform,
+            sessionId: resolvedSessionId,
+            action: "stop",
+            detail: ok
+                ? "Stopped \(platform.rawValue) daemon session '\(resolvedSessionId)' via faberd."
+                : "faberd reported stop incomplete for session '\(resolvedSessionId)'.",
+            commands: ["faberd:session.stop"]
         )
     }
 
@@ -403,6 +518,7 @@ enum LiveDaemonRouter {
         let session = try resolveSession(client: client, platform: platform, device: device, host: host)
         let snapshot = try resolveSnapshot(client: client, session: session)
         let rpcAction: ActRequest.Action
+        var timeoutMs: UInt = 10_000
         switch action {
         case .tap(let x, let y, let target):
             if let cleanTarget = LiveSessionStore.normalizedOptional(target) {
@@ -423,8 +539,13 @@ enum LiveDaemonRouter {
                 endXY: [x2, y2],
                 durationMs: durationMs.map { UInt(max(0, $0)) }
             )
+            if let durationMs, durationMs > 0 {
+                timeoutMs = max(10_000, UInt(durationMs) + 5_000)
+            }
         case .wait(let ms):
-            rpcAction = try ActRequest.Action(op: .wait, durationMs: UInt(max(0, ms)))
+            let clampedMs = UInt(max(0, ms))
+            rpcAction = try ActRequest.Action(op: .wait, durationMs: clampedMs)
+            timeoutMs = max(10_000, clampedMs + 5_000)
         case .posture(let state):
             return try performPosture(client: client, platform: platform, state: state, device: device, host: host)
         }
@@ -434,13 +555,14 @@ enum LiveDaemonRouter {
             snapshot: snapshot,
             actionId: UUID().uuidString,
             action: rpcAction,
-            timeoutMs: 10_000,
+            timeoutMs: timeoutMs,
             thenInspect: false
         )
         let raw = try client.call("act", params: try JSONValue(encoding: actRequest))
         let receipt = try raw.decode(ActReceipt.self)
+        let ok = receipt.dispatch == .sent && receipt.effect != .failed
         return LiveActionReceipt(
-            ok: receipt.effect != .failed,
+            ok: ok,
             platform: platform,
             sessionId: session.session,
             action: action.actionName,
@@ -449,27 +571,38 @@ enum LiveDaemonRouter {
         )
     }
 
-    static func performAXTree(
-        client: any LiveDaemonRPCClient,
-        platform: LivePlatform,
-        maxDepth: Int?,
-        device: String?,
-        host: String?
-    ) throws -> LiveAXTreeReceipt {
-        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
-        var params: [String: JSONValue] = [
-            "session": .string(session.session),
-            "epoch": .unsigned(session.epoch),
-            "includeImage": .bool(false),
-            "timeoutMs": .integer(10_000),
-        ]
-        if let maxDepth, maxDepth > 0 {
-            params["depth"] = .integer(Int64(maxDepth))
+    private static func buildAXHierarchy(from nodes: [InspectNode]) -> [LiveAXNode] {
+        var nodesByRef: [String: InspectNode] = [:]
+        var childrenByParent: [String: [Int]] = [:]
+        var rootIndices: [Int] = []
+        for node in nodes {
+            if let ref = node.ref, !ref.isEmpty {
+                nodesByRef[ref] = node
+            }
         }
-        let raw = try client.call("inspect", params: .object(params))
-        let obs = try raw.decode(InspectObservation.self)
-        let children = obs.nodes.map { node in
-            LiveAXNode(
+        for (idx, node) in nodes.enumerated() {
+            if let parent = node.parentRef, !parent.isEmpty, nodesByRef[parent] != nil, parent != node.ref {
+                childrenByParent[parent, default: []].append(idx)
+            } else {
+                rootIndices.append(idx)
+            }
+        }
+        func convert(_ idx: Int, visiting: Set<String>) -> LiveAXNode {
+            let node = nodes[idx]
+            let nextVisiting: Set<String>
+            if let ref = node.ref, !ref.isEmpty {
+                nextVisiting = visiting.union([ref])
+            } else {
+                nextVisiting = visiting
+            }
+            let childIndices = node.ref.flatMap { childrenByParent[$0] } ?? []
+            let children = childIndices.compactMap { childIdx -> LiveAXNode? in
+                if let childRef = nodes[childIdx].ref, nextVisiting.contains(childRef) {
+                    return nil
+                }
+                return convert(childIdx, visiting: nextVisiting)
+            }
+            return LiveAXNode(
                 automationId: node.nativeId ?? node.ref ?? "",
                 name: node.name,
                 controlType: node.role,
@@ -482,9 +615,39 @@ enum LiveDaemonRouter {
                 isEnabled: node.enabled,
                 hasKeyboardFocus: false,
                 toggleState: node.toggleState,
-                children: []
+                children: children
             )
         }
+        return rootIndices.map { convert($0, visiting: []) }
+    }
+
+    static func performAXTree(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        process: String?,
+        title: String?,
+        maxDepth: Int?,
+        device: String?,
+        host: String?
+    ) throws -> LiveAXTreeReceipt {
+        if LiveSessionStore.normalizedOptional(process) != nil || LiveSessionStore.normalizedOptional(title) != nil {
+            throw CLIError.usage(
+                "Window selectors (--process/--title) are not supported by faberd inspect; omit them to inspect the active daemon session."
+            )
+        }
+        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        var params: [String: JSONValue] = [
+            "session": .string(session.session),
+            "epoch": .unsigned(session.epoch),
+            "includeImage": .bool(false),
+            "timeoutMs": .integer(10_000),
+        ]
+        if let maxDepth, maxDepth > 0 {
+            params["depth"] = .integer(Int64(maxDepth))
+        }
+        let raw = try client.call("inspect", params: .object(params))
+        let obs = try raw.decode(DaemonTreeSnapshot.self)
+        let children = buildAXHierarchy(from: obs.nodes)
         let root = LiveAXNode(
             automationId: session.targetId,
             name: obs.routeObserved ?? session.routeId ?? session.targetId,
@@ -645,6 +808,11 @@ enum LiveCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: report.liveErrors.readError == nil ? 0 : 1)
 
         case .start(let platform, let device, let posture, let host, let port, let proxyJump, let baseURL, let bundleId, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                throw CLIError.runtime(
+                    "faberd owns session persistence while running; start sessions via 'faber target up --platform \(platform.rawValue)' instead of legacy 'faber live start'."
+                )
+            }
             let scheduler = try GuestScheduler.sharedPersistentScheduler()
             let resolvedHost = try manager.runnerRegistry.resolvedHost(
                 for: platform, explicitHost: LiveSessionStore.normalizedOptional(host)
@@ -796,6 +964,16 @@ enum LiveCommands {
             )
 
         case .stop(let platform, let sessionId, let host, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performStop(
+                    client: daemonClient, platform: platform, sessionId: sessionId,
+                    device: nil, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let scheduler = try GuestScheduler.sharedPersistentScheduler()
             let candidates = try scheduler.store.activeRecords()
             let preStopSessions = (try? manager.sessionStore.loadSessions()) ?? []
@@ -810,17 +988,18 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            let (document, manifest) = try routeDocument(at: repoPath)
             if try requireDaemonOrStandalone() {
                 let receipt = try LiveDaemonRouter.performRoute(
                     client: daemonClient, platform: platform, routeId: routeId,
-                    theme: theme, fixture: fixture, device: device, host: host
+                    repoPath: document.path, theme: theme, fixture: fixture,
+                    device: device, host: host
                 )
                 if json {
                     return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
                 }
                 return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }
-            let (document, manifest) = try routeDocument(at: repoPath)
             let receipt = try manager.navigate(
                 manifest: manifest,
                 routeId: routeId,
@@ -1001,6 +1180,11 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .capture(let routeSelector, let repoPath, let platforms, let themes, let fixture, let outputDirectory, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
+            if try requireDaemonOrStandalone() {
+                throw CLIError.runtime(
+                    "faberd owns session persistence while running; capture matrices via 'faber matrix' instead of legacy 'faber live capture'."
+                )
+            }
             let (document, manifest) = try routeDocument(at: repoPath)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
             let report = try manager.captureMatrix(
@@ -1040,6 +1224,11 @@ enum LiveCommands {
             )
 
         case .snapshot(let platform, let outputPath, let theme, let waylandDisplay, let device, let host, let port, let proxyJump, let bundleId, let url, let repoPath, let allowHostWindow, let verifyVisual, let json):
+            if try requireDaemonOrStandalone() {
+                throw CLIError.runtime(
+                    "faberd owns session persistence while running; capture snapshots via 'faber target inspect' or stop faberd before running legacy 'faber live snapshot'."
+                )
+            }
             let outURL = URL(fileURLWithPath: outputPath).standardizedFileURL
             let resolvedRepoPath = repoPath.map { URL(fileURLWithPath: $0).standardizedFileURL.path }
             let receipt = try manager.snapshot(
@@ -1071,8 +1260,8 @@ enum LiveCommands {
             let receipt: LiveAXTreeReceipt
             if isDaemonActive() {
                 receipt = try LiveDaemonRouter.performAXTree(
-                    client: daemonClient, platform: platform, maxDepth: maxDepth,
-                    device: device, host: host
+                    client: daemonClient, platform: platform, process: process, title: title,
+                    maxDepth: maxDepth, device: device, host: host
                 )
             } else {
                 receipt = try manager.axTree(
@@ -1103,6 +1292,11 @@ enum LiveCommands {
             return CLIOutput(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
 
         case .flow(let flowId, let repoPath, let platform, let outputDirectory, let theme, let device, let host, let port, let proxyJump, let bundleId, let settleMs, let allowHostWindow, let verifyVisual, let json):
+            if try requireDaemonOrStandalone() {
+                throw CLIError.runtime(
+                    "faberd owns session persistence while running; run flows via 'faber app run' instead of legacy 'faber live flow'."
+                )
+            }
             let (document, manifest) = try routeDocument(at: repoPath)
             let outURL = URL(fileURLWithPath: outputDirectory).standardizedFileURL
             let report = try manager.runFlow(

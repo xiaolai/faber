@@ -85,7 +85,7 @@ struct DoctorV2AndOnboardingTests {
         try writeRunners(macHost: "lan-mac-mini.local", winHost: "lan-win-box.local")
         let prober = FakeRemoteProber { platform, host in
             if platform == .macos {
-                return RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.2", latencyMs: 14)
+                return RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.2", latencyMs: 14, consoleUser: "builder")
             }
             return RemoteRunnerProbeResult(reachable: true, osName: "Windows", helperVersion: nil, latencyMs: 22)
         }
@@ -209,7 +209,7 @@ struct DoctorV2AndOnboardingTests {
         try writeRunners(macHost: "lan-mac.local")
         let prober = FakeRemoteProber { _, _ in
             counter.withLock { $0 += 1 }
-            return RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.0", latencyMs: 9)
+            return RemoteRunnerProbeResult(reachable: true, osName: "Darwin", helperVersion: "1.0", latencyMs: 9, consoleUser: "builder")
         }
         let doctor = try RuntimeDoctor(
             paths: paths,

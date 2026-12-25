@@ -255,6 +255,8 @@ public final class LiveSessionManager: Sendable {
         prepareRegistration: ((LiveSession) throws -> [String: String])? = nil
     ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
+        // Refuse direct session writes BEFORE reserving or launching any guest/adapter while faberd owns writer.lock.
+        try sessionStore.ensureDirectWriteAllowed()
         let normalizedExplicitHost = LiveSessionStore.normalizedOptional(options.host)
         let resolvedHost = allowHostFallback
             ? try runnerRegistry.resolvedHost(for: platform, explicitHost: normalizedExplicitHost)
@@ -337,7 +339,8 @@ public final class LiveSessionManager: Sendable {
             }
         } catch {
             let error = startup.rollback(error, reportStop: true)
-            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
+            // Never suppress rollback failures (VerifiedGuestRollback) or non-lock errors.
+            if source != "studio" && !LiveSessionStore.isWriterLockRefusal(error) {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: "start", message: error.localizedDescription)
                 }
@@ -391,6 +394,8 @@ public final class LiveSessionManager: Sendable {
         source: String = "cli"
     ) throws -> LiveActionReceipt {
         let adapter = try adapter(for: platform)
+        // Refuse direct session removal BEFORE stopping any guest/adapter while faberd owns writer.lock.
+        try sessionStore.ensureDirectWriteAllowed()
         let sessions = try sessionStore.loadSessions()
         guard let existing = try sessionStore.selectedSession(
             in: sessions, platform: platform, sessionId: sessionId, host: host
@@ -442,7 +447,7 @@ public final class LiveSessionManager: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
+            if source != "studio" && !LiveSessionStore.isWriterLockRefusal(error) {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: "stop", message: error.localizedDescription)
                 }
@@ -500,6 +505,9 @@ public final class LiveSessionManager: Sendable {
         let capMeta = PlatformCapabilityMetadata.descriptor(for: platform)
         do {
             let adapter = try adapter(for: platform)
+            if case .posture = action {
+                try sessionStore.ensureDirectWriteAllowed()
+            }
             let (session, isNewlySynthesized) = try sessionStore.effectiveSession(
                 for: platform, sessionId: sessionId, host: host, device: device,
                 port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
@@ -582,7 +590,7 @@ public final class LiveSessionManager: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
+            if source != "studio" && !LiveSessionStore.isWriterLockRefusal(error) {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: action.actionName, message: error.localizedDescription)
                 }

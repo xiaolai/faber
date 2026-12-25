@@ -354,6 +354,20 @@ public enum FaberErrorCatalog {
             )
         }
 
+        // 10b. Local macOS Screen Recording / display capture unavailable
+        if lower.contains("macos cannot capture the display")
+            || lower.contains("grant screen recording permission") {
+            return FaberErrorPresentation(
+                code: "MACOS_DISPLAY_CAPTURE_UNAVAILABLE",
+                title: "macOS display capture unavailable",
+                summary: "macOS cannot capture the display because no desktop session is active or Screen Recording permission is missing.",
+                remediation: "Log into a desktop user session and grant Screen Recording permission in System Settings > Privacy & Security > Screen Recording, then retry.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+
         // 10c. Remote macOS login screen / screencapture display locked
         if lower.contains("could not create image from display")
             || lower.contains("login_screen_locked")

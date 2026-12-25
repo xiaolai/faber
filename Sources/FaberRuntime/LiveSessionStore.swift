@@ -36,14 +36,28 @@ public final class LiveSessionStore: Sendable {
         }
     }
 
-    package func mutateSessions(_ transform: ([LiveSession]) throws -> [LiveSession]) throws {
+    public static let writerLockRefusalMessage =
+        "Refused direct live-sessions.json write while faberd holds writer.lock; SQLiteLedger is the sole session source of truth."
+
+    public static func isWriterLockRefusal(_ error: any Error) -> Bool {
+        if let runtimeError = error as? LiveRuntimeError,
+           case .ioFailed(let message) = runtimeError {
+            return message == writerLockRefusalMessage
+        }
+        return (error as? LocalizedError)?.errorDescription == writerLockRefusalMessage
+            || error.localizedDescription == writerLockRefusalMessage
+    }
+
+    public func ensureDirectWriteAllowed() throws {
         let writerLock = sessionsFileURL.deletingLastPathComponent()
             .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
         if FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock) {
-            throw LiveRuntimeError.ioFailed(
-                "Refused direct live-sessions.json write while faberd holds writer.lock; SQLiteLedger is the sole session source of truth."
-            )
+            throw LiveRuntimeError.ioFailed(Self.writerLockRefusalMessage)
         }
+    }
+
+    package func mutateSessions(_ transform: ([LiveSession]) throws -> [LiveSession]) throws {
+        try ensureDirectWriteAllowed()
         try sessionsLock.withLock { _ in
             try withFileLock(exclusive: true) {
                 let updated = try transform(loadSessionsUnlocked())

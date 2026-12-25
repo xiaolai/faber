@@ -254,17 +254,29 @@ public struct OnboardingService: Sendable {
             projectDir: nil
         )
         if !dryRun, let pairingReport, pairingReport.ok {
-            let stepStatus: OnboardingStepStatus = pairingReport.attestationStatus == AttestationStatus.verifiedRemote.rawValue
+            let pairedSet = Set(pairingReport.pairedPlatforms)
+            let blockingReports = report.platforms.filter {
+                pairedSet.contains($0.platform.rawValue)
+                    && ($0.status == "login_screen_locked" || $0.status == "console_unknown")
+            }
+            let effectiveAttestation: String = blockingReports.isEmpty
+                ? pairingReport.attestationStatus
+                : AttestationStatus.degraded.rawValue
+            let stepStatus: OnboardingStepStatus = blockingReports.isEmpty
+                && effectiveAttestation == AttestationStatus.verifiedRemote.rawValue
                 ? .completed
                 : .partial
             let preservedNote: String = {
                 guard let preserved = pairingReport.preservedPlatforms, !preserved.isEmpty else { return "" }
                 return "; preserved local_native: \(preserved.joined(separator: ", "))"
             }()
+            let blockNote: String = blockingReports.isEmpty
+                ? ""
+                : "; blocked: \(blockingReports.map { "\($0.platform.rawValue)=\($0.status)" }.joined(separator: ", "))"
             state.setStep(.lanRunners, OnboardingStepState(
                 status: stepStatus,
                 completedAt: stepStatus == .completed ? report.checkedAt : nil,
-                summary: "Paired '\(pairingReport.host)' (\(pairingReport.pairedPlatforms.joined(separator: ", "))\(preservedNote)) as \(pairingReport.attestationStatus).",
+                summary: "Paired '\(pairingReport.host)' (\(pairingReport.pairedPlatforms.joined(separator: ", "))\(preservedNote)\(blockNote)) as \(effectiveAttestation).",
                 pairedCount: report.layers?.lanRunnersAndHelpers?.configured
             ))
             try OnboardingStateStore.save(state, paths: paths)

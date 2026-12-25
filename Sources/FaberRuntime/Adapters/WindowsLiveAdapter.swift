@@ -204,12 +204,16 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         let conn = try connectionParams(from: session)
         let explicitProcess = (process ?? session?.metadata["bundleId"] ?? session?.metadata["process"])?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedProcess: String? = (explicitProcess?.isEmpty == false)
-            ? explicitProcess
-            : Self.inferredProcessName(fromDeepLink: session?.metadata["currentURL"])
-        let rawTitle = (title ?? session?.metadata["windowTitle"])?
+        let callerExplicitTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawTitle = (callerExplicitTitle ?? session?.metadata["windowTitle"])?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedTitle: String? = (rawTitle?.isEmpty == false) ? rawTitle : nil
+        // Never inject an inferred URL-scheme process filter when the caller explicitly passed --title.
+        let resolvedProcess: String? = (explicitProcess?.isEmpty == false)
+            ? explicitProcess
+            : ((callerExplicitTitle?.isEmpty == false)
+                ? nil
+                : Self.inferredProcessName(fromDeepLink: session?.metadata["currentURL"]))
         return try axTree(
             process: resolvedProcess,
             title: resolvedTitle,

@@ -161,6 +161,10 @@ public struct CaptureMatrixRunner: Sendable {
         source: String = "cli",
         navigate: (RouteManifest, String, LivePlatform, LiveTheme?, String?, String?, String?, Int?, String?, String?, String?, Bool, String?, String) throws -> LiveActionReceipt
     ) throws -> LiveCaptureMatrixReport {
+        // Refuse direct session/wall writes BEFORE running any target navigations while faberd holds writer.lock.
+        if source != "studio" {
+            try sessionStore.ensureDirectWriteAllowed()
+        }
         let cleanBundleId = try LiveSessionStore.normalizedBundleId(bundleId)
         let resolvedSettleMs = try LiveSessionStore.validatedSettleMs(settleMs)
 
@@ -332,7 +336,7 @@ public struct CaptureMatrixRunner: Sendable {
                         actionMessage: "Captured \(captures.count) live matrix frame(s)"
                     )
                 }
-                for failure in platformFailureDetails where !failure.message.contains("writer.lock") {
+                for failure in platformFailureDetails where failure.message != LiveSessionStore.writerLockRefusalMessage {
                     state.recordError(platform: failure.platform, source: source, action: "capture", message: failure.message)
                 }
             }
@@ -375,6 +379,14 @@ public struct CaptureMatrixRunner: Sendable {
             for: platform, sessionId: sessionId, host: host, device: device,
             port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
         )
+        let plannedSave = faber_observe_capture_save_v1(source == "studio", isNewlySynthesized, cleanURL != nil)
+        let plannedSessionAction = plannedSave != 0
+            ? faber_observe_capture_session_v1(plannedSave == 2, isNewlySynthesized, cleanURL != nil)
+            : 0
+        if plannedSessionAction != 0 {
+            // Refuse direct session updates BEFORE capturing a frame while faberd holds writer.lock.
+            try sessionStore.ensureDirectWriteAllowed()
+        }
         var meta = baseSession.metadata
         if let theme { meta["theme"] = theme.rawValue }
         if let cleanBundleId { meta["bundleId"] = cleanBundleId }
@@ -476,7 +488,7 @@ public struct CaptureMatrixRunner: Sendable {
             return receipt
         } catch {
             if faber_observe_capture_save_v1(source == "studio", false, false) != 0,
-               !error.localizedDescription.contains("writer.lock") {
+               !LiveSessionStore.isWriterLockRefusal(error) {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(
                         platform: platform, source: source, action: "snapshot",

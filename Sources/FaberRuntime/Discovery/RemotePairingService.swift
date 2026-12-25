@@ -374,8 +374,17 @@ public struct RemotePairingService: Sendable {
         let now = clock()
         do {
             let env = FaberEnvironment.current
+            let isExistingMachinesDocument: Bool = {
+                guard let data = try? Data(contentsOf: effectivePersistURL),
+                      let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                    return false
+                }
+                return obj["machines"] != nil || obj["activeByPlatform"] != nil
+            }()
             let targetMachinesURL: URL? = {
-                if effectivePersistURL.lastPathComponent == "machines.json" {
+                if effectivePersistURL.lastPathComponent == "machines.json"
+                    || effectivePersistURL == env.machinesConfigURL.standardizedFileURL
+                    || isExistingMachinesDocument {
                     return effectivePersistURL
                 }
                 if effectivePersistURL == env.runnersConfigURL.standardizedFileURL,

@@ -243,8 +243,9 @@ struct MachinesRegistryTests {
         )
         _ = try MachinesRegistry.addMachine(entry, setActiveForPlatforms: true, at: machinesURL)
 
-        let loginStub = StubExecutor { _ in
-            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\nCONSOLE_USER=root\n")
+        let loginStub = StubExecutor { spec in
+            #expect(spec.arguments.joined(separator: " ").contains("stat -f '%Su' /dev/console"))
+            return RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\nCONSOLE_USER=root\n")
         }
         let macReport = try MachinesRegistry.testTarget("macos", at: machinesURL, executor: loginStub)
         #expect(macReport.ok == false)
@@ -258,9 +259,27 @@ struct MachinesRegistryTests {
         #expect(byIdReport.status == "login_screen_locked")
 
         // iOS simulator tooling does not require a macOS desktop console user.
-        let iosReport = try MachinesRegistry.testTarget("ios", at: machinesURL, executor: loginStub)
+        let iosStub = StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\n")
+        }
+        let iosReport = try MachinesRegistry.testTarget("ios", at: machinesURL, executor: iosStub)
         #expect(iosReport.ok == true)
         #expect(iosReport.status == "reachable")
+
+        // Missing or unknown CONSOLE_USER on macOS must NOT report reachable.
+        let missingConsoleStub = StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\n")
+        }
+        let missingReport = try MachinesRegistry.testTarget("macos", at: machinesURL, executor: missingConsoleStub)
+        #expect(missingReport.ok == false)
+        #expect(missingReport.status == "console_unknown")
+
+        let unknownConsoleStub = StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\nCONSOLE_USER=unknown\n")
+        }
+        let unknownReport = try MachinesRegistry.testTarget("macos", at: machinesURL, executor: unknownConsoleStub)
+        #expect(unknownReport.ok == false)
+        #expect(unknownReport.status == "console_unknown")
 
         // Logged-in non-root desktop user passes cleanly.
         let activeStub = StubExecutor { _ in
