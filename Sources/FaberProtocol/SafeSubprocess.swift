@@ -357,12 +357,6 @@ public enum SafeSubprocess {
         let pid = process.processIdentifier
         guard pid > 0 else { return 0 }
         if !process.isRunning {
-            if processExists(pid) {
-                var status: Int32 = 0
-                if Darwin.waitpid(pid, &status, WNOHANG) == pid {
-                    return decodeWaitStatus(status)
-                }
-            }
             return process.terminationStatus
         }
         let graceMs = Int(max(50, gracePeriod * 1000))
@@ -385,12 +379,8 @@ public enum SafeSubprocess {
             }
             return -1
         }
-        if processExists(pid) {
-            var status: Int32 = 0
-            if Darwin.waitpid(pid, &status, WNOHANG) == pid {
-                return decodeWaitStatus(status)
-            }
-        }
+        // Never call `waitpid(pid, ...)` after `!process.isRunning`; Foundation already reaped
+        // the child and the kernel may have reused `pid`.
         return process.terminationStatus
     }
 

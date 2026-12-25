@@ -406,12 +406,13 @@ struct LiveDaemonRoutingTests {
         let manifestURL = try writeRouteManifest(in: root)
         let manager = makeManager(in: root)
 
-        // P1 #1: dispatch=sent, effect=unverified, settle=timeout => ok=false, exitCode=1.
+        // P1 #1: isolate settle=timeout (effect=verified, settle=timeout => exitCode=1)
+        // from effect=unverified+stable (outcome=unverified => exitCode=0).
         let webSess = DaemonSessionSummary(
             session: "web-settle", targetId: "web", platform: "web", status: "running",
             epoch: 1, snapshot: "snap-old", manifestPath: manifestURL.path, host: "local"
         )
-        let timeoutStub = StubDaemonClient(sessions: [webSess], actDispatch: "sent", actEffectOverride: "unverified", actSettle: "timeout")
+        let timeoutStub = StubDaemonClient(sessions: [webSess], actDispatch: "sent", actEffectOverride: "verified", actSettle: "timeout")
         let timeoutOut = try LiveCommands.run(
             .tap(platform: .web, x: 10, y: 10, target: nil, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
             manager: manager, daemonClient: timeoutStub
@@ -420,6 +421,13 @@ struct LiveDaemonRoutingTests {
         let timeoutReceipt = try JSONDecoder().decode(LiveActionReceipt.self, from: Data(timeoutOut.stdout.utf8))
         #expect(!timeoutReceipt.ok)
         #expect(timeoutReceipt.detail.contains("settle=timeout"))
+
+        let unverifiedStableStub = StubDaemonClient(sessions: [webSess], actDispatch: "sent", actEffectOverride: "unverified", actSettle: "stable")
+        let unverifiedStableOut = try LiveCommands.run(
+            .tap(platform: .web, x: 10, y: 10, target: nil, device: nil, host: "local", port: nil, proxyJump: nil, allowHostWindow: false, json: true),
+            manager: manager, daemonClient: unverifiedStableStub
+        )
+        #expect(unverifiedStableOut.exitCode == 0)
 
         // Mismatched actionId fails closed via ActReceipt.outcome(for:).
         let mismatchStub = StubDaemonClient(sessions: [webSess], forceMismatchedActionId: true)
@@ -443,6 +451,10 @@ struct LiveDaemonRoutingTests {
         let harmonyEmu = DaemonSessionSummary(session: "har-emu", targetId: "harmony", platform: "harmony", status: "running", epoch: 1, snapshot: "s", device: "emulator:local", host: "local")
         #expect(throws: CLIError.self) {
             _ = try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [harmonyEmu]), platform: .harmony, device: "physical:emulator:local", host: "local")
+        }
+        let iosSim = DaemonSessionSummary(session: "ios-sim", targetId: "ios", platform: "ios", status: "running", epoch: 1, snapshot: "s", device: "11111111-2222-3333-4444-555555555555", host: "local")
+        #expect(throws: CLIError.self) {
+            _ = try LiveDaemonRouter.resolveSession(client: StubDaemonClient(sessions: [iosSim]), platform: .ios, device: "physical:11111111-2222-3333-4444-555555555555", host: "local")
         }
 
         // P1 #5: 30s wait & swipe propagate RPC timeout > 30s (45s for 35s action budget) and reject out-of-range durations.

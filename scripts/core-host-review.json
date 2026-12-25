@@ -112,7 +112,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors (including physical: matching against stripped daemon identities), verifies ActReceipt.outcome(for:), refreshes/persists snapshots, propagates >30s RPC timeouts for bounded swipe/wait, and emits valid CLI fallback hints (#3169/#3218).",
     "role": "adapter",
-    "sha256": "c03dcffc0b2d2c93459fbc6990290bef398a6da2e4e1d00a85d5135ade1a34c1"
+    "sha256": "905ba699a112d6eb94a1f9e9cd78892db37b40796f999078520465663ea7aa21"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -490,9 +490,9 @@
     "sha256": "4ea98480e411b72551045d1da2d2867993d29268aae5c323ca9de2642abe19d0"
   },
   "Sources/FaberDaemonCore/GuestWebDriverTransport.swift": {
-    "reason": "Carries browser probes and WebDriver requests through guest execution and translates replies. Distinguishes isolated guest and explicitly selected dev runner during browser recovery.",
+    "reason": "Binds WebDriver curl transport to guest/runner site and propagates clamped request.timeoutSeconds into curl --max-time and RuntimeCommandSpec.timeout (#3218).",
     "role": "transport",
-    "sha256": "f86742018b597f7bf9e19169a6ac4b652e422b548a9acce5e07c77e52ac9b885"
+    "sha256": "11ea0d09d9eb59d2ca0518e31e6a0a3eb669d57b180de0805e6ab69ba48dfe13"
   },
   "Sources/FaberDaemonCore/LedgerStatement.swift": {
     "reason": "Maps journal operations to the Rust SQL catalog.",
@@ -1542,7 +1542,7 @@
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",
     "role": "adapter",
-    "sha256": "07004e8e57e903362b8b0563c1a8292be2ffd92eefe6a52f01cd0a9748416638"
+    "sha256": "aa0dd01b192e549ec6fa18c04bed8e6a0467c2a358dfaa4aa5c639a103a5c216"
   },
   "Sources/FaberProtocol/SecretRedactor.swift": {
     "reason": "Runs native regular expressions with the Rust pattern and replacement table, then takes the Rust UTF-8 prefix.",
@@ -1732,7 +1732,7 @@
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
     "reason": "Browser process and script transport with bounded deinit teardown and per-action RPC timeout propagation for long swipe/wait durations (#3218).",
     "role": "adapter",
-    "sha256": "c7d640debfff582663c38125ccf09d5a51b384893770ec06434c089cb6a37931"
+    "sha256": "3a8f456d9613cdbb1def82282236c0d385a34624904163af81830733828096c6"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",

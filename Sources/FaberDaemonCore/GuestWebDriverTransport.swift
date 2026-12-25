@@ -31,14 +31,14 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
             }
         }
 
-        func command(_ executable: String, _ arguments: [String]) -> RuntimeCommandSpec {
+        func command(_ executable: String, _ arguments: [String], timeout: TimeInterval? = nil) -> RuntimeCommandSpec {
             switch self {
             case .guest:
                 let guest = LocalVMManager.defaultVMName(for: .macos)
-                return .init(executable: "tart", arguments: ["exec", guest, "--", executable] + arguments)
+                return .init(executable: "tart", arguments: ["exec", guest, "--", executable] + arguments, timeout: timeout)
             #if FABER_DEV
             case .dedicatedRunner:
-                return .init(executable: executable, arguments: arguments)
+                return .init(executable: executable, arguments: arguments, timeout: timeout)
             #endif
             }
         }
@@ -62,8 +62,8 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
         site = Site(environment)
     }
 
-    private func run(_ executable: String, _ arguments: [String]) throws -> Data {
-        let output = try executor.execute(site.command(executable, arguments))
+    private func run(_ executable: String, _ arguments: [String], timeout: TimeInterval? = nil) throws -> Data {
+        let output = try executor.execute(site.command(executable, arguments, timeout: timeout))
         guard output.exitCode == 0 else {
             throw WebBrowserIdentityError.protocolError("WebDriver command failed. Check the configured runner and driver availability.")
         }
@@ -111,12 +111,17 @@ struct GuestWebDriverTransport: WebDriverHTTPTransport {
 
     private func response(_ request: WebDriverHTTPRequest) throws -> WebDriverHTTPResponse {
         try W3CWebDriverClient.validateLoopbackEndpoint(request.url)
-        var arguments = ["-q", "--silent", "--globoff", "--noproxy", "*", "--max-time", "30",
+        let effectiveSeconds: TimeInterval = {
+            guard let raw = request.timeoutSeconds, raw.isFinite else { return 30.0 }
+            return min(3600.0, max(1.0, raw))
+        }()
+        let maxTime = max(1, Int(ceil(effectiveSeconds)))
+        var arguments = ["-q", "--silent", "--globoff", "--noproxy", "*", "--max-time", String(maxTime),
                          "--write-out", "\\n%{http_code}", "--request", request.method]
         if let body = request.body {
             arguments += ["--header", "Content-Type: application/json", "--data-raw", String(decoding: body, as: UTF8.self)]
         }
-        let data = try run("/usr/bin/curl", arguments + ["--", request.url.absoluteString])
+        let data = try run("/usr/bin/curl", arguments + ["--", request.url.absoluteString], timeout: TimeInterval(maxTime + 5))
         guard let separator = data.lastIndex(of: 10),
               let code = Int(String(decoding: data[(separator + 1)...], as: UTF8.self)), (100...599).contains(code)
         else { throw WebBrowserIdentityError.protocolError("Invalid guest WebDriver HTTP response.") }

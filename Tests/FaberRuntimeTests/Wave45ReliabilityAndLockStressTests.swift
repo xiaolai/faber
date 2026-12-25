@@ -155,7 +155,8 @@ struct Wave45ReliabilityAndLockStressTests {
         try external.run()
         let externalPID = external.processIdentifier
         var waitStatus: Int32 = 0
-        #expect(waitpid(externalPID, &waitStatus, 0) == externalPID)
+        let waited = waitpid(externalPID, &waitStatus, 0)
+        #expect(waited == externalPID || (waited == -1 && errno == ECHILD))
         let extStart = ContinuousClock.now
         let extCode = SafeSubprocess.terminateAndReap(external, gracePeriod: 0.1)
         #expect(extStart.duration(to: .now) < .seconds(2))

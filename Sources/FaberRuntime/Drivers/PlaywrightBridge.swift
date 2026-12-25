@@ -325,7 +325,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         body["id"] = id
         var line = try JSONSerialization.data(withJSONObject: body)
         line.append(0x0A)
-        let clampedTimeoutNs = UInt64(max(1.0, timeout) * 1_000_000_000.0)
+        let finiteTimeout = timeout.isFinite ? timeout : 30.0
+        let clampedTimeoutNs = UInt64(min(3600.0, max(1.0, finiteTimeout)) * 1_000_000_000.0)
         let responseData: Data = try await withCheckedThrowingContinuation { continuation in
             waiters[id] = continuation
             do {

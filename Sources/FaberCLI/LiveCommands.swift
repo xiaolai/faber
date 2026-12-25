@@ -359,11 +359,11 @@ enum LiveDaemonRouter {
         guard !reqBody.isEmpty, !sessBody.isEmpty else {
             return false
         }
+        guard !isEmulatorDeviceIdentifier(reqBody, platform: platform),
+              !isEmulatorDeviceIdentifier(sessBody, platform: platform) else {
+            return false
+        }
         if platform == .android || platform == .harmony {
-            guard !isEmulatorDeviceIdentifier(reqBody, platform: platform),
-                  !isEmulatorDeviceIdentifier(sessBody, platform: platform) else {
-                return false
-            }
             return reqBody == sessBody
         }
         // iOS hardware UDIDs are matched case-insensitively across `physical:<udid>` and stripped forms.

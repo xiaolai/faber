@@ -180,7 +180,7 @@ struct WebSessionHostAndW3CActTests {
         #expect(typeReceipt.dispatch == .sent)
         #expect(typeReceipt.settle == .stable)
         let eventsAfterType = await transport.events.filter { !$0.payload.contains("\"id\":\"probe\"") }
-        #expect(eventsAfterType.count == 2)
+        try #require(eventsAfterType.count == 2)
         #expect(eventsAfterType[0].payload.contains("\"pointerDown\""))
         #expect(eventsAfterType[1].payload.contains("\"keyDown\""))
 
@@ -219,5 +219,44 @@ struct WebSessionHostAndW3CActTests {
         let waitReceipt = try runtime.act(waitReq, session: sessionRecord, previous: initial)
         #expect(waitReceipt.dispatch == .sent)
         #expect(waitReceipt.settle == .stable)
+    }
+
+    @Test("GuestWebDriverTransport propagates request.timeoutSeconds into curl --max-time and command timeout")
+    func guestWebDriverTransportHonorsTimeoutOverride() async throws {
+        final class RecordingExecutor: RuntimeCommandExecutor, @unchecked Sendable {
+            let lastSpec = Mutex<RuntimeCommandSpec?>(nil)
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                lastSpec.withLock { $0 = spec }
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdout: Data("{\"value\":null}\n200".utf8),
+                    stderr: Data()
+                )
+            }
+        }
+        let executor = RecordingExecutor()
+        let transport = GuestWebDriverTransport(executor: executor)
+        _ = try await transport.send(WebDriverHTTPRequest(
+            method: "POST",
+            url: URL(string: "http://127.0.0.1:9515/session/s1/actions")!,
+            body: Data("{}".utf8),
+            timeoutSeconds: 40.0
+        ))
+        let longSpec = try #require(executor.lastSpec.withLock { $0 })
+        #expect(longSpec.arguments.contains("--max-time"))
+        if let idx = longSpec.arguments.firstIndex(of: "--max-time") {
+            #expect(longSpec.arguments[idx + 1] == "40")
+        }
+        #expect((longSpec.timeout ?? 0) >= 45.0)
+
+        _ = try await transport.send(WebDriverHTTPRequest(
+            method: "GET",
+            url: URL(string: "http://127.0.0.1:9515/status")!
+        ))
+        let defaultSpec = try #require(executor.lastSpec.withLock { $0 })
+        if let idx = defaultSpec.arguments.firstIndex(of: "--max-time") {
+            #expect(defaultSpec.arguments[idx + 1] == "30")
+        }
+        #expect((defaultSpec.timeout ?? 0) >= 35.0)
     }
 }
