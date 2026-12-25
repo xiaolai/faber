@@ -1662,7 +1662,9 @@ private final class WebDriverPool: @unchecked Sendable {
                 guard dom.url == previous.routeObserved, dom.stableAcrossTwoFrames,
                       Double(dom.viewport.innerWidth) == viewport.width, Double(dom.viewport.innerHeight) == viewport.height,
                       dom.viewport.devicePixelRatio == previous.frame.toPx.first else { throw stale }
-                var effectBaseline = try await w3cClient.probeInteractionState(sessionId: id)
+                let before = try await w3cClient.probeInteractionState(sessionId: id)
+                var effectBaseline = before
+                var baselineNodes = previous.nodes
                 let action = request.action
                 func resolveTarget(from action: ActRequest.Action) throws -> (point: (Double, Double), node: InspectNode?) {
                     let x: Double, y: Double
@@ -1712,9 +1714,16 @@ private final class WebDriverPool: @unchecked Sendable {
                         let expectedNativeId = focusTarget.node?.nativeId?.trimmingCharacters(in: .whitespacesAndNewlines)
                         let focusMatched: Bool
                         if let expectedNativeId, !expectedNativeId.isEmpty {
-                            focusMatched = descriptor.hasSuffix("#\(expectedNativeId)")
+                            let activeId = descriptor.firstIndex(of: "#").map {
+                                String(descriptor[descriptor.index(after: $0)...])
+                            }
+                            focusMatched = activeId == expectedNativeId
                         } else {
-                            focusMatched = !descriptor.isEmpty && !["body", "html"].contains(descriptor.lowercased())
+                            let clicked = focused.lastClickedDescriptor.trimmingCharacters(in: .whitespacesAndNewlines)
+                            focusMatched = !descriptor.isEmpty
+                                && !["body", "html"].contains(descriptor.lowercased())
+                                && focused.clickCount > before.clickCount
+                                && descriptor == clicked
                         }
                         guard focusMatched else {
                             throw AgentFailure(
@@ -1723,8 +1732,15 @@ private final class WebDriverPool: @unchecked Sendable {
                                 actionId: request.actionId
                             )
                         }
-                        // Use post-focus state as baseline so clicking alone cannot verify typing.
+                        // Refresh both interaction and node baselines after focusing so focus-only
+                        // DOM changes (e.g., dropdowns/geometry) cannot falsely verify typing.
                         effectBaseline = focused
+                        let focusedSample = try await inspect(
+                            request: InspectRequest(session: request.session, epoch: request.epoch, timeoutMs: request.timeoutMs),
+                            fallbackURL: dom.url, fallbackWidth: dom.viewport.innerWidth, fallbackHeight: dom.viewport.innerHeight,
+                            fallbackTheme: nil, sessionEpoch: request.epoch
+                        )
+                        baselineNodes = focusedSample.nodes
                     }
                     try await w3cClient.performKeyboardActions(sessionId: id,
                         keys: action.op == .key ? [value] : value.unicodeScalars.map(String.init))
@@ -1765,7 +1781,7 @@ private final class WebDriverPool: @unchecked Sendable {
                 // Keydown and click counters alone prove dispatch, not an effect.
                 let changed = AdapterWorkflow.effectChange(
                     route: after.url != effectBaseline.url, focus: after.activeElementDescriptor != effectBaseline.activeElementDescriptor,
-                    inputs: after.inputCount > effectBaseline.inputCount, nodes: sample.nodes != previous.nodes
+                    inputs: after.inputCount > effectBaseline.inputCount, nodes: sample.nodes != baselineNodes
                 )
                 let matched = request.expect.map {
                     $0.route == sample.routeObserved || ($0.route.hasPrefix("/") &&

@@ -642,7 +642,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218).",
     "role": "adapter",
-    "sha256": "7c619bcffb57dbca5a082f8f8c29b7a65da71c0f9f22c6a87650750ce36ca58c"
+    "sha256": "56996590320ab56ea6766cca30795ae31c89b9c89f35625a1d6889437ae68df6"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

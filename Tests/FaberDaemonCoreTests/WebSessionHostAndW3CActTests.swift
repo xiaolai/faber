@@ -194,21 +194,23 @@ struct WebSessionHostAndW3CActTests {
         let typed = keyActions.compactMap { $0["type"] as? String == "keyDown" ? $0["value"] as? String : nil }
         #expect(typed == ["h", "i"])
 
-        // P0 regression: wrong post-click focus aborts before dispatching keyboard actions.
-        await transport.setActiveElementOverride("input#other")
-        let countBeforeWrongFocus = await transport.events.count
-        let wrongFocusReq = try ActRequest(
-            session: started.session, epoch: sessionRecord.epoch, snapshot: initial.snapshot,
-            actionId: "w3c-type-wrong-focus",
-            action: try ActRequest.Action(op: .type, target: "email", text: "secret"),
-            timeoutMs: 10_000, thenInspect: false
-        )
-        #expect(throws: AgentFailure.self) {
-            _ = try runtime.act(wrongFocusReq, session: sessionRecord, previous: initial)
+        // P0 regression: wrong post-click focus (including suffix collision) aborts before dispatching keys.
+        for badActive in ["input#other", "input#other#email"] {
+            await transport.setActiveElementOverride(badActive)
+            let countBeforeWrongFocus = await transport.events.count
+            let wrongFocusReq = try ActRequest(
+                session: started.session, epoch: sessionRecord.epoch, snapshot: initial.snapshot,
+                actionId: "w3c-type-wrong-\(badActive)",
+                action: try ActRequest.Action(op: .type, target: "email", text: "secret"),
+                timeoutMs: 10_000, thenInspect: false
+            )
+            #expect(throws: AgentFailure.self) {
+                _ = try runtime.act(wrongFocusReq, session: sessionRecord, previous: initial)
+            }
+            let wrongFocusEvents = await transport.events.dropFirst(countBeforeWrongFocus)
+            #expect(wrongFocusEvents.contains { $0.payload.contains("\"pointerDown\"") })
+            #expect(!wrongFocusEvents.contains { $0.payload.contains("\"keyDown\"") })
         }
-        let wrongFocusEvents = await transport.events.dropFirst(countBeforeWrongFocus)
-        #expect(wrongFocusEvents.contains { $0.payload.contains("\"pointerDown\"") })
-        #expect(!wrongFocusEvents.contains { $0.payload.contains("\"keyDown\"") })
         await transport.setActiveElementOverride(nil)
 
         // P1 #4: In-bounds swipe dispatches ordered pointer drag with timeout > 30s for 30s duration.
