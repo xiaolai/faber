@@ -250,7 +250,7 @@ final class MobileVideo: @unchecked Sendable {
         return stream
     }
 
-    static func ios(device: String, agent: String?, adapter: IOSLiveAdapter) throws -> MobileVideo {
+    static func ios(device: String, agent: String?, adapter: IOSLiveAdapter, isPhysicalDevice: Bool = false) throws -> MobileVideo {
         let environment = ProcessInfo.processInfo.environment
         var owner: Process?
         var temporary: URL?
@@ -280,7 +280,8 @@ final class MobileVideo: @unchecked Sendable {
                 try data.write(to: copy, options: [.withoutOverwriting])
                 temporary = copy
                 command = .init(executable: "xcodebuild", arguments: ["test-without-building", "-xctestrun", copy.path,
-                    "-destination", "platform=iOS Simulator,id=\(device)", "-parallel-testing-enabled", "NO"])
+                    "-destination", isPhysicalDevice ? "id=\(device)" : "platform=iOS Simulator,id=\(device)",
+                    "-parallel-testing-enabled", "NO"])
             } else {
                 command = .init(executable: path, arguments: [device, String(port), String(videoPort)], environment: vars)
             }
@@ -289,14 +290,17 @@ final class MobileVideo: @unchecked Sendable {
             owner = try launch(command)
         }
         // An HTTP 200 alone could be a different service or physical device.
-        // Require the simulator-only status field before opening an XCTest session.
+        // Require the simulator-only status field before opening an XCTest session;
+        // physical devices skip simulatorVersion when connectionMode == "physical_device".
         let deadline = Date().addingTimeInterval(45)
         while true {
             guard owner?.isRunning != false else { throw LiveRuntimeError.ioFailed("WebDriverAgent stopped during startup.") }
             if let data = try? adapter.performWDARequest(method: "GET", url: http.appending(path: "status")),
-               Self.isReadySimulator(data) { break }
+               Self.isReady(data, isPhysicalDevice: isPhysicalDevice) { break }
             guard owner != nil, Date() < deadline else {
-                throw LiveRuntimeError.ioFailed("WebDriverAgent did not confirm a ready iOS Simulator.")
+                throw LiveRuntimeError.ioFailed(isPhysicalDevice
+                    ? "WebDriverAgent did not confirm a ready physical iOS device."
+                    : "WebDriverAgent did not confirm a ready iOS Simulator.")
             }
             Thread.sleep(forTimeInterval: 0.25)
         }
@@ -316,6 +320,20 @@ final class MobileVideo: @unchecked Sendable {
         handedOff = true
         started = true
         return stream
+    }
+
+    static func isReady(_ data: Data, isPhysicalDevice: Bool) -> Bool {
+        guard isPhysicalDevice else { return isReadySimulator(data) }
+        struct PhysicalStatus: Decodable {
+            struct IOS: Decodable { let simulatorVersion: String? }
+            struct Value: Decodable {
+                let ready: Bool
+                let ios: IOS?
+            }
+            let value: Value
+        }
+        guard let status = try? JSONDecoder().decode(PhysicalStatus.self, from: data).value else { return false }
+        return faber_observe_wda_ready_v1(status.ready, status.ios?.simulatorVersion == nil)
     }
 
     static func isReadySimulator(_ data: Data) -> Bool {

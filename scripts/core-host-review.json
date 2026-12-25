@@ -110,9 +110,9 @@
     "sha256": "a63f3bcd11f7f6203ead8e1243fab4d540bf47e711361882f508e9a91be1d25a"
   },
   "Sources/FaberCLI/LiveCommands.swift": {
-    "reason": "Passes route file selection through LiveWallPolicy, invokes native effects, surfaces wallProjectionWarning on stderr without failing registered launches, and renders receipts.",
+    "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors via MobileDeviceSelector before GuestScheduler admission, passes pre-stop session context to reconcileLiveStop, and renders receipts (#3182).",
     "role": "adapter",
-    "sha256": "fccb43b9d80be0bfe7c004590cad33a06a35c29e85128c0f8aae569816b955ab"
+    "sha256": "1b17d4b6cef1e49c05cc2c432965f2fed07158b3467b8f345338ad39518bbf90"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -160,9 +160,9 @@
     "sha256": "3b48e0539d3cd6fee66e99bd48d1c6b55928f7f363f0aae427e4a6be27e9d476"
   },
   "Sources/FaberCLI/MachinesCommands.swift": {
-    "reason": "CLI parser and command handlers for faber machines list|discover-devices|use|add|remove|test|provision|path delegating directly to MachinesRegistry and TargetProvisioner (#3074).",
+    "reason": "Wires shared governor and scheduler into Linux provisioning (#3182).",
     "role": "adapter",
-    "sha256": "d7b70f7903d1018fc42fb724fa20eb70ed422a69997394ffb2f4e5b6b2b4bedc"
+    "sha256": "bb2299c1e23368fe56125de6be811c23b7ca503c745f017dd2b1796d563f6bb0"
   },
   "Sources/FaberCLI/OnboardAIProjectHandlers.swift": {
     "reason": "CLI transport handlers formatting AgentEnvelope responses for faber onboard ai and faber onboard project.",
@@ -250,9 +250,9 @@
     "sha256": "3112b168e63867e7b82d414b5a9f743cb954117a6f7a2684bef8a9805fbcbd8f"
   },
   "Sources/FaberCLI/TargetCommands.swift": {
-    "reason": "Parses target arguments and dispatches native web or daemon effects under Rust edit mode, session identity and inventory decisions. Unsupported local edits and malformed lists return errors. Routes the target subcommands to daemon RPC.",
+    "reason": "Target CLI dispatch; bare_metal_ssh host resolution and cold-daemon start (#3182).",
     "role": "adapter",
-    "sha256": "7fa480f92734b133833a49a2fec3d227a4321d7bc2f17dd722da2cf0ac2eb39f"
+    "sha256": "37c9d710b5eba790405dc6530bf0f80f36f67aacf5eabf21d8eb006e81c95146"
   },
   "Sources/FaberCLI/VMCommands.swift": {
     "reason": "Executes VM commands with Rust image selection, memory accounting and ISO decisions.",
@@ -430,9 +430,9 @@
     "sha256": "c9566868d46d57fa4c420e267aa443870ef0a5457d1c622394ddadbb6f71678f"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
-    "reason": "Routes start and session capability checks through proved Rust faber_connection_matrix_eval_v1 across all 7x5 modes, isolating per-DaemonPaths machines.json and local Windows vmPID guests (#3074).",
+    "reason": "Routes capability checks via Rust matrix; bare_metal_ssh bypasses LinuxPreview (#3182).",
     "role": "adapter",
-    "sha256": "7ebf3148cb20f92aa4b76d5ac8a6d814a12ac493de39e078d06da8b17f1ee010"
+    "sha256": "606a26a5b4709b63df1c6828f50be13df3c1be6d22dfb139906c2f7d2b97b457"
   },
   "Sources/FaberDaemonCore/ConsoleRPC.swift": {
     "reason": "Runs Rust transition and region checks, binds session and media handles, stores immutable bytes and binds SQL arguments.",
@@ -470,19 +470,19 @@
     "sha256": "f68bd738327505381f6b040352721dd517053f76c945fd7f9933f4ad3e6f6b7e"
   },
   "Sources/FaberDaemonCore/FaberDaemonClient.swift": {
-    "reason": "Provides socket handshake deadlines and canonical liveSessionsURL (state/live-sessions.json) shared with CLI FaberPaths.",
+    "reason": "Unix RPC client preserving non-zero JSON-RPC error envelopes (#3182).",
     "role": "transport",
-    "sha256": "c3e533f6095adef0624db98868de54a0cf46b6781e8fe2301cc8172ff01c3cd2"
+    "sha256": "109475f73cf9c964ccb11678d919801f0a0cd887c7021db78ee687947e2a2358"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services; surfaces transport and host metadata on session summaries for remote lan_ssh routing (#3096).",
+    "reason": "RPC dispatch, physicalDetached outcome, bare_metal_ssh target.set bypass, and skipping emulator posture probe for physical mobile sessions (#3182).",
     "role": "adapter",
-    "sha256": "19cec918a40b37f8e2bfa2955c798d83f2d2791b4de56854409908a3489d32b0"
+    "sha256": "7e90dfd363a7743bbb1a2d4056e0365e8a89ad1731781489b77239175d9ef925"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
     "role": "adapter",
-    "sha256": "dc2c001b95b4022da2229b31b64099a6987507369a3df67dd2034887eb139a81"
+    "sha256": "b7be486f8806c19390e24c322e92e33177af46056283a0490062993889793eab"
   },
   "Sources/FaberDaemonCore/GuestScheduling.swift": {
     "reason": "Adapts checkpoint and queue states to Rust, validates wire tags and decodes selected effects.",
@@ -500,9 +500,9 @@
     "sha256": "3735791878f760bbbd48a23b0674ba89fb5295e09b31c734338ad520922cfbb6"
   },
   "Sources/FaberDaemonCore/LinuxPreview.swift": {
-    "reason": "Binds console identity independently of visible accessibility nodes.",
+    "reason": "Legacy Go linux/<desktop> preview validator directing custom apps to bare_metal_ssh (#3182).",
     "role": "adapter",
-    "sha256": "6b4e9ad4bc01a462307ec119db9b4918be5da0732a3bd429337842fd131867b5"
+    "sha256": "5e4a974248671524c871c596760113d34f9719f2e9f397330b6b2e287891a80a"
   },
   "Sources/FaberDaemonCore/LinuxSourceWatcher.swift": {
     "reason": "Filesystem monitoring, digest IO and debouncing with Rust eligibility, stamp and refresh rules.",
@@ -510,9 +510,9 @@
     "sha256": "e5d6abf4eb52b79ada0f508393a5ef0d9c436bb47536dec93e2f35cc94b10155"
   },
   "Sources/FaberDaemonCore/LocalRuntimeCanary.swift": {
-    "reason": "Runs OS discovery and local runtime probes according to Rust preflight and driver plans. Uses canonical FaberRemediation command for missing local VM diagnostics.",
+    "reason": "Local probes; strict Android 4-part and HarmonyOS device/OS-matched system.img verification without unconditional shared root/system.img fallback (#3182).",
     "role": "adapter",
-    "sha256": "0b42c482d1e7eb54f0cb747e6260e947a34e8a9072102fef5030d49409bcd9e0"
+    "sha256": "7465da21feda739eafbcc55779b0d5a5722f70420eb19e3df6abc560ce157f08"
   },
   "Sources/FaberDaemonCore/MatrixRPC.swift": {
     "reason": "RPC decoding and driver execution under Rust target and session selection and evidence checks.",
@@ -525,9 +525,9 @@
     "sha256": "d8ab87a034fb7d33e82bbd46f3e02bb5a8834e6f63f56c30f899ca7e4d252b8f"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
-    "reason": "Queries local emulator ownership and waits for both process exit and ADB removal after a confirmed stop.",
+    "reason": "Detaches verified physical mobile sessions without shutdown (#3182).",
     "role": "adapter",
-    "sha256": "d05e45d574a08f9660a29df545c9c881e18dba6c5976e20709931a9db6882aba"
+    "sha256": "18e2a4afbb5176ac8686f97f7a499ae6fd5bdc989a276068b78e10fea9931fca"
   },
   "Sources/FaberDaemonCore/MobileRuntimeCanary.swift": {
     "reason": "Collects mobile driver startup, headless HarmonyOS launch env/hiding, frame and shutdown observations (#3179).",
@@ -535,9 +535,9 @@
     "sha256": "22f1851a0ae866d7ff6105196947e3ca3262e64af4b1ae7504b0ec0e31a70996"
   },
   "Sources/FaberDaemonCore/MobileRuntimeIdentity.swift": {
-    "reason": "Native filesystem stat, image digest and cached stamp retrieval. Rust checks mobile applicability, legacy retention, identity acceptance and reuse.",
+    "reason": "Runtime stamp validation; checks S_IFDIR for verified-current (rejecting symlinks) and serves warm-cache hits without re-running emulator discovery subprocesses (#3182).",
     "role": "adapter",
-    "sha256": "997f99ba8c71f67bef4270eee3e5e8c6ac984e61cad8c60484303e467b8c7549"
+    "sha256": "d7682010cd0accd30ff995e80cb684c3fbdccff085b3780cf3fbe141d2571fb1"
   },
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames.",
@@ -575,9 +575,9 @@
     "sha256": "08559224c13aa13caebca81e8a7999dbb3a9768d575962a9509a5f1b89ed15fe"
   },
   "Sources/FaberDaemonCore/PinRPC.swift": {
-    "reason": "Binds immutable UIA identity, route, DIP frame and profile evidence to the Rust pin and hit-area predicates. Persists verified artifacts.",
+    "reason": "Pin RPCs; skips LinuxPreview on bare_metal_ssh sessions (#3182).",
     "role": "adapter",
-    "sha256": "2942f9cc193e8e412f5e6fbb5bd849dafd3e459faa5524a90e01a1b176d539c9"
+    "sha256": "918e0e2afdf85c68f9bb7a0a3030a8c6c3817313b6d9dfb5b6f780eb02de4ecc"
   },
   "Sources/FaberDaemonCore/PinRecordStore.swift": {
     "reason": "Loads and saves local pin JSON and applies caller-supplied record edits.",
@@ -595,9 +595,9 @@
     "sha256": "067e1fb6a4857d584cfcbe516dc92201d90ee36641bbe233670b8ec87f21276f"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
-    "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
+    "reason": "Collects process, memory and VM observations, executes Rust admission, queue, recovery, stop-plan, and detach-refund (faber_resource_detach_refund_v1) decisions; scopes bare-metal SSH lease host to resolved override destination, treats remote Linux as remote during recovery, and fences confirmVMStopped to startup leaseId (#3182).",
     "role": "adapter",
-    "sha256": "687dc54073a64482e3a620f3e7254b349c723742610a9b3d14ed295c50f17571"
+    "sha256": "65c16468b9917542c73566d2a94c03e59da06cccea883fbf084495111fa08698"
   },
   "Sources/FaberDaemonCore/ReviewHistoryPolicy.swift": {
     "reason": "Converts review operations into Rust history and receipt plans and maps output fields.",
@@ -640,9 +640,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Binds registered sessions to canonical DaemonPaths.liveSessionsURL and executes the Rust shutdown plan, preserving external VM ownership.",
+    "reason": "Session binding; rejects 'local' bare-metal SSH override, fails closed on physical iOS CoreDevice discovery errors/ambiguity, and canonicalizes physical mobile selectors (#3182).",
     "role": "adapter",
-    "sha256": "264e18abf7d17e1039a1c348c598544808da0ee81028b1a5fb6570ff41d58eb5"
+    "sha256": "4dbdadb3f0e8271db2d92d29bfd9f1c74b75f4c080a558e82f4f701e989d0a0d"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1125,9 +1125,9 @@
     "sha256": "96ef2b8e037e1e2c061da5f140c13a222d2be9d7fe593153dd180f4a30ba67f0"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
-    "reason": "Observable Health & Doctor state model delegating to MachinesRegistry, physical device scanning, RuntimeDoctor v2, OnboardingStateStore, and AI/LAN services (#3074).",
+    "reason": "Doctor UI model keeping fast checks safe during live faberd lock (#3182).",
     "role": "presentation",
-    "sha256": "8867a78e7602d9910a891e82edf7fd5ed45f73f0d36dfe97fe76b21ca0e0c9d0"
+    "sha256": "7a7e49741c985722b20c660e9faf6be0500c8457403d322d1082036df9ecb77a"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
@@ -1445,9 +1445,9 @@
     "sha256": "6999f62e637ca86e90d33d15c8813a25a95ff600c86ab0576aeee1289e42339d"
   },
   "Sources/FaberProtocol/MachinesConfig.swift": {
-    "reason": "Centralized machines.json schema v1 Codable contracts adding optional rdpPort alongside vncPort (#3096).",
+    "reason": "Machine config schema with profile-prefixed dev-faber-linux default (#3182).",
     "role": "contract",
-    "sha256": "2dbe1897f855de168552e20b7291b225b73d9efad91f22891f61e659471afb6a"
+    "sha256": "be841afad947ac73206414a063abdead1d29e3b74a3205ee375fa7e75c081dc3"
   },
   "Sources/FaberProtocol/MatrixEvidence.swift": {
     "reason": "Translates optional receipt fields and Rust verdict/reason codes into localized text.",
@@ -1615,19 +1615,19 @@
     "sha256": "669233932448a44c53df2a5e95f3913ada57863f3dfd1869efb3ec177391dc80"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Android ADB/emulator adapter plus non-emulator physical USB/Wi-Fi discovery and validated adb connect helper (#3074).",
+    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182).",
     "role": "adapter",
-    "sha256": "79cb35f479f8495a7fb996749edadc7f324085c897366ce7a5d5f32111f2b23b"
+    "sha256": "479b0817cda1cfc7fba538f2be2a9cc322f9f394071ffaaca5afef0e24940b17"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179).",
+    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179); verifies physical foldable posture via hidumper instead of emulator-only input(.posture) and tags non-local attached targets physical (#3182).",
     "role": "adapter",
-    "sha256": "5724de80ce494c5c6b41fcbe9cda0eccdcd7c573b2584946dfdbb248d3426a04"
+    "sha256": "ddfea8a89e45e10624611b3215ff32bbb29a3a7788ecd1ef21a3dd3092c46904"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
-    "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",
+    "reason": "iOS adapter; exposes throwing queryPhysicalDevices for fail-closed CoreDevice-to-hardware UDID admission discovery (#3182).",
     "role": "adapter",
-    "sha256": "1fe7297b8ceb7196e7f91738c2a664545cd4194cc4b78c386f691d7a8f3e4a47"
+    "sha256": "ced604b60420bba1e24e793417ec6cdd7915b268965978347ef7663b185623af"
   },
   "Sources/FaberRuntime/Adapters/LinuxDesktopPreview.swift": {
     "reason": "Chooses dedicated proof for managed console captures. Uses canonical FaberRemediation command.",
@@ -1635,9 +1635,9 @@
     "sha256": "5a3603be8c7b6280b313a7aa30ca76a80a6838a5988138ddc32108bda4e39aa5"
   },
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
-    "reason": "Linux Lima/QEMU adapter plus direct bare_metal_ssh capture/input/open/theme/AX/logs builders without limactl (#3074).",
+    "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, and aligned 1260s timeout (#3182).",
     "role": "adapter",
-    "sha256": "44b605db2e2ab5e3aafcc806baea5ca7bea87e517062d472f5bb05b7d62185a5"
+    "sha256": "eace2c29bebbd20be1d2ff17c75372aacea7f1c2e7cfa910f829b0ee55429062"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1710,14 +1710,14 @@
     "sha256": "ad9f6ff76cf6870e304127cf75356f4960eea0cae5047c33e7fa5560019c73e4"
   },
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
-    "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
+    "reason": "Mobile observation driver and shared MobileDeviceSelector helper; reports unavailable capability for physical iOS logs instead of invoking simctl (#3182).",
     "role": "adapter",
-    "sha256": "e1bfd303018a7be93a874cdbaf5a4c3a8eb3664099d652e1c09fb29cb9a78e83"
+    "sha256": "b0f074a78a5c8943fea800fc2f49e6752faba65ee9dedef8290ed043bfbc542f"
   },
   "Sources/FaberRuntime/Drivers/MobileVideo.swift": {
-    "reason": "Reads WDA and simulator frame streams with Rust frame, freshness and readiness checks.",
+    "reason": "WDA MJPEG stream adapter delegating readiness to faber_observe_wda_ready_v1, rejecting ios.simulatorVersion on physical iOS while accepting standard WDA /status string value.device, with deferred process/xctestrun cleanup on failure (#3182).",
     "role": "adapter",
-    "sha256": "fd950257abbb4960b6d6318404a8410aea9b31b5c87195dc3dfccdeec8c5f09a"
+    "sha256": "730d4f28e48808458ed38a692bfc63349e13fcefdbfc0609b4c3e3b5fcf933c6"
   },
   "Sources/FaberRuntime/Drivers/NativeObservationDriver.swift": {
     "reason": "Provides distinct platform capture hooks for inspection evidence and live preview.",
@@ -1770,14 +1770,14 @@
     "sha256": "72fa6ab93582b42b4ac07edd225a61d6dc33d6870b2928d91c3fa5d91c92aabe"
   },
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
-    "reason": "Routes Windows stop through the same session-bound agent acknowledgement as direct calls.",
+    "reason": "Adapter registry; detaches bare_metal_ssh and physical mobile sessions (including sole physical iPhones) without invoking shutdown/stop commands (#3182).",
     "role": "adapter",
-    "sha256": "66427f0195083da3dfe8130dfdcbc69c985e11c35fc94b26cbc8193e3004410b"
+    "sha256": "fe3a0c58f6d80f8be7cf3d663b2239a4c45a094e87266ce8a8db5f4a2d5fc8d3"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
-    "reason": "Strips allowHostWindow on non-consented starts, treats wall JSON as a non-fatal projection (recording wallProjectionWarning instead of failing committed sessions), and binds managed Windows displays. Uses canonical FaberRemediation command.",
+    "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182).",
     "role": "adapter",
-    "sha256": "4a13e843f6741b3b58afbc7028eafa7fdef658252dd9fb2f1fd3a28b26c4ae43"
+    "sha256": "fd7e5f8ad6fbf1460ca78c3d7d3b1d05d2ac52237a58c1bc044c71cc7a2bf308"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and clears sticky allowHostWindow whenever a request passes allowHostWindow: false.",
@@ -1885,9 +1885,9 @@
     "sha256": "dbaa57654fa1762744f779b6bb2f97f262fc30c610146009bdeea272ea79b048"
   },
   "Sources/FaberRuntime/Provisioning/TargetProvisioner.swift": {
-    "reason": "Stages runtime tools including the linked guest policy and runs Rust-selected provisioning and verification steps. Probes existing desktop shells and reports Windows installation media staging separately from guest readiness.",
+    "reason": "VM provisioning adapter checking running managed desktop shell readiness first, delegating Lima inventory reuse/QEMU eligibility to faber_resource_lima_reuse_v1, rejecting ambiguous inventory, fencing post-start cleanup to startup leaseId, and settling stopped guests on failed start (#3182).",
     "role": "adapter",
-    "sha256": "1d202e8803a45a849f32355632ca69b59693296be34e664fbbd7bc109f3df0de"
+    "sha256": "757779659aea52041d154a1f97664d26ccd4c279347c4e5c099ac51b82fcc008"
   },
   "Sources/FaberRuntime/ReviewShmChannel.swift": {
     "reason": "Swift adapter wrapping FaberShm C-ABI for zero-copy >256 KiB frame publish, range reads, BLAKE3 leaf verification, and FBC2 header validation.",
@@ -1910,9 +1910,9 @@
     "sha256": "810bdb9b7f926dad05f17e9b3f4a8ee03580c214c14694d0ca16d8c1141ab5d8"
   },
   "Sources/FaberRuntime/RuntimeCommandRunner.swift": {
-    "reason": "Executes native processes and SSH commands and projects safe diagnostics for private invocations.",
+    "reason": "Command/SSH runner with optional timeout and sub-second formatting (#3182).",
     "role": "adapter",
-    "sha256": "f874fd64919ed9af8fda59eb6d1e87eab71ba87fe25c13d71733cca7c8a4e5d3"
+    "sha256": "9be43fd5d102c08b007f6bed123d5f3269eecf38571ceb46b2ab9a6eea05c68b"
   },
   "Sources/FaberRuntime/Serve/LoopbackServeManager.swift": {
     "reason": "Pure POSIX 127.0.0.1 static file HTTP server and managed argv subprocess lifecycle helper with realpath containment and deterministic teardown.",
@@ -1920,9 +1920,9 @@
     "sha256": "ad095c422394d271e666fba9ae265a35094358a5c492b3c599e7fec2b9746367"
   },
   "Sources/FaberRuntime/Virtualization/LimaBackend.swift": {
-    "reason": "Reads desktop templates and invokes Lima with Rust rendering, memory and startup decisions. Uses canonical FaberRemediation command.",
+    "reason": "Lima backend; NUL/UTF-8 inventory check and Dev-profile faber-linux guard (#3182).",
     "role": "adapter",
-    "sha256": "b82f59e7ad031c52e5b83189cfb1aedc514b5e762b755d22401a08326a0effda"
+    "sha256": "e57471be2ec3e8dbc32429f7e55c70d1c198e54adb0307f2b374c5ad4ef5d01b"
   },
   "Sources/FaberRuntime/Virtualization/LinuxQEMU.swift": {
     "reason": "Binds Lima process, inventory and hardware facts to Rust QEMU launch and display ownership checks.",
@@ -1930,9 +1930,9 @@
     "sha256": "f994d7cba2444858422869cb3eaee8a6c66e091b01d98f67766914146fd579e1"
   },
   "Sources/FaberRuntime/Virtualization/LocalVMManager.swift": {
-    "reason": "Invokes native VM operations for Rust backend selection, inventory reuse, checkpoint and capacity decisions.",
+    "reason": "Local VM lifecycle adapter; propagates confirmVMStopped failures in releaseConfirmedStopped and reconciles suspended scheduler entries with observed running/paused guests (#3182).",
     "role": "adapter",
-    "sha256": "351dc78494c7685e79d724cda48d46d850faa5981c326e2a3db716e98892dc9a"
+    "sha256": "725c21a8ee9ca65b76ed88eeb2ca4704a6739af5e7fa2e37607d973c06ab4089"
   },
   "Sources/FaberRuntime/Virtualization/LocalVMModels.swift": {
     "reason": "VM inventory, configuration and action receipts describe the virtualization boundary. Encodes host VM settings including optional external process binding.",
@@ -1945,9 +1945,9 @@
     "sha256": "1e638c3d8e50c8899bb6ba5f82479a69fdefba62dcc4b0d3abecaa05975ad1a1"
   },
   "Sources/FaberRuntime/Virtualization/ResourceGovernor.swift": {
-    "reason": "Keeps the process lock and native capacity observations. Rust calculates guest budgets, charges, recovery maxima, activity, admission, eviction and resume checks.",
+    "reason": "Host capacity governor exposing hasGuestKey for dedupe (#3182).",
     "role": "adapter",
-    "sha256": "4c319c8ab7bca950d4eeaebf0eacdac1729bbeb8de70164fdcc184798a2a86d8"
+    "sha256": "cfcfb534ac3190405ad5b6a13141f8d96677c587eee6d8c35423c1128ce966d0"
   },
   "Sources/FaberRuntime/Virtualization/TartBackend.swift": {
     "reason": "Reads Tart inventory and executes native VM setup from Rust decisions. Uses canonical FaberRemediation command.",
@@ -2045,9 +2045,9 @@
     "sha256": "c136d88ca37990783ade3f0d39d7aa5f7f690afb082113423c0dbe491726221d"
   },
   "Sources/FaberRust/include/FaberResources.h": {
-    "reason": "C declarations for the FaberResources Rust ABI.",
+    "reason": "C declarations for the FaberResources Rust ABI including faber_resource_stop_plan_v1, faber_resource_lima_reuse_v1, and faber_resource_detach_refund_v1 (#3182).",
     "role": "contract",
-    "sha256": "91f1fc0f4ecee1251d1fbfb7949686a337553f9749145ba82a6243d8917c944e"
+    "sha256": "b66d06208236827340ace4ca36637e29b86c7f9ed141ae30eeea66641cc70a83"
   },
   "Sources/FaberRust/include/FaberRust.h": {
     "reason": "C bridge declarations and value layouts. No executable function bodies.",

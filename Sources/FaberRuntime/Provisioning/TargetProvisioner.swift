@@ -29,6 +29,8 @@ public struct TargetProvisioner: Sendable {
     public var resolveOfficialISO: (@Sendable () throws -> WindowsISOResolution)?
     public var loadESDCatalog: (@Sendable () throws -> String)?
     public var playwrightCacheDirectories: [URL]?
+    public var governor: ResourceGovernor?
+    public var reservationCoordinator: (any VMReservationCoordinator)?
 
     public init(
         executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
@@ -40,7 +42,9 @@ public struct TargetProvisioner: Sendable {
         availableBytes: (@Sendable () -> Int64)? = nil,
         clock: (@Sendable () -> String)? = nil,
         windowsISOResolver: WindowsISOResolver = WindowsISOResolver(),
-        playwrightCacheDirectories: [URL]? = nil
+        playwrightCacheDirectories: [URL]? = nil,
+        governor: ResourceGovernor? = nil,
+        reservationCoordinator: (any VMReservationCoordinator)? = nil
     ) {
         self.executor = executor
         let selectedRoot = (vmRoot ?? LocalVMManager.defaultVMRootDirectory).standardizedFileURL
@@ -59,6 +63,8 @@ public struct TargetProvisioner: Sendable {
         self.resolveOfficialISO = nil
         self.loadESDCatalog = nil
         self.playwrightCacheDirectories = playwrightCacheDirectories
+        self.governor = governor
+        self.reservationCoordinator = reservationCoordinator
     }
 
     public static func requiredHeadroomBytes(platform: String, activeHeavyClones: Int) -> Int64 {
@@ -313,25 +319,298 @@ public struct TargetProvisioner: Sendable {
         )
     }
 
-    private func provisionLinux(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
-        guard let root = sourceRoot else {
-            return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
-                        remediation: "Cannot find the Faber source root.", exitCode: 3)
+    private struct LimaListedGuest: Decodable {
+        let name: String
+        let status: String
+        let vmType: String?
+        let memory: UInt64?
+    }
+
+    private enum LimaInventoryLookup {
+        case found(LimaListedGuest)
+        case absent
+        case failed(String)
+    }
+
+    private func lookupLimaGuest(name: String) -> LimaInventoryLookup {
+        let spec = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json", name])
+        guard let output = try? executor.execute(spec) else {
+            return .failed("Failed to invoke 'limactl list --json \(name)'.")
         }
+        if output.exitCode == 0 {
+            guard let guests = LimaBackend.decodeInventoryGuests(output.stdout, as: LimaListedGuest.self) else {
+                return .failed("Malformed JSON returned by 'limactl list --json \(name)'.")
+            }
+            let matches = guests.filter { $0.name == name }
+            if matches.count == 1, let match = matches.first {
+                return .found(match)
+            }
+            if matches.count > 1 {
+                return .failed("Ambiguous Lima inventory returned \(matches.count) rows for '\(name)'.")
+            }
+            if guests.isEmpty {
+                return .absent
+            }
+            return .failed("Unexpected inventory response returned by 'limactl list --json \(name)'.")
+        }
+        let allSpec = RuntimeCommandSpec(executable: "limactl", arguments: ["list", "--json"])
+        guard let allOut = try? executor.execute(allSpec), allOut.exitCode == 0,
+              let guests = LimaBackend.decodeInventoryGuests(allOut.stdout, as: LimaListedGuest.self) else {
+            let err = String(SafeSubprocess.defaultStderrRedactor(output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)).prefix(240))
+            let suffix = err.isEmpty ? "" : " (\(err))"
+            return .failed("Could not query Lima inventory for '\(name)'\(suffix).")
+        }
+        let matches = guests.filter { $0.name == name }
+        if matches.count == 1, let match = matches.first {
+            return .found(match)
+        }
+        if matches.count > 1 {
+            return .failed("Ambiguous Lima inventory returned \(matches.count) rows for '\(name)'.")
+        }
+        return .absent
+    }
+
+    private func writeLinuxInstallationRecord(name: String, vmType: String, status: String) {
+        struct Record: Encodable {
+            let platform: String
+            let name: String
+            let backend: String
+            let vmType: String
+            let status: String
+            let checkedAt: String
+        }
+        let record = Record(platform: "linux", name: name, backend: "lima", vmType: vmType, status: status, checkedAt: clock())
+        let url = vmRoot.appendingPathComponent("linux/state/installation.json")
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func provisionLinux(name: String, channel: String, execute: Bool) -> TargetProvisionReceipt {
         let desktop = LinuxDesktopTemplate.profile(name)
         if execute, let desktop, name == desktop.defaultDevice,
            LinuxLiveAdapter(executor: executor).runningDesktop(desktop) {
-            let manager = LocalVMManager(executor: executor, vmRootDirectory: vmRoot)
+            let manager = LocalVMManager(
+                executor: executor,
+                vmRootDirectory: vmRoot,
+                governor: governor,
+                reservationCoordinator: reservationCoordinator
+            )
             guard (try? manager.managedLinuxDisplay(name: name)) != nil else {
                 return make(status: "failed", platform: "linux", name: name, channel: channel,
                             source: "lima", steps: [], remediation: "The existing shell has no verified Faber QEMU + HVF display. Stop and restart the QEMU guest with Faber. Preserve legacy VZ disks and use a separate managed guest.",
                             exitCode: 1)
             }
+            writeLinuxInstallationRecord(name: name, vmType: "qemu", status: "running")
             let step = TargetProvisionStep(id: "limactl-existing",
                 detail: "Verified the running \(desktop.title) shell in its isolated guest.",
                 command: "limactl shell \(name) (desktop probe)", state: "done")
             return make(status: "provisioned", platform: "linux", name: name, channel: channel,
                         source: "lima", steps: [step], exitCode: 0)
+        }
+        if execute {
+            switch lookupLimaGuest(name: name) {
+            case .failed(let reason):
+                return make(
+                    status: "failed", platform: "linux", name: name, channel: channel,
+                    source: "lima", steps: [],
+                    remediation: "\(reason) Verify `limactl list` before provisioning to avoid duplicate VMs.",
+                    exitCode: 1
+                )
+            case .found(let existing):
+                let state = existing.status.lowercased()
+                let declaredType = existing.vmType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+                let reuseAction = faber_resource_lima_reuse_v1(
+                    state == "running",
+                    state == "stopped",
+                    state == "paused",
+                    !declaredType.isEmpty,
+                    declaredType == "qemu",
+                    desktop != nil
+                )
+                switch reuseAction {
+                case 1:
+                    let reuseStep = TargetProvisionStep(
+                        id: "limactl-existing",
+                        detail: "Found existing running Lima guest '\(name)'.",
+                        command: "limactl list --json \(name)",
+                        state: "done"
+                    )
+                    if let desktop {
+                        // runningDesktop(desktop) already returned false above for the managed device.
+                        return make(
+                            status: "failed", platform: "linux", name: name, channel: channel,
+                            source: "lima", steps: [reuseStep],
+                            remediation: "Existing running guest '\(name)' failed \(desktop.title) desktop shell readiness verification. Inspect guest services (`faber-shell.service`) and QEMU display.",
+                            exitCode: 1
+                        )
+                    }
+                    writeLinuxInstallationRecord(name: name, vmType: declaredType, status: "running")
+                    return make(status: "provisioned", platform: "linux", name: name, channel: channel,
+                                source: "lima", steps: [reuseStep], exitCode: 0)
+                case 3:
+                    return make(
+                        status: "failed", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Existing Lima guest '\(name)' did not report its VM backend (`vmType`). Refusing to reuse or start an unverified guest.",
+                        exitCode: 1
+                    )
+                case 4:
+                    return make(
+                        status: "failed", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Existing stopped guest '\(name)' uses '\(declaredType)' instead of QEMU. Preserve the legacy disk and provision a separate QEMU guest.",
+                        exitCode: 1
+                    )
+                case 2:
+                    var reuseSteps = [TargetProvisionStep(
+                        id: "limactl-existing",
+                        detail: "Found existing stopped Lima guest '\(name)'; starting through LocalVMManager instead of creating a duplicate.",
+                        command: "limactl list --json \(name)",
+                        state: "done"
+                    )]
+                    let manager = LocalVMManager(
+                        executor: executor,
+                        vmRootDirectory: vmRoot,
+                        governor: governor,
+                        reservationCoordinator: reservationCoordinator
+                    )
+                    var startedLeaseId: String?
+                    var governorAdmitted = false
+                    do {
+                        try manager.accountForRunningGuests(excluding: .linux, name: name)
+                        let (startReceipt, leaseId) = try manager.startReturningLease(
+                            platform: .linux,
+                            name: name,
+                            onLeaseAcquired: { startedLeaseId = $0 },
+                            onGovernorAdmitted: { governorAdmitted = true }
+                        )
+                        startedLeaseId = leaseId ?? startedLeaseId
+                        let startCommand = startReceipt.commands.last ?? "limactl start --tty=false \(name)"
+                        reuseSteps.append(TargetProvisionStep(
+                            id: "limactl-start",
+                            detail: "Started existing Lima guest '\(name)' with resource admission.",
+                            command: startCommand,
+                            state: "done"
+                        ))
+                    } catch {
+                        var settledNote = ""
+                        if case .found(let observed) = lookupLimaGuest(name: name),
+                           observed.status.lowercased() == "stopped" {
+                            if let leaseId = startedLeaseId {
+                                do {
+                                    try manager.releaseConfirmedStopped(
+                                        platform: .linux, name: name, expectedLeaseId: leaseId
+                                    )
+                                } catch {
+                                    settledNote = " Cleanup error: \(String(SafeSubprocess.defaultStderrRedactor(error.localizedDescription).prefix(200)))."
+                                }
+                            } else if governorAdmitted {
+                                manager.releaseGovernorWorkload(platform: .linux, name: name)
+                            }
+                        }
+                        let detail = String(SafeSubprocess.defaultStderrRedactor(error.localizedDescription).prefix(400))
+                        let startCommand = (try? LinuxLiveAdapter(executor: executor).buildStartCommand(instance: name, host: nil).displayString)
+                            ?? "limactl start --tty=false \(name)"
+                        reuseSteps.append(TargetProvisionStep(
+                            id: "limactl-start",
+                            detail: "Start existing Lima guest '\(name)' (\(detail))",
+                            command: startCommand,
+                            state: "failed"
+                        ))
+                        return make(
+                            status: "failed", platform: "linux", name: name, channel: channel,
+                            source: "lima", steps: reuseSteps,
+                            remediation: "Could not start existing Lima guest '\(name)'. Check `limactl list`. stderr: \(detail)\(settledNote)",
+                            exitCode: 1
+                        )
+                    }
+                    switch lookupLimaGuest(name: name) {
+                    case .found(let postStart) where postStart.status.lowercased() == "running":
+                        break
+                    case .found(let postStart):
+                        var cleanupError: String?
+                        if postStart.status.lowercased() == "stopped" {
+                            if let startedLeaseId {
+                                do {
+                                    try manager.releaseConfirmedStopped(
+                                        platform: .linux, name: name, expectedLeaseId: startedLeaseId
+                                    )
+                                } catch {
+                                    cleanupError = String(SafeSubprocess.defaultStderrRedactor(error.localizedDescription).prefix(300))
+                                    reuseSteps.append(TargetProvisionStep(
+                                        id: "reservation-cleanup",
+                                        detail: "Failed releasing stopped guest reservation: \(cleanupError!)",
+                                        command: nil,
+                                        state: "failed"
+                                    ))
+                                }
+                            } else if governorAdmitted {
+                                manager.releaseGovernorWorkload(platform: .linux, name: name)
+                            }
+                        }
+                        reuseSteps.append(TargetProvisionStep(
+                            id: "limactl-verify-running",
+                            detail: "Post-start inventory reported '\(postStart.status)' instead of 'running'.",
+                            command: "limactl list --json \(name)",
+                            state: "failed"
+                        ))
+                        let cleanupNote = cleanupError.map { " Reservation cleanup also failed: \($0)." } ?? ""
+                        return make(
+                            status: "failed", platform: "linux", name: name, channel: channel,
+                            source: "lima", steps: reuseSteps,
+                            remediation: "Started existing Lima guest '\(name)', but post-start inventory reported '\(postStart.status)'. Check `limactl list --json \(name)`. \(cleanupNote)",
+                            exitCode: 1
+                        )
+                    case .absent, .failed:
+                        reuseSteps.append(TargetProvisionStep(
+                            id: "limactl-verify-running",
+                            detail: "Could not confirm running state for '\(name)' after start.",
+                            command: "limactl list --json \(name)",
+                            state: "failed"
+                        ))
+                        return make(
+                            status: "failed", platform: "linux", name: name, channel: channel,
+                            source: "lima", steps: reuseSteps,
+                            remediation: "Started existing Lima guest '\(name)', but could not confirm running state via `limactl list --json \(name)`.",
+                            exitCode: 1
+                        )
+                    }
+                    if let desktop {
+                        let adapter = LinuxLiveAdapter(executor: executor)
+                        if name == desktop.defaultDevice, !adapter.runningDesktop(desktop) {
+                            return make(
+                                status: "failed", platform: "linux", name: name, channel: channel,
+                                source: "lima", steps: reuseSteps,
+                                remediation: "Started existing guest '\(name)', but its \(desktop.title) desktop shell is not ready yet. Inspect guest cloud-init or `faber-shell.service`.",
+                                exitCode: 1
+                            )
+                        }
+                        guard (try? manager.managedLinuxDisplay(name: name)) != nil else {
+                            return make(
+                                status: "failed", platform: "linux", name: name, channel: channel,
+                                source: "lima", steps: reuseSteps,
+                                remediation: "Started existing guest '\(name)', but no verified Faber QEMU + HVF display was detected.",
+                                exitCode: 1
+                            )
+                        }
+                    }
+                    writeLinuxInstallationRecord(name: name, vmType: declaredType, status: "running")
+                    return make(status: "provisioned", platform: "linux", name: name, channel: channel,
+                                source: "lima", steps: reuseSteps, exitCode: 0)
+                default:
+                    return make(
+                        status: "failed", platform: "linux", name: name, channel: channel,
+                        source: "lima", steps: [],
+                        remediation: "Existing Lima guest '\(name)' is in state '\(existing.status)'. Resume or stop it before retrying provisioning.",
+                        exitCode: 1
+                    )
+                }
+            case .absent:
+                break
+            }
+        }
+        guard let root = sourceRoot else {
+            return make(status: "infra", platform: "linux", name: name, channel: channel, source: "lima", steps: [],
+                        remediation: "Cannot find the Faber source root.", exitCode: 3)
         }
         let memoryGiB = desktop == nil ? 4 : LinuxDesktopTemplate.memoryGiB()
         let asset = desktop == nil ? "stacks/linux/faber-linux.yaml" : LinuxDesktopTemplate.asset
@@ -373,12 +652,16 @@ public struct TargetProvisioner: Sendable {
             executable: "limactl",
             arguments: ["create", "--name=\(name)", desktop == nil ? "--vm-type=vz" : "--vm-type=qemu", "--cpus=4", "--memory=\(memoryGiB)", "--disk=30", "--tty=false", (execute || desktop != nil) ? dest.path : template.path]
         )
-        let ok = perform(spec, id: "limactl-create", detail: "Create the Lima guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
+        let created = performDetailed(spec, id: "limactl-create", detail: "Create the Lima guest from the Ubuntu cloud image.", steps: &steps, execute: execute)
+        if created.ok && execute {
+            writeLinuxInstallationRecord(name: name, vmType: desktop == nil ? "vz" : "qemu", status: "created")
+        }
+        let stderrDetail = created.stderrTail.map { " stderr: \($0)" } ?? ""
         return make(
-            status: ok ? (execute ? "provisioned" : "planned") : "failed",
+            status: created.ok ? (execute ? "provisioned" : "planned") : "failed",
             platform: "linux", name: name, channel: channel, source: "lima-simplestreams", steps: steps,
             artifact: execute ? dest.path : template.path,
-            remediation: ok ? nil : "Could not create \(name). Check limactl list. Start an existing managed QEMU guest through Faber and verify the native shell and display before retrying.", exitCode: ok ? 0 : 1
+            remediation: created.ok ? nil : "Could not create \(name). Check limactl list. Start an existing managed QEMU guest through Faber and verify the native shell and display before retrying.\(stderrDetail)", exitCode: created.ok ? 0 : 1
         )
     }
 
@@ -940,18 +1223,34 @@ public struct TargetProvisioner: Sendable {
         steps: inout [TargetProvisionStep],
         execute: Bool
     ) -> Bool {
+        performDetailed(spec, id: id, detail: detail, steps: &steps, execute: execute).ok
+    }
+
+    private func performDetailed(
+        _ spec: RuntimeCommandSpec,
+        id: String,
+        detail: String,
+        steps: inout [TargetProvisionStep],
+        execute: Bool
+    ) -> (ok: Bool, stderrTail: String?) {
         if !execute {
             steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: "planned"))
-            return true
+            return (true, nil)
         }
         do {
             let output = try executor.execute(spec)
             let ok = output.exitCode == 0
-            steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: ok ? "done" : "failed"))
-            return ok
+            let rawErr = output.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            let redacted = (!ok && !rawErr.isEmpty)
+                ? String(SafeSubprocess.defaultStderrRedactor(rawErr).prefix(400))
+                : nil
+            let stepDetail = redacted.map { "\(detail) (exit \(output.exitCode): \($0))" } ?? detail
+            steps.append(TargetProvisionStep(id: id, detail: stepDetail, command: spec.displayString, state: ok ? "done" : "failed"))
+            return (ok, redacted)
         } catch {
-            steps.append(TargetProvisionStep(id: id, detail: detail, command: spec.displayString, state: "failed"))
-            return false
+            let redacted = String(SafeSubprocess.defaultStderrRedactor(error.localizedDescription).prefix(400))
+            steps.append(TargetProvisionStep(id: id, detail: "\(detail) (\(redacted))", command: spec.displayString, state: "failed"))
+            return (false, redacted)
         }
     }
 
@@ -1047,7 +1346,7 @@ public struct TargetProvisioner: Sendable {
 
     private func defaultName(_ platform: String) -> String {
         switch platform {
-        case "linux": return LinuxLiveAdapter.defaultInstanceName
+        case "linux": return LocalVMManager.defaultVMName(for: .linux)
         case "macos": return MacOSLiveAdapter.defaultVMName
         case "windows", "ios", "android", "harmony": return "faber-\(platform)"
         default: return "playwright"

@@ -225,6 +225,8 @@ enum StopOutcome {
     case remoteDetached
     /// The local guest remains charged to its host after the console detaches.
     case externalDetached
+    /// A physical mobile device detached cleanly; release lease and host reservation without shutdown.
+    case physicalDetached
 }
 
 /// Resolve a request without mutating the surface. Only an update that is
@@ -1135,7 +1137,15 @@ final class DaemonRouter: Sendable {
             throw JSONRPCError.invalid("platform is required")
         }
         let mobile = TargetProvisioner.mobilePlatforms.contains(normalizedPlatform.lowercased())
-        var provisioner = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
+        let isExecutingLinux = normalizedPlatform.lowercased() == "linux" && !(params.dryRun ?? false)
+        let coordinator: (any VMReservationCoordinator)? = isExecutingLinux
+            ? try guestScheduler()
+            : nil
+        var provisioner = TargetProvisioner(
+            vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil,
+            governor: governor,
+            reservationCoordinator: coordinator
+        )
         let daemonPaths = paths
         let activeLedger = ledger
         let activeGovernor = governor
@@ -1155,6 +1165,8 @@ final class DaemonRouter: Sendable {
             execute: !(params.dryRun ?? false)
         )
         if !receipt.ok {
+            let detail = receipt.remediation.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : ": \($0)" } ?? ""
+            let bounded = String(detail.prefix(320))
             FaberErrorLog.log(
                 level: .error,
                 source: .daemon,
@@ -1162,7 +1174,7 @@ final class DaemonRouter: Sendable {
                 platform: normalizedPlatform,
                 rpcMethod: "target.provision",
                 errorCode: receipt.status,
-                message: "Provisioning \(normalizedPlatform) failed (\(receipt.status))",
+                message: "Provisioning \(normalizedPlatform) failed (\(receipt.status))\(bounded)",
                 remediation: receipt.remediation,
                 directory: paths.logsURL
             )
@@ -1186,8 +1198,15 @@ final class DaemonRouter: Sendable {
                 throw JSONRPCError.invalid("Unknown session")
             }
             try requireCapability(.act, for: current, thenInspect: true)
-            if posture != nil && !(current.platform == .linux && posture == .desktop &&
-                LocalVMManager.isManagedLinuxDesktop(.linux, name: current.device)) {
+            let liveForPosture = (runtime as? RuntimeSessions).flatMap { try? $0.nativeGuest(current) }
+            let isPhysicalMobile = liveForPosture.map(MobileObservationDriver.isPhysicalSession) == true
+                || (current.device?.hasPrefix("physical:") == true)
+                || (MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document.platformConfig(for: current.platform).activeMode == .physicalDevice
+                    && [.ios, .android, .harmony].contains(current.platform))
+            if posture != nil
+                && !isPhysicalMobile
+                && !(current.platform == .linux && posture == .desktop &&
+                     LocalVMManager.isManagedLinuxDesktop(.linux, name: current.device)) {
                 try requireCapability(.posture, for: current.platform)
             }
             var settings = fields
@@ -1206,10 +1225,13 @@ final class DaemonRouter: Sendable {
                 timeoutMs: updated.platform == .android ? WorkbenchWorkflow.inspectionTimeoutMs : 10_000)
             let observation = try runtime.inspect(request, session: updated)
             var linux: LinuxDesktopEvidence?
-            if updated.platform == .linux, let sessions = runtime as? RuntimeSessions,
-               let profile = try LinuxPreview(path: updated.manifestPath, targetId: updated.targetId, device: updated.device) {
-                linux = try profile.evidence(sessions.nativeGuest(updated))
-                if rebuildLinux { linuxRefreshErrors.withLock { $0[id] = nil } }
+            if updated.platform == .linux, let sessions = runtime as? RuntimeSessions {
+                let guest = try sessions.nativeGuest(updated)
+                if !LinuxLiveAdapter.isBareMetalSSH(metadata: guest.metadata),
+                   let profile = try LinuxPreview(path: updated.manifestPath, targetId: updated.targetId, device: updated.device) {
+                    linux = try profile.evidence(guest)
+                    if rebuildLinux { linuxRefreshErrors.withLock { $0[id] = nil } }
+                }
             }
             var pending = update.unverifiedSettings
             if updated.platform == .web, let sessions = runtime as? RuntimeSessions {

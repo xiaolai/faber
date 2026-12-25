@@ -3,8 +3,97 @@ import FaberProtocol
 import Foundation
 import Synchronization
 
-/// The direct daemon operates on isolated emulators only. Legacy CLI opt-in to a
-/// physical phone or a Simulator window never enters this observation path.
+/// Shared canonical selector helper ensuring raw physical serials/endpoints and
+/// `physical:<id>` aliases map to one GuestScheduler lease key across CLI and daemon.
+public enum MobileDeviceSelector {
+    /// Returns the canonical device selector for lease keying and adapter routing.
+    /// Emulator/simulator identifiers are preserved unchanged.
+    /// For HarmonyOS bare names without `physical:` when `physicalMode == false`, pass
+    /// `isConnectedPhysicalHarmonyTarget` when checking live `hdc list targets` in CLI startup.
+    public static func canonicalize(
+        platform: LivePlatform,
+        device: String?,
+        physicalMode: Bool = false,
+        isConnectedPhysicalAndroidTarget: ((String) -> Bool)? = nil,
+        isConnectedPhysicalHarmonyTarget: ((String) -> Bool)? = nil
+    ) -> String? {
+        guard let raw = device?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return nil
+        }
+        let isExplicitPhysical = raw.hasPrefix("physical:")
+        let body = isExplicitPhysical
+            ? String(raw.dropFirst("physical:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : raw
+        guard !body.isEmpty, body.lowercased() != "booted" else {
+            return raw
+        }
+        switch platform {
+        case .ios:
+            if isExplicitPhysical || physicalMode {
+                return "physical:" + body.lowercased()
+            }
+            return body
+        case .android:
+            if isExplicitPhysical {
+                return "physical:" + body
+            }
+            if body.hasPrefix("avd:") || AndroidLiveAdapter.isEmulatorSerial(body) {
+                return raw
+            }
+            if physicalMode || body.contains(":") {
+                return "physical:" + body
+            }
+            if isConnectedPhysicalAndroidTarget?(body) == true {
+                return "physical:" + body
+            }
+            return body
+        case .harmony:
+            if isExplicitPhysical {
+                return "physical:" + body
+            }
+            if body.hasPrefix("emulator:") || HarmonyOSLiveAdapter.isLocalEmulatorTarget(body) {
+                return raw
+            }
+            if physicalMode || body.contains(":") {
+                return "physical:" + body
+            }
+            if isConnectedPhysicalHarmonyTarget?(body) == true {
+                return "physical:" + body
+            }
+            return "emulator:" + body
+        default:
+            return raw
+        }
+    }
+
+    /// Returns `true` when `device` is an explicitly prefixed physical mobile selector
+    /// or a verified non-loopback Wi-Fi `host:port` endpoint (never `"default"`, `"phone"`,
+    /// emulator names, `avd:*`, `emulator-*`, or `127.0.0.1:*`).
+    public static func isUnambiguousPhysicalGuestKey(_ guest: String, platform: FaberPlatform) -> Bool {
+        let prefix = "mobile:\(platform.rawValue):"
+        guard guest.hasPrefix(prefix) else { return false }
+        let suffix = String(guest.dropFirst(prefix.count))
+        guard !suffix.isEmpty, suffix != "default" else { return false }
+        if suffix.hasPrefix("physical:") {
+            let id = String(suffix.dropFirst("physical:".count))
+            return !id.isEmpty && id != "default"
+        }
+        guard platform == .android || platform == .harmony else { return false }
+        guard !suffix.hasPrefix("avd:"),
+              !suffix.hasPrefix("emulator:"),
+              !AndroidLiveAdapter.isEmulatorSerial(suffix),
+              !HarmonyOSLiveAdapter.isLocalEmulatorTarget(suffix),
+              suffix.contains(":"),
+              let endpoint = try? AndroidLiveAdapter.validateWiFiEndpoint(suffix) else {
+            return false
+        }
+        let host = endpoint.split(separator: ":").first.map { String($0).lowercased() } ?? ""
+        return host != "127.0.0.1" && host != "localhost" && host != "::1"
+    }
+}
+
+/// Operates on isolated simulators/emulators by default and supports explicitly
+/// opted-in physical mobile sessions validated by `isPhysicalSession`.
 public final class MobileObservationDriver: NativeObservationDriver {
     public static let scrcpyVersion = "5.1"
     private let executor: any RuntimeCommandExecutor
@@ -100,10 +189,41 @@ public final class MobileObservationDriver: NativeObservationDriver {
         return try text(fallback)
     }
 
-    private func bound(_ session: LiveSession) throws -> String {
+    package static func isPhysicalSession(_ session: LiveSession) -> Bool {
+        guard let device = session.device, !device.isEmpty,
+              session.metadata["simulator"] == nil else { return false }
+        switch session.platform {
+        case .ios:
+            let hasPhysicalMarker = session.metadata["connectionMode"] == MachineConnectionMode.physicalDevice.rawValue
+                || session.metadata["deviceClass"] == "physical"
+            let matchesUDID = session.metadata["deviceUDID"] == device
+                || session.metadata["udid"] == device
+            return hasPhysicalMarker && matchesUDID
+        case .android:
+            return session.metadata["deviceClass"] == "physical"
+                && !AndroidLiveAdapter.isEmulatorSerial(device)
+                && session.metadata["serial"] == device
+        case .harmony:
+            return session.metadata["deviceClass"] == "physical"
+                && !HarmonyOSLiveAdapter.isLocalEmulatorTarget(device)
+                && session.metadata["target"] == device
+        default:
+            return false
+        }
+    }
+
+    package func bound(_ session: LiveSession) throws -> String {
         let unavailable = LiveRuntimeError.invalidInput("A matching isolated simulator or emulator is required.")
         let local = session.host == "local"
         guard let device = session.device else { throw unavailable }
+        if Self.isPhysicalSession(session) {
+            guard local, !device.isEmpty else { throw unavailable }
+            return device
+        }
+        if session.metadata["deviceClass"] == "physical"
+            || session.metadata["connectionMode"] == MachineConnectionMode.physicalDevice.rawValue {
+            throw unavailable
+        }
         switch session.platform {
         case .ios:
             guard faber_observe_device_bound_v1(local, UUID(uuidString: device) != nil, session.metadata["simulator"] == device, true) else { throw unavailable }
@@ -255,7 +375,12 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let stream: MobileVideo
         switch session.platform {
         case .ios:
-            stream = try .ios(device: device, agent: session.metadata["installationAgent"], adapter: ios)
+            stream = try .ios(
+                device: device,
+                agent: session.metadata["installationAgent"],
+                adapter: ios,
+                isPhysicalDevice: Self.isPhysicalSession(session)
+            )
         case .android:
             let cli = try session.metadata["installationAgent"] ?? text(.init(executable: "which", arguments: ["scrcpy"]))
             let version = try text(.init(executable: cli, arguments: ["--version"]))
@@ -460,6 +585,11 @@ public final class MobileObservationDriver: NativeObservationDriver {
         let bundle = try RuntimeInputSanitizer.validateBundleIdentifier(app)
         let command: RuntimeCommandSpec
         if session.platform == .ios {
+            if Self.isPhysicalSession(session) {
+                throw LiveRuntimeError.unavailable(
+                    "Device log capture is not available for physical iOS devices without a physical log provider."
+                )
+            }
             // Framework messages often use a subsystem unrelated to the app's
             // bundle ID. Match a live UIKit job exactly, including the '['
             // delimiter, so e.g. an app extension cannot supply the PID.

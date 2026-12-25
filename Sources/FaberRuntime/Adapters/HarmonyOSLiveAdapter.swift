@@ -117,8 +117,17 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let selector = try options.device.map(RuntimeInputSanitizer.validateDeviceIdentifier)
+        let explicitPhysical = selector?.hasPrefix("physical:") == true
         let managed = selector?.hasPrefix("emulator:") == true
-        let requestedDevice = managed ? String(selector!.dropFirst("emulator:".count)) : selector
+        let requestedDevice: String? = {
+            if explicitPhysical, let selector {
+                return String(selector.dropFirst("physical:".count))
+            }
+            if managed, let selector {
+                return String(selector.dropFirst("emulator:".count))
+            }
+            return selector
+        }()
         let posture = options.posture ?? .phone
 
         let prober = ToolProber(executor: executor)
@@ -129,16 +138,39 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         var metadata: [String: String] = [:]
         metadata["bundleId"] = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        if explicitPhysical {
+            guard let target = requestedDevice, !target.isEmpty,
+                  !Self.isLocalEmulatorTarget(target) else {
+                throw LiveRuntimeError.invalidInput("Cannot bind HarmonyOS emulator target as a physical device.")
+            }
+            guard hdcTargets.contains(target) else {
+                throw LiveRuntimeError.unavailable("Requested physical HarmonyOS device '\(target)' is not connected in 'hdc list targets'.")
+            }
+            metadata["deviceClass"] = "physical"
+            metadata["target"] = target
+            if [.folded, .halfOpen, .unfolded].contains(posture) {
+                try verifyPhysicalPosture(posture, target: target, host: host)
+            }
+            return LiveSession(sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
+                platform: .harmony, device: target, posture: posture, host: hostLabel,
+                status: "running", startedAt: ISO8601DateFormatter().string(from: Date()), metadata: metadata)
+        }
         if host == nil {
             metadata["hdc"] = installation?.hdc
             metadata["emulator"] = installation?.emulator
         }
-        func session(_ device: String) throws -> LiveSession {
+        func session(_ device: String, isPhysical: Bool = false) throws -> LiveSession {
+            if isPhysical {
+                metadata["deviceClass"] = "physical"
+            }
             metadata["target"] = device
+            if [.folded, .halfOpen, .unfolded].contains(posture), isPhysical {
+                try verifyPhysicalPosture(posture, target: device, host: host)
+            }
             let result = LiveSession(sessionId: "harmony-\(UUID().uuidString.prefix(8).lowercased())",
                 platform: .harmony, device: device, posture: posture, host: hostLabel,
                 status: "running", startedAt: ISO8601DateFormatter().string(from: Date()), metadata: metadata)
-            if [.folded, .halfOpen, .unfolded].contains(posture) {
+            if [.folded, .halfOpen, .unfolded].contains(posture), !isPhysical {
                 _ = try input(action: .posture(posture), session: result)
             }
             return result
@@ -150,7 +182,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         ) {
         case .selected:
             guard let requestedDevice else { throw LiveRuntimeError.ioFailed("Missing HarmonyOS target.") }
-            return try session(requestedDevice)
+            return try session(requestedDevice, isPhysical: !Self.isLocalEmulatorTarget(requestedDevice))
         case .emulator:
             guard let emulator else { throw LiveRuntimeError.ioFailed("Missing HarmonyOS emulator.") }
             return try session(emulator)
@@ -895,6 +927,28 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return observed
     }
 
+    func verifyPhysicalPosture(_ posture: DevicePosture, target: String, host: String?) throws {
+        let spec = try buildHDCCommand(target: target, args: ["shell", "hidumper", "-s", "DisplayManagerService", "-a", "-a"], host: host)
+        let output: RuntimeCommandOutput
+        do {
+            output = try executor.execute(spec)
+        } catch {
+            throw LiveRuntimeError.unavailable(
+                "Cannot verify posture '\(posture.rawValue)' on physical HarmonyOS device '\(target)': \(error.localizedDescription)"
+            )
+        }
+        guard output.exitCode == 0, let current = Self.observedPosture(output.stdoutString) else {
+            throw LiveRuntimeError.unavailable(
+                "Physical HarmonyOS device '\(target)' did not report foldable posture state via hidumper (requested '\(posture.rawValue)')."
+            )
+        }
+        guard current == posture else {
+            throw LiveRuntimeError.unavailable(
+                "Physical HarmonyOS device '\(target)' is currently '\(current.rawValue)', not requested '\(posture.rawValue)'. Physically adjust the device; emulator posture controls are not used on hardware."
+            )
+        }
+    }
+
     func verifyPosture(_ posture: DevicePosture, target: String, host: String?) throws {
         let spec = try buildHDCCommand(target: target, args: ["shell", "hidumper", "-s", "DisplayManagerService", "-a", "-a"], host: host)
         let deadline = Date().addingTimeInterval(min(4, bootTimeoutSeconds))
@@ -1141,7 +1195,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return nil
     }
 
-    private func discoverHDCTargets(host: String?) -> [String] {
+    public func discoverHDCTargets(host: String?) -> [String] {
         do {
             let spec = try buildHDCCommand(target: nil, args: ["list", "targets"], host: host)
             let out = try executor.execute(spec)

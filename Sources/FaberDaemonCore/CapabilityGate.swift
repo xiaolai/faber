@@ -170,18 +170,25 @@ extension DaemonRouter {
     func requireStartCapability(_ request: SessionStart, pinned: RuntimeSessions? = nil) throws {
         let runtime: any SessionRuntime = pinned ?? self.runtime
         let sessions = runtime as? RuntimeSessions
-        let managedLinux = request.platform == .linux && request.device.map {
+        let machinesDoc = MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document
+        let platformCfg = machinesDoc.platformConfig(for: request.platform)
+        let hasRemoteSSH = sessions?.remoteSSHHost(for: request.platform) != nil
+        let isBareMetalSSHLinux = request.platform == .linux &&
+            machinesDoc.resolvedLinuxRemoteKind() == .bareMetalSSH &&
+            hasRemoteSSH
+        let managedLinux = request.platform == .linux && !isBareMetalSSHLinux && request.device.map {
             LocalVMManager.isManagedLinuxDesktop(.linux, name: $0)
         } == true
         let preview = managedLinux ? try LinuxPreview(
             path: request.manifestPath, targetId: request.targetId,
             device: request.device, bundle: request.bundleId
         ) : nil
-        let machinesDoc = MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document
-        let platformCfg = machinesDoc.platformConfig(for: request.platform)
-        let hasRemoteSSH = sessions?.remoteSSHHost(for: request.platform) != nil
+        let explicitPhysicalSelector = [.ios, .android, .harmony].contains(request.platform) && (
+            request.device?.hasPrefix("physical:") == true
+                || (request.device.map { MobileDeviceSelector.isUnambiguousPhysicalGuestKey("mobile:\(request.platform.rawValue):\($0)", platform: request.platform) } == true)
+        )
         let activeMode: MachineConnectionMode = {
-            if platformCfg.activeMode == .physicalDevice { return .physicalDevice }
+            if platformCfg.activeMode == .physicalDevice || explicitPhysicalSelector { return .physicalDevice }
             if platformCfg.activeMode == .hostWindowOptIn && request.platform == .macos { return .hostWindowOptIn }
             if hasRemoteSSH || platformCfg.activeMode == .lanSSH { return .lanSSH }
             return MachineConnectionMode.defaultMode(for: request.platform)
@@ -239,7 +246,10 @@ extension DaemonRouter {
     func requireCapability(_ operation: CapabilityOperation, for session: Session, thenInspect: Bool = false) throws {
         let sessions = runtime as? RuntimeSessions
         let live = sessions.flatMap { try? $0.nativeGuest(session) }
-        let managedLinux = session.platform == .linux &&
+        let isBareMetalSSHLinux = session.platform == .linux && live.map {
+            LinuxLiveAdapter.isBareMetalSSH(metadata: $0.metadata)
+        } == true
+        let managedLinux = session.platform == .linux && !isBareMetalSSHLinux &&
             LocalVMManager.isManagedLinuxDesktop(.linux, name: session.device)
         let preview = managedLinux ? try LinuxPreview(
             path: session.manifestPath, targetId: session.targetId, device: session.device
@@ -249,7 +259,9 @@ extension DaemonRouter {
         let liveIsRemote = live.map {
             $0.host != "local" && !(session.platform == .windows && hasLocalVMPID)
         } ?? false
-        let liveIsPhysical = live?.metadata["connectionMode"] == MachineConnectionMode.physicalDevice.rawValue
+        let liveIsPhysical = live.map(MobileObservationDriver.isPhysicalSession) == true
+            || live?.metadata["connectionMode"] == MachineConnectionMode.physicalDevice.rawValue
+            || live?.metadata["deviceClass"] == "physical"
             || (machinesDoc.platformConfig(for: session.platform).activeMode == .physicalDevice && !liveIsRemote)
         let liveIsHostWindow = live?.metadata["allowHostWindow"] == "1"
         let activeMode: MachineConnectionMode = {

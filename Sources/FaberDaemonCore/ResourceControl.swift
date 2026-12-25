@@ -150,14 +150,22 @@ extension DaemonRouter {
     func guestJobRequest(for request: SessionStart, charge: ResourceGovernor.Reservation,
                          pinned: RuntimeSessions? = nil) throws -> GuestJobRequest {
         let runtime: any SessionRuntime = pinned ?? self.runtime
-        let resolvedDevice = try (runtime as? RuntimeSessions)?.resolvedGuestDevice(for: request) ?? request.device
-        let remoteHost = (runtime as? RuntimeSessions)?.remoteSSHHost(for: request.platform)
+        let sessions = runtime as? RuntimeSessions
+        let resolvedDevice = try sessions?.resolvedGuestDevice(for: request) ?? request.device
+        let configuredRemoteHost = sessions?.remoteSSHHost(for: request.platform)
+        let remoteHost: String?
+        if request.platform == .linux,
+           let overrideHost = try sessions?.resolvedBareMetalLinuxHost(explicitDevice: request.device) {
+            remoteHost = overrideHost
+        } else {
+            remoteHost = configuredRemoteHost
+        }
         let canonical = GuestScheduler.canonicalGuestDescriptor(
             platform: request.platform,
             host: remoteHost ?? "local",
             device: resolvedDevice,
             targetId: request.targetId,
-            dedicatedBrowser: (runtime as? RuntimeSessions)?.dedicatedBrowser == true
+            dedicatedBrowser: sessions?.dedicatedBrowser == true
         )
         return GuestJobRequest(
             host: canonical.host,
@@ -184,12 +192,24 @@ extension DaemonRouter {
             request = SessionStart(targetId: initial.targetId, platform: initial.platform, device: device,
                                    posture: initial.posture, viewport: initial.viewport, baseURL: initial.baseURL,
                                    bundleId: initial.bundleId, manifestPath: initial.manifestPath)
+        } else if let sessions = runtime as? RuntimeSessions, let platform = LivePlatform(rawValue: initial.platform.rawValue),
+                  PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile {
+            let device = try sessions.resolvedGuestDevice(for: initial)
+            request = SessionStart(targetId: initial.targetId, platform: initial.platform, device: device,
+                                   posture: initial.posture, viewport: initial.viewport, baseURL: initial.baseURL,
+                                   bundleId: initial.bundleId, manifestPath: initial.manifestPath)
         } else {
             request = initial
         }
         try requireStartCapability(request, pinned: pinned)
-        if request.posture != nil && !(request.platform == .linux && request.posture == .desktop &&
-            LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device)) {
+        let machinesDoc = MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document
+        let isPhysicalMobile = request.device?.hasPrefix("physical:") == true
+            || (machinesDoc.platformConfig(for: request.platform).activeMode == .physicalDevice
+                && [.ios, .android, .harmony].contains(request.platform))
+        if request.posture != nil
+            && !isPhysicalMobile
+            && !(request.platform == .linux && request.posture == .desktop &&
+                 LocalVMManager.isManagedLinuxDesktop(.linux, name: request.device)) {
             try requireCapability(.posture, for: request.platform)
         }
         let entry = try routerSchedulerEntry()
@@ -442,8 +462,11 @@ extension DaemonRouter {
         }
 
         func remoteDesktop(_ live: LiveSession) -> Bool {
-            faber_remote_guest_v1(live.platform == .macos, live.platform == .windows, live.host != "local",
-                                  live.metadata["vmPID"] != nil, false, true)
+            if live.platform == .linux && (live.host != "local" || LinuxLiveAdapter.isBareMetalSSH(metadata: live.metadata)) {
+                return true
+            }
+            return faber_remote_guest_v1(live.platform == .macos, live.platform == .windows, live.host != "local",
+                                         live.metadata["vmPID"] != nil, false, true)
         }
 
         // Reconcile dead live-sessions.json entries already present in SQLiteLedger first
@@ -577,6 +600,7 @@ extension DaemonRouter {
         case .detached: 1
         case .remoteDetached: 2
         case .externalDetached: 3
+        case .physicalDetached: 4
         }
         let hasCoveringPeer: Bool
         if faber_resource_stop_peer_v1(outcome == .detached, current.platform != .web) {
@@ -625,6 +649,38 @@ extension DaemonRouter {
         let id = session.session
         guard [.macos, .linux, .windows].contains(session.platform) else {
             throw JSONRPCError.offline("This target has no VM checkpoint driver.")
+        }
+        let sessions = runtime as? RuntimeSessions
+        // Resolve ownership from the persisted registration including suspended sessions
+        // so switching machines.json to lan_ssh never misclassifies a suspended local VM.
+        let persisted = sessions.flatMap {
+            try? $0.registrations().first { $0.sessionId == id && $0.device == session.device }
+        }
+        let hasLocalVMPID = persisted?.metadata["vmPID"] != nil
+        let remoteHost: String? = {
+            if let persisted {
+                if !persisted.host.isEmpty, persisted.host != "local", !(session.platform == .windows && hasLocalVMPID) {
+                    return persisted.host
+                }
+                return nil
+            }
+            let machinesDoc = MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document
+            guard machinesDoc.platformConfig(for: session.platform).activeMode == .lanSSH else { return nil }
+            return machinesDoc.resolvedSSHHost(for: session.platform) ?? "remote"
+        }()
+        if let remoteHost {
+            let verb = op == .snapshot ? "target snapshot" : "target \(op.rawValue)"
+            throw JSONRPCError(
+                code: -32003,
+                message: "VM checkpoints (`\(verb)`) are only supported on local VMs. For remote SSH runners (`\(remoteHost)`), use `faber inspect` to capture a screen snapshot.",
+                data: .object([
+                    "exitCode": .integer(2),
+                    "status": .string("UNSUPPORTED"),
+                    "platform": .string(session.platform.rawValue),
+                    "operation": .string(op.rawValue),
+                    "host": .string(remoteHost),
+                ])
+            )
         }
         var effect = try GuestScheduling.checkpoint(op, status: session.status)
         guard effect != .invalidState else {
@@ -912,7 +968,12 @@ public final class GuestScheduler: Sendable {
                 standaloneHostPlatform: false
             )
         default:
-            let deviceKey = normalizedDevice ?? normalizedTarget ?? "default"
+            let deviceKey: String
+            if let normalizedDevice, let livePlatform = LivePlatform(rawValue: platform.rawValue) {
+                deviceKey = MobileDeviceSelector.canonicalize(platform: livePlatform, device: normalizedDevice) ?? normalizedDevice
+            } else {
+                deviceKey = normalizedTarget ?? "default"
+            }
             return CanonicalGuestDescriptor(
                 host: canonicalHost,
                 guest: "mobile:\(platform.rawValue):\(deviceKey)",
@@ -1357,13 +1418,27 @@ public final class GuestScheduler: Sendable {
     /// registration has no evidence of process exit. A browser job can end
     /// while the shared macOS guest remains running.
     public func reconcileLiveStop(
-        _ receipt: LiveActionReceipt, candidates: [GuestReservationStore.Record]
+        _ receipt: LiveActionReceipt,
+        candidates: [GuestReservationStore.Record],
+        session: LiveSession? = nil
     ) throws {
-        guard let id = receipt.sessionId, faber_resource_stop_receipt_v1(receipt.ok, receipt.action == "stop", !id.isEmpty) else { return }
+        let isDetach = receipt.action == "detach"
+        guard let id = receipt.sessionId,
+              faber_resource_stop_receipt_v1(receipt.ok, receipt.action == "stop" || isDetach, !id.isEmpty) else { return }
         let platform = PlatformCapabilityMetadata.descriptor(for: receipt.platform).faberPlatform
         let matches = candidates.filter { $0.platform == platform && $0.processIdentity == id && $0.state.holdsResources }
         guard matches.count == 1, let expected = matches.first else { return }
-        let guestStopped = platform != .windows && (platform != .web || expected.workloadKind == .browserPreview)
+        let isPhysical: Bool
+        if let session {
+            isPhysical = MobileObservationDriver.isPhysicalSession(session)
+        } else {
+            isPhysical = MobileDeviceSelector.isUnambiguousPhysicalGuestKey(expected.guest, platform: expected.platform)
+        }
+        let isRemote = expected.host != "local"
+        guard faber_resource_detach_refund_v1(isDetach, isPhysical, isRemote) else { return }
+        let guestStopped = isDetach
+            ? true
+            : (platform != .windows && (platform != .web || expected.workloadKind == .browserPreview))
         try stateLock.withLock {
             do {
                 _ = try releaseAndPromoteUnlocked(
@@ -2050,6 +2125,35 @@ extension GuestScheduler: VMReservationCoordinator {
         if verified {
             _ = try store.updateGuestInstanceState(host: "local", guest: guestId, state: .released)
             if records.isEmpty { governor.release(guestId) }
+        }
+    }
+
+    public func confirmVMStopped(
+        leaseId: String,
+        platform: FaberPlatform,
+        guestId: String,
+        verified: Bool,
+        expectedProcessIdentity: String?
+    ) throws {
+        try stateLock.withLock {
+            guard let record = try store.record(leaseId: leaseId),
+                  record.host == "local",
+                  record.guest == guestId else {
+                return
+            }
+            if record.state.holdsResources {
+                _ = try releaseAndPromoteUnlocked(record: record, releaseHostIfIdle: true, verified: verified)
+                return
+            }
+            if verified, let expectedProcessIdentity,
+               try store.releaseSettledStartupInstance(
+                   leaseId: leaseId,
+                   host: "local",
+                   guest: guestId,
+                   expectedProcessIdentity: expectedProcessIdentity
+               ) {
+                governor.release(guestId)
+            }
         }
     }
 }

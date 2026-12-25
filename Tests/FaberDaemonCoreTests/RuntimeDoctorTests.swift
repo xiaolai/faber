@@ -315,6 +315,319 @@ struct RuntimeDoctorTests {
         #expect(capacity.usage.cloneGrowthBytes == 10 << 30)
     }
 
+    @Test("Bug #5: auto-detects pinned local Android and Harmony runtimes when installation.json is absent")
+    func autoDetectsPinnedLocalMobileRuntimes() throws {
+        defer { cleanup() }
+        let fm = FileManager.default
+        let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+        let fakeApps = root.appendingPathComponent("Applications", isDirectory: true)
+        let emuBin = fakeHome.appendingPathComponent("Library/Android/sdk/emulator/emulator")
+        let adbBin = fakeHome.appendingPathComponent("Library/Android/sdk/platform-tools/adb")
+        let scrcpyBin = root.appendingPathComponent("bin/scrcpy")
+        let avdConfig = fakeHome.appendingPathComponent(".android/avd/faber-android.avd/config.ini")
+        let foldConfig = fakeHome.appendingPathComponent(".android/avd/faber-android-fold.avd/config.ini")
+        let sysImageProps = fakeHome.appendingPathComponent("Library/Android/sdk/system-images/android-36/google_apis_playstore/arm64-v8a/source.properties")
+        let sysImageFile = sysImageProps.deletingLastPathComponent().appendingPathComponent("system.img")
+        let devEcoEmu = fakeApps.appendingPathComponent("DevEco-Studio.app/Contents/tools/emulator/Emulator")
+        let devEcoHDC = fakeApps.appendingPathComponent("DevEco-Studio.app/Contents/sdk/default/openharmony/toolchains/hdc")
+        let devEcoPkg = devEcoEmu.deletingLastPathComponent().appendingPathComponent("sdk-pkg.json")
+        let harmonyCfg = fakeHome.appendingPathComponent(".Huawei/Emulator/deployed/faber_harmony/config.ini")
+
+        for file in [emuBin, adbBin, scrcpyBin, devEcoEmu, devEcoHDC] {
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        try fm.createDirectory(at: sysImageProps.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let validProps = """
+        Pkg.Revision=1
+        AndroidVersion.ApiLevel=36
+        SystemImage.Abi=arm64-v8a
+        SystemImage.TagId=google_apis_playstore
+        """
+        try Data(validProps.utf8).write(to: sysImageProps)
+        try Data("android-image-bytes".utf8).write(to: sysImageFile)
+        try fm.createDirectory(at: avdConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
+        // Include duplicate keys with surrounding whitespace to prove config parsing never traps.
+        try Data("image.sysdir.1=system-images/android-35/old_tag/x86_64/\n image.sysdir.1 = system-images/android-36/google_apis_playstore/arm64-v8a/\n".utf8).write(to: avdConfig)
+        try fm.createDirectory(at: foldConfig.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("image.sysdir.1=system-images/android-36/google_apis_playstore/arm64-v8a/\n".utf8).write(to: foldConfig)
+        try Data(#"{"data":{"version":"6.1.1.200"}}"#.utf8).write(to: devEcoPkg)
+        try fm.createDirectory(at: harmonyCfg.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let harmonyImageDir = fakeHome.appendingPathComponent("Library/Huawei/Sdk/system-image/HarmonyOS-5.0.5/phone", isDirectory: true)
+        let harmonyImageFile = harmonyImageDir.appendingPathComponent("system.img")
+        try fm.createDirectory(at: harmonyImageDir, withIntermediateDirectories: true)
+        try Data("harmony-image-bytes".utf8).write(to: harmonyImageFile)
+        try Data("osVersion=HarmonyOS 5.0.5(17)\ndeviceType=phone\nimageRoot=\(fakeHome.appendingPathComponent("Library/Huawei/Sdk").path)\n".utf8).write(to: harmonyCfg)
+
+        let androidDetected = try #require(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("Pixel_9_Pro\nfaber-android\nfaber-android-fold\n".utf8) }
+        ))
+        #expect(androidDetected.phone == "faber-android")
+        #expect(androidDetected.foldable == "faber-android-fold")
+        #expect(androidDetected.sdkVersion == "36")
+        #expect(androidDetected.runtimeID == "system-images;android-36;google_apis_playstore;arm64-v8a")
+        #expect(androidDetected.imageEvidence == sysImageFile.path)
+
+        // Negative checks: mismatched source.properties, missing system.img, and symlink system.img return nil.
+        try Data(validProps.replacingOccurrences(of: "AndroidVersion.ApiLevel=36", with: "AndroidVersion.ApiLevel=35").utf8).write(to: sysImageProps)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("faber-android\n".utf8) }
+        ) == nil)
+        try Data(validProps.utf8).write(to: sysImageProps)
+        try fm.removeItem(at: sysImageFile)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("faber-android\n".utf8) }
+        ) == nil)
+        try fm.createSymbolicLink(at: sysImageFile, withDestinationURL: sysImageProps)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("faber-android\n".utf8) }
+        ) == nil)
+        try fm.removeItem(at: sysImageFile)
+        try Data("android-image-bytes".utf8).write(to: sysImageFile)
+
+        // Extra path segment in image.sysdir.1 must fail detection instead of using parent system.img.
+        try Data("image.sysdir.1=system-images/android-36/google_apis_playstore/arm64-v8a/missing/\n".utf8).write(to: avdConfig)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("faber-android\n".utf8) }
+        ) == nil)
+        try Data("image.sysdir.1=system-images/android-36/google_apis_playstore/arm64-v8a/\n".utf8).write(to: avdConfig)
+
+        // MobileRuntimeIdentity must: (1) exercise auto-detect fallback with no candidate/installation.json/driver,
+        // (2) avoid calling inputsProvider on warm cache hits, (3) invalidate on symlinked verified-current,
+        // and (4) invalidate when foldable disappears even if phone system.img & binaries are untouched.
+        let scrcpyServer = root.appendingPathComponent("share/scrcpy/scrcpy-server")
+        try fm.createDirectory(at: scrcpyServer.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("server".utf8).write(to: scrcpyServer)
+        let paths = DaemonPaths(rootURL: root)
+        let androidInstallDir = paths.mobileVMRoot.appending(path: "android")
+        let rootPath = root.standardizedFileURL.path
+        let androidPath = androidInstallDir.standardizedFileURL.path
+        guard androidPath == rootPath || androidPath.hasPrefix(rootPath + "/") else {
+            Issue.record("androidInstallDir \(androidPath) escaped fixture root \(rootPath)")
+            return
+        }
+        try fm.createDirectory(at: androidInstallDir, withIntermediateDirectories: true)
+        let pair = VerifiedRuntimePair(root: androidInstallDir)
+        let detectorCount = Mutex(0)
+        let fallbackCanary = LocalRuntimeCanary(paths: paths, mobileCandidate: nil) { platform in
+            detectorCount.withLock { $0 += 1 }
+            return LocalRuntimeCanary.detectExistingMobileInstallation(
+                for: platform,
+                homeDirectory: fakeHome,
+                applicationsDirectory: fakeApps,
+                scrcpyCandidates: [scrcpyBin.path],
+                environment: [:],
+                commandRunner: { _, _, _ in Data("Pixel_9_Pro\nfaber-android\nfaber-android-fold\n".utf8) }
+            )
+        }
+        let initialInputs = try fallbackCanary.inputs(for: .android)
+        #expect(detectorCount.withLock { $0 } == 1)
+        let initialIdentity = try initialInputs.identity()
+        try pair.publish(initialInputs, identity: initialIdentity)
+        let initialFingerprint = try initialIdentity.fingerprint
+
+        // Warm cache fast path calls inputsProvider ONCE across repeated matches and rejects symlink swap.
+        let warmCalls = Mutex(0)
+        let warmCache = MobileRuntimeIdentity(homeDirectory: fakeHome, useWarmCacheFastPath: true) { _, _ in
+            warmCalls.withLock { $0 += 1 }
+            return initialInputs
+        }
+        #expect(warmCache.matches(paths: paths, platform: .android, fingerprint: initialFingerprint))
+        #expect(warmCache.matches(paths: paths, platform: .android, fingerprint: initialFingerprint))
+        #expect(warmCalls.withLock { $0 } == 1)
+
+        // Replace verified-current with a symlink to a renamed copy: cache MUST reject it!
+        let currentDir = androidInstallDir.appending(path: "verified-current")
+        let movedDir = androidInstallDir.appending(path: "verified-current-moved")
+        try fm.moveItem(at: currentDir, to: movedDir)
+        try fm.createSymbolicLink(at: currentDir, withDestinationURL: movedDir)
+        #expect(!warmCache.matches(paths: paths, platform: .android, fingerprint: initialFingerprint))
+        try fm.removeItem(at: currentDir)
+        try fm.moveItem(at: movedDir, to: currentDir)
+
+        let currentMobile = Mutex(androidDetected)
+        let identityCache = MobileRuntimeIdentity(homeDirectory: fakeHome) { _, _ in
+            try MobileRuntimeCanary(currentMobile.withLock { $0 }).inputs(hostBuild: ProcessInfo.processInfo.operatingSystemVersionString)
+        }
+        #expect(identityCache.matches(paths: paths, platform: .android, fingerprint: initialFingerprint))
+        let withoutFold = MobileTargetInstallation(
+            platform: androidDetected.platform,
+            name: androidDetected.name,
+            sdkVersion: androidDetected.sdkVersion,
+            runtimeID: androidDetected.runtimeID,
+            phone: androidDetected.phone,
+            foldable: nil,
+            sdkRoot: androidDetected.sdkRoot,
+            emulator: androidDetected.emulator,
+            hdc: androidDetected.hdc,
+            imageEvidence: androidDetected.imageEvidence,
+            toolchain: androidDetected.toolchain,
+            agent: androidDetected.agent
+        )
+        currentMobile.withLock { $0 = withoutFold }
+        #expect(!identityCache.matches(paths: paths, platform: .android, fingerprint: initialFingerprint))
+
+        let unrelatedOnly = LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .android,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            environment: [:],
+            commandRunner: { _, _, _ in Data("Pixel_9_Pro\n".utf8) }
+        )
+        #expect(unrelatedOnly == nil)
+
+        let harmonyFoldCfg = fakeHome.appendingPathComponent(".Huawei/Emulator/deployed/faber_harmony_fold/config.ini")
+        try fm.createDirectory(at: harmonyFoldCfg.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("osVersion=HarmonyOS 5.0.5(17)\ndeviceType=foldable\nimageRoot=\(fakeHome.appendingPathComponent("Library/Huawei/Sdk").path)\n".utf8).write(to: harmonyFoldCfg)
+
+        // A shared sdkBase/system.img without device/OS matching must NOT satisfy foldable detection.
+        let sharedHarmonyRootImg = fakeHome.appendingPathComponent("Library/Huawei/Sdk/system.img")
+        try Data("shared-root-image".utf8).write(to: sharedHarmonyRootImg)
+        let harmonyPhoneOnly = try #require(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("Other_HVD\nfaber_harmony\nfaber_harmony_fold\n".utf8) }
+        ))
+        #expect(harmonyPhoneOnly.foldable == nil)
+        try fm.removeItem(at: sharedHarmonyRootImg)
+
+        try Data("osVersion=HarmonyOS 5.0.5(17)\ndeviceType=phone\nimageRoot=\(fakeHome.appendingPathComponent("Library/Huawei/Sdk").path)\n".utf8).write(to: harmonyFoldCfg)
+        // A phone-typed emulator config must NOT pass foldable detection even if phone image exists.
+        let harmonyBadFoldType = try #require(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("Other_HVD\nfaber_harmony\nfaber_harmony_fold\n".utf8) }
+        ))
+        #expect(harmonyBadFoldType.foldable == nil)
+
+        try Data("osVersion=HarmonyOS 5.0.5(17)\ndeviceType=foldable\nimageRoot=\(fakeHome.appendingPathComponent("Library/Huawei/Sdk").path)\n".utf8).write(to: harmonyFoldCfg)
+        let harmonyFoldImageDir = fakeHome.appendingPathComponent("Library/Huawei/Sdk/system-image/HarmonyOS-5.0.5/foldable", isDirectory: true)
+        try fm.createDirectory(at: harmonyFoldImageDir, withIntermediateDirectories: true)
+        try Data("harmony-fold-image-bytes".utf8).write(to: harmonyFoldImageDir.appendingPathComponent("system.img"))
+
+        let harmonyDetected = try #require(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("Other_HVD\nfaber_harmony\nfaber_harmony_fold\n".utf8) }
+        ))
+        #expect(harmonyDetected.phone == "faber_harmony")
+        #expect(harmonyDetected.foldable == "faber_harmony_fold")
+        #expect(harmonyDetected.sdkVersion == "6.1.1.200")
+        #expect(harmonyDetected.runtimeID == "HarmonyOS 5.0.5(17)")
+        #expect(harmonyDetected.imageEvidence == harmonyImageFile.path)
+
+        // Warm-cache fast path MUST invalidate when HarmonyOS sdk-pkg.json changes.
+        let harmonyInstallDir = paths.mobileVMRoot.appending(path: "harmony")
+        try fm.createDirectory(at: harmonyInstallDir, withIntermediateDirectories: true)
+        let harmonyPair = VerifiedRuntimePair(root: harmonyInstallDir)
+        let harmonySeedInputs = try LocalRuntimeCanary(paths: paths, mobileCandidate: harmonyDetected).inputs(for: .harmony)
+        let harmonySeedIdentity = try harmonySeedInputs.identity()
+        try harmonyPair.publish(harmonySeedInputs, identity: harmonySeedIdentity)
+        let harmonyFP = try harmonySeedIdentity.fingerprint
+        let harmonyWarmCalls = Mutex(0)
+        let harmonyWarm = MobileRuntimeIdentity(homeDirectory: fakeHome, useWarmCacheFastPath: true) { paths, _ in
+            harmonyWarmCalls.withLock { $0 += 1 }
+            guard let detected = LocalRuntimeCanary.detectExistingMobileInstallation(
+                for: .harmony,
+                homeDirectory: fakeHome,
+                applicationsDirectory: fakeApps,
+                scrcpyCandidates: [scrcpyBin.path],
+                commandRunner: { _, _, _ in Data("Other_HVD\nfaber_harmony\nfaber_harmony_fold\n".utf8) }
+            ) else {
+                throw DoctorFailure.unavailable("Harmony missing")
+            }
+            return try MobileRuntimeCanary(detected).inputs(hostBuild: ProcessInfo.processInfo.operatingSystemVersionString)
+        }
+        #expect(harmonyWarm.matches(paths: paths, platform: .harmony, fingerprint: harmonyFP))
+        #expect(harmonyWarm.matches(paths: paths, platform: .harmony, fingerprint: harmonyFP))
+        #expect(harmonyWarmCalls.withLock { $0 } == 1)
+        try Data(#"{"data":{"version":"6.2.0.100"}}"#.utf8).write(to: devEcoPkg)
+        #expect(!harmonyWarm.matches(paths: paths, platform: .harmony, fingerprint: harmonyFP))
+        #expect(harmonyWarmCalls.withLock { $0 } == 2)
+        try Data(#"{"data":{"version":"6.1.1.200"}}"#.utf8).write(to: devEcoPkg)
+
+        // Exercise LocalRuntimeCanary.inputs(for: .harmony) fallback without candidate, installation.json, or driver.
+        let harmonyDetectorCount = Mutex(0)
+        let harmonyFallback = LocalRuntimeCanary(paths: paths, mobileCandidate: nil) { platform in
+            harmonyDetectorCount.withLock { $0 += 1 }
+            return LocalRuntimeCanary.detectExistingMobileInstallation(
+                for: platform,
+                homeDirectory: fakeHome,
+                applicationsDirectory: fakeApps,
+                scrcpyCandidates: [scrcpyBin.path],
+                commandRunner: { _, _, _ in Data("Other_HVD\nfaber_harmony\nfaber_harmony_fold\n".utf8) }
+            )
+        }
+        let harmonyInputs = try harmonyFallback.inputs(for: .harmony)
+        #expect(harmonyDetectorCount.withLock { $0 } == 1)
+        #expect(harmonyInputs.mobile?.phone == "faber_harmony")
+        #expect(harmonyInputs.mobile?.foldable == "faber_harmony_fold")
+
+        // Missing sdk-pkg.json must fail detection rather than fabricating version 6.1.
+        try fm.removeItem(at: devEcoPkg)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("faber_harmony\n".utf8) }
+        ) == nil)
+        try Data(#"{"data":{"version":"6.1.1.200"}}"#.utf8).write(to: devEcoPkg)
+
+        // Negative checks: missing or symlink HarmonyOS system.img must return nil (never fall back to config.ini or Emulator).
+        try fm.removeItem(at: harmonyImageFile)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("faber_harmony\n".utf8) }
+        ) == nil)
+        let realTarget = root.appendingPathComponent("outside-harmony.img")
+        try Data("harmony-image-bytes".utf8).write(to: realTarget)
+        try fm.createSymbolicLink(at: harmonyImageFile, withDestinationURL: realTarget)
+        #expect(LocalRuntimeCanary.detectExistingMobileInstallation(
+            for: .harmony,
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeApps,
+            scrcpyCandidates: [scrcpyBin.path],
+            commandRunner: { _, _, _ in Data("faber_harmony\n".utf8) }
+        ) == nil)
+    }
+
     private func install(_ script: String, in driver: URL) throws {
         try FileManager.default.createDirectory(at: driver, withIntermediateDirectories: true)
         for name in ["toolchain", "agent", "image", "sdk-build", "faber-canary"] {

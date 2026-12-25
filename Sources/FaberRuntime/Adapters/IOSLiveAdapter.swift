@@ -108,7 +108,7 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                     ? "none discovered"
                     : physicalDevices.map { "\($0.hardwareUDID ?? $0.udid) (\($0.connectionState))" }.joined(separator: ", ")
                 let label = requested ?? "<unspecified>"
-                throw LiveRuntimeError.ioFailed(
+                throw LiveRuntimeError.unavailable(
                     "Physical iOS device '\(label)' is not connected via xcrun devicectl (available: \(availableSummary)). Refusing to fall back to Simulator in physical_device mode. Connect/unlock the device or run 'faber machines use ios --mode local_native'."
                 )
             }
@@ -855,17 +855,48 @@ public struct IOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return found.sorted { $0.name < $1.name }
     }
 
+    public func resolveCanonicalPhysicalUDID(_ rawSelector: String, host: String?) throws -> String {
+        let trimmed = rawSelector.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawID = trimmed.hasPrefix("physical:")
+            ? String(trimmed.dropFirst("physical:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : trimmed
+        guard !rawID.isEmpty else {
+            throw LiveRuntimeError.invalidInput("Missing physical iOS device identifier.")
+        }
+        let discovered = try queryPhysicalDevices(host: host)
+        let matches = discovered.filter {
+            $0.udid.caseInsensitiveCompare(rawID) == .orderedSame ||
+            $0.hardwareUDID?.caseInsensitiveCompare(rawID) == .orderedSame
+        }
+        guard matches.count == 1,
+              let canonical = (matches[0].hardwareUDID ?? matches[0].udid)
+                .trimmingCharacters(in: .whitespacesAndNewlines) as String?,
+              !canonical.isEmpty else {
+            let reason = matches.isEmpty
+                ? "is not uniquely discovered via xcrun devicectl"
+                : "matched multiple physical iOS devices (\(matches.count))"
+            throw LiveRuntimeError.unavailable(
+                "Physical iOS device '\(rawID)' \(reason). Refusing to reserve an unmapped identifier."
+            )
+        }
+        return "physical:" + canonical.lowercased()
+    }
+
     public func discoverPhysicalDevices(host: String?) -> [PhysicalIOSDevice] {
+        (try? queryPhysicalDevices(host: host)) ?? []
+    }
+
+    package func queryPhysicalDevices(host: String?) throws -> [PhysicalIOSDevice] {
         guard host == nil else { return [] }
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-devicectl-\(UUID().uuidString).json", isDirectory: false)
         defer { try? FileManager.default.removeItem(at: tempURL) }
-        guard let spec = try? buildListPhysicalDevicesCommand(outputPath: tempURL.path, host: nil),
-              let out = try? executor.execute(spec),
-              out.exitCode == 0,
-              let data = try? Data(contentsOf: tempURL) else {
-            return []
+        let spec = try buildListPhysicalDevicesCommand(outputPath: tempURL.path, host: nil)
+        let out = try executor.execute(spec)
+        guard out.exitCode == 0 else {
+            throw LiveRuntimeError.unavailable("xcrun devicectl device discovery failed (exit \(out.exitCode)).")
         }
+        let data = try Data(contentsOf: tempURL)
         return Self.parseDevicectlDevices(from: data)
     }
 

@@ -461,6 +461,10 @@ public final class ResourceGovernor: Sendable {
         }
     }
 
+    package func hasGuestKey(_ id: String) -> Bool {
+        inventory.withLock { $0.entries[id] != nil }
+    }
+
     /// Idempotently recover an active physical host guest (even if currently idle with 0 active workloads)
     /// so custom-RAM warm VMs retain their configured host reservation across restarts.
     public func recoverHostGuest(_ guestId: String, reservation: Reservation, state status: State) {
@@ -767,6 +771,25 @@ public protocol VMReservationCoordinator: Sendable {
     ) throws
     func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws
     func confirmVMStopped(platform: FaberPlatform, guestId: String, verified: Bool) throws
+    func confirmVMStopped(
+        leaseId: String,
+        platform: FaberPlatform,
+        guestId: String,
+        verified: Bool,
+        expectedProcessIdentity: String?
+    ) throws
+}
+
+public extension VMReservationCoordinator {
+    func confirmVMStopped(
+        leaseId: String,
+        platform: FaberPlatform,
+        guestId: String,
+        verified: Bool,
+        expectedProcessIdentity: String?
+    ) throws {
+        try confirmVMStopped(platform: platform, guestId: guestId, verified: verified)
+    }
 }
 
 private extension UInt64 {

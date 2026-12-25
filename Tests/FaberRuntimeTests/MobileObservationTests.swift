@@ -1,3 +1,4 @@
+import FaberProtocol
 import Foundation
 import Synchronization
 import Testing
@@ -490,13 +491,21 @@ extension MobileObservationTests {
         _ = try adapter.executeWDAInput(action: .key(name: "enter"), baseURL: base, sessionBase: base)
     }
 
-    @Test("WDA uses dedicated ports and never attaches to a remote endpoint")
+    @Test("WDA uses dedicated ports and accepts standard physical status responses")
     func wdaRunner() throws {
         #expect(MobileVideo.isReadySimulator(Data(#"{"value":{"ready":true,"ios":{"simulatorVersion":"26.1"}}}"#.utf8)))
         for other in [#"{"value":{"ready":true,"ios":{}}}"#, #"{"value":{"ready":false,"ios":{"simulatorVersion":"26.1"}}}"#,
                       #"{"value":{"ready":true,"ios":{"simulatorVersion":"unknown"}}}"#, "ok"] {
             #expect(!MobileVideo.isReadySimulator(Data(other.utf8)))
         }
+        // Standard WebDriverAgent /status returns value.device as a string (e.g. "iphone"), never an object.
+        #expect(MobileVideo.isReady(Data(#"{"value":{"ready":true,"device":"iphone","os":{"name":"iOS","version":"26.1"}}}"#.utf8), isPhysicalDevice: true))
+        #expect(MobileVideo.isReady(Data(#"{"value":{"ready":true}}"#.utf8), isPhysicalDevice: true))
+        #expect(!MobileVideo.isReady(Data(#"{"value":{"ready":true,"ios":{"simulatorVersion":"26.1"}}}"#.utf8), isPhysicalDevice: true))
+        #expect(!MobileVideo.isReady(Data(#"{"value":{"ready":false,"device":"iphone"}}"#.utf8), isPhysicalDevice: true))
+        #expect(!MobileVideo.isReady(Data("ok".utf8), isPhysicalDevice: true))
+        #expect(MobileVideo.isReady(Data(#"{"value":{"ready":true,"ios":{"simulatorVersion":"26.1"}}}"#.utf8), isPhysicalDevice: false))
+        #expect(!MobileVideo.isReady(Data(#"{"value":{"ready":true,"device":"iphone"}}"#.utf8), isPhysicalDevice: false))
         #expect(throws: LiveRuntimeError.self) { try MobileVideo.loopback("https://example.org:8100") }
         #expect(throws: LiveRuntimeError.self) { try MobileVideo.loopback("http://localhost:8100/?device=x") }
         let input = ["WebDriverAgentRunner": ["TestBundlePath": "__TESTROOT__/WebDriverAgentRunner.xctest"]]
@@ -505,6 +514,39 @@ extension MobileObservationTests {
         let configured = try MobileVideo.configuredTests(data, variables: vars)
         let decoded = try #require(PropertyListSerialization.propertyList(from: configured, format: nil) as? [String: [String: Any]])
         #expect(decoded["WebDriverAgentRunner"]?["EnvironmentVariables"] as? [String: String] == vars)
+    }
+
+    @Test("Physical iOS logs reports unavailable capability without invoking simctl")
+    func physicalIOSLogsUnavailable() throws {
+        let executor = MockCommandExecutor { _ in
+            Issue.record("Physical iOS logs must not execute simctl or shell commands")
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let driver = MobileObservationDriver(executor: executor)
+        let session = LiveSession(
+            sessionId: "ios-phys-1",
+            platform: .ios,
+            device: "00008130-001234567890001e",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: "",
+            metadata: [
+                "connectionMode": MachineConnectionMode.physicalDevice.rawValue,
+                "deviceUDID": "00008130-001234567890001e",
+                "bundleId": "com.example.app",
+            ]
+        )
+        do {
+            _ = try driver.logs(session)
+            Issue.record("Expected LiveRuntimeError.unavailable for physical iOS logs")
+        } catch let error as LiveRuntimeError {
+            guard case .unavailable = error else {
+                Issue.record("Expected LiveRuntimeError.unavailable, got \(error)")
+                return
+            }
+        }
+        #expect(executor.executedSpecs.isEmpty)
     }
 }
 

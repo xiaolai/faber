@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 import FaberProtocol
 @testable import FaberRuntime
@@ -60,7 +61,7 @@ struct LinuxDesktopPreviewTests {
         #expect(yaml.contains("/etc/faber-native-shell"))
         #expect(!yaml.contains("ydotoold"))
         #expect(yaml.contains("/etc/faber-desktop"))
-        #expect(executor.executedSpecs.count == 2)
+        #expect(executor.executedSpecs.count == 3)
         #expect(executor.executedSpecs.first?.arguments.last == LinuxPreviewGuest.identity)
         let command = try #require(executor.executedSpecs.last)
         #expect(command.arguments.contains("--name=\(desktop.defaultDevice)"))
@@ -75,6 +76,313 @@ struct LinuxDesktopPreviewTests {
         #expect(marker.lowerBound < update.lowerBound)
     }
 
+    @Test("Bug #5: provisionLinux reuses existing Stopped Lima VM (JSON array) without --timeout=20m and coordinates admission")
+    func provisionLinuxReusesStoppedVM() throws {
+        final class RecordingCoordinator: VMReservationCoordinator {
+            let events = Mutex<[String]>([])
+            func reserveVMStart(platform: FaberPlatform, guestId: String, hostGuestRAMBytes: UInt64?, at volumeURL: URL) throws -> String {
+                events.withLock { $0.append("reserve:\(platform.rawValue):\(guestId)") }
+                return "lease-1"
+            }
+            func confirmVMStarted(leaseId: String, guestId: String, configuredRAMBytes: UInt64, processId: Int32?, processIdentity: String?) throws {
+                events.withLock { $0.append("confirm:\(leaseId):\(guestId)") }
+            }
+            func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {
+                events.withLock { $0.append("fail:\(leaseId):\(confirmedNotRunning)") }
+            }
+            func confirmVMStopped(platform: FaberPlatform, guestId: String, verified: Bool) throws {
+                events.withLock { $0.append("stop:\(platform.rawValue):\(guestId)") }
+            }
+        }
+        let vmRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vmRoot) }
+        let stoppedJSON = #"[{"name":"faber-linux","status":"Stopped","vmType":"vz","memory":4294967296}]"#
+        let runningJSON = #"[{"name":"faber-linux","status":"Running","vmType":"vz","memory":4294967296}]"#
+        let started = Mutex(false)
+        let executor = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux"] {
+                let payload = started.withLock { $0 } ? runningJSON : stoppedJSON
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: payload)
+            }
+            if spec.executable == "limactl", spec.arguments == ["list", "--json"] {
+                let payload = started.withLock { $0 } ? runningJSON : stoppedJSON
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: payload)
+            }
+            if spec.executable == "limactl", spec.arguments.first == "list" {
+                let state = started.withLock { $0 } ? "Running" : "Stopped"
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "NAME\tSTATUS\tSSH\nfaber-linux\t\(state)\t127.0.0.1:0\n")
+            }
+            if spec.executable == "limactl", spec.arguments.first == "start" {
+                started.withLock { $0 = true }
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let coordinator = RecordingCoordinator()
+        let governor = ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in 100 << 30 })
+        // Explicitly clear sourceRoot after init (init defaults nil to discoverSourceRoot()).
+        var provisioner = TargetProvisioner(
+            executor: executor,
+            vmRoot: vmRoot,
+            sourceRoot: nil,
+            availableBytes: { .max },
+            governor: governor,
+            reservationCoordinator: coordinator
+        )
+        provisioner.sourceRoot = nil
+        #expect(provisioner.sourceRoot == nil)
+        let receipt = provisioner.provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(receipt.status == "provisioned")
+        #expect(receipt.exitCode == 0)
+        #expect(!executor.executedSpecs.contains { $0.arguments.first == "create" })
+        #expect(executor.executedSpecs.contains { $0.arguments.first == "start" })
+        let startStep = try #require(receipt.steps.first { $0.id == "limactl-start" })
+        #expect(startStep.command?.contains("--timeout=20m") == false)
+        let recorded = coordinator.events.withLock { $0 }
+        #expect(recorded == [
+            "reserve:linux:vm:linux:faber-linux",
+            "confirm:lease-1:vm:linux:faber-linux",
+        ])
+        #expect(FileManager.default.fileExists(atPath: vmRoot.appendingPathComponent("linux/state/installation.json").path))
+        #expect(!FileManager.default.fileExists(atPath: vmRoot.appendingPathComponent("linux/installation.json").path))
+
+        // Post-start check must fail if guest remains Stopped after limactl start exits 0.
+        let stuckExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: stoppedJSON)
+            }
+            if spec.executable == "limactl", spec.arguments == ["list", "--json"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: stoppedJSON)
+            }
+            if spec.executable == "limactl", spec.arguments.first == "start" {
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        var stuckProvisioner = TargetProvisioner(
+            executor: stuckExec,
+            vmRoot: vmRoot,
+            availableBytes: { .max },
+            governor: governor,
+            reservationCoordinator: coordinator
+        )
+        stuckProvisioner.sourceRoot = nil
+        let stuckReceipt = stuckProvisioner.provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(stuckReceipt.status == "failed")
+        #expect(stuckReceipt.steps.contains { $0.id == "limactl-verify-running" && $0.state == "failed" })
+        #expect(coordinator.events.withLock { $0 }.contains("stop:linux:vm:linux:faber-linux"))
+
+        // Shared ResourceGovernor must refuse start when a competing reservation consumes headroom,
+        // then admit once that competing reservation is released.
+        let sharedGovernor = ResourceGovernor(physicalRAM: 32 << 30, capacity: { _ in 100 << 30 })
+        let linuxNeed = ResourceGovernor.Reservation(platform: .linux, guestRAMBytes: 4 << 30).ramBytes
+        let competingRAM = sharedGovernor.ceilingBytes - linuxNeed + (1 << 30) - ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: 0).ramBytes
+        try sharedGovernor.admit(.init(platform: .macos, guestRAMBytes: competingRAM), id: "competing-mac", at: vmRoot)
+        let overcommitExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: started.withLock { $0 } ? runningJSON : stoppedJSON)
+            }
+            if spec.executable == "limactl", spec.arguments == ["list", "--json"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: started.withLock { $0 } ? runningJSON : stoppedJSON)
+            }
+            if spec.executable == "limactl", spec.arguments.first == "start" {
+                started.withLock { $0 = true }
+                return RuntimeCommandOutput(exitCode: 0)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        started.withLock { $0 = false }
+        var overcommitProvisioner = TargetProvisioner(
+            executor: overcommitExec,
+            vmRoot: vmRoot,
+            availableBytes: { .max },
+            governor: sharedGovernor
+        )
+        overcommitProvisioner.sourceRoot = nil
+        let refused = overcommitProvisioner.provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(refused.status == "failed")
+        #expect(!overcommitExec.executedSpecs.contains { $0.arguments.first == "start" })
+        let refusedStep = try #require(refused.steps.first { $0.id == "limactl-start" })
+        #expect(refusedStep.command?.contains("--timeout=20m") == false)
+        sharedGovernor.release("competing-mac")
+        let admittedAfterRelease = overcommitProvisioner.provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(admittedAfterRelease.status == "provisioned")
+        #expect(overcommitExec.executedSpecs.contains { $0.arguments.first == "start" })
+
+        // accountForRunningGuests must discover real Tart rows, charge untracked guests, avoid double-charging
+        // tracked running guests, and reconcile suspended reservations back to running when observed alive.
+        let validTartRow = "Source  Name  Disk  Size  State\nlocal   faber-macos  100  50  running\n"
+        let tartGetJSON = #"{"Memory":8192,"State":"running"}"#
+        let dedupeExec = MockCommandExecutor { spec in
+            if spec.executable == "tart", spec.arguments == ["list"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: validTartRow)
+            }
+            if spec.executable == "tart", spec.arguments == ["get", "faber-macos", "--format", "json"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: tartGetJSON)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        // Control: an untracked running guest MUST be charged.
+        let controlGovernor = ResourceGovernor(physicalRAM: 32 << 30, capacity: { _ in 100 << 30 })
+        let controlManager = LocalVMManager(executor: dedupeExec, vmRootDirectory: vmRoot, governor: controlGovernor)
+        try controlManager.accountForRunningGuests(excluding: .linux, name: "faber-linux")
+        let expectedReserved = ResourceGovernor.baselineBytes + ResourceGovernor.Reservation(platform: .macos, guestRAMBytes: 8 << 30).ramBytes
+        #expect(controlGovernor.usage.reservedBytes == expectedReserved)
+
+        // Tracked running guest under canonical local key MUST NOT be double-charged.
+        let dedupeGovernor = ResourceGovernor(physicalRAM: 32 << 30, capacity: { _ in 100 << 30 })
+        dedupeGovernor.recoverHostGuest("vm:macos:faber-macos", reservation: .init(platform: .macos, guestRAMBytes: 8 << 30), state: .running)
+        let beforeDedup = dedupeGovernor.usage.reservedBytes
+        let dedupeManager = LocalVMManager(executor: dedupeExec, vmRootDirectory: vmRoot, governor: dedupeGovernor)
+        try dedupeManager.accountForRunningGuests(excluding: .linux, name: "faber-linux")
+        #expect(dedupeGovernor.usage.reservedBytes == beforeDedup)
+        #expect(dedupeGovernor.usage.activeHeavyVMs == 1)
+
+        // Tracked suspended guest observed running MUST be reconciled to running and charged.
+        let suspendedGovernor = ResourceGovernor(physicalRAM: 32 << 30, capacity: { _ in 100 << 30 })
+        suspendedGovernor.recoverHostGuest("vm:macos:faber-macos", reservation: .init(platform: .macos, guestRAMBytes: 8 << 30), state: .suspended)
+        #expect(suspendedGovernor.usage.reservedBytes == ResourceGovernor.baselineBytes)
+        let suspendedManager = LocalVMManager(executor: dedupeExec, vmRootDirectory: vmRoot, governor: suspendedGovernor)
+        try suspendedManager.accountForRunningGuests(excluding: .linux, name: "faber-linux")
+        #expect(suspendedGovernor.usage.reservedBytes == expectedReserved)
+        #expect(suspendedGovernor.usage.activeHeavyVMs == 1)
+
+        // releaseConfirmedStopped must propagate coordinator failures instead of suppressing them.
+        struct FailingCoordinator: VMReservationCoordinator {
+            struct CleanupFailure: Error {}
+            func reserveVMStart(platform: FaberPlatform, guestId: String, hostGuestRAMBytes: UInt64?, at volumeURL: URL) throws -> String { "l" }
+            func confirmVMStarted(leaseId: String, guestId: String, configuredRAMBytes: UInt64, processId: Int32?, processIdentity: String?) throws {}
+            func failVMStart(leaseId: String, confirmedNotRunning: Bool) throws {}
+            func confirmVMStopped(platform: FaberPlatform, guestId: String, verified: Bool) throws { throw CleanupFailure() }
+        }
+        let failManager = LocalVMManager(executor: dedupeExec, vmRootDirectory: vmRoot, governor: dedupeGovernor, reservationCoordinator: FailingCoordinator())
+        #expect(throws: FailingCoordinator.CleanupFailure.self) {
+            try failManager.releaseConfirmedStopped(platform: .linux, name: "faber-linux")
+        }
+    }
+
+    @Test("Bug #5: provisionLinux fails closed on inventory errors, paused guests, and missing vmType")
+    func provisionLinuxFailsClosedOnBadInventory() throws {
+        let vmRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vmRoot) }
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+
+        let malformedExec = MockCommandExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "{not-json")
+        }
+        let malformedReceipt = TargetProvisioner(executor: malformedExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+            .provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(malformedReceipt.status == "failed")
+        #expect(!malformedExec.executedSpecs.contains { $0.arguments.first == "create" })
+
+        let pausedExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"name":"faber-linux","status":"Paused","vmType":"qemu","memory":4294967296}"#)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let pausedReceipt = TargetProvisioner(executor: pausedExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+            .provision(platform: "linux", name: "faber-linux", execute: true)
+        #expect(pausedReceipt.status == "failed")
+        #expect(pausedReceipt.remediation?.localizedCaseInsensitiveContains("paused") == true)
+        #expect(!pausedExec.executedSpecs.contains { $0.arguments.first == "start" })
+        #expect(!pausedExec.executedSpecs.contains { $0.arguments.first == "create" })
+
+        let missingTypeExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux-gnome"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"name":"faber-linux-gnome","status":"Stopped","memory":4294967296}"#)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let missingTypeReceipt = TargetProvisioner(executor: missingTypeExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+            .provision(platform: "linux", name: "faber-linux-gnome", execute: true)
+        #expect(missingTypeReceipt.status == "failed")
+        #expect(!missingTypeExec.executedSpecs.contains { $0.arguments.first == "start" })
+        #expect(!missingTypeExec.executedSpecs.contains { $0.arguments.first == "create" })
+
+        let shellDownExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux-gnome"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"name":"faber-linux-gnome","status":"Running","vmType":"qemu","memory":4294967296}"#)
+            }
+            if spec.arguments.last == LinuxPreviewGuest.identity {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "gnome\n")
+            }
+            if spec.arguments.contains(LinuxPreviewGuest.readiness) {
+                return RuntimeCommandOutput(exitCode: 1)
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let shellDownReceipt = TargetProvisioner(executor: shellDownExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+            .provision(platform: "linux", name: "faber-linux-gnome", execute: true)
+        #expect(shellDownReceipt.status == "failed")
+        #expect(shellDownReceipt.remediation?.contains("readiness") == true)
+    }
+
+    @Test("Bug #5: provisionLinux surfaces bounded redacted stderr for start and create failures")
+    func provisionLinuxSurfacesRedactedStderr() throws {
+        let vmRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vmRoot) }
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let longNoise = String(repeating: "x", count: 600)
+        let syntheticSecret = "tok_test_99887766554433221100"
+        let startExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux-gnome"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: #"{"name":"faber-linux-gnome","status":"Stopped","vmType":"qemu","memory":4294967296}"#)
+            }
+            if spec.executable == "limactl", spec.arguments.first == "start" {
+                return RuntimeCommandOutput(
+                    exitCode: 1,
+                    stdoutString: "",
+                    stderrString: "level=fatal msg=\"QEMU boot failed\" Authorization: Bearer \(syntheticSecret) \(longNoise)"
+                )
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let provisioner = TargetProvisioner(executor: startExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+        let receipt = provisioner.provision(platform: "linux", name: "faber-linux-gnome", execute: true)
+        #expect(receipt.status == "failed")
+        #expect(receipt.exitCode == 1)
+        #expect(!startExec.executedSpecs.contains { $0.arguments.first == "create" })
+        let startSpec = try #require(startExec.executedSpecs.first { $0.arguments.first == "start" })
+        #expect(startSpec.arguments.contains("--timeout=20m"))
+        #expect((startSpec.timeout ?? 0) >= 1260)
+        #expect(receipt.remediation?.contains("QEMU boot failed") == true)
+        #expect(receipt.remediation?.contains(syntheticSecret) == false)
+        #expect((receipt.remediation?.count ?? 0) < 600)
+
+        let createExec = MockCommandExecutor { spec in
+            if spec.executable == "limactl", spec.arguments == ["list", "--json", "faber-linux-gnome"] {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+            if spec.executable == "limactl", spec.arguments.first == "create" {
+                return RuntimeCommandOutput(
+                    exitCode: 1,
+                    stdoutString: "",
+                    stderrString: "create error Authorization: Bearer \(syntheticSecret) \(longNoise)"
+                )
+            }
+            return RuntimeCommandOutput(exitCode: 1)
+        }
+        let createReceipt = TargetProvisioner(executor: createExec, vmRoot: vmRoot, sourceRoot: source, availableBytes: { .max })
+            .provision(platform: "linux", name: "faber-linux-gnome", execute: true)
+        #expect(createReceipt.status == "failed")
+        #expect(createReceipt.remediation?.contains("create error") == true)
+        #expect(createReceipt.remediation?.contains(syntheticSecret) == false)
+        #expect((createReceipt.remediation?.count ?? 0) < 600)
+    }
+
+    @Test("Bug #9: limactl start subprocess timeout matches --timeout=20m and survives SSH wrap")
+    func limaStartTimeoutMatchesFlag() throws {
+        let adapter = LinuxLiveAdapter(executor: MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 0) })
+        let localSpec = try adapter.buildStartCommand(instance: LinuxDesktop.gnome.defaultDevice, host: nil)
+        #expect(localSpec.arguments.contains("--timeout=20m"))
+        let timeout = try #require(localSpec.timeout)
+        #expect(timeout >= 20 * 60 + 60)
+        let wrapped = try adapter.buildStartCommand(instance: LinuxDesktop.gnome.defaultDevice, host: "linux-runner")
+        #expect(wrapped.executable == "/usr/bin/ssh")
+        #expect(wrapped.timeout == timeout)
+    }
+
     @Test("Re-provisioning requires proof of the matching running desktop", arguments: LinuxDesktop.allCases)
     func repeatedProvision(_ desktop: LinuxDesktop) throws {
         let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -87,6 +395,9 @@ struct LinuxDesktopPreviewTests {
                 }
                 if spec.arguments.contains(LinuxPreviewGuest.readiness) {
                     return RuntimeCommandOutput(exitCode: 0, stdoutString: shell)
+                }
+                if spec.executable == "limactl", spec.arguments == ["list", "--json", desktop.defaultDevice] {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
                 }
                 return RuntimeCommandOutput(exitCode: 1)
             }
@@ -857,5 +1168,35 @@ struct LinuxDesktopPreviewTests {
         let session = try adapter.start(options: LiveStartOptions(device: desktop.defaultDevice))
         _ = try adapter.stop(sessionId: session.sessionId, host: nil)
         #expect(executor.executedSpecs.last?.arguments.contains(desktop.defaultDevice) == true)
+    }
+
+    @Test("Dev profile TargetProvisioner defaultName('linux') isolates to dev-faber-linux and decodeInventoryGuests rejects invalid UTF-8")
+    func devProfileLinuxDefaultNameAndStrictUTF8Decode() throws {
+        let vmRoot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: vmRoot) }
+        let exec = MockCommandExecutor { _ in RuntimeCommandOutput(exitCode: 1) }
+        let provisioner = TargetProvisioner(executor: exec, vmRoot: vmRoot, availableBytes: { .max })
+        let devReceipt = FaberRuntimeProfile.$currentOverride.withValue(.dev) {
+            provisioner.provision(platform: "linux", execute: false)
+        }
+        let stableReceipt = FaberRuntimeProfile.$currentOverride.withValue(.stable) {
+            provisioner.provision(platform: "linux", execute: false)
+        }
+        #expect(devReceipt.name == "dev-faber-linux")
+        #expect(stableReceipt.name == "faber-linux")
+        let devSettings = FaberRuntimeProfile.$currentOverride.withValue(.dev) {
+            MachineProvisionSettings.defaultSettings(for: .linux)
+        }
+        #expect(devSettings.vmName == "dev-faber-linux")
+        let rejectedExplicitStable = FaberRuntimeProfile.$currentOverride.withValue(.dev) {
+            provisioner.provision(platform: "linux", name: "faber-linux", execute: false)
+        }
+        #expect(rejectedExplicitStable.status == "usage")
+        #expect(rejectedExplicitStable.exitCode == 2)
+
+        struct Guest: Decodable { let name: String; let status: String }
+        #expect(LimaBackend.decodeInventoryGuests(Data([0xFF, 0xFE, 0xFD]), as: Guest.self) == nil)
+        let utf16JSON = try #require(#"{"name":"faber-linux","status":"Stopped"}"#.data(using: .utf16LittleEndian))
+        #expect(LimaBackend.decodeInventoryGuests(utf16JSON, as: Guest.self) == nil)
     }
 }

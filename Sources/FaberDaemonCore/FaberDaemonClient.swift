@@ -468,15 +468,19 @@ public struct FaberDaemonClient: Sendable {
             return DaemonCallResult(data: raw, exitCode: 1)
         }
         if let err = object["error"] as? [String: Any] {
+            let rpcCode = (err["code"] as? NSNumber)?.intValue ?? -32000
+            let message = (err["message"] as? String) ?? "Daemon RPC error."
             if var failure = err["data"] as? [String: Any] {
                 // Preserve AgentFailure contracts (STALE_REF, OUTCOME_UNKNOWN) intact.
                 if failure["dispatch"] != nil || failure["retry"] != nil {
                     let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
                     return DaemonCallResult(data: encoded, exitCode: 1)
                 }
-                if let code = failure["exitCode"] as? Int32 {
-                    let msg = (failure["error"] as? String) ?? (err["message"] as? String) ?? "Daemon request failed."
+                if let rawCode = (failure["exitCode"] as? NSNumber)?.intValue {
+                    let code: Int32 = (rawCode > 0 && rawCode <= 255) ? Int32(rawCode) : 1
+                    let msg = (failure["error"] as? String) ?? message
                     failure["ok"] = false
+                    failure["exitCode"] = Int(code)
                     failure["error"] = [
                         "code": code == 3 ? "INFRA_UNAVAILABLE" : (code == 2 ? "USAGE_ERROR" : "DAEMON_ERROR"),
                         "message": msg,
@@ -490,49 +494,28 @@ public struct FaberDaemonClient: Sendable {
                         exitCode: code
                     )
                 }
-                let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
-                return DaemonCallResult(data: encoded, exitCode: 1)
+                let nonMetaKeys = Set(failure.keys).subtracting(["requestId", "correlationId"])
+                if !nonMetaKeys.isEmpty {
+                    let fallback = Self.rpcErrorEnvelope(rpcCode: rpcCode, message: message)
+                    failure["ok"] = false
+                    failure["exitCode"] = Int(fallback.exitCode)
+                    if failure["error"] == nil, let errObj = fallback.body["error"] {
+                        failure["error"] = errObj
+                    }
+                    let encoded = try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys])
+                    return DaemonCallResult(data: encoded, exitCode: fallback.exitCode)
+                }
+                // `data` carried only requestId/correlationId (attached by DaemonServer).
+                // Emit the structured RPC error envelope with ok=false and non-zero exit code.
+                var envelope = Self.rpcErrorEnvelope(rpcCode: rpcCode, message: message)
+                if let reqId = failure["requestId"] { envelope.body["requestId"] = reqId }
+                if let corrId = failure["correlationId"] { envelope.body["correlationId"] = corrId }
+                let encoded = try JSONSerialization.data(withJSONObject: envelope.body, options: [.sortedKeys])
+                return DaemonCallResult(data: encoded, exitCode: envelope.exitCode)
             }
-            let rpcCode = err["code"] as? Int ?? -32000
-            let message = (err["message"] as? String) ?? "Daemon RPC error."
-            let exitCode: Int32
-            let errorCode: String
-            let hint: String
-            let retryable: Bool
-            switch rpcCode {
-            case -32602:
-                exitCode = 2
-                errorCode = "INVALID_PARAMS"
-                hint = "Check required arguments and valid enum values for this command."
-                retryable = false
-            case -32601:
-                exitCode = 2
-                errorCode = "METHOD_NOT_FOUND"
-                hint = "Verify faberd version matches faber CLI ('faber status --json')."
-                retryable = false
-            case -32001:
-                exitCode = 3
-                errorCode = "INFRA_UNAVAILABLE"
-                hint = "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
-                retryable = true
-            default:
-                exitCode = 1
-                errorCode = "DAEMON_ERROR"
-                hint = "Inspect the error message and retry after correcting the target state."
-                retryable = false
-            }
-            let envelope: [String: Any] = [
-                "ok": false,
-                "exitCode": Int(exitCode),
-                "error": [
-                    "code": errorCode,
-                    "message": message,
-                    "hint": hint,
-                    "retryable": retryable,
-                ],
-            ]
-            let encoded = try JSONSerialization.data(withJSONObject: envelope, options: [.sortedKeys])
-            return DaemonCallResult(data: encoded, exitCode: exitCode)
+            let envelope = Self.rpcErrorEnvelope(rpcCode: rpcCode, message: message)
+            let encoded = try JSONSerialization.data(withJSONObject: envelope.body, options: [.sortedKeys])
+            return DaemonCallResult(data: encoded, exitCode: envelope.exitCode)
         }
         guard let result = object["result"] else {
             return DaemonCallResult(data: raw, exitCode: 1)
@@ -549,6 +532,48 @@ public struct FaberDaemonClient: Sendable {
             }
         }
         return DaemonCallResult(data: encoded, exitCode: exitCode)
+    }
+
+    private static func rpcErrorEnvelope(rpcCode: Int, message: String) -> (body: [String: Any], exitCode: Int32) {
+        let exitCode: Int32
+        let errorCode: String
+        let hint: String
+        let retryable: Bool
+        switch rpcCode {
+        case -32602:
+            exitCode = 2
+            errorCode = "INVALID_PARAMS"
+            hint = "Check required arguments and valid enum values for this command."
+            retryable = false
+        case -32601:
+            exitCode = 2
+            errorCode = "METHOD_NOT_FOUND"
+            hint = "Verify faberd version matches faber CLI ('faber status --json')."
+            retryable = false
+        case -32001:
+            exitCode = 3
+            errorCode = "INFRA_UNAVAILABLE"
+            hint = "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
+            retryable = true
+        default:
+            exitCode = 1
+            errorCode = "DAEMON_ERROR"
+            hint = "Inspect the error message and retry after correcting the target state."
+            retryable = false
+        }
+        return (
+            body: [
+                "ok": false,
+                "exitCode": Int(exitCode),
+                "error": [
+                    "code": errorCode,
+                    "message": message,
+                    "hint": hint,
+                    "retryable": retryable,
+                ],
+            ],
+            exitCode: exitCode
+        )
     }
 
     // The first subscription may cold-start XCTest (45s), then open a WDA

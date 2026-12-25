@@ -18,12 +18,19 @@ package struct LinuxPreview {
         let reserved = device.map { !$0.utf8.contains(0) && faber_provision_desktop_v1($0, FaberRuntimeProfile.dev.vmNamePrefix) != 0 } ?? false
         let url = path.map { URL(fileURLWithPath: $0).standardizedFileURL.resolvingSymlinksInPath() }
         let parsed = try url.map { try FaberManifest.load(from: $0) }
-        guard let url, let parsed, let target = parsed.targets[targetId], let profile = target.desktop else {
+        guard let url, let parsed, let target = parsed.targets[targetId], target.platform == .linux else {
             if reserved { throw JSONRPCError.invalid("The selected VM requires a matching Linux desktop target.") }
             return nil
         }
         let hasRecipe = target.app != nil || target.build != nil || target.install != nil ||
             !(target.launchArgs ?? []).isEmpty || !(target.sourcePaths ?? []).isEmpty
+        guard let profile = target.desktop else {
+            if hasRecipe {
+                throw JSONRPCError.invalid("Managed local LinuxPreview only supports the legacy Go linux/<desktop> layout. Custom Linux projects (such as nsh/Rust) must use bare_metal_ssh (configure machines.json with activeMode: \"lan_ssh\" and linuxRemoteKind: \"bare_metal_ssh\").")
+            }
+            if reserved { throw JSONRPCError.invalid("The selected VM requires a matching Linux desktop target.") }
+            return nil
+        }
         if faber_linux_console_only_v1(target.platform == .linux && (device == nil || device == profile.defaultDevice),
                                        hasRecipe, bundle != nil) { return nil }
         let directory = "linux/\(profile.rawValue)"
@@ -34,7 +41,7 @@ package struct LinuxPreview {
                 argv == ["make", "-C", directory, "build"] || argv == ["make", "-C", directory, "build-dev"],
                 target.build?.cwd == nil && target.install == nil && (target.launchArgs ?? []).isEmpty,
                 Set(target.sourcePaths ?? []) == [directory, "core"]) else {
-            throw JSONRPCError.invalid("Expected the matching on-target Mochie client recipe, shared core and \(profile.defaultDevice).")
+            throw JSONRPCError.invalid("Managed local LinuxPreview only supports the legacy Go \(directory) layout with \(profile.defaultDevice). Custom Linux projects (such as nsh/Rust) must use bare_metal_ssh (configure machines.json with activeMode: \"lan_ssh\" and linuxRemoteKind: \"bare_metal_ssh\").")
         }
         buildDev = argv.last == "build-dev"
         desktop = profile

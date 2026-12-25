@@ -27,6 +27,7 @@ public final class LiveSessionManager: Sendable {
         customAdapters: [LivePlatform: any LiveSurfaceAdapter]? = nil,
         runnerRegistry: RunnerProfileRegistry? = nil,
         runnersConfigURL: URL? = nil,
+        machinesConfigURL: URL? = nil,
         liveWallStateURL: URL? = nil,
         conformanceDirectory: URL? = nil
     ) {
@@ -48,7 +49,7 @@ public final class LiveSessionManager: Sendable {
             .web: WebLiveAdapter(executor: executor),
             .ios: IOSLiveAdapter(executor: executor),
             .android: AndroidLiveAdapter(executor: executor),
-            .linux: LinuxLiveAdapter(executor: executor),
+            .linux: LinuxLiveAdapter(executor: executor, machinesConfigURL: machinesConfigURL ?? MachinesRegistry.defaultConfigURL),
             .macos: MacOSLiveAdapter(executor: executor),
             .harmony: HarmonyOSLiveAdapter(executor: executor),
             .windows: WindowsLiveAdapter(executor: executor),
@@ -249,15 +250,19 @@ public final class LiveSessionManager: Sendable {
         targetId: String? = nil,
         source: String = "cli",
         windowsOwner: LocalVMManager? = nil,
+        allowHostFallback: Bool = true,
+        allowDeviceFallback: Bool = true,
         prepareRegistration: ((LiveSession) throws -> [String: String])? = nil
     ) throws -> LiveSession {
         let adapter = try adapter(for: platform)
-        let resolvedHost = try runnerRegistry.resolvedHost(
-            for: platform, explicitHost: LiveSessionStore.normalizedOptional(options.host)
-        )
-        let resolvedDevice = try runnerRegistry.resolvedDevice(
-            for: platform, explicitDevice: LiveSessionStore.normalizedOptional(options.device)
-        )
+        let normalizedExplicitHost = LiveSessionStore.normalizedOptional(options.host)
+        let resolvedHost = allowHostFallback
+            ? try runnerRegistry.resolvedHost(for: platform, explicitHost: normalizedExplicitHost)
+            : normalizedExplicitHost
+        let normalizedExplicitDevice = LiveSessionStore.normalizedOptional(options.device)
+        let resolvedDevice = allowDeviceFallback
+            ? try runnerRegistry.resolvedDevice(for: platform, explicitDevice: normalizedExplicitDevice)
+            : normalizedExplicitDevice
         // Wall JSON is a recoverable projection; an unreadable projection must never block launching a session.
         let existingWall = try? liveWallStateStore.readIfPresent()
         let effectiveBaseURL = RouteManifest.normalizedWebBaseURL(options.baseURL)

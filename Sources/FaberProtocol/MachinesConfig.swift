@@ -298,7 +298,12 @@ public struct MachineProvisionSettings: Codable, Equatable, Hashable, Sendable {
         case .windows:
             return MachineProvisionSettings(vmName: "faber-windows", cpuCores: 4, memoryGB: 8, diskGB: 64)
         case .linux:
-            return MachineProvisionSettings(vmName: "faber-linux", cpuCores: 4, memoryGB: 4, diskGB: 32)
+            return MachineProvisionSettings(
+                vmName: "\(FaberRuntimeProfile.current.vmNamePrefix)faber-linux",
+                cpuCores: 4,
+                memoryGB: 4,
+                diskGB: 32
+            )
         default:
             return MachineProvisionSettings()
         }
@@ -511,7 +516,7 @@ public struct MachinesConfigDocument: Codable, Equatable, Hashable, Sendable {
                 kind: .localVM,
                 platforms: [.linux],
                 transport: "lima",
-                vmName: "faber-linux",
+                vmName: "\(FaberRuntimeProfile.current.vmNamePrefix)faber-linux",
                 enabled: true,
                 notes: "Isolated local Linux VM via Lima / Virtualization.framework"
             ),

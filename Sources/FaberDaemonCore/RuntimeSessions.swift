@@ -167,15 +167,115 @@ struct RuntimeSessions: SessionRuntime {
             sessionsFileURL: sessionsURL,
             customAdapters: adapters,
             runnerRegistry: selectedRunners,
-            runnersConfigURL: paths.effectiveRunnerConfigURL
+            runnersConfigURL: paths.effectiveRunnerConfigURL,
+            machinesConfigURL: paths.machinesConfigURL
         )
     }
 
+    func isBareMetalSSHLinux() -> Bool {
+        MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document.resolvedLinuxRemoteKind() == .bareMetalSSH
+    }
+
+    func resolvedBareMetalLinuxHost(explicitDevice: String?) throws -> String? {
+        guard isBareMetalSSHLinux(), let remoteHost = remoteSSHHost(for: .linux) else {
+            return nil
+        }
+        let trimmed = explicitDevice?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty || LocalVMManager.isManagedLinuxDesktop(.linux, name: trimmed) {
+            return remoteHost
+        }
+        guard trimmed.caseInsensitiveCompare("local") != .orderedSame else {
+            throw JSONRPCError.invalid("Bare-metal SSH Linux device override cannot be 'local'.")
+        }
+        let validated: String
+        do {
+            validated = try SSHConnectionSpec.parse(trimmed).canonicalHostString
+        } catch {
+            validated = try RuntimeInputSanitizer.validateRemoteHost(trimmed)
+        }
+        guard validated.caseInsensitiveCompare("local") != .orderedSame else {
+            throw JSONRPCError.invalid("Bare-metal SSH Linux device override cannot be 'local'.")
+        }
+        return validated
+    }
+
+    private func resolvedMobileDevice(
+        platform: LivePlatform,
+        explicitDevice: String?,
+        posture: DevicePosture?,
+        throwOnMissingFoldable: Bool = true
+    ) throws -> (device: String, physicalMode: Bool) {
+        let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+        let machinesDoc = MachinesRegistry.loadOrDefault(from: paths.machinesConfigURL).document
+        let physicalMode = machinesDoc.platformConfig(for: faberPlatform).activeMode == .physicalDevice
+        let trimmedExplicit = explicitDevice?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitIsNil = trimmedExplicit?.isEmpty != false
+        var device = explicitIsNil ? nil : trimmedExplicit
+        if device == nil, !physicalMode,
+           let installation = try? MobileTargetInstallation.load(root: paths.mobileVMRoot, platform: platform) {
+            if let posture, [.folded, .halfOpen, .unfolded].contains(posture) {
+                guard let foldable = installation.foldable else {
+                    if throwOnMissingFoldable {
+                        throw JSONRPCError.invalid("No foldable AVD installed.")
+                    }
+                    return ("", physicalMode)
+                }
+                device = foldable
+            } else {
+                device = installation.phone
+            }
+            if platform == .android, let name = device { device = "avd:" + name }
+        }
+        let rawRegistry = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device)
+        let trimmedRegistry = rawRegistry?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyRegistry = (trimmedRegistry?.isEmpty == false) ? trimmedRegistry : nil
+        let selection: String?
+        if physicalMode {
+            let trimmedSerial = machinesDoc.resolvedDeviceSerial(for: faberPlatform)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let activeSerial = (trimmedSerial?.isEmpty == false) ? trimmedSerial : nil
+            selection = explicitIsNil ? (activeSerial ?? nonEmptyRegistry) : nonEmptyRegistry
+        } else if explicitIsNil, let reg = nonEmptyRegistry {
+            // Switching back to local_native must not silently reconnect a stale physical phone from runners.json.
+            let isStoredPhysical: Bool
+            switch platform {
+            case .ios: isStoredPhysical = reg.hasPrefix("physical:") || UUID(uuidString: reg) == nil
+            case .android: isStoredPhysical = reg.hasPrefix("physical:") || (!AndroidLiveAdapter.isEmulatorSerial(reg) && !reg.hasPrefix("avd:"))
+            case .harmony: isStoredPhysical = reg.hasPrefix("physical:") || (reg.contains(":") && !reg.hasPrefix("emulator:") && !HarmonyOSLiveAdapter.isLocalEmulatorTarget(reg))
+            default: isStoredPhysical = false
+            }
+            selection = isStoredPhysical ? nil : reg
+        } else {
+            selection = nonEmptyRegistry
+        }
+        var bound = try Self.boundMobileGuest(platform, selection, physicalMode: physicalMode)
+        if platform == .ios, bound.hasPrefix("physical:") {
+            bound = try IOSLiveAdapter(executor: windows.executor).resolveCanonicalPhysicalUDID(bound, host: nil)
+        }
+        return (bound, physicalMode)
+    }
+
     func resolvedGuestDevice(for request: SessionStart) throws -> String? {
-        guard let platform = LivePlatform(rawValue: request.platform.rawValue),
-              LocalVMManager.supportedPlatforms.contains(platform) else { return request.device }
+        guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { return request.device }
+        if PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile {
+            var effectivePosture = request.posture.flatMap { DevicePosture(rawValue: $0.rawValue) }
+            if effectivePosture == nil, let path = request.manifestPath,
+               let target = try? FaberManifest.load(from: URL(fileURLWithPath: path)).targets[request.targetId],
+               target.platform == request.platform {
+                effectivePosture = target.posture.flatMap { DevicePosture(rawValue: $0.rawValue) }
+            }
+            return try resolvedMobileDevice(
+                platform: platform,
+                explicitDevice: request.device,
+                posture: effectivePosture
+            ).device
+        }
+        guard LocalVMManager.supportedPlatforms.contains(platform) else { return request.device }
         let selected = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: request.device)
         if platform == .linux {
+            if let bareMetalHost = try resolvedBareMetalLinuxHost(explicitDevice: request.device) {
+                return bareMetalHost
+            }
             if let profile = try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
                                               device: request.device, bundle: request.bundleId) {
                 _ = try LinuxPreview.size(request.viewport ?? profile.manifest.targets[request.targetId]?.viewport)
@@ -343,22 +443,90 @@ struct RuntimeSessions: SessionRuntime {
     }
 
     /// Never let discovery bind a daemon session to an unrelated booted guest.
-    /// The daemon may later inject input into or shut down the resolved device.
-    static func boundMobileGuest(_ platform: LivePlatform, _ selection: String?) throws -> String {
+    /// Accepts emulators/simulators by default, and validated physical device identifiers
+    /// (Wi-Fi ADB/HDC endpoints, `physical:<id>`, or USB serials/UDIDs in `physical_device` mode).
+    static func boundMobileGuest(_ platform: LivePlatform, _ selection: String?, physicalMode: Bool = false) throws -> String {
+        guard let raw = selection?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            switch platform {
+            case .ios:
+                throw JSONRPCError.invalid("Provision iOS, select a Simulator UDID, or pass physical:<udid>.")
+            case .android:
+                throw JSONRPCError.invalid("Provision Android or select avd:<name>, emulator-<port>, or a validated physical device (<host>:<port> or physical:<serial>).")
+            case .harmony:
+                throw JSONRPCError.invalid("Provision HarmonyOS NEXT or select a named emulator, <host>:<port>, or physical:<serial>.")
+            default:
+                throw JSONRPCError.invalid("Expected iOS, Android, or HarmonyOS.")
+            }
+        }
+        let isExplicitPhysical = raw.hasPrefix("physical:")
+        let candidate = isExplicitPhysical
+            ? String(raw.dropFirst("physical:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            : raw
+        guard !candidate.isEmpty, candidate.lowercased() != "booted" else {
+            throw JSONRPCError.invalid("Select a concrete device identifier rather than an empty or 'booted' target.")
+        }
+        func validatedPhysicalID(_ value: String) throws -> String {
+            let safe: String
+            do {
+                safe = try RuntimeInputSanitizer.validateDeviceIdentifier(value)
+                if safe.contains(":") {
+                    _ = try AndroidLiveAdapter.validateWiFiEndpoint(safe)
+                }
+            } catch {
+                throw JSONRPCError.invalid("Invalid physical device identifier '\(value)': \(error.localizedDescription)")
+            }
+            return safe
+        }
         switch platform {
         case .ios:
-            guard let selection, let uuid = UUID(uuidString: selection) else {
-                throw JSONRPCError.invalid("Provision iOS or select a Simulator UDID.")
+            if !isExplicitPhysical, !physicalMode, let uuid = UUID(uuidString: candidate) {
+                return uuid.uuidString
             }
-            return uuid.uuidString
+            if isExplicitPhysical {
+                let safe = try validatedPhysicalID(candidate)
+                return "physical:" + safe.lowercased()
+            }
+            if physicalMode {
+                let safe = try validatedPhysicalID(candidate)
+                guard UUID(uuidString: safe) != nil ||
+                        safe.wholeMatch(of: /[A-Fa-f0-9][A-Fa-f0-9-]{15,63}/) != nil else {
+                    throw JSONRPCError.invalid("Invalid physical iOS device UDID '\(candidate)'.")
+                }
+                return "physical:" + safe.lowercased()
+            }
+            throw JSONRPCError.invalid("Provision iOS or select a Simulator UDID.")
         case .android:
-            guard let selection, AndroidLiveAdapter.isEmulatorSerial(selection) ||
-                    selection.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
-                throw JSONRPCError.invalid("Provision Android or select avd:<name> or a connected emulator-<port>.")
+            if !isExplicitPhysical && !physicalMode {
+                if AndroidLiveAdapter.isEmulatorSerial(candidate) ||
+                    candidate.wholeMatch(of: /avd:[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil {
+                    return candidate
+                }
+                if candidate.contains(":") {
+                    return "physical:" + (try validatedPhysicalID(candidate))
+                }
+                throw JSONRPCError.invalid("Provision Android or select avd:<name>, emulator-<port>, <host>:<port>, or physical:<serial>.")
             }
-            return selection
+            if candidate.hasPrefix("avd:") || AndroidLiveAdapter.isEmulatorSerial(candidate) {
+                throw JSONRPCError.invalid("Cannot bind emulator target '\(candidate)' as a physical Android device.")
+            }
+            return "physical:" + (try validatedPhysicalID(candidate))
+        case .harmony:
+            if isExplicitPhysical || physicalMode {
+                if candidate.hasPrefix("emulator:") || HarmonyOSLiveAdapter.isLocalEmulatorTarget(candidate) {
+                    throw JSONRPCError.invalid("Cannot bind emulator target '\(candidate)' as a physical HarmonyOS device.")
+                }
+                return "physical:" + (try validatedPhysicalID(candidate))
+            }
+            if candidate.contains(":"), !candidate.hasPrefix("emulator:") {
+                return "physical:" + (try validatedPhysicalID(candidate))
+            }
+            let name = candidate.hasPrefix("emulator:") ? String(candidate.dropFirst("emulator:".count)) : candidate
+            guard name.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
+                throw JSONRPCError.invalid("Select a named HarmonyOS emulator, <host>:<port>, or physical:<serial>.")
+            }
+            return "emulator:" + name
         default:
-            throw JSONRPCError.invalid("Expected iOS or Android.")
+            throw JSONRPCError.invalid("Expected iOS, Android, or HarmonyOS.")
         }
     }
 
@@ -390,32 +558,33 @@ struct RuntimeSessions: SessionRuntime {
         guard let platform = LivePlatform(rawValue: request.platform.rawValue) else { throw JSONRPCError.invalid() }
         let pilot = try ExportSheetPilot(platform: platform, bundle: request.bundleId ?? target?.app,
                                           arguments: target?.launchArgs)
-        let preview = platform == .linux ? try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
+        let isRemoteLinux = platform == .linux && isBareMetalSSHLinux() && remoteSSHHost(for: .linux) != nil
+        let preview = (platform == .linux && !isRemoteLinux) ? try LinuxPreview(path: request.manifestPath, targetId: request.targetId,
             device: request.device, bundle: request.bundleId) : nil
         let viewport = request.viewport ?? target?.viewport
         let posture = (request.posture ?? target?.posture).flatMap { DevicePosture(rawValue: $0.rawValue) }
         var device = preview?.desktop.defaultDevice ?? request.device
-        if PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile, device == nil,
-           let installation = try? MobileTargetInstallation.load(root: paths.mobileVMRoot, platform: platform) {
-            if let posture, [.folded, .halfOpen, .unfolded].contains(posture) {
-                guard let foldable = installation.foldable else { throw JSONRPCError.invalid("No foldable AVD installed.") }
-                device = foldable
-            } else { device = installation.phone }
-            if platform == .android, let name = device { device = "avd:" + name }
+        var remoteLinuxHost: String?
+        if isRemoteLinux, let resolvedHost = try resolvedBareMetalLinuxHost(explicitDevice: request.device) {
+            device = resolvedHost
+            remoteLinuxHost = resolvedHost
         }
-        if platform == .ios || platform == .android {
-            let selection = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device)
-            device = try Self.boundMobileGuest(platform, selection)
-        }
-        if platform == .harmony {
-            guard let selection = try manager().runnerRegistry.resolvedDevice(for: platform, explicitDevice: device) else {
-                throw JSONRPCError.invalid("Provision HarmonyOS NEXT or select a named emulator.")
+        let isMobile = PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile
+        var physicalMode = false
+        if isMobile {
+            if let pinnedDevice = device?.trimmingCharacters(in: .whitespacesAndNewlines),
+               pinnedDevice.hasPrefix("physical:") {
+                device = pinnedDevice
+                physicalMode = true
+            } else {
+                let resolved = try resolvedMobileDevice(
+                    platform: platform,
+                    explicitDevice: device,
+                    posture: posture
+                )
+                device = resolved.device
+                physicalMode = resolved.physicalMode
             }
-            let name = selection.hasPrefix("emulator:") ? String(selection.dropFirst("emulator:".count)) : selection
-            guard name.wholeMatch(of: /[a-zA-Z0-9][a-zA-Z0-9_.-]*/) != nil else {
-                throw JSONRPCError.invalid("Select a named HarmonyOS emulator.")
-            }
-            device = "emulator:" + name
         }
         if platform == .web, let formalProduct = Self.formalWebProduct(targetId: request.targetId, device: device) {
             let daemonSessionId = "\(FaberRuntimeProfile.current.sessionPrefix)w3c-\(formalProduct.productName)-\(UUID().uuidString.prefix(8))"
@@ -490,7 +659,7 @@ struct RuntimeSessions: SessionRuntime {
             }
         }
         let options = LiveStartOptions(
-            device: device, posture: posture, host: nil,
+            device: device, posture: posture, host: isRemoteLinux ? remoteLinuxHost : nil,
             baseURL: platform == .web ? request.baseURL ?? target?.app : nil,
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
@@ -508,8 +677,9 @@ struct RuntimeSessions: SessionRuntime {
             var prepare: ((LiveSession) throws -> [String: String])? = pilot.map { fixture in
                 { live in try fixture.launch(live, native: self.native) }
             }
+            // IOSLiveAdapter.start & AndroidLiveAdapter.start own physical app launch directly using options.bundleId.
             if platform == .ios || platform == .android, prepare == nil, let device = options.device, let app = target?.app,
-               app == options.bundleId {
+               app == options.bundleId, !physicalMode, !device.hasPrefix("physical:") {
                 prepare = { live in
                     if platform == .android {
                         let adapter = AndroidLiveAdapter(executor: self.windows.executor, adbExecutable: live.metadata["adb"])
@@ -520,7 +690,7 @@ struct RuntimeSessions: SessionRuntime {
                     return [:]
                 }
             }
-            let isLocalHost = options.host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+            let isLocalHost = !isRemoteLinux && (options.host?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
             if isLocalHost, LocalVMManager.isManagedLinuxDesktop(platform, name: options.device) {
                 guard !((try manager.loadSessions()).contains {
                     $0.platform == .linux && $0.host == "local" && $0.device == options.device
@@ -540,7 +710,11 @@ struct RuntimeSessions: SessionRuntime {
                     catch {
                         // A VM can be running even when its build failed. Register it
                         // before returning an error so the lease remains recoverable.
-                        return ["linuxLaunchError": "Linux preview launch failed. Check the guest build log and dependencies.",
+                        let detail = String(SafeSubprocess.defaultStderrRedactor(error.localizedDescription).prefix(240))
+                        let message = detail.isEmpty
+                            ? "Linux preview launch failed. Check the guest build log and dependencies."
+                            : "Linux preview launch failed: \(detail)"
+                        return ["linuxLaunchError": message,
                                 "linuxBootedHere": wasStopped ? "1" : "0"]
                     }
                 }
@@ -631,10 +805,17 @@ struct RuntimeSessions: SessionRuntime {
                 let managed = AdapterWorkflow.isolatedGuest(local: live.host == "local",
                     opted: live.metadata["allowHostWindow"] == "1", matching: name != nil && name == session.device)
                 let shared = peers.contains { $0.sessionId != live.sessionId && $0.device == name }
-                let plan = AdapterWorkflow.guestShutdown(remote: platform == .macos && live.host != "local",
-                                                         managed: managed, shared: shared)
+                let plan = AdapterWorkflow.guestShutdown(
+                    remote: (platform == .macos || platform == .linux) && live.host != "local",
+                    managed: managed,
+                    shared: shared
+                )
                 switch plan {
                 case .remote:
+                    if platform == .linux {
+                        try manager.forgetStoppedSession(platform: platform, sessionId: live.sessionId)
+                        return .remoteDetached
+                    }
                     let receipt = try manager.stop(platform: platform, sessionId: session.session,
                                                    adapterOwnsSession: false, source: "studio")
                     guard receipt.ok else { throw JSONRPCError.offline("Session shutdown was not confirmed") }
@@ -740,7 +921,8 @@ struct RuntimeSessions: SessionRuntime {
         // A fixture query parameter alone proves neither seeding nor readiness.
         let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
 
-        let preview = platform == .linux ? try LinuxPreview(path: session.manifestPath,
+        let isRemoteLinux = platform == .linux && (LinuxLiveAdapter.isBareMetalSSH(metadata: live.metadata) || (live.host != "local" && isBareMetalSSHLinux()))
+        let preview = (platform == .linux && !isRemoteLinux) ? try LinuxPreview(path: session.manifestPath,
             targetId: session.targetId, device: session.device) : nil
         let valid = preview != nil
             ? (change.posture == nil || change.posture == .desktop) && change.fixture == nil

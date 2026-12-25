@@ -200,9 +200,17 @@ extension OrthogonalCommands {
             }
             let pCfg = updated.document.platformConfig(for: platform)
             let effectiveExecute = execute && !dryRun
+            let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
+                $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
+            } ?? .standard
+            let coordinator: (any VMReservationCoordinator)? = (effectiveExecute && platform == .linux)
+                ? try GuestScheduler.sharedPersistentScheduler(paths: paths, volumeURL: LocalVMManager.defaultVMRootDirectory)
+                : nil
             let provisioner = TargetProvisioner(
                 runnersConfigURL: FaberEnvironment.current.runnersConfigURL,
-                machinesConfigURL: configURL
+                machinesConfigURL: configURL,
+                governor: .shared,
+                reservationCoordinator: coordinator
             )
             let receipt = provisioner.provision(
                 platform: platform.rawValue,

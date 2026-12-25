@@ -2,6 +2,7 @@ import CoreGraphics
 import FaberCore
 import FaberRust
 import FaberProtocol
+import FaberRuntime
 import Foundation
 
 extension DaemonRouter {
@@ -79,6 +80,7 @@ extension DaemonRouter {
             var desktopTitle: String?
             var scenario = metadata.scenario
             if evidence.session.platform == .linux, let sessions = runtime as? RuntimeSessions,
+               !LinuxLiveAdapter.isBareMetalSSH(metadata: (try? sessions.nativeGuest(evidence.session))?.metadata ?? [:]),
                let preview = try LinuxPreview(path: evidence.session.manifestPath, targetId: evidence.session.targetId,
                                               device: evidence.session.device) {
                 let proof = try preview.evidence(sessions.nativeGuest(evidence.session))

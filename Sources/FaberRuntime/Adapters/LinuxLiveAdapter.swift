@@ -137,20 +137,41 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
     public let platform: LivePlatform = .linux
     public let isImplemented: Bool = true
     public let executor: any RuntimeCommandExecutor
+    public let machinesConfigURL: URL
 
-    public init(executor: any RuntimeCommandExecutor = ProcessCommandExecutor()) {
+    public init(
+        executor: any RuntimeCommandExecutor = ProcessCommandExecutor(),
+        machinesConfigURL: URL = MachinesRegistry.defaultConfigURL
+    ) {
         self.executor = executor
+        self.machinesConfigURL = machinesConfigURL
     }
 
     // MARK: - Probe
 
     public func probe(host: String?) -> LiveCapabilityStatus {
         let prober = ToolProber(executor: executor)
+        let label = normalizedHostLabel(host)
+        if let host,
+           MachinesRegistry.loadOrDefault(from: machinesConfigURL).document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+            let ssh = prober.probeTool("ssh", versionArgs: ["-V"], host: nil)
+            return LiveCapabilityStatus(
+                platform: .linux,
+                tier: platform.tier,
+                available: ssh.available,
+                implemented: true,
+                host: label,
+                tools: [ssh],
+                devices: [host],
+                notes: ssh.available
+                    ? "Bare-metal SSH Linux runner ready (\(host)); local virtualization tools not required."
+                    : "Install OpenSSH client (`ssh`) to reach bare-metal Linux runner '\(host)'."
+            )
+        }
         let lima = prober.probeTool("limactl", versionArgs: ["--version"], host: host)
         let vz = prober.probeVirtualizationFramework(host: host)
         let gvproxy = prober.probeTool("gvproxy", versionArgs: ["-version"], host: host)
         let instances = lima.available ? discoverLimaInstances(host: host) : []
-        let label = normalizedHostLabel(host)
 
         let note: String = {
             if lima.available && vz.available {
@@ -181,16 +202,21 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     public func start(options: LiveStartOptions) throws -> LiveSession {
         let host = normalizedRemoteHost(options.host)
-        let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         if let host,
-           MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+           MachinesRegistry.loadOrDefault(from: machinesConfigURL).document.resolvedLinuxRemoteKind() == .bareMetalSSH {
+            let canonicalSSHHost: String
+            do {
+                canonicalSSHHost = try SSHConnectionSpec.parse(host).canonicalHostString
+            } catch {
+                canonicalSSHHost = try RuntimeInputSanitizer.validateRemoteHost(host)
+            }
             let vp = (options.posture ?? .desktop).defaultViewport
             return LiveSession(
                 sessionId: "linux-ssh-\(UUID().uuidString.prefix(8).lowercased())",
                 platform: .linux,
-                device: options.device ?? host,
+                device: options.device ?? canonicalSSHHost,
                 posture: options.posture ?? .desktop,
-                host: hostLabel,
+                host: canonicalSSHHost,
                 status: "running",
                 startedAt: ISO8601DateFormatter().string(from: Date()),
                 metadata: [
@@ -201,8 +227,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 ]
             )
         }
+        let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let instance = try options.device.map(LinuxDesktopTemplate.validatedName)
-            ?? Self.defaultInstanceName
+            ?? LocalVMManager.defaultVMName(for: .linux)
 
         let guest = lookupLimaInstance(instance: instance, host: host)
         let profile = LinuxDesktopTemplate.profile(instance)
@@ -580,13 +607,20 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
 
     // MARK: - Deterministic Command Builders (Testable without invoking live VMs)
 
+    public static let desktopStartTimeoutFlag = "--timeout=20m"
+    public static let desktopStartTimeoutSeconds: TimeInterval = 20 * 60
+    public static let desktopStartProcessTimeoutSeconds: TimeInterval = desktopStartTimeoutSeconds + 60
+
     public func buildStartCommand(instance: String, host: String?) throws -> RuntimeCommandSpec {
         let cleanInstance = try LinuxDesktopTemplate.validatedName(instance)
-        let timeout = LinuxDesktopTemplate.profile(cleanInstance) == nil ? [] : ["--timeout=20m"]
+        let isDesktop = LinuxDesktopTemplate.profile(cleanInstance) != nil
+        let timeout = isDesktop ? [Self.desktopStartTimeoutFlag] : []
+        let processTimeout: TimeInterval? = isDesktop ? Self.desktopStartProcessTimeoutSeconds : nil
         let local = RuntimeCommandSpec(
             executable: "limactl",
             arguments: ["start", "--tty=false"] + timeout + [cleanInstance],
-            environment: host == nil ? try LocalVMManager(executor: executor).linuxDisplayEnvironment(name: cleanInstance) : [:]
+            environment: host == nil ? try LocalVMManager(executor: executor).linuxDisplayEnvironment(name: cleanInstance) : [:],
+            timeout: processTimeout
         )
         return try SSHCommandBuilder.wrap(local, host: host)
     }

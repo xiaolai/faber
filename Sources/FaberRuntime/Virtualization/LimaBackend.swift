@@ -18,6 +18,12 @@ enum LinuxDesktopTemplate {
 
     static func validatedName(_ instance: String) throws -> String {
         let name = try RuntimeInputSanitizer.validateDeviceIdentifier(instance)
+        if FaberRuntimeProfile.current.isDev && name == LinuxLiveAdapter.defaultInstanceName {
+            throw LiveRuntimeError.invalidInput("Faber Dev cannot use Stable's '\(name)' guest. Use '\(LocalVMManager.defaultVMName(for: .linux))' instead.")
+        }
+        if !FaberRuntimeProfile.current.isDev && name == "\(FaberRuntimeProfile.dev.vmNamePrefix)\(LinuxLiveAdapter.defaultInstanceName)" {
+            throw LiveRuntimeError.invalidInput("The Linux preview guest '\(name)' belongs to Faber Dev.")
+        }
         guard let desktop = profile(name) else { return name }
         if name.hasPrefix(FaberRuntimeProfile.dev.vmNamePrefix), !FaberRuntimeProfile.current.isDev {
             throw LiveRuntimeError.invalidInput("The Linux preview guest '\(name)' belongs to Faber Dev.")
@@ -130,6 +136,32 @@ public struct LimaBackend: Sendable {
         return items
     }
 
+    static func decodeInventoryGuests<T: Decodable>(_ data: Data, as: T.Type = T.self) -> [T]? {
+        guard !data.isEmpty else { return [] }
+        guard !data.contains(0), let text = String(data: data, encoding: .utf8) else {
+            return nil
+        }
+        let decoder = JSONDecoder()
+        if let single = try? decoder.decode(T.self, from: data) {
+            return [single]
+        }
+        if let array = try? decoder.decode([T].self, from: data) {
+            return array
+        }
+        let lines = text.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !lines.isEmpty else { return [] }
+        var guests: [T] = []
+        for line in lines {
+            guard let guest = try? decoder.decode(T.self, from: Data(line.utf8)) else {
+                return nil
+            }
+            guests.append(guest)
+        }
+        return guests
+    }
+
     func inventoryGuest(name: String, requireBackend: Bool = false) throws -> VMInventoryGuest? {
         let unavailable = LiveRuntimeError.ioFailed("Cannot verify the VM inventory for '\(name)'.")
         struct Lima: Decodable { let name, status: String; let vmType: String?; let memory: UInt64? }
@@ -142,8 +174,7 @@ public struct LimaBackend: Sendable {
             output = try? executor.execute(.init(executable: "limactl", arguments: ["list", "--json"]))
         }
         if let output, output.exitCode == 0 {
-            let rows = output.stdout.split(separator: 10)
-            guard let guests = try? rows.map({ try JSONDecoder().decode(Lima.self, from: Data($0)) }) else {
+            guard let guests = Self.decodeInventoryGuests(output.stdout, as: Lima.self) else {
                 throw unavailable
             }
             let matches = guests.filter { $0.name == name }

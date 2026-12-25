@@ -259,7 +259,13 @@ public struct LiveRunnerRegistry: Sendable {
                 commands: [], artifactPath: reqURL.path
             )
         case .linux:
-            let vmName = resolvedDevice ?? runnerRegistry.profile(for: .linux).vmName ?? meta.defaultVMName
+            if currentActive.map({ LinuxLiveAdapter.isBareMetalSSH(metadata: $0.metadata) }) == true
+                || (effectiveHost != nil && MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH) {
+                throw LiveRuntimeError.unavailable(
+                    "App install via 'live install' is not supported with limactl on bare_metal_ssh Linux runners; deploy the binary directly over SSH or configure remote_lima."
+                )
+            }
+            let vmName = resolvedDevice ?? runnerRegistry.profile(for: .linux).vmName ?? LocalVMManager.defaultVMName(for: .linux)
             let safeInstance = try RuntimeInputSanitizer.validateDeviceIdentifier(vmName)
             let guestDir = "/tmp/faber-install"
             let cpSpec = try SSHCommandBuilder.wrap(
@@ -314,15 +320,20 @@ public struct LiveRunnerRegistry: Sendable {
         case is WebLiveAdapter where !peers.isEmpty:
             return detach()
         case let android as AndroidLiveAdapter:
+            if MobileObservationDriver.isPhysicalSession(session) { return detach() }
             guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: AndroidLiveAdapter.isEmulatorSerial(device)) else { return detach() }
             _ = try android.resolveActiveTargetDevice(session: session, host: host)
             stopExecutor = android.executor
             spec = try android.buildADBCommand(device: device, args: ["emu", "kill"], host: host)
         case let ios as IOSLiveAdapter:
+            if MobileObservationDriver.isPhysicalSession(session) { return detach() }
             guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: device != "booted" || peers.isEmpty) else { return detach() }
             stopExecutor = ios.executor
             spec = try ios.buildShutdownCommand(device: device, host: host)
         case let linux as LinuxLiveAdapter:
+            if LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
+                return detach()
+            }
             guard let device = session.device, AdapterWorkflow.stopTarget(shared: shared, identified: !device.isEmpty, permitted: true) else { return detach() }
             stopExecutor = linux.executor
             spec = try linux.buildStopCommand(instance: device, host: host)
@@ -331,6 +342,7 @@ public struct LiveRunnerRegistry: Sendable {
             stopExecutor = mac.executor
             spec = try mac.buildStopCommand(vmName: device, host: host)
         case let harmony as HarmonyOSLiveAdapter:
+            if MobileObservationDriver.isPhysicalSession(session) { return detach() }
             guard let emulator = session.metadata["emulatorName"], AdapterWorkflow.stopTarget(shared: shared, identified: !emulator.isEmpty, permitted: true) else { return detach() }
             stopExecutor = harmony.executor
             spec = try harmony.buildStopEmulatorCommand(emulatorName: emulator, host: host)

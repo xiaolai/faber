@@ -426,9 +426,33 @@ final class HealthDoctorModel {
             MachinesRegistry.discoverPhysicalDevices()
         }
         self.provisionRunner = provisionRunner ?? { platform, settings, execute, configURL in
+            let coordinator: (any VMReservationCoordinator)?
+            if execute && platform == .linux {
+                coordinator = try? GuestScheduler.sharedPersistentScheduler(
+                    paths: daemonPaths,
+                    volumeURL: LocalVMManager.defaultVMRootDirectory
+                )
+                if coordinator == nil {
+                    return TargetProvisionReceipt(
+                        status: "failed",
+                        platform: platform.rawValue,
+                        name: settings.vmName ?? LocalVMManager.defaultVMName(for: .linux),
+                        channel: "stable",
+                        source: "lima",
+                        steps: [],
+                        remediation: "Could not open the persistent guest reservation ledger for Linux VM admission.",
+                        exitCode: 1,
+                        checkedAt: ISO8601DateFormatter().string(from: Date())
+                    )
+                }
+            } else {
+                coordinator = nil
+            }
             let provisioner = TargetProvisioner(
                 runnersConfigURL: daemonPaths.runnersConfigURL,
-                machinesConfigURL: configURL
+                machinesConfigURL: configURL,
+                governor: .shared,
+                reservationCoordinator: coordinator
             )
             return provisioner.provision(
                 platform: platform.rawValue,

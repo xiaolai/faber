@@ -933,6 +933,34 @@ public final class GuestReservationStore: @unchecked Sendable {
     }
 
     @discardableResult
+    /// Atomically releases a settled startup guest instance only if the exact per-lease
+    /// processIdentity still owns it and zero active reservation holders exist.
+    public func releaseSettledStartupInstance(
+        leaseId: String,
+        host: String = "local",
+        guest: String,
+        expectedProcessIdentity: String
+    ) throws -> Bool {
+        try transaction {
+            guard let launch = try fetchRecordUnlocked(leaseId: leaseId),
+                  launch.host == host,
+                  launch.guest == guest,
+                  launch.workloadKind == .vmGuest,
+                  launch.jobId == "vm-start-\(guest)",
+                  !launch.state.holdsResources,
+                  let instance = try fetchGuestInstanceUnlocked(host: host, guest: guest),
+                  instance.state.holdsResources,
+                  instance.bootGeneration == launch.bootGeneration,
+                  instance.processIdentity == expectedProcessIdentity else {
+                return false
+            }
+            let holders = try query(.instanceHolders, [host, guest])
+            guard holders.isEmpty else { return false }
+            try query(.setInstanceState, ["released", String(nowMs()), host, guest])
+            return true
+        }
+    }
+
     public func updateGuestInstanceState(
         host: String = "local",
         guest: String,

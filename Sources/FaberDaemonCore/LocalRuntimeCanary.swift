@@ -18,6 +18,7 @@ extension DaemonPaths {
 struct LocalRuntimeCanary: RuntimeCanary {
     let paths: DaemonPaths
     var mobileCandidate: MobileTargetInstallation? = nil
+    var mobileDetector: (@Sendable (LivePlatform) -> MobileTargetInstallation?)? = nil
 
     private var hostBuild: String { ProcessInfo.processInfo.operatingSystemVersionString }
 
@@ -57,6 +58,7 @@ struct LocalRuntimeCanary: RuntimeCanary {
         guard !instances.isEmpty else { return nil }
         let preferredNames = LinuxDesktop.allCases.map(\.defaultDevice) + [
             "dev-faber-linux-gnome", "dev-faber-linux-kde",
+            "dev-faber-linux",
             "faber-linux-gnome", "faber-linux-kde",
             LinuxLiveAdapter.defaultInstanceName,
         ]
@@ -111,12 +113,274 @@ struct LocalRuntimeCanary: RuntimeCanary {
         guard let limactl = limactlExecutableURL(),
               let name = limaInstanceName(from: inputs.sdkBuild),
               let data = try? run(limactl, ["list", "--json", name], timeout: 10),
-              let guest = try? JSONDecoder().decode(LimaInstanceRecord.self, from: data),
-              guest.name == name,
+              let guest = Self.decodeLimaRecord(data, named: name),
               ["running", "stopped"].contains(guest.status.lowercased()) else {
             return CanaryEvidence(failed: ["limaJSONInventory"])
         }
         return CanaryEvidence(passed: ["limaJSONInventory"])
+    }
+
+    private static func decodeLimaRecord(_ data: Data, named name: String) -> LimaInstanceRecord? {
+        let decoder = JSONDecoder()
+        if let single = try? decoder.decode(LimaInstanceRecord.self, from: data), single.name == name {
+            return single
+        }
+        if let array = try? decoder.decode([LimaInstanceRecord].self, from: data),
+           let match = array.first(where: { $0.name == name }) {
+            return match
+        }
+        let text = String(decoding: data, as: UTF8.self)
+        return text.split(whereSeparator: \.isNewline)
+            .compactMap { try? decoder.decode(LimaInstanceRecord.self, from: Data($0.utf8)) }
+            .first { $0.name == name }
+    }
+
+    /// Auto-detects Faber's pinned local mobile runtimes (`avd:faber-android`, `Emulator:faber_harmony`)
+    /// when `installation.json` has not been written yet so `doctor --deep` inspects real runtimes
+    /// already present on disk instead of failing immediately with `INFRA_UNAVAILABLE`.
+    static func detectExistingMobileInstallation(
+        for platform: LivePlatform,
+        homeDirectory: URL = FaberEnvironment.systemHomeDirectory,
+        applicationsDirectory: URL = URL(fileURLWithPath: "/Applications", isDirectory: true),
+        scrcpyCandidates: [String] = ["/opt/homebrew/bin/scrcpy", "/usr/local/bin/scrcpy"],
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        commandRunner: ((URL, [String], TimeInterval) throws -> Data)? = nil
+    ) -> MobileTargetInstallation? {
+        let fm = FileManager.default
+        let execute: (URL, [String], TimeInterval) throws -> Data = commandRunner ?? { url, args, timeout in
+            let res = try SafeSubprocess.run(
+                executableURL: url,
+                arguments: args,
+                environment: ["HOME": homeDirectory.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin"],
+                timeout: timeout,
+                gracePeriod: 1.0,
+                stderrRedactor: SafeSubprocess.defaultStderrRedactor
+            )
+            guard !res.timedOut, res.exitCode == 0 else { throw POSIXError(.EIO) }
+            return res.stdout
+        }
+        switch platform {
+        case .android:
+            guard let emulatorPath = AndroidLiveAdapter.locateLocalAndroidSDKEmulator(
+                environment: environment,
+                homeDirectory: homeDirectory.path
+            ) else {
+                return nil
+            }
+            let sdkRoot = URL(fileURLWithPath: emulatorPath).deletingLastPathComponent().deletingLastPathComponent()
+            let adbURL = sdkRoot.appendingPathComponent("platform-tools/adb")
+            guard fm.isExecutableFile(atPath: adbURL.path),
+                  let scrcpyPath = scrcpyCandidates.first(where: { fm.isExecutableFile(atPath: $0) }) else {
+                return nil
+            }
+            guard let avdOut = try? execute(URL(fileURLWithPath: emulatorPath), ["-list-avds"], 10) else {
+                return nil
+            }
+            let avds = String(decoding: avdOut, as: UTF8.self)
+                .split(whereSeparator: \.isNewline)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard avds.contains("faber-android") else { return nil }
+            let avdRoot = homeDirectory.appendingPathComponent(".android/avd", isDirectory: true)
+            func parseAVDConfig(_ text: String) -> [String: String] {
+                let pairs = text.split(whereSeparator: \.isNewline).compactMap { rawLine -> (String, String)? in
+                    let line = String(rawLine)
+                    guard let eq = line.firstIndex(of: "=") else { return nil }
+                    let key = String(line[..<eq]).trimmingCharacters(in: .whitespaces)
+                    guard !key.isEmpty, !key.hasPrefix("#"), !key.hasPrefix(";") else { return nil }
+                    return (key, String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces))
+                }
+                return Dictionary(pairs, uniquingKeysWith: { _, latest in latest })
+            }
+            func androidImageInfo(from avdName: String) -> (apiLevel: String, runtimeID: String, evidenceURL: URL)? {
+                let cfgURL = avdRoot.appendingPathComponent("\(avdName).avd/config.ini")
+                guard let text = try? String(contentsOf: cfgURL, encoding: .utf8),
+                      let rawSysdir = parseAVDConfig(text)["image.sysdir.1"] else { return nil }
+                let normalized = rawSysdir.replacingOccurrences(of: "\\", with: "/")
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                let parts = normalized.split(separator: "/").map(String.init)
+                guard parts.count == 4,
+                      parts[0] == "system-images",
+                      let apiMatch = parts[1].wholeMatch(of: /android-(\d+)/),
+                      !parts[2].isEmpty, !parts[3].isEmpty,
+                      !parts.contains("..") else { return nil }
+                let imageDir = sdkRoot.appendingPathComponent(parts[0..<4].joined(separator: "/"), isDirectory: true)
+                let propsURL = imageDir.appendingPathComponent("source.properties")
+                let systemImageURL = imageDir.appendingPathComponent("system.img")
+                guard let propsText = try? String(contentsOf: propsURL, encoding: .utf8) else { return nil }
+                let props = parseAVDConfig(propsText)
+                guard props["AndroidVersion.ApiLevel"] == String(apiMatch.1),
+                      props["SystemImage.Abi"] == parts[3],
+                      props["SystemImage.TagId"] == parts[2] else { return nil }
+                var st = stat()
+                guard lstat(systemImageURL.path, &st) == 0,
+                      (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+                return (String(apiMatch.1), "system-images;\(parts[1]);\(parts[2]);\(parts[3])", systemImageURL)
+            }
+            guard let phoneImage = androidImageInfo(from: "faber-android") else { return nil }
+            let foldable: String? = {
+                guard avds.contains("faber-android-fold"),
+                      let foldImage = androidImageInfo(from: "faber-android-fold"),
+                      foldImage.runtimeID == phoneImage.runtimeID else { return nil }
+                return "faber-android-fold"
+            }()
+            return MobileTargetInstallation(
+                platform: .android,
+                name: "faber-android",
+                sdkVersion: phoneImage.apiLevel,
+                runtimeID: phoneImage.runtimeID,
+                phone: "faber-android",
+                foldable: foldable,
+                sdkRoot: sdkRoot.path,
+                emulator: emulatorPath,
+                imageEvidence: phoneImage.evidenceURL.path,
+                toolchain: emulatorPath,
+                agent: scrcpyPath
+            )
+        case .harmony:
+            let appCandidates = ((try? fm.contentsOfDirectory(at: applicationsDirectory, includingPropertiesForKeys: nil)) ?? [])
+                .filter { $0.lastPathComponent.lowercased().hasPrefix("deveco-studio") && $0.pathExtension == "app" }
+            let sdkBase = homeDirectory.appendingPathComponent("Library/Huawei/Sdk", isDirectory: true)
+            let sdkChildren = (try? fm.contentsOfDirectory(at: sdkBase, includingPropertiesForKeys: nil)) ?? []
+            var found: (emulator: URL, hdc: URL)?
+            for base in appCandidates + [sdkBase] + sdkChildren {
+                let isApp = base.pathExtension.lowercased() == "app"
+                let contents = isApp ? base.appendingPathComponent("Contents") : base
+                let emu = contents.appendingPathComponent(isApp ? "tools/emulator/Emulator" : "emulator/Emulator")
+                let hdcCandidates = [
+                    "sdk/default/openharmony/toolchains/hdc",
+                    "sdk/default/hms/toolchains/hdc",
+                    "toolchains/hdc",
+                    "openharmony/toolchains/hdc",
+                    "hdc",
+                ].map { contents.appendingPathComponent($0) }
+                guard fm.isExecutableFile(atPath: emu.path),
+                      let hdc = hdcCandidates.first(where: { fm.isExecutableFile(atPath: $0.path) }) else { continue }
+                found = (emu, hdc)
+                break
+            }
+            guard let found,
+                  let listOut = try? execute(found.emulator, ["-list"], 10) else { return nil }
+            let emulators = HarmonyOSLiveAdapter.emulatorNames(String(decoding: listOut, as: UTF8.self))
+            guard emulators.contains("faber_harmony") else { return nil }
+            let pkgURL = found.emulator.deletingLastPathComponent().appendingPathComponent("sdk-pkg.json")
+            guard let pkgData = try? Data(contentsOf: pkgURL),
+                  let sdkVersion = HarmonyOSLiveAdapter.parseEmulatorSDKPackageVersion(pkgData),
+                  !sdkVersion.isEmpty else { return nil }
+            let deployedBase = homeDirectory.appendingPathComponent(".Huawei/Emulator/deployed", isDirectory: true)
+            func parseHarmonyConfig(_ text: String) -> [String: String] {
+                let pairs = text.split(whereSeparator: \.isNewline).compactMap { rawLine -> (String, String)? in
+                    let line = String(rawLine).trimmingCharacters(in: .whitespaces)
+                    guard !line.isEmpty, !line.hasPrefix("#"), !line.hasPrefix(";"),
+                          let eq = line.firstIndex(of: "=") else { return nil }
+                    let key = String(line[..<eq]).trimmingCharacters(in: .whitespaces)
+                    let val = String(line[line.index(after: eq)...]).trimmingCharacters(in: .whitespaces)
+                    guard !key.isEmpty else { return nil }
+                    return (key, val)
+                }
+                return Dictionary(pairs, uniquingKeysWith: { _, latest in latest })
+            }
+            func isRegularNonSymlink(_ url: URL) -> Bool {
+                var st = stat()
+                return lstat(url.path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+            }
+            func harmonyImageInfo(from emulatorName: String, requireFoldableType: Bool = false) -> (runtimeID: String, imageRoot: URL, systemImage: URL)? {
+                let deployedRoot = deployedBase.appendingPathComponent(emulatorName, isDirectory: true)
+                let configURL = deployedRoot.appendingPathComponent("config.ini")
+                guard isRegularNonSymlink(configURL),
+                      let text = try? String(contentsOf: configURL, encoding: .utf8) else { return nil }
+                let cfg = parseHarmonyConfig(text)
+                let rawOSVersion = cfg["osVersion"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let runtimeID = rawOSVersion.isEmpty ? "HarmonyOS" : rawOSVersion
+                let osDir: String? = {
+                    if let match = rawOSVersion.firstMatch(of: /(HarmonyOS)\s+([0-9]+(?:\.[0-9]+){1,3})/) {
+                        return "\(match.1)-\(match.2)"
+                    }
+                    if let match = rawOSVersion.firstMatch(of: /(HarmonyOS-[0-9]+(?:\.[0-9]+){1,3})/) {
+                        return String(match.1)
+                    }
+                    return nil
+                }()
+                let deviceType = cfg["deviceType"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if requireFoldableType {
+                    let lowerType = deviceType?.lowercased() ?? ""
+                    guard lowerType.contains("fold") else { return nil }
+                }
+                let product = cfg["product"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawImageRoot = cfg["imageRoot"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+                let rawInstancePath = cfg["instancePath"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+                var candidateRoots: [URL] = []
+                if let rawImageRoot, rawImageRoot.hasPrefix("/"), !rawImageRoot.split(separator: "/").contains("..") {
+                    candidateRoots.append(URL(fileURLWithPath: rawImageRoot, isDirectory: true))
+                }
+                candidateRoots.append(sdkBase)
+
+                var imageCandidates: [(URL, URL)] = []
+                let configuredDevices = [deviceType, product]
+                    .compactMap { $0 }
+                    .filter { !$0.isEmpty && !$0.contains("..") && !$0.contains("/") }
+                for root in candidateRoots {
+                    if let osDir, !osDir.contains("..") {
+                        for dev in configuredDevices {
+                            imageCandidates.append((root, root.appendingPathComponent("system-image/\(osDir)/\(dev)/system.img")))
+                            imageCandidates.append((root, root.appendingPathComponent("\(osDir)/\(dev)/system.img")))
+                        }
+                    }
+                }
+                if let rawInstancePath, rawInstancePath.hasPrefix("/"), !rawInstancePath.split(separator: "/").contains("..") {
+                    let instanceURL = URL(fileURLWithPath: rawInstancePath, isDirectory: true)
+                    imageCandidates.append((sdkBase, instanceURL.appendingPathComponent("system.img")))
+                }
+                imageCandidates.append((sdkBase, deployedRoot.appendingPathComponent("system.img")))
+
+                for (root, candidate) in imageCandidates {
+                    if isRegularNonSymlink(candidate) {
+                        return (runtimeID, root, candidate)
+                    }
+                }
+                // Only scan system-image/ when the emulator's config matches both osDir and configured device directory.
+                if let osDir, !configuredDevices.isEmpty {
+                    let allowedDevices = Set(configuredDevices)
+                    for root in candidateRoots {
+                        let sysImgRoot = root.appendingPathComponent("system-image", isDirectory: true)
+                        guard let osEntries = try? fm.contentsOfDirectory(at: sysImgRoot, includingPropertiesForKeys: nil) else { continue }
+                        for osEntry in osEntries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where osEntry.lastPathComponent == osDir {
+                            guard let devEntries = try? fm.contentsOfDirectory(at: osEntry, includingPropertiesForKeys: nil) else { continue }
+                            for devEntry in devEntries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where allowedDevices.contains(devEntry.lastPathComponent) {
+                                let img = devEntry.appendingPathComponent("system.img")
+                                if isRegularNonSymlink(img) {
+                                    return (runtimeID, root, img)
+                                }
+                            }
+                        }
+                    }
+                }
+                return nil
+            }
+            guard let phoneImage = harmonyImageInfo(from: "faber_harmony") else { return nil }
+            let foldable: String? = {
+                guard emulators.contains("faber_harmony_fold"),
+                      let foldImage = harmonyImageInfo(from: "faber_harmony_fold", requireFoldableType: true),
+                      foldImage.runtimeID == phoneImage.runtimeID else { return nil }
+                return "faber_harmony_fold"
+            }()
+            return MobileTargetInstallation(
+                platform: .harmony,
+                name: "faber_harmony",
+                sdkVersion: sdkVersion,
+                runtimeID: phoneImage.runtimeID,
+                phone: "faber_harmony",
+                foldable: foldable,
+                sdkRoot: phoneImage.imageRoot.path,
+                emulator: found.emulator.path,
+                hdc: found.hdc.path,
+                imageEvidence: phoneImage.systemImage.path,
+                toolchain: found.emulator.path,
+                agent: found.hdc.path
+            )
+        default:
+            return nil
+        }
     }
 
     private func canaryLima(_ inputs: RuntimeInputs) throws -> CanaryEvidence {
@@ -142,6 +406,8 @@ struct LocalRuntimeCanary: RuntimeCanary {
 
     func inputs(for platform: FaberPlatform) throws -> RuntimeInputs {
         if platform == .web { return try webInputs() }
+        let directory = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor")
+        let driver = FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("faber-canary").path)
         if let live = LivePlatform(rawValue: platform.rawValue), [.ios, .android, .harmony].contains(live) {
             let root = paths.mobileVMRoot
             let source = faber_resource_canary_driver_v1(true,
@@ -154,9 +420,10 @@ struct LocalRuntimeCanary: RuntimeCanary {
                 let installed = try MobileTargetInstallation.load(root: root, platform: live)
                 return try MobileRuntimeCanary(installed).inputs(hostBuild: hostBuild)
             }
+            if !driver, let detected = (mobileDetector?(live) ?? (mobileDetector == nil ? Self.detectExistingMobileInstallation(for: live) : nil)) {
+                return try MobileRuntimeCanary(detected).inputs(hostBuild: hostBuild)
+            }
         }
-        let directory = paths.rootURL.appendingPathComponent("vms/\(platform.rawValue)/doctor")
-        let driver = FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("faber-canary").path)
         let remote = try !driver && configuredSSHHost(for: platform) != nil
         let linux = platform == .linux
         let lima = linux && !driver && limactlExecutableURL().flatMap { preferredLimaInstance(limactl: $0) } != nil

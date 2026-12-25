@@ -2,6 +2,7 @@
 import FaberProtocol
 import FaberRuntime
 import Foundation
+import Synchronization
 import Testing
 @testable import FaberCLI
 
@@ -74,5 +75,114 @@ struct TargetLifecycleCLITests {
         #expect(receipt.ok == true)
         #expect(receipt.status == "planned")
         #expect(receipt.platform == "web")
+    }
+
+    @Test("faber target up preserves exit code 2 for INVALID_PARAMS and normalizes exitCode 0 failures to 1")
+    func targetUpCLISubprocessPreservesDaemonFailureExitCodes() throws {
+        let cli = try currentBuildCLI()
+        func runTargetUp(serverError: JSONRPCError) throws -> (Int32, [String: Any]) {
+            let dir = URL(fileURLWithPath: "/tmp/fb-cli-\(String(UUID().uuidString.prefix(8)).lowercased())", isDirectory: true)
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let paths = DaemonPaths(rootURL: dir)
+            let server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL) { _, _ in
+                throw serverError
+            }
+            try server.start()
+            defer { server.stop() }
+
+            let proc = Process()
+            proc.executableURL = cli
+            proc.arguments = ["target", "up", "--id", "linux", "--platform", "linux", "--json"]
+            var env = ProcessInfo.processInfo.environment
+            env["FABER_CONTROL_MODE"] = "daemon"
+            env["FABER_CONTROL_SOCK"] = paths.controlURL.path
+            env["FABER_DAEMON_DIR"] = dir.path
+            proc.environment = env
+            let outPipe = Pipe()
+            let errPipe = Pipe()
+            proc.standardOutput = outPipe
+            proc.standardError = errPipe
+            try proc.run()
+            proc.waitUntilExit()
+            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
+            let obj = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return (proc.terminationStatus, obj)
+        }
+
+        let (invalidExit, invalidObj) = try runTargetUp(serverError: JSONRPCError.invalid("Invalid Linux preview recipe."))
+        #expect(invalidExit == 2)
+        #expect(invalidObj["ok"] as? Bool == false)
+        let err = try #require(invalidObj["error"] as? [String: Any])
+        #expect(err["code"] as? String == "INVALID_PARAMS")
+        #expect((err["message"] as? String)?.contains("Invalid Linux preview recipe.") == true)
+
+        let (zeroExit, zeroObj) = try runTargetUp(serverError: JSONRPCError(code: -32000, message: "Zero exit", data: .object(["exitCode": .integer(0)])))
+        #expect(zeroExit == 1)
+        #expect(zeroObj["ok"] as? Bool == false)
+        #expect(zeroObj["exitCode"] as? Int == 1)
+    }
+
+    @Test("faber target up forwards bare_metal_ssh Linux custom manifest with default and explicit device overrides")
+    func targetUpForwardsBareMetalLinuxRequests() throws {
+        let cli = try currentBuildCLI()
+        let dir = URL(fileURLWithPath: "/tmp/fb-bmcli-\(String(UUID().uuidString.prefix(8)).lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let machinesURL = dir.appendingPathComponent("machines.json")
+        let machinesJSON = """
+        {"schemaVersion":1,"machines":[{"id":"bm","name":"bm","kind":"lan_ssh","platforms":["linux"],"host":"bm.example","transport":"ssh","linuxRemoteKind":"bare_metal_ssh","enabled":true}],"platforms":{"linux":{"activeMode":"lan_ssh","selectedMachineId":"bm"}}}
+        """
+        try Data(machinesJSON.utf8).write(to: machinesURL)
+        let manifestURL = dir.appendingPathComponent("faber.yaml")
+        try """
+        version: 1
+        project: {id: custom, name: Custom}
+        routes: {}
+        targets:
+          linux:
+            platform: linux
+            desktop: gnome
+            app: target/release/custom
+            sourcePaths: [src]
+            build: {on: target, argv: [cargo, build], timeoutMs: 300000}
+        """.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        let captured = Mutex<[[String: JSONValue]]>([])
+        let paths = DaemonPaths(rootURL: dir)
+        let server = DaemonServer(controlURL: paths.controlURL, mediaURL: paths.mediaURL) { method, params in
+            if method == "session.start", case .object(let dict) = params {
+                captured.withLock { $0.append(dict) }
+                return .object(["ok": .bool(true), "session": .string("linux-ssh-test")])
+            }
+            throw JSONRPCError.invalid("Unexpected method \(method)")
+        }
+        try server.start()
+        defer { server.stop() }
+
+        func runUp(extra: [String]) throws -> Int32 {
+            let proc = Process()
+            proc.executableURL = cli
+            proc.arguments = ["target", "up", "--id", "linux", "--platform", "linux", "--manifest", manifestURL.path, "--json"] + extra
+            var env = ProcessInfo.processInfo.environment
+            env["FABER_CONTROL_MODE"] = "daemon"
+            env["FABER_CONTROL_SOCK"] = paths.controlURL.path
+            env["FABER_DAEMON_DIR"] = dir.path
+            env["FABER_MACHINES_CONFIG_PATH"] = machinesURL.path
+            proc.environment = env
+            proc.standardOutput = Pipe()
+            proc.standardError = Pipe()
+            try proc.run()
+            proc.waitUntilExit()
+            return proc.terminationStatus
+        }
+
+        #expect(try runUp(extra: []) == 0)
+        #expect(try runUp(extra: ["--device", "override.example"]) == 0)
+        let reqs = captured.withLock { $0 }
+        #expect(reqs.count == 2)
+        #expect(reqs[0]["platform"] == .string("linux"))
+        #expect(reqs[0]["manifestPath"] == .string(manifestURL.path))
+        #expect(reqs[1]["device"] == .string("override.example"))
     }
 }

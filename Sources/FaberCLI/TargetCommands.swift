@@ -79,7 +79,11 @@ extension OrthogonalCommands {
             // Provisioning records and the LaunchAgent share the standard
             // store. A custom socket must never start an unrelated daemon.
             let env = ProcessInfo.processInfo.environment
-            if (TargetProvisioner.mobilePlatforms.contains(platform) || (platform == "linux" && LinuxDesktop.allCases.contains { $0.defaultDevice == device })),
+            let isBareMetalLinux = platform == "linux" &&
+                MachinesRegistry.loadOrDefault().document.resolvedLinuxRemoteKind() == .bareMetalSSH
+            if (TargetProvisioner.mobilePlatforms.contains(platform) ||
+                isBareMetalLinux ||
+                (platform == "linux" && LinuxDesktop.allCases.contains { $0.defaultDevice == device })),
                env["FABER_CONTROL_MODE"] != "local", env["FABER_VM_ROOT"] == nil,
                DaemonPaths.controlSocketPath() == DaemonPaths.standard.controlURL.path,
                platform == "linux" || FileManager.default.fileExists(atPath: MobileTargetInstallation.defaultRoot
@@ -184,7 +188,8 @@ extension OrthogonalCommands {
                 ]
                 if let name { params["name"] = name }
                 if let fromLan { params["fromLan"] = fromLan }
-                let result = try daemonCallResult(method: "target.provision", params: params, timeoutMs: 600_000)
+                let rpcTimeoutMs = platform.lowercased() == "linux" ? 1_860_000 : 600_000
+                let result = try daemonCallResult(method: "target.provision", params: params, timeoutMs: rpcTimeoutMs)
                 if !json, let receipt = try? JSONDecoder().decode(TargetProvisionReceipt.self, from: result.data) {
                     return CLIOutput(stdout: provisionPlain(receipt) + "\n", stderr: "", exitCode: Int32(receipt.exitCode))
                 }
@@ -192,24 +197,31 @@ extension OrthogonalCommands {
                 let line = text.hasSuffix("\n") ? text : text + "\n"
                 return CLIOutput(stdout: line, stderr: "", exitCode: result.exitCode)
             }
-            let receipt = provisioner(platform).provision(
+            let receipt = try provisioner(platform, execute: !dryRun).provision(
                 platform: platform, name: name, channel: channel, fromLan: fromLan, execute: !dryRun
             )
             return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
         case .importImage(let platform, let path, let name, let sha256, let dryRun, let json):
-            var selected = provisioner(platform)
+            var selected = try provisioner(platform, execute: false)
             selected.mobile.expectedSHA256 = sha256
             let receipt = selected.importImage(platform: platform, path: path, name: name, execute: !dryRun)
             return emit(receipt, exit: Int32(receipt.exitCode), json: json, plain: provisionPlain(receipt))
         }
     }
 
-    private static func provisioner(_ platform: String) -> TargetProvisioner {
+    private static func provisioner(_ platform: String, execute: Bool) throws -> TargetProvisioner {
         let mobile = TargetProvisioner.mobilePlatforms.contains(platform.lowercased())
-        var result = TargetProvisioner(vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil)
         let paths = ProcessInfo.processInfo.environment["FABER_HOME"].flatMap {
             $0.isEmpty ? nil : DaemonPaths(rootURL: URL(fileURLWithPath: $0))
         } ?? .standard
+        let coordinator: (any VMReservationCoordinator)? = (execute && platform.lowercased() == "linux")
+            ? try GuestScheduler.sharedPersistentScheduler(paths: paths, volumeURL: LocalVMManager.defaultVMRootDirectory)
+            : nil
+        var result = TargetProvisioner(
+            vmRoot: mobile ? MobileTargetInstallation.defaultRoot : nil,
+            governor: .shared,
+            reservationCoordinator: coordinator
+        )
         result.mobile.verify = { candidate in
             guard let platform = FaberPlatform(rawValue: candidate.platform.rawValue) else {
                 return (5, nil, "Unsupported mobile platform.")
@@ -337,12 +349,14 @@ extension CLIParser {
             var resolvedPlatform = platform
             let loaded = manifestPath != nil ? try manifest(at: manifestPath) : try? manifest(at: nil)
             let declared = loaded?.targets[id]
-            let desktop = declared?.desktop
+            let linuxMachinesDoc = declared?.platform == .linux ? MachinesRegistry.loadOrDefault().document : nil
+            let isBareMetalSSHLinux = linuxMachinesDoc?.resolvedLinuxRemoteKind() == .bareMetalSSH
+            let desktop = isBareMetalSSHLinux ? nil : declared?.desktop
             let plan = faber_cli_target_v1(desktop != nil,
                 device == nil || device == desktop?.defaultDevice || device == desktop.map { "faber-linux-" + $0.rawValue },
                 bundleId != nil, url != nil, posture == nil || posture == "desktop",
                 resolvedURL == nil || resolvedWidth == nil || resolvedHeight == nil)
-            if let target = declared, plan != 3 {
+            if let target = declared, (plan != 3 || isBareMetalSSHLinux) {
                 if let desktop {
                     guard plan == 2 else {
                         throw CLIError.usage("Use the manifest's desktop recipe and VM \(desktop.defaultDevice).")
@@ -350,6 +364,16 @@ extension CLIParser {
                     device = desktop.defaultDevice
                     resolvedWidth = resolvedWidth ?? target.viewport?.first ?? 1120
                     resolvedHeight = resolvedHeight ?? target.viewport?.last ?? 740
+                } else if isBareMetalSSHLinux, let remoteHost = linuxMachinesDoc?.resolvedSSHHost(for: .linux) {
+                    let trimmedDevice = device?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isDefaultDesktopDevice = trimmedDevice.map {
+                        LocalVMManager.isManagedLinuxDesktop(.linux, name: $0) ||
+                        $0 == target.desktop?.defaultDevice ||
+                        $0 == target.desktop.map { "faber-linux-" + $0.rawValue }
+                    } ?? false
+                    if trimmedDevice?.isEmpty != false || isDefaultDesktopDevice {
+                        device = remoteHost
+                    }
                 }
                 if resolvedURL == nil { resolvedURL = target.app }
                 if resolvedWidth == nil, target.viewport?.count == 2 { resolvedWidth = target.viewport?[0] }

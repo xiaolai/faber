@@ -147,19 +147,65 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         let host = normalizedRemoteHost(options.host)
         let hostLabel = try host.map(RuntimeInputSanitizer.validateRemoteHost) ?? "local"
         let requestedDevice = options.device?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitPhysical = requestedDevice?.hasPrefix("physical:") == true
+        let normalizedRequest: String? = {
+            guard let requestedDevice, !requestedDevice.isEmpty else { return nil }
+            if explicitPhysical {
+                return String(requestedDevice.dropFirst("physical:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return requestedDevice
+        }()
+        let isPhysicalTarget = explicitPhysical || (normalizedRequest?.contains(":") == true && normalizedRequest?.hasPrefix("avd:") == false)
         let posture = options.posture ?? .phone
 
         var executedCommands: [String] = []
-        let resolvedDevice = try ensureBootedDevice(
-            requestedDevice: (requestedDevice?.isEmpty == false) ? requestedDevice : nil,
-            host: host,
-            commands: &executedCommands, startup: startup
-        )
+        let resolvedDevice: String?
+        var validatedBundle: String?
+        if isPhysicalTarget {
+            guard let serial = normalizedRequest, !serial.isEmpty, !Self.isEmulatorSerial(serial), !serial.hasPrefix("avd:") else {
+                throw LiveRuntimeError.invalidInput("Cannot bind Android emulator target as a physical device.")
+            }
+            let safeSerial = try RuntimeInputSanitizer.validateDeviceIdentifier(serial)
+            let devicesSpec = try buildADBCommand(device: nil, args: ["devices"], host: host)
+            executedCommands.append(devicesSpec.displayString)
+            let devicesOut: RuntimeCommandOutput
+            do {
+                devicesOut = try executor.execute(devicesSpec)
+            } catch {
+                throw LiveRuntimeError.unavailable(
+                    "Cannot verify Android ADB device inventory before attaching physical device '\(safeSerial)': \(error.localizedDescription)"
+                )
+            }
+            let rawDevicesOut = devicesOut.stdoutString
+            guard AdapterWorkflow.deviceInventory(success: devicesOut.exitCode == 0, header: rawDevicesOut.hasPrefix("List of devices attached")) else {
+                throw LiveRuntimeError.unavailable(
+                    "Cannot verify Android ADB device inventory (adb exited \(devicesOut.exitCode))."
+                )
+            }
+            let booted = Self.parseADBDevices(from: rawDevicesOut)
+            guard booted.contains(safeSerial) else {
+                throw LiveRuntimeError.unavailable("Requested physical Android device '\(safeSerial)' is not connected in 'adb devices'.")
+            }
+            validatedBundle = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+            if let bundle = validatedBundle {
+                try resolveAndLaunchMainActivity(serial: safeSerial, bundle: bundle, host: host, reverifyAVDName: nil)
+            }
+            resolvedDevice = safeSerial
+        } else {
+            resolvedDevice = try ensureBootedDevice(
+                requestedDevice: normalizedRequest,
+                host: host,
+                commands: &executedCommands, startup: startup
+            )
+        }
 
         let scrcpy = ToolProber(executor: executor).probeTool("scrcpy", versionArgs: ["--version"], host: host)
         var metadata: [String: String] = [:]
+        if isPhysicalTarget {
+            metadata["deviceClass"] = "physical"
+        }
         metadata["scrcpyVersion"] = scrcpy.version.flatMap(MobileObservationDriver.scrcpyPin)
-        metadata["bundleId"] = try options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
+        metadata["bundleId"] = try validatedBundle ?? options.bundleId.map(RuntimeInputSanitizer.validateBundleIdentifier)
         if host == nil {
             metadata["installationAgent"] = (try? MobileTargetInstallation.load(platform: .android))?.agent
             metadata["adb"] = adbExecutable
@@ -451,6 +497,39 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return Self.parsePhysicalADBDevices(from: out.stdoutString)
     }
 
+    private func resolveAndLaunchMainActivity(
+        serial: String,
+        bundle: String,
+        host: String?,
+        reverifyAVDName: String?
+    ) throws {
+        let intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", bundle]
+        let resolve = try buildADBCommand(device: serial,
+            args: ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent, host: host)
+        let result = try executor.executeChecked(resolve)
+        if let reverifyAVDName {
+            guard queryRunningAVDName(serial: serial, host: host) == reverifyAVDName else {
+                throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
+            }
+        }
+        let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard resolution != "No activity found" else {
+            throw LiveRuntimeError.unavailable("No launcher activity found for Android package '\(bundle)'.")
+        }
+        guard let component = resolution.split(whereSeparator: \.isNewline).last,
+              component.hasPrefix(bundle + "/"),
+              component.dropFirst(bundle.count + 1).wholeMatch(of: /[.]?[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*/) != nil else {
+            throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
+        }
+        let launch = try buildADBCommand(device: serial,
+            args: ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
+                   "-c", "android.intent.category.LAUNCHER", "-n", String(component)], host: host)
+        let receipt = try executor.executeChecked(launch)
+        guard receipt.stdoutString.split(whereSeparator: \.isNewline).contains("Status: ok") else {
+            throw LiveRuntimeError.ioFailed("Android did not confirm the declared app launch.")
+        }
+    }
+
     /// Resolve only the manifest package's main activity. Android may reject
     /// implicit launcher intents, so validate the class before explicit launch.
     package func launchInstalledApp(_ live: LiveSession, selection: String, app: String) throws {
@@ -462,29 +541,7 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
               queryRunningAVDName(serial: serial, host: nil) == name else {
             throw LiveRuntimeError.invalidInput("Android emulator or application binding changed before launch.")
         }
-        let intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", bundle]
-        let resolve = try buildADBCommand(device: serial,
-            args: ["shell", "cmd", "package", "resolve-activity", "--brief"] + intent, host: nil)
-        let result = try executor.executeChecked(resolve)
-        guard queryRunningAVDName(serial: serial, host: nil) == name else {
-            throw LiveRuntimeError.invalidInput("Android emulator changed before launch.")
-        }
-        let resolution = result.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard resolution != "No activity found" else {
-            throw LiveRuntimeError.ioFailed("No launcher activity found for Android package '\(bundle)'.")
-        }
-        guard let component = resolution.split(whereSeparator: \.isNewline).last,
-              component.hasPrefix(bundle + "/"),
-              component.dropFirst(bundle.count + 1).wholeMatch(of: /[.]?[A-Za-z_][A-Za-z0-9_]*(?:[.][A-Za-z_][A-Za-z0-9_]*)*/) != nil else {
-            throw LiveRuntimeError.ioFailed("Android resolved an unexpected launcher activity.")
-        }
-        let launch = try buildADBCommand(device: serial,
-            args: ["shell", "am", "start", "-W", "-a", "android.intent.action.MAIN",
-                   "-c", "android.intent.category.LAUNCHER", "-n", String(component)], host: nil)
-        let receipt = try executor.executeChecked(launch)
-        guard receipt.stdoutString.split(whereSeparator: \.isNewline).contains("Status: ok") else {
-            throw LiveRuntimeError.ioFailed("Android did not confirm the declared app launch.")
-        }
+        try resolveAndLaunchMainActivity(serial: serial, bundle: bundle, host: nil, reverifyAVDName: name)
     }
 
     public func buildDeepLinkCommand(device: String?, url: String, host: String?) throws -> RuntimeCommandSpec {

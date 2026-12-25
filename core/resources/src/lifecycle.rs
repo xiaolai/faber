@@ -6,6 +6,7 @@ pub const STOP_OUTCOME_STOPPED: u8 = 0;
 pub const STOP_OUTCOME_DETACHED: u8 = 1;
 pub const STOP_OUTCOME_REMOTE_DETACHED: u8 = 2;
 pub const STOP_OUTCOME_EXTERNAL_DETACHED: u8 = 3;
+pub const STOP_OUTCOME_PHYSICAL_DETACHED: u8 = 4;
 
 /// Status returned by `faber_resource_stop_plan_v1`.
 pub const STOP_PLAN_OK: u8 = 0;
@@ -28,6 +29,13 @@ pub const ROLLBACK_VERIFIED_BROWSER: u8 = 2;
 pub const START_FAILURE_CONFIRM_BROWSER_EXIT: u8 = 0;
 pub const START_FAILURE_RELEASE_PRELAUNCH: u8 = 1;
 pub const START_FAILURE_FAIL_LAUNCH: u8 = 2;
+
+/// Action returned by `faber_resource_lima_reuse_v1`.
+pub const LIMA_REUSE_REJECT_STATE: u8 = 0;
+pub const LIMA_REUSE_RUNNING: u8 = 1;
+pub const LIMA_REUSE_START_STOPPED: u8 = 2;
+pub const LIMA_REUSE_MISSING_VM_TYPE: u8 = 3;
+pub const LIMA_REUSE_REQUIRES_QEMU: u8 = 4;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +71,7 @@ pub extern "C" fn faber_resource_stop_plan_v1(
             | STOP_OUTCOME_DETACHED
             | STOP_OUTCOME_REMOTE_DETACHED
             | STOP_OUTCOME_EXTERNAL_DETACHED
+            | STOP_OUTCOME_PHYSICAL_DETACHED
     );
     if !known_outcome
         || (outcome == STOP_OUTCOME_DETACHED && !platform_is_web && !has_covering_peer)
@@ -86,6 +95,7 @@ pub extern "C" fn faber_resource_stop_plan_v1(
     }
     let release_host = platform_is_web
         || outcome == STOP_OUTCOME_STOPPED
+        || outcome == STOP_OUTCOME_PHYSICAL_DETACHED
         || ((outcome == STOP_OUTCOME_REMOTE_DETACHED || outcome == STOP_OUTCOME_EXTERNAL_DETACHED)
             && !record_is_local);
     FaberStopPlan {
@@ -140,6 +150,47 @@ pub extern "C" fn faber_resource_start_failure_v1(
         release_host_if_idle: confirmed_not_running,
         prelaunch_refusal,
     }
+}
+
+/// Decides whether an existing Lima guest may be reused, started, or rejected
+/// from its observed state and backend metadata.
+#[no_mangle]
+pub extern "C" fn faber_resource_lima_reuse_v1(
+    is_running: bool,
+    is_stopped: bool,
+    is_paused: bool,
+    has_vm_type: bool,
+    is_qemu: bool,
+    requires_desktop_qemu: bool,
+) -> u8 {
+    if is_paused || (!is_running && !is_stopped) || (is_running && is_stopped) {
+        return LIMA_REUSE_REJECT_STATE;
+    }
+    if is_running {
+        if !requires_desktop_qemu && !has_vm_type {
+            return LIMA_REUSE_MISSING_VM_TYPE;
+        }
+        return LIMA_REUSE_RUNNING;
+    }
+    if !has_vm_type {
+        return LIMA_REUSE_MISSING_VM_TYPE;
+    }
+    if requires_desktop_qemu && !is_qemu {
+        return LIMA_REUSE_REQUIRES_QEMU;
+    }
+    LIMA_REUSE_START_STOPPED
+}
+
+/// Returns `true` when a detach receipt may release the lease and host charge
+/// (physical handset detach or remote runner detach). Local simulator/emulator/VM
+/// detaches without a covering peer must retain their charge.
+#[no_mangle]
+pub extern "C" fn faber_resource_detach_refund_v1(
+    is_detach: bool,
+    is_physical: bool,
+    is_remote: bool,
+) -> bool {
+    !is_detach || is_physical || is_remote
 }
 
 #[cfg(test)]
@@ -232,7 +283,31 @@ mod tests {
         assert!(legacy_web.release_host);
         assert!(legacy_web.release_legacy_governor);
 
-        let unknown = faber_resource_stop_plan_v1(4, true, true, 1, false);
+        let physical =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_PHYSICAL_DETACHED, false, false, 1, true);
+        assert_eq!(physical.status, STOP_PLAN_OK);
+        assert!(physical.release_host);
+        assert!(!physical.release_legacy_governor);
+        assert!(!physical.verified_dead);
+        assert!(physical.detached);
+
+        let legacy_physical =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_PHYSICAL_DETACHED, false, false, 0, true);
+        assert_eq!(legacy_physical.status, STOP_PLAN_OK);
+        assert!(legacy_physical.release_host);
+        assert!(legacy_physical.release_legacy_governor);
+        assert!(!legacy_physical.verified_dead);
+        assert!(legacy_physical.detached);
+
+        let ambig_physical =
+            faber_resource_stop_plan_v1(STOP_OUTCOME_PHYSICAL_DETACHED, false, false, 2, true);
+        assert_eq!(ambig_physical.status, STOP_PLAN_REJECT_AMBIGUOUS_RESERVATION);
+        assert!(!ambig_physical.release_host);
+        assert!(!ambig_physical.release_legacy_governor);
+        assert!(!ambig_physical.verified_dead);
+        assert!(ambig_physical.detached);
+
+        let unknown = faber_resource_stop_plan_v1(5, true, true, 1, false);
         assert_eq!(unknown.status, STOP_PLAN_REJECT_UNVERIFIED_EXIT);
         assert!(!unknown.release_host);
         assert!(!unknown.verified_dead);
@@ -299,5 +374,76 @@ mod tests {
         assert_eq!(unknown_rb_prelaunch.action, START_FAILURE_FAIL_LAUNCH);
         assert!(!unknown_rb_prelaunch.confirmed_not_running);
         assert!(!unknown_rb_prelaunch.release_host_if_idle);
+    }
+
+    #[test]
+    fn lima_reuse_enforces_state_and_qemu_backend_eligibility() {
+        // Running states
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, false, false, true, true, true),
+            LIMA_REUSE_RUNNING
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, false, false, true, false, false),
+            LIMA_REUSE_RUNNING
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, false, false, false, false, false),
+            LIMA_REUSE_MISSING_VM_TYPE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, false, false, false, false, true),
+            LIMA_REUSE_RUNNING
+        );
+        // Stopped states
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, true, false, true, true, true),
+            LIMA_REUSE_START_STOPPED
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, true, false, true, false, false),
+            LIMA_REUSE_START_STOPPED
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, true, false, false, false, true),
+            LIMA_REUSE_MISSING_VM_TYPE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, true, false, false, false, false),
+            LIMA_REUSE_MISSING_VM_TYPE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, true, false, true, false, true),
+            LIMA_REUSE_REQUIRES_QEMU
+        );
+        // Paused, unknown, and conflicting states fail closed
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, false, true, true, true, true),
+            LIMA_REUSE_REJECT_STATE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(false, false, false, true, true, true),
+            LIMA_REUSE_REJECT_STATE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, true, false, true, true, true),
+            LIMA_REUSE_REJECT_STATE
+        );
+        assert_eq!(
+            faber_resource_lima_reuse_v1(true, false, true, true, true, true),
+            LIMA_REUSE_REJECT_STATE
+        );
+    }
+
+    #[test]
+    fn detach_refund_allows_only_physical_or_remote_detaches() {
+        assert!(faber_resource_detach_refund_v1(false, false, false));
+        assert!(faber_resource_detach_refund_v1(false, true, false));
+        assert!(faber_resource_detach_refund_v1(false, false, true));
+        assert!(faber_resource_detach_refund_v1(false, true, true));
+        assert!(!faber_resource_detach_refund_v1(true, false, false));
+        assert!(faber_resource_detach_refund_v1(true, true, false));
+        assert!(faber_resource_detach_refund_v1(true, false, true));
+        assert!(faber_resource_detach_refund_v1(true, true, true));
     }
 }

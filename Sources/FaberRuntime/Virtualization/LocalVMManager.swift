@@ -160,7 +160,7 @@ public struct LocalVMManager: Sendable {
             throw LiveRuntimeError.invalidInput("Checkpointable setup requires Linux.")
         }
         let vmName = try Self.resolvedName(name, for: platform)
-            ?? (checkpointable ? Self.checkpointableLinuxName : meta.defaultVMName)
+            ?? (checkpointable ? Self.checkpointableLinuxName : Self.defaultVMName(for: platform))
         if checkpointable {
             let valid = try RuntimeInputSanitizer.validateBundleIdentifier(vmName) == vmName
             let local = !vmName.lowercased().hasSuffix(".yaml") && !vmName.lowercased().hasSuffix(".yml")
@@ -239,15 +239,28 @@ public struct LocalVMManager: Sendable {
     }
 
     public func start(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
+        try startReturningLease(platform: rawPlatform, name: name).0
+    }
+
+    package func startReturningLease(
+        platform rawPlatform: LivePlatform,
+        name: String? = nil,
+        onLeaseAcquired: ((String) -> Void)? = nil,
+        onGovernorAdmitted: (() -> Void)? = nil
+    ) throws -> (LocalVMActionReceipt, String?) {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let meta = PlatformCapabilityMetadata.descriptor(for: platform)
-        let vmName = try Self.resolvedName(name, for: platform) ?? meta.defaultVMName
+        let vmName = try Self.resolvedName(name, for: platform) ?? Self.defaultVMName(for: platform)
         let target = meta.faberPlatform
 
         try governor.checkDiskHeadroom(at: vmRootDirectory,
                                        additionalGrowth: ResourceGovernor.Reservation(platform: target).growthBytes)
         let ram = try configuredRAM(platform: platform, name: vmName)
-        return try admittingVM(target, name: vmName, ram: ram) {
+        var capturedLease: String?
+        let receipt = try admittingVM(target, name: vmName, ram: ram, onLease: {
+            capturedLease = $0
+            if let id = $0 { onLeaseAcquired?(id) }
+        }, onGovernorAdmitted: onGovernorAdmitted) {
             switch faber_provision_backend_v1(meta.vmBackend == .tart, meta.vmBackend == .lima, meta.vmBackend == .qemuHVF, false, false) {
             case 1: return try tartBackend.start(vmName: vmName)
             case 2: return try limaBackend.start(vmName: vmName)
@@ -255,12 +268,13 @@ public struct LocalVMManager: Sendable {
             default: throw LiveRuntimeError.invalidInput("Unsupported VM platform '\(platform.rawValue)'.")
             }
         }
+        return (receipt, capturedLease)
     }
 
     public func stop(platform rawPlatform: LivePlatform, name: String? = nil) throws -> LocalVMActionReceipt {
         let platform = try Self.validateVMPlatform(rawPlatform)
         let meta = PlatformCapabilityMetadata.descriptor(for: platform)
-        let vmName = try Self.resolvedName(name, for: platform) ?? meta.defaultVMName
+        let vmName = try Self.resolvedName(name, for: platform) ?? Self.defaultVMName(for: platform)
 
         let result: LocalVMActionReceipt
         switch faber_provision_backend_v1(meta.vmBackend == .tart, meta.vmBackend == .lima, meta.vmBackend == .qemuHVF, false, false) {
@@ -281,17 +295,61 @@ public struct LocalVMManager: Sendable {
 
     // MARK: - Package / Delegate Helpers
 
+    package func releaseGovernorWorkload(platform: LivePlatform, name: String) {
+        let id = reservationID(platform.rawValue, name)
+        governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+        governor.release(id)
+    }
+
+    package func releaseConfirmedStopped(
+        platform: LivePlatform,
+        name: String,
+        expectedLeaseId: String? = nil
+    ) throws {
+        let meta = PlatformCapabilityMetadata.descriptor(for: platform)
+        let id = reservationID(platform.rawValue, name)
+        let guestKey = Self.canonicalGuestKey(platform: meta.faberPlatform, vmName: name)
+        if let expectedLeaseId {
+            let attemptIdentity = "\(id)#\(expectedLeaseId)"
+            try reservationCoordinator?.confirmVMStopped(
+                leaseId: expectedLeaseId,
+                platform: meta.faberPlatform,
+                guestId: guestKey,
+                verified: true,
+                expectedProcessIdentity: attemptIdentity
+            )
+        } else {
+            try reservationCoordinator?.confirmVMStopped(platform: meta.faberPlatform, guestId: guestKey, verified: true)
+        }
+        governor.releaseWorkload(id, on: id, releaseHostIfIdle: true)
+        governor.release(id)
+    }
+
     package func accountForRunningGuests(excluding platform: LivePlatform, name: String?) throws {
         let targetName = try Self.resolvedName(name, for: platform) ?? Self.defaultVMName(for: platform)
         for vm in list().vms where ["running", "paused"].contains(vm.state) {
             if vm.platform == platform && vm.vmName == targetName { continue }
             let target = PlatformCapabilityMetadata.descriptor(for: vm.platform).faberPlatform
+            let canonical = Self.canonicalGuestKey(platform: target, vmName: vm.vmName)
+            let observedState: ResourceGovernor.State = vm.state == "paused" ? .paused : .running
+            let matchedKey = governor.hasGuestKey("local::\(canonical)") ? "local::\(canonical)"
+                : (governor.hasGuestKey(canonical) ? canonical : nil)
+            if let matchedKey {
+                let ram = try configuredRAM(platform: vm.platform, name: vm.vmName)
+                governor.recoverHostGuest(
+                    matchedKey,
+                    reservation: .init(platform: target, guestRAMBytes: ram),
+                    state: observedState
+                )
+                continue
+            }
             guard vm.vmName == Self.defaultVMName(for: vm.platform) ||
+                    Self.isManagedLinuxDesktop(vm.platform, name: vm.vmName) ||
                     FileManager.default.fileExists(atPath: reservationID(vm.platform.rawValue, vm.vmName) + ".json")
             else { continue }
             let ram = try configuredRAM(platform: vm.platform, name: vm.vmName)
             governor.recover(.init(platform: target, guestRAMBytes: ram),
-                             id: reservationID(target.rawValue, vm.vmName), state: vm.state == "paused" ? .paused : .running)
+                             id: reservationID(target.rawValue, vm.vmName), state: observedState)
         }
     }
 
@@ -383,18 +441,22 @@ public struct LocalVMManager: Sendable {
     }
 
     func admittingVM<T>(_ platform: FaberPlatform, name: String, ram: UInt64?,
-                        temporary: Bool = false, _ operation: () throws -> T) throws -> T {
+                        temporary: Bool = false, onLease: ((String?) -> Void)? = nil,
+                        onGovernorAdmitted: (() -> Void)? = nil,
+                        _ operation: () throws -> T) throws -> T {
         let id = reservationID(platform.rawValue, name)
         let guestKey = Self.canonicalGuestKey(platform: platform, vmName: name)
         let lease = try reservationCoordinator?.reserveVMStart(
             platform: platform, guestId: guestKey, hostGuestRAMBytes: ram, at: vmRootDirectory
         )
+        onLease?(lease)
         if lease == nil {
             let budget = ResourceGovernor.WorkloadBudget(
                 workloadId: id, guestId: id, kind: .vmGuest,
                 hostGuestReservation: .init(platform: platform, guestRAMBytes: ram)
             )
             _ = try governor.admitWorkload(budget, at: vmRootDirectory)
+            onGovernorAdmitted?()
         }
 
         func settle(_ phase: UInt8, error: Error? = nil) throws {
@@ -407,7 +469,7 @@ public struct LocalVMManager: Sendable {
                 case .confirm:
                     try coordinator.confirmVMStarted(
                         leaseId: lease, guestId: guestKey, configuredRAMBytes: ram ?? (8 * ResourceGovernor.gib),
-                        processId: nil, processIdentity: id
+                        processId: nil, processIdentity: "\(id)#\(lease)"
                     )
                 case .release, .reprobe:
                     try coordinator.failVMStart(leaseId: lease, confirmedNotRunning: effect == .release)

@@ -17,6 +17,11 @@ extension RuntimeSessions {
               let device = live.device else {
             throw JSONRPCError.offline("Cannot establish the local mobile guest identity.")
         }
+        if MobileObservationDriver.isPhysicalSession(live) {
+            // Never send shutdown/kill commands to a physical phone; detach registration only.
+            try manager.forgetStoppedSession(platform: platform, sessionId: session.session)
+            return .physicalDetached
+        }
         let identity: (valid: Bool, key: String)
         switch platform {
         case .ios: identity = (UUID(uuidString: device) != nil, "simulator")

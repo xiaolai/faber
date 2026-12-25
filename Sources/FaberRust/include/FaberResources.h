@@ -114,6 +114,7 @@ typedef struct {
     bool prelaunch_refusal;
 } FaberStartFailurePlan;
 
+// outcome: 0 = stopped, 1 = detached, 2 = remote_detached, 3 = external_detached, 4 = physical_detached.
 FaberStopPlan faber_resource_stop_plan_v1(uint8_t outcome, bool platform_is_web,
                                           bool has_covering_peer, uint64_t match_count,
                                           bool record_is_local);
@@ -121,6 +122,12 @@ bool faber_resource_prelaunch_refusal_v1(uint8_t error_domain, int32_t error_cod
 FaberStartFailurePlan faber_resource_start_failure_v1(uint8_t rollback_kind,
                                                       uint8_t error_domain,
                                                       int32_t error_code);
+// Returns 0 reject state, 1 running, 2 start stopped, 3 missing vmType, 4 requires qemu.
+uint8_t faber_resource_lima_reuse_v1(bool is_running, bool is_stopped, bool is_paused,
+                                     bool has_vm_type, bool is_qemu,
+                                     bool requires_desktop_qemu);
+// Returns true when a detach receipt is allowed to release the lease and host charge.
+bool faber_resource_detach_refund_v1(bool is_detach, bool is_physical, bool is_remote);
 uint8_t faber_resource_checkpoint_verb_v1(bool snapshot,bool suspend,bool resume,bool restore);
 uint8_t faber_resource_canary_source_v1(bool mobile,bool browser,bool linux,bool observed);
 uint8_t faber_resource_canary_status_v1(bool success,bool incompatible);

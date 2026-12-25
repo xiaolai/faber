@@ -364,14 +364,77 @@ enum LiveCommands {
             let resolvedHost = try manager.runnerRegistry.resolvedHost(
                 for: platform, explicitHost: LiveSessionStore.normalizedOptional(host)
             )
-            let resolvedDevice = try manager.runnerRegistry.resolvedDevice(
-                for: platform, explicitDevice: LiveSessionStore.normalizedOptional(device)
-            )
+            let explicitDevice = LiveSessionStore.normalizedOptional(device)
             let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+            let machinesDoc = MachinesRegistry.loadOrDefault().document
+            let physicalMode = machinesDoc.platformConfig(for: faberPlatform).activeMode == .physicalDevice
+            var effectiveHost = resolvedHost
+            var rawDevice = try manager.runnerRegistry.resolvedDevice(
+                for: platform, explicitDevice: explicitDevice
+            )
+            if PlatformCapabilityMetadata.descriptor(for: platform).family == .mobile {
+                if physicalMode {
+                    let activeSerial = machinesDoc.resolvedDeviceSerial(for: faberPlatform)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    let nonEmptySerial = (activeSerial?.isEmpty == false) ? activeSerial : nil
+                    if explicitDevice == nil || (platform == .ios && explicitDevice?.lowercased() == "booted") {
+                        rawDevice = nonEmptySerial ?? (explicitDevice?.lowercased() == "booted" ? nil : rawDevice)
+                    } else {
+                        rawDevice = explicitDevice
+                    }
+                    if rawDevice == nil {
+                        throw LiveRuntimeError.unavailable(
+                            "No physical \(platform.rawValue) device configured or specified in physical_device mode."
+                        )
+                    }
+                } else if explicitDevice == nil, let reg = rawDevice {
+                    let isStoredPhysical: Bool
+                    switch platform {
+                    case .ios: isStoredPhysical = reg.hasPrefix("physical:") || UUID(uuidString: reg) == nil
+                    case .android: isStoredPhysical = reg.hasPrefix("physical:") || (!AndroidLiveAdapter.isEmulatorSerial(reg) && !reg.hasPrefix("avd:"))
+                    case .harmony: isStoredPhysical = reg.hasPrefix("physical:") || (reg.contains(":") && !reg.hasPrefix("emulator:") && !HarmonyOSLiveAdapter.isLocalEmulatorTarget(reg))
+                    default: isStoredPhysical = false
+                    }
+                    if isStoredPhysical { rawDevice = nil }
+                }
+            }
+            let isConnectedAndroidPhysical: (String) -> Bool = { target in
+                let android = AndroidLiveAdapter(executor: manager.executor)
+                return android.discoverPhysicalDevices(host: effectiveHost).contains { $0.serial == target }
+            }
+            let isConnectedHarmonyPhysical: (String) -> Bool = { target in
+                let harmony = HarmonyOSLiveAdapter(executor: manager.executor)
+                return harmony.discoverHDCTargets(host: effectiveHost).contains(target)
+            }
+            var canonicalDevice = MobileDeviceSelector.canonicalize(
+                platform: platform,
+                device: rawDevice,
+                physicalMode: physicalMode,
+                isConnectedPhysicalAndroidTarget: (platform == .android && !physicalMode && explicitDevice != nil) ? isConnectedAndroidPhysical : nil,
+                isConnectedPhysicalHarmonyTarget: (platform == .harmony && !physicalMode && explicitDevice != nil) ? isConnectedHarmonyPhysical : nil
+            )
+            if platform == .ios, let dev = canonicalDevice, dev.hasPrefix("physical:") {
+                canonicalDevice = try IOSLiveAdapter(executor: manager.executor)
+                    .resolveCanonicalPhysicalUDID(dev, host: effectiveHost)
+            }
+            if platform == .linux, let currentHost = effectiveHost,
+               machinesDoc.resolvedLinuxRemoteKind() == .bareMetalSSH {
+                if let explicitDevice, !LocalVMManager.isManagedLinuxDesktop(.linux, name: explicitDevice) {
+                    guard explicitDevice.caseInsensitiveCompare("local") != .orderedSame else {
+                        throw LiveRuntimeError.invalidInput("Bare-metal SSH Linux device override cannot be 'local'.")
+                    }
+                    let validated = try SSHConnectionSpec.parse(explicitDevice).canonicalHostString
+                    canonicalDevice = validated
+                    effectiveHost = validated
+                } else {
+                    canonicalDevice = currentHost
+                }
+            }
+            let adapterDevice: String? = canonicalDevice
             let canonical = GuestScheduler.canonicalGuestDescriptor(
                 platform: faberPlatform,
-                host: resolvedHost,
-                device: resolvedDevice,
+                host: effectiveHost,
+                device: canonicalDevice,
                 targetId: nil
             )
             let configuredRAM: UInt64?
@@ -382,7 +445,7 @@ enum LiveCommands {
                     .configuredRAM(platform: .macos, name: nil)
             case .platform:
                 configuredRAM = try? LocalVMManager(reservationCoordinator: scheduler)
-                    .configuredRAM(platform: platform, name: resolvedDevice)
+                    .configuredRAM(platform: platform, name: canonicalDevice)
             case .none:
                 configuredRAM = nil
             }
@@ -419,15 +482,17 @@ enum LiveCommands {
                 session = try manager.startReserved(
                     platform: platform,
                     options: LiveStartOptions(
-                        device: resolvedDevice,
+                        device: adapterDevice,
                         posture: posture,
-                        host: resolvedHost,
+                        host: effectiveHost,
                         port: port,
                         proxyJump: proxyJump,
                         baseURL: baseURL,
                         bundleId: bundleId,
                         allowHostWindow: allowHostWindow
-                    )
+                    ),
+                    allowHostFallback: false,
+                    allowDeviceFallback: false
                 )
             } catch {
                 throw scheduler.recordStartFailure(leaseId: lease.leaseId, error: error)
@@ -448,8 +513,12 @@ enum LiveCommands {
         case .stop(let platform, let sessionId, let host, let json):
             let scheduler = try GuestScheduler.sharedPersistentScheduler()
             let candidates = try scheduler.store.activeRecords()
+            let preStopSessions = (try? manager.sessionStore.loadSessions()) ?? []
             let receipt = try manager.stop(platform: platform, sessionId: sessionId, host: host)
-            try scheduler.reconcileLiveStop(receipt, candidates: candidates)
+            let stoppedSession = receipt.sessionId.flatMap { id in
+                preStopSessions.first { $0.platform == platform && $0.sessionId == id }
+            }
+            try scheduler.reconcileLiveStop(receipt, candidates: candidates, session: stoppedSession)
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }

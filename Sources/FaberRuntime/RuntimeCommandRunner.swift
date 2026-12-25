@@ -11,17 +11,20 @@ public struct RuntimeCommandSpec: Equatable, Hashable, Sendable {
     public let arguments: [String]
     public let workingDirectory: String?
     public let environment: [String: String]
+    public let timeout: TimeInterval?
 
     public init(
         executable: String,
         arguments: [String],
         workingDirectory: String? = nil,
-        environment: [String: String] = [:]
+        environment: [String: String] = [:],
+        timeout: TimeInterval? = nil
     ) {
         self.executable = executable
         self.arguments = arguments
         self.workingDirectory = workingDirectory
         self.environment = environment
+        self.timeout = timeout
     }
 
     // Keep execution arguments intact. Commands carrying private inputs must
@@ -124,6 +127,7 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
             }
         }
         let workingDir = spec.workingDirectory.map { URL(fileURLWithPath: $0) }
+        let effectiveTimeout = spec.timeout ?? 300
         let result: SafeSubprocessResult
         do {
             result = try SafeSubprocess.run(
@@ -131,7 +135,7 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
                 arguments: spec.arguments,
                 workingDirectory: workingDir,
                 environment: env,
-                timeout: 300,
+                timeout: effectiveTimeout,
                 gracePeriod: 1.0,
                 stderrRedactor: SafeSubprocess.defaultStderrRedactor
             )
@@ -144,10 +148,13 @@ public struct ProcessCommandExecutor: RuntimeCommandExecutor {
         }
         if result.timedOut {
             let tail = result.stderrTail.map { "\n\($0)" } ?? ""
+            let timeoutLabel = effectiveTimeout < 1
+                ? String(format: "%.2f", effectiveTimeout)
+                : String(Int(effectiveTimeout.rounded()))
             return RuntimeCommandOutput(
                 exitCode: 124,
                 stdout: result.stdout,
-                stderr: Data("Command '\(spec.executable)' timed out after 300s.\(tail)".utf8)
+                stderr: Data("Command '\(spec.executable)' timed out after \(timeoutLabel)s.\(tail)".utf8)
             )
         }
         return RuntimeCommandOutput(
@@ -575,7 +582,7 @@ public enum SSHCommandBuilder {
         remoteParts.append(contentsOf: spec.arguments.map(shellQuote))
         let remoteCommand = remoteParts.joined(separator: " ")
 
-        return wrapRawCommand(remoteCommand, target: target)
+        return wrapRawCommand(remoteCommand, target: target, timeout: spec.timeout)
     }
 
     /// Wraps a pre-formatted remote command string (e.g. `powershell.exe -EncodedCommand <b64>`)
@@ -584,7 +591,8 @@ public enum SSHCommandBuilder {
         _ remoteCommand: String,
         target: SSHConnectionSpec,
         connectTimeout: Int = 8,
-        connectionAttempts: Int? = nil
+        connectionAttempts: Int? = nil,
+        timeout: TimeInterval? = nil
     ) -> RuntimeCommandSpec {
         let controlDir = FaberEnvironment.current.sshControlDirectory
         ensureControlDirectory(directory: controlDir)
@@ -608,7 +616,7 @@ public enum SSHCommandBuilder {
             args += ["-J", jump]
         }
         args += ["--", target.host, remoteCommand]
-        return RuntimeCommandSpec(executable: "/usr/bin/ssh", arguments: args)
+        return RuntimeCommandSpec(executable: "/usr/bin/ssh", arguments: args, timeout: timeout)
     }
 }
 
