@@ -771,11 +771,14 @@ struct WindowsLiveAdapterTests {
         #expect(frontMeta.app == "com.lixiaolai.claviger")
         #expect(frontMeta.windowTitle == "Claviger — Vault")
 
-        // Linux bare-metal foreground JSON parser.
+        // Linux bare-metal foreground JSON parser (including inverted-brace guard).
         let linuxFG = try LinuxLiveAdapter.parseForegroundJSON(Data(
             #"{"ok":true,"foregroundApp":"claviger-gtk","foregroundWindowTitle":"Claviger"}"#.utf8
         ))
         #expect(linuxFG.foregroundApp == "claviger-gtk")
         #expect(linuxFG.foregroundWindowTitle == "Claviger")
+        #expect(throws: LiveRuntimeError.self) {
+            _ = try LinuxLiveAdapter.parseForegroundJSON(Data("}{".utf8))
+        }
     }
 }

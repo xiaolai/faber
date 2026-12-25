@@ -1113,5 +1113,38 @@ extension MobileObservationTests {
         #expect(clearSession.lastOutcome == .hidden)
         session.stop()
         clearSession.stop()
+
+        // Synchronous hide accepted by AX with delayed clear sets pendingHideVerification;
+        // subsequent zero-window check consumes verification, clears failure, and increments hiddenCount.
+        let delayedWin = Mutex(1)
+        let pendingEvents = Mutex<[HarmonyOSWindowHider.HideOutcome]>([])
+        let pendingBridge = HarmonyOSWindowHider.SystemBridge(
+            currentProcessIdentifier: { 9001 },
+            isProcessAlive: { _ in true },
+            isAccessibilityTrusted: { true },
+            onscreenWindowCount: { _ in delayedWin.withLock { $0 } },
+            setApplicationHidden: { _ in true },
+            sleep: { _ in }
+        )
+        let pendingSession = HarmonyOSWindowHider.WatchSession(
+            pid: 4242,
+            timeout: nil,
+            pollInterval: 60.0,
+            keepWatching: true,
+            onOutcome: { o in pendingEvents.withLock { $0.append(o) } },
+            bridge: pendingBridge
+        )
+        let acceptedPending = pendingSession.hideNowCapturingState()
+        #expect(acceptedPending.immediate == .axHideFailed)
+        #expect(pendingSession.lastFailureOutcome == .axHideFailed)
+        delayedWin.withLock { $0 = 0 }
+        let verifiedClear = pendingSession.hideNowCapturingState()
+        #expect(verifiedClear.priorFailure == .axHideFailed)
+        #expect(verifiedClear.immediate == .hidden)
+        #expect(verifiedClear.hiddenCount == 1)
+        #expect(pendingSession.lastFailureOutcome == nil)
+        #expect(pendingSession.lastOutcome == .hidden)
+        #expect(pendingEvents.withLock { $0.contains(.hidden) })
+        pendingSession.stop()
     }
 }

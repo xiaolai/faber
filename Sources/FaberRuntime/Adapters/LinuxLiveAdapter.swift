@@ -948,7 +948,9 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             let foregroundWindowTitle: String?
         }
         let raw = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}") else {
+        guard let start = raw.firstIndex(of: "{"),
+              let end = raw.lastIndex(of: "}"),
+              start <= end else {
             throw LiveRuntimeError.ioFailed("Linux foreground output did not contain JSON.")
         }
         let decoded = try JSONDecoder().decode(Payload.self, from: Data(raw[start...end].utf8))

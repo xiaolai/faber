@@ -1396,23 +1396,31 @@ public enum HarmonyOSWindowHider {
         return bridge.onscreenWindowCount(pid)
     }
 
+    private static func hideOnceDetailed(
+        pid: pid_t,
+        expectedIdentity: ProcessIdentity? = nil,
+        bridge: SystemBridge = .live
+    ) -> (outcome: HideOutcome, pendingVerification: Bool?) {
+        guard pid > 1, pid != bridge.currentProcessIdentifier() else { return (.invalidPID, false) }
+        let pinnedIdentity = expectedIdentity ?? bridge.processIdentity(pid)
+        guard matchesIdentity(pid: pid, expected: pinnedIdentity, bridge: bridge) else { return (.processExited, false) }
+        guard bridge.isAccessibilityTrusted() else { return (.accessibilityNotTrusted, false) }
+        guard let count = bridge.onscreenWindowCount(pid) else { return (.windowEnumerationFailed, nil) }
+        guard count > 0 else { return (.alreadyHidden, nil) }
+        guard bridge.setApplicationHidden(pid) else { return (.axHideFailed, false) }
+        // Confirm the window disappeared (with bounded re-checks for async WindowServer commits).
+        guard let afterCount = waitForWindowsCleared(pid: pid, bridge: bridge, pollInterval: 0.02) else {
+            return (.windowEnumerationFailed, true)
+        }
+        return afterCount == 0 ? (.hidden, false) : (.axHideFailed, true)
+    }
+
     public static func hideOnce(
         pid: pid_t,
         expectedIdentity: ProcessIdentity? = nil,
         bridge: SystemBridge = .live
     ) -> HideOutcome {
-        guard pid > 1, pid != bridge.currentProcessIdentifier() else { return .invalidPID }
-        let pinnedIdentity = expectedIdentity ?? bridge.processIdentity(pid)
-        guard matchesIdentity(pid: pid, expected: pinnedIdentity, bridge: bridge) else { return .processExited }
-        guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
-        guard let count = bridge.onscreenWindowCount(pid) else { return .windowEnumerationFailed }
-        guard count > 0 else { return .alreadyHidden }
-        guard bridge.setApplicationHidden(pid) else { return .axHideFailed }
-        // Confirm the window disappeared (with bounded re-checks for async WindowServer commits).
-        guard let afterCount = waitForWindowsCleared(pid: pid, bridge: bridge, pollInterval: 0.02) else {
-            return .windowEnumerationFailed
-        }
-        return afterCount == 0 ? .hidden : .axHideFailed
+        hideOnceDetailed(pid: pid, expectedIdentity: expectedIdentity, bridge: bridge).outcome
     }
 
     /// Unified lock-guarded state shared between `watchAndHide` and `WatchSession`
@@ -1736,28 +1744,35 @@ public enum HarmonyOSWindowHider {
                     }
                     return HideCheckSnapshot(priorFailure: priorFailure, immediate: .processExited, isRunning: s.0, hiddenCount: s.1)
                 }
-                let outcome = HarmonyOSWindowHider.hideOnce(
+                let detail = HarmonyOSWindowHider.hideOnceDetailed(
                     pid: pid,
                     expectedIdentity: expectedIdentity,
                     bridge: bridge
                 )
-                let after = state.withLock { s -> (Bool, Int) in
-                    if outcome == .hidden {
-                        _ = s.applyVerifiedHidden()
-                    } else if outcome.isFailure {
-                        if s.applyFailure(outcome) {
-                            shouldEmitOutcome = outcome
+                let (effectiveOutcome, isRunning, hiddenCount) = state.withLock { s -> (HideOutcome, Bool, Int) in
+                    if let pending = detail.pendingVerification {
+                        s.pendingHideVerification = pending
+                    }
+                    let effective: HideOutcome
+                    if detail.outcome == .hidden || (detail.outcome == .alreadyHidden && s.pendingHideVerification) {
+                        effective = s.applyVerifiedHidden()
+                        shouldEmitOutcome = .hidden
+                    } else if detail.outcome.isFailure {
+                        effective = detail.outcome
+                        if s.applyFailure(detail.outcome) {
+                            shouldEmitOutcome = detail.outcome
                         }
                     } else {
-                        s.applyNonFailure(outcome)
+                        effective = detail.outcome
+                        s.applyNonFailure(detail.outcome)
                     }
-                    return (s.isRunning, s.hiddenCount)
+                    return (effective, s.isRunning, s.hiddenCount)
                 }
                 snapshot = HideCheckSnapshot(
                     priorFailure: priorFailure,
-                    immediate: outcome,
-                    isRunning: after.0,
-                    hiddenCount: after.1
+                    immediate: effectiveOutcome,
+                    isRunning: isRunning,
+                    hiddenCount: hiddenCount
                 )
             }
             if let shouldEmitOutcome {

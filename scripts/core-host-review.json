@@ -1622,7 +1622,7 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182).",
     "role": "adapter",
-    "sha256": "49e99c6635226a9125a168a80f868d69a5c608f8a04b5bb3f40d89117f5cbeb7"
+    "sha256": "9c760bdfe99272c62359a145c892192db8cd1ea74ff5d3db2459dd7e6bd685fb"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; exposes throwing queryPhysicalDevices for fail-closed CoreDevice-to-hardware UDID admission discovery (#3182).",
@@ -1637,7 +1637,7 @@
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
     "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219).",
     "role": "adapter",
-    "sha256": "2d7f63dfc84813bf97d0b1dfbc6e9b9157dd2befa7add2d6b2fb6974b95e4b2c"
+    "sha256": "bc080f4320e765266f83142f0ba1ab3dd878ab202fddcedd705238d751e9c3b7"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
