@@ -354,6 +354,21 @@ public enum FaberErrorCatalog {
             )
         }
 
+        // 10c. Remote macOS login screen / screencapture display locked
+        if lower.contains("could not create image from display")
+            || lower.contains("login_screen_locked")
+            || (lower.contains("loginwindow") && (platform == .macos || lower.contains("mac"))) {
+            return FaberErrorPresentation(
+                code: "MACOS_LOGIN_SCREEN_LOCKED",
+                title: "macOS display unavailable for capture",
+                summary: "The remote Mac appears to be at the login screen (loginwindow) or lacks Screen Recording permission.",
+                remediation: "Log into a desktop user session on the remote Mac (or switch to another Mac) to enable screen capture.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+
         // 11. Default fallback with scrubbed technical details
         return FaberErrorPresentation(
             code: code.map(String.init) ?? "RUNTIME_ERROR",

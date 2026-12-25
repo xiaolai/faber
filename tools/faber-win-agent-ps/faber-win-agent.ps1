@@ -11,9 +11,10 @@
       logs
       theme <light|dark> | theme --mode <light|dark>
       open <uri-or-exe> [--args <str>]
+      launch [--exe <path>] [--app-id <aumid>] [--url <uri>] [--args <str>]
       navigate --url <uri> [--fixture <name>]
       capture [--process <name>] [--title <substr>] [--out <path>] [--stdout] [--base64] [--backend <auto|gdi|dxgi>] [--format png]
-      ax-tree [--process <name>] [--title <substr>] [--max-depth <n>]
+      ax-tree [--app <name> | --process <name>] [--title <substr>] [--max-depth <n>]
       tap --target <automationId|name|x,y> [--x <n> --y <n>] [--process <name>]
       type [--target <automationId|name>] --text <str> [--process <name>]
       key --name <key>
@@ -228,6 +229,9 @@ namespace FaberWinAgent
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
@@ -302,6 +306,61 @@ namespace FaberWinAgent
             );
         }
 
+        private static readonly HashSet<string> ConsoleWindowClasses = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ConsoleWindowClass",
+            "CASCADIA_HOSTING_WINDOW_CLASS",
+            "PseudoConsoleWindow",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "Progman",
+            "WorkerW"
+        };
+
+        private static readonly HashSet<string> ConsoleProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "powershell",
+            "pwsh",
+            "conhost",
+            "cmd",
+            "windowsterminal",
+            "openconsole",
+            "explorer"
+        };
+
+        public static bool IsConsoleOrShellWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return true;
+            try
+            {
+                var cls = new StringBuilder(256);
+                if (GetClassName(hWnd, cls, cls.Capacity) > 0)
+                {
+                    if (ConsoleWindowClasses.Contains(cls.ToString()))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != 0)
+                {
+                    var proc = Process.GetProcessById((int)pid);
+                    var pname = (proc.ProcessName ?? "").Trim();
+                    if (ConsoleProcessNames.Contains(pname))
+                    {
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
         public static IntPtr FindWindow(string processName, string titleSubstr)
         {
             string normProc = string.IsNullOrWhiteSpace(processName)
@@ -321,6 +380,7 @@ namespace FaberWinAgent
             EnumWindows((hWnd, lParam) =>
             {
                 if (!IsWindowVisible(hWnd)) return true;
+                if (normProc == null && IsConsoleOrShellWindow(hWnd)) return true;
 
                 RECT r;
                 if (!GetWindowBounds(hWnd, out r)) return true;
@@ -626,9 +686,46 @@ namespace FaberWinAgent
                 return AutomationElement.FromHandle(hWnd);
             }
             IntPtr fg = GetForegroundWindow();
-            if (fg != IntPtr.Zero)
+            if (fg != IntPtr.Zero && IsWindowVisible(fg) && !IsConsoleOrShellWindow(fg))
             {
                 try { return AutomationElement.FromHandle(fg); } catch { }
+            }
+            // Foreground is absent or a console/terminal host; enumerate visible non-console desktop windows.
+            AutomationElement bestElement = null;
+            double bestArea = -1;
+            try
+            {
+                var children = AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition);
+                for (int i = 0; i < children.Count; i++)
+                {
+                    var el = children[i];
+                    try
+                    {
+                        if (el.Current.IsOffscreen) continue;
+                        int nativeHandle = el.Current.NativeWindowHandle;
+                        if (nativeHandle != 0 && IsConsoleOrShellWindow(new IntPtr(nativeHandle))) continue;
+                        var rect = el.Current.BoundingRectangle;
+                        if (rect.IsEmpty || double.IsInfinity(rect.Width) || double.IsInfinity(rect.Height)) continue;
+                        if (rect.Width < 40 || rect.Height < 40) continue;
+                        double area = rect.Width * rect.Height;
+                        if (area > bestArea)
+                        {
+                            bestArea = area;
+                            bestElement = el;
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            if (bestElement != null)
+            {
+                return bestElement;
+            }
+            IntPtr fallback = FindWindow(null, null);
+            if (fallback != IntPtr.Zero)
+            {
+                try { return AutomationElement.FromHandle(fallback); } catch { }
             }
             return AutomationElement.RootElement;
         }
@@ -824,6 +921,75 @@ function Test-HasInteractiveDesktopSession {
         return ($null -ne $activeExplorer)
     } catch {
         return $false
+    }
+}
+
+function Test-IsGuiLaunchTarget {
+    param([string]$Target)
+    if ([string]::IsNullOrWhiteSpace($Target)) { return $false }
+    $trimmed = $Target.Trim()
+    if ($trimmed -match '\.exe("|\s|$)' -or $trimmed.ToLowerInvariant().EndsWith('.exe')) { return $true }
+    if ($trimmed -like 'shell:AppsFolder\*') { return $true }
+    if ($trimmed -match '^[A-Za-z][A-Za-z0-9+.-]*://' -and $trimmed -notmatch '^https?://') { return $true }
+    return $false
+}
+
+function Start-ProcessInInteractiveSession {
+    param(
+        [Parameter(Mandatory = $true)][string]$FilePath,
+        [string]$Arguments = ''
+    )
+    if (-not (Test-HasInteractiveDesktopSession)) {
+        throw "Cannot launch GUI executable '$FilePath' from non-interactive Session 0 without an active desktop user session (WinUI 3 / Microsoft.UI.Xaml.dll crashes with 0xc000027b in Session 0). Sign into a desktop session (Session 1+) and retry."
+    }
+
+    $taskName = "FaberLaunch_$([Guid]::NewGuid().ToString('N').Substring(0, 12))"
+    $created = $false
+    try {
+        $registered = $false
+        if (Get-Command Register-ScheduledTask -ErrorAction SilentlyContinue) {
+            try {
+                $userName = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+                $action = if ([string]::IsNullOrWhiteSpace($Arguments)) {
+                    New-ScheduledTaskAction -Execute $FilePath
+                } else {
+                    New-ScheduledTaskAction -Execute $FilePath -Argument $Arguments
+                }
+                $principal = New-ScheduledTaskPrincipal -UserId $userName -LogonType Interactive -RunLevel Limited
+                $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+                Register-ScheduledTask -TaskName $taskName -Action $action -Principal $principal -Settings $settings -Force -ErrorAction Stop | Out-Null
+                $created = $true
+                $registered = $true
+                Start-ScheduledTask -TaskName $taskName -ErrorAction Stop
+            } catch {
+                if ($created) {
+                    Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+                    $created = $false
+                }
+            }
+        }
+        if (-not $registered) {
+            $startTime = (Get-Date).AddMinutes(1).ToString('HH:mm')
+            $taskRun = if ([string]::IsNullOrWhiteSpace($Arguments)) { "`"$FilePath`"" } else { "`"$FilePath`" $Arguments" }
+            $null = schtasks /Create /TN "$taskName" /TR "$taskRun" /SC ONCE /ST "$startTime" /IT /F 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to create one-shot interactive scheduled task '$taskName' for Session 1+ launch."
+            }
+            $created = $true
+            $null = schtasks /Run /TN "$taskName" 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Failed to trigger one-shot interactive scheduled task '$taskName'."
+            }
+        }
+        Start-Sleep -Milliseconds 500
+    } finally {
+        if ($created) {
+            if (Get-Command Unregister-ScheduledTask -ErrorAction SilentlyContinue) {
+                Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+            } else {
+                $null = schtasks /Delete /TN "$taskName" /F 2>&1
+            }
+        }
     }
 }
 
@@ -1059,7 +1225,7 @@ if ($RawArgs) {
 $RawArgs = $effectiveRawArgs.ToArray()
 
 if (-not $RawArgs -or $RawArgs.Count -eq 0) {
-    Fail-Agent "Missing command. Expected: health|logs|theme|open|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
+    Fail-Agent "Missing command. Expected: health|logs|theme|open|launch|navigate|capture|ax-tree|tap|type|key|input|start|stop|version"
 }
 
 $cmd = $RawArgs[0].ToLowerInvariant()
@@ -1068,12 +1234,16 @@ if ($RawArgs.Count -gt 1) {
     $rest = $RawArgs[1..($RawArgs.Count - 1)]
 }
 
-$session1Commands = @('capture', 'ax-tree', 'open', 'navigate', 'tap', 'type', 'key', 'input', 'theme')
+$session1Commands = @('capture', 'ax-tree', 'open', 'launch', 'navigate', 'tap', 'type', 'key', 'input', 'theme')
 if (-not $noSessionBridge -and ($cmd -in $session1Commands)) {
     try {
         $currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-        if ($currentSessionId -eq 0 -and (Test-HasInteractiveDesktopSession)) {
-            Invoke-Session1Bridge -ForwardArgs $RawArgs
+        if ($currentSessionId -eq 0) {
+            if (Test-HasInteractiveDesktopSession) {
+                Invoke-Session1Bridge -ForwardArgs $RawArgs
+            } elseif ($cmd -in @('open', 'launch', 'navigate')) {
+                Fail-Agent "Cannot launch GUI app from Session 0 because no interactive desktop session (Session 1+) is active (WinUI 3 / Microsoft.UI.Xaml.dll crashes with 0xc000027b in Session 0). Log into Windows desktop and retry."
+            }
         }
     } catch {
         Fail-Agent $_.Exception.Message
@@ -1149,9 +1319,13 @@ try {
             exit 0
         }
 
-        { $_ -in @('open', 'navigate') } {
+        { $_ -in @('open', 'launch', 'navigate') } {
             $parsed = Parse-Options $rest
-            $target = if ($parsed.Options.ContainsKey('url')) {
+            $target = if ($parsed.Options.ContainsKey('exe')) {
+                [string]$parsed.Options['exe']
+            } elseif ($parsed.Options.ContainsKey('app-id')) {
+                'shell:AppsFolder\' + [string]$parsed.Options['app-id']
+            } elseif ($parsed.Options.ContainsKey('url')) {
                 [string]$parsed.Options['url']
             } elseif ($parsed.Positional.Count -gt 0) {
                 $parsed.Positional[0]
@@ -1161,13 +1335,21 @@ try {
             if ([string]::IsNullOrWhiteSpace($target)) {
                 Fail-Agent "Missing target URI or executable for '$cmd'."
             }
-            if ($target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+            $launchArgs = if ($parsed.Options.ContainsKey('args')) { [string]$parsed.Options['args'] } else { '' }
+            $currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+            if ($currentSessionId -eq 0 -and (Test-IsGuiLaunchTarget $target)) {
+                if ($target -like 'shell:AppsFolder\*') {
+                    Start-ProcessInInteractiveSession -FilePath 'explorer.exe' -Arguments $target
+                } else {
+                    Start-ProcessInInteractiveSession -FilePath $target -Arguments $launchArgs
+                }
+            } elseif ($target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
                 Start-Process -FilePath $target
             } elseif ($target -like 'shell:AppsFolder\*') {
                 Start-Process -FilePath 'explorer.exe' -ArgumentList $target
             } else {
-                if ($parsed.Options.ContainsKey('args')) {
-                    Start-Process -FilePath $target -ArgumentList ([string]$parsed.Options['args'])
+                if (-not [string]::IsNullOrWhiteSpace($launchArgs)) {
+                    Start-Process -FilePath $target -ArgumentList $launchArgs
                 } else {
                     Start-Process -FilePath $target
                 }
@@ -1214,7 +1396,13 @@ try {
         'ax-tree' {
             $parsed = Parse-Options $rest
             Ensure-NativeBridge
-            $procName = if ($parsed.Options.ContainsKey('process')) { [string]$parsed.Options['process'] } else { $null }
+            $procName = if ($parsed.Options.ContainsKey('process')) {
+                [string]$parsed.Options['process']
+            } elseif ($parsed.Options.ContainsKey('app')) {
+                [string]$parsed.Options['app']
+            } else {
+                $null
+            }
             $titleSub = if ($parsed.Options.ContainsKey('title')) { [string]$parsed.Options['title'] } else { $null }
             $maxDepth = if ($parsed.Options.ContainsKey('max-depth')) { [int]$parsed.Options['max-depth'] } else { 8 }
             $tree = [FaberWinAgent.NativeBridge]::BuildAxTree($procName, $titleSub, $maxDepth)
@@ -1427,7 +1615,13 @@ try {
                             $res = [ordered]@{ ok = $true; format = 'png'; bytes = $bytes.Length; base64 = [Convert]::ToBase64String($bytes) }
                         }
                         'ax-tree' {
-                            $pName = if ($params -and $params.process) { [string]$params.process } else { $null }
+                            $pName = if ($params -and $params.process) {
+                                [string]$params.process
+                            } elseif ($params -and $params.app) {
+                                [string]$params.app
+                            } else {
+                                $null
+                            }
                             $tSub = if ($params -and $params.title) { [string]$params.title } else { $null }
                             $depth = if ($params -and $params.maxDepth) { [int]$params.maxDepth } else { 8 }
                             $res = [FaberWinAgent.NativeBridge]::BuildAxTree($pName, $tSub, $depth)

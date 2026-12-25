@@ -257,10 +257,14 @@ public struct OnboardingService: Sendable {
             let stepStatus: OnboardingStepStatus = pairingReport.attestationStatus == AttestationStatus.verifiedRemote.rawValue
                 ? .completed
                 : .partial
+            let preservedNote: String = {
+                guard let preserved = pairingReport.preservedPlatforms, !preserved.isEmpty else { return "" }
+                return "; preserved local_native: \(preserved.joined(separator: ", "))"
+            }()
             state.setStep(.lanRunners, OnboardingStepState(
                 status: stepStatus,
                 completedAt: stepStatus == .completed ? report.checkedAt : nil,
-                summary: "Paired '\(pairingReport.host)' (\(pairingReport.pairedPlatforms.joined(separator: ", "))) as \(pairingReport.attestationStatus).",
+                summary: "Paired '\(pairingReport.host)' (\(pairingReport.pairedPlatforms.joined(separator: ", "))\(preservedNote)) as \(pairingReport.attestationStatus).",
                 pairedCount: report.layers?.lanRunnersAndHelpers?.configured
             ))
             try OnboardingStateStore.save(state, paths: paths)
@@ -271,7 +275,12 @@ public struct OnboardingService: Sendable {
             if pairingReport.dryRun {
                 summaryPrefix = "LAN pairing preview for \(pairingReport.host)"
             } else if pairingReport.ok {
-                summaryPrefix = "Paired LAN runner \(pairingReport.host) (\(pairingReport.attestationStatus))"
+                if let preserved = pairingReport.preservedPlatforms, !preserved.isEmpty {
+                    let activeList = (pairingReport.activatedPlatforms ?? []).joined(separator: ", ")
+                    summaryPrefix = "Paired LAN runner \(pairingReport.host) (\(pairingReport.attestationStatus); activated: \(activeList.isEmpty ? "none" : activeList); preserved local_native: \(preserved.joined(separator: ", ")))"
+                } else {
+                    summaryPrefix = "Paired LAN runner \(pairingReport.host) (\(pairingReport.attestationStatus))"
+                }
             } else {
                 summaryPrefix = "LAN pairing failed for \(pairingReport.host)"
             }

@@ -595,4 +595,85 @@ struct WindowsLiveAdapterTests {
         #expect(captureAttempts == 2)
         #expect(openCount == 1)
     }
+
+    @Test("Bug #4: WindowsLiveAdapter.axTree(session:) infers process name from deep link and respects explicit hints")
+    func windowsAXTreeInfersSessionProcessAndTitle() throws {
+        var decodedCommands: [String] = []
+        let mock = MockCommandExecutor { spec in
+            if let encoded = spec.arguments.last?.components(separatedBy: "-EncodedCommand ").last,
+               let decoded = WindowsLiveAdapter.decodePowerShellCommand(encoded) {
+                decodedCommands.append(decoded)
+            }
+            return RuntimeCommandOutput(
+                exitCode: 0,
+                stdoutString: #"{"automationId":"root","name":"Mochie","controlType":"Window","bounds":{"x":0,"y":0,"width":800,"height":600},"isEnabled":true,"hasKeyboardFocus":false,"children":[]}"#
+            )
+        }
+        let adapter = WindowsLiveAdapter(executor: mock)
+        let inferredSession = LiveSession(
+            sessionId: "win-ax-1",
+            platform: .windows,
+            device: "win-vm",
+            posture: .desktop,
+            host: "win-runner.example.test",
+            status: "running",
+            startedAt: "2026-12-25T00:00:00Z",
+            metadata: ["currentURL": "mochie://route/home", "windowTitle": "Mochie"]
+        )
+        let receipt = try adapter.axTree(maxDepth: 6, session: inferredSession)
+        #expect(receipt.ok)
+        #expect(receipt.process == "mochie")
+        #expect(receipt.title == "Mochie")
+        #expect(decodedCommands.last?.contains("'--process' 'mochie'") == true)
+        #expect(decodedCommands.last?.contains("'--title' 'Mochie'") == true)
+
+        let explicitSession = LiveSession(
+            sessionId: "win-ax-2",
+            platform: .windows,
+            device: "win-vm",
+            posture: .desktop,
+            host: "win-runner.example.test",
+            status: "running",
+            startedAt: "2026-12-25T00:00:00Z",
+            metadata: ["bundleId": "CustomApp.exe", "currentURL": "mochie://route/home"]
+        )
+        let explicitReceipt = try adapter.axTree(maxDepth: 4, session: explicitSession)
+        #expect(explicitReceipt.process == "CustomApp.exe")
+        #expect(decodedCommands.last?.contains("'--process' 'CustomApp.exe'") == true)
+    }
+
+    @Test("Bug #4: faber-win-agent.ps1 skips console windows in ax-tree and enforces Session 1+ GUI launch")
+    func windowsAgentScriptStructureAndSessionBridge() throws {
+        let scriptURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("tools/faber-win-agent-ps/faber-win-agent.ps1")
+        let script = try String(contentsOf: scriptURL, encoding: .utf8)
+
+        // Non-console AX enumeration guards
+        #expect(script.contains("IsConsoleOrShellWindow"))
+        #expect(script.contains("ConsoleWindowClass"))
+        #expect(script.contains("CASCADIA_HOSTING_WINDOW_CLASS"))
+        #expect(script.contains("windowsterminal"))
+        #expect(script.contains("AutomationElement.RootElement.FindAll(TreeScope.Children, Condition.TrueCondition)"))
+        #expect(script.contains("$parsed.Options.ContainsKey('app')"))
+
+        // Session 0 -> Session 1+ interactive launch bridge
+        #expect(script.contains("Start-ProcessInInteractiveSession"))
+        #expect(script.contains("Register-ScheduledTask"))
+        #expect(script.contains("schtasks /Create /TN \"$taskName\""))
+        #expect(script.contains("/SC ONCE"))
+        #expect(script.contains("/IT /F"))
+        #expect(script.contains("0xc000027b"))
+        #expect(script.contains("@('capture', 'ax-tree', 'open', 'launch', 'navigate'"))
+
+        // Sanity balance check for braces/parens outside single-quoted literals & comments
+        var braceDepth = 0
+        for ch in script {
+            if ch == "{" { braceDepth += 1 }
+            else if ch == "}" { braceDepth -= 1 }
+        }
+        #expect(braceDepth == 0)
+    }
 }

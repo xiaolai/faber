@@ -193,6 +193,33 @@ public struct WindowsLiveAdapter: LiveSurfaceAdapter {
         return try Self.parseHealthJSON(out.stdout)
     }
 
+    /// Queries `faber-win-agent.ps1 ax-tree` using target process/title hints from `session`
+    /// (falling back to the deep-link URL scheme when `bundleId`/`process` are omitted).
+    public func axTree(
+        process: String? = nil,
+        title: String? = nil,
+        maxDepth: Int? = nil,
+        session: LiveSession?
+    ) throws -> WindowsAXTreeReceipt {
+        let conn = try connectionParams(from: session)
+        let explicitProcess = (process ?? session?.metadata["bundleId"] ?? session?.metadata["process"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedProcess: String? = (explicitProcess?.isEmpty == false)
+            ? explicitProcess
+            : Self.inferredProcessName(fromDeepLink: session?.metadata["currentURL"])
+        let rawTitle = (title ?? session?.metadata["windowTitle"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle: String? = (rawTitle?.isEmpty == false) ? rawTitle : nil
+        return try axTree(
+            process: resolvedProcess,
+            title: resolvedTitle,
+            maxDepth: maxDepth,
+            host: conn.host,
+            port: conn.port,
+            proxyJump: conn.proxyJump
+        )
+    }
+
     /// Queries `faber-win-agent.ps1 ax-tree` and decodes the structured `WindowsAXNode` tree.
     public func axTree(
         process: String? = nil,

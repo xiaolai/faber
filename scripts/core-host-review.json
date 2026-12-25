@@ -112,7 +112,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors via MobileDeviceSelector before GuestScheduler admission, passes pre-stop session context to reconcileLiveStop, and renders receipts (#3182).",
     "role": "adapter",
-    "sha256": "1b17d4b6cef1e49c05cc2c432965f2fed07158b3467b8f345338ad39518bbf90"
+    "sha256": "7870268d4917e4d3eaf905fa76026657ad0d9733c7b3ceac8b0e92e955895ede"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
@@ -462,7 +462,7 @@
   "Sources/FaberDaemonCore/DoctorLayerProbes.swift": {
     "reason": "Read-only 5-layer doctor probes reusing AIProviderStore/AIProviderScanner for optional Layer 4, SSH remote-runner probe seam, safe --fix actions, and redacted bundle writer.",
     "role": "adapter",
-    "sha256": "39fe944d29ef1a3759a7691e45145c6c6d442ea28a40deb678c81bf1bda6fc1d"
+    "sha256": "8cd22e5c36f18f0d9e1f85c0e06619a7a976687b9d7a0936beed35c86186f4a2"
   },
   "Sources/FaberDaemonCore/ExportSheetPilot.swift": {
     "reason": "Native sheet interaction and artifact reads using Rust fixture validation, identity and cleanup authority.",
@@ -552,7 +552,7 @@
   "Sources/FaberDaemonCore/OnboardingService.swift": {
     "reason": "Atomic 0600 OnboardingStateStore and OnboardingService delegating probing directly to RuntimeDoctor.diagnose (zero duplicate probes).",
     "role": "adapter",
-    "sha256": "efc14b72071ea7c0c15ed1475b02623186b49c87c3356e4a534e2f01e5f5a02f"
+    "sha256": "ba3eac8b8a3a8826205ab23d07d3c7a73b99df77ba3424e28b26c3f909811db8"
   },
   "Sources/FaberDaemonCore/ParityComparison.swift": {
     "reason": "Groups measured DOM keys and formats CSS and control hints. Rust supplies group admission, pair comparability, lane selection, geometry, style and change predicates.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
     "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and VNC/RDP/VeNCrypt/AppleDH/SSH tunnel errors into user-facing presentations (#3096).",
     "role": "presentation",
-    "sha256": "19fe71d822c09f408bfe978d7839a6344ee5d26f1057b18b089ffa40bbfd9db4"
+    "sha256": "b5fa8cae8a8e978a9a884a897e2547dff6df8137c9e97e0cc4ab5607016e7a5f"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
     "reason": "File locking, JSONL and timestamp codecs, native file rotation and reads. Rust supplies duration, rotation, ordering, filtering and stderr bounds.",
@@ -1647,7 +1647,7 @@
   "Sources/FaberRuntime/Adapters/MacOSLiveAdapter.swift": {
     "reason": "Native VM, SSH and opted-in window effects. Rust admits the isolated or explicit host execution lane. Uses canonical FaberRemediation command.",
     "role": "adapter",
-    "sha256": "a242e54e649f53af1f46e65563faa35bdbb2430a27b3d1217bf1dbe523a01572"
+    "sha256": "1ab18c5b5c9ad32f696add4659bcbb8c28e434ccacaff07a9d2cfdf72b700367"
   },
   "Sources/FaberRuntime/Adapters/WebLiveAdapter.swift": {
     "reason": "Playwright Web adapter distinguishing remote_url (local browser against remote LAN URL) from remote_browser (SSH) (#3074).",
@@ -1657,7 +1657,7 @@
   "Sources/FaberRuntime/Adapters/WindowsLiveAdapter.swift": {
     "reason": "QEMU and guest agent observations and commands. Rust checks agent proof, host isolation and reuse. Tags private guest invocations for redacted failures and transports Windows lifecycle replies through Rust driver checks. Uses canonical FaberRemediation command.",
     "role": "adapter",
-    "sha256": "0908789a09928aaee04d377b6e3067f706549cce81a1b0dc98763092ace65cea"
+    "sha256": "07257e12a25792f56b862a18bd26c498926645ff2dca5e489d55ca3a0ab65c3e"
   },
   "Sources/FaberRuntime/BehavioralParityHarness.swift": {
     "reason": "Loads behavioral parity fixtures, validates crosswalk contract IDs, and delegates verdict/coverage math to core/ffi T2 kernels and LiveFlowRunner.",
@@ -1667,7 +1667,7 @@
   "Sources/FaberRuntime/CaptureMatrixRunner.swift": {
     "reason": "Collects device frames and writes artifacts using Rust matrix, evidence and persistence decisions. Propagates failed writes.",
     "role": "adapter",
-    "sha256": "14aa787efe27789048115a470597d2d9ac4b8751e141d059740badeefb3cf111"
+    "sha256": "4cfba988f44c1bdb7328fa0c0a428026aa121b986d6efa932de265b9a1407167"
   },
   "Sources/FaberRuntime/Discovery/BonjourPeerBrowser.swift": {
     "reason": "Read-only Network.framework NWBrowser wrapper discovering _ssh._tcp and _rfb._tcp LAN peers with mockable protocol and zero auto-connects.",
@@ -1682,7 +1682,7 @@
   "Sources/FaberRuntime/Discovery/RemotePairingService.swift": {
     "reason": "Batched BatchMode SSH capability prober, optional warm guest helper installer/verifier (macOS/Windows/mobile), and atomic 0600 runners.json pairing service.",
     "role": "adapter",
-    "sha256": "047dd6a5f2f9f3f4556add591b9aee9d278798398b955f7ab92ab1e1cbb8b15e"
+    "sha256": "0e0fbd99215c2a12e0b630b2467c89d292c1435ca4fcadabdcd0e0e82dadc162"
   },
   "Sources/FaberRuntime/Discovery/SSHConfigParser.swift": {
     "reason": "Non-intrusive OpenSSH config alias parser skipping wildcards and Match blocks without reading or exposing IdentityFile or private key material.",
@@ -1767,17 +1767,17 @@
   "Sources/FaberRuntime/LiveFlowRunner.swift": {
     "reason": "Executes native input and capture steps, requiring real UI observation (observedLayout/layout) instead of posture-table lookup for layout assertions.",
     "role": "adapter",
-    "sha256": "72fa6ab93582b42b4ac07edd225a61d6dc33d6870b2928d91c3fa5d91c92aabe"
+    "sha256": "c90479fe7cfb1c884d1542a45802171e9f5bb6983457a12eacaba6c9d93e869f"
   },
   "Sources/FaberRuntime/LiveRunnerRegistry.swift": {
     "reason": "Adapter registry; detaches bare_metal_ssh and physical mobile sessions (including sole physical iPhones) without invoking shutdown/stop commands (#3182).",
     "role": "adapter",
-    "sha256": "fe3a0c58f6d80f8be7cf3d663b2239a4c45a094e87266ce8a8db5f4a2d5fc8d3"
+    "sha256": "d6fa1d3d5ccbcdfc4411ce64ce9430cc83d3bf7a65a1cc5d74e09615f2dae408"
   },
   "Sources/FaberRuntime/LiveSessionManager.swift": {
     "reason": "Session store forwarding machinesConfigURL to LinuxLiveAdapter (#3182).",
     "role": "adapter",
-    "sha256": "fd7e5f8ad6fbf1460ca78c3d7d3b1d05d2ac52237a58c1bc044c71cc7a2bf308"
+    "sha256": "160d0e7885fe40932d5424fb1d8b1430e984f15781dd7789b23390ee321515b1"
   },
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and clears sticky allowHostWindow whenever a request passes allowHostWindow: false.",
@@ -1802,7 +1802,7 @@
   "Sources/FaberRuntime/MachinesRegistry.swift": {
     "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, vncPort/rdpPort bounds checking, physical device discovery, and reachability probing (#3096).",
     "role": "adapter",
-    "sha256": "7eee306be2bdc96055bc6224db0cc705ac27aa3b9e79460d754b407271cfe00a"
+    "sha256": "814c40d09cd44cdee8b778eaaedfa321b792a3468920a9607da4235441f609a0"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",
@@ -1902,7 +1902,7 @@
   "Sources/FaberRuntime/RunnerProfileRegistry.swift": {
     "reason": "Parses local JSON and SSH connection syntax. Rust supplies VM defaults, effective enablement and explicit versus configured host and device precedence.",
     "role": "adapter",
-    "sha256": "8ee87539af0b317a6c591d70d792f1ccbfc5d8b3f022a48291b5b098bb386cb6"
+    "sha256": "8b1cf238b6334d93b945cecbba33e26d199d33b11f2222094f70749e0e70c81d"
   },
   "Sources/FaberRuntime/RuntimeCapability.swift": {
     "reason": "Describes runtime capability values across the host boundary.",

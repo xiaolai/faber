@@ -238,6 +238,274 @@ enum LiveSubcommand: Equatable, Sendable {
     case errors(platform: LivePlatform?, limit: Int, clear: Bool, json: Bool)
 }
 
+// MARK: - Daemon RPC Bridge (Bug #7: avoid writer.lock refusals when faberd is running)
+
+protocol LiveDaemonRPCClient: Sendable {
+    func isAvailable() -> Bool
+    func listSessions(platform: FaberPlatform) throws -> [DaemonSessionSummary]
+    func call(_ method: String, params: JSONValue?) throws -> JSONValue
+}
+
+struct DefaultLiveDaemonRPCClient: LiveDaemonRPCClient {
+    let paths: DaemonPaths
+    let timeout: TimeInterval
+
+    init(paths: DaemonPaths = DaemonPaths.fromEnvironment(), timeout: TimeInterval = 30.0) {
+        self.paths = paths
+        self.timeout = timeout
+    }
+
+    func isAvailable() -> Bool {
+        guard FileManager.default.fileExists(atPath: paths.controlURL.path) else {
+            return false
+        }
+        let client = FaberDaemonClient(paths: paths, timeout: 0.75)
+        return (try? client.call("daemon.health", autoLaunch: false)) != nil
+    }
+
+    func listSessions(platform: FaberPlatform) throws -> [DaemonSessionSummary] {
+        struct Envelope: Decodable { let sessions: [DaemonSessionSummary] }
+        let client = FaberDaemonClient(paths: paths, timeout: timeout)
+        return try client.call(
+            "session.list",
+            params: .object(["platform": .string(platform.rawValue)]),
+            autoLaunch: false
+        ).decode(Envelope.self).sessions
+    }
+
+    func call(_ method: String, params: JSONValue?) throws -> JSONValue {
+        let client = FaberDaemonClient(paths: paths, timeout: timeout)
+        return try client.call(method, params: params, autoLaunch: false)
+    }
+}
+
+enum LiveDaemonRouter {
+    static func isWriterLockHeld(sessionsFileURL: URL) -> Bool {
+        let writerLock = sessionsFileURL.deletingLastPathComponent()
+            .appendingPathComponent("faber.db.writer.lock", isDirectory: false)
+        return FaberProcessLeases.isLeaseHeldByOtherProcess(at: writerLock)
+    }
+
+    static func resolveSession(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        device: String?,
+        host: String?
+    ) throws -> DaemonSessionSummary {
+        let faberPlatform = PlatformCapabilityMetadata.descriptor(for: platform).faberPlatform
+        let all = try client.listSessions(platform: faberPlatform)
+        let normHost = LiveSessionStore.normalizedOptional(host)
+        let normDevice = LiveSessionStore.normalizedOptional(device)
+        let matches = all.filter { session in
+            guard session.platform == faberPlatform.rawValue else { return false }
+            if let normDevice, let dev = session.device, !dev.isEmpty, dev != normDevice {
+                return false
+            }
+            if let normHost, normHost != "local", let h = session.host, !h.isEmpty, h != normHost {
+                return false
+            }
+            return true
+        }
+        guard let selected = matches.first else {
+            throw CLIError.runtime(
+                "No active faberd session found for '\(platform.rawValue)'. Start one via 'faber target up --platform \(platform.rawValue)' (direct live-sessions.json writes are disabled while faberd holds writer.lock)."
+            )
+        }
+        return selected
+    }
+
+    static func resolveSnapshot(
+        client: any LiveDaemonRPCClient,
+        session: DaemonSessionSummary
+    ) throws -> String {
+        if let snap = session.snapshot, !snap.isEmpty {
+            return snap
+        }
+        let raw = try client.call(
+            "inspect",
+            params: .object([
+                "session": .string(session.session),
+                "epoch": .unsigned(session.epoch),
+                "includeImage": .bool(false),
+                "timeoutMs": .integer(10_000),
+            ])
+        )
+        let obs = try raw.decode(InspectObservation.self)
+        return obs.snapshot
+    }
+
+    static func performRoute(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        routeId: String,
+        theme: LiveTheme?,
+        fixture: String?,
+        device: String?,
+        host: String?
+    ) throws -> LiveActionReceipt {
+        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        var params: [String: JSONValue] = [
+            "session": .string(session.session),
+            "routeId": .string(routeId),
+        ]
+        if let theme { params["theme"] = .string(theme.rawValue) }
+        if let fixture = LiveSessionStore.normalizedOptional(fixture) { params["fixture"] = .string(fixture) }
+        let response = try client.call("target.set", params: .object(params))
+        var status = "settled"
+        if case .object(let root) = response,
+           case .object(let bySession)? = root["resultsBySession"],
+           case .object(let item)? = bySession[session.session],
+           case .string(let s)? = item["status"] {
+            status = s
+        }
+        return LiveActionReceipt(
+            ok: true,
+            platform: platform,
+            sessionId: session.session,
+            action: "navigate",
+            detail: "Routed \(platform.rawValue) daemon session '\(session.session)' to '\(routeId)' via faberd (status=\(status)).",
+            commands: ["faberd:target.set"]
+        )
+    }
+
+    static func performPosture(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        state: DevicePosture,
+        device: String?,
+        host: String?
+    ) throws -> LiveActionReceipt {
+        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        _ = try client.call(
+            "target.set",
+            params: .object([
+                "session": .string(session.session),
+                "posture": .string(state.rawValue),
+            ])
+        )
+        return LiveActionReceipt(
+            ok: true,
+            platform: platform,
+            sessionId: session.session,
+            action: "posture",
+            detail: "Updated posture of \(platform.rawValue) daemon session '\(session.session)' to '\(state.rawValue)' via faberd.",
+            commands: ["faberd:target.set"]
+        )
+    }
+
+    static func performAction(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        action: LiveInputAction,
+        device: String?,
+        host: String?
+    ) throws -> LiveActionReceipt {
+        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        let snapshot = try resolveSnapshot(client: client, session: session)
+        let rpcAction: ActRequest.Action
+        switch action {
+        case .tap(let x, let y, let target):
+            if let cleanTarget = LiveSessionStore.normalizedOptional(target) {
+                rpcAction = try ActRequest.Action(op: .tap, target: cleanTarget)
+            } else if let x, let y {
+                rpcAction = try ActRequest.Action(op: .tap, xy: [x, y])
+            } else {
+                throw CLIError.usage("tap requires --target or numeric --x and --y.")
+            }
+        case .type(let text, let target):
+            rpcAction = try ActRequest.Action(op: .type, target: LiveSessionStore.normalizedOptional(target), text: text)
+        case .key(let name):
+            rpcAction = try ActRequest.Action(op: .key, key: name)
+        case .swipe(let x1, let y1, let x2, let y2, let durationMs):
+            rpcAction = try ActRequest.Action(
+                op: .swipe,
+                xy: [x1, y1],
+                endXY: [x2, y2],
+                durationMs: durationMs.map { UInt(max(0, $0)) }
+            )
+        case .wait(let ms):
+            rpcAction = try ActRequest.Action(op: .wait, durationMs: UInt(max(0, ms)))
+        case .posture(let state):
+            return try performPosture(client: client, platform: platform, state: state, device: device, host: host)
+        }
+        let actRequest = try ActRequest(
+            session: session.session,
+            epoch: session.epoch,
+            snapshot: snapshot,
+            actionId: UUID().uuidString,
+            action: rpcAction,
+            timeoutMs: 10_000,
+            thenInspect: false
+        )
+        let raw = try client.call("act", params: try JSONValue(encoding: actRequest))
+        let receipt = try raw.decode(ActReceipt.self)
+        return LiveActionReceipt(
+            ok: receipt.effect != .failed,
+            platform: platform,
+            sessionId: session.session,
+            action: action.actionName,
+            detail: "Executed '\(action.actionName)' on daemon session '\(session.session)' via faberd (dispatch=\(receipt.dispatch.rawValue), effect=\(receipt.effect.rawValue)).",
+            commands: ["faberd:act"]
+        )
+    }
+
+    static func performAXTree(
+        client: any LiveDaemonRPCClient,
+        platform: LivePlatform,
+        maxDepth: Int?,
+        device: String?,
+        host: String?
+    ) throws -> LiveAXTreeReceipt {
+        let session = try resolveSession(client: client, platform: platform, device: device, host: host)
+        var params: [String: JSONValue] = [
+            "session": .string(session.session),
+            "epoch": .unsigned(session.epoch),
+            "includeImage": .bool(false),
+            "timeoutMs": .integer(10_000),
+        ]
+        if let maxDepth, maxDepth > 0 {
+            params["depth"] = .integer(Int64(maxDepth))
+        }
+        let raw = try client.call("inspect", params: .object(params))
+        let obs = try raw.decode(InspectObservation.self)
+        let children = obs.nodes.map { node in
+            LiveAXNode(
+                automationId: node.nativeId ?? node.ref ?? "",
+                name: node.name,
+                controlType: node.role,
+                bounds: LiveAXBounds(
+                    x: Int(node.bounds.x.rounded()),
+                    y: Int(node.bounds.y.rounded()),
+                    width: Int(node.bounds.width.rounded()),
+                    height: Int(node.bounds.height.rounded())
+                ),
+                isEnabled: node.enabled,
+                hasKeyboardFocus: false,
+                toggleState: node.toggleState,
+                children: []
+            )
+        }
+        let root = LiveAXNode(
+            automationId: session.targetId,
+            name: obs.routeObserved ?? session.routeId ?? session.targetId,
+            controlType: "root",
+            bounds: LiveAXBounds(x: 0, y: 0, width: 0, height: 0),
+            isEnabled: true,
+            hasKeyboardFocus: false,
+            children: children
+        )
+        return LiveAXTreeReceipt(
+            ok: true,
+            platform: platform,
+            host: session.host ?? "faberd",
+            process: session.targetId,
+            title: session.routeId,
+            tree: root,
+            commands: ["faberd:inspect"]
+        )
+    }
+}
+
 // MARK: - Live Command Handlers
 
 enum LiveCommands {
@@ -270,8 +538,25 @@ enum LiveCommands {
         return (file, try RouteManifest.load(from: file))
     }
 
-    static func run(_ subcommand: LiveSubcommand) throws -> CLIOutput {
-        let manager = LiveSessionManager()
+    static func run(
+        _ subcommand: LiveSubcommand,
+        manager: LiveSessionManager = LiveSessionManager(),
+        daemonClient injectedDaemonClient: (any LiveDaemonRPCClient)? = nil
+    ) throws -> CLIOutput {
+        let daemonClient: any LiveDaemonRPCClient = injectedDaemonClient ?? DefaultLiveDaemonRPCClient()
+        let writerLocked = LiveDaemonRouter.isWriterLockHeld(sessionsFileURL: manager.sessionsFileURL)
+        func isDaemonActive() -> Bool {
+            daemonClient.isAvailable()
+        }
+        func requireDaemonOrStandalone() throws -> Bool {
+            if isDaemonActive() { return true }
+            if writerLocked {
+                throw CLIError.runtime(
+                    "faberd holds writer.lock but did not respond on control socket; refusing direct live-sessions.json write."
+                )
+            }
+            return false
+        }
 
         switch subcommand {
         case .open(let repoPath, let webBaseURL, let bundleId, let routeId, let theme, let fixture, let posture, let host, let platforms, let allowHostWindow, let json):
@@ -525,6 +810,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performRoute(
+                    client: daemonClient, platform: platform, routeId: routeId,
+                    theme: theme, fixture: fixture, device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let (document, manifest) = try routeDocument(at: repoPath)
             let receipt = try manager.navigate(
                 manifest: manifest,
@@ -545,6 +840,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .tap(let platform, let x, let y, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performAction(
+                    client: daemonClient, platform: platform, action: .tap(x: x, y: y, target: target),
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .tap(x: x, y: y, target: target),
@@ -560,6 +865,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .typeText(let platform, let text, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performAction(
+                    client: daemonClient, platform: platform, action: .type(text: text, target: target),
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .type(text: text, target: target),
@@ -575,6 +890,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .key(let platform, let name, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performAction(
+                    client: daemonClient, platform: platform, action: .key(name: name),
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .key(name: name),
@@ -590,6 +915,17 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .swipe(let platform, let x1, let y1, let x2, let y2, let durationMs, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performAction(
+                    client: daemonClient, platform: platform,
+                    action: .swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs),
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs),
@@ -605,6 +941,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .wait(let platform, let milliseconds, let device, let host, let port, let proxyJump, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performAction(
+                    client: daemonClient, platform: platform, action: .wait(durationMs: milliseconds),
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .wait(durationMs: milliseconds),
@@ -619,6 +965,16 @@ enum LiveCommands {
             return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
 
         case .posture(let platform, let state, let device, let host, let json):
+            if try requireDaemonOrStandalone() {
+                let receipt = try LiveDaemonRouter.performPosture(
+                    client: daemonClient, platform: platform, state: state,
+                    device: device, host: host
+                )
+                if json {
+                    return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+                }
+                return CLIOutput(stdout: "\(receipt.detail)\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
+            }
             let receipt = try manager.input(
                 platform: platform,
                 action: .posture(state),
@@ -712,17 +1068,25 @@ enum LiveCommands {
             )
 
         case .axTree(let platform, let process, let title, let maxDepth, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
-            let receipt = try manager.axTree(
-                platform: platform,
-                process: process,
-                title: title,
-                maxDepth: maxDepth,
-                host: host,
-                device: device,
-                port: port,
-                proxyJump: proxyJump,
-                allowHostWindow: allowHostWindow
-            )
+            let receipt: LiveAXTreeReceipt
+            if isDaemonActive() {
+                receipt = try LiveDaemonRouter.performAXTree(
+                    client: daemonClient, platform: platform, maxDepth: maxDepth,
+                    device: device, host: host
+                )
+            } else {
+                receipt = try manager.axTree(
+                    platform: platform,
+                    process: process,
+                    title: title,
+                    maxDepth: maxDepth,
+                    host: host,
+                    device: device,
+                    port: port,
+                    proxyJump: proxyJump,
+                    allowHostWindow: allowHostWindow
+                )
+            }
             if json {
                 return CLIOutput(stdout: try CLIRunner.encodeJSON(receipt) + "\n", stderr: "", exitCode: receipt.ok ? 0 : 1)
             }

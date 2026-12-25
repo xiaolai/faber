@@ -396,6 +396,7 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
         lastPairedAt: String? = nil,
         remoteOS: String? = nil,
         helperVersion: String? = nil,
+        preserveLocalNative: Bool = false,
         at configURL: URL = defaultConfigURL
     ) throws -> RunnerProfileRegistry {
         let resolvedURL = configURL.standardizedFileURL
@@ -471,8 +472,10 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
                                 notes: notes
                             ))
                         }
-                        cfg.activeMode = (enabled ?? true) ? .lanSSH : MachineConnectionMode.defaultMode(for: faberPlatform)
-                        cfg.selectedMachineId = machineID
+                        if !(preserveLocalNative && cfg.activeMode == .localNative) {
+                            cfg.activeMode = (enabled ?? true) ? .lanSSH : MachineConnectionMode.defaultMode(for: faberPlatform)
+                            cfg.selectedMachineId = machineID
+                        }
                     } else {
                         cfg.activeMode = MachineConnectionMode.defaultMode(for: faberPlatform)
                         cfg.selectedMachineId = nil
@@ -547,6 +550,9 @@ public struct RunnerProfileRegistry: Equatable, Sendable {
             }
 
             let current = existing.profile(for: platform)
+            if preserveLocalNative && current.transport == .local && ![.macos, .windows, .linux].contains(platform) {
+                return existing
+            }
             let nextHost: String?
             if let host {
                 let trimmed = host.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -103,6 +103,8 @@ public struct RemotePairingReport: Codable, Equatable, Sendable {
     public let dryRun: Bool
     public let capabilities: RemoteCapabilities?
     public let pairedPlatforms: [String]
+    public let activatedPlatforms: [String]?
+    public let preservedPlatforms: [String]?
     public let helperResults: [HelperInstallResult]
     public let runnersConfigPath: String?
     public let attestationStatus: String
@@ -119,6 +121,8 @@ public struct RemotePairingReport: Codable, Equatable, Sendable {
         dryRun: Bool,
         capabilities: RemoteCapabilities? = nil,
         pairedPlatforms: [String] = [],
+        activatedPlatforms: [String]? = nil,
+        preservedPlatforms: [String]? = nil,
         helperResults: [HelperInstallResult] = [],
         runnersConfigPath: String? = nil,
         attestationStatus: String,
@@ -134,6 +138,8 @@ public struct RemotePairingReport: Codable, Equatable, Sendable {
         self.dryRun = dryRun
         self.capabilities = capabilities
         self.pairedPlatforms = pairedPlatforms
+        self.activatedPlatforms = activatedPlatforms
+        self.preservedPlatforms = preservedPlatforms
         self.helperResults = helperResults
         self.runnersConfigPath = runnersConfigPath
         self.attestationStatus = attestationStatus
@@ -361,28 +367,79 @@ public struct RemotePairingService: Sendable {
         }
 
         // 3. Persist paired runner entries atomically (0600, zero secrets, preserving goldenCache fields).
+        // When --platforms is omitted, keep existing local_native bindings intact (Bug #2).
+        let preserveLocalNative = requestedPlatforms.isEmpty
+        var activatedPlatforms: [String] = []
+        var preservedPlatforms: [String] = []
         let now = clock()
         do {
-            for platform in targetPlatforms {
-                let helperVer = capabilities.helpers[platform.rawValue].flatMap { $0 == "missing" ? nil : $0 }
+            let env = FaberEnvironment.current
+            let targetMachinesURL: URL? = {
+                if effectivePersistURL.lastPathComponent == "machines.json" {
+                    return effectivePersistURL
+                }
+                if effectivePersistURL == env.runnersConfigURL.standardizedFileURL,
+                   MachinesRegistry.usesMachinesStoreForDefaultRunnersPath() {
+                    return env.machinesConfigURL
+                }
+                return nil
+            }()
+            if let targetMachinesURL {
+                let faberPlatforms = targetPlatforms.compactMap { FaberPlatform(rawValue: $0.rawValue) }
+                var helpersByPlatform: [FaberPlatform: String] = [:]
+                for plat in faberPlatforms {
+                    if let ver = capabilities.helpers[plat.rawValue], ver != "missing", !ver.isEmpty {
+                        helpersByPlatform[plat] = ver
+                    }
+                }
+                let primaryHelper = helpersByPlatform.values.first
                 let noteParts = [
                     "Paired remote \(capabilities.osName)",
                     capabilities.arch,
-                    helperVer.map { "helper=\($0)" },
+                    primaryHelper.map { "helper=\($0)" },
                 ].compactMap { $0 }
-                _ = try RunnerProfileRegistry.setProfile(
-                    platform: platform,
-                    transport: .ssh,
+                let outcome = try MachinesRegistry.upsertPairedMachine(
                     host: conn.canonicalHostString,
-                    enabled: true,
-                    notes: noteParts.joined(separator: " "),
-                    lastPairedAt: now,
+                    platforms: faberPlatforms,
+                    preserveLocalNative: preserveLocalNative,
                     remoteOS: capabilities.osName,
-                    helperVersion: helperVer,
-                    at: effectivePersistURL
+                    lastPairedAt: now,
+                    helpersByPlatform: helpersByPlatform,
+                    notes: noteParts.joined(separator: " "),
+                    at: targetMachinesURL
                 )
+                activatedPlatforms = outcome.activatedPlatforms.map(\.rawValue)
+                preservedPlatforms = outcome.preservedPlatforms.map(\.rawValue)
+                _ = chmod(targetMachinesURL.path, 0o600)
+            } else {
+                for platform in targetPlatforms {
+                    let helperVer = capabilities.helpers[platform.rawValue].flatMap { $0 == "missing" ? nil : $0 }
+                    let noteParts = [
+                        "Paired remote \(capabilities.osName)",
+                        capabilities.arch,
+                        helperVer.map { "helper=\($0)" },
+                    ].compactMap { $0 }
+                    let before = try? RunnerProfileRegistry.load(from: effectivePersistURL).profile(for: platform)
+                    _ = try RunnerProfileRegistry.setProfile(
+                        platform: platform,
+                        transport: .ssh,
+                        host: conn.canonicalHostString,
+                        enabled: true,
+                        notes: noteParts.joined(separator: " "),
+                        lastPairedAt: now,
+                        remoteOS: capabilities.osName,
+                        helperVersion: helperVer,
+                        preserveLocalNative: preserveLocalNative,
+                        at: effectivePersistURL
+                    )
+                    if preserveLocalNative, let before, before.transport == .local, ![.macos, .windows, .linux].contains(platform) {
+                        preservedPlatforms.append(platform.rawValue)
+                    } else {
+                        activatedPlatforms.append(platform.rawValue)
+                    }
+                }
+                _ = chmod(effectivePersistURL.path, 0o600)
             }
-            _ = chmod(effectivePersistURL.path, 0o600)
         } catch {
             return RemotePairingReport(
                 ok: false,
@@ -424,6 +481,8 @@ public struct RemotePairingService: Sendable {
             dryRun: false,
             capabilities: capabilities,
             pairedPlatforms: targetPlatforms.map(\.rawValue),
+            activatedPlatforms: activatedPlatforms,
+            preservedPlatforms: preservedPlatforms,
             helperResults: helperResults,
             runnersConfigPath: effectivePersistURL.path,
             attestationStatus: attestation.rawValue,

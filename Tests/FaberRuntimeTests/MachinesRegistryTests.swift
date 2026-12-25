@@ -227,4 +227,47 @@ struct MachinesRegistryTests {
         #expect(!raw.lowercased().contains("vncpassword"))
         #expect(!raw.lowercased().contains("\"password\""))
     }
+
+    @Test("Bug #3: macOS SSH probe flags loginwindow console as login_screen_locked while iOS stays reachable")
+    func macOSLoginWindowDetectedHonestly() throws {
+        let dir = try makeTempDir("loginwindow")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let machinesURL = dir.appendingPathComponent("machines.json")
+
+        let entry = MachineEntry(
+            id: "login-mac",
+            name: "Login Screen Mac",
+            kind: .lanSSH,
+            platforms: [.macos, .ios],
+            host: "mac-login.example.test"
+        )
+        _ = try MachinesRegistry.addMachine(entry, setActiveForPlatforms: true, at: machinesURL)
+
+        let loginStub = StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\nCONSOLE_USER=root\n")
+        }
+        let macReport = try MachinesRegistry.testTarget("macos", at: machinesURL, executor: loginStub)
+        #expect(macReport.ok == false)
+        #expect(macReport.status == "login_screen_locked")
+        #expect(macReport.detail.contains("loginwindow"))
+        #expect(macReport.detail.contains("mac-login.example.test"))
+        #expect(macReport.remediation?.contains("desktop user session") == true)
+
+        let byIdReport = try MachinesRegistry.testTarget("login-mac", at: machinesURL, executor: loginStub)
+        #expect(byIdReport.ok == false)
+        #expect(byIdReport.status == "login_screen_locked")
+
+        // iOS simulator tooling does not require a macOS desktop console user.
+        let iosReport = try MachinesRegistry.testTarget("ios", at: machinesURL, executor: loginStub)
+        #expect(iosReport.ok == true)
+        #expect(iosReport.status == "reachable")
+
+        // Logged-in non-root desktop user passes cleanly.
+        let activeStub = StubExecutor { _ in
+            RuntimeCommandOutput(exitCode: 0, stdoutString: "FABER_OK\nCONSOLE_USER=builder\n")
+        }
+        let activeReport = try MachinesRegistry.testTarget("macos", at: machinesURL, executor: activeStub)
+        #expect(activeReport.ok == true)
+        #expect(activeReport.status == "reachable")
+    }
 }

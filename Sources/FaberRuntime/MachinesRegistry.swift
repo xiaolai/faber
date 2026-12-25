@@ -1037,7 +1037,7 @@ public struct MachinesRegistry: Equatable, Sendable {
         let matchedMachine = registry.document.machine(id: trimmed)
 
         if let machine = matchedMachine, resolvedPlatform == nil {
-            let result = probeMachineEntry(machine, executor: executor, timeoutSeconds: timeoutSeconds)
+            let result = probeMachineEntry(machine, platform: nil, executor: executor, timeoutSeconds: timeoutSeconds)
             _ = try? update(at: configURL) { doc in
                 if let idx = doc.machines.firstIndex(where: { $0.id == machine.id }) {
                     doc.machines[idx].lastTestedAt = now
@@ -1075,7 +1075,7 @@ public struct MachinesRegistry: Equatable, Sendable {
                           probe.ok ? "Local Playwright ready for remote URL target (\(selected?.host ?? "configured"))." : probe.detail,
                           probe.remediation, selected?.host)
             } else if let selected, selected.kind == .lanSSH {
-                let probe = probeMachineEntry(selected, executor: executor, timeoutSeconds: timeoutSeconds)
+                let probe = probeMachineEntry(selected, platform: platform, executor: executor, timeoutSeconds: timeoutSeconds)
                 if platform == .linux, probe.ok, selected.linuxRemoteKind == .bareMetalSSH {
                     result = (true, "bare_metal_ssh_ready", "\(probe.detail) (bare-metal Linux SSH, no limactl required)", nil, selected.host)
                 } else {
@@ -1137,8 +1137,96 @@ public struct MachinesRegistry: Equatable, Sendable {
         )
     }
 
+    /// Records a newly paired `lan_ssh` host atomically in `machines.json`, attaching all detected/requested
+    /// `platforms` on `machines[]` while optionally preserving existing `local_native` platform bindings.
+    @discardableResult
+    public static func upsertPairedMachine(
+        host: String,
+        platforms: [FaberPlatform],
+        preserveLocalNative: Bool,
+        remoteOS: String? = nil,
+        lastPairedAt: String? = nil,
+        helpersByPlatform: [FaberPlatform: String] = [:],
+        notes: String? = nil,
+        at configURL: URL = defaultConfigURL
+    ) throws -> (registry: MachinesRegistry, activatedPlatforms: [FaberPlatform], preservedPlatforms: [FaberPlatform]) {
+        let canonicalHost = try SSHConnectionSpec.parse(host).canonicalHostString
+        var activated: [FaberPlatform] = []
+        var preserved: [FaberPlatform] = []
+        let registry = try update(at: configURL) { doc in
+            let machineID: String
+            let primaryHelper = helpersByPlatform.values.first(where: { !$0.isEmpty && $0 != "missing" })
+            if let idx = doc.machines.firstIndex(where: { $0.kind == .lanSSH && $0.host == canonicalHost }) {
+                for platform in platforms where !doc.machines[idx].platforms.contains(platform) {
+                    doc.machines[idx].platforms.append(platform)
+                }
+                doc.machines[idx].enabled = true
+                if let remoteOS { doc.machines[idx].remoteOS = remoteOS }
+                if let lastPairedAt { doc.machines[idx].lastPairedAt = lastPairedAt }
+                if let notes { doc.machines[idx].notes = notes }
+                if let primaryHelper {
+                    doc.machines[idx].helperVersion = primaryHelper
+                    doc.machines[idx].warmHelperInstalled = true
+                    doc.machines[idx].warmHelperStatus = "v\(primaryHelper)"
+                }
+                machineID = doc.machines[idx].id
+            } else {
+                machineID = sanitizedMachineID(from: canonicalHost, existing: Set(doc.machines.map(\.id)))
+                doc.machines.append(MachineEntry(
+                    id: machineID,
+                    name: canonicalHost,
+                    kind: .lanSSH,
+                    platforms: platforms,
+                    host: canonicalHost,
+                    transport: "ssh",
+                    warmHelperInstalled: primaryHelper != nil,
+                    warmHelperStatus: primaryHelper.map { "v\($0)" },
+                    helperVersion: primaryHelper,
+                    remoteOS: remoteOS,
+                    lastPairedAt: lastPairedAt,
+                    enabled: true,
+                    notes: notes
+                ))
+            }
+
+            for platform in platforms {
+                var cfg = doc.platformConfig(for: platform)
+                if preserveLocalNative && cfg.activeMode == .localNative {
+                    preserved.append(platform)
+                    continue
+                }
+                cfg.activeMode = .lanSSH
+                cfg.selectedMachineId = machineID
+                doc.platforms[platform.rawValue] = cfg
+                activated.append(platform)
+            }
+        }
+        return (registry, activated, preserved)
+    }
+
+    /// Parses `CONSOLE_USER=<user>` emitted by the macOS SSH reachability probe.
+    public static func parseConsoleUser(from stdout: String) -> String? {
+        for raw in stdout.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("CONSOLE_USER=") {
+                let value = String(line.dropFirst("CONSOLE_USER=".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                return value.isEmpty ? nil : value
+            }
+        }
+        return nil
+    }
+
+    /// Returns `true` when a macOS console user string indicates the login screen (`root` or `loginwindow`).
+    public static func isLoginScreenConsoleUser(_ user: String?) -> Bool {
+        guard let lower = user?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !lower.isEmpty else {
+            return false
+        }
+        return lower == "root" || lower == "loginwindow"
+    }
+
     private static func probeMachineEntry(
         _ machine: MachineEntry,
+        platform: FaberPlatform?,
         executor: any RuntimeCommandExecutor,
         timeoutSeconds: Int
     ) -> (ok: Bool, status: String, detail: String, remediation: String?) {
@@ -1151,10 +1239,22 @@ public struct MachinesRegistry: Equatable, Sendable {
             guard let conn = try? SSHConnectionSpec.parse(rawHost) else {
                 return (false, "config_error", "Invalid SSH host '\(rawHost)'.", "Use a valid SSH alias, host, or user@host.")
             }
-            let spec = SSHCommandBuilder.wrapRawCommand("echo FABER_OK", target: conn, connectTimeout: timeoutSeconds)
+            let checkConsole = platform == .macos || (platform == nil && machine.platforms.contains(.macos))
+            let remoteCmd = checkConsole
+                ? "echo FABER_OK; if [ \"$(uname -s 2>/dev/null)\" = \"Darwin\" ]; then echo \"CONSOLE_USER=$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)\"; fi"
+                : "echo FABER_OK"
+            let spec = SSHCommandBuilder.wrapRawCommand(remoteCmd, target: conn, connectTimeout: timeoutSeconds)
             do {
                 let out = try executor.execute(spec)
                 if out.exitCode == 0 {
+                    if checkConsole, let consoleUser = parseConsoleUser(from: out.stdoutString), isLoginScreenConsoleUser(consoleUser) {
+                        return (
+                            false,
+                            "login_screen_locked",
+                            "Remote Mac '\(conn.canonicalHostString)' is at the macOS login screen (loginwindow). Log into a desktop user session on '\(conn.canonicalHostString)' (or switch to another Mac) to enable screen capture.",
+                            "Log into a desktop user session on '\(conn.canonicalHostString)' (or switch macOS to another Mac with 'faber machines use macos --mode lan_ssh --host <other-host>')."
+                        )
+                    }
                     return (true, "reachable", "SSH BatchMode probe succeeded on '\(conn.canonicalHostString)'.", nil)
                 }
                 let errLower = out.stderrString.lowercased()

@@ -324,10 +324,12 @@ public struct LiveFlowRunner: Sendable {
                 state.bindManifest(at: repoPath)
                 state.selectedFlowId = flow.id
                 if let err = errors.first {
-                    state.recordError(
-                        platform: platform, source: source, action: "flow", message: err,
-                        routeId: stepReceipts.last?.observedRoute, theme: theme ?? state.appearance, fixture: state.fixture
-                    )
+                    if !err.contains("writer.lock") {
+                        state.recordError(
+                            platform: platform, source: source, action: "flow", message: err,
+                            routeId: stepReceipts.last?.observedRoute, theme: theme ?? state.appearance, fixture: state.fixture
+                        )
+                    }
                 } else if let lastShot = stepReceipts.compactMap(\.screenshotPath).last {
                     state.recordCapturedFrame(
                         LiveWallCapturedFrame(

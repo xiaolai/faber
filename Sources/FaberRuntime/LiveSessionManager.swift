@@ -337,7 +337,7 @@ public final class LiveSessionManager: Sendable {
             }
         } catch {
             let error = startup.rollback(error, reportStop: true)
-            if source != "studio" {
+            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: "start", message: error.localizedDescription)
                 }
@@ -442,7 +442,7 @@ public final class LiveSessionManager: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" {
+            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: "stop", message: error.localizedDescription)
                 }
@@ -582,7 +582,7 @@ public final class LiveSessionManager: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" {
+            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(platform: platform, source: source, action: action.actionName, message: error.localizedDescription)
                 }

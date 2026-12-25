@@ -774,10 +774,16 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
             )
             let capOut = try executor.execute(combinedSpec)
             if capOut.exitCode != 0 || capOut.stdout.isEmpty {
+                let rawErr = capOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                if rawErr.localizedCaseInsensitiveContains("could not create image from display") {
+                    throw LiveRuntimeError.ioFailed(
+                        "Remote Mac '\(host)' cannot capture its display (likely at the macOS login screen / loginwindow or missing Screen Recording permission). Log into a desktop user session on '\(host)' (or switch to another Mac) and retry."
+                    )
+                }
                 throw LiveRuntimeError.commandFailed(
-                    command: combinedSpec.displayString,
+                    command: "remote macOS screencapture on '\(host)'",
                     exitCode: capOut.exitCode,
-                    stderr: capOut.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+                    stderr: rawErr
                 )
             }
             try capOut.stdout.write(to: outURL, options: .atomic)
@@ -795,7 +801,20 @@ public struct MacOSLiveAdapter: LiveSurfaceAdapter {
         }
 
         let localSpec = try buildCaptureCommand(outputPath: outURL.path, host: nil, windowID: resolvedWindowID)
-        let out = try executor.executeChecked(localSpec)
+        let out = try executor.execute(localSpec)
+        if out.exitCode != 0 {
+            let rawErr = out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawErr.localizedCaseInsensitiveContains("could not create image from display") {
+                throw LiveRuntimeError.ioFailed(
+                    "macOS cannot capture the display (likely at the login screen / loginwindow or missing Screen Recording permission). Log into a desktop user session and grant Screen Recording permission, then retry."
+                )
+            }
+            throw LiveRuntimeError.commandFailed(
+                command: "macOS screencapture",
+                exitCode: out.exitCode,
+                stderr: rawErr
+            )
+        }
         let attrs = try? FileManager.default.attributesOfItem(atPath: outURL.path)
         let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? out.stdout.count
         guard bytes > 0 else {

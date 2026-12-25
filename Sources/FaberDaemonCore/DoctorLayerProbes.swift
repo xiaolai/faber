@@ -43,19 +43,25 @@ public struct RemoteRunnerProbeResult: Equatable, Sendable {
     public let helperVersion: String?
     public let latencyMs: Int?
     public let detail: String?
+    public let consoleUser: String?
+    public let atLoginScreen: Bool
 
     public init(
         reachable: Bool,
         osName: String? = nil,
         helperVersion: String? = nil,
         latencyMs: Int? = nil,
-        detail: String? = nil
+        detail: String? = nil,
+        consoleUser: String? = nil,
+        atLoginScreen: Bool = false
     ) {
         self.reachable = reachable
         self.osName = osName
         self.helperVersion = helperVersion
         self.latencyMs = latencyMs
         self.detail = detail
+        self.consoleUser = consoleUser
+        self.atLoginScreen = atLoginScreen
     }
 }
 
@@ -73,7 +79,7 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
         }
         let helperCmd: String = switch platform {
         case .macos:
-            "uname -s && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
+            "uname -s && echo \"console:$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)\" && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
         case .windows:
             "cmd /c \"echo Windows && if exist \\\"%USERPROFILE%\\.faber\\faber-win-agent.ps1\\\" (echo helper:1.0) else (where faber-win-agent >nul 2>nul && echo helper:1.0 || echo helper:missing)\""
         default:
@@ -119,15 +125,25 @@ public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let osName = lines.first
+        let consoleUser: String? = lines
+            .first(where: { $0.hasPrefix("console:") })
+            .map { String($0.dropFirst("console:".count)).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : $0 }
+        let atLoginScreen = platform == .macos && MachinesRegistry.isLoginScreenConsoleUser(consoleUser)
         let helperVersion: String? = lines
             .first(where: { $0.hasPrefix("helper:") })
             .map { String($0.dropFirst("helper:".count)) }
             .flatMap { $0 == "missing" || $0.isEmpty ? nil : $0 }
         return RemoteRunnerProbeResult(
-            reachable: true,
+            reachable: !atLoginScreen,
             osName: osName,
             helperVersion: helperVersion,
-            latencyMs: max(0, elapsedMs)
+            latencyMs: max(0, elapsedMs),
+            detail: atLoginScreen
+                ? "Remote Mac '\(host)' is at the macOS login screen (loginwindow)."
+                : nil,
+            consoleUser: consoleUser,
+            atLoginScreen: atLoginScreen
         )
     }
 }
@@ -892,15 +908,20 @@ extension RuntimeDoctor {
                 result: result,
                 checkedAt: checkedAt
             )
+            let helperStatus: String = {
+                if result.atLoginScreen { return "login_screen_locked" }
+                if !result.reachable { return "unreachable" }
+                return result.helperVersion != nil ? "ready" : "missing"
+            }()
             let helper = DoctorWarmHelperSummary(
                 platform: platform.rawValue,
-                status: result.reachable ? (result.helperVersion != nil ? "ready" : "missing") : "unreachable",
+                status: helperStatus,
                 hostRef: host,
                 version: result.helperVersion,
                 latencyMs: result.latencyMs
             )
             remoteSlots.lock.withLock {
-                if result.reachable { remoteSlots.reachableCount += 1 }
+                if result.reachable && !result.atLoginScreen { remoteSlots.reachableCount += 1 }
                 remoteSlots.helpers.append(helper)
                 remoteSlots.reports[platform] = report
             }
@@ -923,6 +944,25 @@ extension RuntimeDoctor {
         result: RemoteRunnerProbeResult,
         checkedAt: String
     ) -> DoctorPlatformReport {
+        if result.atLoginScreen {
+            return DoctorPlatformReport(
+                platform: platform,
+                status: "login_screen_locked",
+                transport: "ssh",
+                hostRef: host,
+                attestationScope: "remoteRunner",
+                verifiedLocalTeardown: false,
+                helperVersion: result.helperVersion,
+                checkedAt: checkedAt,
+                passed: ["ssh"],
+                quarantined: ["console_session"],
+                checksPassed: ["ssh"],
+                checksPending: ["console_session"],
+                remediation: "Remote Mac '\(host)' is at the macOS login screen (loginwindow). Log into a desktop user session on '\(host)' (or switch to another Mac) to enable screen capture.",
+                cacheHit: false,
+                steps: ["ssh_probe", "console_check"]
+            )
+        }
         if result.reachable, let helperVersion = result.helperVersion {
             return DoctorPlatformReport(
                 platform: platform,

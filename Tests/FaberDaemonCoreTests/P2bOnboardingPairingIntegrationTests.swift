@@ -102,4 +102,103 @@ struct P2bOnboardingPairingIntegrationTests {
         #expect(macDoctor.attestationScope == "remoteRunner")
         #expect(macDoctor.verifiedLocalTeardown == false)
     }
+
+    @Test("Bug #2: onboard pair without --platforms preserves local_native ios/web while activating macos lan_ssh")
+    func pairWithoutPlatformsPreservesLocalNative() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-bug2-pair-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let machinesURL = root.appendingPathComponent("machines.json")
+        let initial = MachinesConfigDocument.defaultDocument(now: "2026-12-25T00:00:00Z")
+        try MachinesRegistry.saveDocument(initial, to: machinesURL)
+
+        let paths = DaemonPaths(rootURL: root)
+        let doctor = try RuntimeDoctor(
+            paths: paths,
+            remoteProber: FakeRemoteProber(),
+            aiProber: FakeAIProber()
+        )
+        let pairing = RemotePairingService(
+            executor: StubExecutor { _ in
+                RuntimeCommandOutput(exitCode: 0, stdoutString: """
+                OS=Darwin
+                OSVER=26.2
+                ARCH=arm64
+                TOOL=xcodebuild
+                TOOL=simctl
+                TOOL=node
+                TOOL=playwright
+                HELPER_MACOS=1.0
+                """)
+            },
+            runnersConfigURL: paths.runnersConfigURL,
+            machinesConfigURL: machinesURL
+        )
+        let service = try OnboardingService(
+            paths: paths,
+            doctor: doctor,
+            cliVersion: "0.5.5",
+            pairingService: pairing
+        )
+
+        let env = try service.pair(
+            discover: false,
+            host: "macmini-pair.example.test",
+            platforms: [],
+            installHelpers: false,
+            dryRun: false
+        )
+        #expect(env.ok == true)
+        #expect(env.data.pairing?.activatedPlatforms == ["macos"])
+        #expect(Set(env.data.pairing?.preservedPlatforms ?? []) == Set(["ios", "web"]))
+
+        let saved = try MachinesRegistry.load(from: machinesURL)
+        #expect(saved.document.platformConfig(for: .macos).activeMode == .lanSSH)
+        #expect(saved.document.resolvedSSHHost(for: .macos) == "macmini-pair.example.test")
+        #expect(saved.document.platformConfig(for: .ios).activeMode == .localNative)
+        #expect(saved.document.platformConfig(for: .ios).selectedMachineId == nil)
+        #expect(saved.document.platformConfig(for: .web).activeMode == .localNative)
+        #expect(saved.document.platformConfig(for: .web).selectedMachineId == nil)
+
+        let machine = try #require(saved.document.machines.first { $0.host == "macmini-pair.example.test" })
+        #expect(Set(machine.platforms) == Set([.ios, .macos, .web]))
+
+        // Explicit --platforms ios,web overrides and switches both to lan_ssh.
+        let explicit = try service.pair(
+            discover: false,
+            host: "macmini-pair.example.test",
+            platforms: ["ios", "web"],
+            installHelpers: false,
+            dryRun: false
+        )
+        #expect(explicit.ok == true)
+        #expect(Set(explicit.data.pairing?.activatedPlatforms ?? []) == Set(["ios", "web"]))
+        let afterExplicit = try MachinesRegistry.load(from: machinesURL)
+        #expect(afterExplicit.document.platformConfig(for: .ios).activeMode == .lanSSH)
+        #expect(afterExplicit.document.platformConfig(for: .web).activeMode == .lanSSH)
+    }
+
+    @Test("Bug #3: DoctorLayerProbes reports login_screen_locked instead of VERIFIED_REMOTE")
+    func doctorReportsLoginScreenLocked() {
+        let report = RuntimeDoctor.makeRemotePlatformReport(
+            platform: .macos,
+            host: "mac-login.example.test",
+            result: RemoteRunnerProbeResult(
+                reachable: false,
+                osName: "Darwin",
+                helperVersion: "1.0",
+                latencyMs: 14,
+                detail: "at login screen",
+                consoleUser: "root",
+                atLoginScreen: true
+            ),
+            checkedAt: "2026-12-25T00:00:00Z"
+        )
+        #expect(report.status == "login_screen_locked")
+        #expect(report.quarantined == ["console_session"])
+        #expect(report.remediation?.contains("loginwindow") == true)
+        #expect(report.remediation?.contains("mac-login.example.test") == true)
+    }
 }

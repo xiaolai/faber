@@ -374,9 +374,6 @@ public struct LiveRunnerRegistry: Sendable {
             for: platform, sessionId: sessionId, host: host, device: device,
             port: port, proxyJump: proxyJump, allowHostWindow: allowHostWindow
         )
-        let resolvedHost = session.host == "local" ? nil : session.host
-        let resolvedPort = port ?? session.metadata["port"].flatMap(Int.init)
-        let resolvedJump = proxyJump ?? session.metadata["proxyJump"]
         let resolvedProcess = process ?? session.metadata["bundleId"]
         let resolvedTitle = title ?? session.metadata["routeId"]
         let clampedDepth = maxDepth ?? 8
@@ -387,9 +384,7 @@ public struct LiveRunnerRegistry: Sendable {
                 throw LiveRuntimeError.adapterNotImplemented(platform: .windows, note: "Registered Windows adapter does not support axTree.")
             }
             return try winAdapter.axTree(
-                process: resolvedProcess, title: resolvedTitle, maxDepth: clampedDepth,
-                host: session.windowsToolHost(resolvedHost, port: resolvedPort, proxyJump: resolvedJump),
-                port: resolvedPort, proxyJump: resolvedJump
+                process: process, title: title, maxDepth: clampedDepth, session: session
             )
         case .web:
             guard let webAdapter = adapters[.web] as? WebLiveAdapter else {
@@ -509,7 +504,7 @@ public struct LiveRunnerRegistry: Sendable {
             }
             return receipt
         } catch {
-            if source != "studio" {
+            if source != "studio" && !error.localizedDescription.contains("writer.lock") {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(
                         platform: platform, source: source, action: "navigate",

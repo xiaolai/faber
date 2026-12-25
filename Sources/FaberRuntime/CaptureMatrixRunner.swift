@@ -332,7 +332,7 @@ public struct CaptureMatrixRunner: Sendable {
                         actionMessage: "Captured \(captures.count) live matrix frame(s)"
                     )
                 }
-                for failure in platformFailureDetails {
+                for failure in platformFailureDetails where !failure.message.contains("writer.lock") {
                     state.recordError(platform: failure.platform, source: source, action: "capture", message: failure.message)
                 }
             }
@@ -475,7 +475,8 @@ public struct CaptureMatrixRunner: Sendable {
             }
             return receipt
         } catch {
-            if faber_observe_capture_save_v1(source == "studio", false, false) != 0 {
+            if faber_observe_capture_save_v1(source == "studio", false, false) != 0,
+               !error.localizedDescription.contains("writer.lock") {
                 _ = try? liveWallStateStore.update { state in
                     state.recordError(
                         platform: platform, source: source, action: "snapshot",

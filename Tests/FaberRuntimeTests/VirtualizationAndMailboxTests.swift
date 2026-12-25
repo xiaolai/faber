@@ -1,3 +1,4 @@
+import FaberProtocol
 import FaberRuntime
 import Foundation
 import Testing
@@ -1149,5 +1150,44 @@ struct VirtualizationAndMailboxTests {
         #expect(executedSpecs.count == 2)
         #expect(executedSpecs[0].displayString.contains("/usr/bin/defaults"))
         #expect(executedSpecs[1].displayString.contains("/usr/bin/open"))
+    }
+
+    @Test("Bug #3: MacOSLiveAdapter maps display lock error to plain English without leaking raw SSH script")
+    func macOSCaptureHidesRawShellScriptOnDisplayLock() throws {
+        let mock = MockCommandExecutor { _ in
+            RuntimeCommandOutput(
+                exitCode: 1,
+                stdoutString: "",
+                stderrString: "could not create image from display\n"
+            )
+        }
+        let adapter = MacOSLiveAdapter(executor: mock)
+        let session = LiveSession(
+            sessionId: "macos-lock-test",
+            platform: .macos,
+            device: "faber-macos",
+            posture: .desktop,
+            host: "mac-login.example.test",
+            status: "running",
+            startedAt: "2026-12-25T00:00:00Z",
+            metadata: ["mode": "remote-host"]
+        )
+        let outURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-lock-out-\(UUID().uuidString).png")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+
+        do {
+            _ = try adapter.capture(outputPath: outURL.path, session: session)
+            Issue.record("Expected display-lock failure")
+        } catch let error as LiveRuntimeError {
+            let msg = error.localizedDescription
+            #expect(msg.contains("mac-login.example.test"))
+            #expect(msg.contains("loginwindow"))
+            #expect(!msg.contains("faber-macos-cap-"))
+            #expect(!msg.contains("trap 'rm -f"))
+            #expect(!msg.contains("tmp="))
+            let presentation = FaberErrorCatalog.describe(msg, platform: .macos)
+            #expect(presentation.code == "MACOS_LOGIN_SCREEN_LOCKED")
+        }
     }
 }
