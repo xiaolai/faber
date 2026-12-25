@@ -716,4 +716,75 @@ extension MobileObservationTests {
             _ = try driver.frame(missingSession)
         }
     }
+
+    @Test("HarmonyOS Emulator launch sets QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1 locally and via SSH (#3179)")
+    func harmonyHeadlessLaunchEnvironment() throws {
+        let probe = StartupProbe()
+        let adapter = HarmonyOSLiveAdapter(executor: probe)
+
+        let localBuild = try adapter.buildStartEmulatorCommand(emulatorName: "faber_harmony", host: nil, hdcPort: 15235)
+        #expect(localBuild.environment["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] == "1")
+
+        let remoteBuild = try adapter.buildStartEmulatorCommand(emulatorName: "faber_harmony", host: "macmini-000", hdcPort: 15235)
+        #expect(remoteBuild.executable == "/usr/bin/ssh")
+        #expect(remoteBuild.arguments.last?.contains("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM='1'") == true)
+
+        let session = try adapter.start(options: .init(device: "emulator:Fold"))
+        #expect(session.platform == .harmony)
+        #expect(probe.spawned?.environment["QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM"] == "1")
+    }
+
+    @Test("HarmonyOSWindowHider is strictly PID-scoped and degrades cleanly without Accessibility trust (#3179)")
+    func harmonyWindowHiderSafety() {
+        let hiddenPIDs = Mutex<[pid_t]>([])
+        func bridge(
+            selfPID: pid_t = 9001,
+            alive: @escaping @Sendable (pid_t) -> Bool = { _ in true },
+            trusted: Bool = true,
+            windowCounts: @escaping @Sendable (pid_t) -> Int = { _ in 0 }
+        ) -> HarmonyOSWindowHider.SystemBridge {
+            HarmonyOSWindowHider.SystemBridge(
+                currentProcessIdentifier: { selfPID },
+                isProcessAlive: alive,
+                isAccessibilityTrusted: { trusted },
+                onscreenWindowCount: windowCounts,
+                setApplicationHidden: { pid in
+                    hiddenPIDs.withLock { $0.append(pid) }
+                    return true
+                },
+                sleep: { _ in }
+            )
+        }
+
+        // Invalid PIDs (<= 1 or own PID) must never call Accessibility APIs.
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 0, bridge: bridge()) == .invalidPID)
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 1, bridge: bridge()) == .invalidPID)
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 9001, bridge: bridge(selfPID: 9001)) == .invalidPID)
+        #expect(HarmonyOSWindowHider.watchAndHide(pid: 9001, timeout: 0.1, bridge: bridge(selfPID: 9001)) == .invalidPID)
+
+        // Missing Accessibility permission must degrade gracefully without throwing or hiding anything.
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 4242, bridge: bridge(trusted: false, windowCounts: { _ in 1 })) == .accessibilityNotTrusted)
+        #expect(HarmonyOSWindowHider.watchAndHide(pid: 4242, timeout: 0.1, bridge: bridge(trusted: false, windowCounts: { _ in 1 })) == .accessibilityNotTrusted)
+
+        // Already hidden window (0 onscreen windows) is a safe no-op.
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 4242, bridge: bridge(windowCounts: { _ in 0 })) == .alreadyHidden)
+
+        // Dead process exits immediately without hiding.
+        #expect(HarmonyOSWindowHider.watchAndHide(pid: 4242, timeout: 0.1, bridge: bridge(alive: { _ in false })) == .processExited)
+        #expect(hiddenPIDs.withLock { $0 }.isEmpty)
+
+        // Polls until the target PID opens an onscreen window, then hides strictly that PID.
+        let polls = Mutex(0)
+        let outcome = HarmonyOSWindowHider.watchAndHide(
+            pid: 4242,
+            timeout: 1.0,
+            pollInterval: 0.01,
+            bridge: bridge(windowCounts: { pid in
+                #expect(pid == 4242)
+                return polls.withLock { n in n += 1; return n >= 3 ? 1 : 0 }
+            })
+        )
+        #expect(outcome == .hidden)
+        #expect(hiddenPIDs.withLock { $0 } == [4242])
+    }
 }

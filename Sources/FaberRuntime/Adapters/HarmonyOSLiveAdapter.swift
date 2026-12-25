@@ -1,5 +1,13 @@
+#if canImport(ApplicationServices)
+import ApplicationServices
+#endif
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+import Darwin
 import FaberProtocol
 import Foundation
+import Synchronization
 
 /// Tier 3 HarmonyOS NEXT live surface adapter using Huawei DevEco Studio 6.1+ Emulator CLI
 /// (`Emulator -start <name>`, `Emulator -stop <name>`, `Emulator -list`) and `hdc`
@@ -14,6 +22,9 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
     public let bootPollIntervalMilliseconds: Int
 
     public static let defaultEmulatorName = "Huawei_Phone"
+    public static let emulatorLaunchEnvironment: [String: String] = [
+        "QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM": "1"
+    ]
     private static let remoteSnapshotPath = "/data/local/tmp/faber-harmony-capture.png"
 
     public init(
@@ -177,11 +188,20 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                                                        noWindow: noWindow)
         var arguments = ["-start", emulatorName] + (noWindow ? ["-noWindow"] : []) + ["-hdcPort", String(port)]
         if host == nil, let root = installation?.sdkRoot { arguments += ["-imageRoot", root] }
-        let command = RuntimeCommandSpec(executable: tool("Emulator", host: host), arguments: arguments)
+        let command = RuntimeCommandSpec(
+            executable: tool("Emulator", host: host),
+            arguments: arguments,
+            environment: Self.emulatorLaunchEnvironment
+        )
         try startup.launch(command, detached: startSpec, host: host, executor: executor)
+        let hideSession = (host == nil && executor is ProcessCommandExecutor)
+            ? startup.launchedProcessIdentifier.map { HarmonyOSWindowHider.WatchSession(pid: $0) }
+            : nil
+        defer { hideSession?.stop() }
         let bootedTarget = try waitForBootedHDCTarget(
             emulatorName: emulatorName, startCommand: startSpec.displayString,
             host: host, expected: "127.0.0.1:\(port)")
+        hideSession?.hideNowIfNeeded()
         metadata["emulatorName"] = emulatorName
         if emuInfo.flags.isSuperset(of: ["-instance", "-foldedState"]) {
             metadata["foldControl"] = "emulator"
@@ -454,7 +474,11 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             if host == nil, let sdkRoot = installation?.sdkRoot { options += " -imageRoot " + SSHCommandBuilder.shellQuote(sdkRoot) }
         }
         let script = "nohup \(program) -start \(SSHCommandBuilder.shellQuote(safeName))\(options) >/dev/null 2>&1 </dev/null &"
-        let local = RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-c", script])
+        let local = RuntimeCommandSpec(
+            executable: "/bin/sh",
+            arguments: ["-c", script],
+            environment: Self.emulatorLaunchEnvironment
+        )
         return try SSHCommandBuilder.wrap(local, host: host)
     }
 
@@ -1085,3 +1109,157 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
 /// Backward-compatible alias for callers referencing `HarmonyLiveAdapter`.
 public typealias HarmonyLiveAdapter = HarmonyOSLiveAdapter
+
+/// PID-scoped macOS window hider for DevEco Studio's Qt5 Cocoa `Emulator` process.
+/// When launched with `QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1`, `Emulator` runs with
+/// `.prohibited` activation policy (zero Dock icon / Cmd+Tab entry), where `NSRunningApplication.hide()`
+/// returns `false`. Setting `kAXHiddenAttribute = true` on that exact PID's `AXUIElement` removes its
+/// desktop window (`CGWindowListCopyWindowInfo([.optionOnScreenOnly])` count == 0) while
+/// `hdc shell uitest screenCap` continues capturing live non-black frames.
+public enum HarmonyOSWindowHider {
+    public enum HideOutcome: Equatable, Sendable {
+        case hidden
+        case alreadyHidden
+        case accessibilityNotTrusted
+        case invalidPID
+        case processExited
+        case timedOut
+    }
+
+    public struct SystemBridge: Sendable {
+        public let currentProcessIdentifier: @Sendable () -> pid_t
+        public let isProcessAlive: @Sendable (pid_t) -> Bool
+        public let isAccessibilityTrusted: @Sendable () -> Bool
+        public let onscreenWindowCount: @Sendable (pid_t) -> Int
+        public let setApplicationHidden: @Sendable (pid_t) -> Bool
+        public let sleep: @Sendable (TimeInterval) -> Void
+
+        public init(
+            currentProcessIdentifier: @escaping @Sendable () -> pid_t,
+            isProcessAlive: @escaping @Sendable (pid_t) -> Bool,
+            isAccessibilityTrusted: @escaping @Sendable () -> Bool,
+            onscreenWindowCount: @escaping @Sendable (pid_t) -> Int,
+            setApplicationHidden: @escaping @Sendable (pid_t) -> Bool,
+            sleep: @escaping @Sendable (TimeInterval) -> Void
+        ) {
+            self.currentProcessIdentifier = currentProcessIdentifier
+            self.isProcessAlive = isProcessAlive
+            self.isAccessibilityTrusted = isAccessibilityTrusted
+            self.onscreenWindowCount = onscreenWindowCount
+            self.setApplicationHidden = setApplicationHidden
+            self.sleep = sleep
+        }
+
+        public static let live = SystemBridge(
+            currentProcessIdentifier: { ProcessInfo.processInfo.processIdentifier },
+            isProcessAlive: { pid in
+                pid > 1 && Darwin.kill(pid, 0) == 0
+            },
+            isAccessibilityTrusted: {
+                #if canImport(ApplicationServices)
+                AXIsProcessTrusted()
+                #else
+                false
+                #endif
+            },
+            onscreenWindowCount: { pid in
+                #if canImport(CoreGraphics)
+                guard pid > 1,
+                      let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+                    return 0
+                }
+                return windows.reduce(into: 0) { count, window in
+                    if (window[kCGWindowOwnerPID as String] as? Int32) == pid {
+                        count += 1
+                    }
+                }
+                #else
+                return 0
+                #endif
+            },
+            setApplicationHidden: { pid in
+                #if canImport(ApplicationServices)
+                guard pid > 1 else { return false }
+                let appElement = AXUIElementCreateApplication(pid)
+                return AXUIElementSetAttributeValue(appElement, kAXHiddenAttribute as CFString, kCFBooleanTrue) == .success
+                #else
+                return false
+                #endif
+            },
+            sleep: { interval in
+                Thread.sleep(forTimeInterval: interval)
+            }
+        )
+    }
+
+    public static func hideOnce(pid: pid_t, bridge: SystemBridge = .live) -> HideOutcome {
+        guard pid > 1, pid != bridge.currentProcessIdentifier() else { return .invalidPID }
+        guard bridge.isProcessAlive(pid) else { return .processExited }
+        guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
+        guard bridge.onscreenWindowCount(pid) > 0 else { return .alreadyHidden }
+        return bridge.setApplicationHidden(pid) ? .hidden : .timedOut
+    }
+
+    @discardableResult
+    public static func watchAndHide(
+        pid: pid_t,
+        timeout: TimeInterval = 15.0,
+        pollInterval: TimeInterval = 0.1,
+        shouldStop: @escaping @Sendable () -> Bool = { false },
+        bridge: SystemBridge = .live
+    ) -> HideOutcome {
+        guard pid > 1, pid != bridge.currentProcessIdentifier() else { return .invalidPID }
+        guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
+
+        let clampedPoll = max(0.01, pollInterval)
+        let deadline = Date().addingTimeInterval(max(0.0, timeout))
+        while true {
+            if shouldStop() { return .timedOut }
+            guard bridge.isProcessAlive(pid) else { return .processExited }
+            if bridge.onscreenWindowCount(pid) > 0, bridge.setApplicationHidden(pid) {
+                return .hidden
+            }
+            if Date() >= deadline || shouldStop() { return .timedOut }
+            bridge.sleep(clampedPoll)
+        }
+    }
+
+    public final class WatchSession: Sendable {
+        private final class CancelToken: Sendable {
+            let cancelled = Mutex(false)
+        }
+
+        private let pid: pid_t
+        private let bridge: SystemBridge
+        private let token = CancelToken()
+
+        public init(
+            pid: pid_t,
+            timeout: TimeInterval = 15.0,
+            pollInterval: TimeInterval = 0.1,
+            bridge: SystemBridge = .live
+        ) {
+            self.pid = pid
+            self.bridge = bridge
+            let token = self.token
+            DispatchQueue.global(qos: .utility).async {
+                _ = HarmonyOSWindowHider.watchAndHide(
+                    pid: pid,
+                    timeout: timeout,
+                    pollInterval: pollInterval,
+                    shouldStop: { token.cancelled.withLock { $0 } },
+                    bridge: bridge
+                )
+            }
+        }
+
+        @discardableResult
+        public func hideNowIfNeeded() -> HideOutcome {
+            HarmonyOSWindowHider.hideOnce(pid: pid, bridge: bridge)
+        }
+
+        public func stop() {
+            token.cancelled.withLock { $0 = true }
+        }
+    }
+}

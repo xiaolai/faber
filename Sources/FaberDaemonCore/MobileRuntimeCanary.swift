@@ -290,6 +290,8 @@ struct MobileRuntimeCanary {
                                                           "emulatorName": name, "canary": "sampled"])
         run.mayBeRunning = true
         var launcher: Process?
+        var hideSession: HarmonyOSWindowHider.WatchSession?
+        defer { hideSession?.stop() }
         var harmonyStderr: BoundedStderrTail?
         let result = Result {
             // DevEco 6.1.1 supports CLI startup but rejects -noWindow. Newer
@@ -302,6 +304,10 @@ struct MobileRuntimeCanary {
                 let child = Process()
                 child.executableURL = URL(fileURLWithPath: tool)
                 child.arguments = args
+                var env = ProcessInfo.processInfo.environment
+                env["PATH"] = ProcessCommandExecutor.augmentedPATH(existing: env["PATH"])
+                env.merge(HarmonyOSLiveAdapter.emulatorLaunchEnvironment) { _, value in value }
+                child.environment = env
                 child.standardInput = FileHandle.nullDevice
                 child.standardOutput = FileHandle.nullDevice
                 let stderrCapture = BoundedStderrTail(maxBytes: 2048)
@@ -315,6 +321,7 @@ struct MobileRuntimeCanary {
                 stderrCapture.startDraining()
                 harmonyStderr = stderrCapture
                 launcher = child
+                hideSession = HarmonyOSWindowHider.WatchSession(pid: child.processIdentifier)
             } else { _ = try command(tool, args) }
             for _ in 0..<120 {
                 if let launcher, !launcher.isRunning, faber_resource_canary_child_v1(!launcher.isRunning, launcher.terminationStatus != 0) {
@@ -324,6 +331,7 @@ struct MobileRuntimeCanary {
                 Thread.sleep(forTimeInterval: 1)
             }
             guard try connected() else { throw DoctorFailure.unavailable("The disposable HDC endpoint did not appear.") }
+            _ = hideSession?.hideNowIfNeeded()
             try verify(live, kind: .sampledPreview)
         }
         let stopped = (try? command(tool, ["-stop", name])) != nil

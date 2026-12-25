@@ -530,9 +530,9 @@
     "sha256": "d05e45d574a08f9660a29df545c9c881e18dba6c5976e20709931a9db6882aba"
   },
   "Sources/FaberDaemonCore/MobileRuntimeCanary.swift": {
-    "reason": "Collects mobile driver startup, frame and shutdown observations for Rust evidence and identity checks.",
+    "reason": "Collects mobile driver startup, headless HarmonyOS launch env/hiding, frame and shutdown observations (#3179).",
     "role": "adapter",
-    "sha256": "58b46a0aa4d2ffeab16120c6a14e7ca66fe187756cea08c6ce241b3d61430451"
+    "sha256": "7dfb0e3951dddfe67bf5610e208966185723aeb78a8a1cec90667a63fefc067f"
   },
   "Sources/FaberDaemonCore/MobileRuntimeIdentity.swift": {
     "reason": "Native filesystem stat, image digest and cached stamp retrieval. Rust checks mobile applicability, legacy retention, identity acceptance and reuse.",
@@ -1620,9 +1620,9 @@
     "sha256": "79cb35f479f8495a7fb996749edadc7f324085c897366ce7a5d5f32111f2b23b"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
-    "reason": "HarmonyOS HDC/DevEco adapter plus non-emulator physical USB/Wi-Fi discovery and validated hdc tconn helper (#3074).",
+    "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179).",
     "role": "adapter",
-    "sha256": "c8ac9a99cbab1bc75c93b941d8571a8b4348c6ac7064b23f73f0c042962fde29"
+    "sha256": "abc0922f422145cfa18bfc8235e846322a890bbc13674937f9294c08719000a7"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",
@@ -1705,9 +1705,9 @@
     "sha256": "4915d5bcab4f442363b1b95764ef4714b1bfdd4ae4585ffb95d0ed7ddda68e8f"
   },
   "Sources/FaberRuntime/Drivers/MobileGuestStartup.swift": {
-    "reason": "Preserves proof of a completed process shutdown from the owned stop handle under Rust rollback policy.",
+    "reason": "Preserves owned child PID and verified shutdown handle under Rust rollback policy (#3179).",
     "role": "adapter",
-    "sha256": "c50fb3af89d04c6bcc95064ac204d4188a12b6d2a1fe97fe4f67d5e819d5afe3"
+    "sha256": "ad9f6ff76cf6870e304127cf75356f4960eea0cae5047c33e7fa5560019c73e4"
   },
   "Sources/FaberRuntime/Drivers/MobileObservationDriver.swift": {
     "reason": "Binds the Android emulator for lossless inspection captures while keeping live video for streaming.",
