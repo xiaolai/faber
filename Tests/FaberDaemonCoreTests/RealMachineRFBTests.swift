@@ -272,9 +272,9 @@ struct RealMachineRFBTests {
         #expect(vncReport.preferredProtocol == .vnc)
         #expect(vncReport.securityTypes == [2])
 
-        // (b) Windows RDP-only (closed VNC port + open mock RDP port)
+        // (b) Windows RDP-only (closed VNC port + open mock RDP port speaking X.224 TPKT)
         let closedPort = try SSHPortTunnelLease.allocateEphemeralLoopbackPort()
-        let mockRDP = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        let mockRDP = try MockRFBTCPServer(mode: .rdpTPKTConfirm)
         let rdpReport = ScreenSharingPreflight.probe(
             host: "127.0.0.1",
             port: closedPort,
@@ -290,6 +290,20 @@ struct RealMachineRFBTests {
         #expect(rdpReport.preferredProtocol == .rdp)
         #expect(rdpReport.summary.contains("not compatible with macOS Screen Sharing"))
         #expect(rdpReport.remediation?.contains("Windows App") == true)
+
+        // (b2) Non-tunnel probe must require X.224 TPKT, never classifying bare TCP SYN-ACK as rdp_only.
+        let bareTCPPort = try SSHPortTunnelLease.allocateEphemeralLoopbackPort()
+        let bareTCPRDP = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        let bareReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: bareTCPPort,
+            platform: .windows,
+            viaSSHTunnel: false,
+            checkRDP: true,
+            rdpPort: bareTCPRDP.port
+        )
+        #expect(bareReport.status == .unreachable)
+        #expect(!bareReport.rdpPortOpen)
 
         // (c) Linux VeNCrypt (type 19) gives honest non-fallback guidance
         let venServer = try MockRFBTCPServer(mode: .rfb38VeNCrypt)
@@ -412,11 +426,57 @@ struct RealMachineRFBTests {
         #expect(pid > 1)
         #expect(lease.isActive)
         #expect(SSHPortTunnelLease.probeLoopbackTCP(port: lease.localPort, timeoutMs: 250))
+        #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: pid, port: lease.localPort))
 
         lease.close()
         #expect(!lease.isActive)
         // Confirm child is reaped (no zombie/live process left behind).
         #expect(Darwin.kill(pid, 0) != 0)
+
+        // Port-squatter race: attempt 0 hands out a port owned by this test process (different PID).
+        // SSHPortTunnelLease must reject the squatter via real proc_pidinfo ownership check and retry.
+        let squatterFD = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        try #require(squatterFD >= 0)
+        defer { Darwin.close(squatterFD) }
+        var squatterAddr = sockaddr_in()
+        squatterAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        squatterAddr.sin_family = sa_family_t(AF_INET)
+        squatterAddr.sin_addr.s_addr = inet_addr("127.0.0.1")
+        squatterAddr.sin_port = 0
+        let bound = withUnsafePointer(to: &squatterAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(squatterFD, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        try #require(bound == 0)
+        try #require(Darwin.listen(squatterFD, 4) == 0)
+        var actualAddr = sockaddr_in()
+        var addrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        try #require(withUnsafeMutablePointer(to: &actualAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(squatterFD, $0, &addrLen)
+            }
+        } == 0)
+        let squatterPort = Int(UInt16(bigEndian: actualAddr.sin_port))
+        #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: getpid(), port: squatterPort))
+
+        let retryFreePort = try SSHPortTunnelLease.allocateEphemeralLoopbackPort()
+        var allocatedCount = 0
+        let retriedLease = try SSHPortTunnelLease.open(
+            host: "mock-host",
+            remotePort: 5900,
+            startupTimeout: 5.0,
+            executablePath: mockSSH.path,
+            portAllocator: {
+                defer { allocatedCount += 1 }
+                return allocatedCount == 0 ? squatterPort : retryFreePort
+            }
+        )
+        defer { retriedLease.close() }
+        #expect(allocatedCount == 2)
+        #expect(retriedLease.localPort == retryFreePort)
+        #expect(retriedLease.localPort != squatterPort)
+        #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: retriedLease.pid, port: retriedLease.localPort))
 
         // Early failure reports redacted stderr cleanly.
         let failSSH = tempDir.appendingPathComponent("fail-ssh.sh")
@@ -473,6 +533,28 @@ struct RealMachineRFBTests {
         let saved = try String(contentsOf: rdpURL, encoding: .utf8)
         #expect(saved.contains("full address:s:127.0.0.1:3389"))
         #expect(!saved.lowercased().contains("password"))
+
+        // Symlink guard: pre-existing faber-rdp symlink must be rejected without modifying target permissions.
+        let symlinkParent = tempDir.appendingPathComponent("symlink-case", isDirectory: true)
+        let victimDir = tempDir.appendingPathComponent("victim-dir", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkParent, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: victimDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createSymbolicLink(
+            at: symlinkParent.appendingPathComponent("faber-rdp"),
+            withDestinationURL: victimDir
+        )
+        #expect(throws: Error.self) {
+            _ = try ScreenSharing.openRDP(
+                host: "127.0.0.1",
+                port: 3389,
+                rdpAppURL: fakeApp,
+                temporaryDirectory: symlinkParent,
+                launch: false
+            )
+        }
+        let victimAttrs = try FileManager.default.attributesOfItem(atPath: victimDir.path)
+        let victimPerms = (victimAttrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(victimPerms == 0o755)
     }
 
     @Test("Zero credential leakage: VNC password never appears in serialized session, metadata, or error logs")

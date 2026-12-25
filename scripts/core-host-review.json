@@ -35,9 +35,9 @@
     "sha256": "d9978578452984ab9aa08667cbf98b2d3899d5972a2a7b156783c06ee5fa364e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "sha256": "fadf088c8d685418b7470eb3954d634976c69c4cf62ff92e95266e9aa93ccbc5",
+    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103).",
     "role": "presentation",
-    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103)."
+    "sha256": "fadf088c8d685418b7470eb3954d634976c69c4cf62ff92e95266e9aa93ccbc5"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
     "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
@@ -225,9 +225,9 @@
     "sha256": "c807917c2e7b837ace0acab2d8808fe0d9ffcd63d28ed258381646ce07bc789b"
   },
   "Sources/FaberCLI/ScreenSharingCommand.swift": {
-    "sha256": "6aad35c9fe48d9b15739122c3174a90cf5f56d0e354182620dca7575af093a0a",
+    "reason": "Adapts CLI flags (--host/--machine/--guest/--protocol/--ssh-tunnel/--probe), TTY/signal handling, RDP probe app-install gating, X.224 TPKT probe, and auto-mode RDP SSH tunnel lease reuse (#3096, #3117).",
     "role": "adapter",
-    "reason": "Adapts CLI flags (--host/--machine/--guest/--protocol/--ssh-tunnel/--probe), TTY/signal handling, and JSON formatting to ScreenSharing, ScreenSharingPreflight, and SSHPortTunnelLease (#3096)."
+    "sha256": "44832d1a76f7b22cb742ff56b3fe75f7b3ceafcf56297584abee2b6027f57f48"
   },
   "Sources/FaberCLI/SkillCommands.swift": {
     "reason": "Performs file installation with Rust target, parent and overwrite checks.",
@@ -475,9 +475,9 @@
     "sha256": "c3e533f6095adef0624db98868de54a0cf46b6781e8fe2301cc8172ff01c3cd2"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "sha256": "19cec918a40b37f8e2bfa2955c798d83f2d2791b4de56854409908a3489d32b0",
+    "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services; surfaces transport and host metadata on session summaries for remote lan_ssh routing (#3096).",
     "role": "adapter",
-    "reason": "Dispatches RPCs and media callbacks with Rust viewport, frame, rate and grading decisions and domain ledger services; surfaces transport and host metadata on session summaries for remote lan_ssh routing (#3096)."
+    "sha256": "19cec918a40b37f8e2bfa2955c798d83f2d2791b4de56854409908a3489d32b0"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -590,9 +590,9 @@
     "sha256": "27824f1a4b6826d5dcebf84c56d7d7098d49d8c9f848bd1a132e9bd339efe258"
   },
   "Sources/FaberDaemonCore/RealMachineRFB.swift": {
-    "sha256": "067e1fb6a4857d584cfcbe516dc92201d90ee36641bbe233670b8ec87f21276f",
+    "reason": "External TCP/SSH-tunneled VNC/RFB transport bridging Rust faber_rfb_tcp_exchange_v1, PNG encoding, MediaHub publishing, and honest VeNCrypt vs AppleDH fallback classification (#3096).",
     "role": "transport",
-    "reason": "External TCP/SSH-tunneled VNC/RFB transport bridging Rust faber_rfb_tcp_exchange_v1, PNG encoding, MediaHub publishing, and honest VeNCrypt vs AppleDH fallback classification (#3096)."
+    "sha256": "067e1fb6a4857d584cfcbe516dc92201d90ee36641bbe233670b8ec87f21276f"
   },
   "Sources/FaberDaemonCore/ResourceControl.swift": {
     "reason": "Collects process, memory and VM observations, executes Rust admission, queue and recovery decisions. Records owned guest cleanup receipts before asking the scheduler to release reservations.",
@@ -650,19 +650,19 @@
     "sha256": "e7ebc36f6138f5270afb4fbe5eacf6be4acbc724ca893f0a18fdf3d2d2abb2fc"
   },
   "Sources/FaberDaemonCore/SSHVNCTunnel.swift": {
-    "sha256": "6509b16b7833b94b121f186f7b0c0281aa2ae7194c1e8a3063d211bf9acb92ff",
+    "reason": "Lifecycle-safe SSH loopback tunnel lease with host validation, Darwin proc_pidinfo/proc_pidfdinfo listening-socket PID ownership verification, bind-collision retries, single-reader poll+read stderr drain, and SafeSubprocess teardown (#3096, #3117).",
     "role": "transport",
-    "reason": "Lifecycle-safe SSH loopback port-forward tunnel lease (SSHPortTunnelLease / SSHVNCTunnelLease) using BatchMode SSH with SafeSubprocess.terminateAndReap teardown and MachinesRegistry resolution (#3096)."
+    "sha256": "af11435146e75fef63f991ef78bf330e0a48c247346b95fb84b80c4bc1c1e988"
   },
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
-    "sha256": "4c59cdf2638a90a450f01672546f8e1c735cc0bcf5cf69e83fabcbfcf5f404db",
+    "reason": "Shared ScreenSharing.isLocalHost helper, local QEMU session validation, ScreenSharingPreflight gating, and lstat/O_NOFOLLOW/fstat/fchmod-guarded 0600 .rdp file launcher (#3096, #3117).",
     "role": "adapter",
-    "reason": "Collects local session from canonical DaemonPaths.liveSessionsURL, refuses remote lan_ssh targets in openGuest, runs ScreenSharingPreflight before launching Screen Sharing.app, and launches credential-free 0600 .rdp files in Microsoft Windows App (#3096)."
+    "sha256": "eaf51d736dca9c209d248ff10df5cb0abce6ddc87cf90b44c5b3c1be3445ea2f"
   },
   "Sources/FaberDaemonCore/ScreenSharingPreflight.swift": {
-    "sha256": "79aaebcc3193808b1de6bc5012c4a0495b48978af3b4a86284c7255c18630b15",
-    "role": "transport",
-    "reason": "Fast read-only TCP/RFB greeting preflight classifying VncAuth, None, AppleDH/ARD, Linux VeNCrypt/TLS, and Windows/Linux RDP-only (:3389) endpoints without sending credentials (#3096)."
+    "reason": "Read-only TCP/RFB greeting and X.224 TPKT RDP preflight classifying VncAuth, None, AppleDH/ARD, VeNCrypt/TLS, and RDP-only endpoints for both direct and tunneled probes (#3096, #3117).",
+    "role": "adapter",
+    "sha256": "0279803ab61105f82db0b56e10e65352b19b068edf0d367f2d3bc904dc112b75"
   },
   "Sources/FaberDaemonCore/TartLimaCheckpoint.swift": {
     "reason": "Invokes Tart and Lima with Rust checkpoint transition guards and dispatch selection.",
@@ -1195,9 +1195,9 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
-    "sha256": "c90b8268c4c3c56fcca5fb9c93f3fbb314e05474195e7c43e369ff3d22f49a72",
+    "reason": "Displays available screen actions and context-menu Screen Sharing trigger backed by cached healthModel.machinesDocument (#3096, #3117).",
     "role": "presentation",
-    "reason": "Displays available screen actions and context-menu Screen Sharing trigger for both local QEMU guests and remote lan_ssh Windows/Linux sessions (#3096)."
+    "sha256": "23759f9689871a13299d504973163298f959520e8f2f5f3d0a53bfff2638fb73"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
@@ -1235,14 +1235,14 @@
     "sha256": "da9a4a30791dc4a12a85952d80afc2de012ffac67fcb6047be3a8a836c4c3eba"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
-    "sha256": "1aa73942acc577f3a6bdf7665af63a2ea67336f663f68d4ce2a0c0eb55e50040",
+    "reason": "Presents saved LAN machine picker, VNC/RDP selector, SSH tunnel toggle with sshPort/proxyJump forwarding, tunneled RDP fallback probe, non-fatal post-connect Keychain save warning, and shared ScreenSharing.isLocalHost check (#3096, #3117).",
     "role": "presentation",
-    "reason": "Presents saved LAN machine picker, VNC/RDP protocol selector, SSH tunnel toggle, active tunnel disconnect state, AppleDH external fallback callout, and FaberErrorCatalog diagnostics (#3096)."
+    "sha256": "c7a71948bbc1051beccb119f392ae305419f4bcdd102eee526fd25c2085b7ec9"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "sha256": "dc4dfaf990373a0c64bd7ff3afe639e1a4df15a5c39f75ffc60e2060096fd171",
+    "reason": "Propagates session transport/host metadata, transfers and cleans up active SSHPortTunnelLease handles on stop/detach, and reconciles daemon streams (#3096).",
     "role": "adapter",
-    "reason": "Propagates session transport/host metadata, transfers and cleans up active SSHPortTunnelLease handles on stop/detach, and reconciles daemon streams (#3096)."
+    "sha256": "dc4dfaf990373a0c64bd7ff3afe639e1a4df15a5c39f75ffc60e2060096fd171"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects. Removes starter manifest fallback, uses loadResilient on project open, and skips temp/missing saved paths on startup.",
@@ -1250,9 +1250,9 @@
     "sha256": "4f225eeae00131a409eb89e78f577aaaef93f1564a3773d74e54f026562a9c50"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchModels.swift": {
-    "sha256": "d319eb6ccef7a3aecc14d80cc1e565957bb6b7aec80ea9aa4067d9fa6811385a",
+    "reason": "SwiftUI view data and Codable models; tracks sessionTransport and sessionHost and resets them on session detach via Rust reset mask (#3096).",
     "role": "presentation",
-    "reason": "SwiftUI view data and Codable models; tracks sessionTransport and sessionHost and resets them on session detach via Rust reset mask (#3096)."
+    "sha256": "d319eb6ccef7a3aecc14d80cc1e565957bb6b7aec80ea9aa4067d9fa6811385a"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them. Guards optional manifest before assembling pin records.",
@@ -1270,9 +1270,9 @@
     "sha256": "bd88bb74f288f8a9ba296ebb3736d70750d332f548b75a602c978de5cda01a58"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
-    "sha256": "956cbf0c12d243e208a2bdec7c4724a7f1fe0d66480a8f176894dc8b8df2cd66",
+    "reason": "Holds visible tile presentation caches, Rust-backed surface matrix profiles, and lifecycle-owned activeSSHTunnels map closed cleanly on detach/stop (#3096).",
     "role": "presentation",
-    "reason": "Holds visible tile presentation caches, Rust-backed surface matrix profiles, and lifecycle-owned activeSSHTunnels map closed cleanly on detach/stop (#3096)."
+    "sha256": "956cbf0c12d243e208a2bdec7c4724a7f1fe0d66480a8f176894dc8b8df2cd66"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",
@@ -1345,9 +1345,9 @@
     "sha256": "5041cfc386818582b0f77ddce7aaa93ff277a8ac7c850fe71c3be78966bff627"
   },
   "Sources/FaberProtocol/DaemonTypes.swift": {
-    "sha256": "3d5355dbd7bdb2614cec286227ab1a1d99ff3b1aeaf1ac8e9ade28377a624969",
+    "reason": "Shared daemon status and session DTOs including optional transport and host metadata for remote lan_ssh distinction (#3096).",
     "role": "contract",
-    "reason": "Shared daemon status and session DTOs including optional transport and host metadata for remote lan_ssh distinction (#3096)."
+    "sha256": "3d5355dbd7bdb2614cec286227ab1a1d99ff3b1aeaf1ac8e9ade28377a624969"
   },
   "Sources/FaberProtocol/DesignContract.swift": {
     "reason": "Typed protocol DTOs, JSON decoding and normalized digests. Rust accepts value ranges, suite, failure, dry-run, metadata and verification flags.",
@@ -1370,9 +1370,9 @@
     "sha256": "1270636d65cc37d5e95ff0f8740e256c90f92a15c8918afcac7b4498818778cf"
   },
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
-    "sha256": "19fe71d822c09f408bfe978d7839a6344ee5d26f1057b18b089ffa40bbfd9db4",
+    "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and VNC/RDP/VeNCrypt/AppleDH/SSH tunnel errors into user-facing presentations (#3096).",
     "role": "presentation",
-    "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and VNC/RDP/VeNCrypt/AppleDH/SSH tunnel errors into user-facing presentations (#3096)."
+    "sha256": "19fe71d822c09f408bfe978d7839a6344ee5d26f1057b18b089ffa40bbfd9db4"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
     "reason": "File locking, JSONL and timestamp codecs, native file rotation and reads. Rust supplies duration, rotation, ordering, filtering and stderr bounds.",
@@ -1445,9 +1445,9 @@
     "sha256": "6999f62e637ca86e90d33d15c8813a25a95ff600c86ab0576aeee1289e42339d"
   },
   "Sources/FaberProtocol/MachinesConfig.swift": {
-    "sha256": "2dbe1897f855de168552e20b7291b225b73d9efad91f22891f61e659471afb6a",
+    "reason": "Centralized machines.json schema v1 Codable contracts adding optional rdpPort alongside vncPort (#3096).",
     "role": "contract",
-    "reason": "Centralized machines.json schema v1 Codable contracts adding optional rdpPort alongside vncPort (#3096)."
+    "sha256": "2dbe1897f855de168552e20b7291b225b73d9efad91f22891f61e659471afb6a"
   },
   "Sources/FaberProtocol/MatrixEvidence.swift": {
     "reason": "Translates optional receipt fields and Rust verdict/reason codes into localized text.",
@@ -1800,9 +1800,9 @@
     "sha256": "f8391fd28529ed68799bfd8950a16acb30bb8f7b8e5934c6be53402124222ab0"
   },
   "Sources/FaberRuntime/MachinesRegistry.swift": {
-    "sha256": "7eee306be2bdc96055bc6224db0cc705ac27aa3b9e79460d754b407271cfe00a",
+    "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, vncPort/rdpPort bounds checking, physical device discovery, and reachability probing (#3096).",
     "role": "adapter",
-    "reason": "AtomicLockedJSONStore persistence, validation via Rust faber_connection_matrix_eval_v1, vncPort/rdpPort bounds checking, physical device discovery, and reachability probing (#3096)."
+    "sha256": "7eee306be2bdc96055bc6224db0cc705ac27aa3b9e79460d754b407271cfe00a"
   },
   "Sources/FaberRuntime/Observability/AXNormalizer.swift": {
     "reason": "Converts accessibility trees through Rust role, traversal budget and identity decisions.",

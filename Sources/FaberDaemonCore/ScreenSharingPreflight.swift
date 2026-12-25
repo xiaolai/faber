@@ -466,10 +466,8 @@ public enum ScreenSharingPreflight {
         if shouldCheckRDP {
             if let rdpProbe {
                 rdpOpen = rdpProbe()
-            } else if viaSSHTunnel {
-                rdpOpen = probeRDPOverTCP(host: host, port: rdpPort, timeoutSeconds: min(timeoutSeconds, 1.5))
             } else {
-                rdpOpen = (try? tcpReachable(host: host, port: rdpPort, timeoutSeconds: min(timeoutSeconds, 1.5))) ?? false
+                rdpOpen = probeRDPOverTCP(host: host, port: rdpPort, timeoutSeconds: min(timeoutSeconds, 1.5))
             }
         } else {
             rdpOpen = false

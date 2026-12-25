@@ -1,4 +1,4 @@
-import FaberDaemonCore
+@testable import FaberDaemonCore
 import FaberProtocol
 import FaberRuntime
 import Foundation
@@ -740,6 +740,161 @@ struct TargetLifecycleWorkbenchTests {
         for invalid in ["", "port", "-1", "0", "65536", "9 9"] {
             #expect(ScreenSharingSheet.parsePort(invalid) == nil)
         }
+    }
+
+    @Test("resolveRDPFallback tunnels through SSH (forwarding sshPort & proxyJump) without direct TCP probe")
+    func resolveRDPFallbackUsesTunnelWhenSSHEnabled() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-sheet-rdp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockSSH = tempDir.appendingPathComponent("mock-ssh.py")
+        let script = """
+        #!/usr/bin/env python3
+        import signal, socket, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        s.settimeout(0.1)
+        while not stop:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(script.utf8).write(to: mockSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockSSH.path)
+
+        var tunnelCalls: [(host: String, remotePort: Int, sshPort: Int?, proxyJump: String?)] = []
+        var openedLease: SSHPortTunnelLease?
+        var probedEndpoint: (host: String, port: Int)?
+        var directCalls = 0
+
+        let found = ScreenSharingSheet.resolveRDPFallback(
+            host: "win-alias.example.invalid",
+            vncPort: 5900,
+            rdpPort: 3391,
+            platform: .windows,
+            viaSSHTunnel: true,
+            sshPort: 2222,
+            proxyJump: "bastion.example.invalid",
+            openTunnel: { host, remotePort, sshPort, proxyJump in
+                tunnelCalls.append((host, remotePort, sshPort, proxyJump))
+                let lease = try SSHPortTunnelLease.open(
+                    host: host,
+                    remotePort: remotePort,
+                    sshPort: sshPort,
+                    proxyJump: proxyJump,
+                    startupTimeout: 5.0,
+                    executablePath: mockSSH.path
+                )
+                openedLease = lease
+                return lease
+            },
+            rdpProbe: { host, port in
+                probedEndpoint = (host, port)
+                return true
+            },
+            directProbe: { _, _, _, _ in
+                directCalls += 1
+                return ScreenSharingPreflightReport(
+                    host: "unexpected",
+                    port: 5900,
+                    platform: "windows",
+                    viaSSHTunnel: false,
+                    status: .rdpOnly,
+                    rdpPortOpen: true,
+                    rdpPort: 3391,
+                    suggestScreenSharingFallback: false,
+                    canOpenScreenSharing: false,
+                    preferredProtocol: .rdp,
+                    summary: "unexpected"
+                )
+            }
+        )
+        #expect(found == true)
+        #expect(directCalls == 0)
+        #expect(tunnelCalls.count == 1)
+        #expect(tunnelCalls[0].host == "win-alias.example.invalid")
+        #expect(tunnelCalls[0].remotePort == 3391)
+        #expect(tunnelCalls[0].sshPort == 2222)
+        #expect(tunnelCalls[0].proxyJump == "bastion.example.invalid")
+        #expect(probedEndpoint?.host == "127.0.0.1")
+        #expect(probedEndpoint?.port == openedLease?.localPort)
+        #expect(openedLease?.isActive == false)
+
+        // Non-tunnel path uses directProbe and never opens an SSH tunnel.
+        var nonTunnelOpens = 0
+        var nonTunnelDirect = 0
+        let directFound = ScreenSharingSheet.resolveRDPFallback(
+            host: "127.0.0.1",
+            vncPort: 5900,
+            rdpPort: 3389,
+            platform: .windows,
+            viaSSHTunnel: false,
+            openTunnel: { _, _, _, _ in
+                nonTunnelOpens += 1
+                throw SSHVNCTunnelError.portAllocationFailed
+            },
+            directProbe: { _, _, _, _ in
+                nonTunnelDirect += 1
+                return ScreenSharingPreflightReport(
+                    host: "127.0.0.1",
+                    port: 5900,
+                    platform: "windows",
+                    viaSSHTunnel: false,
+                    status: .rdpOnly,
+                    rdpPortOpen: true,
+                    rdpPort: 3389,
+                    suggestScreenSharingFallback: false,
+                    canOpenScreenSharing: false,
+                    preferredProtocol: .rdp,
+                    summary: "rdp only"
+                )
+            }
+        )
+        #expect(directFound == true)
+        #expect(nonTunnelOpens == 0)
+        #expect(nonTunnelDirect == 1)
+    }
+
+    @Test("persistVNCPasswordBestEffort returns non-fatal warning on Keychain failure without throwing or leaking secret")
+    func persistVNCPasswordBestEffortHandlesFailure() {
+        let secret = "Sup3rS3cr3t-Keychain-Test!"
+        let warning = ScreenSharingSheet.persistVNCPasswordBestEffort(
+            password: secret,
+            host: "127.0.0.1",
+            port: 5901,
+            platform: .macos,
+            save: { _, _, _ in
+                throw VNCKeychainError.keychainStatus(-25293)
+            }
+        )
+        #expect(warning != nil)
+        let summary = warning?.summary ?? ""
+        #expect(!summary.contains(secret))
+
+        let ok = ScreenSharingSheet.persistVNCPasswordBestEffort(
+            password: secret,
+            host: "127.0.0.1",
+            port: 5901,
+            platform: .macos,
+            save: { _, _, _ in }
+        )
+        #expect(ok == nil)
     }
 
     @Test("Connect in Workbench registers tcp-rfb session, publishes frame to MediaHub, and focuses tile")

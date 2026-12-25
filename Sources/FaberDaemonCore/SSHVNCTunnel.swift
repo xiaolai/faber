@@ -58,9 +58,8 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
 
     private let lock = NSLock()
     private var process: Process?
-    private var stderrPipe: Pipe?
+    private var stderrDrain: StderrDrainWorker?
     private var closed = false
-    private let stderrState = RedactedStderrTail(maxBytes: 4096)
 
     public var displayAddress: String { "\(localHost):\(localPort)" }
 
@@ -82,8 +81,7 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
         proxyJump: String?,
         localPort: Int,
         process: Process,
-        stderrPipe: Pipe,
-        stderrState: RedactedStderrTail
+        stderrDrain: StderrDrainWorker
     ) {
         self.remoteHost = remoteHost
         self.remotePort = remotePort
@@ -91,8 +89,7 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
         self.proxyJump = proxyJump
         self.localPort = localPort
         self.process = process
-        self.stderrPipe = stderrPipe
-        self.stderrState.append(stderrState.snapshot())
+        self.stderrDrain = stderrDrain
     }
 
     deinit {
@@ -118,7 +115,7 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
         )
     }
 
-    /// Internal testable entrypoint allowing a deterministic mock `ssh` executable.
+    /// Internal testable entrypoint allowing a deterministic mock `ssh` executable and port allocator.
     static func open(
         host: String,
         remotePort: Int = 5900,
@@ -126,7 +123,8 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
         proxyJump: String? = nil,
         startupTimeout: TimeInterval = 10.0,
         executablePath: String,
-        environmentOverride: [String: String]? = nil
+        environmentOverride: [String: String]? = nil,
+        portAllocator: () throws -> Int = allocateEphemeralLoopbackPort
     ) throws -> SSHPortTunnelLease {
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedHost.isEmpty else {
@@ -142,10 +140,10 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
             throw SSHVNCTunnelError.invalidPort(remotePort)
         }
 
-        let maxAttempts = 2
+        let maxAttempts = 3
         var lastError: SSHVNCTunnelError?
         for attempt in 0..<maxAttempts {
-            let localPort = try allocateEphemeralLoopbackPort()
+            let localPort = try portAllocator()
             let args = buildSSHArguments(spec: spec, localPort: localPort, remotePort: remotePort)
             let proc = Process()
             proc.executableURL = URL(fileURLWithPath: executablePath)
@@ -156,41 +154,39 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
             proc.standardError = errPipe
             proc.environment = sanitizedEnvironment(base: environmentOverride ?? ProcessInfo.processInfo.environment)
 
-            let errTail = RedactedStderrTail(maxBytes: 4096)
-            let readHandle = errPipe.fileHandleForReading
-            readHandle.readabilityHandler = { handle in
-                let data = handle.availableData
-                if !data.isEmpty {
-                    errTail.append(data)
-                }
-            }
-
             do {
                 try proc.run()
             } catch {
-                readHandle.readabilityHandler = nil
-                try? readHandle.close()
+                try? errPipe.fileHandleForReading.close()
                 try? errPipe.fileHandleForWriting.close()
                 throw SSHVNCTunnelError.launchFailed(
                     host: spec.canonicalHostString,
                     detail: FaberLogRedactor().logField(error.localizedDescription, maxBytes: 512)
                 )
             }
+            // Close the parent's copy of the write end so stderr reaches EOF as soon as ssh exits.
+            try? errPipe.fileHandleForWriting.close()
+
+            let drain = StderrDrainWorker(readHandle: errPipe.fileHandleForReading, maxBytes: 4096)
+            drain.start()
 
             let deadline = ContinuousClock.now + .milliseconds(Int(max(200, startupTimeout * 1000)))
+            var foreignListenerSince: ContinuousClock.Instant?
+            var retryWithNewPort = false
+
             while ContinuousClock.now < deadline {
                 if !proc.isRunning {
-                    readHandle.readabilityHandler = nil
-                    let trailing = readHandle.readDataToEndOfFile()
-                    if !trailing.isEmpty { errTail.append(trailing) }
                     _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.2)
-                    try? readHandle.close()
-                    try? errPipe.fileHandleForWriting.close()
-                    let detail = errTail.redactedString()
+                    drain.stopAndClose()
+                    let detail = drain.redactedString()
                     let lower = detail.lowercased()
-                    // Retry once if the ephemeral local port raced with another process before ssh bound it.
-                    if attempt == 0 && (lower.contains("address already in use") || lower.contains("could not request local forwarding")) {
+                    // Retry if the ephemeral local port raced with another process before ssh bound it.
+                    let isBindRace = foreignListenerSince != nil
+                        || lower.contains("address already in use")
+                        || lower.contains("could not request local forwarding")
+                    if attempt + 1 < maxAttempts && isBindRace {
                         lastError = .tunnelFailed(host: spec.canonicalHostString, remotePort: remotePort, detail: detail)
+                        retryWithNewPort = true
                         break
                     }
                     throw SSHVNCTunnelError.tunnelFailed(
@@ -200,25 +196,55 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
                     )
                 }
                 if probeLoopbackTCP(port: localPort, timeoutMs: 120) {
-                    return SSHPortTunnelLease(
-                        remoteHost: spec.host,
-                        remotePort: remotePort,
-                        sshPort: spec.port,
-                        proxyJump: spec.proxyJump,
-                        localPort: localPort,
-                        process: proc,
-                        stderrPipe: errPipe,
-                        stderrState: errTail
-                    )
+                    if proc.isRunning && isLoopbackTCPPortOwnedByPID(pid: proc.processIdentifier, port: localPort) {
+                        return SSHPortTunnelLease(
+                            remoteHost: spec.host,
+                            remotePort: remotePort,
+                            sshPort: spec.port,
+                            proxyJump: spec.proxyJump,
+                            localPort: localPort,
+                            process: proc,
+                            stderrDrain: drain
+                        )
+                    }
+                    let now = ContinuousClock.now
+                    if let firstSeen = foreignListenerSince {
+                        if now - firstSeen >= .milliseconds(250) {
+                            _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.3)
+                            drain.stopAndClose()
+                            let detail = drain.redactedString()
+                            let msg = detail.isEmpty
+                                ? "Loopback port \(localPort) is bound by another process."
+                                : detail
+                            lastError = .tunnelFailed(host: spec.canonicalHostString, remotePort: remotePort, detail: msg)
+                            if attempt + 1 < maxAttempts {
+                                retryWithNewPort = true
+                                break
+                            }
+                            throw lastError!
+                        }
+                    } else {
+                        foreignListenerSince = now
+                    }
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
 
+            if retryWithNewPort {
+                continue
+            }
+
             if proc.isRunning {
-                readHandle.readabilityHandler = nil
                 _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.3)
-                try? readHandle.close()
-                try? errPipe.fileHandleForWriting.close()
+                drain.stopAndClose()
+                if foreignListenerSince != nil {
+                    let detail = "Loopback port \(localPort) is bound by another process."
+                    lastError = .tunnelFailed(host: spec.canonicalHostString, remotePort: remotePort, detail: detail)
+                    if attempt + 1 < maxAttempts {
+                        continue
+                    }
+                    throw lastError!
+                }
                 throw SSHVNCTunnelError.timedOut(
                     host: spec.canonicalHostString,
                     remotePort: remotePort,
@@ -251,25 +277,52 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
     }
 
     public func close() {
-        let toTerminate: (Process?, Pipe?) = lock.withLock {
+        let toTerminate: (Process?, StderrDrainWorker?) = lock.withLock {
             if closed { return (nil, nil) }
             closed = true
             let p = process
-            let e = stderrPipe
+            let d = stderrDrain
             process = nil
-            stderrPipe = nil
-            return (p, e)
-        }
-        if let errPipe = toTerminate.1 {
-            errPipe.fileHandleForReading.readabilityHandler = nil
+            stderrDrain = nil
+            return (p, d)
         }
         if let proc = toTerminate.0 {
             _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.3)
         }
-        if let errPipe = toTerminate.1 {
-            try? errPipe.fileHandleForReading.close()
-            try? errPipe.fileHandleForWriting.close()
+        toTerminate.1?.stopAndClose(timeout: 0.5)
+    }
+
+    static func isLoopbackTCPPortOwnedByPID(pid: Int32, port: Int) -> Bool {
+        guard pid > 1, (1...65535).contains(port) else { return false }
+        let estimatedBytes = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard estimatedBytes > 0 else { return false }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        let capacity = max(Int(estimatedBytes) / stride + 16, 32)
+        var fdInfos = [proc_fdinfo](repeating: proc_fdinfo(), count: capacity)
+        let actualBytes = fdInfos.withUnsafeMutableBytes { raw in
+            proc_pidinfo(pid, PROC_PIDLISTFDS, 0, raw.baseAddress, Int32(raw.count))
         }
+        guard actualBytes > 0 else { return false }
+        let count = Int(actualBytes) / stride
+        let expectedAddr = inet_addr("127.0.0.1")
+        for i in 0..<count {
+            let info = fdInfos[i]
+            guard info.proc_fdtype == UInt32(PROX_FDTYPE_SOCKET) else { continue }
+            var sockInfo = socket_fdinfo()
+            let sockSize = Int32(MemoryLayout<socket_fdinfo>.size)
+            let got = proc_pidfdinfo(pid, info.proc_fd, PROC_PIDFDSOCKETINFO, &sockInfo, sockSize)
+            guard got == sockSize else { continue }
+            guard sockInfo.psi.soi_kind == SOCKINFO_TCP else { continue }
+            let tcp = sockInfo.psi.soi_proto.pri_tcp
+            guard tcp.tcpsi_state == TSI_S_LISTEN else { continue }
+            guard tcp.tcpsi_ini.insi_vflag == UInt8(INI_IPV4) else { continue }
+            let localAddr = tcp.tcpsi_ini.insi_laddr.ina_46.i46a_addr4.s_addr
+            let localPort = Int(UInt16(bigEndian: UInt16(truncatingIfNeeded: tcp.tcpsi_ini.insi_lport)))
+            if localAddr == expectedAddr && localPort == port {
+                return true
+            }
+        }
+        return false
     }
 
     static func allocateEphemeralLoopbackPort() throws -> Int {
@@ -343,6 +396,158 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
     }
 }
 
+private final class StderrDrainWorker: @unchecked Sendable {
+    private enum State {
+        case idle
+        case queued
+        case running
+        case finished
+    }
+
+    private let lock = NSLock()
+    private let group = DispatchGroup()
+    private let tail: RedactedStderrTail
+    private var readHandle: FileHandle?
+    private var state: State = .idle
+    private var stopRequested = false
+
+    init(readHandle: FileHandle, maxBytes: Int) {
+        self.readHandle = readHandle
+        self.tail = RedactedStderrTail(maxBytes: maxBytes)
+    }
+
+    func start() {
+        let shouldStart = lock.withLock { () -> Bool in
+            guard state == .idle, readHandle != nil else { return false }
+            state = .queued
+            return true
+        }
+        guard shouldStart else { return }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let claimed = self.lock.withLock { () -> FileHandle? in
+                guard self.state == .queued, let h = self.readHandle else { return nil }
+                self.state = .running
+                return h
+            }
+            defer { self.group.leave() }
+            guard let handle = claimed else { return }
+            self.drainLoop(fd: handle.fileDescriptor)
+            let toClose = self.lock.withLock { () -> FileHandle? in
+                self.state = .finished
+                let h = self.readHandle
+                self.readHandle = nil
+                return h
+            }
+            try? toClose?.close()
+        }
+    }
+
+    func stopAndClose(timeout: TimeInterval = 2.0) {
+        enum Action {
+            case drainHere(FileHandle)
+            case waitOnly
+            case noop
+        }
+        let action = lock.withLock { () -> Action in
+            stopRequested = true
+            switch state {
+            case .idle, .queued:
+                guard let h = readHandle else {
+                    state = .finished
+                    return .noop
+                }
+                state = .finished
+                return .drainHere(h)
+            case .running:
+                return .waitOnly
+            case .finished:
+                return .noop
+            }
+        }
+        switch action {
+        case .drainHere(let handle):
+            drainNonBlocking(fd: handle.fileDescriptor)
+            let toClose = lock.withLock { () -> FileHandle? in
+                let h = readHandle
+                readHandle = nil
+                return h
+            }
+            try? toClose?.close()
+        case .waitOnly:
+            if group.wait(timeout: .now() + timeout) == .success {
+                let toClose = lock.withLock { () -> FileHandle? in
+                    state = .finished
+                    let h = readHandle
+                    readHandle = nil
+                    return h
+                }
+                try? toClose?.close()
+            }
+        case .noop:
+            break
+        }
+    }
+
+    private func drainLoop(fd: Int32) {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while true {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, 50)
+            if ready > 0 {
+                let n = buffer.withUnsafeMutableBytes { raw in
+                    Darwin.read(fd, raw.baseAddress!, raw.count)
+                }
+                if n > 0 {
+                    tail.append(Data(bytes: buffer, count: n))
+                    continue
+                }
+                if n == 0 { break }
+                if errno == EINTR || errno == EAGAIN { continue }
+                break
+            } else if ready == 0 {
+                if lock.withLock({ stopRequested }) { break }
+            } else if errno == EINTR {
+                continue
+            } else {
+                break
+            }
+        }
+    }
+
+    private func drainNonBlocking(fd: Int32) {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        for _ in 0..<16 {
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, 10)
+            if ready <= 0 {
+                if ready < 0 && errno == EINTR { continue }
+                break
+            }
+            let n = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!, raw.count)
+            }
+            if n > 0 {
+                tail.append(Data(bytes: buffer, count: n))
+            } else if n == 0 {
+                break
+            } else if errno == EINTR || errno == EAGAIN {
+                continue
+            } else {
+                break
+            }
+        }
+    }
+
+    func redactedString() -> String {
+        tail.redactedString()
+    }
+}
+
 private final class RedactedStderrTail: @unchecked Sendable {
     private let lock = NSLock()
     private let maxBytes: Int
@@ -360,10 +565,6 @@ private final class RedactedStderrTail: @unchecked Sendable {
                 bytes.removeFirst(bytes.count - maxBytes)
             }
         }
-    }
-
-    func snapshot() -> Data {
-        lock.withLock { bytes }
     }
 
     func redactedString() -> String {

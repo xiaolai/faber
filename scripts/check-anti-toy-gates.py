@@ -74,7 +74,7 @@ def check_b1_dead_state(root: Path) -> list[str]:
                 continue
             var = m.group(1)
             lhs_assign_re = re.compile(
-                rf"(?<![.$\w]){re.escape(var)}\b\s*(?:[+\-*/]?=)(?!=)"
+                rf"(?<![.$\w])(?:self\.)?{re.escape(var)}\b\s*(?:[+\-*/]?=)(?!=)"
             )
             word_re = re.compile(rf"\b{re.escape(var)}\b")
             reads = 0

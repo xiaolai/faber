@@ -27,19 +27,6 @@ enum SharingDestination: Identifiable, Sendable, Equatable {
         }
     }
 
-    static func isLocalHost(_ raw: String?) -> Bool {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
-            return false
-        }
-        return trimmed == "local"
-            || trimmed == "127.0.0.1"
-            || trimmed.hasPrefix("127.0.0.1:")
-            || trimmed == "::1"
-            || trimmed.hasPrefix("[::1]:")
-            || trimmed == "localhost"
-            || trimmed.hasPrefix("localhost:")
-    }
-
     static func parseHostAndPort(_ address: String, defaultPort: Int) -> (host: String, port: Int)? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
@@ -73,7 +60,7 @@ enum SharingDestination: Identifiable, Sendable, Equatable {
 
         // Strict local QEMU gate: only verified qemu-rfb sessions on local/loopback host route to openGuest.
         let isLocalQEMU = target.sessionTransport == "qemu-rfb"
-            && (target.sessionHost == nil || Self.isLocalHost(target.sessionHost))
+            && (target.sessionHost == nil || ScreenSharing.isLocalHost(target.sessionHost))
         if isLocalQEMU {
             switch target.platform {
             case .windows:
@@ -144,7 +131,7 @@ enum SharingDestination: Identifiable, Sendable, Equatable {
         let resolvedHost: String?
         if let entryHost = matchedEntry?.host, !entryHost.isEmpty {
             resolvedHost = entryHost
-        } else if let sessionHost, !sessionHost.isEmpty, !Self.isLocalHost(sessionHost) {
+        } else if let sessionHost, !sessionHost.isEmpty, !ScreenSharing.isLocalHost(sessionHost) {
             resolvedHost = sessionHost
         } else {
             resolvedHost = nil
@@ -184,6 +171,8 @@ struct ScreenSharingSheet: View {
     let initialSuggestExternalFallback: Bool
     let initialFailure: FaberErrorPresentation?
     let rdpAppInstalledOverride: Bool?
+    let initialSSHPort: Int?
+    let initialProxyJump: String?
 
     @Environment(\.dismiss) private var dismiss
     @State private var host = ""
@@ -216,7 +205,9 @@ struct ScreenSharingSheet: View {
         initialProtocol: MachineViewerProtocol? = nil,
         initialSuggestExternalFallback: Bool = false,
         initialFailure: FaberErrorPresentation? = nil,
-        rdpAppInstalledOverride: Bool? = nil
+        rdpAppInstalledOverride: Bool? = nil,
+        sshPort: Int? = nil,
+        proxyJump: String? = nil
     ) {
         self.destination = destination
         self.viewModel = viewModel
@@ -225,6 +216,8 @@ struct ScreenSharingSheet: View {
         self.initialSuggestExternalFallback = initialSuggestExternalFallback
         self.initialFailure = initialFailure
         self.rdpAppInstalledOverride = rdpAppInstalledOverride
+        self.initialSSHPort = sshPort
+        self.initialProxyJump = proxyJump
     }
 
     static func parsePort(_ text: String) -> Int? {
@@ -232,21 +225,14 @@ struct ScreenSharingSheet: View {
         return Int(port)
     }
 
-    private var activeTunnelActive: Bool {
-        tunnelLease != nil
-    }
-
-    private var isRemoteForm: Bool {
-        switch destination {
-        case .machine, .remoteMachine: true
-        case .guest: false
-        }
-    }
-
     private var available: Bool {
         guard case .guest(let id, _, _, _, _, _, _) = destination else { return true }
         guard let target = viewModel.targets.first(where: { $0.id == id }) else { return false }
-        return SharingDestination(target, project: viewModel.projectContext) == destination &&
+        return SharingDestination(
+            target,
+            project: viewModel.projectContext,
+            machines: viewModel.healthModel.machinesDocument
+        ) == destination &&
             viewModel.console(for: target)?.blocksInput != true
     }
 
@@ -566,6 +552,9 @@ struct ScreenSharingSheet: View {
             let tunnelEnabled = useSSHTunnel
             let platformHint = selectedPlatform
             let faberPlatformHint = faberPlatform
+            let parsedSSH = tunnelEnabled ? (try? SSHConnectionSpec.parse(address)) : nil
+            let resolvedSSHPort = initialSSHPort ?? parsedSSH?.port
+            let resolvedProxyJump = initialProxyJump ?? parsedSSH?.proxyJump
             var openedTunnel: SSHPortTunnelLease?
             do {
                 guard let parsedPort else {
@@ -575,7 +564,12 @@ struct ScreenSharingSheet: View {
                 let connectPort: Int
                 if tunnelEnabled {
                     let lease = try await Task.detached {
-                        try SSHPortTunnelLease.open(host: address, remotePort: parsedPort)
+                        try SSHPortTunnelLease.open(
+                            host: address,
+                            remotePort: parsedPort,
+                            sshPort: resolvedSSHPort,
+                            proxyJump: resolvedProxyJump
+                        )
                     }.value
                     openedTunnel = lease
                     connectHost = lease.localHost
@@ -599,14 +593,24 @@ struct ScreenSharingSheet: View {
                 )
                 // Ownership transferred to WorkbenchViewModel on success.
                 openedTunnel = nil
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else {
+                    vncPassword = ""
+                    return
+                }
                 if shouldSave && !enteredPassword.isEmpty {
                     let saveHost = tunnelEnabled ? address : connectHost
                     let savePort = tunnelEnabled ? parsedPort : connectPort
-                    try await Task.detached { () throws in
-                        let keychain = VNCKeychainStore()
-                        try keychain.savePassword(enteredPassword, host: saveHost, port: savePort)
+                    let warning = await Task.detached {
+                        Self.persistVNCPasswordBestEffort(
+                            password: enteredPassword,
+                            host: saveHost,
+                            port: savePort,
+                            platform: faberPlatformHint
+                        )
                     }.value
+                    if let warning {
+                        viewModel.liveRuntimeGuidanceBanner = "Connected, but could not save the VNC password in macOS Keychain: \(warning.summary)"
+                    }
                 }
                 vncPassword = ""
                 dismiss()
@@ -620,7 +624,9 @@ struct ScreenSharingSheet: View {
                         host: address,
                         vncPort: parsedPort ?? ScreenSharingMachineResolver.defaultVNCPort,
                         platform: platformHint,
-                        viaSSHTunnel: tunnelEnabled
+                        viaSSHTunnel: tunnelEnabled,
+                        sshPort: resolvedSSHPort,
+                        proxyJump: resolvedProxyJump
                     )
                 }
                 suggestExternalFallback = rfbError.suggestScreenSharingFallback
@@ -633,7 +639,9 @@ struct ScreenSharingSheet: View {
                         host: address,
                         vncPort: parsedPort ?? ScreenSharingMachineResolver.defaultVNCPort,
                         platform: platformHint,
-                        viaSSHTunnel: tunnelEnabled
+                        viaSSHTunnel: tunnelEnabled,
+                        sshPort: resolvedSSHPort,
+                        proxyJump: resolvedProxyJump
                     )
                 }
                 suggestExternalFallback = presentation.code == "RFB_APPLEDH_EXTERNAL"
@@ -650,6 +658,9 @@ struct ScreenSharingSheet: View {
             let user = username
             let platformHint = selectedPlatform
             let faberPlatformHint = faberPlatform
+            let parsedSSH = tunnelEnabled ? (try? SSHConnectionSpec.parse(address)) : nil
+            let resolvedSSHPort = initialSSHPort ?? parsedSSH?.port
+            let resolvedProxyJump = initialProxyJump ?? parsedSSH?.proxyJump
             let rdpPortForFallback = savedMachines.first(where: { $0.id == selectedMachineId })?.rdpPort
                 ?? ScreenSharingMachineResolver.defaultRDPPort
             do {
@@ -659,7 +670,12 @@ struct ScreenSharingSheet: View {
                 if proto == .rdp {
                     if tunnelEnabled {
                         let lease = try await Task.detached { () throws -> SSHPortTunnelLease in
-                            let l = try SSHPortTunnelLease.open(host: address, remotePort: parsedPort)
+                            let l = try SSHPortTunnelLease.open(
+                                host: address,
+                                remotePort: parsedPort,
+                                sshPort: resolvedSSHPort,
+                                proxyJump: resolvedProxyJump
+                            )
                             do {
                                 _ = try ScreenSharing.openRDP(host: l.localHost, port: l.localPort, username: user)
                                 return l
@@ -685,9 +701,20 @@ struct ScreenSharingSheet: View {
                 // VNC via Screen Sharing (with honest preflight before launch).
                 if tunnelEnabled {
                     let lease = try await Task.detached { () throws -> SSHPortTunnelLease in
-                        let l = try SSHPortTunnelLease.open(host: address, remotePort: parsedPort)
+                        let l = try SSHPortTunnelLease.open(
+                            host: address,
+                            remotePort: parsedPort,
+                            sshPort: resolvedSSHPort,
+                            proxyJump: resolvedProxyJump
+                        )
                         let rdpProbe: (() -> Bool)? = (platformHint == .windows || platformHint == .linux || platformHint == nil) ? {
-                            if let tmp = try? SSHPortTunnelLease.open(host: address, remotePort: rdpPortForFallback, startupTimeout: 4.0) {
+                            if let tmp = try? SSHPortTunnelLease.open(
+                                host: address,
+                                remotePort: rdpPortForFallback,
+                                sshPort: resolvedSSHPort,
+                                proxyJump: resolvedProxyJump,
+                                startupTimeout: 4.0
+                            ) {
                                 defer { tmp.close() }
                                 return ScreenSharingPreflight.probeRDPOverTCP(host: tmp.localHost, port: tmp.localPort, timeoutSeconds: 2.0)
                             }
@@ -822,18 +849,89 @@ struct ScreenSharingSheet: View {
         return plats.isEmpty ? entry.name : "\(entry.name) (\(plats))"
     }
 
+    nonisolated static func persistVNCPasswordBestEffort(
+        password: String,
+        host: String,
+        port: Int,
+        platform: FaberPlatform?,
+        save: (String, String, Int) throws -> Void = { password, host, port in
+            try VNCKeychainStore().savePassword(password, host: host, port: port)
+        }
+    ) -> FaberErrorPresentation? {
+        do {
+            try save(password, host, port)
+            return nil
+        } catch {
+            return FaberErrorCatalog.describe(error, platform: platform)
+        }
+    }
+
+    /// Probes whether RDP is reachable as a fallback after a VNC connection failure.
+    /// When `viaSSHTunnel` is true, always routes through an ephemeral SSH tunnel to `rdpPort`
+    /// (forwarding `sshPort` and `proxyJump`) and never sends raw TCP directly to the SSH alias.
+    nonisolated static func resolveRDPFallback(
+        host: String,
+        vncPort: Int,
+        rdpPort: Int,
+        platform: LivePlatform?,
+        viaSSHTunnel: Bool,
+        sshPort: Int? = nil,
+        proxyJump: String? = nil,
+        openTunnel: (_ host: String, _ remotePort: Int, _ sshPort: Int?, _ proxyJump: String?) throws -> SSHPortTunnelLease = { host, remotePort, sshPort, proxyJump in
+            try SSHPortTunnelLease.open(
+                host: host,
+                remotePort: remotePort,
+                sshPort: sshPort,
+                proxyJump: proxyJump,
+                startupTimeout: 4.0
+            )
+        },
+        rdpProbe: (_ host: String, _ port: Int) -> Bool = { host, port in
+            ScreenSharingPreflight.probeRDPOverTCP(host: host, port: port, timeoutSeconds: 2.0)
+        },
+        directProbe: (_ host: String, _ vncPort: Int, _ platform: LivePlatform?, _ rdpPort: Int) -> ScreenSharingPreflightReport = { host, vncPort, platform, rdpPort in
+            ScreenSharingPreflight.probe(
+                host: host,
+                port: vncPort,
+                platform: platform,
+                viaSSHTunnel: false,
+                checkRDP: true,
+                rdpPort: rdpPort
+            )
+        }
+    ) -> Bool {
+        if viaSSHTunnel {
+            guard let tmp = try? openTunnel(host, rdpPort, sshPort, proxyJump) else {
+                return false
+            }
+            defer { tmp.close() }
+            return rdpProbe(tmp.localHost, tmp.localPort)
+        }
+        return directProbe(host, vncPort, platform, rdpPort).status == .rdpOnly
+    }
+
     private func checkRDPFallbackAfterFailure(
         host: String,
         vncPort: Int,
         platform: LivePlatform?,
-        viaSSHTunnel: Bool
+        viaSSHTunnel: Bool,
+        sshPort: Int? = nil,
+        proxyJump: String? = nil
     ) async {
         let rdpPort = savedMachines.first(where: { $0.id == selectedMachineId })?.rdpPort
             ?? ScreenSharingMachineResolver.defaultRDPPort
-        let report = await Task.detached {
-            ScreenSharingPreflight.probe(host: host, port: vncPort, platform: platform, viaSSHTunnel: viaSSHTunnel, rdpPort: rdpPort)
+        let rdpAvailable = await Task.detached {
+            Self.resolveRDPFallback(
+                host: host,
+                vncPort: vncPort,
+                rdpPort: rdpPort,
+                platform: platform,
+                viaSSHTunnel: viaSSHTunnel,
+                sshPort: sshPort,
+                proxyJump: proxyJump
+            )
         }.value
-        if report.status == .rdpOnly, rdpAppInstalled {
+        if rdpAvailable, rdpAppInstalled {
             lastAppliedProtocol = .rdp
             selectedProtocol = .rdp
             port = String(rdpPort)

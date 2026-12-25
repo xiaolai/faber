@@ -102,4 +102,159 @@ struct ScreenSharingCommandTests {
         let count = ScreenSharingCommand.readSingleChunk(fd: fds[0])
         #expect(count == 1)
     }
+
+    @Test("RDP --probe returns ok=false (exit 3) when Windows App is missing, ok=true when installed")
+    func rdpProbeHonorsInstalledApp() throws {
+        let missing = try ScreenSharingCommand.executeRemote(
+            host: "127.0.0.1",
+            machineId: nil,
+            kind: nil,
+            platform: .windows,
+            vncPort: 5900,
+            rdpPort: 3389,
+            sshTunnel: false,
+            sshPort: nil,
+            proto: .rdp,
+            probeOnly: true,
+            username: nil,
+            json: true,
+            findRDPApp: { nil },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(missing.exitCode == 3)
+        let missingJSON = try JSONDecoder().decode([String: JSONValue].self, from: Data(missing.stdout.utf8))
+        #expect(missingJSON["ok"] == .bool(false))
+        #expect(missingJSON["rdpPortOpen"] == .bool(true))
+        #expect(missingJSON["rdpAppInstalled"] == .bool(false))
+
+        let missingText = try ScreenSharingCommand.executeRemote(
+            host: "127.0.0.1",
+            machineId: nil,
+            kind: nil,
+            platform: .windows,
+            vncPort: 5900,
+            rdpPort: 3389,
+            sshTunnel: false,
+            sshPort: nil,
+            proto: .rdp,
+            probeOnly: true,
+            username: nil,
+            json: false,
+            findRDPApp: { nil },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(missingText.exitCode == 3)
+        #expect(missingText.stderr.contains("Windows App"))
+
+        let installed = try ScreenSharingCommand.executeRemote(
+            host: "127.0.0.1",
+            machineId: nil,
+            kind: nil,
+            platform: .windows,
+            vncPort: 5900,
+            rdpPort: 3389,
+            sshTunnel: false,
+            sshPort: nil,
+            proto: .rdp,
+            probeOnly: true,
+            username: nil,
+            json: true,
+            findRDPApp: { URL(fileURLWithPath: "/Applications/Windows App.app") },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(installed.exitCode == 0)
+        let installedJSON = try JSONDecoder().decode([String: JSONValue].self, from: Data(installed.stdout.utf8))
+        #expect(installedJSON["ok"] == .bool(true))
+    }
+
+    @Test("Auto --ssh-tunnel reuses the RDP tunnel lease opened during rdpOnly probe (no 3rd handshake)")
+    func autoSSHTunnelReusesRDPLease() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-reuse-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let mockSSH = tempDir.appendingPathComponent("mock-ssh.py")
+        let script = """
+        #!/usr/bin/env python3
+        import signal, socket, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        deadline = time.monotonic() + 1.5
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        s.settimeout(0.1)
+        while not stop and time.monotonic() < deadline:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(script.utf8).write(to: mockSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockSSH.path)
+
+        var openedPorts: [Int] = []
+        var openedLeases: [SSHPortTunnelLease] = []
+        var launchedPort: Int?
+        var launchedHost: String?
+        let out = try ScreenSharingCommand.executeRemote(
+            host: "win-alias",
+            machineId: "win-1",
+            kind: "lan_ssh",
+            platform: .windows,
+            vncPort: 5900,
+            rdpPort: 3389,
+            sshTunnel: true,
+            sshPort: 2222,
+            proto: .auto,
+            probeOnly: false,
+            username: "alice",
+            json: true,
+            findRDPApp: { URL(fileURLWithPath: "/Applications/Windows App.app") },
+            openTunnel: { host, remotePort, sshPort, timeout in
+                #expect(host == "win-alias:2222")
+                #expect(sshPort == 2222)
+                openedPorts.append(remotePort)
+                let lease = try SSHPortTunnelLease.open(
+                    host: host,
+                    remotePort: remotePort,
+                    sshPort: sshPort,
+                    startupTimeout: timeout,
+                    executablePath: mockSSH.path
+                )
+                openedLeases.append(lease)
+                return lease
+            },
+            probeRDP: { host, port, _ in
+                #expect(host == "127.0.0.1")
+                #expect(port == openedLeases.last?.localPort)
+                return true
+            },
+            launchRDP: { host, port, username, _ in
+                launchedHost = host
+                launchedPort = port
+                #expect(username == "alice")
+                // Close the reused lease right after launch so waitForDisconnect exits deterministically.
+                openedLeases.last?.close()
+                return tempDir.appendingPathComponent("dummy.rdp")
+            }
+        )
+        #expect(out.exitCode == 0)
+        // Exactly 2 SSH handshakes total (1 VNC + 1 RDP reused), NEVER 3.
+        #expect(openedPorts == [5900, 3389])
+        #expect(launchedHost == "127.0.0.1")
+        #expect(launchedPort == openedLeases[1].localPort)
+        #expect(openedLeases.allSatisfy { !$0.isActive })
+    }
 }

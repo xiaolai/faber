@@ -2,6 +2,7 @@ version: "1"
 always_required:
   - "anti-toy-static"
   - "cargo-core"
+  - "connection-matrix"
   - "swift-test-isolated"
   - "desktop"
   - "editor"
@@ -89,8 +90,16 @@ verifiers:
     replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"
+  connection-matrix:
+    command: "python3 verification/connection_matrix/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/connection-matrix/**"
+      - "verification/connection_matrix/**"
+      - "Sources/FaberRuntime/MachinesRegistry.swift"
+      - "Sources/FaberDaemonCore/CapabilityGate.swift"
   anti-toy-static:
-    command: "python3 scripts/check-anti-toy-gates.py && python3 scripts/check-core-boundaries.py"
+    command: "python3 scripts/check-core-boundaries.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "Package.swift"

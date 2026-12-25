@@ -74,8 +74,28 @@ package enum ScreenSharing {
         }
         let fm = FileManager.default
         let dir = temporaryDirectory.appendingPathComponent("faber-rdp", isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        _ = chmod(dir.path, 0o700)
+        var preStat = stat()
+        if lstat(dir.path, &preStat) == 0 {
+            guard (preStat.st_mode & S_IFMT) == S_IFDIR, preStat.st_uid == getuid() else {
+                throw LiveRuntimeError.ioFailed("Temporary RDP directory is unsafe or not owned by the current user.")
+            }
+        } else {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        let dirFD = Darwin.open(dir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard dirFD >= 0 else {
+            throw LiveRuntimeError.ioFailed("Temporary RDP directory is unsafe or not a directory.")
+        }
+        defer { Darwin.close(dirFD) }
+        var st = stat()
+        guard fstat(dirFD, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFDIR,
+              st.st_uid == getuid() else {
+            throw LiveRuntimeError.ioFailed("Temporary RDP directory is unsafe or not owned by the current user.")
+        }
+        guard fchmod(dirFD, 0o700) == 0 else {
+            throw LiveRuntimeError.ioFailed("Could not secure temporary RDP directory permissions.")
+        }
         // Best-effort cleanup of stale .rdp files older than 1 hour.
         if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
             let cutoff = Date().addingTimeInterval(-3600)
@@ -142,7 +162,7 @@ package enum ScreenSharing {
         }
     }
 
-    static func isLocalHost(_ raw: String?) -> Bool {
+    package static func isLocalHost(_ raw: String?) -> Bool {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
             return false
         }

@@ -214,7 +214,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
         }
     }
 
-    private static func executeRemote(
+    static func executeRemote(
         host: String,
         machineId: String?,
         kind: String?,
@@ -226,7 +226,17 @@ enum ScreenSharingCommand: Equatable, Sendable {
         proto: ScreenSharingProtocol,
         probeOnly: Bool,
         username: String?,
-        json: Bool
+        json: Bool,
+        findRDPApp: () -> URL? = { ScreenSharing.findRDPApp() },
+        openTunnel: (_ host: String, _ remotePort: Int, _ sshPort: Int?, _ startupTimeout: TimeInterval) throws -> SSHPortTunnelLease = { host, remotePort, sshPort, timeout in
+            try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, startupTimeout: timeout)
+        },
+        probeRDP: (_ host: String, _ port: Int, _ timeoutSeconds: TimeInterval) -> Bool = { host, port, timeout in
+            ScreenSharingPreflight.probeRDPOverTCP(host: host, port: port, timeoutSeconds: timeout)
+        },
+        launchRDP: (_ host: String, _ port: Int, _ username: String?, _ rdpAppURL: URL) throws -> URL = { host, port, username, rdpAppURL in
+            try ScreenSharing.openRDP(host: host, port: port, username: username, rdpAppURL: rdpAppURL)
+        }
     ) throws -> CLIOutput {
         // Validate host before any probe/error formatting so embedded credentials never echo back.
         let safeHost: String
@@ -243,24 +253,24 @@ enum ScreenSharingCommand: Equatable, Sendable {
         }
         // Explicit RDP flow (Microsoft Windows App)
         if proto == .rdp {
-            let rdpApp = ScreenSharing.findRDPApp()
+            let rdpApp = findRDPApp()
             if probeOnly {
                 var rdpOpen = false
                 var detail: String?
                 if sshTunnel {
                     do {
-                        let lease = try SSHPortTunnelLease.open(host: safeHost, remotePort: rdpPort, sshPort: sshPort)
+                        let lease = try openTunnel(safeHost, rdpPort, sshPort, 10.0)
                         defer { lease.close() }
-                        rdpOpen = ScreenSharingPreflight.probeRDPOverTCP(host: lease.localHost, port: lease.localPort, timeoutSeconds: 2.0)
+                        rdpOpen = probeRDP(lease.localHost, lease.localPort, 2.0)
                     } catch {
                         detail = error.localizedDescription
                     }
                 } else {
-                    rdpOpen = (try? ScreenSharingPreflight.tcpReachable(host: safeHost, port: rdpPort, timeoutSeconds: 2.5)) ?? false
+                    rdpOpen = probeRDP(safeHost, rdpPort, 2.5)
                 }
                 let ok = rdpOpen && rdpApp != nil
                 var payload: [String: JSONValue] = [
-                    "ok": .bool(rdpOpen),
+                    "ok": .bool(ok),
                     "protocol": .string("rdp"),
                     "host": .string(safeHost),
                     "rdpPort": .integer(Int64(rdpPort)),
@@ -281,12 +291,14 @@ enum ScreenSharingCommand: Equatable, Sendable {
                     payload["summary"] = .string("RDP server \(safeHost):\(rdpPort) is reachable (\(rdpApp?.lastPathComponent ?? "Windows App") ready).")
                 }
                 if json {
-                    return jsonOutput(payload, exitCode: rdpOpen ? 0 : 3)
+                    return jsonOutput(payload, exitCode: ok ? 0 : 3)
                 }
                 let text = ok
                     ? "RDP ready at \(safeHost):\(rdpPort) via \(rdpApp?.lastPathComponent ?? "Windows App").\n"
-                    : (payload["summary"].flatMap { if case .string(let s) = $0 { return s }; return nil } ?? "RDP unavailable.") + "\n"
-                return CLIOutput(stdout: rdpOpen ? text : "", stderr: rdpOpen ? "" : text, exitCode: rdpOpen ? 0 : 3)
+                    : (payload["summary"].flatMap { if case .string(let s) = $0 { return s }; return nil }
+                        ?? payload["remediation"].flatMap { if case .string(let s) = $0 { return s }; return nil }
+                        ?? "RDP unavailable.") + "\n"
+                return CLIOutput(stdout: ok ? text : "", stderr: ok ? "" : text, exitCode: ok ? 0 : 3)
             }
 
             guard let rdpApp else {
@@ -303,9 +315,9 @@ enum ScreenSharingCommand: Equatable, Sendable {
                 throw CLIError.usage(msg)
             }
             if sshTunnel {
-                let lease = try SSHPortTunnelLease.open(host: safeHost, remotePort: rdpPort, sshPort: sshPort)
+                let lease = try openTunnel(safeHost, rdpPort, sshPort, 10.0)
                 defer { lease.close() }
-                _ = try ScreenSharing.openRDP(host: "127.0.0.1", port: lease.localPort, username: username, rdpAppURL: rdpApp)
+                _ = try launchRDP("127.0.0.1", lease.localPort, username, rdpApp)
                 var announced: [String: JSONValue] = [
                     "ok": .bool(true),
                     "status": .string("tunnelActive"),
@@ -326,7 +338,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
                     ? jsonOutput(["ok": .bool(true), "status": .string("tunnelClosed"), "protocol": .string("rdp")], exitCode: 0)
                     : CLIOutput(stdout: "SSH RDP tunnel closed.\n", stderr: "", exitCode: 0)
             } else {
-                _ = try ScreenSharing.openRDP(host: safeHost, port: rdpPort, username: username, rdpAppURL: rdpApp)
+                _ = try launchRDP(safeHost, rdpPort, username, rdpApp)
                 var result: [String: JSONValue] = [
                     "ok": .bool(true),
                     "status": .string("launched"),
@@ -342,7 +354,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
         }
 
         // VNC or Auto mode
-        let rdpApp = ScreenSharing.findRDPApp()
+        let rdpApp = findRDPApp()
         var vncLease: SSHPortTunnelLease?
         var rdpLease: SSHPortTunnelLease?
         defer {
@@ -353,7 +365,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
         let probeHost: String
         let probePort: Int
         if sshTunnel {
-            let lease = try SSHPortTunnelLease.open(host: safeHost, remotePort: vncPort, sshPort: sshPort)
+            let lease = try openTunnel(safeHost, vncPort, sshPort, 10.0)
             vncLease = lease
             probeHost = lease.localHost
             probePort = lease.localPort
@@ -363,30 +375,45 @@ enum ScreenSharingCommand: Equatable, Sendable {
         }
 
         let checkRDP = (proto == .auto || platform == .windows || platform == .linux || platform == nil)
-        let rdpProbeClosure: (() -> Bool)?
+        let report: ScreenSharingPreflightReport
         if sshTunnel && checkRDP {
-            rdpProbeClosure = {
-                if let tmp = try? SSHPortTunnelLease.open(host: safeHost, remotePort: rdpPort, sshPort: sshPort, startupTimeout: 4.0) {
-                    defer { tmp.close() }
-                    return ScreenSharingPreflight.probeRDPOverTCP(host: tmp.localHost, port: tmp.localPort, timeoutSeconds: 2.0)
+            report = withoutActuallyEscaping(openTunnel) { escOpen in
+                withoutActuallyEscaping(probeRDP) { escProbe in
+                    ScreenSharingPreflight.probe(
+                        host: probeHost,
+                        port: probePort,
+                        displayHost: safeHost,
+                        displayPort: vncPort,
+                        platform: platform,
+                        viaSSHTunnel: true,
+                        checkRDP: true,
+                        rdpPort: rdpPort,
+                        rdpProbe: {
+                            if let candidate = try? escOpen(safeHost, rdpPort, sshPort, 4.0) {
+                                if escProbe(candidate.localHost, candidate.localPort, 2.0) {
+                                    rdpLease = candidate
+                                    return true
+                                }
+                                candidate.close()
+                            }
+                            return false
+                        }
+                    )
                 }
-                return false
             }
         } else {
-            rdpProbeClosure = nil
+            report = ScreenSharingPreflight.probe(
+                host: probeHost,
+                port: probePort,
+                displayHost: safeHost,
+                displayPort: vncPort,
+                platform: platform,
+                viaSSHTunnel: sshTunnel,
+                checkRDP: checkRDP,
+                rdpPort: rdpPort,
+                rdpProbe: nil
+            )
         }
-
-        let report = ScreenSharingPreflight.probe(
-            host: probeHost,
-            port: probePort,
-            displayHost: safeHost,
-            displayPort: vncPort,
-            platform: platform,
-            viaSSHTunnel: sshTunnel,
-            checkRDP: checkRDP,
-            rdpPort: rdpPort,
-            rdpProbe: rdpProbeClosure
-        )
 
         if probeOnly {
             let preflightJSON = (try? JSONValue(encoding: report)) ?? .object([:])
@@ -422,9 +449,16 @@ enum ScreenSharingCommand: Equatable, Sendable {
                 throw ScreenSharingPreflightError.rejected(report)
             }
             if sshTunnel {
-                let lease = try SSHPortTunnelLease.open(host: safeHost, remotePort: rdpPort, sshPort: sshPort)
-                rdpLease = lease
-                _ = try ScreenSharing.openRDP(host: "127.0.0.1", port: lease.localPort, username: username, rdpAppURL: rdpApp)
+                let lease: SSHPortTunnelLease
+                if let reused = rdpLease, reused.isActive {
+                    lease = reused
+                } else {
+                    rdpLease?.close()
+                    let opened = try openTunnel(safeHost, rdpPort, sshPort, 10.0)
+                    rdpLease = opened
+                    lease = opened
+                }
+                _ = try launchRDP("127.0.0.1", lease.localPort, username, rdpApp)
                 if json {
                     emitLine([
                         "ok": .bool(true),
@@ -444,7 +478,7 @@ enum ScreenSharingCommand: Equatable, Sendable {
                     ? jsonOutput(["ok": .bool(true), "status": .string("tunnelClosed"), "protocol": .string("rdp")], exitCode: 0)
                     : CLIOutput(stdout: "SSH RDP tunnel closed.\n", stderr: "", exitCode: 0)
             }
-            _ = try ScreenSharing.openRDP(host: safeHost, port: rdpPort, username: username, rdpAppURL: rdpApp)
+            _ = try launchRDP(safeHost, rdpPort, username, rdpApp)
             var result: [String: JSONValue] = [
                 "ok": .bool(true),
                 "status": .string("launched"),

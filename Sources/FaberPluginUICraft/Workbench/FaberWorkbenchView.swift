@@ -282,7 +282,11 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
-                    let sharingTarget = SharingDestination(target, project: viewModel.projectContext)
+                    let sharingTarget = SharingDestination(
+                        target,
+                        project: viewModel.projectContext,
+                        machines: viewModel.healthModel.machinesDocument
+                    )
                     if sharingTarget != nil || target.platform == .windows || target.platform == .linux || target.desktop != nil {
                         Button("Open in Screen Sharing…") {
                             viewModel.sharingDestination = sharingTarget
