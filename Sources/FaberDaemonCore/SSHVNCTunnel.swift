@@ -174,26 +174,30 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
             var foreignListenerSince: ContinuousClock.Instant?
             var retryWithNewPort = false
 
+            let handleExited: () throws -> Bool = {
+                _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.2)
+                drain.stopAndClose()
+                let detail = drain.redactedString()
+                let lower = detail.lowercased()
+                // Retry if the ephemeral local port raced with another process before ssh bound it.
+                let isBindRace = foreignListenerSince != nil
+                    || lower.contains("address already in use")
+                    || lower.contains("could not request local forwarding")
+                if attempt + 1 < maxAttempts && isBindRace {
+                    lastError = .tunnelFailed(host: spec.canonicalHostString, remotePort: remotePort, detail: detail)
+                    return true
+                }
+                throw SSHVNCTunnelError.tunnelFailed(
+                    host: spec.canonicalHostString,
+                    remotePort: remotePort,
+                    detail: detail
+                )
+            }
+
             while ContinuousClock.now < deadline {
                 if !proc.isRunning {
-                    _ = SafeSubprocess.terminateAndReap(proc, gracePeriod: 0.2)
-                    drain.stopAndClose()
-                    let detail = drain.redactedString()
-                    let lower = detail.lowercased()
-                    // Retry if the ephemeral local port raced with another process before ssh bound it.
-                    let isBindRace = foreignListenerSince != nil
-                        || lower.contains("address already in use")
-                        || lower.contains("could not request local forwarding")
-                    if attempt + 1 < maxAttempts && isBindRace {
-                        lastError = .tunnelFailed(host: spec.canonicalHostString, remotePort: remotePort, detail: detail)
-                        retryWithNewPort = true
-                        break
-                    }
-                    throw SSHVNCTunnelError.tunnelFailed(
-                        host: spec.canonicalHostString,
-                        remotePort: remotePort,
-                        detail: detail
-                    )
+                    retryWithNewPort = try handleExited()
+                    break
                 }
                 if probeLoopbackTCP(port: localPort, timeoutMs: 120) {
                     if proc.isRunning && isLoopbackTCPPortOwnedByPID(pid: proc.processIdentifier, port: localPort) {
@@ -250,6 +254,8 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
                     remotePort: remotePort,
                     timeoutSeconds: startupTimeout
                 )
+            } else if try handleExited() {
+                continue
             }
         }
         throw lastError ?? SSHVNCTunnelError.portAllocationFailed

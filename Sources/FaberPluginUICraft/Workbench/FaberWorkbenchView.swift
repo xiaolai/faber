@@ -18,7 +18,11 @@ struct FaberWorkbenchSidebarView: View {
             }
         }
         .sheet(item: $viewModel.sharingDestination) { destination in
-            ScreenSharingSheet(destination: destination, viewModel: viewModel)
+            ScreenSharingSheet(
+                destination: destination,
+                viewModel: viewModel,
+                machinesDocument: viewModel.healthModel.machinesDocument
+            )
         }
     }
 

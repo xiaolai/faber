@@ -836,6 +836,62 @@ struct TargetLifecycleWorkbenchTests {
         #expect(probedEndpoint?.port == openedLease?.localPort)
         #expect(openedLease?.isActive == false)
 
+        // Throwing SSH opener must fail closed with zero direct TCP fallback calls.
+        var throwingDirect = 0
+        let throwFound = ScreenSharingSheet.resolveRDPFallback(
+            host: "win-alias.example.invalid",
+            vncPort: 5900,
+            rdpPort: 3391,
+            platform: .windows,
+            viaSSHTunnel: true,
+            sshPort: 2222,
+            proxyJump: "bastion.example.invalid",
+            openTunnel: { _, _, _, _ in throw SSHVNCTunnelError.portAllocationFailed },
+            directProbe: { _, _, _, _ in
+                throwingDirect += 1
+                return ScreenSharingPreflightReport(
+                    host: "unexpected", port: 5900, platform: "windows", viaSSHTunnel: false,
+                    status: .rdpOnly, rdpPortOpen: true, rdpPort: 3391,
+                    suggestScreenSharingFallback: false, canOpenScreenSharing: false,
+                    preferredProtocol: .rdp, summary: "unexpected"
+                )
+            }
+        )
+        #expect(throwFound == false)
+        #expect(throwingDirect == 0)
+
+        // Negative RDP probe over tunnel must return false, avoid direct fallback, and close the lease.
+        var negLease: SSHPortTunnelLease?
+        var negDirect = 0
+        let negFound = ScreenSharingSheet.resolveRDPFallback(
+            host: "win-alias.example.invalid",
+            vncPort: 5900,
+            rdpPort: 3391,
+            platform: .windows,
+            viaSSHTunnel: true,
+            openTunnel: { host, remotePort, sshPort, proxyJump in
+                let lease = try SSHPortTunnelLease.open(
+                    host: host, remotePort: remotePort, sshPort: sshPort, proxyJump: proxyJump,
+                    startupTimeout: 5.0, executablePath: mockSSH.path
+                )
+                negLease = lease
+                return lease
+            },
+            rdpProbe: { _, _ in false },
+            directProbe: { _, _, _, _ in
+                negDirect += 1
+                return ScreenSharingPreflightReport(
+                    host: "unexpected", port: 5900, platform: "windows", viaSSHTunnel: false,
+                    status: .rdpOnly, rdpPortOpen: true, rdpPort: 3391,
+                    suggestScreenSharingFallback: false, canOpenScreenSharing: false,
+                    preferredProtocol: .rdp, summary: "unexpected"
+                )
+            }
+        )
+        #expect(negFound == false)
+        #expect(negDirect == 0)
+        #expect(negLease?.isActive == false)
+
         // Non-tunnel path uses directProbe and never opens an SSH tunnel.
         var nonTunnelOpens = 0
         var nonTunnelDirect = 0

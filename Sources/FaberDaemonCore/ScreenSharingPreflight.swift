@@ -410,19 +410,25 @@ public enum ScreenSharingPreflight {
             return false
         }
         let tpktLength = (Int(header[2]) << 8) | Int(header[3])
-        guard tpktLength >= 11,
-              tpktLength <= 1024,
-              payload.count == tpktLength - 4,
-              payload.count >= 7 else {
-            return false
-        }
-        let lengthIndicator = Int(payload[0])
-        guard lengthIndicator >= 6,
-              lengthIndicator + 1 <= payload.count,
+        guard payload.count == tpktLength - 4,
+              payload.count >= 7,
               payload[1] == 0xD0 else {
             return false
         }
-        return true
+        let lengthIndicator = Int(payload[0])
+        // MS-RDPBCGR 2.2.1.2: 11-byte classic CC (LI=6, no trailing bytes) or
+        // 19-byte CC (LI=14 with 8-byte RDP_NEG_RSP=0x02 or RDP_NEG_FAILURE=0x03).
+        if tpktLength == 11 {
+            return lengthIndicator == 6 && payload.count == 7
+        }
+        if tpktLength == 19 {
+            return lengthIndicator == 14
+                && payload.count == 15
+                && (payload[7] == 0x02 || payload[7] == 0x03)
+                && payload[9] == 0x08
+                && payload[10] == 0x00
+        }
+        return false
     }
 
     /// Verifies that an RDP server genuinely answers on `host:port` by sending a credential-free
@@ -449,7 +455,7 @@ public enum ScreenSharingPreflight {
             return false
         }
         let tpktLength = (Int(header[2]) << 8) | Int(header[3])
-        guard tpktLength >= 11, tpktLength <= 1024 else { return false }
+        guard tpktLength == 11 || tpktLength == 19 else { return false }
         guard let payload = readExactUntil(fd: fd, count: tpktLength - 4, deadline: deadline) else { return false }
         return isValidX224ConnectionConfirm(header: header, payload: payload)
     }

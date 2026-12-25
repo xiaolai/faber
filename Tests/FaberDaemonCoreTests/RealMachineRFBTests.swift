@@ -173,15 +173,18 @@ private final class MockRFBTCPServer: @unchecked Sendable {
             }
         case .rdpSlowDrip1024:
             _ = readExact(fd, 19)
-            // Advertise a 1024-byte TPKT frame and drip 1 byte every 200ms to prove a shared deadline aborts promptly.
+            // Delay header (0.45s) AND payload (0.45s) with valid 11-byte CC prefix so independent 0.6s timeouts
+            // would accept in ~0.9s, while a shared 0.6s monotonic deadline MUST abort before 0.8s.
             var oneSig: Int32 = 1
             _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &oneSig, socklen_t(MemoryLayout<Int32>.size))
-            writeAll(fd, [0x03, 0x00, 0x04, 0x00])
-            for _ in 0..<20 {
-                Thread.sleep(forTimeInterval: 0.2)
-                var z: UInt8 = 0x00
-                if Darwin.write(fd, &z, 1) <= 0 { break }
-            }
+            var headerPart: [UInt8] = [0x03, 0x00]
+            if Darwin.write(fd, &headerPart, 2) <= 0 { return }
+            Thread.sleep(forTimeInterval: 0.45)
+            var headerRest: [UInt8] = [0x00, 0x0b, 0x06, 0xd0]
+            if Darwin.write(fd, &headerRest, 4) <= 0 { return }
+            Thread.sleep(forTimeInterval: 0.45)
+            var payloadRest: [UInt8] = [0x00, 0x00, 0x00, 0x00, 0x00]
+            _ = Darwin.write(fd, &payloadRest, 5)
         }
     }
 }
@@ -407,6 +410,17 @@ struct RealMachineRFBTests {
             .rdpRawBytes([0x03, 0x00, 0x00, 0x0b, 0x05, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00]),
             .rdpRawBytes([0x03, 0x00, 0x00, 0x0b, 0x06, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00]),
             .rdpRawBytes([0x03, 0x00, 0x00, 0x0a, 0x06, 0xd0, 0x00, 0x00, 0x00, 0x00]),
+            .rdpRawBytes([0x03, 0x00, 0x00, 0x0c, 0x07, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02]),
+            .rdpRawBytes([
+                0x03, 0x00, 0x00, 0x13,
+                0x06, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0xde, 0xad, 0xbe, 0xef, 0x00, 0x00, 0x00, 0x00,
+            ]),
+            .rdpRawBytes([
+                0x03, 0x00, 0x00, 0x13,
+                0x0e, 0xd0, 0x00, 0x00, 0x12, 0x34, 0x00,
+                0x02, 0x00, 0x07, 0x00, 0x02, 0x00, 0x00, 0x00,
+            ]),
             .rdpEchoRequest,
         ]
         for mode in badModes {
@@ -414,11 +428,11 @@ struct RealMachineRFBTests {
             #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: badServer.port, timeoutSeconds: 1.5))
         }
 
-        // (h) Slow-drip 1024-byte TPKT must abort under a shared monotonic deadline (never ~17 minutes).
+        // (h) Header (0.45s) + payload (0.45s) = 0.90s MUST abort under a shared 0.6s deadline (< 0.8s).
         let slowServer = try MockRFBTCPServer(mode: .rdpSlowDrip1024)
         let slowStart = ContinuousClock.now
         #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: slowServer.port, timeoutSeconds: 0.6))
-        #expect(ContinuousClock.now - slowStart < .milliseconds(1500))
+        #expect(ContinuousClock.now - slowStart < .milliseconds(800))
     }
 
     @Test("SSHPortTunnelLease validates hosts, tears down child cleanly on close, and redacts early failures")
@@ -594,22 +608,24 @@ struct RealMachineRFBTests {
         let spamClosedFile = tempDir.appendingPathComponent("spam-closed.flag")
         let spamWriterScript = """
         #!/usr/bin/env python3
-        import os, signal, sys
+        import errno, os, signal, sys, time
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         started_path = sys.argv[1]
         closed_path = sys.argv[2]
+        deadline = time.monotonic() + 8.0
         buf = b"E" * 1024
         wrote = 0
-        while True:
+        while time.monotonic() < deadline:
             try:
                 n = os.write(2, buf)
                 wrote += n
                 if wrote >= 4096 and not os.path.exists(started_path):
                     with open(started_path, "w") as f:
                         f.write(str(wrote))
-            except OSError:
-                with open(closed_path, "w") as f:
-                    f.write("PIPE_CLOSED")
+            except OSError as exc:
+                if exc.errno == errno.EPIPE:
+                    with open(closed_path, "w") as f:
+                        f.write("PIPE_CLOSED")
                 break
         """
         try Data(spamWriterScript.utf8).write(to: spamWriter)
@@ -660,9 +676,8 @@ struct RealMachineRFBTests {
             startupTimeout: 5.0,
             executablePath: spamSSH.path
         )
-        let spammerPIDText = try String(contentsOf: spammerPIDFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        let spammerPID = try #require(Int32(spammerPIDText))
-        defer { _ = Darwin.kill(spammerPID, SIGKILL) }
+        // Writer self-terminates on EPIPE or its 8s deadline, so no blind deferred numeric-PID SIGKILL is needed.
+        _ = spammerPIDFile
         let waitStart = ContinuousClock.now
         while !FileManager.default.fileExists(atPath: spamStartedFile.path) && ContinuousClock.now - waitStart < .seconds(2) {
             Thread.sleep(forTimeInterval: 0.02)
