@@ -751,7 +751,7 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
     }
     """#
 
-    private static let script = #"""
+    package static let script = #"""
     \#(pageOperations)
     const fs = require('fs');
     const os = require('os');
@@ -858,7 +858,13 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         const page = await context.newPage();
         const drainLogs = captureConsole(page);
         const cdp = await context.newCDPSession(page);
-        await page.goto(msg.url, { waitUntil: 'load' });
+        const response = await page.goto(msg.url, { waitUntil: 'load' });
+        if (response && typeof response.status === 'function' && response.status() >= 400) {
+          const status = response.status();
+          await cdp.detach().catch(() => {});
+          await context.close().catch(() => {});
+          return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + msg.url, launches };
+        }
         contexts.set(msg.session, { context, page, cdp, drainLogs });
         return { ok: true, launches };
       }
@@ -881,7 +887,11 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
           await entry.page.emulateMedia({ colorScheme: msg.theme });
         }
         if (msg.url) {
-          await entry.page.goto(msg.url, { waitUntil: 'load' });
+          const response = await entry.page.goto(msg.url, { waitUntil: 'load' });
+          if (response && typeof response.status === 'function' && response.status() >= 400) {
+            const status = response.status();
+            return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + msg.url, launches };
+          }
         }
         return { ok: true, launches };
       }

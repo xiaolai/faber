@@ -1047,7 +1047,40 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 pass
             return result
 
-        def dump(acc, depth):
+        def wayland_window_offset(target_pid):
+            def find_sway(node):
+                if node.get('pid') == target_pid and node.get('rect'):
+                    return node['rect']
+                for child in (node.get('nodes') or []) + (node.get('floating_nodes') or []):
+                    hit = find_sway(child)
+                    if hit is not None:
+                        return hit
+                return None
+
+            if os.environ.get('HYPRLAND_INSTANCE_SIGNATURE'):
+                try:
+                    raw = subprocess.check_output(['hyprctl', 'activewindow', '-j'], text=True, timeout=2)
+                    data = json.loads(raw)
+                    at = data.get('at') or []
+                    if len(at) == 2 and (not target_pid or data.get('pid') == target_pid):
+                        return (int(at[0]), int(at[1]))
+                except Exception:
+                    pass
+            if os.environ.get('SWAYSOCK'):
+                try:
+                    raw = subprocess.check_output(['swaymsg', '-t', 'get_tree'], text=True, timeout=2)
+                    rect = find_sway(json.loads(raw))
+                    if rect is not None:
+                        return (int(rect.get('x', 0)), int(rect.get('y', 0)))
+                except Exception:
+                    pass
+            return (0, 0)
+
+        _active_win_offset = [0, 0]
+
+        def dump(acc, depth, win_offset=None):
+            if win_offset is None:
+                win_offset = tuple(_active_win_offset)
             name = (acc.get_name() or '').strip()
             role = (acc.get_role_name() or 'accessible').strip()
             bounds = {'x': 0, 'y': 0, 'width': 0, 'height': 0}
@@ -1056,6 +1089,17 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 if comp is not None:
                     r = comp.get_extents(Atspi.CoordType.SCREEN)
                     bounds = {'x': int(r.x), 'y': int(r.y), 'width': max(0, int(r.width)), 'height': max(0, int(r.height))}
+                    if bounds['x'] == 0 and bounds['y'] == 0 and (
+                        win_offset != (0, 0) or (bounds['width'] == 0 and bounds['height'] == 0)
+                    ):
+                        rw = comp.get_extents(Atspi.CoordType.WINDOW)
+                        if int(rw.width) > 0 and int(rw.height) > 0:
+                            bounds = {
+                                'x': int(rw.x + win_offset[0]),
+                                'y': int(rw.y + win_offset[1]),
+                                'width': max(0, int(rw.width)),
+                                'height': max(0, int(rw.height)),
+                            }
             except Exception:
                 pass
             enabled = True
@@ -1063,7 +1107,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
             offscreen = None
             try:
                 st = acc.get_state_set()
-                enabled = bool(st.contains(Atspi.StateType.ENABLED))
+                enabled = bool(st.contains(Atspi.StateType.ENABLED) or st.contains(Atspi.StateType.SENSITIVE))
                 focused = bool(st.contains(Atspi.StateType.FOCUSED))
                 offscreen = not st.contains(Atspi.StateType.SHOWING)
             except Exception:
@@ -1074,7 +1118,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 for idx in range(count):
                     c = acc.get_child_at_index(idx)
                     if c is not None:
-                        children.append(dump(c, depth + 1))
+                        children.append(dump(c, depth + 1, win_offset))
             interactive = None
             try:
                 actions = acc.get_action_iface()
@@ -1111,6 +1155,13 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 aname = (app.get_name() or '').lower()
                 if not pid and proc_filter and proc_filter not in aname:
                     continue
+                app_pid = 0
+                try:
+                    app_pid = int(app.get_process_id())
+                except Exception:
+                    pass
+                ox, oy = wayland_window_offset(app_pid)
+                _active_win_offset[0], _active_win_offset[1] = ox, oy
                 node = dump(app, 2)
                 if title_filter and title_filter not in json.dumps(node).lower():
                     continue
@@ -1144,6 +1195,83 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
         root['fontCJKVerified'] = cjk_verified
         print(json.dumps(root))
         """
+
+    private static let axActionScript = """
+        import os, sys, gi
+        gi.require_version('Atspi', '2.0')
+        from gi.repository import Atspi
+
+        proc_filter = os.environ.get('FABER_AX_PROCESS', '').strip().lower()
+        target_name = os.environ.get('FABER_AX_TARGET', '').strip()
+        max_depth = int(os.environ.get('FABER_AX_MAX_DEPTH', '16'))
+        preferred = ('click', 'press', 'activate', 'open')
+
+        def match_and_act(acc, depth):
+            name = (acc.get_name() or '').strip()
+            aid = ''
+            try:
+                aid = (acc.get_accessible_id() or '').strip()
+            except Exception:
+                pass
+            if target_name and (name == target_name or aid == target_name):
+                actions = acc.get_action_iface()
+                if actions is not None:
+                    n = actions.get_n_actions()
+                    if n > 0:
+                        chosen = 0
+                        for idx in range(n):
+                            aname = (actions.get_name(idx) or '').strip().lower()
+                            if aname in preferred:
+                                chosen = idx
+                                break
+                        return bool(actions.do_action(chosen))
+            if depth < max_depth:
+                count = min(64, acc.get_child_count())
+                for idx in range(count):
+                    c = acc.get_child_at_index(idx)
+                    if c is not None and match_and_act(c, depth + 1):
+                        return True
+            return False
+
+        desktop = Atspi.get_desktop(0)
+        for idx in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(idx)
+            if app is None:
+                continue
+            aname = (app.get_name() or '').lower()
+            if proc_filter and proc_filter not in aname:
+                continue
+            if match_and_act(app, 2):
+                print('ok')
+                sys.exit(0)
+        sys.exit('AT-SPI2 action target not found')
+        """
+
+    /// Builds an AT-SPI2 `Action.do_action` click fallback command for Wayland/GTK4 targets.
+    public func buildBareMetalAXActionCommand(
+        target: String,
+        process: String? = nil,
+        maxDepth: Int = 16,
+        host: String
+    ) throws -> RuntimeCommandSpec {
+        let cleanTarget = try RuntimeInputSanitizer.validateTextInput(target)
+        let clampedDepth = max(1, min(16, maxDepth))
+        let cleanProcess = try process.flatMap { raw -> String? in
+            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return t.isEmpty ? nil : try RuntimeInputSanitizer.validateTextInput(t)
+        }
+        var envExports = [
+            "export FABER_AX_MAX_DEPTH=\(clampedDepth)",
+            "export FABER_AX_TARGET=\(SSHCommandBuilder.shellQuote(cleanTarget))",
+        ]
+        if let cleanProcess {
+            envExports.append("export FABER_AX_PROCESS=\(SSHCommandBuilder.shellQuote(cleanProcess))")
+        }
+        return try buildBareMetalShellCommand(
+            body: "\(envExports.joined(separator: "; ")); python3 -c \(SSHCommandBuilder.shellQuote(Self.axActionScript))",
+            host: host
+        )
+    }
 
     /// Builds an AT-SPI2 Python accessibility tree dump command executed inside the Lima Linux guest.
     public func buildAXTreeCommand(

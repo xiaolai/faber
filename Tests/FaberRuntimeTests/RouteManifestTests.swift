@@ -199,4 +199,27 @@ struct RouteManifestTests {
         )
         #expect(nativeURL == "mochie://route/auth?fixture=Populated&theme=light")
     }
+
+    @Test("resolveDeepLink deduplicates and replaces existing fixture and theme query parameters")
+    func deduplicatesFixtureAndThemeQueryParams() {
+        let route = RouteDefinition(
+            id: "vault",
+            title: "Vault",
+            group: "Primary",
+            deepLink: "claviger://vault?fixture=populated&mode=list&theme=dark#top",
+            fixtures: [
+                RouteFixture(name: "typical", queryParams: ["fixture": "typical", "density": "compact"]),
+            ],
+            platforms: [.macos, .web]
+        )
+        let manifest = RouteManifest(app: "Claviger", deepLinkScheme: "claviger", routes: [route])
+
+        let replaced = manifest.resolveDeepLink(for: route, fixture: "typical", theme: .light, baseURL: nil)
+        #expect(replaced == "claviger://vault?fixture=typical&mode=list&theme=light&density=compact#top")
+        #expect(replaced.components(separatedBy: "fixture=").count == 2)
+        #expect(replaced.components(separatedBy: "theme=").count == 2)
+
+        let kept = manifest.resolveDeepLink(for: route, fixture: nil, theme: nil, baseURL: nil)
+        #expect(kept == "claviger://vault?fixture=populated&mode=list&theme=dark#top")
+    }
 }

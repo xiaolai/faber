@@ -418,8 +418,60 @@ public struct RouteManifest: Codable, Equatable, Hashable, Sendable {
         }
 
         guard !queryItems.isEmpty else { return resolved }
-        let encoded = queryItems.map { RouteText.pair($0.0, $0.1) }.joined(separator: "&")
-        return RouteText.append(resolved, encoded)
+        return Self.mergingQueryItems(queryItems, into: resolved)
+    }
+
+    /// Replaces existing query items matching any key in `items` (case-insensitive for
+    /// `fixture` and `theme`) and preserves order for unrelated query parameters and `#fragment`.
+    private static func mergingQueryItems(_ items: [(String, String)], into urlString: String) -> String {
+        let fragmentSplit = urlString.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let beforeFragment = String(fragmentSplit[0])
+        let fragment = fragmentSplit.count > 1 ? "#" + String(fragmentSplit[1]) : ""
+
+        let querySplit = beforeFragment.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let base = String(querySplit[0])
+        let existingPairs = querySplit.count > 1
+            ? String(querySplit[1]).split(separator: "&", omittingEmptySubsequences: false).map(String.init).filter { !$0.isEmpty }
+            : []
+
+        func canonicalKey(_ key: String) -> String {
+            let lower = key.lowercased()
+            return (lower == "fixture" || lower == "theme") ? lower : key
+        }
+
+        // Deduplicate incoming items so later entries win if the same key appears twice.
+        var orderedIncoming: [(key: String, encoded: String)] = []
+        var incomingIndex: [String: Int] = [:]
+        for (rawKey, rawValue) in items {
+            let ckey = canonicalKey(rawKey)
+            let pair = RouteText.pair(rawKey, rawValue)
+            if let idx = incomingIndex[ckey] {
+                orderedIncoming[idx] = (ckey, pair)
+            } else {
+                incomingIndex[ckey] = orderedIncoming.count
+                orderedIncoming.append((ckey, pair))
+            }
+        }
+
+        var merged: [String] = []
+        var consumed = Set<String>()
+        for rawPair in existingPairs {
+            let rawName = rawPair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            let decodedName = rawName.removingPercentEncoding ?? rawName
+            let ckey = canonicalKey(decodedName)
+            if let idx = incomingIndex[ckey] {
+                if consumed.insert(ckey).inserted {
+                    merged.append(orderedIncoming[idx].encoded)
+                }
+            } else {
+                merged.append(rawPair)
+            }
+        }
+        for item in orderedIncoming where !consumed.contains(item.key) {
+            merged.append(item.encoded)
+        }
+        guard !merged.isEmpty else { return base + fragment }
+        return base + "?" + merged.joined(separator: "&") + fragment
     }
 
     /// Scaffolds a clean starter manifest suitable for `faber routes init`.

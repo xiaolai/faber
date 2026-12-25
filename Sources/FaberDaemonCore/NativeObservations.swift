@@ -31,7 +31,7 @@ final class NativeObservations: Sendable {
         let updatedAt: ContinuousClock.Instant
     }
 
-    private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex)]>([:])
+    private let bindings = Mutex<[String: (snapshot: String, index: AXIdentityIndex, nodes: [InspectNode])]>([:])
     private let tails = Mutex<[String: Tail]>([:])
     private let sceneReports = Mutex<[String: NativeSceneReport]>([:])
     private let persistBuffers = Mutex<[String: PersistBuffer]>([:])
@@ -425,7 +425,7 @@ final class NativeObservations: Sendable {
             )
         }
         let index = AXIdentityIndex(sample.nodes)
-        bindings.withLock { $0[live.sessionId] = (result.snapshot, index) }
+        bindings.withLock { $0[live.sessionId] = (result.snapshot, index, sample.nodes) }
         return result
     }
 
@@ -448,7 +448,7 @@ final class NativeObservations: Sendable {
         let page = try request.logs.map { try logs($0, live: live) }
         let revision = DispatchTime.now().uptimeNanoseconds
         let snapshotId = "p\(revision)"
-        bindings.withLock { $0[live.sessionId] = (snapshotId, AXIdentityIndex(normalizedNodes)) }
+        bindings.withLock { $0[live.sessionId] = (snapshotId, AXIdentityIndex(normalizedNodes), normalizedNodes) }
         let routeObserved = AXNormalizer.extractObservedRoute(from: normalizedNodes)
         return (snapshotId, request.epoch, revision, routeObserved, .stable, nodes, page)
     }
@@ -657,12 +657,40 @@ final class NativeObservations: Sendable {
               let viewport = previous.viewport else { throw stale }
         func receipt(_ dispatch: ActReceipt.Dispatch, _ sample: Sample? = nil) throws -> ActReceipt {
             var result: InspectObservation?
+            var effect: ActReceipt.Effect = .unverified
             if let sample, request.thenInspect == true {
+                let priorUnfiltered = bindings.withLock { map -> [InspectNode]? in
+                    guard let entry = map[live.sessionId], entry.snapshot == previous.snapshot else { return nil }
+                    return entry.nodes
+                }
                 result = try observation(sample, request: InspectRequest(session: request.session, epoch: request.epoch,
                     timeoutMs: request.timeoutMs, mode: request.mode), live: live)
+                if dispatch == .sent {
+                    let routeChanged = sample.routeObserved != previous.routeObserved
+                    let nodesChanged: Bool
+                    if let priorUnfiltered {
+                        nodesChanged = sample.nodes != priorUnfiltered
+                    } else {
+                        // Without the unfiltered baseline (e.g. after daemon restart), avoid false
+                        // positives when `previous.nodes` may have come from a filtered inspect.
+                        let currentByRef = Dictionary(uniqueKeysWithValues: sample.nodes.map { ($0.ref, $0) })
+                        nodesChanged = previous.nodes.contains { old in
+                            guard let now = currentByRef[old.ref] else { return true }
+                            return now.role != old.role || now.name != old.name || now.nativeId != old.nativeId
+                                || now.enabled != old.enabled || now.visible != old.visible || now.bounds != old.bounds
+                        }
+                    }
+                    if let expected = request.expect?.route {
+                        if let observed = sample.routeObserved {
+                            effect = (observed == expected) ? .verified : .failed
+                        }
+                    } else if routeChanged || nodesChanged {
+                        effect = .verified
+                    }
+                }
             }
             return try ActReceipt(session: request.session, epoch: request.epoch, snapshot: request.snapshot,
-                actionId: request.actionId, dispatch: dispatch, effect: .unverified,
+                actionId: request.actionId, dispatch: dispatch, effect: effect,
                 settle: sample?.stable == true ? .stable : .timeout, observation: result)
         }
 

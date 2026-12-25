@@ -898,15 +898,51 @@ struct RuntimeSessions: SessionRuntime {
         }
     }
 
+    /// Resolves `manifestPath` with fallback order:
+    /// (a) explicit request `manifestPath`, (b) session `manifestPath`,
+    /// (c) active workbench `manifestPath` from `<dataDir>/workbench-state.json`,
+    /// (d) `faber.yaml` in the current working directory.
+    /// Fallback entries (c)/(d) are only accepted when they declare `session.targetId`
+    /// so an unrelated project never hijacks a standalone session.
+    func resolvedManifestPath(explicit: String?, session: Session) -> String? {
+        if let raw = explicit?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            return URL(fileURLWithPath: raw).standardizedFileURL.path
+        }
+        if let bound = session.manifestPath?.trimmingCharacters(in: .whitespacesAndNewlines), !bound.isEmpty {
+            return bound
+        }
+        func matchesTarget(_ path: String) -> Bool {
+            guard FileManager.default.fileExists(atPath: path),
+                  let manifest = try? FaberManifest.load(from: URL(fileURLWithPath: path)) else {
+                return false
+            }
+            return manifest.targets[session.targetId] != nil
+        }
+        let workbenchURL = paths.rootURL.appendingPathComponent(WorkbenchStateStore.fileName, isDirectory: false)
+        if let record = try? WorkbenchStateStore.readIfPresent(from: workbenchURL) {
+            let candidate = record.manifestPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !candidate.isEmpty, matchesTarget(candidate) {
+                return candidate
+            }
+        }
+        let cwdManifest = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent(FaberManifest.defaultRelativePath)
+        if matchesTarget(cwdManifest.path) {
+            return cwdManifest.path
+        }
+        return nil
+    }
+
     func prepareTarget(_ values: [String: JSONValue], session: Session) throws -> TargetUpdate {
         struct Change: Decodable {
-            let routeId, fixture, contrast, locale: String?
+            let routeId, fixture, contrast, locale, manifestPath: String?
             let textScale: Double?
             let theme: String?
             let viewport: [Int]?
             let posture: DevicePosture?
         }
         let change = try JSONValue.object(values).decode(Change.self)
+        let effectiveManifestPath = resolvedManifestPath(explicit: change.manifestPath, session: session)
         // Workbench includes its baseline preferences on every route change.
         // Legacy adapters can preview this state but cannot certify those values.
         guard AdapterWorkflow.baseline(contrast: (change.contrast ?? "normal") == "normal",
@@ -953,7 +989,7 @@ struct RuntimeSessions: SessionRuntime {
                 resolvedHeight = posture.defaultViewport.height
             }
             if let routeId = change.routeId ?? live.metadata["routeId"] {
-                if let path = session.manifestPath {
+                if let path = effectiveManifestPath {
                     let manifest = try FaberManifest.load(from: URL(fileURLWithPath: path))
                     guard let declared = manifest.routes[routeId], let binding = declared.targets[session.targetId] else {
                         throw JSONRPCError.invalid("The requested route is not declared for this target")
@@ -966,6 +1002,7 @@ struct RuntimeSessions: SessionRuntime {
                        var components = URLComponents(string: resolvedURL) {
                         var query = components.queryItems ?? []
                         for (k, v) in params.sorted(by: { $0.key < $1.key }) {
+                            query.removeAll { $0.name.lowercased() == k.lowercased() && (k.lowercased() == "fixture" || k.lowercased() == "theme") || $0.name == k }
                             query.append(URLQueryItem(name: k, value: v))
                         }
                         components.queryItems = query
@@ -1020,7 +1057,7 @@ struct RuntimeSessions: SessionRuntime {
         }
         let routeId = change.routeId ?? live.metadata["routeId"] ?? "base"
         let route: RouteDefinition
-        if let path = session.manifestPath {
+        if let path = effectiveManifestPath {
             let manifest = try FaberManifest.load(from: URL(fileURLWithPath: path))
             guard let declared = manifest.routes[routeId], let binding = declared.targets[session.targetId] else {
                 throw JSONRPCError.invalid("The requested route is not declared for this target")

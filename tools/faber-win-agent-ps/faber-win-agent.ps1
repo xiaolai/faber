@@ -1426,30 +1426,67 @@ try {
             if ([string]::IsNullOrWhiteSpace($target)) {
                 Fail-Agent "Missing target URI or executable for '$cmd'."
             }
+            $fixtureVal = if ($parsed.Options.ContainsKey('fixture') -and -not [string]::IsNullOrWhiteSpace([string]$parsed.Options['fixture'])) {
+                [string]$parsed.Options['fixture']
+            } else {
+                $null
+            }
+            if ($fixtureVal -and $target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+                $fragSplit = $target -split '#', 2
+                $mainPart = $fragSplit[0]
+                $fragPart = if ($fragSplit.Count -gt 1) { '#' + $fragSplit[1] } else { '' }
+                $querySplit = $mainPart -split '\?', 2
+                $basePart = $querySplit[0]
+                $pairs = New-Object System.Collections.Generic.List[string]
+                $replaced = $false
+                $encodedFixture = 'fixture=' + [System.Uri]::EscapeDataString($fixtureVal)
+                if ($querySplit.Count -gt 1 -and -not [string]::IsNullOrEmpty($querySplit[1])) {
+                    foreach ($p in ($querySplit[1] -split '&')) {
+                        if ([string]::IsNullOrEmpty($p)) { continue }
+                        $k = ($p -split '=', 2)[0]
+                        if ([System.Uri]::UnescapeDataString($k).ToLowerInvariant() -eq 'fixture') {
+                            if (-not $replaced) {
+                                $pairs.Add($encodedFixture)
+                                $replaced = $true
+                            }
+                        } else {
+                            $pairs.Add($p)
+                        }
+                    }
+                }
+                if (-not $replaced) {
+                    $pairs.Add($encodedFixture)
+                }
+                $target = $basePart + '?' + ($pairs -join '&') + $fragPart
+            }
             $launchArgs = if ($parsed.Options.ContainsKey('args')) { [string]$parsed.Options['args'] } else { '' }
             $currentSessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-            if ($currentSessionId -eq 0 -and (Test-IsGuiLaunchTarget $target)) {
-                if ($target -like 'shell:AppsFolder\*') {
-                    Start-ProcessInInteractiveSession -FilePath 'explorer.exe' -Arguments $target
+            try {
+                if ($currentSessionId -eq 0 -and (Test-IsGuiLaunchTarget $target)) {
+                    if ($target -like 'shell:AppsFolder\*') {
+                        Start-ProcessInInteractiveSession -FilePath 'explorer.exe' -Arguments $target
+                    } else {
+                        Start-ProcessInInteractiveSession -FilePath $target -Arguments $launchArgs
+                    }
+                } elseif ($target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
+                    Start-Process -FilePath $target -ErrorAction Stop
+                } elseif ($target -like 'shell:AppsFolder\*') {
+                    Start-Process -FilePath 'explorer.exe' -ArgumentList $target -ErrorAction Stop
                 } else {
-                    Start-ProcessInInteractiveSession -FilePath $target -Arguments $launchArgs
+                    if (-not [string]::IsNullOrWhiteSpace($launchArgs)) {
+                        Start-Process -FilePath $target -ArgumentList $launchArgs -ErrorAction Stop
+                    } else {
+                        Start-Process -FilePath $target -ErrorAction Stop
+                    }
                 }
-            } elseif ($target -match '^[A-Za-z][A-Za-z0-9+.-]*://') {
-                Start-Process -FilePath $target
-            } elseif ($target -like 'shell:AppsFolder\*') {
-                Start-Process -FilePath 'explorer.exe' -ArgumentList $target
-            } else {
-                if (-not [string]::IsNullOrWhiteSpace($launchArgs)) {
-                    Start-Process -FilePath $target -ArgumentList $launchArgs
-                } else {
-                    Start-Process -FilePath $target
-                }
+            } catch {
+                Fail-Agent "Failed to $cmd '$target': $($_.Exception.Message)" 1
             }
             Write-JsonOut ([ordered]@{
                 ok      = $true
                 action  = $cmd
                 target  = $target
-                fixture = if ($parsed.Options.ContainsKey('fixture')) { [string]$parsed.Options['fixture'] } else { $null }
+                fixture = $fixtureVal
             })
             exit 0
         }

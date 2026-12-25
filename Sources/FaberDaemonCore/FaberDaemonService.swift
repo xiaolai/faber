@@ -732,7 +732,7 @@ final class DaemonRouter: Sendable {
             logRPCError(method: method, fields: fields, error: err)
             throw err
         } catch let error as LiveRuntimeError {
-            let err = JSONRPCError.offline(error.localizedDescription)
+            let err = Self.classifyLiveRuntimeError(error)
             logRPCError(method: method, fields: fields, error: err)
             throw err
         } catch let error as WebBrowserIdentityError {
@@ -1213,14 +1213,70 @@ final class DaemonRouter: Sendable {
         return try JSONValue(encoding: receipt)
     }
 
+    /// Classifies `LiveRuntimeError` so unsupported intents/states and invalid inputs return
+    /// non-retryable `UNSUPPORTED` / `INVALID_PARAMS` rather than retryable `INFRA_UNAVAILABLE`.
+    static func classifyLiveRuntimeError(_ error: LiveRuntimeError) -> JSONRPCError {
+        let message = error.localizedDescription
+        let lower = message.lowercased()
+        switch error {
+        case .invalidInput, .routeNotFound, .flowNotFound, .platformNotSupportedForRoute, .invalidRemoteHost:
+            return JSONRPCError(
+                code: -32602,
+                message: message,
+                data: .object([
+                    "code": .string("INVALID_PARAMS"),
+                    "exitCode": .integer(2),
+                    "retryable": .bool(false),
+                ])
+            )
+        case .adapterNotImplemented:
+            return JSONRPCError(
+                code: -32602,
+                message: message,
+                data: .object([
+                    "code": .string("UNSUPPORTED"),
+                    "exitCode": .integer(2),
+                    "retryable": .bool(false),
+                ])
+            )
+        default:
+            let unsupportedMarkers = [
+                "unable to resolve intent",
+                "is not supported",
+                "unsupported foldable posture",
+                "unsupported posture",
+            ]
+            if unsupportedMarkers.contains(where: lower.contains)
+                || (lower.contains("requested state:") && lower.contains("not supported")) {
+                return JSONRPCError(
+                    code: -32602,
+                    message: message,
+                    data: .object([
+                        "code": .string("UNSUPPORTED"),
+                        "exitCode": .integer(2),
+                        "retryable": .bool(false),
+                    ])
+                )
+            }
+            return JSONRPCError.offline(message)
+        }
+    }
+
     /// Matrix and interactive navigation must capture exactly the state
     /// applied by this request. Other targets have independent locks.
     func applyTarget(_ fields: [String: JSONValue], session id: String, rebuildLinux: Bool = false) throws
         -> (observation: InspectObservation, sha256: String, unverifiedSettings: [String], linux: LinuxDesktopEvidence?) {
-        let supported = ["session", "viewport", "routeId", "theme", "fixture", "posture", "scope", "contrast", "textScale", "locale"]
+        let supported = ["session", "viewport", "routeId", "theme", "fixture", "posture", "scope", "contrast", "textScale", "locale", "manifestPath"]
         guard fields["session"] == .string(id), fields.keys.allSatisfy(supported.contains),
               ["this", "single", "visible", "all"].contains(try fields["scope"]?.decode(String.self) ?? "single")
         else { throw JSONRPCError.invalid("Unsupported target setting or scope") }
+        if let rawManifest = fields["manifestPath"], rawManifest != .null {
+            guard case .string(let path) = rawManifest,
+                  !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !path.utf8.contains(0) else {
+                throw JSONRPCError.invalid("Invalid manifestPath")
+            }
+        }
         let posture = try fields["posture"]?.decode(FaberPosture.self)
         return try withAgentPriority(id) {
             try serialized(id) {

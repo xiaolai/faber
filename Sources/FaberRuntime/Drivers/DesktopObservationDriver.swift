@@ -264,6 +264,47 @@ public struct DesktopObservationDriver: NativeObservationDriver {
             }
             let payload = try macInput(action)
             command = try mac(session, ["input", payload] + bundleArguments(session))
+            if let host = remoteHost(session) {
+                let output: RuntimeCommandOutput
+                do {
+                    output = try executor.execute(command.redactingFailures(as: "desktop guest command"))
+                } catch let cancellation as CancellationError {
+                    throw cancellation
+                } catch {
+                    dpiCache.invalidate(sessionId: session.sessionId)
+                    throw LiveRuntimeError.ioFailed("Could not execute desktop guest input command. Check the guest connection and agent.")
+                }
+                if output.exitCode == 127 || output.exitCode == 126 {
+                    // Guest helper is missing or non-executable (zero dispatch guaranteed);
+                    // fall back cleanly to a single remote MacOSLiveAdapter input invocation.
+                    let fallback = try MacOSLiveAdapter(executor: executor).buildInputCommand(
+                        action: scaled(mappedAction, by: 1),
+                        host: host
+                    )
+                    let fbOutput: RuntimeCommandOutput
+                    do {
+                        fbOutput = try executor.execute(fallback.redactingFailures(as: "desktop guest command"))
+                    } catch let cancellation as CancellationError {
+                        throw cancellation
+                    } catch {
+                        dpiCache.invalidate(sessionId: session.sessionId)
+                        throw LiveRuntimeError.ioFailed("Could not execute macOS remote input fallback. Check cliclick and permissions.")
+                    }
+                    guard fbOutput.exitCode == 0 else {
+                        dpiCache.invalidate(sessionId: session.sessionId)
+                        throw LiveRuntimeError.ioFailed("macOS remote input fallback failed (exit \(fbOutput.exitCode)). Check cliclick and permissions.")
+                    }
+                    return
+                }
+                guard output.exitCode == 0 else {
+                    dpiCache.invalidate(sessionId: session.sessionId)
+                    throw LiveRuntimeError.ioFailed("Desktop guest command failed [input] (exit \(output.exitCode)). Check its agent and permissions.")
+                }
+                guard String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) == "ok" else {
+                    throw LiveRuntimeError.ioFailed("No input acknowledgement from the macOS guest. Check the installed helper.")
+                }
+                return
+            }
         case .linux:
             if let host = remoteHost(session), LinuxLiveAdapter.isBareMetalSSH(metadata: session.metadata) {
                 command = try LinuxLiveAdapter().buildBareMetalInputCommand(

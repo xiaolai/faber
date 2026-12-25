@@ -714,10 +714,14 @@ struct WorkbenchSmoke {
         guard let app, var expected = URLComponents(string: WebControlPlane.join(app: app, open: binding.open)),
               expected.host != nil else { return false }
         if expected.path.isEmpty { expected.path = "/" }
-        if let params = binding.fixtures?["typical"]?.queryParams, !params.isEmpty {
-            expected.queryItems = (expected.queryItems ?? []) + params.sorted(by: { $0.key < $1.key }).map {
-                URLQueryItem(name: $0.key, value: $0.value)
+        let hasExplicitFixture = (expected.queryItems ?? []).contains { $0.name.lowercased() == "fixture" }
+        if !hasExplicitFixture, let params = binding.fixtures?["typical"]?.queryParams, !params.isEmpty {
+            var items = expected.queryItems ?? []
+            for (k, v) in params.sorted(by: { $0.key < $1.key }) {
+                items.removeAll { $0.name == k }
+                items.append(URLQueryItem(name: k, value: v))
             }
+            expected.queryItems = items
         }
         guard let url = expected.string else { return false }
         return WebDriver.confirmsURL(url, observed: observation.routeObserved,

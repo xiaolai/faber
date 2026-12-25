@@ -97,7 +97,11 @@ extension OrthogonalCommands {
             case "route":
                 guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
                 let resolved = try resolveDaemonSession(targetOrSession: target, allowCache: false)
-                if let forwarded = try forward(method: "target.set", params: ["session": resolved.session, "routeId": route]) { return forwarded }
+                var params: [String: Any] = ["session": resolved.session, "routeId": route]
+                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
+                    params["manifestPath"] = resolvedManifest
+                }
+                if let forwarded = try forward(method: "target.set", params: params) { return forwarded }
             case "kill":
                 guard let target else { throw CLIError.usage("app kill requires --target") }
                 let resolved = try resolveDaemonSession(targetOrSession: target, allowCache: false)
@@ -293,7 +297,7 @@ extension OrthogonalCommands {
                 guard forwarded.exitCode == 0 else { return forwarded }
                 let receipt = try JSONDecoder().decode(ActReceipt.self, from: Data(forwarded.stdout.utf8))
                 return CLIOutput(stdout: forwarded.stdout, stderr: forwarded.stderr,
-                                 exitCode: receipt.outcome(for: actRequest) == .failed ? 1 : 0)
+                                 exitCode: Self.actExitCode(receipt: receipt, request: actRequest))
             }
         }
         let plane = try SharedWebControl.plane()
@@ -310,8 +314,21 @@ extension OrthogonalCommands {
             )
         }
         let receipt = try SyncBridge.wait { try await plane.act(request) }
-        let exit: Int32 = receipt.outcome(for: request) == .failed ? 1 : 0
+        let exit = Self.actExitCode(receipt: receipt, request: request)
         return emit(receipt, exit: exit, json: command.json, plain: "\(receipt.actionId) \(receipt.effect.rawValue) \(receipt.settle.rawValue)")
+    }
+
+    static func actExitCode(receipt: ActReceipt, request: ActRequest) -> Int32 {
+        if receipt.outcome(for: request) != .failed { return 0 }
+        // When input dispatched and post-action inspect verified a genuine AX/DOM change
+        // without failing --expect-route, treat as exit 0 even if settle timed out.
+        let linked = receipt.session == request.session && receipt.epoch == request.epoch
+            && receipt.snapshot == request.snapshot && receipt.actionId == request.actionId
+            && (receipt.observation.map { $0.session == receipt.session && $0.epoch == receipt.epoch } ?? true)
+        if linked && receipt.dispatch == .sent && receipt.effect == .verified {
+            return 0
+        }
+        return 1
     }
 
     static func matrix(_ command: MatrixCommand) throws -> CLIOutput {

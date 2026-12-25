@@ -15,7 +15,7 @@ enum TargetVerb: Equatable, Sendable {
     case up(id: String, url: String, width: Int, height: Int, platform: String, manifest: String? = nil,
             device: String? = nil, posture: String? = nil, bundleId: String? = nil, json: Bool)
     case down(id: String, json: Bool)
-    case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, viewport: [Int]? = nil, json: Bool)
+    case set(id: String, theme: String?, route: String? = nil, posture: String? = nil, viewport: [Int]? = nil, manifest: String? = nil, json: Bool)
     case snapshot(id: String, json: Bool)
     case lifecycle(op: String, id: String, json: Bool)
     case activity(id: String, background: Bool, priority: Int, json: Bool)
@@ -119,7 +119,7 @@ extension OrthogonalCommands {
             let plane = try SharedWebControl.plane()
             let slot = try SyncBridge.wait { try await plane.down(targetId: id) }
             return emit(slotReceipt(slot, ok: true), exit: 0, json: json, plain: "down \(id)")
-        case .set(let id, let theme, let route, let posture, let viewport, let json):
+        case .set(let id, let theme, let route, let posture, let viewport, let manifestPath, let json):
             let daemon = FaberDaemonClient.controlMode() == "daemon"
             let blank = [theme, route, posture].compactMap { $0 }.contains {
                 $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -138,6 +138,9 @@ extension OrthogonalCommands {
                 if let theme, !theme.isEmpty { params["theme"] = theme }
                 if let route, !route.isEmpty { params["routeId"] = route }
                 if let posture, !posture.isEmpty { params["posture"] = posture }
+                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
+                    params["manifestPath"] = resolvedManifest
+                }
                 guard let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) else {
                     throw CLIError.infra("The daemon cannot apply this change.")
                 }
@@ -317,7 +320,7 @@ extension CLIParser {
             case "--posture" where verb == "up" || verb == "set":
                 let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 posture = try parsePosture(raw).rawValue
-            case "--manifest" where verb != "set": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
             default: throw CLIError.usage("Unknown option '\(flag)' for 'target'.")
             }
         }
@@ -405,7 +408,7 @@ extension CLIParser {
             guard faber_mcp_set_v1(width != nil, height != nil, false, false) == 1 else { throw CLIError.usage("Supply both --width and --height.") }
             let viewport = [width, height].compactMap { $0 }
             return .target(.set(id: id, theme: theme, route: route, posture: posture,
-                                viewport: viewport.isEmpty ? nil : viewport, json: json))
+                                viewport: viewport.isEmpty ? nil : viewport, manifest: manifestPath, json: json))
         case "snapshot":
             guard let id else { throw CLIError.usage("target snapshot requires --id") }
             return .target(.snapshot(id: id, json: json))

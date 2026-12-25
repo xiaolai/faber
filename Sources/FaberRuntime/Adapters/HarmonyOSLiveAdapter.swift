@@ -352,9 +352,29 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             try executor.executeChecked(themeSpec)
         }
 
-        let navSpec = try buildDeepLinkCommand(target: target, url: deepLink, host: host)
+        let rawBundleId = session?.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            ?? session?.metadata["expectedApp"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleId: String? = (rawBundleId?.isEmpty == false) ? rawBundleId : nil
+        let navSpec = try buildDeepLinkCommand(target: target, url: deepLink, host: host, bundleId: bundleId)
         executed.append(navSpec.displayString)
-        try executor.executeChecked(navSpec)
+        let navResult = try executor.executeChecked(navSpec)
+        let navOutput = (navResult.stdoutString + "\n" + navResult.stderrString)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let lowerOutput = navOutput.lowercased()
+        let unavailableMarkers = ["not installed", "bundle not found", "ability not found", "does not exist", "can not find"]
+        let failureMarkers = ["error:", "failed to", "unable to", "exception", "denied", "invalid parameter", "unknown option"]
+        if unavailableMarkers.contains(where: lowerOutput.contains) {
+            throw LiveRuntimeError.unavailable(
+                "HarmonyOS NEXT target failed to launch route '\(route.id)': \(navOutput.isEmpty ? "target app or ability not installed" : navOutput)"
+            )
+        }
+        if failureMarkers.contains(where: lowerOutput.contains) {
+            throw LiveRuntimeError.commandFailed(
+                command: navSpec.displayString,
+                exitCode: navResult.exitCode == 0 ? 1 : navResult.exitCode,
+                stderr: navOutput
+            )
+        }
 
         return LiveActionReceipt(
             ok: true,
@@ -647,11 +667,24 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
         return Self.parsePhysicalHDCTargets(from: out.stdoutString)
     }
 
-    public func buildDeepLinkCommand(target: String?, url: String, host: String?) throws -> RuntimeCommandSpec {
+    public func buildDeepLinkCommand(
+        target: String?,
+        url: String,
+        host: String?,
+        bundleId: String? = nil,
+        ability: String = "EntryAbility"
+    ) throws -> RuntimeCommandSpec {
         let safeURL = try RuntimeInputSanitizer.validateDeepLink(url)
+        var args = ["shell", "aa", "start"]
+        if let rawBundle = bundleId?.trimmingCharacters(in: .whitespacesAndNewlines), !rawBundle.isEmpty {
+            let safeBundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawBundle)
+            let safeAbility = try RuntimeInputSanitizer.validateDeviceIdentifier(ability)
+            args += ["-a", safeAbility, "-b", safeBundle]
+        }
+        args += ["-U", safeURL]
         return try buildHDCCommand(
             target: target,
-            args: ["shell", "aa", "start", "-U", safeURL],
+            args: args,
             host: host
         )
     }

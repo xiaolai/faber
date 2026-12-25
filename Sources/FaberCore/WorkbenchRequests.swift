@@ -18,16 +18,17 @@ package struct WorkbenchRequests {
     }
 
     package struct Selection {
-        package let theme, fixture, contrast, locale: String
+        package let theme, contrast, locale: String
+        package let fixture: String?
         package let textScale: Double
         package let posture: FaberPosture?
         package let scope: WorkbenchWorkflow.RequestScope
 
-        package init(theme: String = "light", fixture: String = "typical", contrast: String = "normal",
+        package init(theme: String = "light", fixture: String? = "typical", contrast: String = "normal",
                      locale: String = "en-US", textScale: Double = 1, posture: FaberPosture? = nil,
                      scope: WorkbenchWorkflow.RequestScope = .focus) {
             self.theme = theme
-            self.fixture = fixture.lowercased()
+            self.fixture = fixture?.lowercased()
             self.contrast = contrast
             self.locale = locale
             self.textScale = textScale
@@ -82,7 +83,26 @@ package struct WorkbenchRequests {
         }
         let posture = WorkbenchPolicy.broadcast(scope: postureScope, selected: selection.posture ?? start.posture ?? .phone,
                                                 current: start.posture)
-        return .init(session: session, routeId: routeID, fixture: desktop ? nil : selection.fixture,
+        let routeHasExplicitFixture: Bool = {
+            guard let open = routes[route]?.open,
+                  let query = open.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first?
+                    .split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().first else {
+                return false
+            }
+            return query.split(separator: "&").contains { pair in
+                let rawKey = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
+                return (rawKey.removingPercentEncoding ?? rawKey).lowercased() == "fixture"
+            }
+        }()
+        let resolvedFixture: String?
+        if desktop {
+            resolvedFixture = nil
+        } else if let candidate = selection.fixture?.trimmingCharacters(in: .whitespacesAndNewlines), !candidate.isEmpty {
+            resolvedFixture = (routeHasExplicitFixture && candidate.lowercased() == "typical") ? nil : candidate
+        } else {
+            resolvedFixture = nil
+        }
+        return .init(session: session, routeId: routeID, fixture: resolvedFixture,
                      theme: selection.theme, contrast: desktop ? nil : selection.contrast,
                      textScale: desktop ? nil : selection.textScale, locale: desktop ? nil : selection.locale,
                      posture: posture, viewport: size, scope: selection.scope.wireName)

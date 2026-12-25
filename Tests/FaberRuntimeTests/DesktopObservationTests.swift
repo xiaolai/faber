@@ -170,4 +170,46 @@ struct DesktopObservationTests {
         #expect(throws: LiveRuntimeError.self) { try driver.send(.tap(x: .nan, y: 2, target: nil), session: session(.linux)) }
         #expect(guest.history.count == 1)
     }
+
+    @Test("Linux AT-SPI2 script recognizes GTK4 SENSITIVE, resolves Wayland window offsets, and supports do_action fallback")
+    func linuxGTK4SensitivityAndWaylandActionFallback() throws {
+        let guest = try Guest([tree("button")])
+        let driver = DesktopObservationDriver(executor: guest)
+        _ = try driver.tree(session(.linux))
+        let script = try #require(guest.history.first?.displayString)
+        #expect(script.contains("Atspi.StateType.SENSITIVE"))
+        #expect(script.contains("Atspi.CoordType.WINDOW"))
+        #expect(script.contains("hyprctl"))
+        #expect(script.contains("swaymsg"))
+
+        let actionCmd = try LinuxLiveAdapter().buildBareMetalAXActionCommand(
+            target: "Sign In",
+            process: "claviger",
+            host: "linux.example.invalid"
+        )
+        #expect(actionCmd.executable == "/usr/bin/ssh")
+        #expect(actionCmd.displayString.contains("do_action"))
+        #expect(actionCmd.displayString.contains("Sign In"))
+    }
+
+    @Test("Remote macOS send falls back to single cliclick dispatch only when helper is missing (127)")
+    func remoteMacOSSendFallback() throws {
+        let missingGuest = Guest([
+            .init(exitCode: 127, stdoutString: "", stderrString: "command not found"),
+            .init(exitCode: 0, stdoutString: ""),
+        ])
+        let driver = DesktopObservationDriver(executor: missingGuest)
+        let remote = session(.macos, host: "runner.example.invalid", metadata: ["bundleId": "org.example.demo"])
+        try driver.send(.tap(x: 120, y: 80, target: nil), session: remote)
+        #expect(missingGuest.history.count == 2)
+        #expect(missingGuest.history[1].displayString.contains("cliclick"))
+        #expect(missingGuest.history[1].displayString.contains("c:120,80"))
+
+        let failedGuest = Guest([.init(exitCode: 1, stdoutString: "", stderrString: "foreground mismatch")])
+        let noReplayDriver = DesktopObservationDriver(executor: failedGuest)
+        #expect(throws: LiveRuntimeError.self) {
+            try noReplayDriver.send(.tap(x: 120, y: 80, target: nil), session: remote)
+        }
+        #expect(failedGuest.history.count == 1)
+    }
 }

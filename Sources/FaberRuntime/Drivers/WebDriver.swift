@@ -179,6 +179,7 @@ public actor WebDriver: SurfaceDriver {
             snapshot: snapshot,
             expiresAt: now().addingTimeInterval(Double(lifetime)),
             nodes: nodes,
+            unfilteredNodes: tree,
             identities: AXIdentityIndex(tree),
             px: px,
             scale: scale,
@@ -256,6 +257,7 @@ public actor WebDriver: SurfaceDriver {
             snapshot: snapshot,
             expiresAt: now().addingTimeInterval(Double(lifetime)),
             nodes: nodes,
+            unfilteredNodes: tree,
             identities: AXIdentityIndex(tree),
             px: existingPX,
             scale: scale,
@@ -414,7 +416,7 @@ public actor WebDriver: SurfaceDriver {
         sessions[request.session] = session
         let observed = Self.route(from: page.href)
         let expected = request.expect?.route
-        let effect: ActReceipt.Effect = switch BrowserRuntime.result(expected: expected != nil,
+        var effect: ActReceipt.Effect = switch BrowserRuntime.result(expected: expected != nil,
             observed: observed != nil, same: observed == expected) {
         case .verified: .verified
         case .failed: .failed
@@ -428,6 +430,10 @@ public actor WebDriver: SurfaceDriver {
                     session: request.session, epoch: session.epoch, som: false, timeoutMs: request.timeoutMs
                 ))
             } catch { throw unknown }
+            if expected == nil, let observation,
+               observation.nodes != binding.unfilteredNodes || observation.routeObserved != Self.route(from: probe.href) {
+                effect = .verified
+            }
         }
         let receipt = try ActReceipt(
             session: request.session,
@@ -538,6 +544,7 @@ public actor WebDriver: SurfaceDriver {
         var snapshot: String
         var expiresAt: Date
         var nodes: [InspectNode]
+        var unfilteredNodes: [InspectNode]
         var identities: AXIdentityIndex
         var px: [Int]
         var scale: Double

@@ -23,6 +23,7 @@ struct NativeObservationTests {
             var transientRotation = false
             var frames = 0
             var dropReply = false
+            var shiftOnSend: Double = 0.0
             var tail: [WebConsoleLine] = []
             var actions: [LiveInputAction] = []
         }
@@ -57,7 +58,10 @@ struct NativeObservationTests {
         func logs(_ session: LiveSession) throws -> [WebConsoleLine] { state(session.sessionId).tail }
 
         func send(_ action: LiveInputAction, session: LiveSession) throws {
-            update(session.sessionId) { $0.actions.append(action) }
+            update(session.sessionId) {
+                $0.actions.append(action)
+                if $0.shiftOnSend != 0 { $0.dx += $0.shiftOnSend }
+            }
             if state(session.sessionId).dropReply { throw POSIXError(.ECONNRESET) }
         }
     }
@@ -379,5 +383,25 @@ struct NativeObservationTests {
         )
         #expect(macFG.app == nil)
         #expect(macFG.windowTitle == "Mochie")
+    }
+
+    @Test("act --then-inspect marks effect verified when AX tree changes without failing --expect-route")
+    func thenInspectVerifiesChangedTree() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let h = try Harness(root: root)
+        let session = try h.register(.android)
+        let before = try h.inspect(session, interactive: true)
+        // Simulate UI state changing after dispatch (button shifts in response to tap).
+        h.driver.update(session.session) { $0.shiftOnSend = 12 }
+        let changed = try h.tap(before, id: "changed-tap", thenInspect: true)
+        #expect(changed.dispatch == .sent)
+        #expect(changed.effect == .verified)
+
+        // With unchanged filtered prior inspect, effect must stay unverified (no false positive).
+        h.driver.update(session.session) { $0.shiftOnSend = 0 }
+        let after = try h.inspect(session, interactive: true)
+        let unchanged = try h.tap(after, id: "unchanged-tap", thenInspect: true)
+        #expect(unchanged.dispatch == .sent)
+        #expect(unchanged.effect == .unverified)
     }
 }

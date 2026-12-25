@@ -479,15 +479,18 @@ public struct FaberDaemonClient: Sendable {
                 if let rawCode = (failure["exitCode"] as? NSNumber)?.intValue {
                     let code: Int32 = (rawCode > 0 && rawCode <= 255) ? Int32(rawCode) : 1
                     let msg = (failure["error"] as? String) ?? message
+                    let errorCode = (failure["code"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                        ?? (code == 3 ? "INFRA_UNAVAILABLE" : (code == 2 ? "USAGE_ERROR" : "DAEMON_ERROR"))
+                    let retryable = (failure["retryable"] as? Bool) ?? (code == 3)
                     failure["ok"] = false
                     failure["exitCode"] = Int(code)
                     failure["error"] = [
-                        "code": code == 3 ? "INFRA_UNAVAILABLE" : (code == 2 ? "USAGE_ERROR" : "DAEMON_ERROR"),
+                        "code": errorCode,
                         "message": msg,
                         "hint": code == 3
                             ? "Check daemon and runtime readiness with 'faber status --json' or 'faber doctor --json'."
                             : "Inspect the error details and adjust request parameters.",
-                        "retryable": code == 3,
+                        "retryable": retryable,
                     ]
                     return DaemonCallResult(
                         data: try JSONSerialization.data(withJSONObject: failure, options: [.sortedKeys]),
