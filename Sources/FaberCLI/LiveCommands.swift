@@ -594,7 +594,15 @@ enum LiveDaemonRouter {
         )
     }
 
-    private static func buildAXHierarchy(from nodes: [InspectNode]) -> [LiveAXNode] {
+    private static func checkedBoundInt(_ value: Double, field: String) throws -> Int {
+        let rounded = value.rounded()
+        guard rounded.isFinite, let converted = Int(exactly: rounded) else {
+            throw CLIError.runtime("AX node coordinate '\(field)' (\(value)) is outside representable Int range.")
+        }
+        return converted
+    }
+
+    private static func buildAXHierarchy(from nodes: [InspectNode]) throws -> [LiveAXNode] {
         var nodesByRef: [String: InspectNode] = [:]
         var childrenByParent: [String: [Int]] = [:]
         var rootIndices: [Int] = []
@@ -610,7 +618,7 @@ enum LiveDaemonRouter {
                 rootIndices.append(idx)
             }
         }
-        func convert(_ idx: Int, visiting: Set<String>) -> LiveAXNode {
+        func convert(_ idx: Int, visiting: Set<String>) throws -> LiveAXNode {
             let node = nodes[idx]
             let nextVisiting: Set<String>
             if let ref = node.ref, !ref.isEmpty {
@@ -619,21 +627,23 @@ enum LiveDaemonRouter {
                 nextVisiting = visiting
             }
             let childIndices = node.ref.flatMap { childrenByParent[$0] } ?? []
-            let children = childIndices.compactMap { childIdx -> LiveAXNode? in
+            var children: [LiveAXNode] = []
+            children.reserveCapacity(childIndices.count)
+            for childIdx in childIndices {
                 if let childRef = nodes[childIdx].ref, nextVisiting.contains(childRef) {
-                    return nil
+                    continue
                 }
-                return convert(childIdx, visiting: nextVisiting)
+                children.append(try convert(childIdx, visiting: nextVisiting))
             }
             return LiveAXNode(
                 automationId: node.nativeId ?? node.ref ?? "",
                 name: node.name,
                 controlType: node.role,
                 bounds: LiveAXBounds(
-                    x: Int(node.bounds.x.rounded()),
-                    y: Int(node.bounds.y.rounded()),
-                    width: Int(node.bounds.width.rounded()),
-                    height: Int(node.bounds.height.rounded())
+                    x: try checkedBoundInt(node.bounds.x, field: "x"),
+                    y: try checkedBoundInt(node.bounds.y, field: "y"),
+                    width: try checkedBoundInt(node.bounds.width, field: "width"),
+                    height: try checkedBoundInt(node.bounds.height, field: "height")
                 ),
                 isEnabled: node.enabled,
                 hasKeyboardFocus: false,
@@ -641,7 +651,7 @@ enum LiveDaemonRouter {
                 children: children
             )
         }
-        return rootIndices.map { convert($0, visiting: []) }
+        return try rootIndices.map { try convert($0, visiting: []) }
     }
 
     static func performAXTree(
@@ -670,7 +680,7 @@ enum LiveDaemonRouter {
         }
         let raw = try client.call("inspect", params: .object(params))
         let obs = try raw.decode(DaemonTreeSnapshot.self)
-        let children = buildAXHierarchy(from: obs.nodes)
+        let children = try buildAXHierarchy(from: obs.nodes)
         let root = LiveAXNode(
             automationId: session.targetId,
             name: obs.routeObserved ?? session.routeId ?? session.targetId,
@@ -742,6 +752,14 @@ enum LiveCommands {
                 )
             }
             return false
+        }
+
+        func rejectEndpointOverrides(port: Int?, proxyJump: String?) throws {
+            if port != nil || LiveSessionStore.normalizedOptional(proxyJump) != nil {
+                throw CLIError.usage(
+                    "Endpoint overrides (--port / --proxy-jump) cannot be applied to faberd-managed sessions; omit them or stop faberd to use direct SSH."
+                )
+            }
         }
 
         switch subcommand {
@@ -1013,6 +1031,7 @@ enum LiveCommands {
         case .route(let routeId, let repoPath, let platform, let theme, let fixture, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let (document, manifest) = try routeDocument(at: repoPath)
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performRoute(
                     client: daemonClient, platform: platform, routeId: routeId,
                     repoPath: document.path, theme: theme, fixture: fixture,
@@ -1043,6 +1062,7 @@ enum LiveCommands {
 
         case .tap(let platform, let x, let y, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performAction(
                     client: daemonClient, platform: platform, action: .tap(x: x, y: y, target: target),
                     device: device, host: host
@@ -1068,6 +1088,7 @@ enum LiveCommands {
 
         case .typeText(let platform, let text, let target, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performAction(
                     client: daemonClient, platform: platform, action: .type(text: text, target: target),
                     device: device, host: host
@@ -1093,6 +1114,7 @@ enum LiveCommands {
 
         case .key(let platform, let name, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performAction(
                     client: daemonClient, platform: platform, action: .key(name: name),
                     device: device, host: host
@@ -1118,6 +1140,7 @@ enum LiveCommands {
 
         case .swipe(let platform, let x1, let y1, let x2, let y2, let durationMs, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performAction(
                     client: daemonClient, platform: platform,
                     action: .swipe(x1: x1, y1: y1, x2: x2, y2: y2, durationMs: durationMs),
@@ -1144,6 +1167,7 @@ enum LiveCommands {
 
         case .wait(let platform, let milliseconds, let device, let host, let port, let proxyJump, let json):
             if try requireDaemonOrStandalone() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 let receipt = try LiveDaemonRouter.performAction(
                     client: daemonClient, platform: platform, action: .wait(durationMs: milliseconds),
                     device: device, host: host
@@ -1282,6 +1306,7 @@ enum LiveCommands {
         case .axTree(let platform, let process, let title, let maxDepth, let device, let host, let port, let proxyJump, let allowHostWindow, let json):
             let receipt: LiveAXTreeReceipt
             if isDaemonActive() {
+                try rejectEndpointOverrides(port: port, proxyJump: proxyJump)
                 receipt = try LiveDaemonRouter.performAXTree(
                     client: daemonClient, platform: platform, process: process, title: title,
                     maxDepth: maxDepth, device: device, host: host

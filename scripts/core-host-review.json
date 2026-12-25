@@ -112,7 +112,7 @@
   "Sources/FaberCLI/LiveCommands.swift": {
     "reason": "Passes route file selection through LiveWallPolicy, canonicalizes physical mobile selectors via MobileDeviceSelector before GuestScheduler admission, passes pre-stop session context to reconcileLiveStop, and renders receipts (#3182).",
     "role": "adapter",
-    "sha256": "c3d1e0241c1ddde200f1646bb41eec22b52e2472ba0598d894282403a6a05e62"
+    "sha256": "49e97620559807309e1742ab0dcbd43b5548a7c5fc5783d6c0a5317ba2063b81"
   },
   "Sources/FaberCLI/LiveInputCommandParser.swift": {
     "reason": "parseLiveInput decodes input verb arguments, durations and required fields.",
