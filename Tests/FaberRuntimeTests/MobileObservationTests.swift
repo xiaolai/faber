@@ -808,9 +808,23 @@ extension MobileObservationTests {
         #expect(failOutcome == .axHideFailed)
         #expect(failCallbacks.withLock { $0 }.contains(.axHideFailed))
 
-        // keepWatching catches both a late first window and a second window after the first hide.
+        // Intentional cancellation before any hide returns .cancelled (not a failure/.timedOut).
+        let cancelOutcome = HarmonyOSWindowHider.watchAndHide(
+            pid: 4242,
+            timeout: 5.0,
+            pollInterval: 0.01,
+            keepWatching: true,
+            shouldStop: { true },
+            bridge: bridge(windowCounts: { _ in 0 })
+        )
+        #expect(cancelOutcome == .cancelled)
+        #expect(!cancelOutcome.isFailure)
+
+        // keepWatching catches both a late first window and a second window after the first hide,
+        // and reports every distinct hide (not deduplicated away).
         let latePolls = Mutex(0)
         let lateHidden = Mutex<[pid_t]>([])
+        let lateHideCallbacks = Mutex(0)
         let lateBridge = HarmonyOSWindowHider.SystemBridge(
             currentProcessIdentifier: { 9001 },
             isProcessAlive: { _ in true },
@@ -834,11 +848,13 @@ extension MobileObservationTests {
             pollInterval: 0.01,
             keepWatching: true,
             shouldStop: { latePolls.withLock { $0 >= 6 } || stopFlag.withLock { $0 } },
+            onOutcome: { o in if o == .hidden { lateHideCallbacks.withLock { $0 += 1 } } },
             bridge: lateBridge
         )
         stopFlag.withLock { $0 = true }
         #expect(lateOutcome == .hidden)
         #expect(lateHidden.withLock { $0 } == [4242, 4242])
+        #expect(lateHideCallbacks.withLock { $0 } == 2)
 
         // WatchSession retains failure outcomes and triggers onOutcome instead of discarding them.
         let sessionOutcomes = Mutex<[HarmonyOSWindowHider.HideOutcome]>([])
@@ -854,5 +870,35 @@ extension MobileObservationTests {
         #expect(watchSession.lastOutcome == .axHideFailed)
         #expect(sessionOutcomes.withLock { $0 }.contains(.axHideFailed))
         watchSession.stop()
+
+        // WatchSession accurately counts repeated hides across zero-window polls.
+        let repeatPolls = Mutex(0)
+        let repeatBridge = HarmonyOSWindowHider.SystemBridge(
+            currentProcessIdentifier: { 9001 },
+            isProcessAlive: { _ in true },
+            isAccessibilityTrusted: { true },
+            onscreenWindowCount: { _ in
+                repeatPolls.withLock { n in
+                    n += 1
+                    return (n == 1 || n == 3) ? 1 : 0
+                }
+            },
+            setApplicationHidden: { _ in true },
+            sleep: { _ in }
+        )
+        let countSession = HarmonyOSWindowHider.WatchSession(
+            pid: 4242,
+            timeout: 2.0,
+            pollInterval: 0.01,
+            keepWatching: true,
+            bridge: repeatBridge
+        )
+        countSession.extendDeadline(by: 5.0)
+        for _ in 0..<80 {
+            if countSession.hiddenCount >= 2 { break }
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        #expect(countSession.hiddenCount == 2)
+        countSession.stop()
     }
 }

@@ -194,11 +194,15 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             environment: Self.emulatorLaunchEnvironment
         )
         try startup.launch(command, detached: startSpec, host: host, executor: executor)
+        let hideTimeout = max(
+            HarmonyOSWindowHider.defaultWatchTimeout,
+            bootTimeoutSeconds + HarmonyOSWindowHider.defaultWatchTimeout
+        )
         let hideSession = (host == nil && executor is ProcessCommandExecutor)
             ? startup.launchedProcessIdentifier.map { pid in
                 HarmonyOSWindowHider.WatchSession(
                     pid: pid,
-                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
+                    timeout: hideTimeout,
                     keepWatching: true,
                     onOutcome: { outcome in
                         guard outcome.isFailure else { return }
@@ -225,12 +229,16 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             throw error
         }
         if let hideSession {
-            // Leave the bounded watcher alive after start() returns so late or secondary
-            // Qt windows created after HDC readiness are still hidden until timeout or exit.
+            // Ensure a full post-HDC grace window remains for late or secondary Qt windows.
+            hideSession.extendDeadline(by: HarmonyOSWindowHider.defaultWatchTimeout)
             let immediate = hideSession.hideNowIfNeeded()
             let recorded = hideSession.lastOutcome
             let effective = immediate.isFailure ? immediate : (recorded?.isFailure == true ? recorded! : immediate)
-            metadata["headlessHideOutcome"] = effective == .alreadyHidden ? "watching" : effective.rawValue
+            if effective == .alreadyHidden {
+                metadata["headlessHideOutcome"] = hideSession.isRunning ? "watching" : HideOutcomeAlias.alreadyHidden
+            } else {
+                metadata["headlessHideOutcome"] = effective.rawValue
+            }
             metadata["headlessHideCount"] = String(hideSession.hiddenCount)
             if effective.isFailure {
                 let warning = "HarmonyOS emulator window hiding failed (\(effective.rawValue)): \(effective.remediation)"
@@ -1158,6 +1166,9 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
 /// Backward-compatible alias for callers referencing `HarmonyLiveAdapter`.
 public typealias HarmonyLiveAdapter = HarmonyOSLiveAdapter
+private enum HideOutcomeAlias {
+    static let alreadyHidden = HarmonyOSWindowHider.HideOutcome.alreadyHidden.rawValue
+}
 
 /// PID-scoped macOS window hider for DevEco Studio's Qt5 Cocoa `Emulator` process.
 /// When launched with `QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1`, `Emulator` avoids
@@ -1171,6 +1182,7 @@ public enum HarmonyOSWindowHider {
     public enum HideOutcome: String, Equatable, Sendable {
         case hidden
         case alreadyHidden = "already_hidden"
+        case cancelled
         case accessibilityNotTrusted = "accessibility_not_trusted"
         case axHideFailed = "ax_hide_failed"
         case invalidPID = "invalid_pid"
@@ -1181,7 +1193,7 @@ public enum HarmonyOSWindowHider {
             switch self {
             case .accessibilityNotTrusted, .axHideFailed, .invalidPID, .timedOut:
                 true
-            case .hidden, .alreadyHidden, .processExited:
+            case .hidden, .alreadyHidden, .cancelled, .processExited:
                 false
             }
         }
@@ -1196,7 +1208,7 @@ public enum HarmonyOSWindowHider {
                 "Refused to hide an invalid or self process identifier."
             case .timedOut:
                 "No HarmonyOS Emulator window appeared or could be hidden before the watcher timeout elapsed."
-            case .hidden, .alreadyHidden, .processExited:
+            case .hidden, .alreadyHidden, .cancelled, .processExited:
                 "No action required."
             }
         }
@@ -1283,6 +1295,7 @@ public enum HarmonyOSWindowHider {
         pollInterval: TimeInterval = 0.1,
         keepWatching: Bool = false,
         shouldStop: @escaping @Sendable () -> Bool = { false },
+        deadlineProvider: (@Sendable () -> Date)? = nil,
         onOutcome: (@Sendable (HideOutcome) -> Void)? = nil,
         bridge: SystemBridge = .live
     ) -> HideOutcome {
@@ -1297,14 +1310,20 @@ public enum HarmonyOSWindowHider {
 
         let clampedPoll = max(0.01, pollInterval)
         let settledPoll = max(clampedPoll, 0.25)
-        let deadline = Date().addingTimeInterval(max(0.0, timeout))
+        let fixedDeadline = Date().addingTimeInterval(max(0.0, timeout))
         var hideSucceededCount = 0
         var sawAXFailure = false
-        var lastReported: HideOutcome?
+        var lastReportedFailure: HideOutcome?
 
-        func report(_ outcome: HideOutcome) {
-            if lastReported != outcome {
-                lastReported = outcome
+        func reportSuccess() {
+            lastReportedFailure = nil
+            // Never deduplicate .hidden so every distinct hide increments WatchSession.hiddenCount.
+            onOutcome?(.hidden)
+        }
+
+        func reportFailure(_ outcome: HideOutcome) {
+            if lastReportedFailure != outcome {
+                lastReportedFailure = outcome
                 onOutcome?(outcome)
             }
         }
@@ -1312,7 +1331,7 @@ public enum HarmonyOSWindowHider {
         while true {
             if shouldStop() {
                 if hideSucceededCount > 0 { return .hidden }
-                return sawAXFailure ? .axHideFailed : .timedOut
+                return sawAXFailure ? .axHideFailed : .cancelled
             }
             guard bridge.isProcessAlive(pid) else {
                 if hideSucceededCount > 0 { return .hidden }
@@ -1321,16 +1340,20 @@ public enum HarmonyOSWindowHider {
             if bridge.onscreenWindowCount(pid) > 0 {
                 if bridge.setApplicationHidden(pid) {
                     hideSucceededCount += 1
-                    report(.hidden)
+                    reportSuccess()
                     if !keepWatching {
                         return .hidden
                     }
                 } else {
                     sawAXFailure = true
-                    report(.axHideFailed)
+                    reportFailure(.axHideFailed)
                 }
             }
-            if Date() >= deadline || shouldStop() {
+            if shouldStop() {
+                if hideSucceededCount > 0 { return .hidden }
+                return sawAXFailure ? .axHideFailed : .cancelled
+            }
+            if Date() >= (deadlineProvider?() ?? fixedDeadline) {
                 if hideSucceededCount > 0 { return .hidden }
                 if sawAXFailure { return .axHideFailed }
                 return keepWatching ? .alreadyHidden : .timedOut
@@ -1342,14 +1365,25 @@ public enum HarmonyOSWindowHider {
     public final class WatchSession: Sendable {
         private final class State: Sendable {
             let cancelled = Mutex(false)
+            let isRunning = Mutex(true)
             let lastOutcome = Mutex<HideOutcome?>(nil)
             let hiddenCount = Mutex(0)
+            let deadline: Mutex<Date>
+            let lastReportedFailure = Mutex<HideOutcome?>(nil)
+
+            init(deadline: Date) {
+                self.deadline = Mutex(deadline)
+            }
         }
 
         private let pid: pid_t
         private let bridge: SystemBridge
-        private let state = State()
+        private let state: State
         private let onOutcome: (@Sendable (HideOutcome) -> Void)?
+
+        public var isRunning: Bool {
+            state.isRunning.withLock { $0 }
+        }
 
         public var lastOutcome: HideOutcome? {
             state.lastOutcome.withLock { $0 }
@@ -1370,7 +1404,8 @@ public enum HarmonyOSWindowHider {
             self.pid = pid
             self.bridge = bridge
             self.onOutcome = onOutcome
-            let state = self.state
+            let state = State(deadline: Date().addingTimeInterval(max(0.0, timeout)))
+            self.state = state
             DispatchQueue.global(qos: .utility).async {
                 let finalOutcome = HarmonyOSWindowHider.watchAndHide(
                     pid: pid,
@@ -1378,19 +1413,43 @@ public enum HarmonyOSWindowHider {
                     pollInterval: pollInterval,
                     keepWatching: keepWatching,
                     shouldStop: { state.cancelled.withLock { $0 } },
+                    deadlineProvider: { state.deadline.withLock { $0 } },
                     onOutcome: { outcome in
                         state.lastOutcome.withLock { $0 = outcome }
                         if outcome == .hidden {
                             state.hiddenCount.withLock { $0 += 1 }
+                            state.lastReportedFailure.withLock { $0 = nil }
+                            onOutcome?(outcome)
+                        } else if outcome.isFailure {
+                            let shouldEmit = state.lastReportedFailure.withLock { last in
+                                if last == outcome { return false }
+                                last = outcome
+                                return true
+                            }
+                            if shouldEmit { onOutcome?(outcome) }
+                        } else {
+                            onOutcome?(outcome)
                         }
-                        onOutcome?(outcome)
                     },
                     bridge: bridge
                 )
+                state.isRunning.withLock { $0 = false }
                 state.lastOutcome.withLock { $0 = finalOutcome }
                 if finalOutcome.isFailure {
-                    onOutcome?(finalOutcome)
+                    let shouldEmit = state.lastReportedFailure.withLock { last in
+                        if last == finalOutcome { return false }
+                        last = finalOutcome
+                        return true
+                    }
+                    if shouldEmit { onOutcome?(finalOutcome) }
                 }
+            }
+        }
+
+        public func extendDeadline(by seconds: TimeInterval) {
+            let candidate = Date().addingTimeInterval(max(0.0, seconds))
+            state.deadline.withLock { current in
+                if candidate > current { current = candidate }
             }
         }
 
@@ -1400,9 +1459,14 @@ public enum HarmonyOSWindowHider {
             state.lastOutcome.withLock { $0 = outcome }
             if outcome == .hidden {
                 state.hiddenCount.withLock { $0 += 1 }
-            }
-            if outcome.isFailure {
-                onOutcome?(outcome)
+                state.lastReportedFailure.withLock { $0 = nil }
+            } else if outcome.isFailure {
+                let shouldEmit = state.lastReportedFailure.withLock { last in
+                    if last == outcome { return false }
+                    last = outcome
+                    return true
+                }
+                if shouldEmit { onOutcome?(outcome) }
             }
             return outcome
         }
