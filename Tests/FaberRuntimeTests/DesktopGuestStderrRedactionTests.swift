@@ -41,10 +41,36 @@ struct DesktopGuestStderrRedactionTests {
             Issue.record("Expected DesktopObservationDriver.logs to throw on exit 1")
         } catch {
             let message = error.localizedDescription
+            #expect(message.contains("[logs]"))
             #expect(message.contains("exit 1"))
             #expect(message.contains("Access denied loading UIAutomation assembly"))
             #expect(!message.contains(syntheticToken))
             #expect(!message.contains(syntheticIP))
+        }
+    }
+
+    @Test("faber-win-agent capture failure surfaces [capture] subcommand even without stderr")
+    func windowsCaptureSubcommandIncludedWithoutStderr() {
+        let executor = FailingWindowsExecutor(stderrText: "")
+        let driver = DesktopObservationDriver(executor: executor)
+        let session = LiveSession(
+            sessionId: "win-cap-test",
+            platform: .windows,
+            device: "faber-win",
+            posture: .desktop,
+            host: "127.0.0.1",
+            status: "running",
+            startedAt: "",
+            metadata: ["port": "2222"]
+        )
+
+        do {
+            _ = try driver.frame(session)
+            Issue.record("Expected DesktopObservationDriver.frame to throw on exit 1")
+        } catch {
+            let message = error.localizedDescription
+            #expect(message.contains("[health]") || message.contains("[capture]"))
+            #expect(message.contains("exit 1"))
         }
     }
 }

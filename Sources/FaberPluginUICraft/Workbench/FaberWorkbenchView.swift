@@ -269,7 +269,12 @@ struct FaberWorkbenchSidebarView: View {
                         }
                     }
 
-                    TargetReadinessBadge(kind: viewModel.targetReadinessKind(for: target), compact: true)
+                    TargetReadinessBadge(
+                        kind: viewModel.targetReadinessKind(for: target),
+                        compact: true,
+                        isRemote: viewModel.isRemoteTarget(target),
+                        statusWord: viewModel.effectiveStatusWord(for: target)
+                    )
                 }
                 .padding(.horizontal, WorkbenchMetrics.spaceSM)
                 .padding(.vertical, WorkbenchMetrics.spaceSMTight)
@@ -474,6 +479,11 @@ struct FaberWorkbenchStageView: View {
                     DaemonErrorBannerView(rawError: daemonError, viewModel: viewModel)
                         .padding(.horizontal, WorkbenchMetrics.spaceLG)
                         .padding(.top, WorkbenchMetrics.spaceMD)
+                }
+                if !viewModel.foreignProjectSessions.isEmpty {
+                    ForeignProjectSessionsBannerView(viewModel: viewModel)
+                        .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                        .padding(.top, WorkbenchMetrics.spaceSM)
                 }
                 if viewModel.healthModel.shouldShowChecklistBanner {
                     OnboardingChecklistBanner(healthModel: viewModel.healthModel) {

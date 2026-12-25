@@ -141,7 +141,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
         let output: Data
         do {
-            output = try run(command)
+            output = try run(command, operation: "capture")
         } catch {
             dpiCache.invalidate(sessionId: session.sessionId)
             throw error
@@ -180,7 +180,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                     root = receipt.tree
                 }
             } else {
-                root = try MacOSLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+                root = try MacOSLiveAdapter.parseAXTreeJSON(run(command, operation: "ax-tree"), maxDepth: 16)
             }
             scale = 1
         case .linux:
@@ -193,7 +193,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 command = try LinuxLiveAdapter().buildAXTreeCommand(
                     instance: lima(session), process: process, title: title, maxDepth: 16, host: remoteHost(session))
             }
-            root = try LinuxLiveAdapter.parseAXTreeJSON(run(command), maxDepth: 16)
+            root = try LinuxLiveAdapter.parseAXTreeJSON(run(command, operation: "ax-tree"), maxDepth: 16)
             scale = 1
             // The guest synthesizes a desktop container in multi-app mode.
             // Its bounds are not measured and must never acquire an @e ref.
@@ -214,7 +214,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 process: process, title: title, maxDepth: 16,
                 host: target.host, port: target.port, proxyJump: target.proxyJump)
             do {
-                root = try WindowsLiveAdapter.parseAXTreeJSON(run(command))
+                root = try WindowsLiveAdapter.parseAXTreeJSON(run(command, operation: "ax-tree"))
             } catch {
                 dpiCache.invalidate(sessionId: session.sessionId)
                 throw error
@@ -245,7 +245,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 args: ["logs"], host: target.host, port: target.port, proxyJump: target.proxyJump)
         default: throw unsupported(session)
         }
-        let text = String(decoding: try run(command), as: UTF8.self)
+        let text = String(decoding: try run(command, operation: "logs"), as: UTF8.self)
         let redactor = SecretRedactor()
         return text.split(whereSeparator: \.isNewline).suffix(2_000).map {
             WebConsoleLine(level: "info", message: redactor.logField(String($0)))
@@ -293,7 +293,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
         let result: Data
         do {
-            result = try run(command, includeRedactedStderr: false)
+            result = try run(command, includeRedactedStderr: false, operation: "input")
         } catch {
             dpiCache.invalidate(sessionId: session.sessionId)
             throw error
@@ -579,14 +579,20 @@ public struct DesktopObservationDriver: NativeObservationDriver {
     /// Guest failures must not echo input text, host addresses, or the encoded
     /// command back into daemon error receipts. Guest stderr is redacted and
     /// truncated so agent errors (e.g. PowerShell/UIAutomation failures) stay diagnosable.
-    private func run(_ command: RuntimeCommandSpec, includeRedactedStderr: Bool = true) throws -> Data {
+    private func run(
+        _ command: RuntimeCommandSpec,
+        includeRedactedStderr: Bool = true,
+        operation: String? = nil
+    ) throws -> Data {
+        let opTag = operation.map { " [\($0)]" } ?? ""
         let output: RuntimeCommandOutput
         do {
             output = try executor.execute(command.redactingFailures(as: "desktop guest command"))
         } catch let cancellation as CancellationError {
             throw cancellation
         } catch {
-            throw LiveRuntimeError.ioFailed("Could not execute desktop guest command. Check the guest connection and agent.")
+            let opPhrase = operation.map { " \($0)" } ?? ""
+            throw LiveRuntimeError.ioFailed("Could not execute desktop guest\(opPhrase) command. Check the guest connection and agent.")
         }
         guard output.exitCode == 0 else {
             if includeRedactedStderr {
@@ -595,11 +601,11 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 if !echoesCommand {
                     let redacted = SecretRedactor().logField(rawStderr, maxBytes: 1024)
                     if !redacted.isEmpty {
-                        throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)): \(redacted)")
+                        throw LiveRuntimeError.ioFailed("Desktop guest command failed\(opTag) (exit \(output.exitCode)): \(redacted)")
                     }
                 }
             }
-            throw LiveRuntimeError.ioFailed("Desktop guest command failed (exit \(output.exitCode)). Check its agent and permissions.")
+            throw LiveRuntimeError.ioFailed("Desktop guest command failed\(opTag) (exit \(output.exitCode)). Check its agent and permissions.")
         }
         return output.stdout
     }
@@ -652,7 +658,7 @@ public struct DesktopObservationDriver: NativeObservationDriver {
         }
         let command = try WindowsLiveAdapter().buildHealthCommand(
             host: target.host, port: target.port, proxyJump: target.proxyJump)
-        let health = try WindowsLiveAdapter.parseHealthJSON(run(command))
+        let health = try WindowsLiveAdapter.parseHealthJSON(run(command, operation: "health"))
         guard health.ok, (0.5...8).contains(health.dpiScale) else {
             dpiCache.invalidate(sessionId: session.sessionId)
             throw LiveRuntimeError.ioFailed("The guest did not report a valid display scale.")

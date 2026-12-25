@@ -1645,7 +1645,8 @@ struct TargetLifecycleWorkbenchTests {
                 posture: .desktop,
                 status: "live",
                 captureKind: .continuousVideo,
-                epoch: 2
+                epoch: 2,
+                manifestPath: manifestURL.path
             ),
         ]
         bridge.capabilities = [

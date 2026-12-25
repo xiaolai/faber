@@ -283,6 +283,7 @@ final class WorkbenchViewModel {
     // MARK: - Daemon Sync, In-Process Static Audit & Run Ledger
     var daemonConnected: Bool = false
     var daemonError: String?
+    var foreignProjectSessions: [DaemonSessionSummary] = []
     var liveRuntimeGuidanceBanner: String?
     var isRunningStaticAudit: Bool = false
     var lastStaticAuditSummary: String?
@@ -342,6 +343,66 @@ final class WorkbenchViewModel {
             quarantined: quarantinedPlatforms,
             doctorReport: healthModel.doctorReport
         )
+    }
+
+    /// Returns `true` when this target's active mode in `machines.json` is `lan_ssh`
+    /// (or its doctor probe reported `verified_remote`).
+    func isRemoteTarget(_ target: WorkbenchTargetState) -> Bool {
+        if healthModel.machinesDocument.platformConfig(for: target.platform).activeMode == .lanSSH {
+            return true
+        }
+        return target.runtimeStatus == AttestationStatus.verifiedRemote.rawValue
+    }
+
+    /// Returns `true` when a Linux target runs over bare-metal SSH instead of a local Lima desktop preview.
+    func isBareMetalLinuxTarget(_ target: WorkbenchTargetState) -> Bool {
+        guard target.platform == .linux else { return false }
+        if target.sessionTransport == "ssh" || target.sessionId?.hasPrefix("linux-ssh-") == true {
+            return true
+        }
+        let cfg = healthModel.machinesDocument.platformConfig(for: .linux)
+        return cfg.activeMode == .lanSSH && healthModel.machinesDocument.resolvedLinuxRemoteKind() == .bareMetalSSH
+    }
+
+    /// Single source of truth for a target's live status word shared across sidebar dots,
+    /// focus headers, compare cards, and peer filmstrip tiles.
+    func effectiveStatusWord(for target: WorkbenchTargetState) -> TargetTileStatusWord {
+        if target.isBusy {
+            return target.statusWord
+        }
+        if target.isApplying {
+            return .applying
+        }
+        if target.isAsleep {
+            return .asleep
+        }
+        if target.appMismatchMessage != nil || target.lastError != nil || target.mediaError != nil || target.statusWord == .issues {
+            return .issues
+        }
+        if target.isRunning && target.statusWord == .offline {
+            return target.captureKind == .sampledPreview ? .sampled : .live
+        }
+        return target.statusWord
+    }
+
+    func foreignProjectSessionsBannerText() -> String? {
+        guard !foreignProjectSessions.isEmpty else { return nil }
+        let count = foreignProjectSessions.count
+        let noun = count == 1 ? "session" : "sessions"
+        let labels = Array(Set(foreignProjectSessions.map { Self.shortManifestLabel($0.manifestPath) })).sorted()
+        let origin = labels.isEmpty ? "another project" : labels.joined(separator: ", ")
+        return "\(count) live \(noun) running for another project (\(origin))."
+    }
+
+    private static func shortManifestLabel(_ rawPath: String?) -> String {
+        guard let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return "unscoped session"
+        }
+        let components = URL(fileURLWithPath: raw).pathComponents.filter { $0 != "/" }
+        if components.count >= 2 {
+            return components.suffix(2).joined(separator: "/")
+        }
+        return components.last ?? "another project"
     }
 
     @discardableResult
@@ -471,6 +532,9 @@ final class WorkbenchViewModel {
     func targetDisplayTitle(for target: WorkbenchTargetState) -> String {
         if target.platform == .web && target.deviceClass == .phone {
             return "Web Phone"
+        }
+        if isBareMetalLinuxTarget(target) {
+            return target.platform.displayTitle
         }
         return target.displayTitle
     }
@@ -609,10 +673,12 @@ final class WorkbenchViewModel {
         guard let target = targetState(id: targetId) else {
             return "Target · \(selectedScenarioName) · Offline"
         }
-        if target.desktop != nil {
-            return "\(target.displayTitle) · Desktop preview · \(target.statusWord.rawValue)"
+        let status = effectiveStatusWord(for: target)
+        let title = targetDisplayTitle(for: target)
+        if target.desktop != nil && !isBareMetalLinuxTarget(target) {
+            return "\(title) · Desktop preview · \(status.rawValue)"
         }
-        return "\(target.displayTitle) · \(selectedScenarioName) · \(target.statusWord.rawValue)"
+        return "\(title) · \(selectedScenarioName) · \(status.rawValue)"
     }
 
     /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).

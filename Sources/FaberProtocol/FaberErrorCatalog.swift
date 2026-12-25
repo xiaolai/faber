@@ -177,9 +177,60 @@ public enum FaberErrorCatalog {
             )
         }
 
-        // 5. Raw probe IDs present in message (check before generic RPC fallback)
+        // 5. Desktop guest command / agent failure (must run before probe-ID matching so "ax-tree" is never swallowed by "ax")
+        if lower.contains("desktop guest command failed")
+            || lower.contains("could not execute desktop guest") {
+            let detailSuffix = extractGuestStderrSnippet(from: redacted)
+            let opName = extractGuestOperation(from: redacted)
+                ?? (lower.contains("media frame capture failed") ? "capture" : nil)
+            let exitTag = extractGuestExitCode(from: redacted)
+            let summary: String = {
+                let head: String
+                if let opName, let exitTag {
+                    head = "\(opName) failed (exit \(exitTag))"
+                } else if let opName {
+                    head = "\(opName) failed"
+                } else if let exitTag {
+                    head = "exit \(exitTag)"
+                } else {
+                    head = "The guest agent failed to run the requested command"
+                }
+                if let detailSuffix {
+                    return "\(head): \(detailSuffix)"
+                }
+                if lower.contains("could not execute desktop guest") {
+                    return "\(head). Check the guest connection and agent."
+                }
+                return "\(head). Check its agent and permissions."
+            }()
+            return FaberErrorPresentation(
+                code: code.map(String.init) ?? "GUEST_COMMAND_FAILED",
+                title: "\(platformLabel) guest helper failed",
+                summary: summary,
+                remediation: "Check that the guest helper is installed, running, and has required permissions.",
+                commandHint: setupCmd,
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+
+        // 5b. Wrong foreground app detected in captured desktop
+        if lower.contains("expected ") && lower.contains("captured desktop shows") {
+            return FaberErrorPresentation(
+                code: "WRONG_APP_FOREGROUND",
+                title: "Unexpected app in capture",
+                summary: firstSentence(of: redacted),
+                remediation: "Launch and focus the declared app on the target, then retry capture.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+
+        // 6. Raw probe IDs present in message (word-boundary match so "ax"/"dom" never hijack prose words)
         let matchedProbes = probeLabels.keys.sorted().filter { rawKey in
-            redacted.contains(rawKey)
+            let pattern = "(?<![A-Za-z0-9_-])\(NSRegularExpression.escapedPattern(for: rawKey))(?![A-Za-z0-9_-])"
+            return redacted.range(of: pattern, options: .regularExpression) != nil
         }
         if !matchedProbes.isEmpty {
             let readable = matchedProbes.map(probeLabel(for:)).joined(separator: ", ")
@@ -192,22 +243,6 @@ public enum FaberErrorCatalog {
                 commandHint: setupCmd ?? "\(FaberRuntimeProfile.current.cliName) doctor",
                 technicalDetails: tech,
                 isSetupIssue: true
-            )
-        }
-
-        // 6. Desktop guest command / agent failure (including redacted stderr snippet)
-        if lower.contains("desktop guest command failed")
-            || lower.contains("could not execute desktop guest command") {
-            let detailSuffix = extractGuestStderrSnippet(from: redacted)
-            return FaberErrorPresentation(
-                code: code.map(String.init) ?? "GUEST_COMMAND_FAILED",
-                title: "\(platformLabel) guest helper failed",
-                summary: detailSuffix.map { "The guest agent returned an error: \($0)" }
-                    ?? "The guest agent failed to run the requested command.",
-                remediation: "Check that the guest helper is installed, running, and has required permissions.",
-                commandHint: setupCmd,
-                technicalDetails: tech,
-                isSetupIssue: false
             )
         }
 
@@ -413,6 +448,30 @@ public enum FaberErrorCatalog {
         let snippet = message[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !snippet.isEmpty else { return nil }
         return String(snippet.prefix(240))
+    }
+
+    private static func extractGuestOperation(from message: String) -> String? {
+        if let start = message.range(of: "Desktop guest command failed ["),
+           let end = message[start.upperBound...].range(of: "]") {
+            let token = message[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty { return token }
+        }
+        if let start = message.range(of: "Could not execute desktop guest "),
+           let end = message[start.upperBound...].range(of: " command") {
+            let token = message[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !token.isEmpty { return token }
+        }
+        return nil
+    }
+
+    private static func extractGuestExitCode(from message: String) -> String? {
+        guard let start = message.range(of: "(exit "),
+              let end = message[start.upperBound...].range(of: ")") else {
+            return nil
+        }
+        let code = message[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !code.isEmpty, code.allSatisfy({ $0.isNumber || $0 == "-" }) else { return nil }
+        return code
     }
 
     private static func firstSentence(of text: String) -> String {

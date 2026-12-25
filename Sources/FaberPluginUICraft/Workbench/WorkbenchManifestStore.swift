@@ -177,6 +177,7 @@ extension WorkbenchViewModel {
         targets = rebuilt
         if reset.contains(.generation) {
             projectGeneration = UUID()
+            foreignProjectSessions = []
             hover = nil
             previousConsoles.removeAll()
             isApplyingScenario = false

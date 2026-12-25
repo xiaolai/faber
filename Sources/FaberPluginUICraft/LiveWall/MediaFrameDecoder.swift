@@ -109,6 +109,30 @@ actor MediaStreamHub {
         return true
     }
 
+    static func isCleanSessionEndedError(_ error: Error) -> Bool {
+        if case DaemonClientError.rpcError(let code, let message, _) = error {
+            return code == -32602 && isCleanSessionEndedMessage(message)
+        }
+        if let rpc = error as? JSONRPCError {
+            return rpc.code == -32602 && isCleanSessionEndedMessage(rpc.message)
+        }
+        if let failure = error as? AgentFailure {
+            return isCleanSessionEndedMessage(failure.message)
+        }
+        let desc = String(describing: error)
+        return desc.contains("-32602") && isCleanSessionEndedMessage(desc)
+    }
+
+    private static func isCleanSessionEndedMessage(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("unknown session") || lower.contains("session stopped")
+    }
+
+    private func retireCleanly(session: String, id: UUID) {
+        guard shouldContinue(session: session, id: id) else { return }
+        activeStreams.removeValue(forKey: session)?.stream.close()
+    }
+
     private func finish(session: String, id: UUID, reason: String) async {
         guard shouldContinue(session: session, id: id),
               let pump = activeStreams.removeValue(forKey: session) else { return }
@@ -135,6 +159,10 @@ actor MediaStreamHub {
                     var failure = error
                     reconnect: while true {
                         let active = await self.shouldContinue(session: session, id: pump.id)
+                        if Self.isCleanSessionEndedError(failure) {
+                            await self.retireCleanly(session: session, id: pump.id)
+                            return
+                        }
                         switch LiveWallPolicy.recovery(active: active, error: failure, retries: retries) {
                         case .retire: return
                         case .disconnect:

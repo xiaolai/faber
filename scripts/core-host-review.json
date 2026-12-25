@@ -1055,9 +1055,9 @@
     "sha256": "f1b7c926e8ef3b2cbcdc45ec5d624112896725ead44f38f219e7e8eefaa71e1b"
   },
   "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift": {
-    "reason": "Sends typed overlay operations to the existing daemon.",
+    "reason": "Sends typed overlay operations to the existing daemon; detaches media stream before session.stop (#3213).",
     "role": "transport",
-    "sha256": "417d9c7fd1710434eaaa0b70f4acb1cd1f5252a42c53b88b010f6c9135e2420c"
+    "sha256": "09a8d156781a542d81715cd2d8d3faef0813c23c5d83f1aea2a6a1c1d437c1a2"
   },
   "Sources/FaberPluginUICraft/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -1105,9 +1105,9 @@
     "sha256": "b5c3624ef782e3c615f3c8e54736ff6b9644fb738a7450b932957bf7546d487e"
   },
   "Sources/FaberPluginUICraft/LiveWall/MediaFrameDecoder.swift": {
-    "reason": "ImageIO and socket pumping. Rust bounds reconnects, backoff and generation acceptance.",
+    "reason": "ImageIO and socket pumping; retires cleanly on -32602 Unknown session / Session stopped without error spam (#3213).",
     "role": "transport",
-    "sha256": "578aca0941740c03e28d2188c01c7fee319ff3ce5ff92eb9c693e18f0b2d7299"
+    "sha256": "bfe95d3b46a4ff6044b7469088628ffd10a503483d6bf034d5cde7cc32f19063"
   },
   "Sources/FaberPluginUICraft/LiveWall/MediaSocketFrameView.swift": {
     "reason": "Propagates keyboard focus changes to the visible tile. Renders plain-English FaberErrorCatalog presentation with collapsible technical details when offline.",
@@ -1145,9 +1145,9 @@
     "sha256": "8349facceb43a0f1f98c8181f4921819be094876f7011f2bde3cc3bccef190a2"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthReadinessChrome.swift": {
-    "reason": "Native toolbar Health & Doctor button, dismissible readiness checklist banner, and pre-click TargetReadinessBadge components.",
+    "reason": "Native toolbar Health & Doctor button, readiness checklist banner, and compact TargetReadinessBadge keeping status dot alongside Remote pill (#3213).",
     "role": "presentation",
-    "sha256": "4d87cd4832484419ff770a29c25e93263edc1fbe7144e999209d9c618a40d1fe"
+    "sha256": "b6ae39e5b0e35b7b4489d9e0c90e1676a3f33f981dc404dca58833d39a5bd4b6"
   },
   "Sources/FaberPluginUICraft/UICraftPlugin.swift": {
     "reason": "Plugin #2b headless contract enforcing faber_blade_magic_gate_v2 PNG polyglot checks and routing ui.diff through VisualDiffEngine.diffImages (pixel delta + SSIM).",
@@ -1195,14 +1195,14 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
-    "reason": "Displays available screen actions and context-menu Screen Sharing trigger backed by cached healthModel.machinesDocument (#3096, #3117).",
+    "reason": "Displays sidebar/stage; passes isRemote + effectiveStatusWord to TargetReadinessBadge and renders foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "07d08c4709f2fc2f0178cd168d6e2ee888d4b6cffb53db67041b1f8ae212a4c9"
+    "sha256": "382d3add6ad95567294941620524262a13dec6889aad9fb6d641d9fc9f34c078"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
-    "reason": "Composes the focused remote surface and note layer. Shows No Project Open CTA without starter fallback, deduplicates error banner, and provides DaemonErrorBannerView plus TechnicalDetailsDisclosure; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
+    "reason": "Focus tile & uniform-width peer filmstrip bound to effectiveStatusWord/fallback thumbnails, plus foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "3c3a4d036cb976cb59ccfc6645d5f3d3fb370474498472ffc25b5cb9d96be9d5"
+    "sha256": "9ffd0573ca1341a984426342c7cc2084c312189bc1c49c3f56c599b453ff0e0a"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -1240,19 +1240,19 @@
     "sha256": "c7a71948bbc1051beccb119f392ae305419f4bcdd102eee526fd25c2085b7ec9"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
-    "reason": "Propagates session transport/host metadata, transfers and cleans up active SSHPortTunnelLease handles on stop/detach, and reconciles daemon streams (#3096).",
+    "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription on refresh, fresh-frame error auto-clear, and declared-app mismatch guard (#3213).",
     "role": "adapter",
-    "sha256": "dc4dfaf990373a0c64bd7ff3afe639e1a4df15a5c39f75ffc60e2060096fd171"
+    "sha256": "222f3ec89d900f1026a7a24b795dde1253886ef0d5902ac86d861847abe3d68d"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
-    "reason": "Loads native project files and user defaults, applies the Rust reset mask, selection and project restore plan, and refreshes presentation. Drops visible annotation history when switching projects. Removes starter manifest fallback, uses loadResilient on project open, and skips temp/missing saved paths on startup.",
+    "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
     "role": "adapter",
-    "sha256": "4f225eeae00131a409eb89e78f577aaaef93f1564a3773d74e54f026562a9c50"
+    "sha256": "51bdb9854e481b09ed98f4f7b3cce2792e114fe7983a48c50fa18dee190d2d73"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchModels.swift": {
-    "reason": "SwiftUI view data and Codable models; tracks sessionTransport and sessionHost and resets them on session detach via Rust reset mask (#3096).",
+    "reason": "SwiftUI view data tracking appMismatchMessage reset on session bind (#3213).",
     "role": "presentation",
-    "sha256": "d319eb6ccef7a3aecc14d80cc1e565957bb6b7aec80ea9aa4067d9fa6811385a"
+    "sha256": "e5968a95efc10ba7d8dac019bc5411d9ababb5e76a932ce5640cd4b5a91afcb7"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them. Guards optional manifest before assembling pin records.",
@@ -1270,9 +1270,9 @@
     "sha256": "bd88bb74f288f8a9ba296ebb3736d70750d332f548b75a602c978de5cda01a58"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
-    "reason": "Holds visible tile presentation caches, Rust-backed surface matrix profiles, and lifecycle-owned activeSSHTunnels map closed cleanly on detach/stop (#3096).",
+    "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "956cbf0c12d243e208a2bdec7c4724a7f1fe0d66480a8f176894dc8b8df2cd66"
+    "sha256": "3a1bb4bc778ee495a60b8235b2e712ab2f15e87a048fe30b875a50bcd2b5747f"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",
@@ -1370,9 +1370,9 @@
     "sha256": "1270636d65cc37d5e95ff0f8740e256c90f92a15c8918afcac7b4498818778cf"
   },
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
-    "reason": "Plain-English mapping table translating internal probe IDs, RPC error codes, and VNC/RDP/VeNCrypt/AppleDH/SSH tunnel errors into user-facing presentations (#3096).",
+    "reason": "Plain-English error catalog surfacing guest subcommand/stderr, word-boundary probe matching, and wrong-app mismatch presentation (#3213).",
     "role": "presentation",
-    "sha256": "f3af48474b1945f6b1d38e6d7b505d2fa9f60ae3d150ef656faef019898fe383"
+    "sha256": "1413ba38dc61fbcd1bc32fdd5f2b502ec7c931f4aca3531ed4ea2c852ce76ddc"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
     "reason": "File locking, JSONL and timestamp codecs, native file rotation and reads. Rust supplies duration, rotation, ordering, filtering and stderr bounds.",
@@ -1695,9 +1695,9 @@
     "sha256": "fc6832b66400137763bbadd1515ea467e893c00b5edbccb3ba969ace2daf0193"
   },
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
-    "reason": "Desktop observation driver routing bare_metal_ssh Linux sessions through direct SSH builders instead of limactl (#3074).",
+    "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213).",
     "role": "adapter",
-    "sha256": "11250c94ef96d2e673d909a32eb05894ae2880a579b766f4258e69de4c32955e"
+    "sha256": "c8e7d8d43b8cbe2a4015d1716c2f6aab440ad9e483dadad1c1526ee7f30f79b3"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",

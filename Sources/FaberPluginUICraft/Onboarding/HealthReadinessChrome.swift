@@ -89,36 +89,117 @@ struct OnboardingChecklistBanner: View {
 }
 
 /// Compact pre-click readiness badge rendered on Workbench sidebar rows and unready tile cards.
+/// In compact mode, every target (local or remote) renders a consistent status dot, and remote
+/// targets (`lan_ssh` / `verified_remote`) always show a `Remote` pill alongside the dot.
 struct TargetReadinessBadge: View {
     let kind: TargetReadinessKind
     var compact: Bool = true
+    var isRemote: Bool = false
+    var statusWord: TargetTileStatusWord? = nil
+
+    struct DotPresentation: Equatable {
+        let color: Color
+        let filled: Bool
+        let label: String
+    }
+
+    static func showsRemotePill(kind: TargetReadinessKind, isRemote: Bool) -> Bool {
+        isRemote || kind == .remoteReady
+    }
+
+    static func dotPresentation(
+        kind: TargetReadinessKind,
+        statusWord: TargetTileStatusWord?
+    ) -> DotPresentation {
+        if let statusWord {
+            switch statusWord {
+            case .live:
+                return DotPresentation(color: .green, filled: true, label: "Live")
+            case .sampled:
+                return DotPresentation(color: .orange, filled: true, label: "Sampled")
+            case .issues:
+                return DotPresentation(color: .red, filled: true, label: "Issues")
+            case .applying, .starting, .stopping, .provisioning:
+                return DotPresentation(color: .accentColor, filled: true, label: statusWord.rawValue)
+            case .asleep:
+                return DotPresentation(
+                    color: Color.secondary.opacity(HealthDoctorMetrics.pillBorderOpacity),
+                    filled: false,
+                    label: "Asleep"
+                )
+            case .offline, .settled:
+                break
+            }
+        }
+        switch kind {
+        case .live:
+            return DotPresentation(color: .green, filled: true, label: "Live")
+        case .ready:
+            return DotPresentation(color: .green, filled: false, label: "Ready")
+        case .remoteReady:
+            return DotPresentation(
+                color: Color.secondary.opacity(HealthDoctorMetrics.pillBorderOpacity),
+                filled: true,
+                label: "Offline"
+            )
+        case .configWarning, .degraded:
+            return DotPresentation(color: .orange, filled: true, label: kind.label)
+        case .incompatible:
+            return DotPresentation(color: .red, filled: true, label: kind.label)
+        case .needsSetup, .offline:
+            return DotPresentation(
+                color: Color.secondary.opacity(HealthDoctorMetrics.pillBorderOpacity),
+                filled: true,
+                label: kind.label
+            )
+        }
+    }
 
     private var tint: Color {
         kind.tone.swiftUIColor
     }
 
     var body: some View {
-        if compact && (kind == .live || kind == .ready || kind == .offline) {
-            Circle()
-                .fill(kind == .offline ? Color.secondary.opacity(HealthDoctorMetrics.pillBorderOpacity) : tint)
+        if compact {
+            let showRemote = Self.showsRemotePill(kind: kind, isRemote: isRemote)
+            let dot = Self.dotPresentation(kind: kind, statusWord: statusWord)
+            HStack(spacing: HealthDoctorMetrics.spaceXS) {
+                if showRemote {
+                    pillBadge(label: "Remote", symbol: TargetReadinessKind.remoteReady.symbolName, tint: .blue)
+                }
+                if kind == .needsSetup || kind == .configWarning || kind == .degraded || kind == .incompatible {
+                    pillBadge(label: compactLabel, symbol: kind.symbolName, tint: tint)
+                }
+                Group {
+                    if dot.filled {
+                        Circle().fill(dot.color)
+                    } else {
+                        Circle().strokeBorder(dot.color, lineWidth: HealthDoctorMetrics.borderWidth)
+                    }
+                }
                 .frame(width: HealthDoctorMetrics.statusDotSize, height: HealthDoctorMetrics.statusDotSize)
-                .help(kind.label)
-                .accessibilityLabel(kind.label)
-        } else {
-            HStack(spacing: HealthDoctorMetrics.spaceXXS) {
-                Image(systemName: kind.symbolName)
-                    .font(.caption2.weight(.semibold))
-                Text(compact ? compactLabel : kind.label)
-                    .font(.caption2.weight(.semibold))
-                    .lineLimit(HealthDoctorMetrics.singleLine)
+                .help(showRemote ? "\(dot.label) · Remote" : dot.label)
+                .accessibilityLabel(showRemote ? "\(dot.label), Remote" : dot.label)
             }
-            .foregroundStyle(tint)
-            .padding(.horizontal, HealthDoctorMetrics.spaceSMTight)
-            .padding(.vertical, HealthDoctorMetrics.spaceXXS)
-            .background(tint.opacity(HealthDoctorMetrics.pillFillOpacity), in: Capsule())
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(kind.label)
+        } else {
+            pillBadge(label: kind.label, symbol: kind.symbolName, tint: tint)
         }
+    }
+
+    private func pillBadge(label: String, symbol: String, tint: Color) -> some View {
+        HStack(spacing: HealthDoctorMetrics.spaceXXS) {
+            Image(systemName: symbol)
+                .font(.caption2.weight(.semibold))
+            Text(label)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(HealthDoctorMetrics.singleLine)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, HealthDoctorMetrics.spaceSMTight)
+        .padding(.vertical, HealthDoctorMetrics.spaceXXS)
+        .background(tint.opacity(HealthDoctorMetrics.pillFillOpacity), in: Capsule())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
     }
 
     private var compactLabel: String {

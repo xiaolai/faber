@@ -280,6 +280,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var awaitingInputInspection = false
     var mediaTicket: UUID?
     var mediaError: String?
+    var appMismatchMessage: String? = nil
 
     var displayTitle: String {
         if id.hasPrefix("real-machine"), let dev = sessionDevice, !dev.isEmpty {
@@ -298,7 +299,10 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
 
     mutating func applyReset(_ reset: WorkbenchWorkflow.Reset) {
         let mask = faber_workbench_reset_mask_v1(UInt8(truncatingIfNeeded: reset.rawValue))
-        if mask.clear_diagnostic { lastError = nil }
+        if mask.clear_diagnostic {
+            lastError = nil
+            appMismatchMessage = nil
+        }
         if mask.reset_epoch_and_session_meta {
             epoch = 0
             sessionDevice = nil

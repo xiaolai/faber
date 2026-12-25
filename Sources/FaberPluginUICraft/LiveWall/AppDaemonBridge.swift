@@ -471,11 +471,12 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     }
 
     func stopSession(session: String) async throws -> Bool {
+        // Detach before invoking session.stop so EOF on media.sock never triggers
+        // a reconnect retry that hits -32602 Unknown session during clean teardown.
+        await mediaHub.detach(session: session)
         let value = try await call(method: "session.stop", params: .object(["session": .string(session)]), timeout: 180)
         struct StopResult: Codable { let ok: Bool }
-        let stopped = try decodeValue(StopResult.self, from: value).ok
-        if stopped { await mediaHub.detach(session: session) }
-        return stopped
+        return try decodeValue(StopResult.self, from: value).ok
     }
 
     func resumeSession(session: String) async throws -> Bool {

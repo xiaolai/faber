@@ -87,9 +87,10 @@ struct FocusStageView: View {
         )
 
         return VStack(spacing: 0) {
+            let statusWord = viewModel.effectiveStatusWord(for: target)
             HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Circle()
-                    .fill(target.statusWord.badgeColor)
+                    .fill(statusWord.badgeColor)
                     .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
                 Text(viewModel.quietTileHeader(for: target.id))
                     .font(.callout.weight(.semibold))
@@ -121,7 +122,7 @@ struct FocusStageView: View {
                 targetTitle: target.displayTitle,
                 frame: target.lastGoodFrame,
                 fallbackImage: loadFallbackImage(path: target.fallbackImagePath),
-                statusWord: target.statusWord,
+                statusWord: statusWord,
                 scaleMode: viewModel.scaleMode,
                 overlayMode: viewModel.inspectionOverlay,
                 isApplying: target.isApplying,
@@ -168,7 +169,7 @@ struct FocusStageView: View {
             .consoleSurface(target: target, viewModel: viewModel)
             .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
 
-            if target.lastError != nil && hasFrame {
+            if target.lastError != nil && (hasFrame || target.appMismatchMessage != nil) {
                 TargetErrorBannerView(target: target, viewModel: viewModel)
             } else if target.lastError == nil && !hasFrame && !target.isRunning {
                 let readiness = viewModel.targetReadinessKind(for: target)
@@ -227,10 +228,12 @@ struct FocusStageView: View {
                             }
                         }
                     } label: {
+                        let peerStatus = viewModel.effectiveStatusWord(for: peer)
+                        let peerImage = peer.lastGoodFrame?.image ?? loadFallbackImage(path: peer.fallbackImagePath)
                         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
                             ZStack {
-                                if let frame = peer.lastGoodFrame {
-                                    Image(nsImage: frame.image)
+                                if let peerImage {
+                                    Image(nsImage: peerImage)
                                         .resizable()
                                         .aspectRatio(contentMode: .fit)
                                 } else {
@@ -260,14 +263,17 @@ struct FocusStageView: View {
 
                             HStack(spacing: WorkbenchMetrics.spaceXS) {
                                 Circle()
-                                    .fill(peer.statusWord.badgeColor)
+                                    .fill(peerStatus.badgeColor)
                                     .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
                                 Text(viewModel.quietTileHeader(for: peer.id))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
                             }
+                            .frame(width: WorkbenchMetrics.filmstripTileWidth, alignment: .leading)
                         }
+                        .frame(width: WorkbenchMetrics.filmstripTileWidth)
                         .padding(WorkbenchMetrics.spaceSM)
                         .background(
                             Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
@@ -440,6 +446,50 @@ struct DaemonErrorBannerView: View {
             Color.orange.opacity(WorkbenchMetrics.badgeFillOpacity),
             in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
         )
+    }
+}
+
+/// Subtle banner surfaced when `faberd` has live sessions belonging to a different project manifest.
+struct ForeignProjectSessionsBannerView: View {
+    @Bindable var viewModel: WorkbenchViewModel
+
+    var body: some View {
+        if let text = viewModel.foreignProjectSessionsBannerText() {
+            let distinctPaths = Array(Set(viewModel.foreignProjectSessions.compactMap(\.manifestPath).filter { !$0.isEmpty }))
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(text)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(WorkbenchMetrics.compactLineLimit)
+                Spacer(minLength: 0)
+                if distinctPaths.count == 1, let targetPath = distinctPaths.first, viewModel.canReplaceReview {
+                    Button("Switch") {
+                        viewModel.loadProject(at: URL(fileURLWithPath: targetPath))
+                        Task { await viewModel.connectAndSyncWithDaemon() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                }
+                Button(viewModel.foreignProjectSessions.count == 1 ? "Stop" : "Stop All") {
+                    Task { await viewModel.stopAllForeignSessions() }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceXS)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
     }
 }
 

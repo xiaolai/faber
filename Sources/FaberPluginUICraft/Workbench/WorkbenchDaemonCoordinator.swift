@@ -130,6 +130,7 @@ extension WorkbenchViewModel {
 
     private func reportSessionListFailure(_ error: Error) {
         daemonConnected = false
+        foreignProjectSessions = []
         capabilityTicket = UUID()
         applyRuntimeCapabilities([:])
         reportSyncFailure("session.list", error)
@@ -212,6 +213,24 @@ extension WorkbenchViewModel {
             let sessions = try await daemonClient.listSessions(targetId: nil, platform: nil)
             guard context == projectContext else { return false }
             applyDaemonSessions(sessions, preservingErrors: preservingErrors)
+            // Keep non-focused and newly discovered running sessions subscribed so filmstrip
+            // cards display live thumbnails without waiting for a manual reconnect.
+            for session in sessions {
+                guard context == projectContext else { return false }
+                guard session.resolvedStatus.lowercased() != "unverified",
+                      session.resolvedStatus.lowercased() != "stopped",
+                      let target = targetState(id: session.targetId),
+                      matchesProject(session, target: target),
+                      pinInspections[target.id] == nil,
+                      target.mediaTicket == nil,
+                      target.mediaError == nil,
+                      WorkbenchWorkflow.subscribe(
+                        bound: target.sessionId == session.session,
+                        sleeping: target.isAsleep,
+                        stopping: target.lifecycleOperation == .stopping
+                      ) else { continue }
+                await subscribePreview(targetId: session.targetId, session: session.session)
+            }
             return true
         } catch {
             switch WorkbenchWorkflow.syncReply(current: context == projectContext,
@@ -224,10 +243,55 @@ extension WorkbenchViewModel {
         }
     }
 
+    static func canonicalManifestURL(_ rawPath: String) -> URL {
+        let url = URL(fileURLWithPath: rawPath).standardizedFileURL.resolvingSymlinksInPath()
+        let ext = url.pathExtension.lowercased()
+        if ext == "yaml" || ext == "yml" {
+            return url
+        }
+        return (ProjectDocument(url).source ?? url.appendingPathComponent(FaberManifest.defaultRelativePath))
+            .standardizedFileURL.resolvingSymlinksInPath()
+    }
+
+    static func sessionMatchesActiveManifest(
+        _ sessionManifestPath: String?,
+        expected: URL?,
+        hasOpenManifest: Bool = true
+    ) -> Bool {
+        guard hasOpenManifest else { return false }
+        guard let expected else {
+            // In-memory manifest (no file URL on disk): reject any session bound to a real
+            // manifest path, while permitting unscoped in-memory test sessions.
+            return sessionManifestPath?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true
+        }
+        guard let raw = sessionManifestPath?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return false
+        }
+        return canonicalManifestURL(raw) == canonicalManifestURL(expected.path)
+    }
+
     private func matchesProject(_ session: DaemonSessionSummary, target: WorkbenchTargetState) -> Bool {
-        WorkbenchWorkflow.matches(platform: session.resolvedPlatform == target.platform, desktop: target.desktop,
-            device: session.device, path: session.manifestPath, expected: sessionManifestURL,
-            sameSession: target.sessionId == session.session)
+        guard Self.sessionMatchesActiveManifest(
+            session.manifestPath,
+            expected: sessionManifestURL,
+            hasOpenManifest: manifest != nil
+        ) else {
+            return false
+        }
+        let treatAsBareMetal = target.platform == .linux && (
+            isBareMetalLinuxTarget(target)
+                || session.transport == "ssh"
+                || session.session.hasPrefix("linux-ssh-")
+        )
+        return WorkbenchWorkflow.matches(
+            platform: session.resolvedPlatform == target.platform,
+            desktop: treatAsBareMetal ? nil : target.desktop,
+            device: session.device,
+            path: session.manifestPath,
+            expected: sessionManifestURL,
+            sameSession: target.sessionId == session.session
+        )
     }
 
     private func applyDaemonSessions(_ sessions: [DaemonSessionSummary], preservingErrors: Bool) {
@@ -235,15 +299,33 @@ extension WorkbenchViewModel {
         daemonError = nil
 
         var matchedTargetIds = Set<String>()
+        var foreign: [DaemonSessionSummary] = []
         for session in sessions {
+            let statusLower = session.resolvedStatus.lowercased()
+            let belongsToActiveProject = Self.sessionMatchesActiveManifest(
+                session.manifestPath,
+                expected: sessionManifestURL,
+                hasOpenManifest: manifest != nil
+            )
+            if !belongsToActiveProject {
+                if statusLower != "stopped" && sessionManifestURL != nil {
+                    foreign.append(session)
+                }
+                continue
+            }
             if let idx = targets.firstIndex(where: { $0.id == session.targetId }),
                matchesProject(session, target: targets[idx]) {
                 let captureKind = session.resolvedCaptureKind
-                let status = session.resolvedStatus.lowercased()
+                let status = statusLower
                 matchedTargetIds.insert(targets[idx].id)
                 let action = WorkbenchWorkflow.binding(session, current: targets[idx].sessionId, busy: targets[idx].isBusy,
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
-                guard action != .keep else { continue }
+                guard action != .keep else {
+                    if targets[idx].statusWord == .offline && !targets[idx].isAsleep && !targets[idx].isBusy {
+                        applyFrameStatus(at: idx)
+                    }
+                    continue
+                }
                 targets[idx].bindSession(session.session)
                 targets[idx].sessionDevice = session.device
                 targets[idx].sessionTransport = session.transport
@@ -256,19 +338,30 @@ extension WorkbenchViewModel {
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
                 targets[idx].isAsleep = WorkbenchWorkflow.sceneState(session.session, status) == .asleep
-                switch WorkbenchWorkflow.status(media: targets[idx].mediaError != nil,
-                    refresh: targets[idx].linuxRefreshError != nil, preserve: preservingErrors, prior: targets[idx].lastError != nil,
-                    asleep: targets[idx].isAsleep, sampled: captureKind == .sampledPreview,
-                    extra: !targets[idx].unverifiedSettings.isEmpty) {
-                case .issues:
-                    targets[idx].lastError = targets[idx].mediaError
+                if let mismatch = targets[idx].appMismatchMessage {
+                    targets[idx].lastError = mismatch
                     targets[idx].statusWord = .issues
-                case .preserve: break
-                case .asleep: targets[idx].statusWord = .asleep
-                case .sampled, .live: applyFrameStatus(at: idx)
+                } else {
+                    switch WorkbenchWorkflow.status(media: targets[idx].mediaError != nil,
+                        refresh: targets[idx].linuxRefreshError != nil, preserve: preservingErrors, prior: targets[idx].lastError != nil,
+                        asleep: targets[idx].isAsleep, sampled: captureKind == .sampledPreview,
+                        extra: !targets[idx].unverifiedSettings.isEmpty) {
+                    case .issues:
+                        targets[idx].lastError = targets[idx].mediaError
+                        targets[idx].statusWord = .issues
+                    case .preserve:
+                        if targets[idx].statusWord == .offline && !targets[idx].isAsleep {
+                            targets[idx].statusWord = targets[idx].lastError != nil
+                                ? .issues
+                                : (captureKind == .sampledPreview ? .sampled : .live)
+                        }
+                    case .asleep: targets[idx].statusWord = .asleep
+                    case .sampled, .live: applyFrameStatus(at: idx)
+                    }
                 }
             }
         }
+        foreignProjectSessions = foreign
 
         for idx in targets.indices where !matchedTargetIds.contains(targets[idx].id) {
             let plan = faber_workbench_session_detach_v1(
@@ -282,6 +375,28 @@ extension WorkbenchViewModel {
             targets[idx].bindSession(nil)
             if plan.clear_asleep { targets[idx].isAsleep = false }
             if plan.set_offline { targets[idx].statusWord = .offline }
+        }
+    }
+
+    func stopForeignSession(_ sessionId: String) async {
+        do {
+            _ = try await daemonClient.stopSession(session: sessionId)
+            foreignProjectSessions.removeAll { $0.session == sessionId }
+        } catch {
+            logLocalUIErrorIfUnlogged(
+                component: "workbench.session",
+                sessionId: sessionId,
+                rpcMethod: "session.stop",
+                error: error
+            )
+        }
+        await refreshSessionsFromDaemon(preservingErrors: true)
+    }
+
+    func stopAllForeignSessions() async {
+        let ids = foreignProjectSessions.map(\.session)
+        for id in ids {
+            await stopForeignSession(id)
         }
     }
 
@@ -372,6 +487,24 @@ extension WorkbenchViewModel {
         }
     }
 
+    static func shouldAutoClearOnFreshFrame(
+        error: String,
+        mediaError: String?,
+        linuxRefreshError: String?,
+        appMismatchMessage: String?
+    ) -> Bool {
+        if let linuxRefreshError, error == linuxRefreshError { return false }
+        if let appMismatchMessage, error == appMismatchMessage { return false }
+        let lower = error.lowercased()
+        if lower.hasPrefix("expected ") && lower.contains("captured desktop shows") { return false }
+        if let mediaError, error == mediaError { return true }
+        return lower.contains("desktop guest command failed")
+            || lower.contains("could not execute desktop guest")
+            || lower.contains("media frame capture failed")
+            || lower.contains("media socket disconnected")
+            || lower.contains("media subscription failed")
+    }
+
     func ingestMediaFrame(_ frame: MediaFrame) {
         guard let idx = targets.firstIndex(where: { target in
             guard let sid = target.sessionId else { return false }
@@ -391,6 +524,17 @@ extension WorkbenchViewModel {
         targets[idx].frameSeq = frame.header.seq
         targets[idx].captureKind = frame.header.captureKind
         targets[idx].isAsleep = false
+        let previousMediaError = targets[idx].mediaError
+        targets[idx].mediaError = nil
+        if let currentError = targets[idx].lastError,
+           Self.shouldAutoClearOnFreshFrame(
+            error: currentError,
+            mediaError: previousMediaError,
+            linuxRefreshError: targets[idx].linuxRefreshError,
+            appMismatchMessage: targets[idx].appMismatchMessage
+           ) {
+            targets[idx].lastError = nil
+        }
         syncExternalLinuxFrameIfNeeded(at: idx)
         applyFrameStatus(at: idx)
     }
@@ -905,6 +1049,7 @@ extension WorkbenchViewModel {
               WorkbenchWorkflow.allows(.stop, busy: targets[idx].isBusy, session: targets[idx].sessionId != nil) else { return }
         targets[idx].lifecycleOperation = .stopping
         targets[idx].statusWord = .stopping
+        targets[idx].mediaTicket = nil
         targets[idx].lastError = nil
 
         do {
@@ -1250,9 +1395,107 @@ extension WorkbenchViewModel {
 
     // MARK: - Observation, Contrast & Audit Updates
 
+    /// Detects when a desktop/mobile observation's root window/app clearly belongs to a different
+    /// application than the target's declared `app` / `bundleId` (e.g., showing `Mochie` under `Claviger`).
+    static func detectDeclaredAppMismatch(
+        declaredApp: String?,
+        observation: InspectObservation,
+        hostLabel: String?
+    ) -> String? {
+        guard observation.platform != .web,
+              let raw = declaredApp?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else {
+            return nil
+        }
+        let lowerRaw = raw.lowercased()
+        if lowerRaw.hasPrefix("http://") || lowerRaw.hasPrefix("https://") || raw.hasPrefix("/") {
+            return nil
+        }
+        let (displayName, tokens) = expectedAppIdentity(from: raw)
+        guard !tokens.isEmpty else { return nil }
+
+        let ignoredNames: Set<String> = [
+            "desktop", "taskbar", "program manager", "explorer", "finder", "dock",
+            "window server", "gnome shell", "plasmashell", "shell", "start", "search",
+            "notification center", "system tray", "control center", "untitled",
+        ]
+        let windowRoles: Set<String> = [
+            "window", "axwindow", "application", "axapplication", "frame", "app", "dialog",
+        ]
+
+        // Inspect top-level/root app/window nodes first (fallback to root nodes if roles are missing).
+        let rootNodes = observation.nodes.filter { $0.parentRef == nil }
+        let candidates = (rootNodes.filter {
+            let role = $0.role.lowercased().filter(\.isLetter)
+            return windowRoles.contains(role)
+        } + observation.nodes.filter {
+            let role = $0.role.lowercased().filter(\.isLetter)
+            return role == "application" || role == "axapplication"
+        }).filter {
+            let trimmed = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && !ignoredNames.contains(trimmed.lowercased())
+        }
+        guard !candidates.isEmpty else { return nil }
+
+        let allObservedText = (candidates.map { "\($0.name) \($0.nativeId ?? "")" } + rootNodes.map(\.name))
+            .joined(separator: " ")
+            .lowercased()
+        if tokens.contains(where: { allObservedText.contains($0) }) {
+            return nil
+        }
+
+        let observedName = candidates[0].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = hostLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hostPhrase = (host?.isEmpty == false) ? host! : "target"
+        return "Expected \(displayName) (\(raw)), but captured desktop shows \(observedName) — launch \(displayName) on \(hostPhrase)"
+    }
+
+    private static func expectedAppIdentity(from declaredApp: String) -> (display: String, tokens: [String]) {
+        let stopWords: Set<String> = [
+            "com", "org", "io", "net", "pro", "dev", "app", "apps", "macos", "mac", "ios",
+            "android", "windows", "win", "linux", "harmony", "harmonyos", "desktop", "client",
+            "clients", "main", "bin", "dist", "build", "release", "debug", "exe", "dmg", "msi",
+            "appimage", "lixiaolai",
+        ]
+        let lastComponent = URL(fileURLWithPath: declaredApp).lastPathComponent
+        let withoutExt: String = {
+            for ext in [".exe", ".app", ".dmg", ".msi", ".appimage"] {
+                if lastComponent.lowercased().hasSuffix(ext) {
+                    return String(lastComponent.dropLast(ext.count))
+                }
+            }
+            return lastComponent
+        }()
+        let parts = withoutExt
+            .split { !$0.isLetter && !$0.isNumber }
+            .map(String.init)
+        let meaningful = parts.filter { $0.count >= 3 && !stopWords.contains($0.lowercased()) }
+        let selected = meaningful.isEmpty ? parts.filter { $0.count >= 3 } : meaningful
+        guard let first = selected.first else { return (withoutExt, []) }
+        let display = first.prefix(1).uppercased() + first.dropFirst()
+        return (display, Array(Set(selected.map { $0.lowercased() })))
+    }
+
     func updateObservation(_ observation: InspectObservation, for targetId: String) {
         guard let idx = targets.firstIndex(where: { $0.id == targetId }) else { return }
         targets[idx].latestObservation = observation
+        let declaredApp = manifest?.targets[targetId]?.app
+        let hostLabel = targets[idx].sessionHost ?? targets[idx].sessionDevice
+        if let mismatch = Self.detectDeclaredAppMismatch(
+            declaredApp: declaredApp,
+            observation: observation,
+            hostLabel: hostLabel
+        ) {
+            targets[idx].appMismatchMessage = mismatch
+            targets[idx].lastError = mismatch
+            targets[idx].statusWord = .issues
+        } else if let priorMismatch = targets[idx].appMismatchMessage {
+            targets[idx].appMismatchMessage = nil
+            if targets[idx].lastError == priorMismatch {
+                targets[idx].lastError = nil
+            }
+            applyFrameStatus(at: idx)
+        }
         if let manifest, let observed = observation.routeObserved,
            let route = WorkbenchWorkflow.scene(observed, target: targetId, manifest: manifest) {
             switch WorkbenchWorkflow.observed(route: true, desktop: targets[idx].desktop != nil,
