@@ -324,7 +324,7 @@ struct MobileRuntimeCanary {
                 let childPID = child.processIdentifier
                 hideSession = HarmonyOSWindowHider.WatchSession(
                     pid: childPID,
-                    timeout: HarmonyOSWindowHider.defaultWatchTimeout,
+                    timeout: nil,
                     keepWatching: true,
                     onOutcome: { outcome in
                         guard outcome.isFailure else { return }
