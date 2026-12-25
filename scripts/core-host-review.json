@@ -1542,7 +1542,7 @@
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",
     "role": "adapter",
-    "sha256": "aa0dd01b192e549ec6fa18c04bed8e6a0467c2a358dfaa4aa5c639a103a5c216"
+    "sha256": "912efba1a218cc0966c20c0cb6d93141051b73659635161c6cc4eaac7eb08223"
   },
   "Sources/FaberProtocol/SecretRedactor.swift": {
     "reason": "Runs native regular expressions with the Rust pattern and replacement table, then takes the Rust UTF-8 prefix.",

@@ -333,6 +333,12 @@ public enum SafeSubprocess {
         return -1
     }
 
+    private static func clampedMillis(_ seconds: TimeInterval, defaultSeconds: TimeInterval, maxSeconds: TimeInterval = 3600.0) -> Int {
+        let safe = seconds.isFinite ? seconds : defaultSeconds
+        let clamped = min(maxSeconds, max(0.05, safe))
+        return Int(clamped * 1000.0)
+    }
+
     private static func waitForExitFlag(_ process: Process, pid: Int32, timeoutMs: Int) -> Bool {
         let deadline = ContinuousClock.now + .milliseconds(max(10, timeoutMs))
         while process.isRunning && ContinuousClock.now < deadline {
@@ -359,7 +365,7 @@ public enum SafeSubprocess {
         if !process.isRunning {
             return process.terminationStatus
         }
-        let graceMs = Int(max(50, gracePeriod * 1000))
+        let graceMs = clampedMillis(gracePeriod, defaultSeconds: 0.3)
         if process.isRunning && processExists(pid) {
             process.terminate()
             _ = waitForExitFlag(process, pid: pid, timeoutMs: graceMs)
@@ -388,7 +394,7 @@ public enum SafeSubprocess {
     public static func reap(_ process: Process, timeout: TimeInterval = 2.0) {
         let pid = process.processIdentifier
         guard pid > 0, process.isRunning else { return }
-        _ = waitForExitFlag(process, pid: pid, timeoutMs: Int(max(50, timeout * 1000)))
+        _ = waitForExitFlag(process, pid: pid, timeoutMs: clampedMillis(timeout, defaultSeconds: 2.0))
         if process.isRunning && processExists(pid) {
             var status: Int32 = 0
             _ = Darwin.waitpid(pid, &status, WNOHANG)
