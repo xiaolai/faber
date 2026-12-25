@@ -498,7 +498,7 @@ private final class StderrDrainWorker: @unchecked Sendable {
         var buffer = [UInt8](repeating: 0, count: 1024)
         while true {
             if lock.withLock({ stopRequested }) {
-                drainNonBlocking(fd: fd, maxIterations: 4)
+                drainNonBlocking(fd: fd, maxDurationMs: 100, maxBytes: 64 * 1024)
                 break
             }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
@@ -524,22 +524,31 @@ private final class StderrDrainWorker: @unchecked Sendable {
         }
     }
 
-    private func drainNonBlocking(fd: Int32, maxIterations: Int = 16) {
+    private func drainNonBlocking(fd: Int32, maxDurationMs: Int = 100, maxBytes: Int = 64 * 1024) {
         let flags = fcntl(fd, F_GETFL, 0)
         if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
-        var buffer = [UInt8](repeating: 0, count: 1024)
-        for _ in 0..<maxIterations {
+        let deadline = ContinuousClock.now + .milliseconds(maxDurationMs)
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        var totalRead = 0
+        while totalRead < maxBytes {
+            let remaining = deadline - ContinuousClock.now
+            let comps = remaining.components
+            let remainingMs = Double(comps.seconds) * 1000.0 + Double(comps.attoseconds) / 1e15
+            if remainingMs <= 0 { break }
+            let waitMs = Int32(max(1, min(10.0, remainingMs.rounded(.up))))
             var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
-            let ready = Darwin.poll(&pfd, 1, 10)
+            let ready = Darwin.poll(&pfd, 1, waitMs)
             if ready <= 0 {
                 if ready < 0 && errno == EINTR { continue }
                 break
             }
+            let want = min(buffer.count, maxBytes - totalRead)
             let n = buffer.withUnsafeMutableBytes { raw in
-                Darwin.read(fd, raw.baseAddress!, raw.count)
+                Darwin.read(fd, raw.baseAddress!, want)
             }
             if n > 0 {
                 tail.append(Data(bytes: buffer, count: n))
+                totalRead += n
             } else if n == 0 {
                 break
             } else if errno == EINTR || errno == EAGAIN {
@@ -578,7 +587,15 @@ private final class RedactedStderrTail: @unchecked Sendable {
         let raw = lock.withLock { String(decoding: bytes, as: UTF8.self) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return "" }
-        return FaberLogRedactor().logField(raw, maxBytes: 512)
+        // Redact the full tail first so no secret straddles the slice boundary,
+        // then preserve the trailing 512 bytes so the final SSH diagnostic survives bursts.
+        let redacted = FaberLogRedactor().logField(raw, maxBytes: maxBytes)
+        guard redacted.utf8.count > 512 else { return redacted }
+        var tailBytes = Data(redacted.utf8).suffix(512)
+        while let first = tailBytes.first, (first & 0xC0) == 0x80 {
+            tailBytes = tailBytes.dropFirst()
+        }
+        return String(decoding: tailBytes, as: UTF8.self)
     }
 }
 

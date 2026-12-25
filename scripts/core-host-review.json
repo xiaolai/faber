@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/SSHVNCTunnel.swift": {
     "reason": "Lifecycle-safe SSH loopback tunnel lease with host validation, Darwin proc_pidinfo/proc_pidfdinfo listening-socket PID ownership verification, bind-collision retries, single-reader poll+read stderr drain, and SafeSubprocess teardown (#3096, #3117).",
     "role": "transport",
-    "sha256": "3656791e2f6e8add9b6d5a139185fcf02512347b8430d0810a9786f02737e2b2"
+    "sha256": "c2274008bd7eab61974afa4b14c75b2a14a36f4e6781e36bbf6d3746d7ff8d9c"
   },
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
     "reason": "Shared ScreenSharing.isLocalHost helper, local QEMU session validation, ScreenSharingPreflight gating, and lstat/O_NOFOLLOW/fstat/fchmod-guarded 0600 .rdp file launcher (#3096, #3117).",
@@ -662,7 +662,7 @@
   "Sources/FaberDaemonCore/ScreenSharingPreflight.swift": {
     "reason": "Read-only TCP/RFB greeting and X.224 TPKT RDP preflight classifying VncAuth, None, AppleDH/ARD, VeNCrypt/TLS, and RDP-only endpoints for both direct and tunneled probes (#3096, #3117).",
     "role": "adapter",
-    "sha256": "19f46a0798ec17f5d48d403e11eed22c4258ab6107625379a6923b9803caf6c6"
+    "sha256": "2e5d7ece8cc7e10d311cda6451c63397678ac073acc0f27dbd56504576aa0e61"
   },
   "Sources/FaberDaemonCore/TartLimaCheckpoint.swift": {
     "reason": "Invokes Tart and Lima with Rust checkpoint transition guards and dispatch selection.",

@@ -23,6 +23,7 @@ private final class MockRFBTCPServer: @unchecked Sendable {
         case rdpTPKTConfirmWithNegRsp
         case rdpRawBytes([UInt8])
         case rdpEchoRequest
+        case rdpSlowDrip1024
     }
 
     init(mode: Mode) throws {
@@ -169,6 +170,17 @@ private final class MockRFBTCPServer: @unchecked Sendable {
             let req = readExact(fd, 19)
             if !req.isEmpty {
                 writeAll(fd, req)
+            }
+        case .rdpSlowDrip1024:
+            _ = readExact(fd, 19)
+            // Advertise a 1024-byte TPKT frame and drip 1 byte every 200ms to prove a shared deadline aborts promptly.
+            var oneSig: Int32 = 1
+            _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &oneSig, socklen_t(MemoryLayout<Int32>.size))
+            writeAll(fd, [0x03, 0x00, 0x04, 0x00])
+            for _ in 0..<20 {
+                Thread.sleep(forTimeInterval: 0.2)
+                var z: UInt8 = 0x00
+                if Darwin.write(fd, &z, 1) <= 0 { break }
             }
         }
     }
@@ -401,6 +413,12 @@ struct RealMachineRFBTests {
             let badServer = try MockRFBTCPServer(mode: mode)
             #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: badServer.port, timeoutSeconds: 1.5))
         }
+
+        // (h) Slow-drip 1024-byte TPKT must abort under a shared monotonic deadline (never ~17 minutes).
+        let slowServer = try MockRFBTCPServer(mode: .rdpSlowDrip1024)
+        let slowStart = ContinuousClock.now
+        #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: slowServer.port, timeoutSeconds: 0.6))
+        #expect(ContinuousClock.now - slowStart < .milliseconds(1500))
     }
 
     @Test("SSHPortTunnelLease validates hosts, tears down child cleanly on close, and redacts early failures")
@@ -496,8 +514,7 @@ struct RealMachineRFBTests {
         let squatterPort = Int(UInt16(bigEndian: actualAddr.sin_port))
         #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: getpid(), port: squatterPort))
 
-        // Negative ownership assertion: non-owner PID must return false for the squatter port.
-        #expect(!SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: 1, port: squatterPort))
+        // Build SSH args check runs below; negative ownership uses live retriedLease.pid > 1 against squatterPort.
 
         // Build SSH args must disable ControlMaster/ControlPath multiplexing so the spawned PID owns the listener.
         let sshSpec = try SSHConnectionSpec.parse("mock-host")
@@ -566,20 +583,50 @@ struct RealMachineRFBTests {
         #expect(retriedLease.localPort == retryFreePort)
         #expect(retriedLease.localPort != squatterPort)
         #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: retriedLease.pid, port: retriedLease.localPort))
+        // Explicit negative ownership check using a live unrelated PID > 1 (never rejected by pid > 1 guard).
+        #expect(retriedLease.pid > 1)
+        #expect(!SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: retriedLease.pid, port: squatterPort))
 
-        // Surviving descendant spamming stderr continuously must not stall close() beyond timeout.
+        // Surviving descendant spamming stderr continuously: verify it is actively writing before close()
+        // and observes pipe closure (BrokenPipeError / EPIPE) after close() without forced termination.
+        let spamWriter = tempDir.appendingPathComponent("spam-writer.py")
+        let spamStartedFile = tempDir.appendingPathComponent("spam-started.flag")
+        let spamClosedFile = tempDir.appendingPathComponent("spam-closed.flag")
+        let spamWriterScript = """
+        #!/usr/bin/env python3
+        import os, signal, sys
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        started_path = sys.argv[1]
+        closed_path = sys.argv[2]
+        buf = b"E" * 1024
+        wrote = 0
+        while True:
+            try:
+                n = os.write(2, buf)
+                wrote += n
+                if wrote >= 4096 and not os.path.exists(started_path):
+                    with open(started_path, "w") as f:
+                        f.write(str(wrote))
+            except OSError:
+                with open(closed_path, "w") as f:
+                    f.write("PIPE_CLOSED")
+                break
+        """
+        try Data(spamWriterScript.utf8).write(to: spamWriter)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: spamWriter.path)
+
         let spamSSH = tempDir.appendingPathComponent("mock-ssh-spam.py")
         let spammerPIDFile = tempDir.appendingPathComponent("spammer.pid")
         let spamScript = """
         #!/usr/bin/env python3
-        import os, signal, socket, subprocess, sys, time
+        import signal, socket, subprocess, sys
         args = sys.argv[1:]
         port = None
         for i, a in enumerate(args):
             if a == "-L" and i + 1 < len(args):
                 port = int(args[i + 1].split(":")[1])
         child = subprocess.Popen(
-            [sys.executable, "-c", "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); buf=b'E'*1024; exec('while True:\\n try: os.write(2, buf)\\n except OSError: break')"],
+            [sys.executable, \(spamWriter.path.debugDescription), \(spamStartedFile.path.debugDescription), \(spamClosedFile.path.debugDescription)],
             stdout=subprocess.DEVNULL,
             stderr=sys.stderr,
             start_new_session=True,
@@ -616,11 +663,41 @@ struct RealMachineRFBTests {
         let spammerPIDText = try String(contentsOf: spammerPIDFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let spammerPID = try #require(Int32(spammerPIDText))
         defer { _ = Darwin.kill(spammerPID, SIGKILL) }
+        let waitStart = ContinuousClock.now
+        while !FileManager.default.fileExists(atPath: spamStartedFile.path) && ContinuousClock.now - waitStart < .seconds(2) {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        try #require(FileManager.default.fileExists(atPath: spamStartedFile.path))
         let closeStart = ContinuousClock.now
         spamLease.close()
         let closeElapsed = ContinuousClock.now - closeStart
         #expect(closeElapsed < .seconds(2))
         #expect(!spamLease.isActive)
+        // Confirm worker genuinely stopped draining and closed the read end (causing writer EPIPE).
+        let pipeWait = ContinuousClock.now
+        while !FileManager.default.fileExists(atPath: spamClosedFile.path) && ContinuousClock.now - pipeWait < .seconds(2) {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        #expect(FileManager.default.fileExists(atPath: spamClosedFile.path))
+
+        // Large stderr burst (> 4KB) followed by a tail diagnostic MUST preserve the final diagnostic.
+        let burstSSH = tempDir.appendingPathComponent("mock-ssh-burst.py")
+        let burstScript = """
+        #!/usr/bin/env python3
+        import sys
+        sys.stderr.write(("X" * 16384) + chr(10) + "Permission denied (publickey) TAIL-MARKER" + chr(10))
+        sys.stderr.flush()
+        sys.exit(255)
+        """
+        try Data(burstScript.utf8).write(to: burstSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: burstSSH.path)
+        do {
+            _ = try SSHPortTunnelLease.open(host: "mock-host", remotePort: 5900, startupTimeout: 3.0, executablePath: burstSSH.path)
+            Issue.record("Expected tunnel failure for burst stderr")
+        } catch let error as SSHVNCTunnelError {
+            #expect(error.localizedDescription.contains("TAIL-MARKER"))
+            #expect(error.localizedDescription.contains("Permission denied"))
+        }
 
         // Early failure reports redacted stderr cleanly.
         let failSSH = tempDir.appendingPathComponent("fail-ssh.sh")

@@ -440,16 +440,61 @@ public enum ScreenSharingPreflight {
             0x0e, 0xe0, 0x00, 0x00, 0x00, 0x00, 0x00, // X.224 Connection Request
             0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00, // RDP_NEG_REQ (TLS/NLA)
         ]
+        let budgetMs = Int(max(200, min(10_000, (timeoutSeconds * 1000).rounded())))
+        let deadline = ContinuousClock.now + .milliseconds(budgetMs)
         guard writeAll(fd: fd, bytes: x224Request) else { return false }
-        guard let header = readExact(fd: fd, count: 4),
+        guard let header = readExactUntil(fd: fd, count: 4, deadline: deadline),
               header[0] == 0x03,
               header[1] == 0x00 else {
             return false
         }
         let tpktLength = (Int(header[2]) << 8) | Int(header[3])
         guard tpktLength >= 11, tpktLength <= 1024 else { return false }
-        guard let payload = readExact(fd: fd, count: tpktLength - 4) else { return false }
+        guard let payload = readExactUntil(fd: fd, count: tpktLength - 4, deadline: deadline) else { return false }
         return isValidX224ConnectionConfirm(header: header, payload: payload)
+    }
+
+    private static func readExactUntil(fd: Int32, count: Int, deadline: ContinuousClock.Instant) -> [UInt8]? {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+        defer {
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags) }
+        }
+        var buffer = [UInt8](repeating: 0, count: count)
+        var received = 0
+        while received < count {
+            let remaining = deadline - ContinuousClock.now
+            let comps = remaining.components
+            let remainingMsDouble = Double(comps.seconds) * 1000.0 + Double(comps.attoseconds) / 1e15
+            if remainingMsDouble <= 0 {
+                return nil
+            }
+            let waitMs = Int32(max(1, min(Double(Int32.max), remainingMsDouble.rounded(.up))))
+            var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
+            let ready = Darwin.poll(&pfd, 1, waitMs)
+            if ready == 0 {
+                return nil
+            }
+            if ready < 0 {
+                if errno == EINTR { continue }
+                return nil
+            }
+            let n = buffer.withUnsafeMutableBytes { raw in
+                Darwin.read(fd, raw.baseAddress!.advanced(by: received), count - received)
+            }
+            if n > 0 {
+                received += n
+                continue
+            }
+            if n == 0 {
+                return nil
+            }
+            if errno == EINTR || errno == EAGAIN {
+                continue
+            }
+            return nil
+        }
+        return buffer
     }
 
     private enum BannerReadResult {
