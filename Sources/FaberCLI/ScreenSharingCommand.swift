@@ -416,9 +416,16 @@ enum ScreenSharingCommand: Equatable, Sendable {
         }
 
         if probeOnly {
+            let rdpViewerMissing = report.status == .rdpOnly && rdpApp == nil
+            let probeOK: Bool
+            if proto == .vnc {
+                probeOK = report.canOpenScreenSharing
+            } else {
+                probeOK = report.canOpenScreenSharing || (report.status == .rdpOnly && rdpApp != nil)
+            }
             let preflightJSON = (try? JSONValue(encoding: report)) ?? .object([:])
             var payload: [String: JSONValue] = [
-                "ok": .bool(report.ok),
+                "ok": .bool(probeOK),
                 "host": .string(safeHost),
                 "vncPort": .integer(Int64(vncPort)),
                 "rdpPort": .integer(Int64(rdpPort)),
@@ -432,13 +439,21 @@ enum ScreenSharingCommand: Equatable, Sendable {
             if let preferred = report.preferredProtocol {
                 payload["preferredProtocol"] = .string(preferred.rawValue)
             }
+            let missingAppRemediation = "Install Microsoft 'Windows App' from the Mac App Store to connect over RDP."
+            if rdpViewerMissing {
+                payload["remediation"] = .string(missingAppRemediation)
+            }
             if json {
-                return jsonOutput(payload, exitCode: report.ok ? 0 : 3)
+                return jsonOutput(payload, exitCode: probeOK ? 0 : 3)
             }
             var lines = [report.summary]
-            if let remediation = report.remediation { lines.append(remediation) }
+            if rdpViewerMissing {
+                lines.append(missingAppRemediation)
+            } else if let remediation = report.remediation {
+                lines.append(remediation)
+            }
             let joined = lines.joined(separator: "\n") + "\n"
-            return CLIOutput(stdout: report.ok ? joined : "", stderr: report.ok ? "" : joined, exitCode: report.ok ? 0 : 3)
+            return CLIOutput(stdout: probeOK ? joined : "", stderr: probeOK ? "" : joined, exitCode: probeOK ? 0 : 3)
         }
 
         // Auto fallback to RDP when VNC is absent and RDP :3389 is open.
@@ -492,6 +507,10 @@ enum ScreenSharingCommand: Equatable, Sendable {
                 ? jsonOutput(result, exitCode: 0)
                 : CLIOutput(stdout: "No VNC on :\(vncPort); detected RDP on :\(rdpPort). Opened Microsoft Windows App.\n", stderr: "", exitCode: 0)
         }
+
+        // Release any speculative RDP probe tunnel before continuing on VNC or throwing.
+        rdpLease?.close()
+        rdpLease = nil
 
         guard report.canOpenScreenSharing else {
             throw ScreenSharingPreflightError.rejected(report)

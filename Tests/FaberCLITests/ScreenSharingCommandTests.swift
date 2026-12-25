@@ -167,7 +167,119 @@ struct ScreenSharingCommandTests {
         #expect(installedJSON["ok"] == .bool(true))
     }
 
-    @Test("Auto --ssh-tunnel reuses the RDP tunnel lease opened during rdpOnly probe (no 3rd handshake)")
+    @Test("Auto --probe returns ok=false (exit 3) when RDP-only and Windows App is missing; ok=true when installed")
+    func autoProbeHonorsInstalledRDPApp() throws {
+        let closedVNCPort = 5900
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-auto-probe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let mockSSH = tempDir.appendingPathComponent("mock-ssh.py")
+        let script = """
+        #!/usr/bin/env python3
+        import signal, socket, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        s.settimeout(0.1)
+        while not stop:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(script.utf8).write(to: mockSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockSSH.path)
+
+        let missing = try ScreenSharingCommand.executeRemote(
+            host: "win-alias",
+            machineId: "win-1",
+            kind: "lan_ssh",
+            platform: .windows,
+            vncPort: closedVNCPort,
+            rdpPort: 3389,
+            sshTunnel: true,
+            sshPort: nil,
+            proto: .auto,
+            probeOnly: true,
+            username: nil,
+            json: true,
+            findRDPApp: { nil },
+            openTunnel: { host, remotePort, sshPort, timeout in
+                try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, startupTimeout: timeout, executablePath: mockSSH.path)
+            },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(missing.exitCode == 3)
+        let missingJSON = try JSONDecoder().decode([String: JSONValue].self, from: Data(missing.stdout.utf8))
+        #expect(missingJSON["ok"] == .bool(false))
+        #expect(missingJSON["rdpAppInstalled"] == .bool(false))
+        let missingRemediation: String? = missingJSON["remediation"].flatMap {
+            if case .string(let s) = $0 { return s }
+            return nil
+        }
+        #expect(missingRemediation?.contains("Windows App") == true)
+
+        let missingText = try ScreenSharingCommand.executeRemote(
+            host: "win-alias",
+            machineId: "win-1",
+            kind: "lan_ssh",
+            platform: .windows,
+            vncPort: closedVNCPort,
+            rdpPort: 3389,
+            sshTunnel: true,
+            sshPort: nil,
+            proto: .auto,
+            probeOnly: true,
+            username: nil,
+            json: false,
+            findRDPApp: { nil },
+            openTunnel: { host, remotePort, sshPort, timeout in
+                try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, startupTimeout: timeout, executablePath: mockSSH.path)
+            },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(missingText.exitCode == 3)
+        #expect(missingText.stderr.contains("Windows App"))
+
+        let installed = try ScreenSharingCommand.executeRemote(
+            host: "win-alias",
+            machineId: "win-1",
+            kind: "lan_ssh",
+            platform: .windows,
+            vncPort: closedVNCPort,
+            rdpPort: 3389,
+            sshTunnel: true,
+            sshPort: nil,
+            proto: .auto,
+            probeOnly: true,
+            username: nil,
+            json: true,
+            findRDPApp: { URL(fileURLWithPath: "/Applications/Windows App.app") },
+            openTunnel: { host, remotePort, sshPort, timeout in
+                try SSHPortTunnelLease.open(host: host, remotePort: remotePort, sshPort: sshPort, startupTimeout: timeout, executablePath: mockSSH.path)
+            },
+            probeRDP: { _, _, _ in true }
+        )
+        #expect(installed.exitCode == 0)
+        let installedJSON = try JSONDecoder().decode([String: JSONValue].self, from: Data(installed.stdout.utf8))
+        #expect(installedJSON["ok"] == .bool(true))
+    }
+
+    @Test("Auto --ssh-tunnel reuses the injected RDP tunnel lease opened during rdpOnly probe (2 opener calls, never 3)")
     func autoSSHTunnelReusesRDPLease() throws {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-reuse-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
@@ -245,14 +357,18 @@ struct ScreenSharingCommandTests {
                 launchedHost = host
                 launchedPort = port
                 #expect(username == "alice")
-                // Close the reused lease right after launch so waitForDisconnect exits deterministically.
-                openedLeases.last?.close()
+                let reused = try #require(openedLeases.last)
+                #expect(reused.isActive)
+                #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: reused.pid, port: port))
+                // Close the reused lease right after asserting ownership so waitForDisconnect exits deterministically.
+                reused.close()
                 return tempDir.appendingPathComponent("dummy.rdp")
             }
         )
         #expect(out.exitCode == 0)
-        // Exactly 2 SSH handshakes total (1 VNC + 1 RDP reused), NEVER 3.
+        // Exactly 2 injected tunnel opener calls (1 VNC + 1 RDP reused), NEVER 3.
         #expect(openedPorts == [5900, 3389])
+        try #require(openedLeases.count == 2)
         #expect(launchedHost == "127.0.0.1")
         #expect(launchedPort == openedLeases[1].localPort)
         #expect(openedLeases.allSatisfy { !$0.isActive })

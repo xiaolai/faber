@@ -20,6 +20,9 @@ private final class MockRFBTCPServer: @unchecked Sendable {
         case rfb38VeNCrypt
         case tcpAcceptOnly
         case rdpTPKTConfirm
+        case rdpTPKTConfirmWithNegRsp
+        case rdpRawBytes([UInt8])
+        case rdpEchoRequest
     }
 
     init(mode: Mode) throws {
@@ -152,6 +155,21 @@ private final class MockRFBTCPServer: @unchecked Sendable {
         case .rdpTPKTConfirm:
             _ = readExact(fd, 19)
             writeAll(fd, [0x03, 0x00, 0x00, 0x0b, 0x06, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00])
+        case .rdpTPKTConfirmWithNegRsp:
+            _ = readExact(fd, 19)
+            writeAll(fd, [
+                0x03, 0x00, 0x00, 0x13,
+                0x0e, 0xd0, 0x00, 0x00, 0x12, 0x34, 0x00,
+                0x02, 0x00, 0x08, 0x00, 0x02, 0x00, 0x00, 0x00,
+            ])
+        case .rdpRawBytes(let bytes):
+            _ = readExact(fd, 19)
+            writeAll(fd, bytes)
+        case .rdpEchoRequest:
+            let req = readExact(fd, 19)
+            if !req.isEmpty {
+                writeAll(fd, req)
+            }
         }
     }
 }
@@ -349,10 +367,12 @@ struct RealMachineRFBTests {
         #expect(tunnelClosedReport.status == .unreachable)
         #expect(!tunnelClosedReport.rdpPortOpen)
 
-        // (f) Behind ssh -L, immediate 0-byte EOF on VNC + genuine X.224 TPKT reply on RDP classifies as rdp_only.
+        // (f) Behind ssh -L, immediate 0-byte EOF on VNC + genuine X.224 TPKT CC reply classifies as rdp_only.
         let eofVNC2 = try MockRFBTCPServer(mode: .tcpAcceptOnly)
         let tpktRDP = try MockRFBTCPServer(mode: .rdpTPKTConfirm)
         #expect(ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: tpktRDP.port, timeoutSeconds: 1.5))
+        let tpktRDPNeg = try MockRFBTCPServer(mode: .rdpTPKTConfirmWithNegRsp)
+        #expect(ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: tpktRDPNeg.port, timeoutSeconds: 1.5))
         let tpktRDP2 = try MockRFBTCPServer(mode: .rdpTPKTConfirm)
         let tunnelRDPOnlyReport = ScreenSharingPreflight.probe(
             host: "127.0.0.1",
@@ -365,6 +385,22 @@ struct RealMachineRFBTests {
         #expect(tunnelRDPOnlyReport.status == .rdpOnly)
         #expect(tunnelRDPOnlyReport.rdpPortOpen)
         #expect(tunnelRDPOnlyReport.preferredProtocol == .rdp)
+
+        // (g) Truncated, single-byte, malformed, or echoed X.224 responses MUST be rejected.
+        let badModes: [MockRFBTCPServer.Mode] = [
+            .rdpRawBytes([0x03]),
+            .rdpRawBytes([0x03, 0x00, 0x00]),
+            .rdpRawBytes([0x03, 0x00, 0x00, 0x0b, 0x06, 0xd0]),
+            .rdpRawBytes([0x03, 0x01, 0x00, 0x0b, 0x06, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            .rdpRawBytes([0x03, 0x00, 0x00, 0x0b, 0x05, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            .rdpRawBytes([0x03, 0x00, 0x00, 0x0b, 0x06, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00]),
+            .rdpRawBytes([0x03, 0x00, 0x00, 0x0a, 0x06, 0xd0, 0x00, 0x00, 0x00, 0x00]),
+            .rdpEchoRequest,
+        ]
+        for mode in badModes {
+            let badServer = try MockRFBTCPServer(mode: mode)
+            #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: badServer.port, timeoutSeconds: 1.5))
+        }
     }
 
     @Test("SSHPortTunnelLease validates hosts, tears down child cleanly on close, and redacts early failures")
@@ -460,23 +496,131 @@ struct RealMachineRFBTests {
         let squatterPort = Int(UInt16(bigEndian: actualAddr.sin_port))
         #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: getpid(), port: squatterPort))
 
+        // Negative ownership assertion: non-owner PID must return false for the squatter port.
+        #expect(!SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: 1, port: squatterPort))
+
+        // Build SSH args must disable ControlMaster/ControlPath multiplexing so the spawned PID owns the listener.
+        let sshSpec = try SSHConnectionSpec.parse("mock-host")
+        let builtArgs = SSHPortTunnelLease.buildSSHArguments(spec: sshSpec, localPort: 15900, remotePort: 5900)
+        #expect(builtArgs.contains("ControlMaster=no"))
+        #expect(builtArgs.contains("ControlPath=none"))
+        #expect(builtArgs.contains("ControlPersist=no"))
+
+        // Attempt 0 keeps the mock child ALIVE without binding squatterPort so rejection MUST come from
+        // proc_pidinfo ownership verification (never from bind-failure exit).
+        let squatterAwareSSH = tempDir.appendingPathComponent("mock-ssh-squatter.py")
+        let firstPIDFile = tempDir.appendingPathComponent("first-child.pid")
+        let squatterScript = """
+        #!/usr/bin/env python3
+        import os, signal, socket, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        if port == \(squatterPort):
+            with open(\(firstPIDFile.path.debugDescription), "w") as f:
+                f.write(str(os.getpid()))
+            while not stop:
+                time.sleep(0.05)
+            sys.exit(0)
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        s.settimeout(0.1)
+        while not stop:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(squatterScript.utf8).write(to: squatterAwareSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: squatterAwareSSH.path)
+
         let retryFreePort = try SSHPortTunnelLease.allocateEphemeralLoopbackPort()
         var allocatedCount = 0
         let retriedLease = try SSHPortTunnelLease.open(
             host: "mock-host",
             remotePort: 5900,
             startupTimeout: 5.0,
-            executablePath: mockSSH.path,
+            executablePath: squatterAwareSSH.path,
             portAllocator: {
                 defer { allocatedCount += 1 }
                 return allocatedCount == 0 ? squatterPort : retryFreePort
             }
         )
         defer { retriedLease.close() }
+        let firstPIDText = try String(contentsOf: firstPIDFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstPID = try #require(Int32(firstPIDText))
+        #expect(firstPID != retriedLease.pid)
+        #expect(Darwin.kill(firstPID, 0) != 0)
         #expect(allocatedCount == 2)
         #expect(retriedLease.localPort == retryFreePort)
         #expect(retriedLease.localPort != squatterPort)
         #expect(SSHPortTunnelLease.isLoopbackTCPPortOwnedByPID(pid: retriedLease.pid, port: retriedLease.localPort))
+
+        // Surviving descendant spamming stderr continuously must not stall close() beyond timeout.
+        let spamSSH = tempDir.appendingPathComponent("mock-ssh-spam.py")
+        let spammerPIDFile = tempDir.appendingPathComponent("spammer.pid")
+        let spamScript = """
+        #!/usr/bin/env python3
+        import os, signal, socket, subprocess, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import os, signal; signal.signal(signal.SIGTERM, signal.SIG_IGN); buf=b'E'*1024; exec('while True:\\n try: os.write(2, buf)\\n except OSError: break')"],
+            stdout=subprocess.DEVNULL,
+            stderr=sys.stderr,
+            start_new_session=True,
+        )
+        with open(\(spammerPIDFile.path.debugDescription), "w") as f:
+            f.write(str(child.pid))
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        s.settimeout(0.1)
+        while not stop:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(spamScript.utf8).write(to: spamSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: spamSSH.path)
+
+        let spamLease = try SSHPortTunnelLease.open(
+            host: "mock-host",
+            remotePort: 5900,
+            startupTimeout: 5.0,
+            executablePath: spamSSH.path
+        )
+        let spammerPIDText = try String(contentsOf: spammerPIDFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let spammerPID = try #require(Int32(spammerPIDText))
+        defer { _ = Darwin.kill(spammerPID, SIGKILL) }
+        let closeStart = ContinuousClock.now
+        spamLease.close()
+        let closeElapsed = ContinuousClock.now - closeStart
+        #expect(closeElapsed < .seconds(2))
+        #expect(!spamLease.isActive)
 
         // Early failure reports redacted stderr cleanly.
         let failSSH = tempDir.appendingPathComponent("fail-ssh.sh")

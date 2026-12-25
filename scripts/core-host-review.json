@@ -227,7 +227,7 @@
   "Sources/FaberCLI/ScreenSharingCommand.swift": {
     "reason": "Adapts CLI flags (--host/--machine/--guest/--protocol/--ssh-tunnel/--probe), TTY/signal handling, RDP probe app-install gating, X.224 TPKT probe, and auto-mode RDP SSH tunnel lease reuse (#3096, #3117).",
     "role": "adapter",
-    "sha256": "44832d1a76f7b22cb742ff56b3fe75f7b3ceafcf56297584abee2b6027f57f48"
+    "sha256": "df57dfd43742439b3ae9c1f1460daa658527a14547964a12e4ca1a6514f42d14"
   },
   "Sources/FaberCLI/SkillCommands.swift": {
     "reason": "Performs file installation with Rust target, parent and overwrite checks.",
@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/SSHVNCTunnel.swift": {
     "reason": "Lifecycle-safe SSH loopback tunnel lease with host validation, Darwin proc_pidinfo/proc_pidfdinfo listening-socket PID ownership verification, bind-collision retries, single-reader poll+read stderr drain, and SafeSubprocess teardown (#3096, #3117).",
     "role": "transport",
-    "sha256": "af11435146e75fef63f991ef78bf330e0a48c247346b95fb84b80c4bc1c1e988"
+    "sha256": "3656791e2f6e8add9b6d5a139185fcf02512347b8430d0810a9786f02737e2b2"
   },
   "Sources/FaberDaemonCore/ScreenSharing.swift": {
     "reason": "Shared ScreenSharing.isLocalHost helper, local QEMU session validation, ScreenSharingPreflight gating, and lstat/O_NOFOLLOW/fstat/fchmod-guarded 0600 .rdp file launcher (#3096, #3117).",
@@ -662,7 +662,7 @@
   "Sources/FaberDaemonCore/ScreenSharingPreflight.swift": {
     "reason": "Read-only TCP/RFB greeting and X.224 TPKT RDP preflight classifying VncAuth, None, AppleDH/ARD, VeNCrypt/TLS, and RDP-only endpoints for both direct and tunneled probes (#3096, #3117).",
     "role": "adapter",
-    "sha256": "0279803ab61105f82db0b56e10e65352b19b068edf0d367f2d3bc904dc112b75"
+    "sha256": "19f46a0798ec17f5d48d403e11eed22c4258ab6107625379a6923b9803caf6c6"
   },
   "Sources/FaberDaemonCore/TartLimaCheckpoint.swift": {
     "reason": "Invokes Tart and Lima with Rust checkpoint transition guards and dispatch selection.",

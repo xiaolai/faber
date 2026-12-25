@@ -827,7 +827,7 @@ struct TargetLifecycleWorkbenchTests {
         )
         #expect(found == true)
         #expect(directCalls == 0)
-        #expect(tunnelCalls.count == 1)
+        try #require(tunnelCalls.count == 1)
         #expect(tunnelCalls[0].host == "win-alias.example.invalid")
         #expect(tunnelCalls[0].remotePort == 3391)
         #expect(tunnelCalls[0].sshPort == 2222)

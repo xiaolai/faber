@@ -261,6 +261,9 @@ public final class SSHPortTunnelLease: @unchecked Sendable {
             "-L", "127.0.0.1:\(localPort):127.0.0.1:\(remotePort)",
             "-o", "BatchMode=yes",
             "-o", "ExitOnForwardFailure=yes",
+            "-o", "ControlMaster=no",
+            "-o", "ControlPath=none",
+            "-o", "ControlPersist=no",
             "-o", "ConnectTimeout=8",
             "-o", "ServerAliveInterval=15",
             "-o", "ServerAliveCountMax=3",
@@ -494,6 +497,10 @@ private final class StderrDrainWorker: @unchecked Sendable {
         if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
         var buffer = [UInt8](repeating: 0, count: 1024)
         while true {
+            if lock.withLock({ stopRequested }) {
+                drainNonBlocking(fd: fd, maxIterations: 4)
+                break
+            }
             var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
             let ready = Darwin.poll(&pfd, 1, 50)
             if ready > 0 {
@@ -508,7 +515,7 @@ private final class StderrDrainWorker: @unchecked Sendable {
                 if errno == EINTR || errno == EAGAIN { continue }
                 break
             } else if ready == 0 {
-                if lock.withLock({ stopRequested }) { break }
+                continue
             } else if errno == EINTR {
                 continue
             } else {
@@ -517,11 +524,11 @@ private final class StderrDrainWorker: @unchecked Sendable {
         }
     }
 
-    private func drainNonBlocking(fd: Int32) {
+    private func drainNonBlocking(fd: Int32, maxIterations: Int = 16) {
         let flags = fcntl(fd, F_GETFL, 0)
         if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
         var buffer = [UInt8](repeating: 0, count: 1024)
-        for _ in 0..<16 {
+        for _ in 0..<maxIterations {
             var pfd = pollfd(fd: fd, events: Int16(POLLIN | POLLHUP | POLLERR), revents: 0)
             let ready = Darwin.poll(&pfd, 1, 10)
             if ready <= 0 {

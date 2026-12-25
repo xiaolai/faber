@@ -402,9 +402,33 @@ public enum ScreenSharingPreflight {
         return true
     }
 
+    /// Validates a TPKT v3 header and X.224 Connection Confirm payload (`0xD0`) per MS-RDPBCGR 2.2.1.2.
+    static func isValidX224ConnectionConfirm(header: [UInt8], payload: [UInt8]) -> Bool {
+        guard header.count == 4,
+              header[0] == 0x03,
+              header[1] == 0x00 else {
+            return false
+        }
+        let tpktLength = (Int(header[2]) << 8) | Int(header[3])
+        guard tpktLength >= 11,
+              tpktLength <= 1024,
+              payload.count == tpktLength - 4,
+              payload.count >= 7 else {
+            return false
+        }
+        let lengthIndicator = Int(payload[0])
+        guard lengthIndicator >= 6,
+              lengthIndicator + 1 <= payload.count,
+              payload[1] == 0xD0 else {
+            return false
+        }
+        return true
+    }
+
     /// Verifies that an RDP server genuinely answers on `host:port` by sending a credential-free
-    /// 19-byte MS-RDPBCGR X.224 Connection Request (TPKT v3) and checking for a TPKT reply (`0x03`).
-    /// Prevents false positives through `ssh -L` local forwards where remote refused ports close with EOF.
+    /// 19-byte MS-RDPBCGR X.224 Connection Request (TPKT v3) and validating a complete TPKT +
+    /// X.224 Connection Confirm (`0xD0`) response. Prevents false positives from EOF, truncated bytes,
+    /// or echoed requests.
     public static func probeRDPOverTCP(host: String, port: Int, timeoutSeconds: TimeInterval = 2.0) -> Bool {
         guard let fd = connectTCP(host: host, port: port, timeoutSeconds: timeoutSeconds) else {
             return false
@@ -417,11 +441,15 @@ public enum ScreenSharingPreflight {
             0x01, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00, 0x00, // RDP_NEG_REQ (TLS/NLA)
         ]
         guard writeAll(fd: fd, bytes: x224Request) else { return false }
-        var first = [UInt8](repeating: 0, count: 4)
-        let n = first.withUnsafeMutableBytes { raw in
-            Darwin.read(fd, raw.baseAddress!, 4)
+        guard let header = readExact(fd: fd, count: 4),
+              header[0] == 0x03,
+              header[1] == 0x00 else {
+            return false
         }
-        return n >= 1 && first[0] == 0x03
+        let tpktLength = (Int(header[2]) << 8) | Int(header[3])
+        guard tpktLength >= 11, tpktLength <= 1024 else { return false }
+        guard let payload = readExact(fd: fd, count: tpktLength - 4) else { return false }
+        return isValidX224ConnectionConfirm(header: header, payload: payload)
     }
 
     private enum BannerReadResult {
