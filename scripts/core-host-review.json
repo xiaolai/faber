@@ -1622,7 +1622,7 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM and PID-scoped AX window hider (#3179).",
     "role": "adapter",
-    "sha256": "59cd33e9b2dbfa880f05dcf4c3d24cad5503444d47f944762f152b9bf21d0b00"
+    "sha256": "5724de80ce494c5c6b41fcbe9cda0eccdcd7c573b2584946dfdbb248d3426a04"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "CoreSimulator adapter plus xcrun devicectl physical iPhone/iPad discovery and process launch helper (#3074).",

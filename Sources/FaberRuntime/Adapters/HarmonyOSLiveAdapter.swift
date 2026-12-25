@@ -230,7 +230,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             let priorFailure = hideSession.lastFailureOutcome
             let immediate = hideSession.hideNowIfNeeded()
             let effective: HarmonyOSWindowHider.HideOutcome
-            if immediate.isFailure {
+            if immediate == .hidden || immediate.isFailure {
                 effective = immediate
             } else if let priorFailure {
                 effective = priorFailure
@@ -1322,10 +1322,25 @@ public enum HarmonyOSWindowHider {
         expected: ProcessIdentity?,
         bridge: SystemBridge
     ) -> Bool {
-        guard bridge.isProcessAlive(pid) else { return false }
-        guard let expected else { return true }
-        guard let current = bridge.processIdentity(pid) else { return false }
+        // Fail closed: never touch a process without a verified pinned identity.
+        guard let expected, bridge.isProcessAlive(pid), let current = bridge.processIdentity(pid) else {
+            return false
+        }
         return current == expected
+    }
+
+    private static func waitForWindowsCleared(
+        pid: pid_t,
+        bridge: SystemBridge,
+        pollInterval: TimeInterval
+    ) -> Int? {
+        let confirmStep = min(max(0.01, pollInterval), 0.05)
+        for attempt in 0..<3 {
+            guard let count = bridge.onscreenWindowCount(pid) else { return nil }
+            if count == 0 { return 0 }
+            if attempt < 2 { bridge.sleep(confirmStep) }
+        }
+        return bridge.onscreenWindowCount(pid)
     }
 
     public static func hideOnce(
@@ -1334,13 +1349,16 @@ public enum HarmonyOSWindowHider {
         bridge: SystemBridge = .live
     ) -> HideOutcome {
         guard pid > 1, pid != bridge.currentProcessIdentifier() else { return .invalidPID }
-        guard matchesIdentity(pid: pid, expected: expectedIdentity, bridge: bridge) else { return .processExited }
+        let pinnedIdentity = expectedIdentity ?? bridge.processIdentity(pid)
+        guard matchesIdentity(pid: pid, expected: pinnedIdentity, bridge: bridge) else { return .processExited }
         guard bridge.isAccessibilityTrusted() else { return .accessibilityNotTrusted }
         guard let count = bridge.onscreenWindowCount(pid) else { return .windowEnumerationFailed }
         guard count > 0 else { return .alreadyHidden }
         guard bridge.setApplicationHidden(pid) else { return .axHideFailed }
-        // Confirm the window actually disappeared rather than treating AX acceptance as proof.
-        guard let afterCount = bridge.onscreenWindowCount(pid) else { return .windowEnumerationFailed }
+        // Confirm the window disappeared (with bounded re-checks for async WindowServer commits).
+        guard let afterCount = waitForWindowsCleared(pid: pid, bridge: bridge, pollInterval: 0.02) else {
+            return .windowEnumerationFailed
+        }
         return afterCount == 0 ? .hidden : .axHideFailed
     }
 
@@ -1353,6 +1371,7 @@ public enum HarmonyOSWindowHider {
         expectedIdentity: ProcessIdentity? = nil,
         shouldStop: @escaping @Sendable () -> Bool = { false },
         deadlineProvider: (@Sendable () -> Date?)? = nil,
+        serializeAttempt: ((() -> Void) -> Void)? = nil,
         onOutcome: (@Sendable (HideOutcome) -> Void)? = nil,
         bridge: SystemBridge = .live
     ) -> HideOutcome {
@@ -1373,10 +1392,12 @@ public enum HarmonyOSWindowHider {
         let settledPoll = max(clampedPoll, 0.25)
         let fixedDeadline = timeout.map { Date().addingTimeInterval(max(0.0, $0)) }
         var hideSucceededCount = 0
+        var pendingHideVerification = false
         var lastAttemptFailure: HideOutcome?
         var lastReportedFailure: HideOutcome?
 
         func reportSuccess() {
+            pendingHideVerification = false
             lastAttemptFailure = nil
             lastReportedFailure = nil
             // Never deduplicate .hidden so every distinct verified hide increments hiddenCount.
@@ -1391,40 +1412,69 @@ public enum HarmonyOSWindowHider {
             }
         }
 
+        let runLocked: (() -> Void) -> Void = serializeAttempt ?? { body in body() }
+
         while true {
             if shouldStop() {
                 if let lastAttemptFailure { return lastAttemptFailure }
                 return hideSucceededCount > 0 ? .hidden : .cancelled
             }
-            guard matchesIdentity(pid: pid, expected: pinnedIdentity, bridge: bridge) else {
+            var exited = false
+            var enumFailed = false
+            var hidNow = false
+            runLocked {
+                guard matchesIdentity(pid: pid, expected: pinnedIdentity, bridge: bridge) else {
+                    exited = true
+                    return
+                }
+                guard let count = bridge.onscreenWindowCount(pid) else {
+                    enumFailed = true
+                    reportFailure(.windowEnumerationFailed)
+                    return
+                }
+                if count == 0 {
+                    // Only clear a prior failure when an AX-accepted hide subsequently finished clearing.
+                    if pendingHideVerification {
+                        hideSucceededCount += 1
+                        hidNow = true
+                        reportSuccess()
+                    }
+                    return
+                }
+                if bridge.setApplicationHidden(pid) {
+                    if let afterCount = waitForWindowsCleared(pid: pid, bridge: bridge, pollInterval: clampedPoll) {
+                        if afterCount == 0 {
+                            hideSucceededCount += 1
+                            hidNow = true
+                            reportSuccess()
+                        } else {
+                            pendingHideVerification = true
+                            reportFailure(.axHideFailed)
+                        }
+                    } else {
+                        pendingHideVerification = true
+                        enumFailed = true
+                        reportFailure(.windowEnumerationFailed)
+                    }
+                } else {
+                    pendingHideVerification = false
+                    reportFailure(.axHideFailed)
+                }
+            }
+            if exited {
                 if let lastAttemptFailure { return lastAttemptFailure }
                 return hideSucceededCount > 0 ? .hidden : .processExited
             }
-            guard let count = bridge.onscreenWindowCount(pid) else {
-                reportFailure(.windowEnumerationFailed)
+            if hidNow && !keepWatching {
+                return .hidden
+            }
+            if enumFailed {
                 if shouldStop() { return .windowEnumerationFailed }
                 if let deadline = deadlineProvider?() ?? fixedDeadline, Date() >= deadline {
                     return .windowEnumerationFailed
                 }
                 bridge.sleep(clampedPoll)
                 continue
-            }
-            if count > 0 {
-                if bridge.setApplicationHidden(pid) {
-                    if let afterCount = bridge.onscreenWindowCount(pid) {
-                        if afterCount == 0 {
-                            hideSucceededCount += 1
-                            reportSuccess()
-                            if !keepWatching { return .hidden }
-                        } else {
-                            reportFailure(.axHideFailed)
-                        }
-                    } else {
-                        reportFailure(.windowEnumerationFailed)
-                    }
-                } else {
-                    reportFailure(.axHideFailed)
-                }
             }
             if shouldStop() {
                 if let lastAttemptFailure { return lastAttemptFailure }
@@ -1448,6 +1498,8 @@ public enum HarmonyOSWindowHider {
             let hiddenCount = Mutex(0)
             let deadline: Mutex<Date?>
             let lastReportedFailure = Mutex<HideOutcome?>(nil)
+            // Serializes observe+hide+recheck between background polling and hideNowIfNeeded().
+            let operationLock = NSLock()
 
             init(deadline: Date?) {
                 self.deadline = Mutex(deadline)
@@ -1486,14 +1538,19 @@ public enum HarmonyOSWindowHider {
         ) {
             self.pid = pid
             self.bridge = bridge
-            self.expectedIdentity = (pid > 1 && pid != bridge.currentProcessIdentifier())
+            let capturedIdentity = (pid > 1 && pid != bridge.currentProcessIdentifier())
                 ? bridge.processIdentity(pid)
                 : nil
+            self.expectedIdentity = capturedIdentity
             self.onOutcome = onOutcome
             let initialDeadline = timeout.map { Date().addingTimeInterval(max(0.0, $0)) }
             let state = State(deadline: initialDeadline)
             self.state = state
-            let expectedIdentity = self.expectedIdentity
+            guard let expectedIdentity = capturedIdentity else {
+                state.isRunning.withLock { $0 = false }
+                state.lastOutcome.withLock { $0 = .processExited }
+                return
+            }
             DispatchQueue.global(qos: .utility).async {
                 let finalOutcome = HarmonyOSWindowHider.watchAndHide(
                     pid: pid,
@@ -1503,6 +1560,11 @@ public enum HarmonyOSWindowHider {
                     expectedIdentity: expectedIdentity,
                     shouldStop: { state.cancelled.withLock { $0 } },
                     deadlineProvider: { state.deadline.withLock { $0 } },
+                    serializeAttempt: { body in
+                        state.operationLock.lock()
+                        defer { state.operationLock.unlock() }
+                        body()
+                    },
                     onOutcome: { outcome in
                         state.lastOutcome.withLock { $0 = outcome }
                         if outcome == .hidden {
@@ -1548,6 +1610,12 @@ public enum HarmonyOSWindowHider {
 
         @discardableResult
         public func hideNowIfNeeded() -> HideOutcome {
+            state.operationLock.lock()
+            defer { state.operationLock.unlock() }
+            guard let expectedIdentity else {
+                state.lastOutcome.withLock { $0 = .processExited }
+                return .processExited
+            }
             let outcome = HarmonyOSWindowHider.hideOnce(
                 pid: pid,
                 expectedIdentity: expectedIdentity,

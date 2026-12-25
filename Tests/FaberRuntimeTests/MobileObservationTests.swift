@@ -906,18 +906,39 @@ extension MobileObservationTests {
         #expect(lateHidden.withLock { $0 } == [4242, 4242])
         #expect(lateHideCallbacks.withLock { $0 } == 2)
 
-        // WatchSession preserves unrecovered failure outcome even when hideNowIfNeeded sees 0 windows.
+        // Missing process identity fails closed (refuses to touch any PID without pinned identity).
+        let hiddenCountBeforeNoId = hiddenPIDs.withLock { $0 }.count
+        let noIdentityBridge = bridge(identity: { _ in nil }, windowCounts: { _ in 1 })
+        #expect(HarmonyOSWindowHider.hideOnce(pid: 4242, bridge: noIdentityBridge) == .processExited)
+        let noIdSession = HarmonyOSWindowHider.WatchSession(pid: 4242, timeout: 0.1, bridge: noIdentityBridge)
+        #expect(!noIdSession.isRunning)
+        #expect(noIdSession.hideNowIfNeeded() == .processExited)
+        #expect(hiddenPIDs.withLock { $0 }.count == hiddenCountBeforeNoId)
+
+        // WatchSession preserves unrecovered failure outcome even when hideNowIfNeeded transitions to 0 windows.
+        let winState = Mutex(1)
+        let transitionBridge = HarmonyOSWindowHider.SystemBridge(
+            currentProcessIdentifier: { 9001 },
+            isProcessAlive: { _ in true },
+            isAccessibilityTrusted: { true },
+            onscreenWindowCount: { _ in winState.withLock { $0 } },
+            setApplicationHidden: { _ in false },
+            sleep: { _ in }
+        )
         let sessionOutcomes = Mutex<[HarmonyOSWindowHider.HideOutcome]>([])
         let watchSession = HarmonyOSWindowHider.WatchSession(
             pid: 4242,
-            timeout: 0.05,
-            pollInterval: 0.01,
+            timeout: 0.5,
+            pollInterval: 0.05,
             keepWatching: true,
             onOutcome: { o in sessionOutcomes.withLock { $0.append(o) } },
-            bridge: failingBridge
+            bridge: transitionBridge
         )
         #expect(watchSession.hideNowIfNeeded() == .axHideFailed)
+        winState.withLock { $0 = 0 }
+        #expect(watchSession.hideNowIfNeeded() == .alreadyHidden)
         #expect(watchSession.lastFailureOutcome == .axHideFailed)
+        #expect(watchSession.lastOutcome == .axHideFailed)
         #expect(sessionOutcomes.withLock { $0 }.contains(.axHideFailed))
         watchSession.stop()
 
