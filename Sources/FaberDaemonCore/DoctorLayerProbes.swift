@@ -73,18 +73,30 @@ public protocol RemoteRunnerProber: Sendable {
 public struct DefaultRemoteRunnerProber: RemoteRunnerProber {
     public init() {}
 
+    public static func probeCommand(for platform: FaberPlatform) -> String {
+        switch platform {
+        case .macos:
+            return "uname -s && echo \"console:$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)\" && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
+        case .windows:
+            let psScript = """
+                Write-Output 'Windows'
+                $p = Join-Path $env:USERPROFILE '.faber\\faber-win-agent.ps1'
+                if ((Test-Path -LiteralPath $p) -or (Get-Command faber-win-agent -ErrorAction SilentlyContinue)) { Write-Output 'helper:1.0' } else { Write-Output 'helper:missing' }
+                """
+            let encoded = WindowsLiveAdapter.encodePowerShellCommand(psScript)
+            return "powershell.exe -NoProfile -NonInteractive -EncodedCommand \(encoded)"
+        case .linux:
+            return "uname -s && ((command -v grim >/dev/null 2>&1 || command -v import >/dev/null 2>&1 || command -v scrot >/dev/null 2>&1 || command -v gnome-screenshot >/dev/null 2>&1 || command -v limactl >/dev/null 2>&1) && echo helper:1.0 || echo helper:missing)"
+        default:
+            return "uname -s && echo helper:missing"
+        }
+    }
+
     public func probe(platform: FaberPlatform, host: String, timeoutSeconds: TimeInterval) -> RemoteRunnerProbeResult {
         guard let spec = try? SSHConnectionSpec.parse(host) else {
             return RemoteRunnerProbeResult(reachable: false, detail: "Invalid SSH target syntax.")
         }
-        let helperCmd: String = switch platform {
-        case .macos:
-            "uname -s && echo \"console:$(stat -f '%Su' /dev/console 2>/dev/null || echo unknown)\" && (command -v faber-macos-guest >/dev/null 2>&1 && echo helper:1.0 || ([ -x \"$HOME/.local/bin/faber-macos-guest\" ] && echo helper:1.0 || echo helper:missing))"
-        case .windows:
-            "cmd /c \"echo Windows && if exist \\\"%USERPROFILE%\\.faber\\faber-win-agent.ps1\\\" (echo helper:1.0) else (where faber-win-agent >nul 2>nul && echo helper:1.0 || echo helper:missing)\""
-        default:
-            "uname -s && echo helper:missing"
-        }
+        let helperCmd = Self.probeCommand(for: platform)
         let connectSec = max(1, Int(ceil(min(timeoutSeconds, 3.0))))
         let wrapped = SSHCommandBuilder.wrapRawCommand(
             helperCmd,

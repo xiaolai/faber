@@ -334,4 +334,27 @@ struct DoctorV2AndOnboardingTests {
         #expect(catalog.code == "WRITER_LEASE_HELD")
         #expect(catalog.title == "Daemon owns active ledger")
     }
+
+    @Test("DefaultRemoteRunnerProber.probeCommand uses PowerShell EncodedCommand for Windows and probes Linux capture tools")
+    func remoteRunnerProbeCommandsForWindowsAndLinux() throws {
+        let winCmd = DefaultRemoteRunnerProber.probeCommand(for: .windows)
+        let prefix = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+        #expect(winCmd.hasPrefix(prefix))
+        #expect(!winCmd.contains("cmd /c"))
+
+        let encoded = String(winCmd.dropFirst(prefix.count))
+        let decoded = try #require(WindowsLiveAdapter.decodePowerShellCommand(encoded))
+        #expect(decoded.contains("faber-win-agent.ps1"))
+        #expect(decoded.contains("Write-Output 'Windows'"))
+        #expect(decoded.contains("helper:1.0"))
+        #expect(decoded.contains("helper:missing"))
+
+        let linuxCmd = DefaultRemoteRunnerProber.probeCommand(for: .linux)
+        for tool in ["grim", "import", "scrot", "gnome-screenshot", "limactl"] {
+            #expect(linuxCmd.contains("command -v \(tool)"))
+        }
+        #expect(linuxCmd.contains("helper:1.0"))
+        #expect(linuxCmd.contains("helper:missing"))
+        #expect(!linuxCmd.hasSuffix("&& echo helper:missing"))
+    }
 }
