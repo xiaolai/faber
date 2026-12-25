@@ -98,8 +98,8 @@ extension OrthogonalCommands {
                 guard let target, let route else { throw CLIError.usage("app route requires --target and --route") }
                 let resolved = try resolveDaemonSession(targetOrSession: target, allowCache: false)
                 var params: [String: Any] = ["session": resolved.session, "routeId": route]
-                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
-                    params["manifestPath"] = resolvedManifest
+                if let explicit = manifestPath?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                    params["manifestPath"] = URL(fileURLWithPath: explicit).standardizedFileURL.path
                 }
                 if let forwarded = try forward(method: "target.set", params: params) { return forwarded }
             case "kill":
@@ -320,12 +320,12 @@ extension OrthogonalCommands {
 
     static func actExitCode(receipt: ActReceipt, request: ActRequest) -> Int32 {
         if receipt.outcome(for: request) != .failed { return 0 }
-        // When input dispatched and post-action inspect verified a genuine AX/DOM change
-        // without failing --expect-route, treat as exit 0 even if settle timed out.
+        // Only override settle == .timeout when --then-inspect actually returned a linked
+        // post-action observation and effect was verified without failing --expect-route.
         let linked = receipt.session == request.session && receipt.epoch == request.epoch
             && receipt.snapshot == request.snapshot && receipt.actionId == request.actionId
-            && (receipt.observation.map { $0.session == receipt.session && $0.epoch == receipt.epoch } ?? true)
-        if linked && receipt.dispatch == .sent && receipt.effect == .verified {
+            && (receipt.observation.map { $0.session == receipt.session && $0.epoch == receipt.epoch } ?? false)
+        if request.thenInspect == true && linked && receipt.dispatch == .sent && receipt.effect == .verified {
             return 0
         }
         return 1

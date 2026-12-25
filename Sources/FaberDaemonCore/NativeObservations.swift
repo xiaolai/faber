@@ -666,25 +666,42 @@ final class NativeObservations: Sendable {
                 result = try observation(sample, request: InspectRequest(session: request.session, epoch: request.epoch,
                     timeoutMs: request.timeoutMs, mode: request.mode), live: live)
                 if dispatch == .sent {
-                    let routeChanged = sample.routeObserved != previous.routeObserved
+                    let routeChanged = sample.routeObserved.map { !$0.isEmpty && $0 != previous.routeObserved } ?? false
+                    func meaningfulDiff(_ old: InspectNode, _ now: InspectNode) -> Bool {
+                        if old.role != now.role || old.name != now.name || old.nativeId != now.nativeId
+                            || old.enabled != now.enabled || old.visible != now.visible || old.toggleState != now.toggleState {
+                            return true
+                        }
+                        return abs(old.bounds.x - now.bounds.x) > 2.0
+                            || abs(old.bounds.y - now.bounds.y) > 2.0
+                            || abs(old.bounds.width - now.bounds.width) > 2.0
+                            || abs(old.bounds.height - now.bounds.height) > 2.0
+                    }
                     let nodesChanged: Bool
                     if let priorUnfiltered {
-                        nodesChanged = sample.nodes != priorUnfiltered
+                        if priorUnfiltered.count != sample.nodes.count {
+                            nodesChanged = true
+                        } else {
+                            let currentByRef = Dictionary(uniqueKeysWithValues: sample.nodes.map { ($0.ref, $0) })
+                            nodesChanged = priorUnfiltered.contains { old in
+                                guard let now = currentByRef[old.ref] else { return true }
+                                return meaningfulDiff(old, now)
+                            }
+                        }
                     } else {
                         // Without the unfiltered baseline (e.g. after daemon restart), avoid false
                         // positives when `previous.nodes` may have come from a filtered inspect.
                         let currentByRef = Dictionary(uniqueKeysWithValues: sample.nodes.map { ($0.ref, $0) })
                         nodesChanged = previous.nodes.contains { old in
                             guard let now = currentByRef[old.ref] else { return true }
-                            return now.role != old.role || now.name != old.name || now.nativeId != old.nativeId
-                                || now.enabled != old.enabled || now.visible != old.visible || now.bounds != old.bounds
+                            return meaningfulDiff(old, now)
                         }
                     }
                     if let expected = request.expect?.route {
                         if let observed = sample.routeObserved {
                             effect = (observed == expected) ? .verified : .failed
                         }
-                    } else if routeChanged || nodesChanged {
+                    } else if routeChanged || (sample.stable && nodesChanged) {
                         effect = .verified
                     }
                 }

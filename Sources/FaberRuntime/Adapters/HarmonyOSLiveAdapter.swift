@@ -362,7 +362,7 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerOutput = navOutput.lowercased()
         let unavailableMarkers = ["not installed", "bundle not found", "ability not found", "does not exist", "can not find"]
-        let failureMarkers = ["error:", "failed to", "unable to", "exception", "denied", "invalid parameter", "unknown option"]
+        let failureMarkers = ["error:", "failed to", "unable to", "exception", "denied", "invalid parameter", "unknown option", "no_op", "unrouted"]
         if unavailableMarkers.contains(where: lowerOutput.contains) {
             throw LiveRuntimeError.unavailable(
                 "HarmonyOS NEXT target failed to launch route '\(route.id)': \(navOutput.isEmpty ? "target app or ability not installed" : navOutput)"
@@ -373,6 +373,13 @@ public struct HarmonyOSLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
                 command: navSpec.displayString,
                 exitCode: navResult.exitCode == 0 ? 1 : navResult.exitCode,
                 stderr: navOutput
+            )
+        }
+        guard lowerOutput.contains("start ability successfully") || lowerOutput.contains("ability started") else {
+            throw LiveRuntimeError.commandFailed(
+                command: navSpec.displayString,
+                exitCode: navResult.exitCode == 0 ? 1 : navResult.exitCode,
+                stderr: navOutput.isEmpty ? "aa start returned empty output (unconfirmed launch / NO_OP)" : navOutput
             )
         }
 

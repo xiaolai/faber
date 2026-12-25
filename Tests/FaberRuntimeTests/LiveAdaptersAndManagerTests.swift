@@ -261,6 +261,9 @@ struct LiveAdaptersAndManagerTests {
             if spec.executable == "Emulator" && spec.arguments == ["-list"] {
                 return RuntimeCommandOutput(exitCode: 0, stdoutString: "Huawei_Mate_XT\n")
             }
+            if spec.executable == "hdc" && spec.arguments.contains("aa") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "start ability successfully.\n")
+            }
             return RuntimeCommandOutput(exitCode: 0, stdoutString: "ok\n")
         }
 
@@ -337,28 +340,45 @@ struct LiveAdaptersAndManagerTests {
             "-a", "EntryAbility", "-b", "com.lixiaolai.claviger", "-U", "claviger://vault",
         ])
 
-        // Exit-0 stdout error from `aa start` must fail closed instead of silently succeeding.
-        let failAdapter = HarmonyOSLiveAdapter(executor: MockCommandExecutor { spec in
-            if spec.arguments.contains("targets") {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+        // Exit-0 stdout error or NO_OP/empty output from `aa start` must fail closed.
+        for badOutput in [
+            "error: failed to start ability. bundle not found.\n",
+            "NO_OP\n",
+            "",
+        ] {
+            final class SeenAA: @unchecked Sendable { var count = 0 }
+            let seen = SeenAA()
+            let failAdapter = HarmonyOSLiveAdapter(executor: MockCommandExecutor { spec in
+                if spec.arguments.contains("targets") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: "127.0.0.1:5555\n")
+                }
+                if spec.arguments.contains("aa") {
+                    seen.count += 1
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: badOutput)
+                }
+                return RuntimeCommandOutput(exitCode: 0)
+            })
+            let bundledSession = LiveSession(
+                sessionId: "harmony-bundled",
+                platform: .harmony,
+                device: "127.0.0.1:5555",
+                posture: .phone,
+                host: "local",
+                status: "running",
+                startedAt: "",
+                metadata: ["bundleId": "com.lixiaolai.claviger"]
+            )
+            do {
+                _ = try failAdapter.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: bundledSession)
+                Issue.record("Expected HarmonyOS navigation to fail closed for output '\(badOutput)'")
+            } catch let error as LiveRuntimeError {
+                #expect(seen.count == 1)
+                if badOutput.contains("bundle not found") {
+                    if case .unavailable = error {} else { Issue.record("Expected .unavailable, got \(error)") }
+                } else {
+                    if case .commandFailed = error {} else { Issue.record("Expected .commandFailed, got \(error)") }
+                }
             }
-            if spec.arguments.contains("aa") {
-                return RuntimeCommandOutput(exitCode: 0, stdoutString: "error: failed to start ability. bundle not found.\n")
-            }
-            return RuntimeCommandOutput(exitCode: 0)
-        })
-        let bundledSession = LiveSession(
-            sessionId: "harmony-bundled",
-            platform: .harmony,
-            device: "127.0.0.1:5555",
-            posture: .phone,
-            host: "local",
-            status: "running",
-            startedAt: "",
-            metadata: ["bundleId": "com.lixiaolai.claviger"]
-        )
-        #expect(throws: LiveRuntimeError.self) {
-            try failAdapter.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: bundledSession)
         }
     }
 

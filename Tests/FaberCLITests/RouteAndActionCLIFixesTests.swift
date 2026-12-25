@@ -43,21 +43,33 @@ struct RouteAndActionCLIFixesTests {
         )))
     }
 
-    @Test("actExitCode returns 0 for dispatched verified change even when settle times out")
+    @Test("actExitCode returns 0 only when --then-inspect returns a linked observation with verified effect")
     func actExitCodeAllowsVerifiedChangeOnTimeout() throws {
         let request = try ActRequest(
             session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
             action: .init(op: .tap, ref: "@e1"), timeoutMs: 5_000, thenInspect: true
         )
-        let verifiedTimeout = try ActReceipt(
+        let obs = try InspectObservation(
+            session: "s1", epoch: 1, snapshot: "p2", revision: 2, platform: .android,
+            routeObserved: "vault",
+            frame: .init(clean: .init(image: "/tmp/a.png", px: [100, 100]), unit: .dp, toPx: [1, 0, 0, 1, 0, 0], captureKind: .sampledPreview),
+            nodes: [], consistency: .instrumented, settle: .timeout
+        )
+        let verifiedWithObs = try ActReceipt(
+            session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
+            dispatch: .sent, effect: .verified, settle: .timeout, observation: obs
+        )
+        #expect(OrthogonalCommands.actExitCode(receipt: verifiedWithObs, request: request) == 0)
+
+        let verifiedWithoutObs = try ActReceipt(
             session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
             dispatch: .sent, effect: .verified, settle: .timeout
         )
-        #expect(OrthogonalCommands.actExitCode(receipt: verifiedTimeout, request: request) == 0)
+        #expect(OrthogonalCommands.actExitCode(receipt: verifiedWithoutObs, request: request) == 1)
 
         let failedReceipt = try ActReceipt(
             session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
-            dispatch: .sent, effect: .failed, settle: .stable
+            dispatch: .sent, effect: .failed, settle: .stable, observation: obs
         )
         #expect(OrthogonalCommands.actExitCode(receipt: failedReceipt, request: request) == 1)
     }

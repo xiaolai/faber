@@ -718,7 +718,8 @@ struct WorkbenchSmoke {
         if !hasExplicitFixture, let params = binding.fixtures?["typical"]?.queryParams, !params.isEmpty {
             var items = expected.queryItems ?? []
             for (k, v) in params.sorted(by: { $0.key < $1.key }) {
-                items.removeAll { $0.name == k }
+                let lowerK = k.lowercased()
+                items.removeAll { (lowerK == "fixture" || lowerK == "theme") ? $0.name.lowercased() == lowerK : $0.name == k }
                 items.append(URLQueryItem(name: k, value: v))
             }
             expected.queryItems = items

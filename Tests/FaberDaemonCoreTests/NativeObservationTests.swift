@@ -403,5 +403,12 @@ struct NativeObservationTests {
         let unchanged = try h.tap(after, id: "unchanged-tap", thenInspect: true)
         #expect(unchanged.dispatch == .sent)
         #expect(unchanged.effect == .unverified)
+
+        // With sub-2pt jitter (1.0pt), effect must stay unverified.
+        h.driver.update(session.session) { $0.shiftOnSend = 1.0 }
+        let jitterBefore = try h.inspect(session, interactive: true)
+        let jitter = try h.tap(jitterBefore, id: "jitter-tap", thenInspect: true)
+        #expect(jitter.dispatch == .sent)
+        #expect(jitter.effect == .unverified)
     }
 }

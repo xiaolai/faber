@@ -201,9 +201,23 @@ struct DesktopObservationTests {
         let driver = DesktopObservationDriver(executor: missingGuest)
         let remote = session(.macos, host: "runner.example.invalid", metadata: ["bundleId": "org.example.demo"])
         try driver.send(.tap(x: 120, y: 80, target: nil), session: remote)
-        #expect(missingGuest.history.count == 2)
+        try #require(missingGuest.history.count == 2)
+        #expect(missingGuest.history[1].displayString.contains("lsappinfo"))
+        #expect(missingGuest.history[1].displayString.contains("org.example.demo"))
         #expect(missingGuest.history[1].displayString.contains("cliclick"))
         #expect(missingGuest.history[1].displayString.contains("c:120,80"))
+
+        let mismatchedFG = Guest([
+            .init(exitCode: 127, stdoutString: "", stderrString: "command not found"),
+            .init(exitCode: 75, stdoutString: "", stderrString: "foreground_mismatch"),
+        ])
+        let fgDriver = DesktopObservationDriver(executor: mismatchedFG)
+        do {
+            try fgDriver.send(.tap(x: 120, y: 80, target: nil), session: remote)
+            Issue.record("Expected foreground mismatch refusal")
+        } catch {
+            #expect(error.localizedDescription.contains("foreground app"))
+        }
 
         let failedGuest = Guest([.init(exitCode: 1, stdoutString: "", stderrString: "foreground mismatch")])
         let noReplayDriver = DesktopObservationDriver(executor: failedGuest)

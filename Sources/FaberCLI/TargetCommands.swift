@@ -138,8 +138,8 @@ extension OrthogonalCommands {
                 if let theme, !theme.isEmpty { params["theme"] = theme }
                 if let route, !route.isEmpty { params["routeId"] = route }
                 if let posture, !posture.isEmpty { params["posture"] = posture }
-                if let resolvedManifest = resolvedManifestPathIfPresent(explicit: manifestPath) {
-                    params["manifestPath"] = resolvedManifest
+                if let explicit = manifestPath?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+                    params["manifestPath"] = URL(fileURLWithPath: explicit).standardizedFileURL.path
                 }
                 guard let forwarded = try forward(method: "target.set", params: params, timeoutMs: 90_000) else {
                     throw CLIError.infra("The daemon cannot apply this change.")

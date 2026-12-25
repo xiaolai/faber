@@ -102,7 +102,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission. Passes explicit statelessFallback write owner and delivery label when faberd socket is offline. Forward --manifest on app route and exit 0 when act dispatches and post-action inspect verifies change without failing --expect-route (#3232).",
     "role": "adapter",
-    "sha256": "6a732e688b9b0cf5e3d1dc4868cde0670a1e48ffd2019968a025682f3ab2f797"
+    "sha256": "ed0a0778572aa82ce44171bd744e44ae879e53cab94d183cabf31801ed8b009c"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -252,7 +252,7 @@
   "Sources/FaberCLI/TargetCommands.swift": {
     "reason": "Target CLI dispatch; bare_metal_ssh host resolution and cold-daemon start (#3182). Allow --manifest on target set and forward manifestPath to target.set (#3232).",
     "role": "adapter",
-    "sha256": "773c680b0fade1b0b66c623e6dcd1aa19b098d01cb60d0e7efeed01e2dd18c6f"
+    "sha256": "75dc5b741bf263e7c141eeb300f20f8f1cfdaafad3ee2c240d8378d677c23928"
   },
   "Sources/FaberCLI/VMCommands.swift": {
     "reason": "Executes VM commands with Rust image selection, memory accounting and ISO decisions.",
@@ -272,7 +272,7 @@
   "Sources/FaberCLI/WorkbenchSmoke.swift": {
     "reason": "Drives the shared workflow over RPC and reports Rust-backed URL verification. Deduplicate fixture query params when matching web routes (#3232).",
     "role": "adapter",
-    "sha256": "d9b0b9f2e57673bcfe5e57812373e0977cfc9714c33c0e0da9f90e099b760259"
+    "sha256": "f7290202b131510247e588029a98768c58512cf6d2cf08dc5cfd24c0086ffa49"
   },
   "Sources/FaberConformance/AuditRunnerBridge.swift": {
     "reason": "Constructs runner arguments and decodes audit process output.",
@@ -542,7 +542,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "c8f05735d4f602a22b360fdb9b485052617b853cdb2d1de1405dc2525775aac3"
+    "sha256": "dea6f73ce978dc09293a294f60fb0d7966e29220633520c62f1b23ed189b4a47"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1622,7 +1622,7 @@
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
     "role": "adapter",
-    "sha256": "6bb206a4ddd6facb995d7818b81a45910783a04e4f371a39050cfa112a769156"
+    "sha256": "0bf36cbc758cf73d0e23ce089620489f37383910465c2ee36e25050e95832ff7"
   },
   "Sources/FaberRuntime/Adapters/IOSLiveAdapter.swift": {
     "reason": "iOS adapter; exposes throwing queryPhysicalDevices for fail-closed CoreDevice-to-hardware UDID admission discovery (#3182).",
@@ -1697,7 +1697,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219). Fall back once to MacOSLiveAdapter cliclick only when remote faber-macos-guest is missing/non-executable (exit 126/127) (#3232).",
     "role": "adapter",
-    "sha256": "386fc6d85022aa36a33c0c29cbb5f18c05938c8bba17ea126fe7c0bda0a3caf2"
+    "sha256": "f7ec1c7e1d940495d2b904d3baaec042a2ab37f6c1698b32d899ba300360965d"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",

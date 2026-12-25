@@ -276,11 +276,31 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                 }
                 if output.exitCode == 127 || output.exitCode == 126 {
                     // Guest helper is missing or non-executable (zero dispatch guaranteed);
-                    // fall back cleanly to a single remote MacOSLiveAdapter input invocation.
-                    let fallback = try MacOSLiveAdapter(executor: executor).buildInputCommand(
+                    // fall back cleanly to a single remote MacOSLiveAdapter input invocation,
+                    // preserving foreground bundle isolation when bundleId is specified.
+                    let localClick = try MacOSLiveAdapter(executor: executor).buildInputCommand(
                         action: scaled(mappedAction, by: 1),
-                        host: host
+                        host: nil
                     )
+                    let fallback: RuntimeCommandSpec
+                    if let rawBundle = session.metadata["bundleId"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !rawBundle.isEmpty {
+                        let safeBundle = try RuntimeInputSanitizer.validateBundleIdentifier(rawBundle)
+                        let cliclickCmd = ([localClick.executable] + localClick.arguments)
+                            .map(SSHCommandBuilder.shellQuote)
+                            .joined(separator: " ")
+                        let needle = SSHCommandBuilder.shellQuote("=\"\(safeBundle)\"")
+                        let guardScript = "front=\"$(/usr/bin/lsappinfo front 2>/dev/null)\" || exit 75; "
+                            + "bid_line=\"$(/usr/bin/lsappinfo info -only bundleid \"$front\" 2>/dev/null)\" || exit 75; "
+                            + "case \"$bid_line\" in *\(needle)*) ;; *) echo 'foreground_mismatch' >&2; exit 75 ;; esac; "
+                            + "exec \(cliclickCmd)"
+                        fallback = try SSHCommandBuilder.wrap(
+                            RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-c", guardScript]),
+                            host: host
+                        )
+                    } else {
+                        fallback = try SSHCommandBuilder.wrap(localClick, host: host)
+                    }
                     let fbOutput: RuntimeCommandOutput
                     do {
                         fbOutput = try executor.execute(fallback.redactingFailures(as: "desktop guest command"))
@@ -292,6 +312,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                     }
                     guard fbOutput.exitCode == 0 else {
                         dpiCache.invalidate(sessionId: session.sessionId)
+                        if fbOutput.exitCode == 75 {
+                            throw LiveRuntimeError.ioFailed("macOS remote input fallback refused: foreground app did not match target bundle.")
+                        }
                         throw LiveRuntimeError.ioFailed("macOS remote input fallback failed (exit \(fbOutput.exitCode)). Check cliclick and permissions.")
                     }
                     return
