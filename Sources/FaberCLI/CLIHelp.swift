@@ -198,13 +198,16 @@ extension CLIParser {
         case "screen-sharing":
             return """
             Usage:
-              faber screen-sharing --host <hostname-or-address> [--port <1-65535>] [--json]
+              faber screen-sharing --machine <id-or-platform> [--protocol auto|vnc|rdp] [--ssh-tunnel] [--remote-port <1-65535>] [--ssh-port <1-65535>] [--username <user>] [--probe] [--json]
+              faber screen-sharing --host <hostname-or-alias> [--port|--remote-port <1-65535>] [--protocol auto|vnc|rdp] [--ssh-tunnel] [--ssh-port <1-65535>] [--username <user>] [--probe] [--json]
               faber screen-sharing --guest <windows|linux> --name <local-vm> [--session <id> --epoch <n>] [--json]
 
-            Opens macOS Screen Sharing. Enter credentials only in Screen Sharing.
-            A guest requires a controlling terminal to display its temporary code.
-            Keep the command running while sharing. Press Return to disconnect.
-            JSON records handoff and lease closure, never the code or authentication status.
+            Opens macOS Screen Sharing (VNC/RFB) or Microsoft Windows App (RDP).
+            --machine resolves host, vncPort (5900), and rdpPort (3389) from ~/.faber/machines.json.
+            --protocol auto checks VNC first and selects RDP automatically when :3389 is open without VNC.
+            --ssh-tunnel forwards 127.0.0.1:<ephemeral> to the remote loopback port via BatchMode SSH.
+            --probe performs a read-only RFB/RDP preflight check without opening a viewer window.
+            Enter credentials only in Screen Sharing or Windows App.
             """
         case "vm":
             return """
@@ -353,7 +356,7 @@ extension CLIParser {
 
             Legacy Live & VM Commands (v3):
               faber routes init | list | validate --repo <path> [--json]
-              faber screen-sharing --host <host> [--port <port>] | --guest <windows|linux> --name <vm> [--json]
+              faber screen-sharing --machine <id|platform> | --host <host> [--protocol auto|vnc|rdp] [--ssh-tunnel] [--probe] | --guest <windows|linux> --name <vm> [--json]
               faber vm status | list | setup <macos|linux|windows|ios|android|harmony> | start | stop [--json]
               faber live <open|status|state|errors|pins|runners|start|stop|install|route|tap|type|key|swipe|wait|posture|capture|snapshot|ax-tree|flow|diff|grid> [--json]
 

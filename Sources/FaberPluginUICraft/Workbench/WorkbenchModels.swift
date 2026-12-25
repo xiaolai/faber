@@ -273,6 +273,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var appliedAppearance: String?
     var linuxRefreshError: String?
     var sessionDevice: String?
+    var sessionTransport: String? = nil
+    var sessionHost: String? = nil
     var autoInspection = true
     var inspectionTicket = UUID()
     var awaitingInputInspection = false
@@ -300,6 +302,8 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
         if mask.reset_epoch_and_session_meta {
             epoch = 0
             sessionDevice = nil
+            sessionTransport = nil
+            sessionHost = nil
             autoInspection = true
         }
         if mask.clear_media {

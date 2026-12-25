@@ -7,6 +7,105 @@ import Foundation
 /// Native processes and peer credentials are macOS facts. Rust owns address
 /// parsing, display admission, the RFB handshake and the lifetime of the relay.
 package enum ScreenSharing {
+    static let rdpAppCandidates: [String] = [
+        "/Applications/Windows App.app",
+        "/Applications/Microsoft Remote Desktop.app",
+    ]
+
+    package static func findRDPApp(searchPaths: [String]? = nil, fileManager: FileManager = .default) -> URL? {
+        for path in (searchPaths ?? rdpAppCandidates) {
+            var isDir: ObjCBool = false
+            if fileManager.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue {
+                return URL(fileURLWithPath: path, isDirectory: true)
+            }
+        }
+        return nil
+    }
+
+    /// Builds a credential-free `.rdp` connection file for Microsoft Windows App (macOS).
+    /// Rejects CR/LF/NUL, URL schemes, credentials embedded in host, and invalid ports.
+    package static func buildRDPFileContents(host: String, port: Int, username: String? = nil) throws -> String {
+        guard !host.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }),
+              let canonical = RealMachineRFBEndpoint.canonicalHost(host),
+              (1...65535).contains(port) else {
+            throw LiveRuntimeError.invalidInput(
+                "Enter a valid computer name or IP address and port 1–65535 for RDP. Omit credentials and URL schemes."
+            )
+        }
+        let address = canonical.contains(":") ? "[\(canonical)]:\(port)" : "\(canonical):\(port)"
+        var lines = [
+            "full address:s:\(address)",
+            "prompt for credentials:i:1",
+            "screen mode id:i:2",
+            "use multimon:i:0",
+        ]
+        if let rawUser = username {
+            guard !rawUser.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else {
+                throw LiveRuntimeError.invalidInput("Invalid RDP username: control characters are not allowed.")
+            }
+            let trimmedUser = rawUser.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedUser.isEmpty {
+                lines.append("username:s:\(trimmedUser)")
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Writes a temporary `0o600` `.rdp` file (zero passwords) and opens it in Microsoft Windows App.
+    @discardableResult
+    package static func openRDP(
+        host: String,
+        port: Int = ScreenSharingMachineResolver.defaultRDPPort,
+        username: String? = nil,
+        rdpAppURL: URL? = nil,
+        temporaryDirectory: URL = FileManager.default.temporaryDirectory,
+        launch: Bool = true
+    ) throws -> URL {
+        let content = try buildRDPFileContents(host: host, port: port, username: username)
+        let appURL: URL
+        if let rdpAppURL {
+            appURL = rdpAppURL
+        } else if let found = findRDPApp() {
+            appURL = found
+        } else {
+            throw LiveRuntimeError.ioFailed(
+                "Install Microsoft 'Windows App' from the Mac App Store to connect over RDP."
+            )
+        }
+        let fm = FileManager.default
+        let dir = temporaryDirectory.appendingPathComponent("faber-rdp", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        _ = chmod(dir.path, 0o700)
+        // Best-effort cleanup of stale .rdp files older than 1 hour.
+        if let items = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) {
+            let cutoff = Date().addingTimeInterval(-3600)
+            for item in items where item.pathExtension == "rdp" {
+                if let mtime = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                   mtime < cutoff {
+                    try? fm.removeItem(at: item)
+                }
+            }
+        }
+        let fileURL = dir.appendingPathComponent("faber-\(UUID().uuidString.lowercased()).rdp", isDirectory: false)
+        let data = Data(content.utf8)
+        let fd = Darwin.open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            throw LiveRuntimeError.ioFailed("Could not create temporary RDP connection file.")
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        try handle.write(contentsOf: data)
+        if launch {
+            let command = RuntimeCommandSpec(
+                executable: "/usr/bin/open",
+                arguments: ["-a", appURL.path, fileURL.path]
+            )
+            guard try ProcessCommandExecutor().execute(command).exitCode == 0 else {
+                throw LiveRuntimeError.ioFailed("Could not open Microsoft Windows App.")
+            }
+        }
+        return fileURL
+    }
+
     static func destination(host: String, port: Int) throws -> String {
         let bytes = Array(host.utf8)
         var output = [UInt8](repeating: 0, count: 280)
@@ -17,13 +116,43 @@ package enum ScreenSharing {
         return String(decoding: output.prefix(size), as: UTF8.self)
     }
 
-    package static func openMachine(host: String, port: Int) throws {
+    package static func openMachine(
+        host: String,
+        port: Int,
+        platform: LivePlatform? = nil,
+        viaSSHTunnel: Bool = false,
+        preflight: Bool = true
+    ) throws {
         let url = try destination(host: host, port: port)
+        if preflight {
+            let report = ScreenSharingPreflight.probe(
+                host: host,
+                port: port,
+                platform: platform,
+                viaSSHTunnel: viaSSHTunnel
+            )
+            guard report.canOpenScreenSharing else {
+                throw ScreenSharingPreflightError.rejected(report)
+            }
+        }
         let command = RuntimeCommandSpec(executable: "/usr/bin/open",
             arguments: ["-a", "/System/Applications/Utilities/Screen Sharing.app", url])
         guard try ProcessCommandExecutor().execute(command).exitCode == 0 else {
             throw LiveRuntimeError.ioFailed("Could not open Screen Sharing.")
         }
+    }
+
+    static func isLocalHost(_ raw: String?) -> Bool {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return false
+        }
+        return trimmed == "local"
+            || trimmed == "127.0.0.1"
+            || trimmed.hasPrefix("127.0.0.1:")
+            || trimmed == "::1"
+            || trimmed.hasPrefix("[::1]:")
+            || trimmed == "localhost"
+            || trimmed.hasPrefix("localhost:")
     }
 
     private static func managedDisplay(_ platform: LivePlatform, _ device: String,
@@ -83,7 +212,7 @@ package enum ScreenSharing {
         let lease = ScreenSharingLease(handle: handle, password: password, reservation: reservation)
         do {
             try binding.verify()
-            try openMachine(host: "127.0.0.1", port: lease.port)
+            try openMachine(host: "127.0.0.1", port: lease.port, platform: platform, preflight: false)
             lease.monitor(binding)
             return lease
         } catch {
@@ -108,9 +237,14 @@ private struct SharingBinding: Sendable {
         }
         let changed = LiveRuntimeError.invalidInput("Open the current local guest and dismiss any annotation layer before sharing.")
         let live = guests.first
+        if let live, live.metadata["transport"] != "qemu-rfb" || !ScreenSharing.isLocalHost(live.host) {
+            throw LiveRuntimeError.invalidInput(
+                "This target is a remote machine, not a local QEMU guest. Use 'faber screen-sharing --machine <id> --ssh-tunnel' or '--protocol rdp'."
+            )
+        }
         let running = live?.sessionId == session && live?.status == "running"
         let sameGuest = live?.metadata["vmPID"] == String(pid) && live?.metadata["transport"] == "qemu-rfb" &&
-            live?.metadata["vmName"] == name &&
+            live?.metadata["vmName"] == name && ScreenSharing.isLocalHost(live?.host) &&
             (platform != .linux || (live?.host == "local" && live?.metadata["instance"] == name))
         var direct = false
         if let session, let epoch, running, sameGuest {

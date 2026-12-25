@@ -14,9 +14,12 @@ private final class MockRFBTCPServer: @unchecked Sendable {
     enum Mode: Sendable {
         case rfb38None(width: UInt16, height: UInt16, expectTap: Bool)
         case rfb33None(width: UInt16, height: UInt16)
+        case rfb38VncAuthOfferOnly
         case rfb38VncAuthReject
         case rfb38AppleDH
         case rfb38VeNCrypt
+        case tcpAcceptOnly
+        case rdpTPKTConfirm
     }
 
     init(mode: Mode) throws {
@@ -124,6 +127,10 @@ private final class MockRFBTCPServer: @unchecked Sendable {
             ]
             reply.append(contentsOf: [UInt8](repeating: 64, count: Int(w) * Int(h) * 4))
             writeAll(fd, reply)
+        case .rfb38VncAuthOfferOnly:
+            writeAll(fd, Array("RFB 003.008\n".utf8))
+            _ = readExact(fd, 12)
+            writeAll(fd, [1, 2]) // VncAuth offered
         case .rfb38VncAuthReject:
             writeAll(fd, Array("RFB 003.008\n".utf8))
             _ = readExact(fd, 12)
@@ -140,6 +147,11 @@ private final class MockRFBTCPServer: @unchecked Sendable {
             writeAll(fd, Array("RFB 003.008\n".utf8))
             _ = readExact(fd, 12)
             writeAll(fd, [1, 19]) // VeNCrypt
+        case .tcpAcceptOnly:
+            break
+        case .rdpTPKTConfirm:
+            _ = readExact(fd, 19)
+            writeAll(fd, [0x03, 0x00, 0x00, 0x0b, 0x06, 0xd0, 0x00, 0x00, 0x00, 0x00, 0x00])
         }
     }
 }
@@ -237,9 +249,230 @@ struct RealMachineRFBTests {
             _ = try client.exchange(endpoint: RealMachineRFBEndpoint(host: "127.0.0.1", port: venServer.port))
             Issue.record("Expected VeNCrypt error")
         } catch let error as RealMachineRFBError {
-            #expect(error.suggestScreenSharingFallback)
+            // Honest guidance: macOS Screen Sharing often rejects TLS-only VeNCrypt on Linux.
+            #expect(!error.suggestScreenSharingFallback)
             #expect(error.localizedDescription.contains("VeNCrypt"))
+            #expect(error.localizedDescription.contains("SSH tunnel"))
         }
+    }
+
+    @Test("ScreenSharingPreflight classifies VncAuth, Windows RDP-only, Linux VeNCrypt, and AppleDH accurately")
+    func preflightClassifiesAuthAndRDP() throws {
+        // (a) Valid RFB VncAuth
+        let vncServer = try MockRFBTCPServer(mode: .rfb38VncAuthOfferOnly)
+        let vncReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: vncServer.port,
+            platform: .linux,
+            viaSSHTunnel: true,
+            checkRDP: false
+        )
+        #expect(vncReport.status == .readyVncAuth)
+        #expect(vncReport.canOpenScreenSharing)
+        #expect(vncReport.preferredProtocol == .vnc)
+        #expect(vncReport.securityTypes == [2])
+
+        // (b) Windows RDP-only (closed VNC port + open mock RDP port)
+        let closedPort = try SSHPortTunnelLease.allocateEphemeralLoopbackPort()
+        let mockRDP = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        let rdpReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: closedPort,
+            platform: .windows,
+            viaSSHTunnel: false,
+            checkRDP: true,
+            rdpPort: mockRDP.port
+        )
+        #expect(rdpReport.status == .rdpOnly)
+        #expect(rdpReport.rdpPortOpen)
+        #expect(!rdpReport.canOpenScreenSharing)
+        #expect(!rdpReport.suggestScreenSharingFallback)
+        #expect(rdpReport.preferredProtocol == .rdp)
+        #expect(rdpReport.summary.contains("not compatible with macOS Screen Sharing"))
+        #expect(rdpReport.remediation?.contains("Windows App") == true)
+
+        // (c) Linux VeNCrypt (type 19) gives honest non-fallback guidance
+        let venServer = try MockRFBTCPServer(mode: .rfb38VeNCrypt)
+        let venReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: venServer.port,
+            platform: .linux,
+            viaSSHTunnel: true,
+            checkRDP: false
+        )
+        #expect(venReport.status == .vencryptOnly)
+        #expect(!venReport.suggestScreenSharingFallback)
+        #expect(!venReport.canOpenScreenSharing)
+        #expect(venReport.remediation?.contains("gnome-remote-desktop") == true)
+        #expect(venReport.remediation?.contains("VncAuth") == true)
+
+        // (d) AppleDH (type 30) gives genuine Screen Sharing fallback
+        let appleServer = try MockRFBTCPServer(mode: .rfb38AppleDH)
+        let appleReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: appleServer.port,
+            platform: .macos,
+            viaSSHTunnel: false,
+            checkRDP: false
+        )
+        #expect(appleReport.status == .appleDHOnly)
+        #expect(appleReport.suggestScreenSharingFallback)
+        #expect(appleReport.canOpenScreenSharing)
+        #expect(appleReport.preferredProtocol == .vnc)
+
+        // (e) Behind ssh -L, immediate 0-byte EOF means remote port refused (never non_rfb or fake rdp_only).
+        let eofVNC = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        let eofRDP = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        #expect(!ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: eofRDP.port, timeoutSeconds: 1.5))
+        let tunnelClosedReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: eofVNC.port,
+            platform: .windows,
+            viaSSHTunnel: true,
+            checkRDP: true,
+            rdpProbe: { ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: eofRDP.port, timeoutSeconds: 1.5) }
+        )
+        #expect(tunnelClosedReport.status == .unreachable)
+        #expect(!tunnelClosedReport.rdpPortOpen)
+
+        // (f) Behind ssh -L, immediate 0-byte EOF on VNC + genuine X.224 TPKT reply on RDP classifies as rdp_only.
+        let eofVNC2 = try MockRFBTCPServer(mode: .tcpAcceptOnly)
+        let tpktRDP = try MockRFBTCPServer(mode: .rdpTPKTConfirm)
+        #expect(ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: tpktRDP.port, timeoutSeconds: 1.5))
+        let tpktRDP2 = try MockRFBTCPServer(mode: .rdpTPKTConfirm)
+        let tunnelRDPOnlyReport = ScreenSharingPreflight.probe(
+            host: "127.0.0.1",
+            port: eofVNC2.port,
+            platform: .windows,
+            viaSSHTunnel: true,
+            checkRDP: true,
+            rdpProbe: { ScreenSharingPreflight.probeRDPOverTCP(host: "127.0.0.1", port: tpktRDP2.port, timeoutSeconds: 1.5) }
+        )
+        #expect(tunnelRDPOnlyReport.status == .rdpOnly)
+        #expect(tunnelRDPOnlyReport.rdpPortOpen)
+        #expect(tunnelRDPOnlyReport.preferredProtocol == .rdp)
+    }
+
+    @Test("SSHPortTunnelLease validates hosts, tears down child cleanly on close, and redacts early failures")
+    func sshPortTunnelLeaseLifecycle() throws {
+        // Reject dangerous/malformed host inputs.
+        for bad in ["", "   ", "-oProxyCommand=id", "host;rm -rf /", "host name", "user@host\n"] {
+            #expect(throws: SSHVNCTunnelError.self) {
+                _ = try SSHPortTunnelLease.open(host: bad, remotePort: 5900, executablePath: "/usr/bin/true")
+            }
+        }
+        #expect(throws: SSHVNCTunnelError.self) {
+            _ = try SSHPortTunnelLease.open(host: "safe-alias", remotePort: 0, executablePath: "/usr/bin/true")
+        }
+
+        // Mock ssh binary that binds the requested 127.0.0.1:<localPort> and waits for SIGTERM.
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-ssh-mock-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let mockSSH = tempDir.appendingPathComponent("mock-ssh.py")
+        let script = """
+        #!/usr/bin/env python3
+        import signal, socket, sys, time
+        args = sys.argv[1:]
+        port = None
+        for i, a in enumerate(args):
+            if a == "-L" and i + 1 < len(args):
+                port = int(args[i + 1].split(":")[1])
+        if port is None:
+            sys.stderr.write("missing -L\\n")
+            sys.exit(2)
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        s.listen(4)
+        stop = False
+        def handle(_sig, _frame):
+            global stop
+            stop = True
+        signal.signal(signal.SIGTERM, handle)
+        s.settimeout(0.1)
+        while not stop:
+            try:
+                c, _ = s.accept()
+                c.close()
+            except socket.timeout:
+                pass
+        s.close()
+        """
+        try Data(script.utf8).write(to: mockSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: mockSSH.path)
+
+        let lease = try SSHPortTunnelLease.open(
+            host: "mock-host",
+            remotePort: 5900,
+            startupTimeout: 5.0,
+            executablePath: mockSSH.path
+        )
+        let pid = lease.pid
+        #expect(pid > 1)
+        #expect(lease.isActive)
+        #expect(SSHPortTunnelLease.probeLoopbackTCP(port: lease.localPort, timeoutMs: 250))
+
+        lease.close()
+        #expect(!lease.isActive)
+        // Confirm child is reaped (no zombie/live process left behind).
+        #expect(Darwin.kill(pid, 0) != 0)
+
+        // Early failure reports redacted stderr cleanly.
+        let failSSH = tempDir.appendingPathComponent("fail-ssh.sh")
+        try Data("#!/bin/sh\necho 'Permission denied (publickey)' >&2\nexit 255\n".utf8).write(to: failSSH)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: failSSH.path)
+        do {
+            _ = try SSHPortTunnelLease.open(host: "mock-host", remotePort: 5900, startupTimeout: 3.0, executablePath: failSSH.path)
+            Issue.record("Expected tunnel failure")
+        } catch let error as SSHVNCTunnelError {
+            #expect(error.localizedDescription.contains("Permission denied"))
+        }
+    }
+
+    @Test("ScreenSharing RDP file builder sanitizes inputs, omits passwords, and writes 0600 file")
+    func rdpFileBuilderAndFindApp() throws {
+        let content = try ScreenSharing.buildRDPFileContents(host: "win-box.example.invalid", port: 3390, username: "alice")
+        #expect(content.contains("full address:s:win-box.example.invalid:3390\n"))
+        #expect(content.contains("prompt for credentials:i:1\n"))
+        #expect(content.contains("username:s:alice\n"))
+        #expect(!content.lowercased().contains("password"))
+
+        let ipv6 = try ScreenSharing.buildRDPFileContents(host: "::1", port: 3389)
+        #expect(ipv6.contains("full address:s:[::1]:3389\n"))
+
+        for badHost in ["user:secret@example.invalid", "rdp://host", "host\ninjected:s:1", "host\r\n"] {
+            #expect(throws: Error.self) {
+                _ = try ScreenSharing.buildRDPFileContents(host: badHost, port: 3389)
+            }
+        }
+        #expect(throws: Error.self) {
+            _ = try ScreenSharing.buildRDPFileContents(host: "example.invalid", port: 3389, username: "bob\npassword:s:x")
+        }
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-rdp-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fakeApp = tempDir.appendingPathComponent("Windows App.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeApp, withIntermediateDirectories: true)
+        let found = ScreenSharing.findRDPApp(searchPaths: [fakeApp.path])
+        #expect(found?.path == fakeApp.path)
+        #expect(ScreenSharing.findRDPApp(searchPaths: [tempDir.appendingPathComponent("Missing.app").path]) == nil)
+
+        let rdpURL = try ScreenSharing.openRDP(
+            host: "127.0.0.1",
+            port: 3389,
+            username: "tester",
+            rdpAppURL: fakeApp,
+            temporaryDirectory: tempDir,
+            launch: false
+        )
+        let attrs = try FileManager.default.attributesOfItem(atPath: rdpURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(perms == 0o600)
+        let saved = try String(contentsOf: rdpURL, encoding: .utf8)
+        #expect(saved.contains("full address:s:127.0.0.1:3389"))
+        #expect(!saved.lowercased().contains("password"))
     }
 
     @Test("Zero credential leakage: VNC password never appears in serialized session, metadata, or error logs")

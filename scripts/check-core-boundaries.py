@@ -53,6 +53,7 @@ LONG_LIVED_PROCESS_ALLOWLIST = {
     "Sources/FaberRuntime/Drivers/MobileVideo.swift",  # scrcpy-server stream
     "Sources/FaberDaemonCore/MobileRuntimeCanary.swift",  # disposable AVD/HVD child
     "Sources/FaberCore/FaberUpdateService.swift",  # detached app-swap helper
+    "Sources/FaberDaemonCore/SSHVNCTunnel.swift",  # lifecycle-managed SSH VNC loopback tunnel
 }
 
 # Wave 2 Anti-Regression Gate #6: forbid starter remnants in production Sources/ and core/**/src/.

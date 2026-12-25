@@ -31,7 +31,7 @@ public struct RealMachineRFBEndpoint: Equatable, Hashable, Codable, Sendable {
         host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
     }
 
-    static func canonicalHost(_ raw: String) -> String? {
+    public static func canonicalHost(_ raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, trimmed.count <= 253,
               !trimmed.contains("://"), !trimmed.contains("@"), !trimmed.contains("/"),
@@ -78,7 +78,7 @@ public enum RealMachineRFBError: Error, LocalizedError, Equatable, Sendable {
 
     public var suggestScreenSharingFallback: Bool {
         switch self {
-        case .unsupportedAuthAppleDH, .unsupportedAuthVeNCrypt, .unsupportedAuthOther:
+        case .unsupportedAuthAppleDH:
             return true
         default:
             return false
@@ -94,9 +94,9 @@ public enum RealMachineRFBError: Error, LocalizedError, Equatable, Sendable {
         case .unsupportedAuthAppleDH(let host, let port):
             return "VNC server \(host):\(port) requires Apple Screen Sharing auth (AppleDH/ARD). Enable VNC password auth or use Open in Screen Sharing."
         case .unsupportedAuthVeNCrypt(let host, let port):
-            return "VNC server \(host):\(port) requires VeNCrypt/TLS authentication. Use an SSH tunnel with VncAuth or Open in Screen Sharing."
+            return "VNC server \(host):\(port) requires VeNCrypt/TLS authentication. macOS Screen Sharing often rejects TLS-only VeNCrypt on Linux (gnome-remote-desktop, wayvnc, x11vnc); enable VncAuth over an SSH tunnel or connect via RDP (Windows App)."
         case .unsupportedAuthOther(let code, let host, let port):
-            return "VNC server \(host):\(port) offered unsupported security type (\(code)). Use Open in Screen Sharing."
+            return "VNC server \(host):\(port) offered unsupported security type (\(code)). Enable VncAuth over an SSH tunnel or use a compatible viewer."
         case .ioFailed(let detail):
             return detail
         case .protocolError(let detail):

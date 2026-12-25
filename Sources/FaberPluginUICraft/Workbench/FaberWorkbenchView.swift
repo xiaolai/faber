@@ -282,12 +282,12 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 .contextMenu {
-                    if target.platform == .windows || target.desktop != nil {
-                        Button("Open in Screen Sharing") {
-                            viewModel.sharingDestination = SharingDestination(target, project: viewModel.projectContext)
+                    let sharingTarget = SharingDestination(target, project: viewModel.projectContext)
+                    if sharingTarget != nil || target.platform == .windows || target.platform == .linux || target.desktop != nil {
+                        Button("Open in Screen Sharing…") {
+                            viewModel.sharingDestination = sharingTarget
                         }
-                        .disabled(!target.isRunning || target.isBusy || target.sessionId == nil ||
-                                  viewModel.console(for: target)?.blocksInput == true)
+                        .disabled(sharingTarget == nil || viewModel.console(for: target)?.blocksInput == true)
                         Divider()
                     }
                     Button("Start \(target.displayTitle)") {

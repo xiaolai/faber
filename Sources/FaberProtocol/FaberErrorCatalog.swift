@@ -275,6 +275,85 @@ public enum FaberErrorCatalog {
             )
         }
 
+        // 10b. Remote Desktop / Screen Sharing / VNC / SSH tunnel diagnostics
+        if lower.contains("windows app") && lower.contains("mac app store") {
+            return FaberErrorPresentation(
+                code: "RDP_CLIENT_MISSING",
+                title: "Microsoft Windows App not installed",
+                summary: "Opening RDP sessions requires Microsoft 'Windows App' on macOS.",
+                remediation: "Install Microsoft 'Windows App' from the Mac App Store and retry.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+        if lower.contains("rdp") && lower.contains("3389") && lower.contains("not compatible with macos screen sharing") {
+            return FaberErrorPresentation(
+                code: "RDP_NOT_VNC",
+                title: "Host serves RDP, not VNC",
+                summary: "Remote Desktop (RDP) on :3389 is incompatible with macOS Screen Sharing.",
+                remediation: "Switch Protocol to RDP (Windows App), or enable a VNC server / QEMU VNC display on the host.",
+                commandHint: "\(FaberRuntimeProfile.current.cliName) screen-sharing --machine windows --protocol rdp --ssh-tunnel",
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+        if lower.contains("vencrypt") {
+            return FaberErrorPresentation(
+                code: "RFB_VENCRYPT_UNSUPPORTED",
+                title: "Server requires VeNCrypt/TLS",
+                summary: "macOS Screen Sharing and Workbench RFB frequently reject TLS-only VeNCrypt on Linux.",
+                remediation: "Enable VncAuth bound to 127.0.0.1 over an SSH tunnel, or connect via RDP (Windows App).",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+        if lower.contains("appledh") || lower.contains("apple screen sharing auth") {
+            return FaberErrorPresentation(
+                code: "RFB_APPLEDH_EXTERNAL",
+                title: "Requires macOS Screen Sharing auth",
+                summary: "This server uses Apple Screen Sharing authentication (AppleDH/ARD).",
+                remediation: "Click Open in Screen Sharing for native login, or enable VNC password auth (VncAuth).",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+        if lower.contains("ssh tunnel") {
+            return FaberErrorPresentation(
+                code: "SSH_TUNNEL_FAILED",
+                title: "SSH tunnel failed",
+                summary: firstSentence(of: redacted),
+                remediation: "Confirm key-based SSH login works (ssh -o BatchMode=yes) and the remote port is listening.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: true
+            )
+        }
+        if lower.contains("vnc authentication failed") {
+            return FaberErrorPresentation(
+                code: "RFB_AUTH_FAILED",
+                title: "VNC password rejected",
+                summary: "The remote VNC server rejected the supplied password.",
+                remediation: "Re-enter the VNC password or update the saved Keychain entry.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+        if lower.contains("requires a password (vncauth)") {
+            return FaberErrorPresentation(
+                code: "RFB_AUTH_REQUIRED",
+                title: "VNC password required",
+                summary: "This server requires VncAuth password authentication.",
+                remediation: "Enter the VNC password above and retry.",
+                commandHint: nil,
+                technicalDetails: tech,
+                isSetupIssue: false
+            )
+        }
+
         // 11. Default fallback with scrubbed technical details
         return FaberErrorPresentation(
             code: code.map(String.init) ?? "RUNTIME_ERROR",

@@ -1,6 +1,7 @@
 import FaberPluginHostUI
 import FaberCore
 import FaberConformance
+import FaberDaemonCore
 import FaberProtocol
 import FaberRust
 import Foundation
@@ -245,6 +246,8 @@ extension WorkbenchViewModel {
                 guard action != .keep else { continue }
                 targets[idx].bindSession(session.session)
                 targets[idx].sessionDevice = session.device
+                targets[idx].sessionTransport = session.transport
+                targets[idx].sessionHost = session.host
                 targets[idx].autoInspection = session.autoInspection ?? true
                 if action == .desktop || action == .invalidate {
                     if action == .invalidate { invalidateLinuxScene(at: idx, epoch: session.epoch) }
@@ -273,6 +276,9 @@ extension WorkbenchViewModel {
                 preservingErrors, targets[idx].lastError != nil
             )
             guard plan.detach else { continue }
+            if let oldSession = targets[idx].sessionId {
+                closeSSHTunnel(forSession: oldSession)
+            }
             targets[idx].bindSession(nil)
             if plan.clear_asleep { targets[idx].isAsleep = false }
             if plan.set_offline { targets[idx].statusWord = .offline }
@@ -351,6 +357,7 @@ extension WorkbenchViewModel {
         mediaConsumerTask?.cancel()
         mediaConsumerTask = nil
         daemonClient.stopMediaStreamListener()
+        closeAllSSHTunnels()
     }
 
     private func startMediaConsumerIfNeeded() {
@@ -710,7 +717,10 @@ extension WorkbenchViewModel {
     func connectRealMachineRFB(
         host: String,
         port: Int,
-        ephemeralPassword: String? = nil
+        ephemeralPassword: String? = nil,
+        sshTunnel: SSHPortTunnelLease? = nil,
+        displayHost: String? = nil,
+        displayPort: Int? = nil
     ) async throws -> String {
         let context = projectContext
         let summary = try await daemonClient.connectRealMachineRFB(
@@ -720,8 +730,12 @@ extension WorkbenchViewModel {
             ephemeralPassword: ephemeralPassword
         )
         guard context == projectContext else {
+            sshTunnel?.close()
             _ = try? await daemonClient.stopSession(session: summary.session)
             throw CancellationError()
+        }
+        if let sshTunnel {
+            registerSSHTunnel(sshTunnel, forSession: summary.session)
         }
 
         let captureKind = summary.resolvedCaptureKind
@@ -755,7 +769,15 @@ extension WorkbenchViewModel {
         }
 
         targets[idx].bindSession(summary.session)
-        targets[idx].sessionDevice = summary.device
+        if let displayHost, let displayPort {
+            let formatted = displayHost.contains(":") ? "[\(displayHost)]:\(displayPort)" : "\(displayHost):\(displayPort)"
+            targets[idx].sessionDevice = formatted
+            targets[idx].sessionHost = displayHost
+        } else {
+            targets[idx].sessionDevice = summary.device
+            targets[idx].sessionHost = summary.host ?? host
+        }
+        targets[idx].sessionTransport = summary.transport ?? "tcp-rfb"
         targets[idx].autoInspection = summary.autoInspection ?? false
         if let size = summary.viewport, size.count == 2 {
             targets[idx].viewport = size
@@ -894,6 +916,7 @@ extension WorkbenchViewModel {
                 throw DaemonClientError.invalidResponse("The daemon did not confirm the session stopped.")
             }
             guard let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sid }) else { return }
+            closeSSHTunnel(forSession: sid)
             targets[updatedIdx].bindSession(nil)
             targets[updatedIdx].isAsleep = false
             targets[updatedIdx].isApplying = false

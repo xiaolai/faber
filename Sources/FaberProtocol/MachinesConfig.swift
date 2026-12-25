@@ -368,6 +368,7 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
     public var linuxRemoteKind: LinuxRemoteKind?
     public var webRemoteKind: WebRemoteKind?
     public var vncPort: Int?
+    public var rdpPort: Int?
     public var vncKeychainRef: String?
     public var warmHelperInstalled: Bool
     public var warmHelperStatus: String?
@@ -392,6 +393,7 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         linuxRemoteKind: LinuxRemoteKind? = nil,
         webRemoteKind: WebRemoteKind? = nil,
         vncPort: Int? = nil,
+        rdpPort: Int? = nil,
         vncKeychainRef: String? = nil,
         warmHelperInstalled: Bool = false,
         warmHelperStatus: String? = nil,
@@ -415,6 +417,7 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         self.linuxRemoteKind = linuxRemoteKind
         self.webRemoteKind = webRemoteKind
         self.vncPort = vncPort
+        self.rdpPort = rdpPort
         self.vncKeychainRef = vncKeychainRef
         self.warmHelperInstalled = warmHelperInstalled
         self.warmHelperStatus = warmHelperStatus
@@ -441,6 +444,7 @@ public struct MachineEntry: Codable, Equatable, Hashable, Sendable, Identifiable
         self.linuxRemoteKind = try c.decodeIfPresent(LinuxRemoteKind.self, forKey: .linuxRemoteKind)
         self.webRemoteKind = try c.decodeIfPresent(WebRemoteKind.self, forKey: .webRemoteKind)
         self.vncPort = try c.decodeIfPresent(Int.self, forKey: .vncPort)
+        self.rdpPort = try c.decodeIfPresent(Int.self, forKey: .rdpPort)
         self.vncKeychainRef = try c.decodeIfPresent(String.self, forKey: .vncKeychainRef)
         self.warmHelperInstalled = try c.decodeIfPresent(Bool.self, forKey: .warmHelperInstalled) ?? false
         self.warmHelperStatus = try c.decodeIfPresent(String.self, forKey: .warmHelperStatus)

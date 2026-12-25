@@ -606,6 +606,8 @@ struct TargetLifecycleWorkbenchTests {
         var target = try #require(model.targetState(id: "win"))
         target.bindSession("named")
         target.sessionDevice = "test-arm64"
+        target.sessionTransport = "qemu-rfb"
+        target.sessionHost = "127.0.0.1:2222"
         guard case .guest(_, _, _, .windows, let name, _, _) = SharingDestination(target, project: model.projectContext) else {
             Issue.record("Missing Windows guest")
             return
@@ -613,6 +615,123 @@ struct TargetLifecycleWorkbenchTests {
         #expect(name == "test-arm64")
         target.bindSession(nil)
         #expect(target.sessionDevice == nil)
+        #expect(target.sessionTransport == nil)
+        #expect(target.sessionHost == nil)
+    }
+
+    @Test("Remote lan_ssh Windows/Linux sessions never route to local QEMU openGuest")
+    func remoteLanSSHNeverRoutesToLocalGuest() throws {
+        let manifest = try FaberManifest.parse(yaml: """
+        version: 1
+        project: { id: lan-ssh-sharing, name: LAN SSH Sharing }
+        targets:
+          win: { platform: windows }
+          lin: { platform: linux }
+        """)
+        let vm = WorkbenchViewModel(manifest: manifest, daemonClient: MockTargetLifecycleBridge(),
+                                    userDefaults: makeIsolatedDefaults())
+        let docs = MachinesConfigDocument(
+            platforms: [
+                "windows": MachinePlatformConfig(activeMode: .lanSSH, selectedMachineId: "win-node"),
+                "linux": MachinePlatformConfig(activeMode: .lanSSH, selectedMachineId: "lin-node"),
+            ],
+            machines: [
+                MachineEntry(
+                    id: "win-node",
+                    name: "Win Lab Node",
+                    kind: .lanSSH,
+                    platforms: [.windows],
+                    host: "win-lab.example.invalid",
+                    transport: "ssh",
+                    vncPort: 5905,
+                    rdpPort: 3390
+                ),
+                MachineEntry(
+                    id: "lin-node",
+                    name: "Linux Box",
+                    kind: .lanSSH,
+                    platforms: [.linux],
+                    host: "linux-lab.example.invalid",
+                    transport: "ssh",
+                    vncPort: 5910,
+                    rdpPort: 3389
+                ),
+            ]
+        )
+
+        var win = try #require(vm.targetState(id: "win"))
+        win.bindSession("win-ssh-1")
+        win.sessionTransport = "ssh-win-agent"
+        win.sessionHost = "win-lab.example.invalid"
+        win.sessionDevice = "win11-arm64"
+        guard case .remoteMachine(let wHost, let wVNC, let wRDP, let wID, .windows, let wTunnel, let wTitle) =
+                SharingDestination(win, project: vm.projectContext, machines: docs) else {
+            Issue.record("Remote lan_ssh Windows session must route to .remoteMachine, never .guest")
+            return
+        }
+        #expect(wHost == "win-lab.example.invalid")
+        #expect(wVNC == 5905)
+        #expect(wRDP == 3390)
+        #expect(wID == "win-node")
+        #expect(wTunnel == true)
+        #expect(wTitle == "Win Lab Node")
+
+        var lin = try #require(vm.targetState(id: "lin"))
+        lin.bindSession("linux-ssh-1")
+        lin.sessionTransport = "ssh"
+        lin.sessionHost = "linux-lab.example.invalid"
+        lin.sessionDevice = "linux-lab.example.invalid"
+        guard case .remoteMachine(let lHost, let lVNC, let lRDP, let lID, .linux, let lTunnel, _) =
+                SharingDestination(lin, project: vm.projectContext, machines: docs) else {
+            Issue.record("Remote lan_ssh Linux session must route to .remoteMachine, never .guest")
+            return
+        }
+        #expect(lHost == "linux-lab.example.invalid")
+        #expect(lVNC == 5910)
+        #expect(lRDP == 3389)
+        #expect(lID == "lin-node")
+        #expect(lTunnel == true)
+
+        // Direct tcp-rfb session routes to .remoteMachine without SSH tunnel.
+        var direct = try #require(vm.targetState(id: "win"))
+        direct.bindSession("rfb-1")
+        direct.sessionTransport = "tcp-rfb"
+        direct.sessionHost = "127.0.0.1:5902"
+        direct.sessionDevice = "127.0.0.1:5902"
+        guard case .remoteMachine(let dHost, let dVNC, _, let dID, .windows, let dTunnel, _) =
+                SharingDestination(direct, project: vm.projectContext, machines: docs) else {
+            Issue.record("Direct tcp-rfb session must route to .remoteMachine")
+            return
+        }
+        #expect(dHost == "127.0.0.1")
+        #expect(dVNC == 5902)
+        #expect(dID == nil)
+        #expect(dTunnel == false)
+
+        // Missing transport on local host must NOT slip into local QEMU openGuest.
+        var unknown = try #require(vm.targetState(id: "win"))
+        unknown.bindSession("unknown-1")
+        unknown.sessionHost = "local"
+        unknown.sessionTransport = nil
+        #expect(SharingDestination(unknown, project: vm.projectContext, machines: MachinesConfigDocument.defaultDocument()) == nil)
+    }
+
+    @Test("MachinesConfig persists optional rdpPort alongside vncPort")
+    func rdpPortCodableRoundTrip() throws {
+        let entry = MachineEntry(
+            id: "rdp-win",
+            name: "RDP Windows",
+            kind: .lanSSH,
+            platforms: [.windows],
+            host: "win-rdp.example.invalid",
+            transport: "ssh",
+            vncPort: 5901,
+            rdpPort: 3391
+        )
+        let data = try JSONEncoder().encode(entry)
+        let decoded = try JSONDecoder().decode(MachineEntry.self, from: data)
+        #expect(decoded.vncPort == 5901)
+        #expect(decoded.rdpPort == 3391)
     }
 
     @Test func sharingPortValidation() {
@@ -677,6 +796,8 @@ struct TargetLifecycleWorkbenchTests {
             #expect(SharingDestination(target, project: model.projectContext) == nil)
             target.bindSession("active")
             target.epoch = 42
+            target.sessionTransport = "qemu-rfb"
+            target.sessionHost = "local"
             if let desktop = target.desktop {
                 let destination = try #require(SharingDestination(target, project: model.projectContext))
                 guard case .guest(let selected, let session, let epoch, let platform, let name, _, _) = destination else {

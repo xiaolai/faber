@@ -859,6 +859,9 @@ public struct MachinesRegistry: Equatable, Sendable {
         if let port = entry.vncPort, !(1...65535).contains(port) {
             throw LiveRuntimeError.ioFailed("Invalid vncPort \(port): must be in 1...65535.")
         }
+        if let port = entry.rdpPort, !(1...65535).contains(port) {
+            throw LiveRuntimeError.ioFailed("Invalid rdpPort \(port): must be in 1...65535.")
+        }
         guard !entry.platforms.isEmpty else {
             throw LiveRuntimeError.ioFailed("Machine '\(validID)' must declare at least one platform.")
         }

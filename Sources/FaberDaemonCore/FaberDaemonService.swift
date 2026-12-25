@@ -511,13 +511,22 @@ final class DaemonRouter: Sendable {
     /// The hint only controls unsolicited requests. Explicit inspection still runs.
     func withInspectionPolicy(_ result: JSONValue, session: Session, started: LiveSession? = nil) -> JSONValue {
         guard case .object(var row) = result else { return result }
-        if let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session)),
-           live.metadata["transport"] == RealMachineRFBClient.transportTag {
+        let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session))
+        if let live {
+            if let transport = live.metadata["transport"], !transport.isEmpty {
+                row["transport"] = .string(transport)
+            } else if live.metadata["backend"] == "ssh" {
+                row["transport"] = .string("ssh")
+            }
+            if !live.host.isEmpty {
+                row["host"] = .string(live.host)
+            }
+        }
+        if let live, live.metadata["transport"] == RealMachineRFBClient.transportTag {
             row["autoInspection"] = .bool(false)
             return .object(row)
         }
-        guard session.platform == .linux || session.platform == .windows,
-              let live = started ?? (try? (runtime as? RuntimeSessions)?.nativeGuest(session)) else { return result }
+        guard session.platform == .linux || session.platform == .windows, let live else { return .object(row) }
         row["autoInspection"] = .bool(faber_auto_inspect_v1(live.metadata["transport"] == "qemu-rfb",
             live.metadata["vmPID"] != nil, session.platform == .windows,
             session.platform == .linux && live.metadata["linuxConsoleOnly"] == "1"))

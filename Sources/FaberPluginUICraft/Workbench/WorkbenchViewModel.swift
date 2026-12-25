@@ -1,5 +1,6 @@
 import FaberPluginHostUI
 import FaberCore
+import FaberDaemonCore
 import FaberProtocol
 import FaberRust
 import Foundation
@@ -19,6 +20,26 @@ final class WorkbenchViewModel {
     var projectGeneration = UUID()
     @ObservationIgnored var capabilityTicket = UUID()
     @ObservationIgnored var syncTicket = UUID()
+    @ObservationIgnored var activeSSHTunnels: [String: SSHPortTunnelLease] = [:]
+
+    func registerSSHTunnel(_ lease: SSHPortTunnelLease, forSession sessionId: String) {
+        if let existing = activeSSHTunnels.removeValue(forKey: sessionId), existing !== lease {
+            existing.close()
+        }
+        activeSSHTunnels[sessionId] = lease
+    }
+
+    func closeSSHTunnel(forSession sessionId: String) {
+        activeSSHTunnels.removeValue(forKey: sessionId)?.close()
+    }
+
+    func closeAllSSHTunnels() {
+        let leases = Array(activeSSHTunnels.values)
+        activeSSHTunnels.removeAll()
+        for lease in leases {
+            lease.close()
+        }
+    }
     struct ProjectContext: Equatable {
         let generation: UUID
         let url: URL?
