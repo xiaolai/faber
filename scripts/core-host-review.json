@@ -1157,7 +1157,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
     "role": "presentation",
-    "sha256": "59746a3ca9f6e385873b10e428f5c94c62c0b699576ac61501454d0a2fa55ffd"
+    "sha256": "7d7697507edff40257b59aa12e0c33410c0f48d0aeb64e3ef867ab5733490c7c"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1177,7 +1177,7 @@
   "Sources/FaberPluginUICraft/Workbench/CompareStageView.swift": {
     "reason": "Places the console overlay over each comparison surface. Deduplicates target.lastError so offline cards and banners never render the same error twice.",
     "role": "presentation",
-    "sha256": "897552ef6c8ae796892a5e95a03d645a7ea5279321bfc2253478439a3cb63245"
+    "sha256": "3140ed3e0b5379359e90736962175f50afb9e94469a399143bd2a60aa11d8602"
   },
   "Sources/FaberPluginUICraft/Workbench/ConsolePresentation.swift": {
     "reason": "Supplies editor facts to Rust, dispatches commands, and holds visible draft and decoded frames.",
@@ -1197,12 +1197,12 @@
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
     "reason": "Displays sidebar/stage; passes isRemote + effectiveStatusWord to TargetReadinessBadge and renders foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "382d3add6ad95567294941620524262a13dec6889aad9fb6d641d9fc9f34c078"
+    "sha256": "81b5286697a2b8ea764965ffedbfbabac91627a8eaf2d5d82e6a3c842a0b7530"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Focus tile & uniform-width peer filmstrip bound to effectiveStatusWord/fallback thumbnails, plus foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "9ffd0573ca1341a984426342c7cc2084c312189bc1c49c3f56c599b453ff0e0a"
+    "sha256": "379a7ec142b2a7e60f4a9ded85802df658ed00a1b7156da09b2303d81c4bc24b"
   },
   "Sources/FaberPluginUICraft/Workbench/HIGAtlasWindowView.swift": {
     "reason": "Filters visible columns, renders guidance and presents confirmation. HostPolicy selects native constructs and the shared editor supplies adoption changes.",
@@ -1242,7 +1242,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription on refresh, fresh-frame error auto-clear, and declared-app mismatch guard (#3213).",
     "role": "adapter",
-    "sha256": "222f3ec89d900f1026a7a24b795dde1253886ef0d5902ac86d861847abe3d68d"
+    "sha256": "6cce03015f55835b3cbf79d30c440158be5c8db7a148edf1d4b9d761fb33086f"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
@@ -1252,7 +1252,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchModels.swift": {
     "reason": "SwiftUI view data tracking appMismatchMessage reset on session bind (#3213).",
     "role": "presentation",
-    "sha256": "e5968a95efc10ba7d8dac019bc5411d9ababb5e76a932ce5640cd4b5a91afcb7"
+    "sha256": "5c1d895494fe7c11d06b5030084560ff44de083ad7ae06c1850c7d8620812317"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchPinCoordinator.swift": {
     "reason": "Forwards semantic pin requests only while the visible surface accepts them. Guards optional manifest before assembling pin records.",
@@ -1372,7 +1372,7 @@
   "Sources/FaberProtocol/FaberErrorCatalog.swift": {
     "reason": "Plain-English error catalog surfacing guest subcommand/stderr, word-boundary probe matching, and wrong-app mismatch presentation (#3213).",
     "role": "presentation",
-    "sha256": "1413ba38dc61fbcd1bc32fdd5f2b502ec7c931f4aca3531ed4ea2c852ce76ddc"
+    "sha256": "bfaf5df1583bcd40b15ebec5bebdafa76030e53a3a48237ecbf79507d14d9af9"
   },
   "Sources/FaberProtocol/FaberErrorLog.swift": {
     "reason": "File locking, JSONL and timestamp codecs, native file rotation and reads. Rust supplies duration, rotation, ordering, filtering and stderr bounds.",

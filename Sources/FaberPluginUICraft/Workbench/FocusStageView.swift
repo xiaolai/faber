@@ -452,6 +452,7 @@ struct DaemonErrorBannerView: View {
 /// Subtle banner surfaced when `faberd` has live sessions belonging to a different project manifest.
 struct ForeignProjectSessionsBannerView: View {
     @Bindable var viewModel: WorkbenchViewModel
+    var onSwitchProject: ((URL) -> Void)? = nil
 
     var body: some View {
         if let text = viewModel.foreignProjectSessionsBannerText() {
@@ -465,10 +466,12 @@ struct ForeignProjectSessionsBannerView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(WorkbenchMetrics.compactLineLimit)
                 Spacer(minLength: 0)
-                if distinctPaths.count == 1, let targetPath = distinctPaths.first, viewModel.canReplaceReview {
+                if distinctPaths.count == 1,
+                   let targetPath = distinctPaths.first,
+                   let onSwitchProject,
+                   viewModel.canReplaceReview {
                     Button("Switch") {
-                        viewModel.loadProject(at: URL(fileURLWithPath: targetPath))
-                        Task { await viewModel.connectAndSyncWithDaemon() }
+                        onSwitchProject(URL(fileURLWithPath: targetPath))
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.mini)

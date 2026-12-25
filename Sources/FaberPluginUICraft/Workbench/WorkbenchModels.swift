@@ -309,6 +309,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
             sessionTransport = nil
             sessionHost = nil
             autoInspection = true
+            appMismatchMessage = nil
         }
         if mask.clear_media {
             mediaTicket = nil

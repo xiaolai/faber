@@ -284,12 +284,14 @@ extension WorkbenchViewModel {
                 || session.transport == "ssh"
                 || session.session.hasPrefix("linux-ssh-")
         )
+        let canonicalPath = session.manifestPath.map { Self.canonicalManifestURL($0).path }
+        let expectedCanonical = sessionManifestURL.map { Self.canonicalManifestURL($0.path) }
         return WorkbenchWorkflow.matches(
             platform: session.resolvedPlatform == target.platform,
             desktop: treatAsBareMetal ? nil : target.desktop,
             device: session.device,
-            path: session.manifestPath,
-            expected: sessionManifestURL,
+            path: canonicalPath,
+            expected: expectedCanonical,
             sameSession: target.sessionId == session.session
         )
     }
@@ -394,8 +396,13 @@ extension WorkbenchViewModel {
     }
 
     func stopAllForeignSessions() async {
+        let context = projectContext
         let ids = foreignProjectSessions.map(\.session)
         for id in ids {
+            guard context == projectContext,
+                  foreignProjectSessions.contains(where: { $0.session == id }) else {
+                break
+            }
             await stopForeignSession(id)
         }
     }
@@ -498,9 +505,10 @@ extension WorkbenchViewModel {
         let lower = error.lowercased()
         if lower.hasPrefix("expected ") && lower.contains("captured desktop shows") { return false }
         if let mediaError, error == mediaError { return true }
-        return lower.contains("desktop guest command failed")
-            || lower.contains("could not execute desktop guest")
-            || lower.contains("media frame capture failed")
+        if lower.contains("desktop guest command failed") || lower.contains("could not execute desktop guest") {
+            return lower.contains("[capture]") || lower.contains("guest capture command")
+        }
+        return lower.contains("media frame capture failed")
             || lower.contains("media socket disconnected")
             || lower.contains("media subscription failed")
     }

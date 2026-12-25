@@ -444,7 +444,13 @@ public enum FaberErrorCatalog {
     }
 
     private static func extractGuestStderrSnippet(from message: String) -> String? {
-        guard let marker = message.range(of: "): ") else { return nil }
+        let searchRange: Range<String.Index>
+        if let exitMarker = message.range(of: "(exit ") {
+            searchRange = exitMarker.upperBound..<message.endIndex
+        } else {
+            searchRange = message.startIndex..<message.endIndex
+        }
+        guard let marker = message.range(of: "): ", range: searchRange) else { return nil }
         let snippet = message[marker.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !snippet.isEmpty else { return nil }
         return String(snippet.prefix(240))

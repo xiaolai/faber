@@ -451,7 +451,16 @@ struct FaberMainWindowView: View {
                 } else {
                     FaberWorkbenchStageView(
                         viewModel: workbenchViewModel,
-                        makeArtifactsLens: makeArtifactsLens
+                        makeArtifactsLens: makeArtifactsLens,
+                        onSwitchProject: { url in
+                            applyWorkbenchProjectSwitch(
+                                url: url,
+                                workspace: nil,
+                                lens: nil,
+                                requestSeq: nil,
+                                fromExternal: false
+                            )
+                        }
                     )
                 }
             case .designAtlas:

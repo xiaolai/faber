@@ -470,6 +470,7 @@ struct FaberWorkbenchSidebarView: View {
 struct FaberWorkbenchStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
     var makeArtifactsLens: ((URL?) -> AnyView)? = nil
+    var onSwitchProject: ((URL) -> Void)? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
@@ -481,7 +482,7 @@ struct FaberWorkbenchStageView: View {
                         .padding(.top, WorkbenchMetrics.spaceMD)
                 }
                 if !viewModel.foreignProjectSessions.isEmpty {
-                    ForeignProjectSessionsBannerView(viewModel: viewModel)
+                    ForeignProjectSessionsBannerView(viewModel: viewModel, onSwitchProject: onSwitchProject)
                         .padding(.horizontal, WorkbenchMetrics.spaceLG)
                         .padding(.top, WorkbenchMetrics.spaceSM)
                 }

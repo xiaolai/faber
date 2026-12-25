@@ -138,10 +138,11 @@ private struct CompareColumn: View {
             }
         )
 
+        let statusWord = viewModel.effectiveStatusWord(for: target)
         return VStack(spacing: 0) {
             HStack(spacing: WorkbenchMetrics.spaceXS) {
                 Circle()
-                    .fill(target.statusWord.badgeColor)
+                    .fill(statusWord.badgeColor)
                     .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
                 Text(viewModel.quietTileHeader(for: target.id))
                     .font(.caption.weight(.semibold))
@@ -193,7 +194,7 @@ private struct CompareColumn: View {
                 targetTitle: target.displayTitle,
                 frame: target.lastGoodFrame,
                 fallbackImage: fallbackImage,
-                statusWord: target.statusWord,
+                statusWord: statusWord,
                 scaleMode: viewModel.scaleMode,
                 overlayMode: viewModel.inspectionOverlay,
                 isApplying: target.isApplying,

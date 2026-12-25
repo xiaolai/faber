@@ -385,6 +385,12 @@ struct FilmstripAndErrorUXTests {
         #expect(wrapped.summary.contains("capture"))
         #expect(wrapped.summary.contains("Timed out reading screen"))
 
+        let rpcWrapped = FaberErrorCatalog.describe(
+            "faberd RPC error (-32003): Desktop guest command failed [capture] (exit 1): Access denied",
+            platform: .windows
+        )
+        #expect(rpcWrapped.summary == "capture failed (exit 1): Access denied")
+
         let bridge = FilmstripTestDaemonBridge()
         let (vm, manifestURL, cleanup) = try makeViewModel(yaml: multiPlatformYAML(), bridge: bridge)
         defer { cleanup() }
@@ -401,6 +407,15 @@ struct FilmstripAndErrorUXTests {
         let win = try #require(vm.targetState(id: "windows"))
         #expect(win.lastError == nil)
         #expect(win.statusWord == .sampled)
+
+        // Unrelated non-capture guest error ([input]) survives a fresh frame.
+        if let idx = vm.targets.firstIndex(where: { $0.id == "windows" }) {
+            vm.targets[idx].lastError = "Desktop guest command failed [input] (exit 1): Focus lost"
+            vm.targets[idx].statusWord = .issues
+        }
+        vm.ingestMediaFrame(try makeFrame(sessionId: "s-win", generation: 1, seq: 3))
+        #expect(vm.targetState(id: "windows")?.lastError?.contains("[input]") == true)
+        #expect(vm.targetState(id: "windows")?.statusWord == .issues)
     }
 
     // MARK: - Bug D: Linux bare_metal_ssh Labeling
@@ -575,5 +590,13 @@ struct FilmstripAndErrorUXTests {
         #expect(vm.targetState(id: "windows")?.appMismatchMessage == nil)
         #expect(vm.targetState(id: "windows")?.lastError == nil)
         #expect(vm.targetState(id: "windows")?.statusWord == .sampled)
+
+        // Session replacement clears stale appMismatchMessage even when lastError != mediaError.
+        vm.updateObservation(wrongObs, for: "windows")
+        #expect(vm.targetState(id: "windows")?.appMismatchMessage != nil)
+        if let idx = vm.targets.firstIndex(where: { $0.id == "windows" }) {
+            vm.targets[idx].bindSession("s-win-2")
+        }
+        #expect(vm.targetState(id: "windows")?.appMismatchMessage == nil)
     }
 }
