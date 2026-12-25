@@ -320,11 +320,11 @@ extension OrthogonalCommands {
 
     static func actExitCode(receipt: ActReceipt, request: ActRequest) -> Int32 {
         if receipt.outcome(for: request) != .failed { return 0 }
-        // Only override settle == .timeout when --then-inspect actually returned a linked
-        // post-action observation and effect was verified without failing --expect-route.
+        // Only override settle == .timeout on native targets when --then-inspect actually
+        // returned a linked post-action observation and verified effect without failing --expect-route.
         let linked = receipt.session == request.session && receipt.epoch == request.epoch
             && receipt.snapshot == request.snapshot && receipt.actionId == request.actionId
-            && (receipt.observation.map { $0.session == receipt.session && $0.epoch == receipt.epoch } ?? false)
+            && (receipt.observation.map { $0.session == receipt.session && $0.epoch == receipt.epoch && $0.platform != .web } ?? false)
         if request.thenInspect == true && linked && receipt.dispatch == .sent && receipt.effect == .verified {
             return 0
         }

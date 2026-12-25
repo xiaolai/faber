@@ -667,7 +667,16 @@ final class NativeObservations: Sendable {
                     timeoutMs: request.timeoutMs, mode: request.mode), live: live)
                 if dispatch == .sent {
                     let routeChanged = sample.routeObserved.map { !$0.isEmpty && $0 != previous.routeObserved } ?? false
+                    func isClockTick(_ old: InspectNode, _ now: InspectNode) -> Bool {
+                        guard !old.interactive, !now.interactive,
+                              old.role == now.role, old.nativeId == now.nativeId,
+                              old.enabled == now.enabled, old.visible == now.visible, old.toggleState == now.toggleState,
+                              old.bounds == now.bounds, old.name != now.name else { return false }
+                        let timePattern = #/^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*$/#
+                        return old.name.wholeMatch(of: timePattern) != nil && now.name.wholeMatch(of: timePattern) != nil
+                    }
                     func meaningfulDiff(_ old: InspectNode, _ now: InspectNode) -> Bool {
+                        if isClockTick(old, now) { return false }
                         if old.role != now.role || old.name != now.name || old.nativeId != now.nativeId
                             || old.enabled != now.enabled || old.visible != now.visible || old.toggleState != now.toggleState {
                             return true
@@ -697,11 +706,12 @@ final class NativeObservations: Sendable {
                             return meaningfulDiff(old, now)
                         }
                     }
+                    let settledStable = sample.stable && request.mode != "fast"
                     if let expected = request.expect?.route {
                         if let observed = sample.routeObserved {
                             effect = (observed == expected) ? .verified : .failed
                         }
-                    } else if routeChanged || (sample.stable && nodesChanged) {
+                    } else if routeChanged || (settledStable && nodesChanged) {
                         effect = .verified
                     }
                 }

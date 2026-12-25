@@ -219,6 +219,18 @@ struct DesktopObservationTests {
             #expect(error.localizedDescription.contains("foreground app"))
         }
 
+        let outsideWindow = Guest([
+            .init(exitCode: 127, stdoutString: "", stderrString: "command not found"),
+            .init(exitCode: 76, stdoutString: "", stderrString: "outside_window"),
+        ])
+        let boundsDriver = DesktopObservationDriver(executor: outsideWindow)
+        do {
+            try boundsDriver.send(.tap(x: 900, y: 900, target: nil), session: remote)
+            Issue.record("Expected outside-window tap refusal")
+        } catch {
+            #expect(error.localizedDescription.contains("outside target app window"))
+        }
+
         let failedGuest = Guest([.init(exitCode: 1, stdoutString: "", stderrString: "foreground mismatch")])
         let noReplayDriver = DesktopObservationDriver(executor: failedGuest)
         #expect(throws: LiveRuntimeError.self) {

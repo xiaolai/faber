@@ -289,10 +289,31 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                         let cliclickCmd = ([localClick.executable] + localClick.arguments)
                             .map(SSHCommandBuilder.shellQuote)
                             .joined(separator: " ")
-                        let needle = SSHCommandBuilder.shellQuote("=\"\(safeBundle)\"")
+                        let needle = SSHCommandBuilder.shellQuote("bundleID=\"\(safeBundle)\"")
+                        var boundsCheck = ""
+                        if case .tap(let tx?, let ty?, _) = try scaled(mappedAction, by: 1) {
+                            let swiftBoundsCheck = """
+                            import AppKit, CoreGraphics, Foundation
+                            let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"] ?? ""
+                            let tx = Double(ProcessInfo.processInfo.environment["FABER_TAP_X"] ?? "") ?? -1
+                            let ty = Double(ProcessInfo.processInfo.environment["FABER_TAP_Y"] ?? "") ?? -1
+                            let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bid).map(\\.processIdentifier))
+                            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { exit(76) }
+                            let inside = list.contains { info in
+                                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
+                                      let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
+                                      let b = info[kCGWindowBounds as String] as? [String: Double],
+                                      let x = b["X"], let y = b["Y"], let w = b["Width"], let h = b["Height"], w > 10, h > 10 else { return false }
+                                return tx >= x && tx <= x + w && ty >= y && ty <= y + h
+                            }
+                            exit(inside ? 0 : 76)
+                            """
+                            boundsCheck = "FABER_TARGET_BUNDLE_ID=\(SSHCommandBuilder.shellQuote(safeBundle)) FABER_TAP_X=\(tx) FABER_TAP_Y=\(ty) /usr/bin/swift -e \(SSHCommandBuilder.shellQuote(swiftBoundsCheck)) || exit 76; "
+                        }
                         let guardScript = "front=\"$(/usr/bin/lsappinfo front 2>/dev/null)\" || exit 75; "
                             + "bid_line=\"$(/usr/bin/lsappinfo info -only bundleid \"$front\" 2>/dev/null)\" || exit 75; "
                             + "case \"$bid_line\" in *\(needle)*) ;; *) echo 'foreground_mismatch' >&2; exit 75 ;; esac; "
+                            + boundsCheck
                             + "exec \(cliclickCmd)"
                         fallback = try SSHCommandBuilder.wrap(
                             RuntimeCommandSpec(executable: "/bin/sh", arguments: ["-c", guardScript]),
@@ -314,6 +335,9 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                         dpiCache.invalidate(sessionId: session.sessionId)
                         if fbOutput.exitCode == 75 {
                             throw LiveRuntimeError.ioFailed("macOS remote input fallback refused: foreground app did not match target bundle.")
+                        }
+                        if fbOutput.exitCode == 76 {
+                            throw LiveRuntimeError.ioFailed("macOS remote input fallback refused: tap coordinates fall outside target app window.")
                         }
                         throw LiveRuntimeError.ioFailed("macOS remote input fallback failed (exit \(fbOutput.exitCode)). Check cliclick and permissions.")
                     }

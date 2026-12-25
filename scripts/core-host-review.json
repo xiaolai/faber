@@ -102,7 +102,7 @@
   "Sources/FaberCLI/InteractCommands.swift": {
     "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission. Passes explicit statelessFallback write owner and delivery label when faberd socket is offline. Forward --manifest on app route and exit 0 when act dispatches and post-action inspect verifies change without failing --expect-route (#3232).",
     "role": "adapter",
-    "sha256": "ed0a0778572aa82ce44171bd744e44ae879e53cab94d183cabf31801ed8b009c"
+    "sha256": "59abba043e1aeaf8eed1048131510fd6fb6b7537768a2d5f6b0e15d57123d5e6"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -542,7 +542,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "dea6f73ce978dc09293a294f60fb0d7966e29220633520c62f1b23ed189b4a47"
+    "sha256": "48453e9a982abde57e9d6bb852f17b3665d92999e999a4c7e3808780a1892d81"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1615,9 +1615,9 @@
     "sha256": "669233932448a44c53df2a5e95f3913ada57863f3dfd1869efb3ec177391dc80"
   },
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
-    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182).",
+    "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232).",
     "role": "adapter",
-    "sha256": "479b0817cda1cfc7fba538f2be2a9cc322f9f394071ffaaca5afef0e24940b17"
+    "sha256": "9f07c1416ee2962b38d18880d541653a008638753aae849793ae96740567099b"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
@@ -1697,7 +1697,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219). Fall back once to MacOSLiveAdapter cliclick only when remote faber-macos-guest is missing/non-executable (exit 126/127) (#3232).",
     "role": "adapter",
-    "sha256": "f7ec1c7e1d940495d2b904d3baaec042a2ab37f6c1698b32d899ba300360965d"
+    "sha256": "d72ac67fa08fc2909c402368eb7756def02ee80665898a6da1e3c9f79e3367b8"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1757,7 +1757,7 @@
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter. Compare act --then-inspect against unfiltered baseline nodes when no expected route is given (#3232).",
     "role": "adapter",
-    "sha256": "166228f2ea780bdbb161c8345b2ada888d703d2b15e3acd2b7540cc5a63f70e7"
+    "sha256": "da3b1397ae7b4ff35f65154a21291a0aa91cf940630b8b9ffed6aae51f549921"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
     "reason": "Canonicalizes liveSessionsFileURL to state/live-sessions.json alongside vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath.",

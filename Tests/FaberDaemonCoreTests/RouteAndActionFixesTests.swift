@@ -170,7 +170,7 @@ struct RouteAndActionFixesTests {
     }
 
     @Test("DaemonRouter classifies Android unsupported intents and device states as non-retryable UNSUPPORTED")
-    func androidErrorClassification() {
+    func androidErrorClassification() throws {
         let intentErr = DaemonRouter.classifyLiveRuntimeError(
             .commandFailed(
                 command: "adb shell am start",
@@ -209,6 +209,48 @@ struct RouteAndActionFixesTests {
             #expect(data["retryable"] == .bool(false))
         } else {
             Issue.record("Expected INVALID_PARAMS error data")
+        }
+
+        struct StubExecutor: RuntimeCommandExecutor {
+            let handler: @Sendable (RuntimeCommandSpec) -> RuntimeCommandOutput
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput { handler(spec) }
+        }
+        // Verify the production AndroidLiveAdapter.navigate path rejects exit-0 unresolved Intent output.
+        let androidMock = StubExecutor { spec in
+            if spec.arguments.contains("devices") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554\tdevice\n")
+            }
+            if spec.arguments.contains("am") {
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdoutString: "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=claviger://vault }\n"
+                )
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let androidAdapter = AndroidLiveAdapter(executor: androidMock)
+        let route = RouteDefinition(id: "vault", title: "Vault", group: "Primary", deepLink: "claviger://vault", fixtures: [], platforms: [.android])
+        let androidSession = LiveSession(
+            sessionId: "android-intent-test",
+            platform: .android,
+            device: "emulator-5554",
+            posture: .phone,
+            host: "local",
+            status: "running",
+            startedAt: ""
+        )
+        do {
+            _ = try androidAdapter.navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: androidSession)
+            Issue.record("Expected AndroidLiveAdapter.navigate to fail closed on exit-0 unable to resolve Intent")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            #expect(classified.code == -32602)
+            if case .object(let data)? = classified.data {
+                #expect(data["code"] == .string("UNSUPPORTED"))
+                #expect(data["retryable"] == .bool(false))
+            } else {
+                Issue.record("Expected UNSUPPORTED error data from AndroidLiveAdapter.navigate failure")
+            }
         }
     }
 }

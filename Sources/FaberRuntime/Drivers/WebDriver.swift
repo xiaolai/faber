@@ -416,6 +416,8 @@ public actor WebDriver: SurfaceDriver {
         sessions[request.session] = session
         let observed = Self.route(from: page.href)
         let expected = request.expect?.route
+        let probeTree = try? AXNormalizer.normalize(probe.nodes)
+        let probeRoute = Self.route(from: probe.href)
         var effect: ActReceipt.Effect = switch BrowserRuntime.result(expected: expected != nil,
             observed: observed != nil, same: observed == expected) {
         case .verified: .verified
@@ -430,9 +432,14 @@ public actor WebDriver: SurfaceDriver {
                     session: request.session, epoch: session.epoch, som: false, timeoutMs: request.timeoutMs
                 ))
             } catch { throw unknown }
-            if expected == nil, let observation,
-               observation.nodes != binding.unfilteredNodes || observation.routeObserved != Self.route(from: probe.href) {
-                effect = .verified
+            if expected == nil, let observation {
+                let routeChanged = observation.routeObserved.map { !$0.isEmpty && $0 != probeRoute } ?? false
+                let nodesChanged = probeTree.map { observation.nodes != $0 } ?? false
+                if routeChanged || (observation.settle == .stable && nodesChanged) {
+                    effect = .verified
+                } else {
+                    effect = .unverified
+                }
             }
         }
         let receipt = try ActReceipt(

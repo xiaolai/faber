@@ -67,6 +67,18 @@ struct RouteAndActionCLIFixesTests {
         )
         #expect(OrthogonalCommands.actExitCode(receipt: verifiedWithoutObs, request: request) == 1)
 
+        let webObs = try InspectObservation(
+            session: "s1", epoch: 1, snapshot: "p2", revision: 2, platform: .web,
+            routeObserved: "vault",
+            frame: .init(clean: .init(image: "/tmp/a.png", px: [100, 100]), unit: .csspx, toPx: [1, 0, 0, 1, 0, 0], captureKind: .continuousVideo),
+            nodes: [], consistency: .instrumented, settle: .timeout
+        )
+        let webTimeout = try ActReceipt(
+            session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
+            dispatch: .sent, effect: .verified, settle: .timeout, observation: webObs
+        )
+        #expect(OrthogonalCommands.actExitCode(receipt: webTimeout, request: request) == 1)
+
         let failedReceipt = try ActReceipt(
             session: "s1", epoch: 1, snapshot: "p1", actionId: "a1",
             dispatch: .sent, effect: .failed, settle: .stable, observation: obs

@@ -410,5 +410,19 @@ struct NativeObservationTests {
         let jitter = try h.tap(jitterBefore, id: "jitter-tap", thenInspect: true)
         #expect(jitter.dispatch == .sent)
         #expect(jitter.effect == .unverified)
+
+        // Mismatched --expect-route must fail even when the AX tree genuinely changes.
+        h.driver.update(session.session) { $0.shiftOnSend = 12 }
+        let mismatchBefore = try h.inspect(session, interactive: true)
+        let mismatchReq = try ActRequest(
+            session: mismatchBefore.session, epoch: mismatchBefore.epoch,
+            snapshot: mismatchBefore.snapshot, actionId: "mismatch-tap",
+            action: .init(op: .tap, ref: "@e2"),
+            expect: .init(route: "expected-other"), timeoutMs: 5_000, thenInspect: true
+        )
+        // With no observed route marker, expected route stays unverified (never falsely verified by tree shift).
+        let mismatchReceipt = try h.router.handle("act", JSONValue(encoding: mismatchReq)).decode(ActReceipt.self)
+        #expect(mismatchReceipt.dispatch == .sent)
+        #expect(mismatchReceipt.effect == .unverified)
     }
 }
