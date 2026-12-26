@@ -16,7 +16,7 @@
   },
   "spacingBinding": {
     "file": "Sources/FaberPluginIconStudio/UI/ExportSheetView.swift",
-    "line": 152,
+    "line": 153,
     "symbol": "StudioMetrics.spaceXS",
     "defaultPoints": 4,
     "allowedPoints": [4, 8, 12],

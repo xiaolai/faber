@@ -414,7 +414,7 @@ struct DynamicShellAndPluginTests {
         // Open project while a synthetic secondary lens is active: falls back to current core lens ("compare").
         uiCraft.viewModel.activeLens = .compare
         shellState.selectLens("mock-tool")
-        try WorkbenchStateStore.withProfileStateOverride(stateURL) {
+        WorkbenchStateStore.withProfileStateOverride(stateURL) {
             uiCraft.applyProjectSwitch(
                 url: manifestURL,
                 workspace: nil,
@@ -436,7 +436,7 @@ struct DynamicShellAndPluginTests {
 
         // Supported secondary lens ("icon") persists unchanged.
         shellState.selectLens("icon")
-        try WorkbenchStateStore.withProfileStateOverride(stateURL) {
+        WorkbenchStateStore.withProfileStateOverride(stateURL) {
             uiCraft.applyProjectSwitch(
                 url: manifestURL,
                 workspace: nil,
@@ -494,12 +494,12 @@ struct DynamicShellAndPluginTests {
         #expect(decoded.width == 512)
         #expect(decoded.height == 512)
 
-        // Blank unsupported SVG must be rejected rather than returning a transparent tile.
+        // Blank SVG with no painted pixels must be rejected rather than returning a transparent tile.
         let blankSVG = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d3-blank-\(UUID().uuidString).svg")
         defer { try? FileManager.default.removeItem(at: blankSVG) }
         try Data("""
         <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
-          <rect x="8" y="8" width="48" height="48" fill="not-a-color"/>
+          <rect x="8" y="8" width="48" height="48" fill="none"/>
         </svg>
         """.utf8).write(to: blankSVG)
         #expect(IconComparisonBoard.decodeImage(from: blankSVG) == nil)
