@@ -1252,7 +1252,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
     "role": "adapter",
-    "sha256": "040123a340292fbd795d42a2afd2a5afe72f440f7f8c290e7637a5920a28b75a"
+    "sha256": "46733ca5e0f8e4bca42bc9822276b56e2c9c33ebdd385e2639ec57a06ed7c2ed"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
@@ -1282,7 +1282,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
     "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "8e38cd285e0787b10ddc093a037aaf9529d048172037a6fd2bb4042bc3d64c02"
+    "sha256": "ea220101fbdf7c2067134db0c096abb1655cc32539ab27bf4b8ff9e1bfbbf7d3"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",

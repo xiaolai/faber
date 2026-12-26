@@ -1140,6 +1140,15 @@ extension WorkbenchViewModel {
         }
     }
 
+    private func invalidateTargetAfterCheckpoint(at idx: Int) {
+        let minNextEpoch = max(targets[idx].epoch, targets[idx].frameGeneration) + 1
+        targets[idx].applyReset([.media, .observations, .settings])
+        // Advance the minimum accepted epoch/generation so queued pre-checkpoint frames
+        // can never repopulate lastGoodFrame after a failed or succeeded checkpoint transition.
+        targets[idx].epoch = minNextEpoch
+        targets[idx].frameGeneration = minNextEpoch
+    }
+
     func restoreTarget(_ targetId: String) async {
         guard let initialIdx = targets.firstIndex(where: { $0.id == targetId }),
               let sessionId = targets[initialIdx].sessionId,
@@ -1151,14 +1160,12 @@ extension WorkbenchViewModel {
             guard context == projectContext,
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             recordLedgerEntry(kind: "target.restore", verdict: ok ? "OK" : "FAIL", detail: title)
-            // Restoring advances the guest epoch and ends media before invoking the driver,
-            // so stale frames/observations/audits must be cleared on both success and failure.
-            targets[updatedIdx].applyReset([.media, .observations, .settings])
+            invalidateTargetAfterCheckpoint(at: updatedIdx)
             syncHealthLiveContext()
-            await refreshSessionsFromDaemon(preservingErrors: true)
+            let refreshed = await refreshSessionsFromDaemon(preservingErrors: true)
+            guard context == projectContext, refreshed else { return }
             if ok {
-                if context == projectContext,
-                   let live = targetState(id: targetId),
+                if let live = targetState(id: targetId),
                    live.sessionId == sessionId,
                    !live.isAsleep,
                    live.mediaTicket == nil {
@@ -1170,9 +1177,10 @@ extension WorkbenchViewModel {
         } catch {
             guard context == projectContext else { return }
             if let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) {
-                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                invalidateTargetAfterCheckpoint(at: updatedIdx)
                 syncHealthLiveContext()
-                await refreshSessionsFromDaemon(preservingErrors: true)
+                _ = await refreshSessionsFromDaemon(preservingErrors: true)
+                guard context == projectContext else { return }
             }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
@@ -1190,24 +1198,26 @@ extension WorkbenchViewModel {
             let ok = try await daemonClient.suspendTarget(session: sessionId)
             guard context == projectContext,
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
-            targets[updatedIdx].mediaTicket = nil
             if ok {
+                targets[updatedIdx].mediaTicket = nil
                 targets[updatedIdx].isAsleep = true
                 targets[updatedIdx].statusWord = .asleep
                 syncHealthLiveContext()
             } else {
-                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                invalidateTargetAfterCheckpoint(at: updatedIdx)
                 syncHealthLiveContext()
-                await refreshSessionsFromDaemon(preservingErrors: true)
+                _ = await refreshSessionsFromDaemon(preservingErrors: true)
+                guard context == projectContext else { return }
                 daemonError = "Suspend failed for \(title)."
             }
             recordLedgerEntry(kind: "target.suspend", verdict: ok ? "OK" : "FAIL", detail: title)
         } catch {
             guard context == projectContext else { return }
             if let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) {
-                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                invalidateTargetAfterCheckpoint(at: updatedIdx)
                 syncHealthLiveContext()
-                await refreshSessionsFromDaemon(preservingErrors: true)
+                _ = await refreshSessionsFromDaemon(preservingErrors: true)
+                guard context == projectContext else { return }
             }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
@@ -1227,12 +1237,11 @@ extension WorkbenchViewModel {
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             if ok {
                 targets[updatedIdx].isAsleep = false
-                // Reset pre-suspension frame, observations, and audits because suspension advances the epoch.
-                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                invalidateTargetAfterCheckpoint(at: updatedIdx)
                 syncHealthLiveContext()
-                await refreshSessionsFromDaemon(preservingErrors: true)
-                if context == projectContext,
-                   let live = targetState(id: targetId),
+                _ = await refreshSessionsFromDaemon(preservingErrors: true)
+                guard context == projectContext else { return }
+                if let live = targetState(id: targetId),
                    live.sessionId == sessionId,
                    !live.isAsleep,
                    live.mediaTicket == nil {

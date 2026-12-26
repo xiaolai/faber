@@ -370,6 +370,21 @@ struct Wave2UITruthTests {
         #expect(updated.evidenceStatus == "BASELINE_SAVED")
         #expect(updated.beforeImagePath == receipt.baseline.imagePath)
 
+        // Distinct scenario IDs whose lossy slug collides must produce distinct baseline files.
+        let cellDot = ReviewScenarioCell(
+            id: "cell-dot", targetId: "web", platform: .web, screenId: "home", screenTitle: "Home",
+            scenarioName: "home.empty", appearance: .light, afterImagePath: candidatePNG.path,
+            passed: false, evidenceStatus: "INCOMPARABLE"
+        )
+        let cellFlat = ReviewScenarioCell(
+            id: "cell-flat", targetId: "web", platform: .web, screenId: "home", screenTitle: "Home",
+            scenarioName: "homeempty", appearance: .light, afterImagePath: candidatePNG.path,
+            passed: false, evidenceStatus: "INCOMPARABLE"
+        )
+        let rDot = try #require(vm.saveReviewCellBaseline(cell: cellDot))
+        let rFlat = try #require(vm.saveReviewCellBaseline(cell: cellFlat))
+        #expect(rDot.baseline.imagePath != rFlat.baseline.imagePath)
+
         // Baseline-only cell (no candidate afterImagePath) must be rejected cleanly.
         let baselineOnlyID = "cell-baseline-only"
         vm.reviewCells.append(

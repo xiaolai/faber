@@ -1,3 +1,4 @@
+import CryptoKit
 import FaberPluginHostUI
 import FaberCore
 import FaberDaemonCore
@@ -915,7 +916,14 @@ final class WorkbenchViewModel {
             .replacingOccurrences(of: " ", with: "-")
             .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
         let safeScenario = scenarioSlug.isEmpty ? "default" : scenarioSlug
-        let baselineName = "\(cell.targetId)-\(cell.screenId)-\(safeScenario)"
+        // Append an 8-hex SHA-256 suffix over the full canonical identity so distinct IDs
+        // (e.g. `home.empty` vs `homeempty` or `Empty` vs `empty`) can never collide.
+        let identityKey = "\(cell.targetId)\0\(cell.screenId)\0\(cell.scenarioName)\0\(theme)\0\(posture)"
+        let identityHash = SHA256.hash(data: Data(identityKey.utf8))
+            .prefix(4)
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let baselineName = "\(cell.targetId)-\(cell.screenId)-\(safeScenario)-\(identityHash)"
         do {
             let receipt = try store.save(
                 imageURL: URL(fileURLWithPath: sourcePath),
