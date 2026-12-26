@@ -893,8 +893,12 @@ final class WorkbenchViewModel {
 
     @discardableResult
     func saveReviewCellBaseline(_ cellId: String) -> BaselineSaveReceipt? {
-        guard let idx = reviewCells.firstIndex(where: { $0.id == cellId }) else { return nil }
-        let cell = reviewCells[idx]
+        guard let cell = reviewCells.first(where: { $0.id == cellId }) else { return nil }
+        return saveReviewCellBaseline(cell: cell)
+    }
+
+    @discardableResult
+    func saveReviewCellBaseline(cell: ReviewScenarioCell) -> BaselineSaveReceipt? {
         guard let sourcePath = cell.afterImagePath,
               ReviewEvidenceAvailability.isReadableImage(at: sourcePath)
         else {
@@ -937,8 +941,10 @@ final class WorkbenchViewModel {
                 evidenceStatus: "BASELINE_SAVED",
                 incomparableReason: "Baseline updated from candidate — run matrix again to compare a fresh candidate."
             )
-            reviewCells[idx] = updatedCell
-            if activeDiffState?.cell.id == cellId {
+            if let idx = reviewCells.firstIndex(where: { $0.id == cell.id && $0.afterImagePath == cell.afterImagePath }) {
+                reviewCells[idx] = updatedCell
+            }
+            if activeDiffState?.cell.id == cell.id && activeDiffState?.cell.afterImagePath == cell.afterImagePath {
                 activeDiffState?.cell = updatedCell
             }
             reviewError = nil

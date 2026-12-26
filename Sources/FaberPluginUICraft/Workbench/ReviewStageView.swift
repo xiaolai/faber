@@ -443,7 +443,7 @@ struct ReviewDiffOverlay: View {
 
                 if evidenceState.hasReadableAfter {
                     Button(evidenceState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
-                        _ = viewModel.saveReviewCellBaseline(cell.id)
+                        _ = viewModel.saveReviewCellBaseline(cell: cell)
                     }
                     .controlSize(.small)
                 }

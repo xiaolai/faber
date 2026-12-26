@@ -338,6 +338,7 @@ struct HealthLocalVMsTabView: View {
     @Bindable var healthModel: HealthDoctorModel
     let projectDir: String?
     @State private var importImagePlatform: FaberPlatform?
+    @State private var isShowingImageImporter = false
 
     private var orderedPlatforms: [FaberPlatform] {
         [.macos, .windows, .linux, .ios, .android, .harmony, .web]
@@ -384,10 +385,7 @@ struct HealthLocalVMsTabView: View {
             .padding(HealthDoctorMetrics.spaceXL)
         }
         .fileImporter(
-            isPresented: Binding(
-                get: { importImagePlatform != nil },
-                set: { if !$0 { importImagePlatform = nil } }
-            ),
+            isPresented: $isShowingImageImporter,
             allowedContentTypes: [.item, .folder],
             allowsMultipleSelection: false
         ) { result in
@@ -953,6 +951,7 @@ struct HealthLocalVMsTabView: View {
 
     private func presentImageImporter(for platform: FaberPlatform) {
         importImagePlatform = platform
+        isShowingImageImporter = true
     }
 }
 

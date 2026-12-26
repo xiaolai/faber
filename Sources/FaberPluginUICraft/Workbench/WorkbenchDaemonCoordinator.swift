@@ -328,7 +328,10 @@ extension WorkbenchViewModel {
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
                 guard action != .keep else {
                     applySessionForegroundState(session, at: idx)
-                    if targets[idx].statusWord == .offline && !targets[idx].isAsleep && !targets[idx].isBusy {
+                    if status == "suspended" || WorkbenchWorkflow.sceneState(session.session, status) == .asleep {
+                        targets[idx].isAsleep = true
+                        targets[idx].statusWord = .asleep
+                    } else if targets[idx].statusWord == .offline && !targets[idx].isAsleep && !targets[idx].isBusy {
                         applyFrameStatus(at: idx)
                     }
                     continue
@@ -344,7 +347,7 @@ extension WorkbenchViewModel {
                 }
                 targets[idx].epoch = session.epoch
                 targets[idx].captureKind = captureKind
-                targets[idx].isAsleep = WorkbenchWorkflow.sceneState(session.session, status) == .asleep
+                targets[idx].isAsleep = (status == "suspended" || WorkbenchWorkflow.sceneState(session.session, status) == .asleep)
                 applySessionForegroundState(session, at: idx)
                 if let mismatch = targets[idx].appMismatchMessage {
                     targets[idx].lastError = mismatch
@@ -1138,19 +1141,36 @@ extension WorkbenchViewModel {
     }
 
     func restoreTarget(_ targetId: String) async {
-        guard let target = targetState(id: targetId), let sessionId = target.sessionId, !target.isBusy else { return }
+        guard let initialIdx = targets.firstIndex(where: { $0.id == targetId }),
+              let sessionId = targets[initialIdx].sessionId,
+              !targets[initialIdx].isBusy else { return }
+        let context = projectContext
+        let title = targets[initialIdx].displayTitle
         do {
             let ok = try await daemonClient.restoreTarget(session: sessionId)
-            recordLedgerEntry(kind: "target.restore", verdict: ok ? "OK" : "FAIL", detail: target.displayTitle)
+            guard context == projectContext,
+                  let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
+            recordLedgerEntry(kind: "target.restore", verdict: ok ? "OK" : "FAIL", detail: title)
             if ok {
+                // Restoring advances the guest epoch and invalidates pre-restore frames, AX snapshots, and audits.
+                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                syncHealthLiveContext()
                 await refreshSessionsFromDaemon(preservingErrors: true)
+                if context == projectContext,
+                   let live = targetState(id: targetId),
+                   live.sessionId == sessionId,
+                   !live.isAsleep,
+                   live.mediaTicket == nil {
+                    await subscribePreview(targetId: targetId, session: sessionId)
+                }
             } else {
-                daemonError = "Restore failed for \(target.displayTitle)."
+                daemonError = "Restore failed for \(title)."
             }
         } catch {
+            guard context == projectContext else { return }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
-            recordLedgerEntry(kind: "target.restore", verdict: "ERROR", detail: "\(target.displayTitle): \(msg)")
+            recordLedgerEntry(kind: "target.restore", verdict: "ERROR", detail: "\(title): \(msg)")
         }
     }
 
@@ -1217,18 +1237,36 @@ extension WorkbenchViewModel {
     }
 
     func compareTwoPNGs(beforeURL: URL, afterURL: URL) async {
+        let context = projectContext
+        let capturedTargetId = focusedTarget?.id ?? "manual"
+        let capturedPlatform = focusedTarget?.platform ?? .macos
+        let capturedAppearance = selectedAppearance
+        let beforeName = beforeURL.lastPathComponent
+        let afterName = afterURL.lastPathComponent
+        let screenId = beforeURL.deletingPathExtension().lastPathComponent
         do {
-            let result = try await daemonClient.runDiff(beforePath: beforeURL.path, afterPath: afterURL.path)
+            // Snapshot both PNGs into an immutable per-diff directory so external file edits
+            // cannot desync the displayed verdict/SSIM or corrupt a promoted baseline.
+            let snapshotDir = FaberRuntimeProfile.current.dataDir
+                .appendingPathComponent("manual-diffs/\(UUID().uuidString.lowercased())", isDirectory: true)
+            try FileManager.default.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+            let beforeCopy = snapshotDir.appendingPathComponent("before.png")
+            let afterCopy = snapshotDir.appendingPathComponent("after.png")
+            try Data(contentsOf: beforeURL).write(to: beforeCopy, options: .atomic)
+            try Data(contentsOf: afterURL).write(to: afterCopy, options: .atomic)
+
+            let result = try await daemonClient.runDiff(beforePath: beforeCopy.path, afterPath: afterCopy.path)
+            guard context == projectContext else { return }
             let cell = ReviewScenarioCell(
                 id: "manual-diff-\(UUID().uuidString.prefix(8))",
-                targetId: focusedTarget?.id ?? "manual",
-                platform: focusedTarget?.platform ?? .macos,
-                screenId: beforeURL.deletingPathExtension().lastPathComponent,
-                screenTitle: "\(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent)",
+                targetId: capturedTargetId,
+                platform: capturedPlatform,
+                screenId: screenId,
+                screenTitle: "\(beforeName) vs \(afterName)",
                 scenarioName: "Manual Diff",
-                appearance: selectedAppearance,
-                beforeImagePath: beforeURL.path,
-                afterImagePath: afterURL.path,
+                appearance: capturedAppearance,
+                beforeImagePath: beforeCopy.path,
+                afterImagePath: afterCopy.path,
                 heatmapImagePath: result.heatmapPath,
                 passed: result.passed,
                 ssim: result.ssim,
@@ -1239,13 +1277,14 @@ extension WorkbenchViewModel {
             reviewKeepsDiffInline = true
             activeLens = .review
             reviewError = nil
-            reviewStatusMessage = "Compared \(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent) (\(result.passed ? "PASS" : "DIFF"))."
+            reviewStatusMessage = "Compared \(beforeName) vs \(afterName) (\(result.passed ? "PASS" : "DIFF"))."
             recordLedgerEntry(
                 kind: "diff.run",
                 verdict: result.passed ? "PASS" : "DIFF",
-                detail: "\(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent)"
+                detail: "\(beforeName) vs \(afterName)"
             )
         } catch {
+            guard context == projectContext else { return }
             let msg = FaberErrorCatalog.describe(error).summary
             reviewStatusMessage = nil
             reviewError = "PNG diff failed: \(msg)"

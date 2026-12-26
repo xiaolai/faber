@@ -540,6 +540,33 @@ struct Wave2UITruthTests {
         await vm.restoreTarget("macos")
         await vm.suspendTarget("macos")
         #expect(vm.targets[macIdx].isAsleep == true)
+
+        // Refreshing a suspended session from daemon must keep isAsleep == true so Resume stays enabled.
+        bridge.activeSessions = [
+            DaemonSessionSummary(
+                session: "sess-mac",
+                targetId: "macos",
+                platform: "macos",
+                posture: .desktop,
+                status: "suspended",
+                captureKind: .continuousVideo,
+                epoch: 2
+            ),
+        ]
+        _ = await vm.refreshSessionsFromDaemon(preservingErrors: true)
+        #expect(vm.targets[macIdx].isAsleep == true)
+
+        bridge.activeSessions = [
+            DaemonSessionSummary(
+                session: "sess-mac",
+                targetId: "macos",
+                platform: "macos",
+                posture: .desktop,
+                status: "live",
+                captureKind: .continuousVideo,
+                epoch: 2
+            ),
+        ]
         await vm.resumeTarget("macos")
         #expect(vm.targets[macIdx].isAsleep == false)
         #expect(bridge.subscribeCalls.contains("sess-mac"))
@@ -551,11 +578,23 @@ struct Wave2UITruthTests {
 
         await vm.compareTwoPNGs(beforeURL: beforePNG, afterURL: afterPNG)
         #expect(bridge.diffCalls.count == 1)
-        #expect(bridge.diffCalls[0].0 == beforePNG.path)
-        #expect(bridge.diffCalls[0].1 == afterPNG.path)
+        let diffBefore = bridge.diffCalls[0].0
+        let diffAfter = bridge.diffCalls[0].1
+        #expect(diffBefore != beforePNG.path)
+        #expect(diffAfter != afterPNG.path)
+        #expect(FileManager.default.fileExists(atPath: diffBefore))
+        #expect(FileManager.default.fileExists(atPath: diffAfter))
+        #expect(vm.activeDiffState?.cell.beforeImagePath == diffBefore)
+        #expect(vm.activeDiffState?.cell.afterImagePath == diffAfter)
         #expect(vm.activeDiffState?.cell.passed == false)
         #expect(vm.activeDiffState?.cell.ssim == 0.88)
         #expect(vm.reviewKeepsDiffInline == true)
+
+        // Mutating/deleting the external source files must not affect the immutable snapshot.
+        try FileManager.default.removeItem(at: beforePNG)
+        try FileManager.default.removeItem(at: afterPNG)
+        #expect(FileManager.default.fileExists(atPath: diffBefore))
+        #expect(FileManager.default.fileExists(atPath: diffAfter))
 
         await vm.refreshDesignContractStatus()
         #expect(bridge.designRequests.map(\.op) == [.describe, .status])
