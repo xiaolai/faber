@@ -1,6 +1,7 @@
 @testable import FaberApp
-import FaberPluginHostUI
+import FaberCore
 @testable import FaberIconCore
+import FaberPluginHostUI
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 import FaberProtocol
@@ -151,7 +152,7 @@ struct DynamicShellAndPluginTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    @Test("Synthetic MockPluginUI mounts in Tools menu and renders sidebar/stage/inspector with zero host edits")
+    @Test("Synthetic MockPluginUI mounts via makeShellColumns() and suppresses stale trailing toolbar controls")
     @MainActor
     func syntheticMockPluginMountsAndRendersDynamically() throws {
         let suite = "review.faber.tests.d2.mock-tool.\(UUID().uuidString)"
@@ -172,6 +173,8 @@ struct DynamicShellAndPluginTests {
         registry.register(mock)
 
         let shellState = FaberWorkspaceNavigationState(defaults: defaults)
+        FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: shellState, registry: registry)
+
         var leftVisible = true
         var inspectorVisible = true
         let mainView = FaberMainWindowView(
@@ -201,19 +204,28 @@ struct DynamicShellAndPluginTests {
         #expect(activeLabel.symbol == "sparkles")
         #expect(mainView.secondaryToolMenuItems().first { $0.lensID == "mock-tool" }?.isActive == true)
 
-        let resolvedTool = try #require(shellState.activeSecondaryPlugin(in: registry))
-        _ = mainView.resolvedSidebar(activeSecondaryPlugin: resolvedTool)
-        _ = mainView.resolvedStage(activeSecondaryPlugin: resolvedTool)
-        _ = mainView.resolvedInspector(activeSecondaryPlugin: resolvedTool)
-        _ = mainView.body
+        // Invoke the single makeShellColumns() tuple factory consumed by FaberMainWindowView.body.
+        let columns = mainView.makeShellColumns()
+        _ = columns
+        #expect(mock.sidebarRenderCount == 1)
+        #expect(mock.headerRenderCount == 1)
+        #expect(mock.stageRenderCount == 1)
+        #expect(mock.inspectorRenderCount == 1)
 
-        #expect(mock.sidebarRenderCount >= 1)
-        #expect(mock.headerRenderCount >= 1)
-        #expect(mock.stageRenderCount >= 1)
-        #expect(mock.inspectorRenderCount >= 1)
+        // Secondary tool must NOT inherit stale trailing toolbar items (e.g. Review/Browser Notes).
+        let pngURL = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d2-\(UUID().uuidString).png")
+        try Data([137, 80, 78, 71]).write(to: pngURL)
+        defer { try? FileManager.default.removeItem(at: pngURL) }
+        uiCraft.viewModel.pngReview = PNGReviewSession(file: pngURL, daemon: uiCraft.viewModel.daemonClient, enableReview: false)
+        // Re-select mock tool so secondary remains active even with host PNG state present.
+        shellState.selectLens("mock-tool")
+        let secondaryTrailing = mainView.resolvedTrailingToolbar(activeSecondaryPlugin: mock)
+        let primaryTrailing = mainView.resolvedTrailingToolbar(activeSecondaryPlugin: nil)
+        #expect(String(describing: secondaryTrailing).contains("EmptyView"))
+        #expect(!String(describing: primaryTrailing).contains("EmptyView"))
     }
 
-    @Test("Synthetic MenuCommandsPlugin mounts cleanly inside FaberDynamicPluginCommands (closes D1 audit P1)")
+    @Test("Synthetic MenuCommandsPlugin resolves inside FaberDynamicPluginCommands with collision safety (closes D1 audit P1)")
     @MainActor
     func syntheticMenuCommandsPluginMountsInDynamicCommands() throws {
         let suite = "review.faber.tests.d2.menu-plugin.\(UUID().uuidString)"
@@ -265,6 +277,8 @@ struct DynamicShellAndPluginTests {
         #expect(unique.shortcutKey == "y")
         #expect(unique.shortcutModifiers == [.command, .option])
 
+        // Note: headless Swift Testing verifies resolver output and SwiftUI Commands construction;
+        // live NSMenu rendering is covered by remote GUI smoke tests.
         let commands = FaberDynamicPluginCommands(
             activeWorkspaceID: "workbench",
             activeLensID: "mock-tool",
@@ -275,9 +289,9 @@ struct DynamicShellAndPluginTests {
         _ = commands.body
     }
 
-    @Test("FABER_OPEN_LENS and FABER_UNIVERSAL_SCENE resolve strictly via FaberPluginUIRegistry")
+    @Test("FABER_OPEN_LENS resolves secondary plugins and core lenses symmetrically and keeps bidirectional sync")
     @MainActor
-    func launchEnvironmentUsesRegistryLookup() throws {
+    func launchEnvironmentAndBidirectionalLensSync() throws {
         let suite = "review.faber.tests.d2.env.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -296,30 +310,63 @@ struct DynamicShellAndPluginTests {
 
         for expected in ["artifacts", "icon", "stage", "mock-tool"] {
             let state = FaberWorkspaceNavigationState(defaults: defaults)
-            let mounted = state.applyLaunchEnvironment(["FABER_OPEN_LENS": expected], registry: registry)
-            #expect(mounted?.lensID == expected)
+            let outcome = state.applyLaunchEnvironment(["FABER_OPEN_LENS": expected], registry: registry)
+            guard case .secondaryPlugin(let mounted) = outcome else {
+                Issue.record("Expected .secondaryPlugin for \(expected)")
+                continue
+            }
+            #expect(mounted.lensID == expected)
             #expect(state.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID)
             #expect(state.activeLensID == expected)
         }
 
+        // Core lens launch requests sync both shell state AND workbenchHost.activeLensID.
+        for coreLens in ["compare", "review", "focus"] {
+            let state = FaberWorkspaceNavigationState(defaults: defaults)
+            FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: state, registry: registry)
+            let outcome = state.applyLaunchEnvironment(["FABER_OPEN_LENS": coreLens], registry: registry)
+            guard case .coreLens(let lensID) = outcome else {
+                Issue.record("Expected .coreLens for \(coreLens)")
+                continue
+            }
+            uiCraft.selectLensID(lensID)
+            #expect(state.activeLensID == coreLens)
+            #expect(uiCraft.activeLensID == coreLens)
+        }
+
+        // Reverse sync: Workbench-driven transitions (e.g., Review -> Focus) update shellState.
+        let syncState = FaberWorkspaceNavigationState(defaults: defaults)
+        FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: syncState, registry: registry)
+        uiCraft.viewModel.activeLens = .review
+        #expect(syncState.activeLensID == "review")
+        uiCraft.viewModel.activeLens = .focus
+        #expect(syncState.activeLensID == "focus")
+
         let sceneState = FaberWorkspaceNavigationState(defaults: defaults)
-        let sceneMounted = sceneState.applyLaunchEnvironment(["FABER_UNIVERSAL_SCENE": "demo"], registry: registry)
-        #expect(sceneMounted?.lensID == "artifacts")
+        if case .secondaryPlugin(let sceneMounted) = sceneState.applyLaunchEnvironment(["FABER_UNIVERSAL_SCENE": "demo"], registry: registry) {
+            #expect(sceneMounted.lensID == "artifacts")
+        } else {
+            Issue.record("Expected .secondaryPlugin(artifacts) for FABER_UNIVERSAL_SCENE")
+        }
         #expect(sceneState.activeLensID == "artifacts")
 
         let unknownState = FaberWorkspaceNavigationState(defaults: defaults)
-        let unknownMounted = unknownState.applyLaunchEnvironment(["FABER_OPEN_LENS": "nonexistent"], registry: registry)
-        #expect(unknownMounted == nil)
-        #expect(unknownState.activeLensID == "focus")
+        let unknownOutcome = unknownState.applyLaunchEnvironment(["FABER_OPEN_LENS": "nonexistent"], registry: registry)
+        if case .none = unknownOutcome {
+            #expect(unknownState.activeLensID == "focus")
+        } else {
+            Issue.record("Expected .none for unknown FABER_OPEN_LENS")
+        }
     }
 
-    @Test("ProjectSyncPlugin fan-out dispatches host project switches to StageStudioPluginUI and synthetic plugins")
+    @Test("Production FaberAppShellWiring dispatches ProjectSyncPlugin and persists valid state from secondary lenses")
     @MainActor
-    func projectSyncFanOutReachesStageAndSyntheticPlugins() throws {
+    func projectSyncFanOutAndStatePersistenceFromSecondaryLens() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d2-sync-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmp) }
 
+        let stateURL = tmp.appendingPathComponent(WorkbenchStateStore.fileName)
         let stageMock = FaberStageDemoCatalog.healthStudioDocument()
         let stageMockURL = tmp.appendingPathComponent("stage.mock.json")
         try StageDocumentLoader.encode(stageMock).write(to: stageMockURL, options: .atomic)
@@ -347,50 +394,108 @@ struct DynamicShellAndPluginTests {
 
         let registry = FaberPluginUIRegistry()
         let uiCraft = UICraftPluginUI(defaults: defaults)
+        uiCraft.viewModel.workbenchStateURL = stateURL
         let stage = StageStudioPluginUI()
         let mock = MockPluginUI()
         registry.register(uiCraft)
         registry.register(stage)
         registry.register(mock)
 
-        uiCraft.onHostProjectChanged = { name, bundleID, projectURL, forceReload in
-            for plugin in registry.allPlugins() {
-                (plugin as? any ProjectSyncPlugin)?.syncFromHostProject(
-                    name: name,
-                    bundleIdentifier: bundleID,
-                    projectURL: projectURL,
-                    forceReload: forceReload
-                )
-            }
+        let shellState = FaberWorkspaceNavigationState(defaults: defaults)
+        FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: shellState, registry: registry)
+
+        // Open project while a synthetic secondary lens is active: state publication must succeed.
+        shellState.selectLens("mock-tool")
+        try WorkbenchStateStore.withProfileStateOverride(stateURL) {
+            uiCraft.applyProjectSwitch(
+                url: manifestURL,
+                workspace: nil,
+                lens: nil,
+                requestSeq: nil,
+                fromExternal: false
+            )
         }
 
-        uiCraft.applyProjectSwitch(
-            url: manifestURL,
-            workspace: nil,
-            lens: nil,
-            requestSeq: nil,
-            fromExternal: false
-        )
-
         #expect(stage.viewModel.statusNote == "Loaded stage.mock.json")
+        let firstSync = try #require(mock.syncedProjects.first)
         #expect(mock.syncedProjects.count == 1)
-        #expect(mock.syncedProjects[0].name == "Sync Demo")
-        #expect(mock.syncedProjects[0].forceReload == true)
+        #expect(firstSync.name == "Sync Demo")
+        #expect(firstSync.forceReload == true)
+
+        let persisted = try #require(try WorkbenchStateStore.readIfPresent(from: stateURL))
+        #expect(persisted.projectName == "Sync Demo")
+        #expect(WorkbenchStateStore.validLenses.contains(persisted.lens ?? ""))
     }
 
-    @Test("FaberPluginUICraft no longer owns FaberMainWindowView or FaberWorkspaceNavigationState")
+    @Test("ArtifactsReviewPluginUI isolates sidebar/inspector from stale host state and resets view per project")
+    @MainActor
+    func artifactsWrapperIsolatesChromeAndProjectIdentity() throws {
+        let suite = "review.faber.tests.d2.artifacts.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let uiCraft = UICraftPluginUI(defaults: defaults)
+        var currentProject: URL? = URL(fileURLWithPath: "/tmp/project-a")
+        let artifacts = ArtifactsReviewPluginUI(
+            transportProvider: { uiCraft.reviewV2Transport },
+            projectURLProvider: { currentProject },
+            hostSidebarProvider: { AnyView(Text("Host Sidebar")) },
+            hostInspectorProvider: { AnyView(Text("Host Inspector")) }
+        )
+
+        #expect(String(describing: artifacts.makeSidebarView()).contains("EmptyView"))
+        #expect(String(describing: artifacts.makeInspectorView()).contains("EmptyView"))
+
+        let stageA = String(describing: artifacts.makeStageView())
+        currentProject = URL(fileURLWithPath: "/tmp/project-b")
+        let stageB = String(describing: artifacts.makeStageView())
+        #expect(stageA.contains("project-a"))
+        #expect(stageB.contains("project-b"))
+        #expect(stageA != stageB)
+    }
+
+    @Test("IconComparisonBoard decodes SVG headlessly without AppKit fallback registration")
+    func iconComparisonBoardHeadlessSVGFallback() throws {
+        let prior = IconComparisonBoard.fallbackImageDecoder
+        IconComparisonBoard.fallbackImageDecoder = nil
+        defer { IconComparisonBoard.fallbackImageDecoder = prior }
+
+        let svgURL = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d3-svg-\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: svgURL) }
+        try Data("""
+        <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+          <rect x="8" y="8" width="48" height="48" fill="#3366ff"/>
+        </svg>
+        """.utf8).write(to: svgURL)
+
+        let decoded = try #require(IconComparisonBoard.decodeImage(from: svgURL))
+        #expect(decoded.width == 512)
+        #expect(decoded.height == 512)
+    }
+
+    @Test("FaberPluginUICraft target holds zero shell declarations; FaberApp/Shell owns both with zero UICraft imports")
     func shellExtractedOutOfUICraft() throws {
-        let uiCraftPath = Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/UICraftPluginUI.swift")
-        let uiCraftSource = try String(contentsOf: uiCraftPath, encoding: .utf8)
-        #expect(!uiCraftSource.contains("struct FaberMainWindowView"))
-        #expect(!uiCraftSource.contains("class FaberWorkspaceNavigationState"))
+        let uiCraftDir = Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft")
+        let uiCraftEnum = try #require(FileManager.default.enumerator(at: uiCraftDir, includingPropertiesForKeys: nil))
+        var uiCraftCount = 0
+        for case let file as URL in uiCraftEnum where file.pathExtension == "swift" {
+            uiCraftCount += 1
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(!text.contains("struct FaberMainWindowView"), "Found FaberMainWindowView in \(file.lastPathComponent)")
+            #expect(!text.contains("class FaberWorkspaceNavigationState"), "Found FaberWorkspaceNavigationState in \(file.lastPathComponent)")
+        }
+        #expect(uiCraftCount > 0)
 
         let shellDir = Self.repoRoot.appendingPathComponent("Sources/FaberApp/Shell")
         let files = try FileManager.default.contentsOfDirectory(at: shellDir, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "swift" }
         #expect(files.count >= 3)
+        var foundMainWindow = false
+        var foundNavState = false
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
+            if text.contains("struct FaberMainWindowView") { foundMainWindow = true }
+            if text.contains("class FaberWorkspaceNavigationState") { foundNavState = true }
             let codeOnly = text
                 .components(separatedBy: .newlines)
                 .filter { line in
@@ -400,5 +505,7 @@ struct DynamicShellAndPluginTests {
                 .joined(separator: "\n")
             #expect(codeOnly.range(of: #"\bimport\s+FaberPluginUICraft\b"#, options: .regularExpression) == nil, "Forbidden import in \(file.lastPathComponent)")
         }
+        #expect(foundMainWindow)
+        #expect(foundNavState)
     }
 }

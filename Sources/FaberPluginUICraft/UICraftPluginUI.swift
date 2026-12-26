@@ -37,6 +37,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public var onHostProjectChanged: ((_ name: String, _ bundleIdentifier: String?, _ projectURL: URL?, _ forceReload: Bool) -> Void)?
     public var onExternalNavigationRequested: ((_ workspaceID: String?, _ lensID: String?) -> Void)?
     public var onOpenSecondaryLensRequested: ((_ lensID: String) -> Void)?
+    public var onCoreLensChanged: ((_ lensID: String) -> Void)?
     public var activeLensIDProvider: (() -> String)?
 
     public init(defaults: UserDefaults = FaberEnvironment.defaultUserDefaults) {
@@ -45,6 +46,9 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         let vm = WorkbenchViewModel(userDefaults: defaults, permissionsManager: perms)
         self.permissionsManager = perms
         self.viewModel = vm
+        vm.onCoreLensChanged = { [weak self] lens in
+            self?.onCoreLensChanged?(lens.rawValue)
+        }
     }
 
     public var appDisplayTitle: String { WorkbenchMode.applicationDisplayTitle }
@@ -122,6 +126,9 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         self.permissionsManager = perms
         self.viewModel = vm
         self.fixtureMode = isExportSheetFixture
+        vm.onCoreLensChanged = { [weak self] lens in
+            self?.onCoreLensChanged?(lens.rawValue)
+        }
         if let fixtureTargetLensID, let lens = WorkbenchLens(rawValue: fixtureTargetLensID) {
             vm.selectLens(lens)
         }
@@ -406,7 +413,12 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
             viewModel.markSwitchApplied(seq: requestSeq)
         } else if !fromExternal {
             let manifestURL = viewModel.sessionManifestURL ?? url
-            let resolvedLensID = activeLensIDProvider?() ?? viewModel.activeLens.rawValue
+            let candidateLensID = activeLensIDProvider?() ?? viewModel.activeLens.rawValue
+            // Keep persisted workbench-state.json valid when switching projects while a
+            // dynamic secondary tool plugin (e.g., Stage, Artifacts, synthetic tool) is open.
+            let resolvedLensID = WorkbenchStateStore.validLenses.contains(candidateLensID)
+                ? candidateLensID
+                : viewModel.activeLens.rawValue
             let workspaceID = currentWorkspaceID
             if WorkbenchStateStore.isDaemonWriterLeaseHeld(for: viewModel.workbenchStateURL) {
                 Task {

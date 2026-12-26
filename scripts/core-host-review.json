@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "281c055df4b0d505be23753e2f0a49393f7a428828be0c3018358d283566fd54"
+    "sha256": "aec67b9ee974c93a1453109ac42135819f4103101c99f7e746b08067d0d94ae3"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -17,17 +17,17 @@
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
     "role": "adapter",
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
-    "sha256": "ac6d3458c9c4c7dce0fbe88ec7d8261bf1a678cd7e3ea16fd3e359eb919a9139"
+    "sha256": "8aa0648f52dfb2623fa7cff9b114a9bb80c1628060bd5118a8027b89f0b3863c"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "role": "presentation",
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
-    "sha256": "310844da305f1a867409118b35f1e203c37256cc0b245494a83495f595b4e0bd"
+    "sha256": "2eaf466bc59d882cbceccc806afd4e953458af6e9af6bc316a326aa3ecc1e74c"
   },
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "role": "presentation",
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
-    "sha256": "2f1a74725e669cb03f184886c9c346e6b4a9043a6ffd63c2eb9ae3833147cd1e"
+    "sha256": "abb77c7a2347e1a0b29bd2e3c631eb15e713e1804ce5ab220416ecce7fe5ad3b"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
     "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, and coordinates daemon update safety/paths strictly via FaberDaemonUpdateProviding (Wave C, #3290).",
@@ -787,7 +787,7 @@
   "Sources/FaberIconCore/Engine/IconComparisonBoard.swift": {
     "reason": "Maps UUIDs and native image handles to Rust comparison plans. Serializes atomic CLI and Studio board edits and performs PNG and JSON I/O.",
     "role": "adapter",
-    "sha256": "2ab71ccac5d2ccc53eb08fe860e1e6fda81b83d1031c60214b764daf7b53ab18"
+    "sha256": "c9f224ff311295ce2fba16e54092d17f05a29f8124349a369b6a3a9421553782"
   },
   "Sources/FaberIconCore/Engine/IconDocument.swift": {
     "reason": "Codable project header and platform labels delegate validation and plate defaults through IconPolicy.",
@@ -882,7 +882,7 @@
   "Sources/FaberNativeBridge/FaberNativeBridge.swift": {
     "role": "adapter",
     "reason": "Thin SwiftPM target anchor owning the RustCore build plugin and libfaber_host_bridge.a + sqlite3 linker settings (Wave D3, #3291).",
-    "sha256": "01136d4cc14c4fe4f34b0052532b32388ec5622eaf20bc7c4f797e28872d8ba5"
+    "sha256": "13b6439154f1ecb29d644390328e1c50bd1554885ac7993aa5eea2d868f1d80a"
   },
   "Sources/FaberPluginConformance/ConformancePlugin.swift": {
     "reason": "Plugin #2a (VM-free, schema-valid builtin transport): FaberPlugin wrapper delegating static/HIG inspection to InProcessStaticAuditor and Stage B scar promotion to ScarPromoterService.",
@@ -917,7 +917,7 @@
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView (including fetchArtifactData(digest:)) from FaberPluginUICraft and LiveWall (Wave C, #3290).",
     "role": "contract",
-    "sha256": "0c1cec018cc232660a2024ecf5ae026a41287b8e6f7d4ea5946230a1e33cdabb"
+    "sha256": "d323739e05b0cbd1d52714f056c678c045810000098576e8b778cf5be2110c71"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -1167,7 +1167,7 @@
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberWorkbenchHostUI adapter with zero unused capability stubs and capability-protocol casts for Icon Studio integrations.",
     "role": "presentation",
-    "sha256": "f83c41d5975c2b9217c5778ea7c7e19e4e7f9750259f69b00f59c6c1016aa63b"
+    "sha256": "6fe2b5d21941b6f2bcc67529a3ab80b9efb1cebc1d2711d0420047e456e7e2c6"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1287,7 +1287,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
     "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "49ca1b989ba80d82e5eccc5b2f93d37b83be75a10851f269497afb4bffad700d"
+    "sha256": "d6eaab0c26ba57c1ef3cf0e1a2aabc6bfa799cb0fb22953675a136d0c3d75f8c"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",
@@ -2087,7 +2087,7 @@
   "Sources/FaberSpecRegistry/GuidelinesLock.swift": {
     "reason": "Strict JSON codec, byte reads, rehash and content-addressed object store for Rust pin, release and artifact verdicts.",
     "role": "adapter",
-    "sha256": "9513ec7c2792f841068c5a63b7d33e60037ccbbf2ada661510e25f3319caea78"
+    "sha256": "7b71141178cbd63709593596b5f742cee7351c3b13fc165c12c392018969843a"
   },
   "Sources/FaberSpecRegistry/IconSpecRecord.swift": {
     "reason": "Icon metadata fields.",

@@ -157,7 +157,13 @@ final class WorkbenchViewModel {
     }
 
     // MARK: - Stage Lenses & Selection
-    var activeLens: WorkbenchLens = .focus
+    var activeLens: WorkbenchLens = .focus {
+        didSet {
+            guard activeLens != oldValue else { return }
+            onCoreLensChanged?(activeLens)
+        }
+    }
+    @ObservationIgnored var onCoreLensChanged: ((WorkbenchLens) -> Void)?
     var compareKind: WorkbenchCompareKind = .devices
     var isBrowserCompareActive: Bool {
         activeLens == .compare && compareKind == .browsers

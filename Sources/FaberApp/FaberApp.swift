@@ -92,29 +92,11 @@ struct FaberApp: App {
             fixtureTargetLensID: outcome.targetLensID
         )
         let primaryHost = registered.primaryHost
-        primaryHost.activeLensIDProvider = { shell.activeLensID }
-        primaryHost.onOpenSecondaryLensRequested = { lensID in
-            shell.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
-            shell.selectLens(lensID)
-        }
-        primaryHost.onExternalNavigationRequested = { workspaceID, lensID in
-            if let workspaceID {
-                shell.selectWorkspace(workspaceID)
-            }
-            if let lensID {
-                shell.selectLens(lensID)
-            }
-        }
-        primaryHost.onHostProjectChanged = { name, bundleIdentifier, projectURL, forceReload in
-            for plugin in FaberPluginUIRegistry.shared.allPlugins() {
-                (plugin as? any ProjectSyncPlugin)?.syncFromHostProject(
-                    name: name,
-                    bundleIdentifier: bundleIdentifier,
-                    projectURL: projectURL,
-                    forceReload: forceReload
-                )
-            }
-        }
+        FaberAppShellWiring.bind(
+            workbenchHost: primaryHost,
+            shellState: shell,
+            registry: .shared
+        )
         self.fixtureOutcome = outcome
         self.workbenchHost = primaryHost
         self.shellState = shell
@@ -266,62 +248,67 @@ struct FaberApp: App {
                     for plugin in allPlugins {
                         (plugin as? any FixtureCapablePlugin)?.applyFixtureIfActive()
                     }
-                } else if let launchedPlugin = shellState.applyLaunchEnvironment(
-                    ProcessInfo.processInfo.environment,
-                    registry: .shared
-                ) {
-                    (launchedPlugin as? any ProjectSyncPlugin)?.applyStartupPolicy(
-                        hasProject: workbenchHost.projectURL != nil,
-                        restoredPendingUpdate: false,
-                        projectName: workbenchHost.projectDisplayName,
-                        bundleIdentifier: workbenchHost.primaryBundleIdentifier,
-                        projectURL: workbenchHost.projectURL
-                    )
                 } else {
-                    let snapshotPlugins = allPlugins.compactMap { $0 as? any UpdateSnapshotPlugin }
-                    var restoredPlugin = false
-                    for snapshotPlugin in snapshotPlugins {
-                        if snapshotPlugin.restorePendingUpdateSnapshotIfPresent() {
-                            restoredPlugin = true
-                        }
-                    }
-                    workbenchHost.restorePendingUpdatePinsIfPresent()
-                    for syncPlugin in allPlugins.compactMap({ $0 as? any ProjectSyncPlugin }) {
-                        syncPlugin.applyStartupPolicy(
+                    switch shellState.applyLaunchEnvironment(
+                        ProcessInfo.processInfo.environment,
+                        registry: .shared
+                    ) {
+                    case .secondaryPlugin(let launchedPlugin):
+                        (launchedPlugin as? any ProjectSyncPlugin)?.applyStartupPolicy(
                             hasProject: workbenchHost.projectURL != nil,
-                            restoredPendingUpdate: restoredPlugin,
+                            restoredPendingUpdate: false,
                             projectName: workbenchHost.projectDisplayName,
                             bundleIdentifier: workbenchHost.primaryBundleIdentifier,
                             projectURL: workbenchHost.projectURL
                         )
-                    }
-                    let activeHost = workbenchHost
-                    updateController.onBeforeTermination = {
-                        try activeHost.savePendingUpdatePinsSnapshot()
+                    case .coreLens(let lensID):
+                        workbenchHost.selectLensID(lensID)
+                    case .none:
+                        let snapshotPlugins = allPlugins.compactMap { $0 as? any UpdateSnapshotPlugin }
+                        var restoredPlugin = false
                         for snapshotPlugin in snapshotPlugins {
-                            try snapshotPlugin.savePendingUpdateSnapshot()
+                            if snapshotPlugin.restorePendingUpdateSnapshotIfPresent() {
+                                restoredPlugin = true
+                            }
                         }
-                    }
-                    updateController.onCancelTermination = {
-                        activeHost.clearPendingUpdatePinsSnapshot()
-                        for snapshotPlugin in snapshotPlugins {
-                            snapshotPlugin.clearPendingUpdateSnapshot()
+                        workbenchHost.restorePendingUpdatePinsIfPresent()
+                        for syncPlugin in allPlugins.compactMap({ $0 as? any ProjectSyncPlugin }) {
+                            syncPlugin.applyStartupPolicy(
+                                hasProject: workbenchHost.projectURL != nil,
+                                restoredPendingUpdate: restoredPlugin,
+                                projectName: workbenchHost.projectDisplayName,
+                                bundleIdentifier: workbenchHost.primaryBundleIdentifier,
+                                projectURL: workbenchHost.projectURL
+                            )
                         }
-                    }
-                    updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
-                        NSApp?.activate(ignoringOtherApps: true)
-                        openSettings()
-                    }
-                    if ProcessInfo.processInfo.environment["FABER_OPEN_SETTINGS"] == "1" {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        let activeHost = workbenchHost
+                        updateController.onBeforeTermination = {
+                            try activeHost.savePendingUpdatePinsSnapshot()
+                            for snapshotPlugin in snapshotPlugins {
+                                try snapshotPlugin.savePendingUpdateSnapshot()
+                            }
+                        }
+                        updateController.onCancelTermination = {
+                            activeHost.clearPendingUpdatePinsSnapshot()
+                            for snapshotPlugin in snapshotPlugins {
+                                snapshotPlugin.clearPendingUpdateSnapshot()
+                            }
+                        }
+                        updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                             NSApp?.activate(ignoringOtherApps: true)
                             openSettings()
                         }
-                    } else if let rawHealthTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"],
-                              !rawHealthTab.isEmpty {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                            NSApp?.activate(ignoringOtherApps: true)
-                            workbenchHost.openOnboardingHealth()
+                        if ProcessInfo.processInfo.environment["FABER_OPEN_SETTINGS"] == "1" {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                NSApp?.activate(ignoringOtherApps: true)
+                                openSettings()
+                            }
+                        } else if let rawHealthTab = ProcessInfo.processInfo.environment["FABER_OPEN_HEALTH_TAB"],
+                                  !rawHealthTab.isEmpty {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                                NSApp?.activate(ignoringOtherApps: true)
+                                workbenchHost.openOnboardingHealth()
+                            }
                         }
                     }
                 }

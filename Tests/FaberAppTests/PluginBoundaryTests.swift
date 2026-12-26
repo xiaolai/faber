@@ -419,10 +419,13 @@ struct PluginBoundaryTests {
 
     @Test("FaberStageCore, FaberStageRenderer, and FaberStageUI stay isolated from WorkbenchViewModel, sibling plugins, daemon, and SQLiteLedger")
     func stagePluginIsIsolated() throws {
-        let pluginFiles = Self.swiftFiles(under: "Sources/FaberStageCore")
-            + Self.swiftFiles(under: "Sources/FaberStageRenderer")
-            + Self.swiftFiles(under: "Sources/FaberStageUI")
-        #expect(!pluginFiles.isEmpty)
+        let coreFiles = Self.swiftFiles(under: "Sources/FaberStageCore")
+        let rendererFiles = Self.swiftFiles(under: "Sources/FaberStageRenderer")
+        let uiFiles = Self.swiftFiles(under: "Sources/FaberStageUI")
+        #expect(!coreFiles.isEmpty)
+        #expect(!rendererFiles.isEmpty)
+        #expect(!uiFiles.isEmpty)
+        let pluginFiles = coreFiles + rendererFiles + uiFiles
 
         let forbidden = [
             "import FaberDaemonCore",

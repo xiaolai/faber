@@ -105,21 +105,25 @@ final class ArtifactsReviewPluginUI: FaberPluginUI {
     }
 
     func makeSidebarView() -> AnyView {
-        hostSidebarProvider()
+        AnyView(EmptyView())
     }
 
     func makeStageView() -> AnyView {
-        AnyView(
+        let projectURL = projectURLProvider()
+        return AnyView(
             UniversalReviewView(
                 transport: transportProvider(),
-                projectRootURL: projectURLProvider(),
+                projectRootURL: projectURL,
                 fallbackProvider: fallbackProvider,
                 errorMirror: errorMirror
             )
+            // Recreate UniversalReviewView when switching projects so @State model never
+            // retains the previous repository root URL for subsequent scar promotions.
+            .id(projectURL?.standardizedFileURL.path ?? "<no-project>")
         )
     }
 
     func makeInspectorView() -> AnyView {
-        hostInspectorProvider()
+        AnyView(EmptyView())
     }
 }

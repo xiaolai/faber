@@ -91,8 +91,39 @@ struct FaberMainWindowView: View {
         return workbenchHost.makeWorkspaceInspectorView(workspaceID: shellState.activeWorkspaceID)
     }
 
+    /// Resolves the trailing toolbar items; suppresses host-primary items (PNG/Browser notes)
+    /// while a secondary tool plugin is mounted so unrelated controls never leak across lenses.
+    func resolvedTrailingToolbar(activeSecondaryPlugin: (any FaberPluginUI)?) -> AnyView {
+        if activeSecondaryPlugin != nil {
+            return AnyView(EmptyView())
+        }
+        return workbenchHost.makeWorkspaceTrailingToolbarItems(
+            workspaceID: shellState.activeWorkspaceID,
+            isInspectorPresented: $isInspectorPresented,
+            toolbarDisplayMode: toolbarDisplayMode
+        )
+    }
+
+    /// Single tuple factory consumed by `FaberMainWindowView.body` to build all 3 split columns
+    /// and trailing toolbar items from the active registry plugin.
+    func makeShellColumns() -> (
+        sidebar: AnyView,
+        stage: AnyView,
+        inspector: AnyView,
+        trailingToolbar: AnyView
+    ) {
+        let secondary = activeSecondaryPlugin
+        return (
+            sidebar: resolvedSidebar(activeSecondaryPlugin: secondary),
+            stage: resolvedStage(activeSecondaryPlugin: secondary),
+            inspector: resolvedInspector(activeSecondaryPlugin: secondary),
+            trailingToolbar: resolvedTrailingToolbar(activeSecondaryPlugin: secondary)
+        )
+    }
+
     var body: some View {
         let secondary = activeSecondaryPlugin
+        let columns = makeShellColumns()
         let menuItems = secondaryToolMenuItems()
         let activeToolLabel = shellState.activeToolsMenuLabel(in: registry)
 
@@ -110,11 +141,11 @@ struct FaberMainWindowView: View {
             inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
             inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
         ) {
-            resolvedSidebar(activeSecondaryPlugin: secondary)
+            columns.sidebar
         } detail: {
-            resolvedStage(activeSecondaryPlugin: secondary)
+            columns.stage
         } inspector: {
-            resolvedInspector(activeSecondaryPlugin: secondary)
+            columns.inspector
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -198,11 +229,7 @@ struct FaberMainWindowView: View {
             }
 
             ToolbarItemGroup(placement: .automatic) {
-                workbenchHost.makeWorkspaceTrailingToolbarItems(
-                    workspaceID: shellState.activeWorkspaceID,
-                    isInspectorPresented: $isInspectorPresented,
-                    toolbarDisplayMode: toolbarDisplayMode
-                )
+                columns.trailingToolbar
             }
         }
         .onAppear {

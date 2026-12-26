@@ -62,6 +62,7 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     var onHostProjectChanged: ((_ name: String, _ bundleIdentifier: String?, _ projectURL: URL?, _ forceReload: Bool) -> Void)? { get set }
     var onExternalNavigationRequested: ((_ workspaceID: String?, _ lensID: String?) -> Void)? { get set }
     var onOpenSecondaryLensRequested: ((_ lensID: String) -> Void)? { get set }
+    var onCoreLensChanged: ((_ lensID: String) -> Void)? { get set }
     var activeLensIDProvider: (() -> String)? { get set }
 
     func configure(

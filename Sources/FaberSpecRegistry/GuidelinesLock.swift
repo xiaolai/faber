@@ -42,8 +42,9 @@ public enum GuidelinesLockError: LocalizedError, Equatable, Sendable {
     }
 }
 
-/// Verified plain-file bytes embedded at build time in `FaberSpecRegistry` so
-/// Rust-backed evaluators in `FaberSpecEngine` never read from caller working directories.
+/// Raw embedded plain-file bytes from `FaberSpecRegistry/Bundled`.
+/// Integrity verification is performed by `FaberSpecEngine.FaberSpecRegistry.resolve(...)`
+/// against `pins.lock.json` — callers must not treat direct accessors as pre-verified.
 public enum BundledSpecResources {
     public static let lock = Data(PackageResources.pins_lock_json)
     public static let records = Data(PackageResources.registry_json)

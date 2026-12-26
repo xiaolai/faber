@@ -1,6 +1,8 @@
 import FaberCore
 import FaberProtocol
 import Darwin
+import FaberCore
+import FaberProtocol
 import FaberRust
 import CoreGraphics
 import Foundation
@@ -322,10 +324,53 @@ public enum IconComparisonBoard {
             }
         }
 
+        // Headless CoreGraphics fallbacks for SVG and PDF so standalone CLI stays AppKit-free.
+        let ext = standardized.pathExtension.lowercased()
+        if ext == "svg",
+           let svgData = try? Data(contentsOf: standardized),
+           let rasterized = try? SVGRasterizer.rasterize(data: svgData, canvasSize: 512) {
+            return rasterized
+        }
+        if ext == "pdf",
+           let pdfImage = renderFirstPDFPage(from: standardized, targetSize: 512) {
+            return pdfImage
+        }
+
         if let fallback = fallbackImageDecoder?(standardized) {
             return fallback
         }
         return nil
+    }
+
+    private static func renderFirstPDFPage(from url: URL, targetSize: Int) -> CGImage? {
+        guard let doc = CGPDFDocument(url as CFURL),
+              let page = doc.page(at: 1) else {
+            return nil
+        }
+        let mediaBox = page.getBoxRect(.mediaBox)
+        guard mediaBox.width > 0, mediaBox.height > 0 else { return nil }
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: targetSize,
+            height: targetSize,
+            bitsPerComponent: 8,
+            bytesPerRow: targetSize * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return nil
+        }
+        ctx.clear(CGRect(x: 0, y: 0, width: targetSize, height: targetSize))
+        let scale = min(CGFloat(targetSize) / mediaBox.width, CGFloat(targetSize) / mediaBox.height)
+        let drawW = mediaBox.width * scale
+        let drawH = mediaBox.height * scale
+        let dx = (CGFloat(targetSize) - drawW) / 2.0
+        let dy = (CGFloat(targetSize) - drawH) / 2.0
+        ctx.translateBy(x: dx - mediaBox.origin.x * scale, y: dy - mediaBox.origin.y * scale)
+        ctx.scaleBy(x: scale, y: scale)
+        ctx.drawPDFPage(page)
+        return ctx.makeImage()
     }
 
     /// Adds file URLs to a board state (skipping duplicate paths), returning newly added records and images.

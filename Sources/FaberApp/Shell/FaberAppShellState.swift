@@ -13,6 +13,54 @@ public struct FaberSecondaryToolMenuItem: Identifiable, Equatable, Sendable {
     public let isActive: Bool
 }
 
+/// Outcome of inspecting `FABER_OPEN_LENS` / `FABER_UNIVERSAL_SCENE` against the plugin registry.
+public enum FaberLaunchEnvironmentResult {
+    case secondaryPlugin(any FaberPluginUI)
+    case coreLens(String)
+    case none
+}
+
+/// Shared production wiring connecting `FaberWorkbenchHostUI`, `FaberWorkspaceNavigationState`,
+/// and `FaberPluginUIRegistry` (used by both `FaberApp` and integration tests).
+public enum FaberAppShellWiring {
+    @MainActor
+    public static func bind(
+        workbenchHost: any FaberWorkbenchHostUI,
+        shellState: FaberWorkspaceNavigationState,
+        registry: FaberPluginUIRegistry = .shared
+    ) {
+        workbenchHost.activeLensIDProvider = { [weak shellState] in
+            shellState?.activeLensID ?? FaberWorkspaceNavigationState.defaultLensID
+        }
+        workbenchHost.onOpenSecondaryLensRequested = { [weak shellState] lensID in
+            shellState?.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+            shellState?.selectLens(lensID)
+        }
+        workbenchHost.onExternalNavigationRequested = { [weak shellState] workspaceID, lensID in
+            if let workspaceID {
+                shellState?.selectWorkspace(workspaceID)
+            }
+            if let lensID {
+                shellState?.selectLens(lensID)
+            }
+        }
+        workbenchHost.onCoreLensChanged = { [weak shellState] lensID in
+            guard let shellState, shellState.activeLensID != lensID else { return }
+            shellState.selectLens(lensID)
+        }
+        workbenchHost.onHostProjectChanged = { name, bundleIdentifier, projectURL, forceReload in
+            for plugin in registry.allPlugins() {
+                (plugin as? any ProjectSyncPlugin)?.syncFromHostProject(
+                    name: name,
+                    bundleIdentifier: bundleIdentifier,
+                    projectURL: projectURL,
+                    forceReload: forceReload
+                )
+            }
+        }
+    }
+}
+
 /// Observable host-shell navigation state shared between menu bar commands,
 /// `FaberApp`, and `FaberMainWindowView`. Holds zero dependency on `FaberPluginUICraft`.
 @Observable
@@ -135,26 +183,26 @@ public final class FaberWorkspaceNavigationState {
         _ environment: [String: String],
         registry: FaberPluginUIRegistry,
         coreLensIDs: Set<String> = ["focus", "compare", "review"]
-    ) -> (any FaberPluginUI)? {
+    ) -> FaberLaunchEnvironmentResult {
         if let requested = environment["FABER_OPEN_LENS"]?.trimmingCharacters(in: .whitespacesAndNewlines),
            !requested.isEmpty {
             if let plugin = registry.plugin(forLensID: requested), plugin.placement == .secondaryTool {
                 activeWorkspaceID = Self.workbenchWorkspaceID
                 activeLensID = plugin.lensID
-                return plugin
+                return .secondaryPlugin(plugin)
             }
             if coreLensIDs.contains(requested) {
                 activeWorkspaceID = Self.workbenchWorkspaceID
                 activeLensID = requested
-                return nil
+                return .coreLens(requested)
             }
         }
         if environment["FABER_UNIVERSAL_SCENE"] != nil,
            let artifactsPlugin = registry.plugin(forLensID: "artifacts") {
             activeWorkspaceID = Self.workbenchWorkspaceID
             activeLensID = artifactsPlugin.lensID
-            return artifactsPlugin
+            return .secondaryPlugin(artifactsPlugin)
         }
-        return nil
+        return .none
     }
 }
