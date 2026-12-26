@@ -478,10 +478,6 @@ struct DynamicShellAndPluginTests {
 
     @Test("IconComparisonBoard decodes SVG headlessly without AppKit fallback registration")
     func iconComparisonBoardHeadlessSVGFallback() throws {
-        let prior = IconComparisonBoard.fallbackImageDecoder
-        IconComparisonBoard.fallbackImageDecoder = nil
-        defer { IconComparisonBoard.fallbackImageDecoder = prior }
-
         let svgURL = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d3-svg-\(UUID().uuidString).svg")
         defer { try? FileManager.default.removeItem(at: svgURL) }
         try Data("""
@@ -490,7 +486,7 @@ struct DynamicShellAndPluginTests {
         </svg>
         """.utf8).write(to: svgURL)
 
-        let decoded = try #require(IconComparisonBoard.decodeImage(from: svgURL))
+        let decoded = try #require(IconComparisonBoard.decodeImage(from: svgURL, useFallbackDecoder: false))
         #expect(decoded.width == 512)
         #expect(decoded.height == 512)
 
@@ -502,7 +498,7 @@ struct DynamicShellAndPluginTests {
           <rect x="8" y="8" width="48" height="48" fill="none"/>
         </svg>
         """.utf8).write(to: blankSVG)
-        #expect(IconComparisonBoard.decodeImage(from: blankSVG) == nil)
+        #expect(IconComparisonBoard.decodeImage(from: blankSVG, useFallbackDecoder: false) == nil)
     }
 
     @Test("FaberPluginUICraft target holds zero shell declarations; FaberApp/Shell owns both with zero UICraft imports")

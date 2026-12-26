@@ -115,7 +115,7 @@
     "sha256": "3774558e8ea8b6e57d0b5fdcf1093d7e3e349a4da9d55841ab495852fc74f368"
   },
   "Sources/FaberCLI/IconCommandAdapter.swift": {
-    "reason": "Thin CLI forwarding adapter mounting FaberPluginIconStudio CLI commands into FaberCLI; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Thin CLI forwarding adapter mounting FaberIconCore CLI commands into FaberCLI (Wave D3, #3291).",
     "role": "adapter",
     "sha256": "96d985683c66f0e5340326eb6eb9be8e4a927755f458104c660de90b8fe2db2c"
   },
@@ -260,7 +260,7 @@
     "sha256": "baf903b55ce23774404b866f9cc878ba32306a966fee658e78a2aad1990eaa26"
   },
   "Sources/FaberCLI/StageCommands.swift": {
-    "reason": "CLI parser and JSON adapter for faber stage subcommands delegating admission and gates to core/stage-mock via FaberStage.",
+    "reason": "CLI parser and JSON adapter for faber stage subcommands delegating admission and gates to core/stage-mock via FaberStageCore and FaberStageRenderer (Wave D3, #3291).",
     "role": "adapter",
     "sha256": "e89d3e65c254edbd1d77da4310b4792d33df356341133c0f95aba9a7a93e5821"
   },
@@ -787,7 +787,7 @@
   "Sources/FaberIconCore/Engine/IconComparisonBoard.swift": {
     "reason": "Maps UUIDs and native image handles to Rust comparison plans. Serializes atomic CLI and Studio board edits and performs PNG and JSON I/O.",
     "role": "adapter",
-    "sha256": "0f4997b124ba4b1445443690e019b5a08675dc5284a1d36992f27f582382d612"
+    "sha256": "148743d0f78d64f8989c8e341252eca0f4022308bec1630e2e11264d857c6fe7"
   },
   "Sources/FaberIconCore/Engine/IconDocument.swift": {
     "reason": "Codable project header and platform labels delegate validation and plate defaults through IconPolicy.",
@@ -2162,7 +2162,7 @@
   "Sources/FaberStageUI/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "4122ff9ba0fb17c427b2c2d2863b2fe91c1f871f67c7d502bbf5794f863196a2"
+    "sha256": "130d4f880f925441146892a767b9a78bdbab73b16efe6aa40b25c848a31c6f75"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",
@@ -2267,7 +2267,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "dd991f04c2752ba3ca9a76a4397453210b749294007cc37714d70c9b018ccb2a"
+    "sha256": "39592fee3af3215b1ae44a87319b1ac19cf262493f94dfbb43b49e92b0fb650b"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",

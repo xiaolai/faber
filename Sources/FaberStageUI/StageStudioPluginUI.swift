@@ -76,8 +76,11 @@ public final class StageStudioViewModel {
         )
     }
 
-    public func loadIfPresent(fromProject projectURL: URL?) {
-        guard let projectURL else { return }
+    public func loadIfPresent(fromProject projectURL: URL?, resetOnMissing: Bool = false) {
+        guard let projectURL else {
+            if resetOnMissing { resetToDemo() }
+            return
+        }
         let candidates = [
             projectURL.appendingPathComponent("stage.mock.json"),
             projectURL.appendingPathComponent("examples/stage-demos/faber-health-studio.mock.json"),
@@ -94,6 +97,10 @@ public final class StageStudioViewModel {
                     return
                 }
             }
+        }
+        if resetOnMissing {
+            resetToDemo()
+            statusNote = "No valid stage.mock.json in \(projectURL.lastPathComponent); reset to demo."
         }
     }
 
@@ -202,7 +209,7 @@ public final class StageStudioPluginUI: FaberPluginUI, ProjectSyncPlugin, MenuCo
         forceReload: Bool
     ) {
         if forceReload || projectURL != nil {
-            viewModel.loadIfPresent(fromProject: projectURL)
+            viewModel.loadIfPresent(fromProject: projectURL, resetOnMissing: forceReload)
         }
     }
 

@@ -277,7 +277,7 @@ public enum IconComparisonBoard {
 
     /// Decodes a candidate icon URL (PNG/JPG/WEBP/TIFF, multi-resolution `.icns`, or `.icon` bundle)
     /// while properly acquiring and releasing security-scoped file access for sandboxed builds.
-    public static func decodeImage(from url: URL) -> CGImage? {
+    public static func decodeImage(from url: URL, useFallbackDecoder: Bool = true) -> CGImage? {
         let standardized = url.standardizedFileURL
         let scoped = standardized.startAccessingSecurityScopedResource()
         defer {
@@ -328,7 +328,8 @@ public enum IconComparisonBoard {
 
         // Prefer the host AppKit decoder when registered so SVG/PDF preserve full fidelity;
         // otherwise fall back to pure-CoreGraphics headless decoders (rejecting blank SVGs).
-        if let fallback = fallbackImageDecoder?(standardized),
+        if useFallbackDecoder,
+           let fallback = fallbackImageDecoder?(standardized),
            (ext != "svg" || hasVisiblePixels(fallback)) {
             return fallback
         }

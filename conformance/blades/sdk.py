@@ -594,13 +594,15 @@ def _resolve_faber_core_archive(search_root: Path) -> Optional[str]:
     candidates: List[Path] = []
     for root in [search_root]:
         candidates.extend([
-            root / ".build" / "plugins" / "outputs" / root.name.lower() / "FaberSpecRegistry" / "destination" / "RustCore" / "runtime-target" / "release" / "libfaber_host_bridge.a",
+            root / ".build" / "plugins" / "outputs" / root.name.lower() / "FaberNativeBridge" / "destination" / "RustCore" / "runtime-target" / "release" / "libfaber_host_bridge.a",
             root / "core" / "target" / "release" / "libfaber_host_bridge.a",
             root / "core" / "target" / "debug" / "libfaber_host_bridge.a",
         ])
         plugins_dir = root / ".build" / "plugins" / "outputs"
         if plugins_dir.is_dir():
             for match in sorted(plugins_dir.rglob("libfaber_host_bridge.a")):
+                if "FaberSpecRegistry" in match.parts:
+                    continue
                 candidates.append(match)
     for cand in candidates:
         if cand.is_file():
