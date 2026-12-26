@@ -1089,9 +1089,7 @@ public struct LinuxLiveAdapter: LiveSurfaceAdapter {
                 if comp is not None:
                     r = comp.get_extents(Atspi.CoordType.SCREEN)
                     bounds = {'x': int(r.x), 'y': int(r.y), 'width': max(0, int(r.width)), 'height': max(0, int(r.height))}
-                    if bounds['x'] == 0 and bounds['y'] == 0 and (
-                        win_offset != (0, 0) or (bounds['width'] == 0 and bounds['height'] == 0)
-                    ):
+                    if bounds['x'] == 0 and bounds['y'] == 0:
                         rw = comp.get_extents(Atspi.CoordType.WINDOW)
                         if int(rw.width) > 0 and int(rw.height) > 0:
                             bounds = {

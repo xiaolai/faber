@@ -666,7 +666,8 @@ final class NativeObservations: Sendable {
                 result = try observation(sample, request: InspectRequest(session: request.session, epoch: request.epoch,
                     timeoutMs: request.timeoutMs, mode: request.mode), live: live)
                 if dispatch == .sent {
-                    let routeChanged = sample.routeObserved.map { !$0.isEmpty && $0 != previous.routeObserved } ?? false
+                    let routeChanged = previous.routeObserved != nil
+                        && sample.routeObserved.map { !$0.isEmpty && $0 != previous.routeObserved } ?? false
                     func isClockTick(_ old: InspectNode, _ now: InspectNode) -> Bool {
                         guard !old.interactive, !now.interactive,
                               old.role == now.role, old.nativeId == now.nativeId,
@@ -708,10 +709,10 @@ final class NativeObservations: Sendable {
                     }
                     let settledStable = sample.stable && request.mode != "fast"
                     if let expected = request.expect?.route {
-                        if let observed = sample.routeObserved {
+                        if let observed = sample.routeObserved, settledStable {
                             effect = (observed == expected) ? .verified : .failed
                         }
-                    } else if routeChanged || (settledStable && nodesChanged) {
+                    } else if settledStable && (routeChanged || nodesChanged) {
                         effect = .verified
                     }
                 }

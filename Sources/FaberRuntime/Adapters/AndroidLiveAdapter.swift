@@ -304,18 +304,21 @@ public struct AndroidLiveAdapter: LiveSurfaceAdapter, MobileStartupAdapter {
 
         let navSpec = try buildDeepLinkCommand(device: device, url: deepLink, host: host)
         executed.append(navSpec.displayString)
-        let navResult = try executor.executeChecked(navSpec)
+        let navResult = try executor.execute(navSpec)
         let navOutput = (navResult.stdoutString + "\n" + navResult.stderrString)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let lowerOutput = navOutput.lowercased()
+        let deliveredToTop = lowerOutput.contains("intent has been delivered")
+            || lowerOutput.contains("start_delivered_to_top")
         let failureMarkers = [
             "unable to resolve intent",
-            "activity not started",
             "error type ",
             "does not exist",
             "securityexception",
         ]
-        if failureMarkers.contains(where: lowerOutput.contains) {
+        if failureMarkers.contains(where: lowerOutput.contains)
+            || (!deliveredToTop && lowerOutput.contains("activity not started"))
+            || navResult.exitCode != 0 {
             throw LiveRuntimeError.commandFailed(
                 command: navSpec.displayString,
                 exitCode: navResult.exitCode == 0 ? 1 : navResult.exitCode,

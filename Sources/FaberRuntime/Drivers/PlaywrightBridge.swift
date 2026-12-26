@@ -861,9 +861,10 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
         const response = await page.goto(msg.url, { waitUntil: 'load' });
         if (response && typeof response.status === 'function' && response.status() >= 400) {
           const status = response.status();
+          const safeUrl = (() => { try { const u = new URL(msg.url); return u.origin + u.pathname; } catch { return '<url>'; } })();
           await cdp.detach().catch(() => {});
           await context.close().catch(() => {});
-          return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + msg.url, launches };
+          return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + safeUrl, launches };
         }
         contexts.set(msg.session, { context, page, cdp, drainLogs });
         return { ok: true, launches };
@@ -890,7 +891,8 @@ public actor PlaywrightBridge: WebContextTransport, WebFaultInjection {
           const response = await entry.page.goto(msg.url, { waitUntil: 'load' });
           if (response && typeof response.status === 'function' && response.status() >= 400) {
             const status = response.status();
-            return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + msg.url, launches };
+            const safeUrl = (() => { try { const u = new URL(msg.url); return u.origin + u.pathname; } catch { return '<url>'; } })();
+            return { ok: false, code: 'NAVIGATION_FAILED', status, message: 'HTTP ' + status + ' navigating to ' + safeUrl, launches };
           }
         }
         return { ok: true, launches };

@@ -252,5 +252,47 @@ struct RouteAndActionFixesTests {
                 Issue.record("Expected UNSUPPORTED error data from AndroidLiveAdapter.navigate failure")
             }
         }
+        // Verify exit-1 stdout unresolved Intent preserves UNSUPPORTED classification,
+        // and singleTop START_DELIVERED_TO_TOP succeeds cleanly.
+        let exit1Mock = StubExecutor { spec in
+            if spec.arguments.contains("devices") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554\tdevice\n")
+            }
+            if spec.arguments.contains("am") {
+                return RuntimeCommandOutput(
+                    exitCode: 1,
+                    stdoutString: "Error: Activity not started, unable to resolve Intent { act=android.intent.action.VIEW dat=claviger://missing }\n"
+                )
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        do {
+            _ = try AndroidLiveAdapter(executor: exit1Mock).navigate(route: route, deepLink: "claviger://missing", fixture: nil, theme: nil, session: androidSession)
+            Issue.record("Expected AndroidLiveAdapter.navigate to fail closed on exit-1 stdout unable to resolve Intent")
+        } catch let error as LiveRuntimeError {
+            let classified = DaemonRouter.classifyLiveRuntimeError(error)
+            if case .object(let data)? = classified.data {
+                #expect(data["code"] == .string("UNSUPPORTED"))
+                #expect(data["retryable"] == .bool(false))
+            } else {
+                Issue.record("Expected UNSUPPORTED error data for exit-1 stdout unresolved Intent")
+            }
+        }
+
+        let deliveredMock = StubExecutor { spec in
+            if spec.arguments.contains("devices") {
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "List of devices attached\nemulator-5554\tdevice\n")
+            }
+            if spec.arguments.contains("am") {
+                return RuntimeCommandOutput(
+                    exitCode: 0,
+                    stdoutString: "Warning: Activity not started, intent has been delivered to currently running top-most instance.\nStatus: ok\n"
+                )
+            }
+            return RuntimeCommandOutput(exitCode: 0)
+        }
+        let deliveredReceipt = try AndroidLiveAdapter(executor: deliveredMock)
+            .navigate(route: route, deepLink: "claviger://vault", fixture: nil, theme: nil, session: androidSession)
+        #expect(deliveredReceipt.ok)
     }
 }

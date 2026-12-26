@@ -56,6 +56,9 @@ public actor WebDriver: SurfaceDriver {
         }
         let token = UUID()
         changes[session] = token
+        // Invalidate existing snapshot bindings before dispatch so a failed navigation
+        // that already replaced the document (e.g. HTTP 404) cannot leave stale refs actionable.
+        sessions[session]?.invalidateInput()
         defer { if changes[session] == token { changes[session] = nil } }
         try await send()
         guard BrowserRuntime.current(known: changes[session] != nil, epoch: prior == sessions[session]?.epoch,
@@ -433,8 +436,32 @@ public actor WebDriver: SurfaceDriver {
                 ))
             } catch { throw unknown }
             if expected == nil, let observation {
-                let routeChanged = observation.routeObserved.map { !$0.isEmpty && $0 != probeRoute } ?? false
-                let nodesChanged = probeTree.map { observation.nodes != $0 } ?? false
+                let routeChanged = probeRoute != nil
+                    && observation.routeObserved.map { !$0.isEmpty && $0 != probeRoute } ?? false
+                func structuralDiff(_ lhs: [InspectNode], _ rhs: [InspectNode]) -> Bool {
+                    if lhs.count != rhs.count { return true }
+                    let rhsByRef = Dictionary(uniqueKeysWithValues: rhs.map { ($0.ref, $0) })
+                    let timePattern = #/^\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?\s*$/#
+                    return lhs.contains { old in
+                        guard let now = rhsByRef[old.ref] else { return true }
+                        let isClockTick = !old.interactive && !now.interactive
+                            && old.role == now.role && old.nativeId == now.nativeId
+                            && old.name != now.name
+                            && old.name.wholeMatch(of: timePattern) != nil
+                            && now.name.wholeMatch(of: timePattern) != nil
+                        if isClockTick { return false }
+                        if old.role != now.role || old.name != now.name || old.nativeId != now.nativeId
+                            || old.enabled != now.enabled || old.visible != now.visible
+                            || old.toggleState != now.toggleState {
+                            return true
+                        }
+                        return abs(old.bounds.x - now.bounds.x) > 2.0
+                            || abs(old.bounds.y - now.bounds.y) > 2.0
+                            || abs(old.bounds.width - now.bounds.width) > 2.0
+                            || abs(old.bounds.height - now.bounds.height) > 2.0
+                    }
+                }
+                let nodesChanged = probeTree.map { structuralDiff($0, observation.nodes) } ?? false
                 if routeChanged || (observation.settle == .stable && nodesChanged) {
                     effect = .verified
                 } else {

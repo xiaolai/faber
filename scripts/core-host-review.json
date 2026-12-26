@@ -542,7 +542,7 @@
   "Sources/FaberDaemonCore/NativeObservations.swift": {
     "reason": "Adapts managed QEMU-RFB, external TCP-RFB, and desktop observation captures to Rust policy checks and PNG frames; extracts and caches foreground app/window metadata for Bug G (#3219). Verify act --then-inspect effect against unfiltered baseline nodes and expected route (#3232).",
     "role": "adapter",
-    "sha256": "48453e9a982abde57e9d6bb852f17b3665d92999e999a4c7e3808780a1892d81"
+    "sha256": "08539e3e19c942eea71119cab6dd2523aa590917ab82a07c0f7c99065c13828e"
   },
   "Sources/FaberDaemonCore/NativePreviewInput.swift": {
     "reason": "Validates guest ownership via Rust FFI and routes direct input for managed QEMU-RFB and external real-machine TCP-RFB consoles.",
@@ -1617,7 +1617,7 @@
   "Sources/FaberRuntime/Adapters/AndroidLiveAdapter.swift": {
     "reason": "Android ADB adapter; classifies failed/malformed physical inventory probes as pre-launch unavailable refusals and enforces physical target validation (#3182). Fail closed on exit-0 adb unresolved Intent output (#3232).",
     "role": "adapter",
-    "sha256": "9f07c1416ee2962b38d18880d541653a008638753aae849793ae96740567099b"
+    "sha256": "93e3a403cb095095b301af7239c774fbc055a29ad376a0af5ebaae2682f7f887"
   },
   "Sources/FaberRuntime/Adapters/HarmonyOSLiveAdapter.swift": {
     "reason": "HarmonyOS HDC/DevEco adapter with QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM, unified WatchSession/watchAndHide SessionState + atomic hideNowCapturingState (#3179/#3219), and physical foldable posture checks (#3182). Invoke aa start -a EntryAbility -b <bundle> -U <uri> when bundleId is present and fail closed on exit-0 error output (#3232).",
@@ -1637,7 +1637,7 @@
   "Sources/FaberRuntime/Adapters/LinuxLiveAdapter.swift": {
     "reason": "Linux adapter with bare_metal_ssh, machinesConfigURL, aligned 1260s timeout (#3182), and best-effort bare-metal foreground window query/parser (#3219). Treat GTK4 AT-SPI2 SENSITIVE widgets as enabled, apply Wayland window offsets, and provide AT-SPI2 do_action click fallback (#3232).",
     "role": "adapter",
-    "sha256": "25eea0c22124cff7473cff1804c75e4847353f5257e3fc7205e89d00859bd972"
+    "sha256": "ea36519e9ca76ad779f905edee0062296634fd27c2a82e061a07df973bf09344"
   },
   "Sources/FaberRuntime/Adapters/LinuxPreviewGuest.swift": {
     "reason": "Encodes guest IPC and native window operations with Rust-selected client labels and launch parameters. Binds the persistent Wayland keyboard to managed Sway and verifies its seat and process before input.",
@@ -1697,7 +1697,7 @@
   "Sources/FaberRuntime/Drivers/DesktopObservationDriver.swift": {
     "reason": "Desktop observation driver tagging guest failures with subcommand operation and redacted stderr (#3213), plus best-effort foregroundWindowInfo for Windows/bare-metal Linux (#3219). Fall back once to MacOSLiveAdapter cliclick only when remote faber-macos-guest is missing/non-executable (exit 126/127) (#3232).",
     "role": "adapter",
-    "sha256": "d72ac67fa08fc2909c402368eb7756def02ee80665898a6da1e3c9f79e3367b8"
+    "sha256": "11e077dc914a2dd8d43518a71c46fa4fc1999346bbd499ffe00b217969cd9e40"
   },
   "Sources/FaberRuntime/Drivers/InMemoryWebTransport.swift": {
     "reason": "In-memory test double simulates snapshots, cookies, actions and lost replies without production browser admission.",
@@ -1732,7 +1732,7 @@
   "Sources/FaberRuntime/Drivers/PlaywrightBridge.swift": {
     "reason": "Browser process and script transport with bounded deinit teardown and per-action RPC timeout propagation for long swipe/wait durations (#3218). Fail closed on HTTP >= 400 in open and navigate and expose package script for behavioral testing (#3232).",
     "role": "adapter",
-    "sha256": "a2074d47402481e23c194181ecc0a666b15660852917f7a190e2d952c00780f5"
+    "sha256": "16a10926ee442274311cb18392c34aae5340e5dba989a272e847685f6925c8c7"
   },
   "Sources/FaberRuntime/Drivers/QualifiedDesktopDrivers.swift": {
     "reason": "Executes platform shutdown and interaction under shared Rust budgets and capabilities.",
@@ -1757,7 +1757,7 @@
   "Sources/FaberRuntime/Drivers/WebDriver.swift": {
     "reason": "Passes bound browser settings through the shared observation adapter. Compare act --then-inspect against unfiltered baseline nodes when no expected route is given (#3232).",
     "role": "adapter",
-    "sha256": "da3b1397ae7b4ff35f65154a21291a0aa91cf940630b8b9ffed6aae51f549921"
+    "sha256": "8e23dcbca77c0f38728e37dd1a69e31fd7942634f14bfebe5e9add01b8ed2f44"
   },
   "Sources/FaberRuntime/FaberPaths.swift": {
     "reason": "Canonicalizes liveSessionsFileURL to state/live-sessions.json alongside vmPlatformDirectory, mailboxDirectory and resolveBundledAssetPath.",

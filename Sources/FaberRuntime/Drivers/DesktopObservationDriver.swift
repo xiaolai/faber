@@ -291,24 +291,37 @@ public struct DesktopObservationDriver: NativeObservationDriver {
                             .joined(separator: " ")
                         let needle = SSHCommandBuilder.shellQuote("bundleID=\"\(safeBundle)\"")
                         var boundsCheck = ""
-                        if case .tap(let tx?, let ty?, _) = try scaled(mappedAction, by: 1) {
+                        let pointsToVerify: [(Double, Double)]
+                        switch try scaled(mappedAction, by: 1) {
+                        case .tap(let tx?, let ty?, _):
+                            pointsToVerify = [(tx, ty)]
+                        case .swipe(let x1, let y1, let x2, let y2, _):
+                            pointsToVerify = [(x1, y1), (x2, y2)]
+                        default:
+                            pointsToVerify = []
+                        }
+                        if !pointsToVerify.isEmpty {
+                            let pointPairs = pointsToVerify.map { "\($0.0),\($0.1)" }.joined(separator: ";")
                             let swiftBoundsCheck = """
                             import AppKit, CoreGraphics, Foundation
                             let bid = ProcessInfo.processInfo.environment["FABER_TARGET_BUNDLE_ID"] ?? ""
-                            let tx = Double(ProcessInfo.processInfo.environment["FABER_TAP_X"] ?? "") ?? -1
-                            let ty = Double(ProcessInfo.processInfo.environment["FABER_TAP_Y"] ?? "") ?? -1
-                            let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bid).map(\\.processIdentifier))
-                            guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { exit(76) }
-                            let inside = list.contains { info in
-                                guard let pid = info[kCGWindowOwnerPID as String] as? pid_t, pids.contains(pid),
-                                      let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                                      let b = info[kCGWindowBounds as String] as? [String: Double],
-                                      let x = b["X"], let y = b["Y"], let w = b["Width"], let h = b["Height"], w > 10, h > 10 else { return false }
-                                return tx >= x && tx <= x + w && ty >= y && ty <= y + h
+                            let rawPts = (ProcessInfo.processInfo.environment["FABER_TAP_POINTS"] ?? "").split(separator: ";")
+                            let pts = rawPts.compactMap { part -> CGPoint? in
+                                let xy = part.split(separator: ",")
+                                guard xy.count == 2, let x = Double(xy[0]), let y = Double(xy[1]) else { return nil }
+                                return CGPoint(x: x, y: y)
                             }
-                            exit(inside ? 0 : 76)
+                            let pids = Set(NSRunningApplication.runningApplications(withBundleIdentifier: bid).map(\\.processIdentifier))
+                            guard !pts.isEmpty,
+                                  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+                                  let topWin = list.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 }),
+                                  let topPID = topWin[kCGWindowOwnerPID as String] as? pid_t, pids.contains(topPID),
+                                  let b = topWin[kCGWindowBounds as String] as? [String: Double],
+                                  let x = b["X"], let y = b["Y"], let w = b["Width"], let h = b["Height"], w > 10, h > 10 else { exit(76) }
+                            let rect = CGRect(x: x, y: y, width: w, height: h)
+                            exit(pts.allSatisfy { rect.contains($0) } ? 0 : 76)
                             """
-                            boundsCheck = "FABER_TARGET_BUNDLE_ID=\(SSHCommandBuilder.shellQuote(safeBundle)) FABER_TAP_X=\(tx) FABER_TAP_Y=\(ty) /usr/bin/swift -e \(SSHCommandBuilder.shellQuote(swiftBoundsCheck)) || exit 76; "
+                            boundsCheck = "FABER_TARGET_BUNDLE_ID=\(SSHCommandBuilder.shellQuote(safeBundle)) FABER_TAP_POINTS=\(SSHCommandBuilder.shellQuote(pointPairs)) /usr/bin/swift -e \(SSHCommandBuilder.shellQuote(swiftBoundsCheck)) || exit 76; "
                         }
                         let guardScript = "front=\"$(/usr/bin/lsappinfo front 2>/dev/null)\" || exit 75; "
                             + "bid_line=\"$(/usr/bin/lsappinfo info -only bundleid \"$front\" 2>/dev/null)\" || exit 75; "
