@@ -394,7 +394,7 @@ struct UniversalReviewerV2Tests {
         }
     }
 
-    @Test("Legacy ReviewCheckReceiptV2 decodes missing findings as [] and caps >500 findings preserving exact counts")
+    @Test("Legacy ReviewCheckReceiptV2 decodes missing findings as [], handles out-of-range lines, disambiguates duplicate IDs, and caps >500 findings")
     func legacyFindingsDecodeAndTruncation() throws {
         let legacyJSON = """
         {"source":"faber.doc-v1","status":"PASS","blocking":0,"advisory":1,"digest":"\(String(repeating: "a", count: 64))","summary":"legacy row"}
@@ -404,9 +404,9 @@ struct UniversalReviewerV2Tests {
         #expect(decoded.truncated == nil)
         #expect(decoded.advisory == 1)
 
-        // Blade payload emitting `detail` and `id` decodes canonically with ruleId & message populated.
+        // Blade payload emitting `detail`, `id`, and numeric `metric` decodes canonically.
         let bladeFindingJSON = """
-        {"id":"DOC-MERMAID-BALANCE","anchor":"doc.v1:mmd#0","severity":"blocking","detail":"Unbalanced Mermaid."}
+        {"id":"DOC-MERMAID-BALANCE","anchor":"doc.v1:mmd#0","severity":"blocking","detail":"Unbalanced Mermaid.","metric":0.42}
         """
         let bladeFinding = try JSONDecoder().decode(ReviewFindingV2.self, from: Data(bladeFindingJSON.utf8))
         #expect(bladeFinding.id == "DOC-MERMAID-BALANCE")
@@ -414,24 +414,33 @@ struct UniversalReviewerV2Tests {
         #expect(bladeFinding.message == "Unbalanced Mermaid.")
         #expect(bladeFinding.severity == "blocking")
         #expect(bladeFinding.anchor == "doc.v1:mmd#0")
+        #expect(bladeFinding.metric == .number(0.42))
 
-        // Cap at 500 while preserving full count.
-        let many: [JSONValue] = (0..<520).map { i in
-            .object([
-                "id": .string("R-\(i)"),
-                "severity": .string(i < 3 ? "blocking" : "advisory"),
-                "detail": .string("Issue \(i)"),
-            ])
-        }
-        let parsed = ReviewV2Engine.parseFindings(.array(many))
-        #expect(parsed.all.count == 520)
-        #expect(parsed.capped.count == 500)
-        #expect(parsed.truncated == true)
-        #expect(parsed.all.filter { $0.severity == "blocking" }.count == 3)
-        #expect(parsed.all.filter { $0.severity != "blocking" }.count == 517)
+        // Out-of-range line values must yield nil safely (never trap on Int conversion).
+        let unsafeLines = ReviewV2Engine.parseFindings(.array([
+            .object(["id": .string("L-U64"), "severity": .string("advisory"), "detail": .string("overflow"), "line": .unsigned(9_223_372_036_854_775_808)]),
+            .object(["id": .string("L-FRAC"), "severity": .string("advisory"), "detail": .string("frac"), "line": .number(1.5)]),
+            .object(["id": .string("L-HUGE"), "severity": .string("advisory"), "detail": .string("huge"), "line": .number(1e30)]),
+            .object(["id": .string("L-OK"), "severity": .string("advisory"), "detail": .string("ok"), "line": .unsigned(42)]),
+        ]))
+        try #require(unsafeLines.all.count == 4)
+        #expect(unsafeLines.all[0].line == nil)
+        #expect(unsafeLines.all[1].line == nil)
+        #expect(unsafeLines.all[2].line == nil)
+        #expect(unsafeLines.all[3].line == 42)
+
+        // Repeated rule IDs across different anchors get unique Identifiable IDs while preserving ruleId.
+        let dupIDs = ReviewV2Engine.parseFindings(.array([
+            .object(["id": .string("CODE-UNWRAP"), "anchor": .string("code:a.swift:10"), "severity": .string("advisory"), "detail": .string("first")]),
+            .object(["id": .string("CODE-UNWRAP"), "anchor": .string("code:a.swift:20"), "severity": .string("advisory"), "detail": .string("second")]),
+        ]))
+        try #require(dupIDs.all.count == 2)
+        #expect(dupIDs.all[0].ruleId == "CODE-UNWRAP")
+        #expect(dupIDs.all[1].ruleId == "CODE-UNWRAP")
+        #expect(dupIDs.all[0].id != dupIDs.all[1].id)
     }
 
-    @Test("ReviewV2Engine preserves findings[], persists immutable view_ir across source deletion, protects it from LRU eviction, and propagates projectRoot")
+    @Test("ReviewV2Engine preserves findings[]/metric, truncates >500 with exact counts, replays view_ir without re-render, evicts >256 rows, and propagates projectRoot")
     func findingsPersistenceImmutableViewIRAndProjectRoot() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -440,8 +449,10 @@ struct UniversalReviewerV2Tests {
         let bladeDir = proj.appendingPathComponent("findings_blade")
         try FileManager.default.createDirectory(at: bladeDir, withIntermediateDirectories: true)
         let scriptURL = bladeDir.appendingPathComponent("blade.py")
+        let counterURL = dir.appendingPathComponent("render_count.txt")
         let script = """
         import json, os, sys
+        COUNTER = \(String(reflecting: counterURL.path))
         for line in sys.stdin:
             req = json.loads(line)
             m = req.get("method")
@@ -451,18 +462,31 @@ struct UniversalReviewerV2Tests {
                 break
             elif m == "match":
                 path = str(p.get("path") or "")
-                ok = path.endswith(".wv2")
+                ok = path.endswith(".wv2") or path.endswith(".big")
                 print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"matches":ok,"confidence":100 if ok else 0,"mediaType":"text/plain"}}), flush=True)
             elif m == "inspect":
-                findings = [
-                    {"id":"WV2-1","ruleId":"WV2-RULE-A","severity":"blocking","anchor":"ext:wv2:line-1","message":"First finding","line":1,"file":"sample.wv2","remediation":"Fix A"},
-                    {"id":"WV2-2","severity":"advisory","anchor":"ext:wv2:line-2","detail":"Second blade detail"},
-                ]
-                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"source":"acme.wv2","status":"FAIL","blocking":1,"advisory":1,"digest":"\(String(repeating: "c", count: 64))","summary":"2 findings","findings":findings}}), flush=True)
+                src = str(p.get("sourcePath") or "")
+                if src.endswith(".big"):
+                    findings = [
+                        {"id":f"B-{i}","severity":"blocking" if i in (0, 510) else "advisory","detail":f"Item {i}"}
+                        for i in range(520)
+                    ]
+                    print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"source":"acme.wv2","status":"FAIL","blocking":2,"advisory":518,"digest":"\(String(repeating: "d", count: 64))","summary":"520 findings","findings":findings}}), flush=True)
+                else:
+                    findings = [
+                        {"id":"WV2-1","ruleId":"WV2-RULE-A","severity":"blocking","anchor":"ext:wv2:line-1","message":"First finding","line":1,"file":"sample.wv2","remediation":"Fix A","metric":0.75},
+                        {"id":"WV2-2","severity":"advisory","anchor":"ext:wv2:line-2","detail":"Second blade detail","line":9223372036854775808},
+                    ]
+                    print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"source":"acme.wv2","status":"FAIL","blocking":1,"advisory":1,"digest":"\(String(repeating: "c", count: 64))","summary":"2 findings","findings":findings}}), flush=True)
             elif m == "render":
+                n = 0
+                if os.path.exists(COUNTER):
+                    n = int(open(COUNTER).read().strip() or "0")
+                n += 1
+                with open(COUNTER, "w") as fh:
+                    fh.write(str(n))
                 pkt = p.get("packet") or {}
                 vm = p.get("viewMode") or "default"
-                exists = os.path.exists(str(p.get("sourcePath") or ""))
                 view = {
                     "schema":"review-view.v1",
                     "bladeId":"acme.wv2",
@@ -471,7 +495,7 @@ struct UniversalReviewerV2Tests {
                     "surface":"document",
                     "compareMode":"none",
                     "title":"Rendered",
-                    "subtitle":f"mode={vm},exists={exists}",
+                    "subtitle":f"seq={n},mode={vm}",
                     "metrics":[],
                     "items":[],
                     "overlays":[],
@@ -490,14 +514,16 @@ struct UniversalReviewerV2Tests {
             manifestPath: findings_blade/blade.json
         """.write(to: proj.appendingPathComponent("faber-review.yaml"), atomically: true, encoding: .utf8)
         try """
-        {"schemaVersion":"1.0","id":"acme.wv2","version":"0.1.0","displayName":"WV2","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".wv2"],"priority":90},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":65536,"maxFolderBytes":1024},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
+        {"schemaVersion":"1.0","id":"acme.wv2","version":"0.1.0","displayName":"WV2","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".wv2",".big"],"priority":90},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":65536,"maxFolderBytes":1024},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
         """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
 
         let pool = BladeWorkerPool()
         defer { pool.shutdownAll() }
         let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
-        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
-        let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
+        let ledgerURL = dir.appendingPathComponent("ledger.sqlite")
+        let artifactsRoot = dir.appendingPathComponent("artifacts")
+        let ledger = try SQLiteLedger(url: ledgerURL)
+        let artifacts = ArtifactStore(root: artifactsRoot)
         let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: registry)
 
         let artifactURL = dir.appendingPathComponent("sample.wv2")
@@ -509,43 +535,68 @@ struct UniversalReviewerV2Tests {
         let receipt = try #require(pkt.checkReceipts.first)
         #expect(receipt.blocking == 1)
         #expect(receipt.advisory == 1)
-        #expect(receipt.findings.count == 2)
+        try #require(receipt.findings.count == 2)
         #expect(receipt.findings[0].ruleId == "WV2-RULE-A")
         #expect(receipt.findings[0].message == "First finding")
         #expect(receipt.findings[0].remediation == "Fix A")
+        #expect(receipt.findings[0].metric == .number(0.75))
         #expect(receipt.findings[1].ruleId == "WV2-2")
         #expect(receipt.findings[1].message == "Second blade detail")
+        #expect(receipt.findings[1].line == nil)
 
         let viewRef = try #require(pkt.derivedArtifacts.first { $0.role == "view_ir" })
         #expect(viewRef.mediaType == "application/vnd.faber.review-view.v1+json")
         #expect(artifacts.exists(viewRef.digest))
+        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "1")
 
-        // Delete original source AND omit projectRoot — persisted view_ir CAS snapshot still serves packet cleanly!
+        // Delete original source AND open a brand-new engine/registry/pool: CAS view_ir replays with ZERO re-render!
         try FileManager.default.removeItem(at: artifactURL)
-        let reloaded = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
+        let freshPool = BladeWorkerPool()
+        defer { freshPool.shutdownAll() }
+        let freshEngine = ReviewV2Engine(
+            ledger: try SQLiteLedger(url: ledgerURL),
+            artifacts: ArtifactStore(root: artifactsRoot),
+            registry: BladeRegistry(trustStoreURL: trustURL, pool: freshPool)
+        )
+        let reloaded = freshEngine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
         #expect(reloaded.ok)
-        #expect(reloaded.packet?.checkReceipts.first?.findings.count == 2)
-        #expect(reloaded.view?.subtitle == "mode=default,exists=True")
+        #expect(reloaded.packet?.checkReceipts.first?.findings.first?.metric == .number(0.75))
+        #expect(reloaded.view?.subtitle == "seq=1,mode=default")
+        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "1")
 
-        // Calling with viewMode override + projectRoot finds project blade (via CAS sourceURL) and re-renders.
-        let rerendered = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, projectRoot: proj.path, viewMode: "compact"))
+        // Calling with viewMode override + projectRoot finds project blade (via CAS sourceURL) and triggers render #2.
+        let rerendered = freshEngine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, projectRoot: proj.path, viewMode: "compact"))
         #expect(rerendered.ok)
-        #expect(rerendered.view?.subtitle == "mode=compact,exists=True")
+        #expect(rerendered.view?.subtitle == "seq=2,mode=compact")
+        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "2")
 
-        // LRU quota eviction must protect latest packet's source + view_ir while evicting old non-protected rows.
-        let evictableDigest = String(repeating: "e", count: 64)
+        // End-to-end >500 findings truncation keeps exact blocking/advisory counts including blocking past cutoff.
+        let bigURL = dir.appendingPathComponent("many.big")
+        try "big".write(to: bigURL, atomically: true, encoding: .utf8)
+        let bigOpened = engine.run(ReviewV2Request(op: .open, path: bigURL.path, projectRoot: proj.path))
+        #expect(bigOpened.ok, "\(bigOpened.message)")
+        let bigPkt = try #require(bigOpened.packet)
+        let bigReloaded = freshEngine.run(ReviewV2Request(op: .packet, outputId: bigPkt.outputId, packetId: bigPkt.packetId))
+        let bigReceipt = try #require(bigReloaded.packet?.checkReceipts.first)
+        #expect(bigReceipt.blocking == 2)
+        #expect(bigReceipt.advisory == 518)
+        #expect(bigReceipt.truncated == true)
+        #expect(bigReceipt.findings.count == 500)
+
+        // LRU quota eviction must drain >256 evictable rows while protecting latest packet's source + view_ir.
         try ledger.reviewTransaction {
             let insertSQL = String(cString: faber_review_v2_sql(23)!)
-            try ledger.query(insertSQL, [evictableDigest, pkt.outputId, "pkt_old", "bundle_leaf", "application/octet-stream", "5000", "1"])
+            for i in 0..<300 {
+                let d = String(format: "%064x", i + 1)
+                try ledger.query(insertSQL, [d, pkt.outputId, "pkt_old_\(i)", "bundle_leaf", "application/octet-stream", "100", String(i + 1)])
+            }
             try engine.enforceDerivedQuotaLocked(outputId: pkt.outputId, maxFolderBytes: 1)
-            let remaining = try ledger.query(String(cString: faber_review_v2_sql(25)!), [pkt.outputId, "32"])
+            let remaining = try ledger.query(String(cString: faber_review_v2_sql(25)!), [pkt.outputId, "400"])
             let remainingPairs = Set(remaining.compactMap { row -> String? in
                 guard let d = row[0], let p = row[1] else { return nil }
                 return "\(p):\(d)"
             })
-            #expect(!remainingPairs.contains("pkt_old:\(evictableDigest)"))
-            #expect(remainingPairs.contains("\(pkt.packetId):\(pkt.sourceRef.digest)"))
-            #expect(remainingPairs.contains("\(pkt.packetId):\(viewRef.digest)"))
+            #expect(remainingPairs == Set(["\(pkt.packetId):\(pkt.sourceRef.digest)", "\(pkt.packetId):\(viewRef.digest)"]))
         }
     }
 
@@ -559,15 +610,26 @@ struct UniversalReviewerV2Tests {
         let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
         let quota = BladeManifestV1.QuotaPolicy(maxArtifactBytes: 4096, maxFolderBytes: 16384)
 
-        // 1. Non-.icon multi-file bundle (.appiconset) stores deterministic manifest + leaves in CAS.
+        // 1. Two identical non-.icon bundles created in opposite file order yield identical manifest bytes & digest.
         let bundle = dir.appendingPathComponent("AppIcon.appiconset")
         try FileManager.default.createDirectory(at: bundle.appendingPathComponent("nested"), withIntermediateDirectories: true)
         try "{\"images\":[]}".write(to: bundle.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
         try "hello".write(to: bundle.appendingPathComponent("nested/meta.txt"), atomically: true, encoding: .utf8)
         try Data().write(to: bundle.appendingPathComponent(".keep")) // 0-byte file must succeed when quota fits.
 
+        let mirror = dir.appendingPathComponent("Mirror.appiconset")
+        try FileManager.default.createDirectory(at: mirror.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        try Data().write(to: mirror.appendingPathComponent(".keep"))
+        try "hello".write(to: mirror.appendingPathComponent("nested/meta.txt"), atomically: true, encoding: .utf8)
+        try "{\"images\":[]}".write(to: mirror.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+
         let first = try engine.storeBundleDirectory(url: bundle, mediaType: "application/octet-stream", quota: quota)
+        let firstMirror = try engine.storeBundleDirectory(url: mirror, mediaType: "application/octet-stream", quota: quota)
         let manifestData = try artifacts.read(first.digest)
+        let mirrorData = try artifacts.read(firstMirror.digest)
+        #expect(firstMirror.digest == first.digest)
+        #expect(mirrorData == manifestData)
+
         let manifest = try JSONDecoder().decode(ReviewV2Engine.BundleManifestV1.self, from: manifestData)
         #expect(manifest.schema == "faber-bundle-manifest.v1")
         #expect(manifest.files.map(\.path) == [".keep", "Contents.json", "nested/meta.txt"])

@@ -389,7 +389,12 @@
       "mcp_op": "packet",
       "flags": {},
       "request_fields": [
-        "projectRoot"
+        "projectRoot",
+        "viewMode",
+        "path",
+        "patchOp",
+        "baseDigest",
+        "patchParams"
       ]
     },
     {

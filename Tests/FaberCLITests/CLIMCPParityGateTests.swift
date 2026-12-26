@@ -68,6 +68,12 @@ struct CLIMCPParityGateTests {
         let toolNames = Set(MCPServer.toolDefinitions().compactMap { $0["name"] as? String })
         #expect(toolNames == Set(MCPToolRegistry.orthogonalToolNames))
         #expect(MCPToolRegistry.legacyMacToolNames.count == 15)
+        let registeredTools = Set(
+            MCPToolRegistry.legacyMacToolNames
+            + MCPToolRegistry.allDesignToolNames
+            + MCPToolRegistry.reviewToolNames
+        )
+        #expect(registeredTools.count == 20)
         #expect(MCPToolRegistry.orthogonalToolNames.count == 19)
         for (cliCmd, mcpTool) in MCPToolRegistry.cliToMCPToolMap {
             #expect(toolNames.contains(mcpTool), "CLI '\(cliCmd)' maps to unknown MCP tool '\(mcpTool)'")

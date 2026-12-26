@@ -137,6 +137,7 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
     public var line: Int?
     public var file: String?
     public var remediation: String?
+    public var metric: JSONValue?
 
     public init(
         id: String,
@@ -147,7 +148,8 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
         excerpt: String? = nil,
         line: Int? = nil,
         file: String? = nil,
-        remediation: String? = nil
+        remediation: String? = nil,
+        metric: JSONValue? = nil
     ) {
         self.id = id
         self.severity = severity
@@ -158,17 +160,26 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
         self.line = line
         self.file = file
         self.remediation = remediation
+        self.metric = metric
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, severity, ruleId, message, detail, anchor, excerpt, line, file, remediation
+        case id, severity, ruleId, message, detail, anchor, excerpt, line, file, remediation, metric
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let decodedRuleId = try c.decodeIfPresent(String.self, forKey: .ruleId)
         let decodedId = try c.decodeIfPresent(String.self, forKey: .id)
-        id = decodedId ?? decodedRuleId ?? ""
+        let decodedAnchor = try c.decodeIfPresent(String.self, forKey: .anchor)
+        let baseId = decodedId ?? decodedRuleId ?? ""
+        if let decodedId, !decodedId.isEmpty {
+            id = decodedId
+        } else if let decodedAnchor, !decodedAnchor.isEmpty, !baseId.isEmpty {
+            id = "\(baseId)@\(decodedAnchor)"
+        } else {
+            id = baseId
+        }
         severity = try c.decodeIfPresent(String.self, forKey: .severity) ?? "advisory"
         ruleId = decodedRuleId ?? decodedId
         if let msg = try c.decodeIfPresent(String.self, forKey: .message) {
@@ -176,11 +187,12 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
         } else {
             message = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
         }
-        anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
+        anchor = decodedAnchor
         excerpt = try c.decodeIfPresent(String.self, forKey: .excerpt)
         line = try c.decodeIfPresent(Int.self, forKey: .line)
         file = try c.decodeIfPresent(String.self, forKey: .file)
         remediation = try c.decodeIfPresent(String.self, forKey: .remediation)
+        metric = try c.decodeIfPresent(JSONValue.self, forKey: .metric)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -194,6 +206,7 @@ public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(line, forKey: .line)
         try c.encodeIfPresent(file, forKey: .file)
         try c.encodeIfPresent(remediation, forKey: .remediation)
+        try c.encodeIfPresent(metric, forKey: .metric)
     }
 }
 

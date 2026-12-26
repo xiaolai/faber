@@ -282,14 +282,52 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
             else ""
         )
 
+        review_req_block = ""
+        if contract_text:
+            m_req = re.search(r"\bstruct\s+ReviewV2Request\b[^{]*\{", contract_text)
+            if m_req:
+                brace_start = contract_text.find("{", m_req.start())
+                review_req_block = _extract_balanced_block(contract_text, brace_start, "{", "}")
+
         if mcp_op:
-            # Verify op is declared in tool's op enum, CLIOpMapping, or ReviewV2Op contract enum.
-            v2_op_declared = False
+            # Verify op is declared in tool's op enum, CLIOpMapping, or matched to the exact
+            # accessClass in core/ffi/src/universal.rs for review.v2 tools.
+            v2_op_matches_tool = False
             if mcp_tool in ("faber_review_read", "faber_review_run") and contract_text:
-                m_enum = re.search(r"enum\s+ReviewV2Op\b[^{]*\{(.*?)\n\}", contract_text, re.S)
-                if m_enum and re.search(rf"\bcase\s+{re.escape(str(mcp_op))}\b", m_enum.group(1)):
-                    v2_op_declared = True
-            if f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp and not v2_op_declared:
+                expected_access = 1 if mcp_tool == "faber_review_read" else 2
+                m_enum = re.search(r"enum\s+ReviewV2Op\b[^{]*\{", contract_text)
+                if m_enum:
+                    enum_start = contract_text.find("{", m_enum.start())
+                    enum_body = _extract_balanced_block(contract_text, enum_start, "{", "}")
+                    m_tag = re.search(rf"\bcase\s+\.{re.escape(str(mcp_op))}\s*:\s*(\d+)", enum_body)
+                    if m_tag:
+                        op_tag = int(m_tag.group(1))
+                        rs_path = root / "core/ffi/src/universal.rs"
+                        if rs_path.is_file():
+                            rs_text = rs_path.read_text(encoding="utf-8", errors="replace")
+                            m_fn = re.search(r"fn\s+faber_review_v2_op_access\b[^{]*\{(.*?)\n\}", rs_text, re.S)
+                            if m_fn:
+                                fn_body = m_fn.group(1)
+                                # Parse match arms `a..=b | c..=d => access,`
+                                for arms_expr, acc_str in re.findall(r"([0-9.\s|=]+)=>\s*(\d+)\s*,", fn_body):
+                                    matched_tag = False
+                                    for part in arms_expr.split("|"):
+                                        part = part.strip()
+                                        if "..=" in part:
+                                            lo, hi = part.split("..=", 1)
+                                            if int(lo.strip()) <= op_tag <= int(hi.strip()):
+                                                matched_tag = True
+                                        elif part.isdigit() and int(part) == op_tag:
+                                            matched_tag = True
+                                    if matched_tag:
+                                        v2_op_matches_tool = int(acc_str) == expected_access
+                                        break
+            if mcp_tool in ("faber_review_read", "faber_review_run"):
+                if not v2_op_matches_tool and f'"{mcp_op}"' not in block:
+                    violations.append(
+                        f"[P2] '{cid}': review MCP op '{mcp_op}' is not authorized for '{mcp_tool}' (accessClass mismatch or missing)"
+                    )
+            elif f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp:
                 violations.append(f"[P2] '{cid}': MCP op '{mcp_op}' missing from '{mcp_tool}' definition")
 
         for cli_flag, mcp_arg in sorted(flags.items()):
@@ -299,12 +337,12 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
                 violations.append(f"[P2] '{cid}': MCP property '{mcp_arg}' missing from '{mcp_tool}' schema")
 
         if request_fields:
-            if not contract_text:
-                violations.append(f"[P2] '{cid}': missing request_contract_file '{contract_rel}'")
+            if not review_req_block:
+                violations.append(f"[P2] '{cid}': struct ReviewV2Request not found in '{contract_rel}'")
             else:
                 for field in request_fields:
-                    if not re.search(rf"\bvar\s+{re.escape(field)}\s*:", contract_text):
-                        violations.append(f"[P2] '{cid}': request field '{field}' missing from {contract_rel}")
+                    if not re.search(rf"\bvar\s+{re.escape(field)}\s*:", review_req_block):
+                        violations.append(f"[P2] '{cid}': request field '{field}' missing from ReviewV2Request in {contract_rel}")
                     if f'"{field}":' not in block:
                         violations.append(f"[P2] '{cid}': MCP property '{field}' missing from '{mcp_tool}' schema")
 

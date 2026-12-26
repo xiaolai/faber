@@ -969,14 +969,21 @@ public struct ReviewV2Engine: Sendable {
             }
         }
 
-        let oldest = try ledger.query(sql(25), [outputId, "256"])
-        for row in oldest where used > maxFolderBytes {
-            guard let digest = row[0], let pktId = row[1], let bStr = row[2], let b = UInt64(bStr) else { continue }
-            if pktId == guardPacketId && guardDigests.contains(digest) {
-                continue
+        while used > maxFolderBytes {
+            let oldest = try ledger.query(sql(25), [outputId, "256"])
+            var deletedInBatch = 0
+            for row in oldest where used > maxFolderBytes {
+                guard let digest = row[0], let pktId = row[1], let bStr = row[2], let b = UInt64(bStr) else { continue }
+                if pktId == guardPacketId && guardDigests.contains(digest) {
+                    continue
+                }
+                try ledger.query(sql(26), [digest, pktId])
+                used = used > b ? used - b : 0
+                deletedInBatch += 1
             }
-            try ledger.query(sql(26), [digest, pktId])
-            used = used > b ? used - b : 0
+            if deletedInBatch == 0 {
+                break
+            }
         }
     }
 
@@ -1087,12 +1094,27 @@ public struct ReviewV2Engine: Sendable {
     static func parseFindings(_ raw: JSONValue?) -> (all: [ReviewFindingV2], capped: [ReviewFindingV2], truncated: Bool) {
         guard case .array(let items) = raw else { return ([], [], false) }
         var parsed: [ReviewFindingV2] = []
+        var seenIds: Set<String> = []
         parsed.reserveCapacity(items.count)
         for (idx, item) in items.enumerated() {
             guard case .object(let obj) = item else { continue }
             let rawRuleId = str(obj["ruleId"])
             let rawId = str(obj["id"])
-            let id = (rawId?.isEmpty == false ? rawId : nil) ?? (rawRuleId?.isEmpty == false ? rawRuleId : nil) ?? "finding-\(idx + 1)"
+            let anchor = str(obj["anchor"])
+            let baseId = (rawId?.isEmpty == false ? rawId : nil) ?? (rawRuleId?.isEmpty == false ? rawRuleId : nil) ?? "finding-\(idx + 1)"
+            let id: String
+            if seenIds.insert(baseId).inserted {
+                id = baseId
+            } else {
+                let anchoredId = (anchor?.isEmpty == false) ? "\(baseId)@\(anchor!)" : "\(baseId)#\(idx + 1)"
+                if seenIds.insert(anchoredId).inserted {
+                    id = anchoredId
+                } else {
+                    let uniqueId = "\(anchoredId)#\(idx + 1)"
+                    seenIds.insert(uniqueId)
+                    id = uniqueId
+                }
+            }
             let ruleId = (rawRuleId?.isEmpty == false ? rawRuleId : nil) ?? rawId
             let severity = str(obj["severity"]) ?? "advisory"
             let message = str(obj["message"]) ?? str(obj["detail"]) ?? ""
@@ -1101,11 +1123,12 @@ public struct ReviewV2Engine: Sendable {
                 severity: severity,
                 ruleId: ruleId,
                 message: message,
-                anchor: str(obj["anchor"]),
+                anchor: anchor,
                 excerpt: str(obj["excerpt"]),
                 line: int(obj["line"]),
                 file: str(obj["file"]),
-                remediation: str(obj["remediation"])
+                remediation: str(obj["remediation"]),
+                metric: obj["metric"]
             ))
         }
         if parsed.count > maxFindingsPerReceipt {
@@ -1137,9 +1160,9 @@ public struct ReviewV2Engine: Sendable {
 
     private static func int(_ v: JSONValue?) -> Int? {
         switch v {
-        case .integer(let n): return Int(n)
-        case .unsigned(let n): return Int(n)
-        case .number(let n): return Int(n)
+        case .integer(let n): return Int(exactly: n)
+        case .unsigned(let n): return Int(exactly: n)
+        case .number(let n): return n.isFinite ? Int(exactly: n) : nil
         default: return nil
         }
     }

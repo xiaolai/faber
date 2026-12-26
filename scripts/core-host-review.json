@@ -157,7 +157,7 @@
   "Sources/FaberCLI/MCPToolRegistry.swift": {
     "reason": "Publishes 20-registered / 19-enabled MCP schemas (faber_design_source staged) including review.v2 read/run schema parity while keeping accessClass==0 ops local-only (#3286).",
     "role": "contract",
-    "sha256": "6497a18d244dc83f8840e7d7bfea1d26b3620d0253bf817343cc1c429b67881d"
+    "sha256": "a31d071d1c1ca3e1c324d9a1ab365d570845bfae38668ae9c30319f79cf05ecb"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces T2 admission/authority gates (#3285) and preserves structured findings[], immutable view_ir CAS snapshots with LRU protection, projectRoot propagation, and generalized bundle manifests (#3286).",
     "role": "adapter",
-    "sha256": "b50ad27b8afc74da9795a54ca57e9b2fc2ef01c8a11eb6505dc2db3a43fe8c81"
+    "sha256": "8f928dbd49a03fbeb86a9a173b263cc27edd5a6ce3898c9e5767251b70c19719"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -1522,7 +1522,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "66cecf63c9a95edcf430403058e7c8301d4f05dcb27f9753d8a0c4f34663d8d8"
+    "sha256": "6b5e762cbf7e616ddc4b0ce6137af547c6709563968f1daf1a18a31bb9e309ad"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",

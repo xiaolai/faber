@@ -47,10 +47,10 @@ struct ReviewParityTests {
             let schema = try #require(tool["inputSchema"] as? [String: Any])
             let props = try #require(schema["properties"] as? [String: [String: Any]])
             if readOnly {
-                #expect(props["path"] == nil)
-                #expect(props["projectRoot"] != nil)
+                for key in ["projectRoot", "viewMode", "path", "patchOp", "baseDigest", "patchParams"] {
+                    #expect(props[key] != nil, "Missing faber_review_read property '\(key)'")
+                }
             } else {
-                #expect(props["path"] != nil) // Allowed strictly for review.v2 patch; review.v1 rejects path.
                 for key in [
                     "projectRoot", "kind", "patchOp", "confirm", "baseDigest",
                     "path", "patchParams", "viewMode", "ruleTier", "ruleId", "detect", "rationale",
@@ -86,8 +86,25 @@ struct ReviewParityTests {
             #expect(rec.exitCode == 5)
             #expect(rec.code == "denied")
         }
-        // review.v1 agent ops MUST still reject `path` even though faber_review_run exposes it for review.v2 patch.
+        // review.v1 agent ops MUST still reject `path` on both read and run tools.
+        #expect(try mcp(["op": "get", "outputId": "out_1", "path": "/tmp/x.png"], tool: "faber_review_read").exitCode == 2)
         #expect(try mcp(["op": "mark", "operationId": "m-path", "outputId": "out_1", "revisionId": "rev_1", "note": "nope", "path": "/tmp/x.png"], tool: "faber_review_run").exitCode == 2)
+        // Positive schema-valid review.v2 patchPreview decode check on faber_review_read (hits daemon-required gap offline, not schema error).
+        let previewDecoded = try ReviewCommands.decodeV2(
+            [
+                "schema": "review.v2",
+                "op": "patchPreview",
+                "path": "/tmp/example.md",
+                "patchOp": "replaceNodeText",
+                "baseDigest": String(repeating: "a", count: 64),
+                "patchParams": ["nodeId": "p-1", "text": "Updated"],
+            ],
+            tool: "faber_review_read"
+        )
+        #expect(previewDecoded.op == .patchPreview)
+        #expect(previewDecoded.path == "/tmp/example.md")
+        #expect(previewDecoded.patchOp == "replaceNodeText")
+        #expect(previewDecoded.patchParams?["text"] == .string("Updated"))
     }
 
     @Test("Offline discovery works with a missing daemon, including literal and stdin requests")
