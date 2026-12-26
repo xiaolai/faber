@@ -412,7 +412,7 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
 
         var capturedContinuation: AsyncStream<MediaFrame>.Continuation?
         self.mediaFrames = AsyncStream<MediaFrame>(
-            bufferingPolicy: .bufferingNewest(LiveWallMetrics.mediaFrameMaxBufferDepth * 8)
+            bufferingPolicy: .bufferingNewest(LiveSurfaceMetrics.mediaFrameMaxBufferDepth * 8)
         ) { continuation in
             capturedContinuation = continuation
         }

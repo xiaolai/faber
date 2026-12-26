@@ -41,7 +41,7 @@ struct FaberWorkbenchSidebarView: View {
             .padding(.bottom, WorkbenchMetrics.spaceXL)
         }
         .scrollEdgeEffectStyle(.soft, for: .top)
-        .scrollEdgeEffectStyle(.none, for: .bottom)
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
     }
 
     private var projectHeaderSection: some View {
@@ -70,39 +70,45 @@ struct FaberWorkbenchSidebarView: View {
                     }
                 }
                 Spacer(minLength: 0)
-            }
 
-            Button {
-                viewModel.isShowingProjectImporter = true
-            } label: {
-                Label("Open Project or PNG…", systemImage: "folder.badge.plus")
-                    .frame(maxWidth: .infinity)
-            }
-            .disabled(!viewModel.canReplaceReview)
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+                Menu {
+                    Button {
+                        viewModel.isShowingProjectImporter = true
+                    } label: {
+                        Label("Open Project or PNG…", systemImage: "folder.badge.plus")
+                    }
+                    .disabled(!viewModel.canReplaceReview)
 
-            Button {
-                viewModel.sharingDestination = .machine
-            } label: {
-                Label("Connect to Machine…", systemImage: "display.2")
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+                    Button {
+                        viewModel.sharingDestination = .machine
+                    } label: {
+                        Label("Connect to Machine…", systemImage: "display.2")
+                    }
 
-            Button {
-                Task { _ = await viewModel.runInProcessStaticAndAssetAudit() }
-            } label: {
-                Label(
-                    viewModel.isRunningStaticAudit ? "Auditing…" : "Run Static & Asset Audit",
-                    systemImage: "checkmark.shield"
-                )
-                .frame(maxWidth: .infinity)
+                    Divider()
+
+                    Button {
+                        Task { _ = await viewModel.runInProcessStaticAndAssetAudit() }
+                    } label: {
+                        Label(
+                            viewModel.isRunningStaticAudit ? "Auditing…" : "Run Static & Asset Audit",
+                            systemImage: "checkmark.shield"
+                        )
+                    }
+                    .disabled(viewModel.projectURL == nil || viewModel.isRunningStaticAudit)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .frame(width: WorkbenchMetrics.iconButtonSize, height: WorkbenchMetrics.iconButtonSize)
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("Project Actions")
+                .accessibilityLabel("Project Actions")
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(viewModel.projectURL == nil || viewModel.isRunningStaticAudit)
 
             if let summary = viewModel.lastStaticAuditSummary {
                 Text(summary)
@@ -608,30 +614,91 @@ struct FaberWorkbenchStageView: View {
 
     private var compareWorkspace: some View {
         VStack(spacing: WorkbenchMetrics.spaceMD) {
-            Picker("Compare", selection: $viewModel.compareKind) {
-                ForEach(WorkbenchCompareKind.allCases, id: \.self) { kind in
-                    Text(kind.rawValue).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: WorkbenchMetrics.browserComparePickerWidth)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, WorkbenchMetrics.spaceLG)
-            .padding(.top, WorkbenchMetrics.spaceLG)
-
             if viewModel.isBrowserCompareActive {
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Picker("Compare", selection: Binding(
+                        get: { viewModel.activeCompareSegment },
+                        set: { viewModel.selectCompareSegment($0) }
+                    )) {
+                        ForEach(WorkbenchCompareSegment.allCases) { segment in
+                            Text(segment.displayName).tag(segment)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(width: WorkbenchMetrics.compareSegmentPickerWidth)
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, WorkbenchMetrics.spaceLG)
+                .padding(.top, WorkbenchMetrics.spaceLG)
+
                 BrowserParityStageView(model: viewModel.browserParity, suggestedURL: viewModel.suggestedBrowserURL)
             } else {
-                CompareStageView(viewModel: viewModel)
+                CompareStageView(viewModel: viewModel, showSegmentPicker: true)
             }
+        }
+    }
+
+    private var overlayModeButtons: some View {
+        HStack(spacing: WorkbenchMetrics.spaceXXS) {
+            ForEach(InspectionOverlayMode.allCases) { mode in
+                let isSelected = viewModel.inspectionOverlay == mode
+                let isQuietOff = (mode == .off)
+                Button {
+                    viewModel.selectOverlay(mode)
+                } label: {
+                    Text(mode.displayName)
+                        .font(.caption.weight(isSelected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                        .padding(.vertical, WorkbenchMetrics.spaceXS)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(
+                                        isQuietOff
+                                            ? Color.primary.opacity(WorkbenchMetrics.hudQuietFillOpacity)
+                                            : Color.accentColor.opacity(WorkbenchMetrics.hudAccentFillOpacity)
+                                    )
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .help("\(mode.displayName) overlay (\(mode.shortcutDigit))")
+                .accessibilityLabel("\(mode.displayName) overlay")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(WorkbenchMetrics.spaceXXS)
+    }
+
+    @ViewBuilder
+    private var freezeAndAnnotateButton: some View {
+        let console = viewModel.focusedConsole
+        let isFrozenOrHeld = (console?.canDismissFrozenFrame == true) || viewModel.isLiveFrameHeld
+        if reduceTransparency {
+            ConsoleOverlayButton(viewModel: viewModel)
+                .buttonStyle(.bordered)
+                .tint(isFrozenOrHeld ? Color.accentColor : .secondary)
+        } else if #available(macOS 26, *) {
+            if isFrozenOrHeld {
+                ConsoleOverlayButton(viewModel: viewModel)
+                    .buttonStyle(.glassProminent)
+            } else {
+                ConsoleOverlayButton(viewModel: viewModel)
+                    .buttonStyle(.glass)
+            }
+        } else {
+            ConsoleOverlayButton(viewModel: viewModel)
+                .buttonStyle(.bordered)
+                .tint(isFrozenOrHeld ? Color.accentColor : .secondary)
         }
     }
 
     @ViewBuilder
     private var inputModePicker: some View {
-        ConsoleOverlayButton(viewModel: viewModel)
         Picker("Preview mode", selection: $viewModel.isPinModeEnabled) {
             Text("Interact").tag(false)
             Text("Pin").tag(true)
@@ -640,86 +707,52 @@ struct FaberWorkbenchStageView: View {
         .labelsHidden()
         .controlSize(.small)
         .disabled(viewModel.focusedConsole?.blocksInput == true)
-        .help("Interact directly or use Pin for an inspected node. Annotate a frozen frame with ⇧⌘A.")
+        .help("Interact directly or switch to Pin for an inspected node (P). Annotate a frozen frame with ⇧⌘A.")
     }
 
     @ViewBuilder
     private var floatingStageHUD: some View {
-        let hudContent = HStack(spacing: WorkbenchMetrics.spaceSM) {
-            Picker("Overlay", selection: Binding(
-                get: { viewModel.inspectionOverlay },
-                set: { viewModel.selectOverlay($0) }
-            )) {
-                ForEach(InspectionOverlayMode.allCases) { mode in
-                    Text("\(mode.shortcutDigit) \(mode.displayName)").tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-
-            Button {
-                viewModel.toggleHoldLiveFrame()
-            } label: {
-                Label(
-                    viewModel.isLiveFrameHeld ? "Held" : "Hold",
-                    systemImage: viewModel.isLiveFrameHeld ? "pause.fill" : "pause"
-                )
-                .font(.caption.weight(.medium))
-            }
-            .help("Hold / Freeze live frame (Space)")
-
-            inputModePicker
-        }
-        .padding(.horizontal, WorkbenchMetrics.spaceMD)
-        .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+        let hudDivider = Divider()
+            .frame(height: WorkbenchMetrics.hudDividerHeight)
 
         if reduceTransparency {
-            hudContent
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.separator, lineWidth: WorkbenchMetrics.borderWidth))
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                overlayModeButtons
+                hudDivider
+                freezeAndAnnotateButton
+                hudDivider
+                inputModePicker
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.separator, lineWidth: WorkbenchMetrics.borderWidth))
         } else if #available(macOS 26, *) {
             GlassEffectContainer(spacing: WorkbenchMetrics.glassContainerSpacing) {
                 HStack(spacing: WorkbenchMetrics.spaceSM) {
-                    Picker("Overlay", selection: Binding(
-                        get: { viewModel.inspectionOverlay },
-                        set: { viewModel.selectOverlay($0) }
-                    )) {
-                        ForEach(InspectionOverlayMode.allCases) { mode in
-                            Text("\(mode.shortcutDigit) \(mode.displayName)").tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .glassEffect(.regular, in: Capsule())
+                    overlayModeButtons
+                        .glassEffect(.regular, in: Capsule())
 
-                    if viewModel.isLiveFrameHeld {
-                        Button {
-                            viewModel.toggleHoldLiveFrame()
-                        } label: {
-                            Label("Held", systemImage: "pause.fill")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.glassProminent)
-                    } else {
-                        Button {
-                            viewModel.toggleHoldLiveFrame()
-                        } label: {
-                            Label("Hold", systemImage: "pause")
-                                .font(.caption.weight(.medium))
-                        }
-                        .buttonStyle(.glass)
-                    }
+                    freezeAndAnnotateButton
 
                     inputModePicker
+                        .padding(.horizontal, WorkbenchMetrics.spaceXS)
+                        .padding(.vertical, WorkbenchMetrics.spaceXXS)
                         .glassEffect(.regular, in: Capsule())
                 }
             }
         } else {
-            hudContent
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.separator.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.hairlineWidth))
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                overlayModeButtons
+                hudDivider
+                freezeAndAnnotateButton
+                hudDivider
+                inputModePicker
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+            .background(.regularMaterial, in: Capsule())
+            .overlay(Capsule().strokeBorder(.separator, lineWidth: WorkbenchMetrics.hairlineWidth))
         }
     }
 
@@ -761,85 +794,6 @@ struct FaberWorkbenchStageView: View {
             return .handled
         default:
             return .ignored
-        }
-    }
-}
-
-/// Standalone Workbench view wrapper kept for compatibility with tests and previews.
-struct FaberWorkbenchView: View {
-    @Bindable var viewModel: WorkbenchViewModel
-    @Binding var leftSidebarVisible: Bool
-    @Binding var isInspectorPresented: Bool
-
-    var body: some View {
-        FaberSplitWorkspaceShell(
-            leftSidebarVisible: $leftSidebarVisible,
-            isInspectorPresented: $isInspectorPresented,
-            sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
-            sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
-            sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
-            inspectorMinWidth: WorkbenchMetrics.inspectorMinWidth,
-            inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
-            inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
-        ) {
-            FaberWorkbenchSidebarView(viewModel: viewModel)
-        } detail: {
-            FaberWorkbenchStageView(viewModel: viewModel)
-        } inspector: {
-            if viewModel.isBrowserCompareActive {
-                BrowserParityInspector(model: viewModel.browserParity)
-            } else {
-                HIGInspectorCard(viewModel: viewModel)
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .principal) {
-                Picker("Stage Lens", selection: Binding(
-                    get: { viewModel.activeLens },
-                    set: { viewModel.selectLens($0) }
-                )) {
-                    ForEach(WorkbenchLens.allCases) { lens in
-                        Label(lens.displayName, systemImage: lens.symbolName)
-                            .accessibilityLabel(lens.displayName)
-                            .tag(lens)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.regular)
-            }
-
-            ToolbarItemGroup(placement: .automatic) {
-                if viewModel.isBrowserCompareActive {
-                    Button {
-                        isInspectorPresented.toggle()
-                    } label: {
-                        Label("Browser Notes", systemImage: "text.bubble")
-                    }
-                } else {
-                    Picker("Scale Mode", selection: $viewModel.scaleMode) {
-                        ForEach(StageScaleMode.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-            }
-        }
-        .fileImporter(
-            isPresented: $viewModel.isShowingProjectImporter,
-            allowedContentTypes: [.folder, .yaml, .json],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                viewModel.loadProject(at: url)
-                Task { await viewModel.connectAndSyncWithDaemon() }
-            }
-        }
-        .onKeyPress { press in
-            FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: viewModel)
         }
     }
 }

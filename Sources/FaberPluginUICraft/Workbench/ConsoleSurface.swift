@@ -73,26 +73,39 @@ extension View {
 }
 
 struct ConsoleOverlayButton: View {
-    let viewModel: WorkbenchViewModel
+    @Bindable var viewModel: WorkbenchViewModel
 
     var body: some View {
         let console = viewModel.focusedConsole
         let frozen = console?.canDismissFrozenFrame == true
+        let held = viewModel.isLiveFrameHeld
         let mutex = faber_workbench_annotate_mutex_v1(
-            console != nil, console?.busy == true, frozen, viewModel.isLiveFrameHeld
+            console != nil, console?.busy == true, frozen, held
         )
+        let isActive = frozen || held
         Button {
-            guard let console else { return }
             Task {
-                if mutex == 2 { await console.dismiss() }
-                else if mutex == 1 { await console.activate() }
+                if mutex == 2, let console {
+                    await console.dismiss()
+                } else if held {
+                    viewModel.toggleHoldLiveFrame()
+                } else if mutex == 1, let console {
+                    await console.activate()
+                } else {
+                    viewModel.toggleHoldLiveFrame()
+                }
             }
         } label: {
-            Label(frozen ? "Resume" : "Annotate", systemImage: frozen ? "play.fill" : "pencil.tip.crop.circle")
+            Label(
+                isActive ? "Resume" : "Freeze & Annotate",
+                systemImage: isActive ? "play.fill" : "pencil.tip.crop.circle"
+            )
+            .font(.caption.weight(.medium))
         }
         .keyboardShortcut("a", modifiers: [.command, .shift])
-        .disabled(mutex == 0)
-        .help(frozen ? "Return to live input (Esc)" : "Freeze the console to mark a point or area (⇧⌘A)")
+        .disabled(console?.busy == true)
+        .help(isActive ? "Resume live stream (Space / Esc)" : "Freeze frame to inspect or annotate (⇧⌘A · Space)")
+        .accessibilityLabel(isActive ? "Resume live frame" : "Freeze and annotate frame")
     }
 }
 

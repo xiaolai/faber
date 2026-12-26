@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Host-shell layout constants used by `FaberSplitWorkspaceShell`, `FaberSidebarWindowCoordinator`,
+/// Host-shell layout constants used by `FaberSplitWorkspaceShell`, `FaberSidebarWindowCalculator`,
 /// and `FaberStageGeometryCalculator` (strictly independent of any plugin module).
 public enum FaberShellMetrics {
     public static let windowDefaultWidth: CGFloat = 1312

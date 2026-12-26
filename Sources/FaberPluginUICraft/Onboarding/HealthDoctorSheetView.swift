@@ -13,8 +13,13 @@ struct HealthDoctorSheetView: View {
             headerBar
             Divider()
             statusBannerStrip
-            tabContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            HStack(spacing: 0) {
+                sidebarNavigation
+                Divider()
+                tabContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
             configFooterBar
         }
@@ -27,56 +32,57 @@ struct HealthDoctorSheetView: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
+    private var sidebarNavigation: some View {
+        List(HealthDoctorTab.allCases, selection: $healthModel.selectedTab) { tab in
+            Label(tab.title, systemImage: tab.symbolName)
+                .tag(tab)
+                .lineLimit(HealthDoctorMetrics.singleLine)
+        }
+        .listStyle(.sidebar)
+        .frame(width: HealthDoctorMetrics.sidebarWidth)
+        .accessibilityLabel("Health & Doctor Sections")
+    }
+
     private var headerBar: some View {
-        VStack(spacing: HealthDoctorMetrics.spaceMD) {
-            HStack(spacing: HealthDoctorMetrics.spaceMD) {
-                Image(systemName: "stethoscope")
+        HStack(spacing: HealthDoctorMetrics.spaceMD) {
+            Image(systemName: "stethoscope")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
+                Text("Onboarding & Health")
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                VStack(alignment: .leading, spacing: HealthDoctorMetrics.spaceXXS) {
-                    Text("Onboarding & Health")
-                        .font(.title3.weight(.semibold))
-                    Text("5-layer runtime setup, LAN & SSH pairing, AI providers, and diagnostics.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
+                Text("5-layer runtime setup, LAN & SSH pairing, AI providers, and diagnostics.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: HealthDoctorMetrics.sectionMinSpacer)
 
-                if healthModel.isRefreshing {
-                    ProgressView()
-                        .controlSize(.small)
-                }
-
-                Button {
-                    Task {
-                        await healthModel.refreshFast(projectDir: projectDir)
-                    }
-                } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(healthModel.isRefreshing)
-
-                Button("Done") {
-                    if let onDismiss {
-                        onDismiss()
-                    } else {
-                        dismiss()
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
+            if healthModel.isRefreshing {
+                ProgressView()
+                    .controlSize(.small)
             }
 
-            Picker("Section", selection: $healthModel.selectedTab) {
-                ForEach(HealthDoctorTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+            Button {
+                Task {
+                    await healthModel.refreshFast(projectDir: projectDir)
+                }
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .disabled(healthModel.isRefreshing)
+
+            Button("Done") {
+                if let onDismiss {
+                    onDismiss()
+                } else {
+                    dismiss()
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .keyboardShortcut(.cancelAction)
         }
         .padding(.horizontal, HealthDoctorMetrics.spaceXL)
         .padding(.vertical, HealthDoctorMetrics.spaceMD)

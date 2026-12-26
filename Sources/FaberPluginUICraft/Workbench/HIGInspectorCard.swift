@@ -40,19 +40,6 @@ struct HIGInspectorCard: View {
             sectionHeader("Scenario & Broadcast")
 
             VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
-                labeledRow("Apply screen") {
-                    Picker("Screen to apply", selection: $viewModel.selectedScreenId) {
-                        if viewModel.selectedScreenId.isEmpty {
-                            Text(viewModel.orderedRouteIDs.isEmpty ? "No shared screen" : "Select a screen").tag("")
-                        }
-                        ForEach(viewModel.orderedRouteIDs, id: \.self) { routeId in
-                            Text(viewModel.screenDisplayTitle(for: routeId)).tag(routeId)
-                        }
-                    }
-                    .labelsHidden()
-                    .controlSize(.small)
-                }
-
                 if !viewModel.linuxPreviewScope.isEmpty {
                     linuxPreviewControls
                 } else {
@@ -200,20 +187,9 @@ struct HIGInspectorCard: View {
         }
 
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
-            HStack {
-                Text("Locale")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 0)
-                ForEach(viewModel.availableLocales.filter(\.isPinned)) { pinned in
-                    Button(pinned.displayName) {
-                        viewModel.selectedLocale = pinned.code
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .tint(viewModel.selectedLocale == pinned.code ? Color.accentColor : .secondary)
-                }
-            }
+            Text("Locale")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
             Picker("Locale", selection: $viewModel.selectedLocale) {
                 ForEach(viewModel.availableLocales) { locale in
                     Text(locale.displayName).tag(locale.code)
@@ -221,6 +197,20 @@ struct HIGInspectorCard: View {
             }
             .labelsHidden()
             .controlSize(.small)
+            let pinnedLocales = viewModel.availableLocales.filter(\.isPinned)
+            if !pinnedLocales.isEmpty {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    ForEach(pinnedLocales) { pinned in
+                        Button(pinned.displayName) {
+                            viewModel.selectedLocale = pinned.code
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .tint(viewModel.selectedLocale == pinned.code ? Color.accentColor : .secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
         }
 
         if viewModel.shouldDisclosePostureControl,

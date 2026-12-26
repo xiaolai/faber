@@ -207,7 +207,7 @@ struct StudioViewModelTests {
         #expect(StudioMetrics.windowMinHeight == 640)
         #expect(StudioMetrics.sidebarWidth == 304)
         #expect(WorkbenchMetrics.sidebarWidth == 304)
-        #expect(LiveWallMetrics.sidebarWidth == 304)
+        #expect(FaberShellMetrics.sidebarWidth == 304)
         #expect(StudioMetrics.inspectorTopPadding == 16)
 
         let vm = makeIsolatedStudioViewModel()

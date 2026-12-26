@@ -11,6 +11,7 @@ public enum HealthDoctorMetrics {
     public static let sheetIdealWidth: CGFloat = 940
     public static let sheetMinHeight: CGFloat = 580
     public static let sheetIdealHeight: CGFloat = 650
+    public static let sidebarWidth: CGFloat = 196
 
     public static let getStartedMaxWidth: CGFloat = 540
     public static let getStartedEmblemSize: CGFloat = 52

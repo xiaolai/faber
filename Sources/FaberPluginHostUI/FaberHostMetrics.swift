@@ -83,6 +83,9 @@ public enum WorkbenchMetrics {
     public static let headerHeight: CGFloat = 32
     public static let stageHUDHeight: CGFloat = 36
     public static let stageHUDReservedHeight: CGFloat = 52
+    public static let hudDividerHeight: CGFloat = 18
+    public static let hudQuietFillOpacity: Double = 0.14
+    public static let hudAccentFillOpacity: Double = 0.24
     public static let iconButtonSize: CGFloat = 28
     public static let wakeIconSize: CGFloat = 24
     public static let projectIconThumbSize: CGFloat = 34
@@ -90,6 +93,8 @@ public enum WorkbenchMetrics {
     public static let targetIconWidth: CGFloat = 16
     public static let iconLensHeaderHeight: CGFloat = 40
     public static let compareDevicePickerWidth: CGFloat = 152
+    public static let compareSegmentPickerWidth: CGFloat = 236
+    public static let scalePickerWidth: CGFloat = 96
     public static let browserComparePickerWidth: CGFloat = 176
     public static let browserColumnMinWidth: CGFloat = 212
     public static let browserViewportMinHeight: CGFloat = 216

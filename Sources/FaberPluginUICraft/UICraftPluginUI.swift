@@ -358,7 +358,7 @@ struct FaberMainWindowView: View {
     var makeArtifactsLens: (_ projectRootURL: URL?) -> AnyView = { _ in AnyView(EmptyView()) }
     @Binding var leftSidebarVisible: Bool
     @Binding var isInspectorPresented: Bool
-    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconOnly)
+    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText)
     var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
     var resetStageRequestCount: Int = 0
     var fixtureMode: Bool = false
@@ -377,6 +377,26 @@ struct FaberMainWindowView: View {
 
     private var isStageLensActive: Bool {
         activeWorkspace == .workbench && workbenchViewModel.activeLens == .stage
+    }
+
+    private var activeSecondaryToolLabel: (title: String, symbol: String) {
+        if activeWorkspace == .designAtlas {
+            return (WorkbenchMode.designAtlas.displayName, WorkbenchMode.designAtlas.symbolName)
+        }
+        switch workbenchViewModel.activeLens {
+        case .icon:
+            return (WorkbenchLens.icon.displayName, WorkbenchLens.icon.symbolName)
+        case .artifacts:
+            return (WorkbenchLens.artifacts.displayName, WorkbenchLens.artifacts.symbolName)
+        case .stage:
+            return (WorkbenchLens.stage.displayName, WorkbenchLens.stage.symbolName)
+        case .focus, .compare, .review:
+            return ("Tools", "square.grid.2x2")
+        }
+    }
+
+    private var primaryReviewLenses: [WorkbenchLens] {
+        [.focus, .compare, .review]
     }
 
     private var focusedPNG: PNGReviewSession? {
@@ -496,26 +516,58 @@ struct FaberMainWindowView: View {
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Button {
-                    leftSidebarVisible.toggle()
-                } label: {
-                    Label("Sidebar", systemImage: "sidebar.left")
-                }
-                .help("Toggle Sidebar (⌃⌘S)")
-                .accessibilityLabel(leftSidebarVisible ? "Hide Sidebar" : "Show Sidebar")
-            }
-
-            ToolbarItemGroup(placement: .navigation) {
-                ForEach(WorkbenchMode.availableModes) { mode in
-                    Toggle(isOn: Binding(
-                        get: { activeWorkspace == mode },
-                        set: { if $0 { activeWorkspace = mode } }
-                    )) {
-                        Label(mode.displayName, systemImage: mode.symbolName)
+                Menu {
+                    Button {
+                        activeWorkspace = .workbench
+                        workbenchViewModel.selectLens(.icon)
+                    } label: {
+                        Label(
+                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .icon
+                                ? "\(WorkbenchLens.icon.displayName) (Active)"
+                                : WorkbenchLens.icon.displayName,
+                            systemImage: WorkbenchLens.icon.symbolName
+                        )
                     }
-                    .help(mode.toolbarTooltip)
-                    .accessibilityLabel(mode.displayName)
+                    Button {
+                        activeWorkspace = .workbench
+                        workbenchViewModel.selectLens(.artifacts)
+                    } label: {
+                        Label(
+                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .artifacts
+                                ? "\(WorkbenchLens.artifacts.displayName) (Active)"
+                                : WorkbenchLens.artifacts.displayName,
+                            systemImage: WorkbenchLens.artifacts.symbolName
+                        )
+                    }
+                    Button {
+                        activeWorkspace = .workbench
+                        workbenchViewModel.selectLens(.stage)
+                    } label: {
+                        Label(
+                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .stage
+                                ? "\(WorkbenchLens.stage.displayName) (Active)"
+                                : WorkbenchLens.stage.displayName,
+                            systemImage: WorkbenchLens.stage.symbolName
+                        )
+                    }
+                    Divider()
+                    Button {
+                        activeWorkspace = .designAtlas
+                    } label: {
+                        Label(
+                            activeWorkspace == .designAtlas
+                                ? "\(WorkbenchMode.designAtlas.displayName) (Active)"
+                                : WorkbenchMode.designAtlas.displayName,
+                            systemImage: WorkbenchMode.designAtlas.symbolName
+                        )
+                    }
+                } label: {
+                    let tool = activeSecondaryToolLabel
+                    Label(tool.title, systemImage: tool.symbol)
+                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                 }
+                .help("Switch secondary workspace (App Icon, Artifacts, Stage, Design Atlas)")
+                .accessibilityLabel("Workspaces & Tools: \(activeSecondaryToolLabel.title)")
             }
 
             if FaberRuntimeProfile.current.isDev {
@@ -539,25 +591,22 @@ struct FaberMainWindowView: View {
                 .sharedBackgroundVisibility(.hidden)
             }
 
-            if activeWorkspace == .designAtlas {
-                ToolbarItem(placement: .principal) {
-                    Color.clear
-                        .frame(width: 1, height: 1)
-                        .accessibilityHidden(true)
-                }
-                .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItemGroup(placement: .principal) {
-                    ForEach(WorkbenchLens.allCases) { lens in
-                        Toggle(isOn: Binding(
-                            get: { workbenchViewModel.activeLens == lens },
-                            set: { if $0 { workbenchViewModel.selectLens(lens) } }
-                        )) {
-                            Label(lens.displayName, systemImage: lens.symbolName)
+            ToolbarItemGroup(placement: .principal) {
+                ForEach(primaryReviewLenses) { lens in
+                    Toggle(isOn: Binding(
+                        get: { activeWorkspace == .workbench && workbenchViewModel.activeLens == lens },
+                        set: {
+                            if $0 {
+                                activeWorkspace = .workbench
+                                workbenchViewModel.selectLens(lens)
+                            }
                         }
-                        .help(lens.toolbarTooltip)
-                        .accessibilityLabel(lens.displayName)
+                    )) {
+                        Label(lens.displayName, systemImage: lens.symbolName)
+                            .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                     }
+                    .help(lens.toolbarTooltip)
+                    .accessibilityLabel(lens.displayName)
                 }
             }
 
@@ -578,6 +627,7 @@ struct FaberMainWindowView: View {
                             isInspectorPresented.toggle()
                         } label: {
                             Label("Review Notes", systemImage: focusedPNG.issues.isEmpty ? "text.bubble" : "text.bubble.fill")
+                                .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                         }
                         .accessibilityLabel("Review Notes")
                         .help("Show or hide review notes and agent replies")
@@ -590,23 +640,10 @@ struct FaberMainWindowView: View {
                                 systemImage: workbenchViewModel.browserParity.evidence?.receipt.notes.isEmpty == false
                                     ? "text.bubble.fill" : "text.bubble"
                             )
+                            .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                         }
                         .help("Show or hide browser notes and findings")
                         .accessibilityLabel("Browser Notes")
-                    } else if !isAppIconLensActive && !isStageLensActive {
-                        Toggle(isOn: Binding(
-                            get: { workbenchViewModel.scaleMode == .oneToOne },
-                            set: { workbenchViewModel.scaleMode = $0 ? .oneToOne : .fit }
-                        )) {
-                            Label(
-                                workbenchViewModel.scaleMode == .oneToOne ? "1:1 Scale" : "Fit Stage",
-                                systemImage: workbenchViewModel.scaleMode == .oneToOne
-                                    ? "1.square"
-                                    : "arrow.up.left.and.arrow.down.right"
-                            )
-                        }
-                        .help(workbenchViewModel.scaleMode == .oneToOne ? "Switch to Fit Stage" : "Switch to 1:1 Pixel Scale")
-                        .accessibilityLabel(workbenchViewModel.scaleMode == .oneToOne ? "1:1 Pixel Scale" : "Fit to Stage")
                     }
                 case .designAtlas:
                     Button {
@@ -616,6 +653,7 @@ struct FaberMainWindowView: View {
                             "Era & Runtime",
                             systemImage: atlasViewModel.atlasNeedsAttention ? "clock.badge" : "clock"
                         )
+                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
                     }
                     .help("Toggle Era & Runtime Inspector")
                     .accessibilityLabel(atlasViewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")

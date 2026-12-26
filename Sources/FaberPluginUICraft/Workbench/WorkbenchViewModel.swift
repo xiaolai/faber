@@ -762,6 +762,35 @@ final class WorkbenchViewModel {
         return "\(title) · \(selectedScenarioName) · \(status.rawValue)"
     }
 
+    /// Concise filmstrip caption omitting redundant `· Typical ·` and `· Desktop preview ·` middle segments.
+    func filmstripCaption(for targetId: String) -> String {
+        guard let target = targetState(id: targetId) else {
+            return "Target · Offline"
+        }
+        let status = effectiveStatusWord(for: target)
+        return "\(targetDisplayTitle(for: target)) · \(status.rawValue)"
+    }
+
+    var activeCompareSegment: WorkbenchCompareSegment {
+        if compareKind == .browsers {
+            return .browsers
+        }
+        return selectedDeviceClass == .phone ? .phone : .desktop
+    }
+
+    func selectCompareSegment(_ segment: WorkbenchCompareSegment) {
+        switch segment {
+        case .desktop:
+            compareKind = .devices
+            selectDeviceClass(.desktop)
+        case .phone:
+            compareKind = .devices
+            selectDeviceClass(.phone)
+        case .browsers:
+            compareKind = .browsers
+        }
+    }
+
     /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).
     func formattedContrastRatio(_ ratio: Double?, status: String?) -> String {
         if let status, status.uppercased() == "UNVERIFIABLE" {
@@ -787,7 +816,9 @@ final class WorkbenchViewModel {
 
     func selectLens(_ lens: WorkbenchLens) {
         activeLens = lens
-        if lens == .review {
+        if lens == .compare {
+            seedCompareWithFocusedTarget()
+        } else if lens == .review {
             // Review lens never wakes sleeping guests.
             populateReviewCellsFromManifestIfEmpty()
         }
@@ -799,7 +830,37 @@ final class WorkbenchViewModel {
         if let focus = plan.focus, targets[focus].id != focusedTargetId {
             focusTarget(targets[focus].id)
         }
-        if let columns = plan.columns { compareTargetIds = columns.map { targets[$0].id } }
+        if let columns = plan.columns {
+            compareTargetIds = prioritizeFocusedCompareTarget(in: columns.map { targets[$0].id }, for: deviceClass)
+        }
+    }
+
+    private func seedCompareWithFocusedTarget() {
+        guard !focusedTargetId.isEmpty else { return }
+        compareTargetIds = prioritizeFocusedCompareTarget(in: compareTargetIds, for: selectedDeviceClass)
+    }
+
+    private func prioritizeFocusedCompareTarget(
+        in existing: [String],
+        for deviceClass: WorkbenchDeviceClass
+    ) -> [String] {
+        var ids = existing
+        guard let focused = targetState(id: focusedTargetId),
+              allowCrossClassCompare || focused.deviceClass == deviceClass else {
+            return ids
+        }
+        if let idx = ids.firstIndex(of: focused.id) {
+            if idx > 0 {
+                ids.remove(at: idx)
+                ids.insert(focused.id, at: 0)
+            }
+            return ids
+        }
+        ids.insert(focused.id, at: 0)
+        if ids.count > WorkbenchMetrics.compareMaxInlineColumns {
+            ids = Array(ids.prefix(WorkbenchMetrics.compareMaxInlineColumns))
+        }
+        return ids
     }
 
     func focusTarget(_ targetId: String) {

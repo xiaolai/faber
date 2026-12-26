@@ -8,6 +8,7 @@ import SwiftUI
 /// Cross-class comparison requires explicit opt-in with warning; adding a 4th column opens a dedicated window.
 struct CompareStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
+    var showSegmentPicker: Bool = true
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -34,18 +35,20 @@ struct CompareStageView: View {
 
     private var compareHeaderBar: some View {
         HStack(spacing: WorkbenchMetrics.spaceSM) {
-            Picker("Device Class", selection: Binding(
-                get: { viewModel.selectedDeviceClass },
-                set: { viewModel.selectDeviceClass($0) }
-            )) {
-                ForEach(WorkbenchDeviceClass.allCases) { devClass in
-                    Text(devClass.displayName).tag(devClass)
+            if showSegmentPicker {
+                Picker("Compare", selection: Binding(
+                    get: { viewModel.activeCompareSegment },
+                    set: { viewModel.selectCompareSegment($0) }
+                )) {
+                    ForEach(WorkbenchCompareSegment.allCases) { segment in
+                        Text(segment.displayName).tag(segment)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+                .frame(width: WorkbenchMetrics.compareSegmentPickerWidth)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-            .frame(width: WorkbenchMetrics.compareDevicePickerWidth)
 
             Text("\(viewModel.orderedCompareTargets.count)/\(WorkbenchMetrics.compareMaxInlineColumns) columns")
                 .font(.caption.weight(.semibold))
@@ -60,6 +63,8 @@ struct CompareStageView: View {
             }
 
             Spacer(minLength: 0)
+
+            StageScaleModeToggle(scaleMode: $viewModel.scaleMode)
 
             if !viewModel.linuxCompareIDs.isEmpty && viewModel.selectedDeviceClass == .desktop {
                 Button("GNOME + KDE") { viewModel.compareLinuxDesktops() }

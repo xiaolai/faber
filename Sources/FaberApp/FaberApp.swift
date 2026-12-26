@@ -94,7 +94,7 @@ struct FaberApp: App {
             store: defaults
         )
         _toolbarDisplayModeRaw = AppStorage(
-            wrappedValue: FaberToolbarDisplayMode.iconOnly.rawValue,
+            wrappedValue: FaberToolbarDisplayMode.iconAndText.rawValue,
             "faber.ui.toolbarDisplayMode",
             store: defaults
         )
@@ -107,7 +107,7 @@ struct FaberApp: App {
 
     private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
         Binding(
-            get: { FaberToolbarDisplayMode(rawValue: toolbarDisplayModeRaw) ?? .iconOnly },
+            get: { FaberToolbarDisplayMode(rawValue: toolbarDisplayModeRaw) ?? .iconAndText },
             set: { toolbarDisplayModeRaw = $0.rawValue }
         )
     }
@@ -125,34 +125,6 @@ struct FaberApp: App {
             activeLensID: { uiCraft.activeLensID },
             activeWorkspaceID: { uiCraft.activeWorkspaceID }
         )
-    }
-
-    @ViewBuilder
-    private func renderPluginCommandItems(_ items: [FaberPluginCommandItem]) -> some View {
-        ForEach(items) { item in
-            switch item.kind {
-            case .divider:
-                Divider()
-            case .button(let action):
-                if let key = item.shortcutKey {
-                    Button(item.title, action: action)
-                        .keyboardShortcut(key, modifiers: item.shortcutModifiers)
-                        .disabled(item.isDisabled)
-                } else {
-                    Button(item.title, action: action)
-                        .disabled(item.isDisabled)
-                }
-            case .toggle(let isOn):
-                if let key = item.shortcutKey {
-                    Toggle(item.title, isOn: isOn)
-                        .keyboardShortcut(key, modifiers: item.shortcutModifiers)
-                        .disabled(item.isDisabled)
-                } else {
-                    Toggle(item.title, isOn: isOn)
-                        .disabled(item.isDisabled)
-                }
-            }
-        }
     }
 
     private func initialDefaultWindowSize(
@@ -193,7 +165,6 @@ struct FaberApp: App {
             minWindowHeight: WorkbenchMetrics.windowMinHeight
         )
         let hostActions = makeHostActions()
-        let pluginCommandSections = iconPlugin.makeCommandSections(host: hostActions)
         let shellHost = FaberWorkbenchShellHost(
             makeArtifactsLens: { [uiCraftPlugin] projectRootURL in
                 AnyView(UniversalReviewView(transport: uiCraftPlugin.reviewV2Transport, projectRootURL: projectRootURL))
@@ -320,10 +291,6 @@ struct FaberApp: App {
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
                 .disabled(!uiCraftPlugin.hasProjectURL || uiCraftPlugin.isRunningStaticAudit)
-
-                ForEach(pluginCommandSections.filter { $0.placement == .afterNewItem }) { section in
-                    renderPluginCommandItems(section.items)
-                }
             }
 
             CommandGroup(after: .toolbar) {
@@ -374,11 +341,13 @@ struct FaberApp: App {
                     }
                 }
                 .keyboardShortcut("h", modifiers: [.command, .shift])
-
-                ForEach(pluginCommandSections.filter { $0.placement == .afterToolbar }) { section in
-                    renderPluginCommandItems(section.items)
-                }
             }
+
+            FaberDynamicPluginCommands(
+                uiCraftPlugin: uiCraftPlugin,
+                iconPlugin: iconPlugin,
+                hostActions: hostActions
+            )
 
             CommandGroup(after: .windowSize) {
                 Button("Reset Stage to 16:9") {
@@ -460,6 +429,64 @@ struct FaberApp: App {
                 workbenchHost: uiCraftPlugin,
                 updateController: updateController
             )
+        }
+    }
+}
+
+/// Evaluates plugin command sections dynamically against the active workspace and lens so
+/// Icon Studio shortcuts (`⌘I`, `⌘⇧B`, `⌘E`, `⌘9`, `⌘G`) only bind when Icon Studio is active.
+private struct FaberDynamicPluginCommands: Commands {
+    let uiCraftPlugin: any FaberWorkbenchHostUI
+    let iconPlugin: any FaberPluginUI
+    let hostActions: FaberPluginHostActions
+
+    var body: some Commands {
+        let _ = uiCraftPlugin.activeWorkspaceID
+        let _ = uiCraftPlugin.activeLensID
+        let sections = iconPlugin.makeCommandSections(host: hostActions)
+
+        CommandGroup(after: .newItem) {
+            ForEach(sections.filter { $0.placement == .afterNewItem }) { section in
+                render(section.items)
+            }
+        }
+
+        CommandGroup(after: .toolbar) {
+            ForEach(sections.filter { $0.placement == .afterToolbar }) { section in
+                render(section.items)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func render(_ items: [FaberPluginCommandItem]) -> some View {
+        ForEach(items) { item in
+            switch item.kind {
+            case .divider:
+                Divider()
+            case .button(let action):
+                if let key = item.shortcutKey, !item.isDisabled {
+                    Button(item.title, action: action)
+                        .keyboardShortcut(key, modifiers: item.shortcutModifiers)
+                        .disabled(false)
+                        .id("\(item.id)-active")
+                } else {
+                    Button(item.title, action: action)
+                        .disabled(item.isDisabled)
+                        .id("\(item.id)-inactive")
+                }
+            case .toggle(let isOn):
+                if let key = item.shortcutKey, !item.isDisabled {
+                    Toggle(item.title, isOn: isOn)
+                        .keyboardShortcut(key, modifiers: item.shortcutModifiers)
+                        .disabled(false)
+                        .id("\(item.id)-active")
+                } else {
+                    Toggle(item.title, isOn: isOn)
+                        .disabled(item.isDisabled)
+                        .id("\(item.id)-inactive")
+                }
+            }
         }
     }
 }

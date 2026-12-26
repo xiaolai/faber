@@ -1,0 +1,120 @@
+import Foundation
+import Testing
+@testable import FaberPluginHostUI
+@testable import FaberPluginUICraft
+
+@Suite("Wave 3 Pure SwiftUI Shell, Dead Code & UI Simplification (#3275)")
+struct Wave3PureSwiftUIShellTests {
+    private static var repoRoot: URL {
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    @Test("Decision #210 shell uses pure SwiftUI NavigationSplitView and inspector with zero AppKit frame loops")
+    func pureSwiftUIShellInvariants() throws {
+        let shellURL = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift")
+        let source = try String(contentsOf: shellURL, encoding: .utf8)
+        let code = source.components(separatedBy: .newlines)
+            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+            .joined(separator: "\n")
+
+        #expect(code.contains("NavigationSplitView("))
+        #expect(code.contains(".inspector(isPresented:"))
+        #expect(!code.contains("import AppKit"))
+        #expect(!code.contains("NSWindow"))
+        #expect(!code.contains("CADisplayLink"))
+        #expect(!code.contains("NSViewRepresentable"))
+        #expect(!code.contains("FaberSidebarWindowCoordinator"))
+
+        let deletedCoordinator = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSidebarWindowCoordinator.swift")
+        #expect(!FileManager.default.fileExists(atPath: deletedCoordinator.path))
+    }
+
+    @Test("Dead LiveWall UI files and duplicate FaberWorkbenchView wrapper are removed")
+    func deadLiveWallAndWrapperRemoved() throws {
+        let deadFiles = [
+            "LiveWallView.swift",
+            "LiveWallViewModel.swift",
+            "LiveWallSessionActions.swift",
+            "LiveWallStateSync.swift",
+            "LiveWallMetrics.swift",
+            "LiveWallPinStore.swift",
+            "LiveSurfaceRepresentables.swift",
+            "LiveWallModels.swift",
+        ]
+        let liveWallDir = Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/LiveWall")
+        for name in deadFiles {
+            #expect(!FileManager.default.fileExists(atPath: liveWallDir.appendingPathComponent(name).path))
+        }
+
+        let workbenchSource = try String(
+            contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift"),
+            encoding: .utf8
+        )
+        #expect(!workbenchSource.contains("struct FaberWorkbenchView:"))
+        #expect(workbenchSource.contains(".scrollEdgeEffectStyle(.soft, for: .bottom)"))
+    }
+
+    @Test("Compare segment merges Desktop, Phone, and Browsers and seeds focused target first")
+    @MainActor
+    func compareSegmentAndFocusedSeed() throws {
+        let suite = "review.faber.tests.wave3.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: defaults)
+        #expect(WorkbenchCompareSegment.allCases == [.desktop, .phone, .browsers])
+
+        vm.selectCompareSegment(.browsers)
+        #expect(vm.compareKind == .browsers)
+        #expect(vm.activeCompareSegment == .browsers)
+
+        vm.selectCompareSegment(.desktop)
+        #expect(vm.compareKind == .devices)
+        #expect(vm.selectedDeviceClass == .desktop)
+        #expect(vm.activeCompareSegment == .desktop)
+
+        let lastDesktop = try #require(vm.desktopTargets.last)
+        vm.focusTarget(lastDesktop.id)
+        vm.selectLens(.compare)
+        #expect(vm.compareTargetIds.first == lastDesktop.id)
+        #expect(vm.compareTargetIds.count <= WorkbenchMetrics.compareMaxInlineColumns)
+
+        vm.selectCompareSegment(.phone)
+        #expect(vm.selectedDeviceClass == .phone)
+        #expect(vm.activeCompareSegment == .phone)
+        #expect(vm.compareTargetIds.count <= WorkbenchMetrics.compareMaxInlineColumns)
+    }
+
+    @Test("Filmstrip captions drop redundant Typical and Desktop preview middle segments")
+    @MainActor
+    func filmstripCaptionConcise() throws {
+        let suite = "review.faber.tests.wave3.caption.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let vm = WorkbenchViewModel(manifest: .starter, userDefaults: defaults)
+        for target in vm.targets {
+            let caption = vm.filmstripCaption(for: target.id)
+            #expect(!caption.contains("· Typical ·"))
+            #expect(!caption.contains("· Desktop preview ·"))
+            #expect(caption.contains(" · "))
+        }
+    }
+
+    @Test("Toolbar defaults to Icon and Text and inspector removes duplicate Apply screen picker")
+    func toolbarAndInspectorSimplifications() throws {
+        let appSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberApp/FaberApp.swift"), encoding: .utf8)
+        #expect(appSource.contains("FaberToolbarDisplayMode.iconAndText.rawValue"))
+        #expect(appSource.contains("FaberDynamicPluginCommands"))
+
+        let inspectorSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/HIGInspectorCard.swift"), encoding: .utf8)
+        #expect(!inspectorSource.contains("labeledRow(\"Apply screen\")"))
+
+        let healthSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift"), encoding: .utf8)
+        #expect(healthSource.contains(".listStyle(.sidebar)"))
+        #expect(!healthSource.contains(".pickerStyle(.segmented)"))
+    }
+}

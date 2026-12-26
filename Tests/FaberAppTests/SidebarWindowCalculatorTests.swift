@@ -178,54 +178,8 @@ struct SidebarWindowCalculatorTests {
         #expect(FaberToolbarDisplayMode(nsDisplayMode: .iconAndLabel) == .iconAndText)
     }
 
-    @Test("Coordinator defaults to both sidebars collapsed and updates visibility synchronously when detached")
-    @MainActor
-    func coordinatorDetachedTransitions() {
-        let coordinator = FaberSidebarWindowCoordinator()
-        #expect(coordinator.hasAttachedWindow == false)
-        #expect(coordinator.presentedLeadingVisible == false)
-        #expect(coordinator.presentedTrailingVisible == false)
-
-        coordinator.handleSidebarChange(
-            edge: .leading,
-            isVisible: true,
-            sidebarWidth: 304,
-            otherSidebarSlotWidth: 0,
-            reduceMotion: false
-        )
-        #expect(coordinator.presentedLeadingVisible == true)
-
-        coordinator.handleSidebarChange(
-            edge: .trailing,
-            isVisible: true,
-            sidebarWidth: 312,
-            otherSidebarSlotWidth: 305,
-            reduceMotion: false
-        )
-        #expect(coordinator.presentedTrailingVisible == true)
-
-        coordinator.handleSidebarChange(
-            edge: .leading,
-            isVisible: false,
-            sidebarWidth: 304,
-            otherSidebarSlotWidth: 313,
-            reduceMotion: false
-        )
-        #expect(coordinator.presentedLeadingVisible == false)
-
-        coordinator.handleSidebarChange(
-            edge: .trailing,
-            isVisible: false,
-            sidebarWidth: 312,
-            otherSidebarSlotWidth: 0,
-            reduceMotion: false
-        )
-        #expect(coordinator.presentedTrailingVisible == false)
-    }
-
     @Test("Sidebar preferences default to collapsed on fresh launch and persist across relaunches")
-    @MainActor
-    func sidebarPreferencesPersistenceAndCoordinatorRestore() throws {
+    func sidebarPreferencesPersistence() throws {
         let suiteName = "review.faber.tests.sidebar.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -234,19 +188,10 @@ struct SidebarWindowCalculatorTests {
         #expect(FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults) == false)
         #expect(FaberSidebarPreferences.loadRightInspectorVisible(from: defaults) == false)
 
-        // Persist toggled state and verify reload + coordinator frame-0 restoration.
+        // Persist toggled state and verify reload.
         FaberSidebarPreferences.save(leftSidebarVisible: true, rightInspectorVisible: false, to: defaults)
-        let restoredLeft = FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults)
-        let restoredRight = FaberSidebarPreferences.loadRightInspectorVisible(from: defaults)
-        #expect(restoredLeft == true)
-        #expect(restoredRight == false)
-
-        let restoredCoordinator = FaberSidebarWindowCoordinator(
-            leadingVisible: restoredLeft,
-            trailingVisible: restoredRight
-        )
-        #expect(restoredCoordinator.presentedLeadingVisible == true)
-        #expect(restoredCoordinator.presentedTrailingVisible == false)
+        #expect(FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults) == true)
+        #expect(FaberSidebarPreferences.loadRightInspectorVisible(from: defaults) == false)
 
         // Persist both open and verify reload.
         FaberSidebarPreferences.save(leftSidebarVisible: true, rightInspectorVisible: true, to: defaults)

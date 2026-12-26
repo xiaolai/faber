@@ -198,7 +198,7 @@ struct MediaSocketFrameView: View {
                         }
 
                         if isPinModeEnabled {
-                            Color.accentColor.opacity(LiveWallMetrics.pinOverlayTintOpacity)
+                            Color.accentColor.opacity(LiveSurfaceMetrics.pinOverlayTintOpacity)
                         } else if let inputSource, let onPreviewInput {
                             PreviewInputLayer(source: inputSource, forwardsWheel: fitToContainer, send: onPreviewInput, onFocus: onGuestKeyFocus)
                                 .frame(width: fittedRect.width, height: fittedRect.height)
@@ -328,14 +328,14 @@ struct MediaSocketFrameView: View {
     private func pinMarker(index: Int, pin: PinRecord, fittedRect: CGRect) -> some View {
         let px = fittedRect.minX + CGFloat(pin.nx) * fittedRect.width
         let py = fittedRect.minY + CGFloat(pin.ny) * fittedRect.height
-        return VStack(spacing: LiveWallMetrics.spaceXXS) {
+        return VStack(spacing: LiveSurfaceMetrics.spaceXXS) {
             ZStack {
                 Circle()
                     .fill(pin.status == .resolved ? Color.green : Color.red)
-                    .frame(width: LiveWallMetrics.pinMarkerSize, height: LiveWallMetrics.pinMarkerSize)
+                    .frame(width: LiveSurfaceMetrics.pinMarkerSize, height: LiveSurfaceMetrics.pinMarkerSize)
                     .overlay {
                         Circle()
-                            .strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: LiveWallMetrics.pinBorderWidth)
+                            .strokeBorder(Color(nsColor: .textBackgroundColor), lineWidth: LiveSurfaceMetrics.pinBorderWidth)
                     }
                 Text("\(index + 1)")
                     .font(.caption2.weight(.bold))
@@ -346,8 +346,8 @@ struct MediaSocketFrameView: View {
                 Text(PinVerifyBadge.title(verify))
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(verify == .cleared ? Color.green : Color.orange)
-                    .padding(.horizontal, LiveWallMetrics.badgePaddingH)
-                    .padding(.vertical, LiveWallMetrics.badgePaddingV)
+                    .padding(.horizontal, LiveSurfaceMetrics.badgePaddingH)
+                    .padding(.vertical, LiveSurfaceMetrics.badgePaddingV)
                     .background(.regularMaterial, in: Capsule())
                     .accessibilityLabel("Before After \(PinVerifyBadge.title(verify))")
             }
@@ -362,7 +362,7 @@ struct MediaSocketFrameView: View {
     }
 
     private var emptyFramePlaceholder: some View {
-        VStack(spacing: LiveWallMetrics.spaceSM) {
+        VStack(spacing: LiveSurfaceMetrics.spaceSM) {
             if isBusy {
                 ProgressView()
                     .controlSize(.small)
@@ -382,10 +382,10 @@ struct MediaSocketFrameView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(LiveWallMetrics.remediationLineLimit)
+                    .lineLimit(LiveSurfaceMetrics.remediationLineLimit)
                 if let errorMessage, !errorMessage.isEmpty, errorMessage != remediationMessage {
                     let presentation = FaberErrorCatalog.describe(errorMessage, platform: platform)
-                    VStack(spacing: LiveWallMetrics.spaceXS) {
+                    VStack(spacing: LiveSurfaceMetrics.spaceXS) {
                         Text(presentation.title)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.red)
@@ -394,14 +394,14 @@ struct MediaSocketFrameView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                            .lineLimit(LiveWallMetrics.remediationLineLimit)
+                            .lineLimit(LiveSurfaceMetrics.remediationLineLimit)
                         if let details = presentation.technicalDetails, !details.isEmpty {
                             TechnicalDetailsDisclosure(details: details)
                         }
                     }
                 }
                 if onProvision != nil || onStart != nil {
-                    HStack(spacing: LiveWallMetrics.spaceSM) {
+                    HStack(spacing: LiveSurfaceMetrics.spaceSM) {
                         if let onProvision {
                             Button {
                                 onProvision()
@@ -419,7 +419,7 @@ struct MediaSocketFrameView: View {
                             .controlSize(.regular)
                         }
                     }
-                    .padding(.top, LiveWallMetrics.spaceXS)
+                    .padding(.top, LiveSurfaceMetrics.spaceXS)
                 }
             } else {
                 Image(systemName: platform.symbolName)
@@ -435,7 +435,7 @@ struct MediaSocketFrameView: View {
                         .font(.caption)
                         .foregroundStyle(.red)
                         .multilineTextAlignment(.center)
-                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                        .lineLimit(LiveSurfaceMetrics.remediationLineLimit)
                     if let remediation = presentation.remediation, !remediation.isEmpty {
                         Text(remediation)
                             .font(.caption2)
@@ -454,7 +454,7 @@ struct MediaSocketFrameView: View {
                         .font(.caption)
                         .foregroundStyle(Color.secondary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(LiveWallMetrics.remediationLineLimit)
+                        .lineLimit(LiveSurfaceMetrics.remediationLineLimit)
                 }
                 if let onStart {
                     Button {
@@ -464,12 +464,12 @@ struct MediaSocketFrameView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.regular)
-                    .padding(.top, LiveWallMetrics.spaceXS)
+                    .padding(.top, LiveSurfaceMetrics.spaceXS)
                 }
             }
         }
-        .frame(maxWidth: LiveWallMetrics.offlineCardMaxWidth)
-        .padding(.horizontal, LiveWallMetrics.spaceMD)
+        .frame(maxWidth: LiveSurfaceMetrics.offlineCardMaxWidth)
+        .padding(.horizontal, LiveSurfaceMetrics.spaceMD)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {
             onViewportReadoutChange?(nil)
@@ -478,15 +478,15 @@ struct MediaSocketFrameView: View {
 
     private var busyScrimOverlay: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor).opacity(LiveWallMetrics.applyingScrimOpacity)
-            HStack(spacing: LiveWallMetrics.spaceSM) {
+            Color(nsColor: .windowBackgroundColor).opacity(LiveSurfaceMetrics.applyingScrimOpacity)
+            HStack(spacing: LiveSurfaceMetrics.spaceSM) {
                 ProgressView()
                     .controlSize(.small)
                 Text(busyLabel ?? "Working…")
                     .font(.caption.weight(.semibold))
             }
-            .padding(.horizontal, LiveWallMetrics.spaceMD)
-            .padding(.vertical, LiveWallMetrics.spaceXS)
+            .padding(.horizontal, LiveSurfaceMetrics.spaceMD)
+            .padding(.vertical, LiveSurfaceMetrics.spaceXS)
             .background(.regularMaterial, in: Capsule())
         }
         .allowsHitTesting(false)
@@ -494,11 +494,11 @@ struct MediaSocketFrameView: View {
 
     private var applyingOverlay: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor).opacity(LiveWallMetrics.applyingScrimOpacity)
+            Color(nsColor: .windowBackgroundColor).opacity(LiveSurfaceMetrics.applyingScrimOpacity)
             Label("Applying", systemImage: "arrow.triangle.2.circlepath")
                 .font(.caption.weight(.semibold))
-                .padding(.horizontal, LiveWallMetrics.spaceMD)
-                .padding(.vertical, LiveWallMetrics.spaceXS)
+                .padding(.horizontal, LiveSurfaceMetrics.spaceMD)
+                .padding(.vertical, LiveSurfaceMetrics.spaceXS)
                 .background(.regularMaterial, in: Capsule())
         }
         .allowsHitTesting(false)
@@ -506,8 +506,8 @@ struct MediaSocketFrameView: View {
 
     private var asleepWakeOverlay: some View {
         ZStack {
-            Color(nsColor: .windowBackgroundColor).opacity(LiveWallMetrics.asleepScrimOpacity)
-            VStack(spacing: LiveWallMetrics.spaceSM) {
+            Color(nsColor: .windowBackgroundColor).opacity(LiveSurfaceMetrics.asleepScrimOpacity)
+            VStack(spacing: LiveSurfaceMetrics.spaceSM) {
                 Text("Guest Asleep")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -522,31 +522,31 @@ struct MediaSocketFrameView: View {
                     .controlSize(.regular)
                 }
             }
-            .padding(LiveWallMetrics.spaceMD)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: LiveWallMetrics.radiusMD))
+            .padding(LiveSurfaceMetrics.spaceMD)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: LiveSurfaceMetrics.radiusMD))
         }
     }
 
     private var statusBadgesOverlay: some View {
-        HStack(spacing: LiveWallMetrics.spaceXS) {
+        HStack(spacing: LiveSurfaceMetrics.spaceXS) {
             if frame?.header.captureKind == .sampledPreview || statusWord == .sampled {
                 Text("Sampled")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
-                    .padding(.horizontal, LiveWallMetrics.badgePaddingH)
-                    .padding(.vertical, LiveWallMetrics.badgePaddingV)
+                    .padding(.horizontal, LiveSurfaceMetrics.badgePaddingH)
+                    .padding(.vertical, LiveSurfaceMetrics.badgePaddingV)
                     .background(.regularMaterial, in: Capsule())
             }
             if isHeld {
                 Text("Held")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, LiveWallMetrics.badgePaddingH)
-                    .padding(.vertical, LiveWallMetrics.badgePaddingV)
+                    .padding(.horizontal, LiveSurfaceMetrics.badgePaddingH)
+                    .padding(.vertical, LiveSurfaceMetrics.badgePaddingV)
                     .background(.regularMaterial, in: Capsule())
             }
         }
-        .padding(LiveWallMetrics.spaceSM)
+        .padding(LiveSurfaceMetrics.spaceSM)
         .allowsHitTesting(false)
     }
 

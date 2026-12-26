@@ -67,6 +67,16 @@ enum WorkbenchCompareKind: String, CaseIterable, Hashable {
     case browsers = "Browsers"
 }
 
+/// Unified single-row Compare mode picker merging `Desktop | Phone | Browsers`.
+enum WorkbenchCompareSegment: String, CaseIterable, Identifiable, Hashable {
+    case desktop = "Desktop"
+    case phone = "Phone"
+    case browsers = "Browsers"
+
+    var id: String { rawValue }
+    var displayName: String { rawValue }
+}
+
 /// Six Stage Lenses in Faber Workbench (`⌘1`–`⌘6` / `⇧⌘I`).
 enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
     case focus

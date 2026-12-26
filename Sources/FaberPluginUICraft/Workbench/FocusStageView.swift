@@ -108,6 +108,7 @@ struct FocusStageView: View {
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                 }
+                StageScaleModeToggle(scaleMode: $viewModel.scaleMode)
                 TargetHeaderLifecycleControls(target: target, viewModel: viewModel)
             }
             .padding(.horizontal, WorkbenchMetrics.spaceMD)
@@ -266,7 +267,7 @@ struct FocusStageView: View {
                                 Circle()
                                     .fill(peerStatus.badgeColor)
                                     .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
-                                Text(viewModel.quietTileHeader(for: peer.id))
+                                Text(viewModel.filmstripCaption(for: peer.id))
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
@@ -299,6 +300,24 @@ struct FocusStageView: View {
             return nil
         }
         return NSImage(data: data)
+    }
+}
+
+/// Shared compact `.controlSize(.mini)` Fit / 1:1 Scale toggle positioned in stage canvas headers.
+struct StageScaleModeToggle: View {
+    @Binding var scaleMode: StageScaleMode
+
+    var body: some View {
+        Picker("Scale", selection: $scaleMode) {
+            Text("Fit").tag(StageScaleMode.fit)
+            Text("1:1").tag(StageScaleMode.oneToOne)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .controlSize(.mini)
+        .frame(width: WorkbenchMetrics.scalePickerWidth)
+        .help(scaleMode == .oneToOne ? "Showing 1:1 pixel scale" : "Scaling frame to fit canvas")
+        .accessibilityLabel("Stage Scale Mode")
     }
 }
 
