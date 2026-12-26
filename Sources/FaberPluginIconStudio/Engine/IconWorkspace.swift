@@ -403,6 +403,13 @@ package final class IconWorkspace {
 
     package func toggleLayerVisibility(_ id: UUID) {
         guard let index = project.foregroundLayers.firstIndex(where: { $0.id == id }) else { return }
+        let currentlyHidden = hiddenLayerIDs.contains(id) || project.foregroundLayers[index].visible == false
+        if let updated = try? IconStudioEditEngine.apply(
+            to: project,
+            operation: .init(op: .layerState, id: id, visible: currentlyHidden)
+        ) {
+            project = updated
+        }
         project.applyLayers(.toggle, index: index, selection: &selectedLayerID, hidden: &hiddenLayerIDs)
     }
 
@@ -454,7 +461,54 @@ package final class IconWorkspace {
     }
 
     package func updateSelectedLayer(_ transform: (inout ForegroundLayer) -> Void) {
-        guard let id = selectedLayerID, project.editLayer(id, transform) else { return }
+        guard let id = selectedLayerID,
+              let index = project.foregroundLayers.firstIndex(where: { $0.id == id }) else { return }
+        let before = project.foregroundLayers[index]
+        var candidate = before
+        transform(&candidate)
+        guard candidate.id == id, IconPolicy.transformIssues(candidate) == 0, candidate != before else { return }
+
+        let visibleChanged = candidate.visible != before.visible
+        let glassChanged = candidate.glass != before.glass
+        let specularChanged = candidate.specular != before.specular
+        let shadowChanged = candidate.contactShadow != before.contactShadow
+        let translucencyChanged = candidate.translucency != before.translucency
+        let hasLayerStateChange = visibleChanged || glassChanged || specularChanged || shadowChanged || translucencyChanged
+
+        if hasLayerStateChange {
+            var baseOnly = candidate
+            baseOnly.visible = before.visible
+            baseOnly.glass = before.glass
+            baseOnly.specular = before.specular
+            baseOnly.contactShadow = before.contactShadow
+            baseOnly.translucency = before.translucency
+            if baseOnly != before {
+                _ = project.editLayer(id) { $0 = baseOnly }
+            }
+            if let updated = try? IconStudioEditEngine.apply(
+                to: project,
+                operation: .init(
+                    op: .layerState,
+                    id: id,
+                    visible: visibleChanged ? (candidate.visible != false) : nil,
+                    glass: glassChanged ? candidate.glass : nil,
+                    specular: specularChanged ? candidate.specular : nil,
+                    contactShadow: shadowChanged ? candidate.contactShadow : nil,
+                    translucency: translucencyChanged ? candidate.translucency : nil
+                )
+            ) {
+                project = updated
+                if visibleChanged {
+                    if candidate.visible == false {
+                        hiddenLayerIDs.insert(id)
+                    } else {
+                        hiddenLayerIDs.remove(id)
+                    }
+                }
+            }
+        } else {
+            _ = project.editLayer(id, transform)
+        }
     }
 
     package func resetSelectedLayerTransform() {
@@ -472,10 +526,11 @@ package final class IconWorkspace {
     }
 
     package func setBackgroundStyle(_ style: PlatformBackgroundStyle, for target: PlatformTarget) {
-        if style == .osDefault {
-            project.platformBackgroundStyles.removeValue(forKey: target)
-        } else {
-            project.platformBackgroundStyles[target] = style
+        if let updated = try? IconStudioEditEngine.apply(
+            to: project,
+            operation: .init(op: .platformBackground, platform: target.rawValue, backgroundStyle: style)
+        ) {
+            project = updated
         }
     }
 
@@ -630,7 +685,21 @@ extension IconWorkspace {
         let effect = faber_icon_tray_v1(proposed.scale, proposed.alphaThreshold,
             path != nil, path.flatMap { assets[$0] }?.isEmpty == false)
         guard effect != 0 else { return }
-        project.trayIcon = proposed
+        let trayOp = IconStudioEditEngine.EditOperation(
+            op: .trayIcon,
+            scale: proposed.scale,
+            assetPath: path,
+            traySource: path == nil ? "auto" : "custom",
+            alphaThreshold: proposed.alphaThreshold,
+            renderingMode: proposed.renderingMode,
+            opticalFit: proposed.opticalFit,
+            opticalWeightCompensation: proposed.opticalWeightCompensation,
+            opticalCentering: proposed.opticalCentering,
+            templateStyle: proposed.templateStyle
+        )
+        if let updated = try? IconStudioEditEngine.apply(to: project, operation: trayOp) {
+            project = updated
+        }
         if effect == 1 {
             customTrayAssetName = nil
             activeTrayProjectIconID = nil
@@ -638,7 +707,14 @@ extension IconWorkspace {
     }
 
     package func resetTray() {
-        updateTray { $0.source = .autoFromForeground }
+        if let updated = try? IconStudioEditEngine.apply(
+            to: project,
+            operation: .init(op: .trayIcon, resetTray: true)
+        ) {
+            project = updated
+            customTrayAssetName = nil
+            activeTrayProjectIconID = nil
+        }
     }
 
     package func setTray(_ name: String, payload: Data, displayName: String) {
@@ -729,16 +805,45 @@ extension IconWorkspace {
             darkTexture: currentDarkTex,
             sampledName: sampledTextureName
         )
-        project.background = background
+        let bgOperation: IconStudioEditEngine.EditOperation = switch background {
+        case .solid(let color):
+            .init(op: .background, fillType: "solid", color: .init(color))
+        case .gradient(let spec):
+            .init(
+                op: .background,
+                fillType: "gradient",
+                startColor: .init(spec.startColor),
+                endColor: .init(spec.endColor),
+                angleDegrees: spec.angleDegrees,
+                gradientKind: spec.kind
+            )
+        case .proceduralMaterial(let preset):
+            .init(op: .background, fillType: "material", preset: preset)
+        case .fullBleedImage(let assetPath):
+            .init(op: .background, assetPath: assetPath, fillType: "image")
+        }
+        if let updated = try? IconStudioEditEngine.apply(to: project, operation: bgOperation) {
+            project = updated
+        } else {
+            return nil
+        }
         if updatingTexture {
-            project.backgroundTexture = texture
-            var nextMap = project.appearanceBackgroundTextures ?? [:]
-            if let darkTexture {
-                nextMap[.dark] = darkTexture
+            let lightTexOp: IconStudioEditEngine.EditOperation = if let texture {
+                .init(op: .backgroundTexture, enabled: true, kind: texture.kind, intensity: texture.intensity, assetPath: texture.assetPath, seed: texture.seed)
             } else {
-                nextMap.removeValue(forKey: .dark)
+                .init(op: .backgroundTexture, enabled: false)
             }
-            project.appearanceBackgroundTextures = nextMap.isEmpty ? nil : nextMap
+            if let updated = try? IconStudioEditEngine.apply(to: project, operation: lightTexOp) {
+                project = updated
+            }
+            let darkTexOp: IconStudioEditEngine.EditOperation = if let darkTexture {
+                .init(op: .backgroundTexture, enabled: true, kind: darkTexture.kind, intensity: darkTexture.intensity, assetPath: darkTexture.assetPath, seed: darkTexture.seed, appearance: .dark)
+            } else {
+                .init(op: .backgroundTexture, enabled: false, appearance: .dark)
+            }
+            if let updated = try? IconStudioEditEngine.apply(to: project, operation: darkTexOp) {
+                project = updated
+            }
         }
         sampledTextureName = sampledName
         if action == 2 { lastSampledTextureAssetPath = path }
@@ -788,7 +893,7 @@ extension IconWorkspace {
         beginDocument()
         self.project = project
         self.assets = assets
-        hiddenLayerIDs = hidden
+        hiddenLayerIDs = hidden.union(project.foregroundLayers.filter { $0.visible == false }.map(\.id))
         let slot = faber_icon_document_slot_v1(2, !project.foregroundLayers.isEmpty, false)
         selectedLayerID = slot == 2 ? project.foregroundLayers.first?.id : nil
         activeProjectIconID = nil
@@ -851,7 +956,7 @@ extension IconWorkspace {
         beginDocument()
         project = snapshot.project
         assets = snapshot.assets
-        hiddenLayerIDs = []
+        hiddenLayerIDs = Set(snapshot.project.foregroundLayers.filter { $0.visible == false }.map(\.id))
         sessionIssue = nil
         externalConflictPending = false
         localDirty = false

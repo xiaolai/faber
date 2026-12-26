@@ -57,10 +57,45 @@ public struct IconStudioEditResult: Equatable, Sendable {
 /// Single authoritative edit engine for BOTH `faber.json` (`IconProject`) and Apple `.icon`/`icon.json`
 /// (`AppleIconManifest`), routed through the Rust `core/icon` `faber_icon_command_v1` kernel.
 public enum IconStudioEditEngine {
+    public struct ColorInput: Decodable, Sendable {
+        public let red: Double
+        public let green: Double
+        public let blue: Double
+        public let alpha: Double?
+
+        public init(red: Double, green: Double, blue: Double, alpha: Double? = 1.0) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+            self.alpha = alpha
+        }
+
+        public init(_ srgb: SRGBColor) {
+            self.red = srgb.red
+            self.green = srgb.green
+            self.blue = srgb.blue
+            self.alpha = srgb.alpha
+        }
+
+        fileprivate func validatedSRGB(label: String) throws -> SRGBColor {
+            let a = alpha ?? 1.0
+            for (name, val) in [("red", red), ("green", green), ("blue", blue), ("alpha", a)] {
+                guard val.isFinite, (0.0...1.0).contains(val) else {
+                    throw IconStudioEditError.validationFailed(["\(label).\(name) (\(val)) must be finite and in 0.0...1.0."])
+                }
+            }
+            return SRGBColor(red: red, green: green, blue: blue, alpha: a)
+        }
+    }
+
     public struct EditOperation: Decodable, Sendable {
         public enum Kind: String, Decodable, Sendable {
             case transform, reset, delete, move
+            case background
             case backgroundTexture = "background-texture"
+            case layerState = "layer-state"
+            case platformBackground = "platform-background"
+            case trayIcon = "tray-icon"
         }
 
         public let op: Kind
@@ -76,6 +111,121 @@ public enum IconStudioEditEngine {
         public let appearance: IconAppearance?
         public let platform: String?
         public let resetPlatform: Bool?
+        // Background fill fields (`op: "background"`)
+        public let fillType: String?
+        public let color: ColorInput?
+        public let startColor: ColorInput?
+        public let endColor: ColorInput?
+        public let angleDegrees: Double?
+        public let gradientKind: GradientKind?
+        public let preset: MaterialPresetID?
+        // Layer state fields (`op: "layer-state"`)
+        public let visible: Bool?
+        public let glass: Bool?
+        public let specular: Bool?
+        public let contactShadow: ShadowSpec?
+        public let translucency: TranslucencySpec?
+        // Per-platform background style (`op: "platform-background"`)
+        public let backgroundStyle: PlatformBackgroundStyle?
+        // Tray icon spec (`op: "tray-icon"`)
+        public let traySource: String?
+        public let alphaThreshold: Double?
+        public let renderingMode: TrayRenderingMode?
+        public let opticalFit: TrayOpticalFitMode?
+        public let opticalWeightCompensation: Bool?
+        public let opticalCentering: Bool?
+        public let templateStyle: TrayTemplateStyle?
+        public let resetTray: Bool?
+
+        public init(
+            op: Kind,
+            id: UUID? = nil,
+            layerName: String? = nil,
+            destination: Int? = nil,
+            scale: Double? = nil,
+            offsetX: Double? = nil,
+            offsetY: Double? = nil,
+            rotationDegrees: Double? = nil,
+            opacity: Double? = nil,
+            enabled: Bool? = nil,
+            kind: BackgroundTextureKind? = nil,
+            intensity: Double? = nil,
+            assetPath: String? = nil,
+            seed: UInt64? = nil,
+            appearance: IconAppearance? = nil,
+            platform: String? = nil,
+            resetPlatform: Bool? = nil,
+            fillType: String? = nil,
+            color: ColorInput? = nil,
+            startColor: ColorInput? = nil,
+            endColor: ColorInput? = nil,
+            angleDegrees: Double? = nil,
+            gradientKind: GradientKind? = nil,
+            preset: MaterialPresetID? = nil,
+            visible: Bool? = nil,
+            glass: Bool? = nil,
+            specular: Bool? = nil,
+            contactShadow: ShadowSpec? = nil,
+            translucency: TranslucencySpec? = nil,
+            backgroundStyle: PlatformBackgroundStyle? = nil,
+            traySource: String? = nil,
+            alphaThreshold: Double? = nil,
+            renderingMode: TrayRenderingMode? = nil,
+            opticalFit: TrayOpticalFitMode? = nil,
+            opticalWeightCompensation: Bool? = nil,
+            opticalCentering: Bool? = nil,
+            templateStyle: TrayTemplateStyle? = nil,
+            resetTray: Bool? = nil
+        ) {
+            self.op = op
+            self.id = id
+            self.layerName = layerName
+            self.destination = destination
+            self.scale = scale
+            self.offsetX = offsetX
+            self.offsetY = offsetY
+            self.rotationDegrees = rotationDegrees
+            self.opacity = opacity
+            self.enabled = enabled
+            self.kind = kind
+            self.intensity = intensity
+            self.assetPath = assetPath
+            self.seed = seed
+            self.appearance = appearance
+            self.platform = platform
+            self.resetPlatform = resetPlatform
+            self.fillType = fillType
+            self.color = color
+            self.startColor = startColor
+            self.endColor = endColor
+            self.angleDegrees = angleDegrees
+            self.gradientKind = gradientKind
+            self.preset = preset
+            self.visible = visible
+            self.glass = glass
+            self.specular = specular
+            self.contactShadow = contactShadow
+            self.translucency = translucency
+            self.backgroundStyle = backgroundStyle
+            self.traySource = traySource
+            self.alphaThreshold = alphaThreshold
+            self.renderingMode = renderingMode
+            self.opticalFit = opticalFit
+            self.opticalWeightCompensation = opticalWeightCompensation
+            self.opticalCentering = opticalCentering
+            self.templateStyle = templateStyle
+            self.resetTray = resetTray
+        }
+    }
+
+    /// Pure in-memory mutation entry point shared by CLI, MCP, plugins, and `IconWorkspace` / `StudioViewModel`.
+    public static func apply(to original: IconProject, operation edit: EditOperation) throws -> IconProject {
+        let updated = try applyToIconProject(original, edit: edit)
+        let issues = updated.validate()
+        guard issues.isEmpty else {
+            throw IconStudioEditError.validationFailed(issues)
+        }
+        return updated
     }
 
     public static func apply(
@@ -149,11 +299,7 @@ public enum IconStudioEditEngine {
 
         // Route IconProject (`faber.json`) or Apple Icon Composer (`icon.json` / `.icon`).
         if let project = try? decoder.decode(IconProject.self, from: bytes) {
-            let updated = try applyToIconProject(project, edit: edit)
-            let issues = updated.validate()
-            guard issues.isEmpty else {
-                throw IconStudioEditError.validationFailed(issues)
-            }
+            let updated = try apply(to: project, operation: edit)
             let encodedData = try encoder.encode(updated)
             let afterText = (String(data: encodedData, encoding: .utf8) ?? "") + "\n"
             let afterBytes = Data(afterText.utf8)
@@ -196,7 +342,64 @@ public enum IconStudioEditEngine {
 
     private static func applyToIconProject(_ original: IconProject, edit: EditOperation) throws -> IconProject {
         var project = original
-        if edit.op == .backgroundTexture {
+        switch edit.op {
+        case .background:
+            if edit.enabled == false {
+                guard let appearance = edit.appearance else {
+                    throw IconStudioEditError.usage("background with enabled=false requires 'appearance'.")
+                }
+                project.appearanceBackgrounds.removeValue(forKey: appearance)
+                return project
+            }
+            guard let rawFillType = edit.fillType?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+                  !rawFillType.isEmpty else {
+                throw IconStudioEditError.usage("background requires 'fillType' (solid, gradient, material, preset, or image).")
+            }
+            let spec: BackgroundSpec
+            switch rawFillType {
+            case "solid":
+                guard let color = edit.color else {
+                    throw IconStudioEditError.usage("background fillType='solid' requires 'color'.")
+                }
+                spec = .solid(try color.validatedSRGB(label: "color"))
+            case "gradient":
+                guard let start = edit.startColor, let end = edit.endColor else {
+                    throw IconStudioEditError.usage("background fillType='gradient' requires 'startColor' and 'endColor'.")
+                }
+                let angle = edit.angleDegrees ?? 180.0
+                guard angle.isFinite else {
+                    throw IconStudioEditError.validationFailed(["background angleDegrees must be finite."])
+                }
+                spec = .gradient(GradientSpec(
+                    startColor: try start.validatedSRGB(label: "startColor"),
+                    endColor: try end.validatedSRGB(label: "endColor"),
+                    angleDegrees: angle,
+                    kind: edit.gradientKind ?? .linear
+                ))
+            case "material", "preset":
+                guard let preset = edit.preset else {
+                    throw IconStudioEditError.usage("background fillType='\(rawFillType)' requires 'preset' (\(MaterialPresetID.allCases.map(\.rawValue).joined(separator: ", "))).")
+                }
+                spec = .proceduralMaterial(preset)
+            case "image":
+                guard let assetPath = edit.assetPath, !assetPath.isEmpty else {
+                    throw IconStudioEditError.usage("background fillType='image' requires 'assetPath'.")
+                }
+                guard AppleIconBundleCodec.isSafeAssetName(assetPath) else {
+                    throw IconStudioEditError.validationFailed(["background assetPath '\(assetPath)' is invalid or contains path traversal."])
+                }
+                spec = .fullBleedImage(assetPath: assetPath)
+            default:
+                throw IconStudioEditError.usage("Unknown background fillType '\(rawFillType)'. Expected solid, gradient, material, preset, or image.")
+            }
+            if let appearance = edit.appearance {
+                project.appearanceBackgrounds[appearance] = spec
+            } else {
+                project.background = spec
+            }
+            return project
+
+        case .backgroundTexture:
             guard let enabled = edit.enabled else {
                 throw IconStudioEditError.usage("background-texture requires boolean 'enabled'.")
             }
@@ -231,6 +434,75 @@ public enum IconStudioEditEngine {
                 }
             }
             return project
+
+        case .platformBackground:
+            guard let rawPlatform = edit.platform, let platform = PlatformTarget(rawValue: rawPlatform) else {
+                throw IconStudioEditError.usage("platform-background requires valid 'platform' (\(PlatformTarget.allCases.map(\.rawValue).joined(separator: ", "))).")
+            }
+            guard let style = edit.backgroundStyle else {
+                throw IconStudioEditError.usage("platform-background requires 'backgroundStyle' (\(PlatformBackgroundStyle.allCases.map(\.rawValue).joined(separator: ", "))).")
+            }
+            if style == .osDefault {
+                project.platformBackgroundStyles.removeValue(forKey: platform)
+            } else {
+                project.platformBackgroundStyles[platform] = style
+            }
+            return project
+
+        case .trayIcon:
+            let hasAnyField = edit.resetTray == true || edit.traySource != nil || edit.assetPath != nil
+                || edit.scale != nil || edit.alphaThreshold != nil || edit.renderingMode != nil
+                || edit.opticalFit != nil || edit.opticalWeightCompensation != nil
+                || edit.opticalCentering != nil || edit.templateStyle != nil
+            guard hasAnyField else {
+                throw IconStudioEditError.usage("tray-icon requires at least one tray field or resetTray=true.")
+            }
+            var tray = project.trayIcon
+            if edit.resetTray == true {
+                tray.source = .autoFromForeground
+            } else if let rawSource = edit.traySource?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+                switch rawSource {
+                case "auto", "auto-from-foreground":
+                    tray.source = .autoFromForeground
+                case "custom", "custom-asset":
+                    guard let assetPath = edit.assetPath, !assetPath.isEmpty else {
+                        throw IconStudioEditError.usage("tray-icon with traySource='custom' requires 'assetPath'.")
+                    }
+                    guard AppleIconBundleCodec.isSafeAssetName(assetPath) else {
+                        throw IconStudioEditError.validationFailed(["trayIcon assetPath '\(assetPath)' is invalid or contains path traversal."])
+                    }
+                    tray.source = .customAsset(assetPath: assetPath)
+                default:
+                    throw IconStudioEditError.usage("Unknown traySource '\(rawSource)'. Expected 'auto' or 'custom'.")
+                }
+            } else if let assetPath = edit.assetPath {
+                guard AppleIconBundleCodec.isSafeAssetName(assetPath) else {
+                    throw IconStudioEditError.validationFailed(["trayIcon assetPath '\(assetPath)' is invalid or contains path traversal."])
+                }
+                tray.source = .customAsset(assetPath: assetPath)
+            }
+            if let scale = edit.scale {
+                guard scale.isFinite, TrayIconSpec.validScaleRange.contains(scale) else {
+                    throw IconStudioEditError.validationFailed(["trayIcon.scale (\(scale)) must be in \(TrayIconSpec.validScaleRange)."])
+                }
+                tray.scale = scale
+            }
+            if let alpha = edit.alphaThreshold {
+                guard alpha.isFinite, TrayIconSpec.validAlphaThresholdRange.contains(alpha) else {
+                    throw IconStudioEditError.validationFailed(["trayIcon.alphaThreshold (\(alpha)) must be in \(TrayIconSpec.validAlphaThresholdRange)."])
+                }
+                tray.alphaThreshold = alpha
+            }
+            if let renderingMode = edit.renderingMode { tray.renderingMode = renderingMode }
+            if let opticalFit = edit.opticalFit { tray.opticalFit = opticalFit }
+            if let weight = edit.opticalWeightCompensation { tray.opticalWeightCompensation = weight }
+            if let center = edit.opticalCentering { tray.opticalCentering = center }
+            if let templateStyle = edit.templateStyle { tray.templateStyle = templateStyle }
+            project.trayIcon = tray
+            return project
+
+        case .layerState, .transform, .reset, .delete, .move:
+            break
         }
 
         let targetID: UUID
@@ -246,6 +518,38 @@ public enum IconStudioEditEngine {
             targetID = first.id
         } else {
             throw IconStudioEditError.usage("Layer operation '\(edit.op.rawValue)' requires 'id' or matching 'layerName'.")
+        }
+
+        if edit.op == .layerState {
+            guard edit.visible != nil || edit.glass != nil || edit.specular != nil
+                    || edit.contactShadow != nil || edit.translucency != nil else {
+                throw IconStudioEditError.usage("layer-state requires at least one of visible, glass, specular, contactShadow, or translucency.")
+            }
+            guard let idx = project.foregroundLayers.firstIndex(where: { $0.id == targetID }) else {
+                throw IconStudioEditError.validationFailed(["Unknown layer ID."])
+            }
+            if let visible = edit.visible {
+                project.foregroundLayers[idx].visible = visible ? nil : false
+            }
+            if let glass = edit.glass {
+                project.foregroundLayers[idx].glass = glass
+            }
+            if let specular = edit.specular {
+                project.foregroundLayers[idx].specular = specular
+            }
+            if let shadow = edit.contactShadow {
+                guard shadow.opacity.isFinite, (0.0...1.0).contains(shadow.opacity) else {
+                    throw IconStudioEditError.validationFailed(["contactShadow.opacity (\(shadow.opacity)) must be finite and in 0.0...1.0."])
+                }
+                project.foregroundLayers[idx].contactShadow = shadow
+            }
+            if let translucency = edit.translucency {
+                guard translucency.value.isFinite, (0.0...1.0).contains(translucency.value) else {
+                    throw IconStudioEditError.validationFailed(["translucency.value (\(translucency.value)) must be finite and in 0.0...1.0."])
+                }
+                project.foregroundLayers[idx].translucency = translucency
+            }
+            return project
         }
 
         if let rawPlatform = edit.platform {
@@ -296,7 +600,7 @@ public enum IconStudioEditEngine {
         case .reset: 2
         case .delete: 3
         case .move: 4
-        case .backgroundTexture: 0
+        case .background, .backgroundTexture, .layerState, .platformBackground, .trayIcon: 0
         }
         let layers = project.foregroundLayers
         var rows = layers.enumerated().map { i, layer in

@@ -100,16 +100,32 @@ enum OrthogonalHelp {
             """
         case "inspect":
             return """
-            Usage: faber inspect --target <id> [--interactive] [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
+            Usage: faber inspect --target <id> [--interactive] [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--mode fast|evidence] [--include-image|--no-image] [--image-format png|jpeg|webp] [--scale <0.1-2.0>] [--roi x,y,w,h] [--since-snapshot <pN>] [--cache-ttl-ms <0-30000>] [--json]
 
-            Binds @e refs, a clean frame, an optional Set-of-Mark frame, and a redacted log cursor.
+            Binds @e refs, a clean frame, an optional Set-of-Mark frame, delta snapshots, and a redacted log cursor.
             """
         case "act":
             return """
-            Usage: faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--element <name>] [--norm x,y] [--xy x,y] [--end x,y] [--delta x,y] [--text <s>] [--key <name>] [--duration-ms <n>] [--snapshot <pN>] [--epoch <n>] [--action-id <id>] [--expect-route <r>] [--then-inspect] [--timeout-ms <n>] [--json]
+            Usage:
+              faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--mode fast|evidence] [--ref @eN] [--element <name>] [--norm x,y] [--xy x,y] [--end x,y] [--delta x,y] [--text <s>] [--key <name>] [--duration-ms <n>] [--snapshot <pN>] [--epoch <n>] [--action-id <id>] [--expect-route <r>] [--then-inspect] [--timeout-ms <n>] [--json]
+              faber act --target <id> --steps <json|-> [--mode fast|evidence] [--return-only-final|--no-return-only-final] [--extract <csv|json>] [--stop-on-error|--no-stop-on-error] [--json]
 
             --ref uses the current unexpired snapshot or the explicit --snapshot. Run inspect before using a ref.
             A stale ref exits 1 with STALE_REF and retry inspect. A lost reply exits 1 with OUTCOME_UNKNOWN and retry never.
+            """
+        case "permissions":
+            return """
+            Usage: faber permissions status [--json]
+
+            Reports macOS TCC Accessibility/Screen Recording status and persisted project folder bookmarks.
+            Strictly read-only; never triggers system permission prompts.
+            """
+        case "update":
+            return """
+            Usage: faber update status [--json]
+
+            Reports current version, build number, runtime profile/channel, appcast feed URL, and last persisted update error.
+            Strictly read-only; performs no network requests.
             """
         case "matrix":
             return """

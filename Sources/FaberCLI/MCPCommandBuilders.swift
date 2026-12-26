@@ -20,7 +20,7 @@ extension MCPServer {
                 key == "op" || key == "request"
                     || (["dryRun", "parity", "faultMatrix", "behavioralParity"].contains(key) && (value as? Bool) == false)
                     || (value is NSNull && [
-                        "name", "path", "sha256", "channel", "dryRun", "id", "target", "session", "epoch",
+                        "name", "path", "sha256", "channel", "fromLan", "dryRun", "id", "target", "session", "epoch",
                         "action", "url", "platform", "device", "bundleId", "posture", "manifest", "parity", "faultMatrix", "behavioralParity", "route",
                         "routeId", "background", "priority", "width", "height", "theme"
                     ].contains(key))
@@ -71,7 +71,7 @@ extension MCPServer {
                 platform: platform,
                 name: MCPTransport.nonEmptyString(arguments["name"]),
                 channel: MCPTransport.nonEmptyString(arguments["channel"]) ?? "stable",
-                fromLan: nil,
+                fromLan: MCPTransport.nonEmptyString(arguments["fromLan"]),
                 dryRun: (arguments["dryRun"] as? Bool) == true,
                 json: true
             ))
@@ -134,7 +134,9 @@ extension MCPServer {
                 theme: MCPTransport.nonEmptyString(arguments["theme"]),
                 route: MCPTransport.nonEmptyString(arguments["route"] ?? arguments["routeId"]),
                 posture: MCPTransport.nonEmptyString(arguments["posture"]),
-                viewport: viewport.isEmpty ? nil : viewport, json: true
+                viewport: viewport.isEmpty ? nil : viewport,
+                manifest: MCPTransport.nonEmptyString(arguments["manifest"]),
+                json: true
             ))
         case "snapshot":
             return .target(.snapshot(id: id, json: true))
@@ -300,9 +302,11 @@ extension MCPServer {
 
     static func buildHIGCommand(_ arguments: [String: Any]) throws -> CLICommand {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-            throw MCPDispatchError("Missing hig op.", hint: "Provide 'op': list, rule, crosswalk, search, brief, learn, or promote.")
+            throw MCPDispatchError("Missing hig op.", hint: "Provide 'op': eras, list, rule, crosswalk, search, brief, learn, or promote.")
         }
         switch op {
+        case "eras":
+            return .hig(.eras(path: MCPTransport.nonEmptyString(arguments["manifest"]), json: true))
         case "brief":
             guard let platform = MCPTransport.nonEmptyString(arguments["platform"]),
                   let surfaces = MCPTransport.nonEmptyString(arguments["surface"])
@@ -391,7 +395,7 @@ extension MCPServer {
             }
             return .hig(.crosswalk(pattern: pattern, json: true))
         default:
-            throw MCPDispatchError("Unknown hig op '\(op)'.", hint: "Valid ops: list, rule, crosswalk, search, brief, learn, promote.")
+            throw MCPDispatchError("Unknown hig op '\(op)'.", hint: "Valid ops: eras, list, rule, crosswalk, search, brief, learn, promote.")
         }
     }
 
@@ -403,19 +407,22 @@ extension MCPServer {
         case "list":
             return .pins(.list(json: true))
         case "add":
+            let device = MCPTransport.nonEmptyString(arguments["device"]) ?? "desktop"
+            let desktop = DevicePosture.desktop.defaultViewport
+            let viewport = device == "phone" ? [390, 844] : [desktop.width, desktop.height]
             let add = PinsAdd(
                 project: MCPTransport.nonEmptyString(arguments["project"]) ?? "project",
                 session: MCPTransport.nonEmptyString(arguments["session"]) ?? "local",
                 target: MCPTransport.nonEmptyString(arguments["target"]) ?? "web",
                 platform: MCPTransport.nonEmptyString(arguments["platform"]) ?? "web",
-                device: MCPTransport.nonEmptyString(arguments["device"]) ?? "desktop",
+                device: device,
                 screen: MCPTransport.nonEmptyString(arguments["screen"]) ?? "home",
                 nx: MCPTransport.numberArg(arguments["nx"]) ?? 0.5,
                 ny: MCPTransport.numberArg(arguments["ny"]) ?? 0.5,
                 note: MCPTransport.nonEmptyString(arguments["note"]),
                 role: MCPTransport.nonEmptyString(arguments["role"]),
                 name: MCPTransport.nonEmptyString(arguments["name"]),
-                viewport: [1440, 900]
+                viewport: viewport
             )
             return .pins(.add(add, json: true))
         case "verify":
@@ -437,7 +444,7 @@ extension MCPServer {
 
     static func buildIconCommand(_ arguments: [String: Any]) throws -> CLICommand {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
-            throw MCPDispatchError("Missing icon op.", hint: "Provide 'op': targets, init, edit, compare, validate, build, import-foreground, or sample-background.")
+            throw MCPDispatchError("Missing icon op.", hint: "Provide 'op': targets, init, edit, discover, compare, validate, build, import-foreground, or sample-background.")
         }
         switch op {
         case "compare":
@@ -467,7 +474,16 @@ extension MCPServer {
                   let operation = MCPTransport.nonEmptyString(arguments["edit"]) else {
                 throw MCPDispatchError("Missing icon edit input.", hint: "Supply input project path and edit JSON.")
             }
-            return .iconEdit(path: path, operation: operation, write: (arguments["write"] as? Bool) == true)
+            return .iconEdit(
+                path: path,
+                operation: operation,
+                write: (arguments["write"] as? Bool) == true,
+                preview: (arguments["preview"] as? Bool) == true,
+                expectedBaseDigest: MCPTransport.nonEmptyString(arguments["expectedDigest"])
+            )
+        case "discover":
+            let dir = MCPTransport.nonEmptyString(arguments["dir"] ?? arguments["input"]) ?? FileManager.default.currentDirectoryPath
+            return .iconDiscover(directory: dir, json: true)
         case "validate":
             guard let input = MCPTransport.nonEmptyString(arguments["input"]) else {
                 throw MCPDispatchError("faber_icon(op='validate') requires 'input'.", hint: "Provide 'input' path to faber.json or .icon bundle.")
@@ -526,7 +542,7 @@ extension MCPServer {
                 json: true
             )
         default:
-            throw MCPDispatchError("Unknown icon op '\(op)'.", hint: "Valid ops: targets, init, edit, compare, validate, build, import-foreground, sample-background.")
+            throw MCPDispatchError("Unknown icon op '\(op)'.", hint: "Valid ops: targets, init, edit, discover, compare, validate, build, import-foreground, sample-background.")
         }
     }
 
@@ -557,7 +573,7 @@ extension MCPServer {
                 due: (arguments["due"] as? Bool) == true,
                 force: (arguments["force"] as? Bool) == true,
                 autoPromoteSafe: (arguments["autoPromoteSafe"] as? Bool) == true,
-                observe: [],
+                observe: (arguments["observe"] as? [String]) ?? [],
                 compact: !full,
                 full: full,
                 limit: MCPTransport.intArg(arguments["limit"]),
@@ -572,7 +588,7 @@ extension MCPServer {
         guard let op = MCPTransport.nonEmptyString(arguments["op"]) else {
             throw MCPDispatchError(
                 "Missing faber_onboard op.",
-                hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.discover_devices, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
+                hint: "Provide 'op': status, scan, plan, apply, pair, ai, project, verify, machines.list, machines.path, machines.discover_devices, machines.use, machines.add, machines.remove, machines.test, or machines.provision."
             )
         }
         let dir = MCPTransport.nonEmptyString(arguments["dir"])
@@ -588,7 +604,12 @@ extension MCPServer {
         case "status":
             return .onboard(.status(dir: dir, json: true))
         case "scan":
-            return .onboard(.scan(dir: dir, lan: true, ai: true, json: true))
+            return .onboard(.scan(
+                dir: dir,
+                lan: (arguments["lan"] as? Bool) ?? true,
+                ai: (arguments["ai"] as? Bool) ?? true,
+                json: true
+            ))
         case "plan":
             return .onboard(.plan(dir: dir, json: true))
         case "verify":
@@ -634,6 +655,8 @@ extension MCPServer {
             ))
         case "machines.list":
             return .machines(.list(json: true))
+        case "machines.path":
+            return .machines(.path(json: true))
         case "machines.discover_devices":
             return .machines(.discoverDevices(json: true))
         case "machines.use":

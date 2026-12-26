@@ -198,6 +198,8 @@ enum CLIRunner {
 
             case .iconEdit(let path, let operation, let write, let preview, let expectedBaseDigest):
                 return try runIconEdit(path: path, operation: operation, write: write, preview: preview, expectedBaseDigest: expectedBaseDigest)
+            case .iconDiscover(let directory, let json):
+                return try runIconDiscover(directory: directory, json: json)
             case .iconCompare(let action, let args, let statePath, let json):
                 return try runIconCompare(action: action, args: args, statePath: statePath, json: json)
             case .validate(let inputPath, let json):
@@ -334,6 +336,10 @@ enum CLIRunner {
                 return try OrthogonalCommands.daemon(verb)
             case .status(let json):
                 return try OrthogonalCommands.status(json: json)
+            case .permissions(let verb):
+                return try HostStatusCommands.runPermissions(verb)
+            case .update(let verb):
+                return try HostStatusCommands.runUpdate(verb)
             case .review(let request):
                 return ReviewCommands.run(request)
             case .reviewV2(let request):

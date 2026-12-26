@@ -35,19 +35,19 @@
     "sha256": "d9978578452984ab9aa08667cbf98b2d3899d5972a2a7b156783c06ee5fa364e"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
-    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103).",
+    "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "presentation",
-    "sha256": "fadf088c8d685418b7470eb3954d634976c69c4cf62ff92e95266e9aa93ccbc5"
+    "sha256": "142684ced0c890a933ec5fd9c2ed961f570e0dc001ae2c9b4c09d6448b801758"
   },
   "Sources/FaberCLI/CLIParserCore.swift": {
-    "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing.",
+    "reason": "Parses and routes CLI verbs, including icon comparison and Screen Sharing; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "transport",
-    "sha256": "ff26de3d40a42e64bc5382258000ef3ae75543dd774b516a5df148f51c1605d0"
+    "sha256": "54ba2c2f4d8abe1b3c26db773aecaf434b4acce8d6018ff5761e443e12d6ef56"
   },
   "Sources/FaberCLI/Commands.swift": {
-    "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing.",
+    "reason": "Dispatches typed commands, calls host effects and formats results including comparison and Screen Sharing; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "transport",
-    "sha256": "43764222d09ced681d28205d2aa60b6b7b082cc518f0984f2138e424944b8067"
+    "sha256": "319f2269e7b49cc911ac9b2613b7e6630d53c3b4f678f80c5a2d7b389daf9e1f"
   },
   "Sources/FaberCLI/ConsoleCommand.swift": {
     "reason": "Decodes CLI or MCP options as a typed overlay request.",
@@ -85,24 +85,29 @@
     "sha256": "d4795a7a86aff608cd66b05659acbcb01866a402134ffe03131f7846ce4967d3"
   },
   "Sources/FaberCLI/HIGCommands.swift": {
-    "reason": "Collects measurements and formats the Rust audit scope, evidence and occurrence pairing results.",
+    "reason": "Collects measurements and formats the Rust audit scope, evidence and occurrence pairing results; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "124266685d1dd2f0af45cbc761e1bf55f31c0c7dc7146963220d549b009a70af"
+    "sha256": "9e06f7959c98fde19de88b2f7c5bd7438959c7e21735c7c7f09b0b0355d0957c"
   },
   "Sources/FaberCLI/HIGImmunityCommands.swift": {
     "reason": "Serializes validated CLI options for native radar and flywheel invocation using Rust limits.",
     "role": "adapter",
     "sha256": "50cb3294f237f907eeea60cf407f64d688058f0b8ae0a65f262f2efc9fbd1877"
   },
-  "Sources/FaberCLI/IconCommandAdapter.swift": {
-    "reason": "Thin CLI forwarding adapter mounting FaberPluginIconStudio CLI commands into FaberCLI.",
+  "Sources/FaberCLI/HostStatusCommands.swift": {
+    "reason": "Read-only CLI adapters for macOS TCC/bookmark permissions status and local version/channel/appcast update status (#3257).",
     "role": "adapter",
-    "sha256": "4de28caf4f79dd1afd1cb7682b05ccdbe5aabcb9baf27e298f4fa744673c63a4"
+    "sha256": "dba65ef729ad49061a71420f5bfa00535708b6581af0486ab4e1e16fa0314703"
+  },
+  "Sources/FaberCLI/IconCommandAdapter.swift": {
+    "reason": "Thin CLI forwarding adapter mounting FaberPluginIconStudio CLI commands into FaberCLI; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "role": "adapter",
+    "sha256": "0efa14d2813c34245ad99d48b38b9f70b1dc5050c9aa85b3cf50a6fcb01ab72e"
   },
   "Sources/FaberCLI/InteractCommands.swift": {
-    "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission. Passes explicit statelessFallback write owner and delivery label when faberd socket is offline. Forward --manifest on app route and exit 0 when act dispatches and post-action inspect verifies change without failing --expect-route (#3232).",
+    "reason": "Translates CLI options into action RPCs. Rust chooses snapshot reuse, receipt acceptance, identity, and matrix admission. Passes explicit statelessFallback write owner and delivery label when faberd socket is offline. Forward --manifest on app route and exit 0 when act dispatches and post-action inspect verifies change without failing --expect-route (#3232); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "59abba043e1aeaf8eed1048131510fd6fb6b7537768a2d5f6b0e15d57123d5e6"
+    "sha256": "930d5156207f336c0d0845c7035c46c3e03271b3a69d1c3e5bc9b9e2fd6b96bb"
   },
   "Sources/FaberCLI/LiveCaptureCommandParser.swift": {
     "reason": "parseLiveCapture translates CLI flags and checks operation-specific required arguments.",
@@ -135,14 +140,14 @@
     "sha256": "5af2b063440e3e60c1e47c8476c1151bf13cc7a2f483e105a9bb52715e76711a"
   },
   "Sources/FaberCLI/MCPCommandBuilders.swift": {
-    "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074).",
+    "reason": "Maps typed MCP arguments to shared CLI operations including machines.discover_devices and 7x5 mode sub-kinds (#3074); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "40ee302dbc3248c41980e89b1615a9d79d6e8583f5de6b261149ffff7da2663a"
+    "sha256": "621e91ab25368aa400345fdcea41cb822313c9cb4b44dcc116d00f56ed9c8f49"
   },
   "Sources/FaberCLI/MCPServer.swift": {
-    "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution.",
+    "reason": "Frames RPC requests and maps Rust dispatch results to profile-specific errors or shared CLI execution; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "3e8b1571fbea8b18e8e57aa1ff373cd1d5c949c13db962dcbdb64001f4342e13"
+    "sha256": "0d51180ab2b26cfe8a36eb751f67bb4a5f3152114bebb395b2bc1c6aea27f042"
   },
   "Sources/FaberCLI/MCPSessionCache.swift": {
     "reason": "Caches target-to-session lookup and short-TTL idempotent MCP read envelopes; invalidated on mutation/stale refs.",
@@ -150,9 +155,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes locked 19-tool MCP schemas including faber_onboard machines.discover_devices and 7x5 mode sub-kinds (#3074).",
+    "reason": "Publishes locked 19-tool MCP schemas including faber_onboard machines.discover_devices and 7x5 mode sub-kinds (#3074); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "contract",
-    "sha256": "102999c0c0103318f65ea9f16c13580db70f3375b63ae0ed732c643ba2c8793a"
+    "sha256": "3b279ca52b61ea5ad3ff7b66d0824dc0284f38b8ab7a2e828ffdad4bf2d041f5"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -175,9 +180,9 @@
     "sha256": "f35f06ba30a56aef9946fd06ddc4beb98f91769e393ab7f5872ac483239aa47f"
   },
   "Sources/FaberCLI/OrthogonalHelp.swift": {
-    "reason": "Describes console operations in CLI help.",
+    "reason": "Describes console operations in CLI help; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "presentation",
-    "sha256": "84b30a8ac59c960f8fbcce5647fd7ec992fa53f87a73b7b852909e24c950fa85"
+    "sha256": "8368f51bd2a7e891b1d2b7fffaf4f567316827514d292e1b0a4352e268e6374a"
   },
   "Sources/FaberCLI/ParityCommands.swift": {
     "reason": "parse, decode and run convert parity JSON to RPC messages and receipts.",
@@ -335,9 +340,9 @@
     "sha256": "65a8b15ae1bed20194a0016317c6cc27f0d8cab53d88fd42ecef49b8c05ecc2e"
   },
   "Sources/FaberCore/FaberUpdateService.swift": {
-    "reason": "Runs URLSession, signature, archive and OS installation effects using Rust candidate, response, retry, rollback and cleanup decisions.",
+    "reason": "Runs URLSession, signature, archive and OS installation effects using Rust candidate, response, retry, rollback and cleanup decisions; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "1e14829038dc5bb7ddff59c072e2d9ed9ba7c6367f7f7b927072b19b5eb5973c"
+    "sha256": "f8257deca6c45ff4e50f9603c088b5d5949672d7391b45efa3094a03768c58cb"
   },
   "Sources/FaberCore/ParityFrames.swift": {
     "reason": "Asynchronous frame transport and CGImage cache. Rust plans reuse, fetch and receipt matching.",
@@ -750,14 +755,14 @@
     "sha256": "f0d70f531a9ef6c8b71b2ff4543ecee1fa1a04509f644798e50b1357548e4f1d"
   },
   "Sources/FaberPluginIconStudio/CLI/IconCommands.swift": {
-    "reason": "Icon Studio CLI route classification, preview-envelope edit wrapper, and comparison board command adapter.",
+    "reason": "Icon Studio CLI route classification, preview-envelope edit wrapper, and comparison board command adapter; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "4b2c0576f3c218fcc00e3c72be381e9e27390a09ee5ade26b466aea4e5b78020"
+    "sha256": "bdd8ba7f36d9b382b37e8a7799f5b13e397a14a49cc4822313a2c6aebf1c007d"
   },
   "Sources/FaberPluginIconStudio/CLI/IconStudioEditEngine.swift": {
-    "reason": "Canonical faber.json and Apple icon.json edit adapter delegating layer mutations to Rust faber_icon_command_v1.",
+    "reason": "Canonical faber.json and Apple icon.json edit adapter delegating layer mutations to Rust faber_icon_command_v1; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "1b6f5e8655d3f69c780fda36b65d240dde63884a1c7bcc0e46ff11f70f7efea5"
+    "sha256": "c150625ae96e8364e6d00e54e798e9da6f8e6dc3b33a407a8deb80f59e5006fd"
   },
   "Sources/FaberPluginIconStudio/Engine/AppleCompiler/AppleIconCompiler.swift": {
     "reason": "Invokes Apple SDK tools and encodes native slots from shared Rust catalog, appearance and fallback plans.",
@@ -840,9 +845,9 @@
     "sha256": "5f6b05e9b22b10ea12b303233aebd138acacbca483d56f8ad1f41ddd7f061391"
   },
   "Sources/FaberPluginIconStudio/Engine/IconProject.swift": {
-    "reason": "Document DTOs, ordered validation fact arrays and localized diagnostics. Rust checks layers, bounds, backgrounds, trays and project settings.",
+    "reason": "Document DTOs, ordered validation fact arrays and localized diagnostics. Rust checks layers, bounds, backgrounds, trays and project settings; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "contract",
-    "sha256": "380ac24bfd70f8803519b113fa77c4b8a42a5428c71654e14cb19bde21dcbf88"
+    "sha256": "c3291cdb42c3f48a9e36d46d1a7c18a8dc30ab10bfaa741e8dfbbf4d37e41040"
   },
   "Sources/FaberPluginIconStudio/Engine/IconRenditions.swift": {
     "reason": "Converts static Rust icon slot records and labels into native rendering arguments.",
@@ -850,14 +855,14 @@
     "sha256": "0abcfb0612ad61c6fadd0512f81025dfec9c6c8282e7c9929c10a550d94bd5ef"
   },
   "Sources/FaberPluginIconStudio/Engine/IconSession.swift": {
-    "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies.",
+    "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "2d0de257dabb497b8567d6787f57b4afa277024c9860478cd8742eeed9d0cf18"
+    "sha256": "0012f1311b2ff6f1db09101dd08006840ca8833032dda035ac6e61694b335fea"
   },
   "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift": {
-    "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects.",
+    "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "43eb371a49e10a891091e66c3bb46507de0de9ec1c4beb89d59af2287b577c06"
+    "sha256": "88829f8c20fd02d6d9819dd0956a048e554f485c9e94383a0006551234cc131f"
   },
   "Sources/FaberPluginIconStudio/Engine/LayerNormalizer.swift": {
     "reason": "Raster and ImageIO adapter executing Rust placement, crop and normalization plans.",

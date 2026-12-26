@@ -73,6 +73,7 @@ enum CLICommand: Equatable, Sendable {
         json: Bool
     )
     case iconEdit(path: String, operation: String, write: Bool, preview: Bool = false, expectedBaseDigest: String? = nil)
+    case iconDiscover(directory: String, json: Bool)
     case iconCompare(action: String, args: [String], statePath: String?, json: Bool)
     case validate(
         inputPath: String,
@@ -169,6 +170,8 @@ enum CLICommand: Equatable, Sendable {
     case pins(PinsVerb)
     case daemon(DaemonVerb)
     case status(json: Bool)
+    case permissions(PermissionsVerb)
+    case update(UpdateVerb)
     case logs(LogsOptions)
     case design(DesignCommand)
     case review(ReviewRequest)
@@ -201,6 +204,8 @@ enum CLIParser {
             return try parseSampleBackground(Array(arguments.dropFirst()))
         case "icon-edit":
             return try parseIconEdit(Array(arguments.dropFirst()))
+        case "icon-discover":
+            return try parseIconDiscover(Array(arguments.dropFirst()))
         case "icon-compare":
             return try parseIconCompare(Array(arguments.dropFirst()))
         case "validate":
@@ -254,6 +259,10 @@ enum CLIParser {
             return try parseDaemon(Array(arguments.dropFirst()))
         case "status":
             return try parseStatus(Array(arguments.dropFirst()))
+        case "permissions":
+            return try HostStatusCommands.parsePermissions(Array(arguments.dropFirst()))
+        case "update":
+            return try HostStatusCommands.parseUpdate(Array(arguments.dropFirst()))
         case "logs":
             return try LogsCommand.parse(Array(arguments.dropFirst()))
         // v3 commands

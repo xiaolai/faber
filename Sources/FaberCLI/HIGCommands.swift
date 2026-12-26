@@ -766,6 +766,7 @@ extension CLIParser {
         var strict = false
         var changedOnly = false
         var baseline: String?
+        var mode: String?
         var json = false
         var i = 0
         while i < args.count {
@@ -784,6 +785,12 @@ extension CLIParser {
                     platform = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     platformExplicit = true
                 case "--baseline": baseline = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--mode":
+                    let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    guard val == "fast" || val == "evidence" else {
+                        throw CLIError.usage("audit --mode must be 'fast' or 'evidence'")
+                    }
+                    mode = val
                 case "--path": targetPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--manifest": manifestPath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--bundle": bundlePath = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
@@ -831,7 +838,8 @@ extension CLIParser {
             strict: strict,
             changedOnly: changedOnly,
             baseline: baseline,
-            json: json
+            json: json,
+            mode: mode
         ))
     }
 

@@ -78,7 +78,7 @@ struct MachinesCLIMCPTests {
         }
     }
 
-    @Test("Dedicated faber_onboard MCP tool exposes all 15 ops and dispatches cleanly")
+    @Test("Dedicated faber_onboard MCP tool exposes all 16 ops and dispatches cleanly")
     func mcpOnboardToolDispatch() throws {
         let dir = try makeIsolatedDir("mcp")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -90,7 +90,7 @@ struct MachinesCLIMCPTests {
         let ops = try #require(props["op"]?["enum"] as? [String])
         let expected = [
             "status", "scan", "plan", "apply", "pair", "ai", "project", "verify",
-            "machines.list", "machines.discover_devices", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
+            "machines.list", "machines.path", "machines.discover_devices", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
         ]
         #expect(Set(ops) == Set(expected))
 

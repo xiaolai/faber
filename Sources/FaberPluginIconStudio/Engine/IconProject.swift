@@ -383,6 +383,9 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
     /// Optional per-platform overrides keyed by `PlatformTarget`.
     /// Omitted from JSON when `nil` or empty so existing `faber.json` files stay byte-identical.
     public var platformTransforms: [PlatformTarget: LayerTransformOverride]?
+    /// Optional layer visibility flag; `nil` (default) means visible and is omitted from JSON
+    /// so existing `faber.json` files remain byte-identical.
+    public var visible: Bool?
 
     public init(
         id: UUID = UUID(),
@@ -398,7 +401,8 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         translucency: TranslucencySpec = TranslucencySpec(enabled: false, value: 0.5),
         contactShadow: ShadowSpec = .defaultContact,
         appearances: [IconAppearance]? = nil,
-        platformTransforms: [PlatformTarget: LayerTransformOverride]? = nil
+        platformTransforms: [PlatformTarget: LayerTransformOverride]? = nil,
+        visible: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -415,6 +419,7 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         self.appearances = appearances
         let cleaned = platformTransforms?.filter { !$0.value.isEmpty }
         self.platformTransforms = cleaned?.isEmpty == true ? nil : cleaned
+        self.visible = visible == false ? false : nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -432,6 +437,7 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         case contactShadow
         case appearances
         case platformTransforms
+        case visible
     }
 
     public init(from decoder: Decoder) throws {
@@ -469,6 +475,8 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
         } else {
             self.platformTransforms = nil
         }
+        let decodedVisible = try container.decodeIfPresent(Bool.self, forKey: .visible)
+        self.visible = decodedVisible == false ? false : nil
     }
 
     private struct PlatformTransformKey: CodingKey {
@@ -500,6 +508,9 @@ public struct ForegroundLayer: Codable, Equatable, Hashable, Sendable, Identifia
                 guard let key = PlatformTransformKey(stringValue: target.rawValue) else { continue }
                 try nested.encode(ov, forKey: key)
             }
+        }
+        if visible == false {
+            try container.encode(false, forKey: .visible)
         }
     }
 

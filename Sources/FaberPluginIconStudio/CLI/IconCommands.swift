@@ -90,6 +90,77 @@ public enum IconStudioCLI {
         return Output(stdout: result.afterText, stderr: "", exitCode: 0)
     }
 
+    public struct DiscoveredIconEntry: Codable, Equatable, Sendable {
+        public let id: String
+        public let path: String
+        public let relativePath: String
+        public let displayName: String
+        public let platform: String
+        public let kind: String
+        public let isTray: Bool
+        public let pixelSize: Int?
+        public let priorityScore: Int
+        public let detailSubtitle: String
+
+        init(_ icon: DiscoveredProjectIcon) {
+            self.id = icon.id
+            self.path = icon.url.path
+            self.relativePath = icon.relativePath
+            self.displayName = icon.displayName
+            self.platform = icon.platform.rawValue
+            self.kind = icon.kind.rawValue
+            self.isTray = icon.isTray
+            self.pixelSize = icon.pixelSize
+            self.priorityScore = icon.priorityScore
+            self.detailSubtitle = icon.detailSubtitle
+        }
+    }
+
+    public struct IconDiscoveryReceipt: Codable, Equatable, Sendable {
+        public let ok: Bool
+        public let repoPath: String
+        public let primaryAppIcon: DiscoveredIconEntry?
+        public let primaryTrayIcon: DiscoveredIconEntry?
+        public let count: Int
+        public let discoveredIcons: [DiscoveredIconEntry]
+    }
+
+    public static func runIconDiscover(directory: String, json: Bool) throws -> Output {
+        guard !directory.isEmpty, !directory.utf8.contains(0) else {
+            throw IconStudioEditError.usage("Directory path must be non-empty.")
+        }
+        let repoURL = URL(fileURLWithPath: directory).standardizedFileURL
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: repoURL.path, isDirectory: &isDir), isDir.boolValue else {
+            throw IconStudioEditError.notFound("Directory does not exist: '\(directory)'.")
+        }
+        let result = ProjectIconDiscovery.discover(in: repoURL)
+        let entries = result.discoveredIcons.map(DiscoveredIconEntry.init)
+        let receipt = IconDiscoveryReceipt(
+            ok: true,
+            repoPath: result.repoURL.path,
+            primaryAppIcon: result.primaryAppIcon.map(DiscoveredIconEntry.init),
+            primaryTrayIcon: result.primaryTrayIcon.map(DiscoveredIconEntry.init),
+            count: entries.count,
+            discoveredIcons: entries
+        )
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(receipt)
+            return Output(stdout: String(decoding: data, as: UTF8.self) + "\n", stderr: "", exitCode: 0)
+        }
+        if entries.isEmpty {
+            return Output(stdout: "No icons discovered in \(result.repoURL.path)\n", stderr: "", exitCode: 0)
+        }
+        var lines = ["Discovered \(entries.count) icon(s) in \(result.repoURL.path):"]
+        for entry in entries {
+            let tag = entry.isTray ? "tray" : "app"
+            lines.append("  [\(entry.platform)/\(tag)] \(entry.relativePath) (\(entry.detailSubtitle), score=\(entry.priorityScore))")
+        }
+        return Output(stdout: lines.joined(separator: "\n") + "\n", stderr: "", exitCode: 0)
+    }
+
     public static func runIconCompare(
         action: String,
         args: [String],

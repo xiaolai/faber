@@ -22,11 +22,12 @@ struct InspectCommand: Equatable, Sendable {
     var scale: Double? = nil
     var roi: [Double]? = nil
     var sinceSnapshot: String? = nil
+    var cacheTtlMs: Int? = nil
 }
 
 struct ActCommand: Equatable, Sendable {
     var target: String
-    var op: String
+    var op: String?
     var ref: String?
     var element: String?
     var norm: String?
@@ -44,6 +45,10 @@ struct ActCommand: Equatable, Sendable {
     var timeoutMs: UInt
     var json: Bool
     var mode: String? = nil
+    var steps: String? = nil
+    var returnOnlyFinal: Bool = true
+    var extract: [String] = []
+    var stopOnError: Bool = true
 }
 
 struct MatrixCommand: Equatable, Sendable {
@@ -234,6 +239,7 @@ extension OrthogonalCommands {
             if let scale = command.scale { params["scale"] = scale }
             if let roi = command.roi { params["roi"] = roi }
             if let sinceSnapshot = command.sinceSnapshot { params["sinceSnapshot"] = sinceSnapshot }
+            if let cacheTtlMs = command.cacheTtlMs { params["cacheTtlMs"] = cacheTtlMs }
             if command.logs {
                 var cursor: [String: Any] = ["limit": command.limit]
                 if let after = command.after { cursor["after"] = after }
@@ -250,6 +256,46 @@ extension OrthogonalCommands {
     }
 
     static func act(_ command: ActCommand) throws -> CLIOutput {
+        if let rawSteps = command.steps {
+            let stepJSON: String
+            if rawSteps == "-" {
+                let stdinData = FileHandle.standardInput.readData(ofLength: 1_048_577)
+                guard stdinData.count <= 1_048_576 else {
+                    throw CLIError.usage("act --steps stdin payload exceeds 1 MiB limit.")
+                }
+                guard let text = String(data: stdinData, encoding: .utf8) else {
+                    throw CLIError.usage("act --steps stdin payload must be valid UTF-8 JSON.")
+                }
+                stepJSON = text
+            } else {
+                stepJSON = rawSteps
+            }
+            guard let parsed = try? JSONSerialization.jsonObject(with: Data(stepJSON.utf8)),
+                  let steps = parsed as? [[String: Any]] else {
+                throw CLIError.usage("act --steps must be a JSON array of step objects.")
+            }
+            let result = MCPBatchRunner.run(
+                target: command.target,
+                steps: steps,
+                mode: command.mode ?? "fast",
+                returnOnlyFinal: command.returnOnlyFinal,
+                extract: command.extract,
+                stopOnError: command.stopOnError,
+                includeStructuredContent: false
+            )
+            let isError = (result["isError"] as? Bool) == true
+            let text = ((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? "{}"
+            if command.json {
+                return CLIOutput(stdout: text + (text.hasSuffix("\n") ? "" : "\n"), stderr: "", exitCode: isError ? 1 : 0)
+            }
+            let decoded = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+            let ok = (decoded?["ok"] as? Bool) == true
+            let executed = (decoded?["executedCount"] as? Int) ?? steps.count
+            if isError, let err = decoded?["error"] as? String {
+                return CLIOutput(stdout: "", stderr: "act batch failed (\(executed)/\(steps.count)): \(err)\n", exitCode: 1)
+            }
+            return CLIOutput(stdout: "act batch \(ok ? "ok" : "failed") (\(executed)/\(steps.count) steps)\n", stderr: "", exitCode: isError ? 1 : 0)
+        }
         let action = try makeAction(command)
         let actionId = command.actionId ?? UUID().uuidString
         if FaberDaemonClient.controlMode() == "daemon" {
@@ -417,6 +463,13 @@ extension CLIParser {
         var after: UInt64?
         var depth: UInt?
         var limit = 50
+        var mode: String?
+        var includeImage: Bool?
+        var imageFormat: String?
+        var scale: Double?
+        var roi: [Double]?
+        var sinceSnapshot: String?
+        var cacheTtlMs: Int?
         var json = false
         var i = 0
         while i < args.count {
@@ -425,6 +478,8 @@ extension CLIParser {
             if arg == "--interactive" { interactive = true; i += 1; continue }
             if arg == "--som" { som = true; i += 1; continue }
             if arg == "--logs" { logs = true; i += 1; continue }
+            if arg == "--no-image" { includeImage = false; i += 1; continue }
+            if arg == "--include-image" { includeImage = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "inspect") }
             guard let (flag, inline) = splitFlag(arg) else { throw CLIError.usage("Unexpected argument '\(arg)' for 'inspect'.") }
             switch flag {
@@ -432,12 +487,68 @@ extension CLIParser {
             case "--after": after = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--depth": depth = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
             case "--limit": limit = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+            case "--mode":
+                let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                guard val == "fast" || val == "evidence" else {
+                    throw CLIError.usage("inspect --mode must be 'fast' or 'evidence'")
+                }
+                mode = val
+            case "--include-image":
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                includeImage = try boolValue(flag, raw)
+            case "--image-format":
+                let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                guard ["png", "jpeg", "webp"].contains(val) else {
+                    throw CLIError.usage("inspect --image-format must be 'png', 'jpeg', or 'webp'")
+                }
+                imageFormat = val
+            case "--scale":
+                let val = try doubleValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                guard val.isFinite, (0.1...2.0).contains(val) else {
+                    throw CLIError.usage("inspect --scale must be within 0.1...2.0")
+                }
+                scale = val
+            case "--roi":
+                let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                guard parts.count == 4 else {
+                    throw CLIError.usage("inspect --roi expects x,y,width,height")
+                }
+                let nums = try parts.map { try doubleValue(flag, $0) }
+                guard nums.allSatisfy(\.isFinite), nums[2] > 0, nums[3] > 0 else {
+                    throw CLIError.usage("inspect --roi width and height must be positive finite numbers")
+                }
+                roi = nums
+            case "--since-snapshot":
+                sinceSnapshot = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+            case "--cache-ttl-ms":
+                let val = try intValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                guard (0...30_000).contains(val) else {
+                    throw CLIError.usage("inspect --cache-ttl-ms must be 0...30000")
+                }
+                cacheTtlMs = val
             default: throw CLIError.usage("Unknown option '\(flag)' for 'inspect'.")
             }
         }
         guard let target else { throw CLIError.usage("inspect requires --target") }
         guard (1...200).contains(limit) else { throw CLIError.usage("inspect --limit must be 1...200") }
-        return .inspect(InspectCommand(target: target, interactive: interactive, som: som, logs: logs, after: after, depth: depth, limit: limit, json: json))
+        return .inspect(InspectCommand(
+            target: target,
+            interactive: interactive,
+            som: som,
+            logs: logs,
+            after: after,
+            depth: depth,
+            limit: limit,
+            json: json,
+            mode: mode,
+            includeImage: includeImage,
+            imageFormat: imageFormat,
+            scale: scale,
+            roi: roi,
+            sinceSnapshot: sinceSnapshot,
+            cacheTtlMs: cacheTtlMs
+        ))
     }
 
     static func parseAct(_ args: [String]) throws -> CLICommand {
@@ -458,12 +569,21 @@ extension CLIParser {
         var expectRoute: String?
         var thenInspect = false
         var timeoutMs: UInt = 5_000
+        var mode: String?
+        var steps: String?
+        var returnOnlyFinal = true
+        var extract: [String] = []
+        var stopOnError = true
         var json = false
         var i = 0
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
             if arg == "--then-inspect" { thenInspect = true; i += 1; continue }
+            if arg == "--return-only-final" { returnOnlyFinal = true; i += 1; continue }
+            if arg == "--no-return-only-final" { returnOnlyFinal = false; i += 1; continue }
+            if arg == "--stop-on-error" { stopOnError = true; i += 1; continue }
+            if arg == "--no-stop-on-error" { stopOnError = false; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "act") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
@@ -482,6 +602,28 @@ extension CLIParser {
                 case "--action-id": actionId = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--expect-route": expectRoute = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--timeout-ms": timeoutMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--mode":
+                    let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    guard val == "fast" || val == "evidence" else {
+                        throw CLIError.usage("act --mode must be 'fast' or 'evidence'")
+                    }
+                    mode = val
+                case "--steps":
+                    steps = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                case "--return-only-final":
+                    returnOnlyFinal = try boolValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--extract":
+                    let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
+                    if raw.hasPrefix("[") {
+                        guard let parsed = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
+                            throw CLIError.usage("act --extract JSON must be an array of strings")
+                        }
+                        extract = parsed.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    } else {
+                        extract = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                    }
+                case "--stop-on-error":
+                    stopOnError = try boolValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
                 default: throw CLIError.usage("Unknown option '\(flag)' for 'act'.")
                 }
             } else if op == nil {
@@ -491,9 +633,54 @@ extension CLIParser {
                 throw CLIError.usage("Unexpected argument '\(arg)' for 'act'.")
             }
         }
-        guard let target, let op else { throw CLIError.usage("act requires --target and an operation") }
+        guard let target else { throw CLIError.usage("act requires --target") }
+        if steps != nil {
+            guard op == nil else {
+                throw CLIError.usage("act --steps cannot be combined with a single-action operation '\(op ?? "")'")
+            }
+            let singleActionFlags: [(String, Any?)] = [
+                ("--ref", ref), ("--element", element), ("--norm", norm), ("--xy", xy),
+                ("--end", endXY), ("--delta", delta), ("--text", text), ("--key", key),
+                ("--duration-ms", durationMs), ("--snapshot", snapshot), ("--epoch", epoch),
+                ("--action-id", actionId), ("--expect-route", expectRoute),
+            ]
+            if let conflict = singleActionFlags.first(where: { $0.1 != nil })?.0 {
+                throw CLIError.usage("act --steps cannot be combined with '\(conflict)'")
+            }
+            if thenInspect {
+                throw CLIError.usage("act --steps cannot be combined with '--then-inspect'")
+            }
+        } else {
+            guard op != nil else {
+                throw CLIError.usage("act requires --target and an operation (or --steps)")
+            }
+        }
         guard timeoutMs > 0 else { throw CLIError.usage("act --timeout-ms must be positive") }
-        return .act(ActCommand(target: target, op: op, ref: ref, element: element, norm: norm, xy: xy, endXY: endXY, delta: delta, text: text, key: key, durationMs: durationMs, snapshot: snapshot, epoch: epoch, actionId: actionId, expectRoute: expectRoute, thenInspect: thenInspect, timeoutMs: timeoutMs, json: json))
+        return .act(ActCommand(
+            target: target,
+            op: op,
+            ref: ref,
+            element: element,
+            norm: norm,
+            xy: xy,
+            endXY: endXY,
+            delta: delta,
+            text: text,
+            key: key,
+            durationMs: durationMs,
+            snapshot: snapshot,
+            epoch: epoch,
+            actionId: actionId,
+            expectRoute: expectRoute,
+            thenInspect: thenInspect,
+            timeoutMs: timeoutMs,
+            json: json,
+            mode: mode,
+            steps: steps,
+            returnOnlyFinal: returnOnlyFinal,
+            extract: extract,
+            stopOnError: stopOnError
+        ))
     }
 
     static func parseMatrix(_ args: [String]) throws -> CLICommand {
@@ -552,8 +739,8 @@ private func describedCommands(_ manifest: FaberManifest, op: String, target: St
 }
 
 private func makeAction(_ command: ActCommand) throws -> ActRequest.Action {
-    guard let op = ActRequest.Action.Operation(rawValue: command.op) else {
-        throw CLIError.usage("Unknown act operation '\(command.op)'.")
+    guard let rawOp = command.op, let op = ActRequest.Action.Operation(rawValue: rawOp) else {
+        throw CLIError.usage("Unknown act operation '\(command.op ?? "")'.")
     }
     return try ActRequest.Action(
         op: op,
@@ -567,6 +754,14 @@ private func makeAction(_ command: ActCommand) throws -> ActRequest.Action {
         key: command.key,
         durationMs: command.durationMs
     )
+}
+
+private func boolValue(_ flag: String, _ raw: String) throws -> Bool {
+    switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+    case "true", "1", "yes": return true
+    case "false", "0", "no": return false
+    default: throw CLIError.usage("\(flag) expects true or false (got '\(raw)')")
+    }
 }
 
 private func pair(_ raw: String?, name: String) throws -> [Double]? {

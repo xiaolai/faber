@@ -427,7 +427,12 @@ enum MCPServer {
             case "onboard.status":
                 return .onboard(.status(dir: dir, json: true))
             case "onboard.scan":
-                return .onboard(.scan(dir: dir, lan: true, ai: true, json: true))
+                return .onboard(.scan(
+                    dir: dir,
+                    lan: (arguments["lan"] as? Bool) ?? true,
+                    ai: (arguments["ai"] as? Bool) ?? true,
+                    json: true
+                ))
             case "onboard.verify":
                 return .onboard(.verify(dir: dir, platform: platform, deep: (arguments["deep"] as? Bool) == true, json: true))
             case "onboard.plan":

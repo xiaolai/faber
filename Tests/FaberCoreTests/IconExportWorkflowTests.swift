@@ -142,7 +142,9 @@ extension IconWorkspaceTests {
         workspace.insert(front, payload: Data([2]))
         workspace.toggleLayerVisibility(back.id)
         workspace.moveLayers(from: [0], to: 2)
-        #expect(workspace.project.foregroundLayers == [back, front])
+        var hiddenBack = back
+        hiddenBack.visible = false
+        #expect(workspace.project.foregroundLayers == [hiddenBack, front])
         #expect(workspace.visibleProject.foregroundLayers == [front])
         workspace.deleteLayer(front.id)
         #expect(workspace.selectedLayerID == back.id)

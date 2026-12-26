@@ -64,6 +64,9 @@ public enum IconSession {
         var result = project
         var focus: UUID?
         var mask = hidden
+        for layer in result.foregroundLayers where layer.visible == false {
+            mask.insert(layer.id)
+        }
         result.applyLayers(.visible, selection: &focus, hidden: &mask)
         return result
     }

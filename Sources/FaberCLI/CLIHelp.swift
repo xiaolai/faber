@@ -96,23 +96,32 @@ extension CLIParser {
 
             Clear keeps pinned items and the live Studio tile.
             """
+        case "icon-discover":
+            return """
+            Usage: faber icon-discover [<dir>] [--dir <dir>] [--json]
+
+            Scans a repository for app & tray icons (.icon, .appiconset, SVG, PNG, .icns)
+            using the shared Icon Studio discovery engine.
+            """
         case "icon-edit":
             return """
-            Usage: faber icon-edit <project.json> '<operation-json>' [--write|--in-place] [--json]
+            Usage: faber icon-edit <project.json|.icon> '<operation-json>' [--preview] [--expected-digest <sha>] [--write|--in-place] [--json]
 
-            Prints the edited project JSON. By default the source file is unchanged.
-            Pass --write or --in-place to replace the source file atomically.
-            Specify a layer UUID and one operation (transform, reset, delete, move),
-            or background-texture (enabled, kind, intensity, assetPath, seed, appearance).
-            Transform accepts scale, offsetX, offsetY, rotationDegrees and opacity.
-            Per-platform overrides on transform/reset accept platform (apple, android, windows,
-            linux, harmony, web), scale, offsetX, offsetY, and resetPlatform (bool).
-            Move uses a zero-based gap in the original layer list.
-            background-texture kinds: paper-grain, frosted-ceramic, brushed-titanium, custom-image.
+            Prints the edited project JSON (or preview envelope with --preview).
+            By default the source file is unchanged. Pass --write or --in-place to replace atomically.
+            Operations:
+              - transform / reset / delete / move (layer UUID id or layerName)
+              - layer-state (visible, glass, specular, contactShadow, translucency)
+              - background (fillType: solid|gradient|material|preset|image, color, startColor, endColor, angleDegrees, gradientKind, preset, assetPath, appearance, enabled)
+              - background-texture (enabled, kind, intensity, assetPath, seed, appearance)
+              - platform-background (platform, backgroundStyle: os-default|freeform-transparent|plated-background)
+              - tray-icon (traySource: auto|custom, assetPath, scale, alphaThreshold, renderingMode, opticalFit, opticalWeightCompensation, opticalCentering, templateStyle, resetTray)
 
             Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","opacity":0.75}' --write --json
-            Example: faber icon-edit faber.json '{"op":"transform","id":"<uuid>","platform":"android","scale":0.62}' --write --json
-            Example: faber icon-edit faber.json '{"op":"background-texture","enabled":true,"kind":"brushed-titanium","intensity":0.6}' --write --json
+            Example: faber icon-edit faber.json '{"op":"background","fillType":"preset","preset":"obsidian"}' --preview --json
+            Example: faber icon-edit faber.json '{"op":"layer-state","id":"<uuid>","visible":false,"glass":true}' --write --json
+            Example: faber icon-edit faber.json '{"op":"platform-background","platform":"windows","backgroundStyle":"plated-background"}' --write --json
+            Example: faber icon-edit faber.json '{"op":"tray-icon","renderingMode":"full-color","scale":0.84}' --write --json
             """
         case "validate":
             return """
@@ -176,7 +185,7 @@ extension CLIParser {
             return """
             Usage:
               faber audit <spike-dir> --targets <csv> [--remote <host>] [--out <dir>] [--baseline <dir>] [--browser <name>] [--allow-local-headless] [--cells <csv>] [--lima-instance <name>] [--app-cmd <cmd>] [--serial <id>] [--udid <id>] [--bundle-id <id>] [--url <url>] [--windows-transport ssh|winrm] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--baseline <file>] [--changed-only] [--strict] [--include-inferred] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--baseline <file>] [--changed-only] [--strict] [--include-inferred] [--json]
               faber audit --live|--rubric [--bundle <dir> | --inspect-json <file> [--image <png>]] [--platform <os>] [--json]
               faber audit diff <runA> <runB> [--out <contact-sheet-or-dir>] [--threshold <float>] [--json]
               faber audit --assets --path <dir> [--platform macos|ios|windows|android|harmonyos|linux|web] [--json]
@@ -318,7 +327,8 @@ extension CLIParser {
               faber import-foreground <image> --out <png> [--size <px>] [--no-vision] [--json]
               faber sample-background <image> --out <png> [--size <px>] [--grain <strength>] [--json]
               faber icon-compare <action> [arguments] [--state <path>] [--json]
-              faber icon-edit <project.json> <operation-json> [--write|--in-place] [--json]
+              faber icon-discover [<dir>] [--dir <dir>] [--json]
+              faber icon-edit <project.json|.icon> <operation-json> [--preview] [--expected-digest <sha>] [--write|--in-place] [--json]
               faber validate <project.json|.icon> [--json]
               faber build <project.json|.icon> [--targets apple,android,windows,linux,harmony,web] --out <dir> [--app-id <id>] [--appearance light|dark|clear|tinted|all] [--json]
               faber targets [--json]
@@ -326,7 +336,7 @@ extension CLIParser {
             Living Spec & Conformance Commands:
               faber spec list | inspect <platform> | status | lock | check-freshness | harvest | refresh [--json]
               faber gate <target-dir> [--strict] [--require-tier2] [--changed-only] [--baseline <file>] [--json]
-              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--strict] [--json]
+              faber audit [source] [--static] [--live] [--rubric] [--platform <os>] [--mode fast|evidence] [--strict] [--json]
               faber audit --assets --path <dir> [--platform <os>] [--json]
 
             Operate Runtime & Verification Commands:
@@ -335,6 +345,8 @@ extension CLIParser {
               faber design <op> [options] [--request -] --json
               faber stage <validate|variants|export|render|demo|hot-swap> [options] [--json]
               faber status [--json]
+              faber permissions status [--json]
+              faber update status [--json]
               faber logs [--source all|daemon|app|stderr] [--level error|warn|info] [--since <duration|timestamp>] [--limit <n>] [--json]
               faber doctor [--dir <repo>] [--platform all|<p>] [--layer all|daemon|vms|lan|ai|project] [--deep] [--fix] [--bundle <file>] [--json]
               faber onboard status|scan|plan|apply|pair|ai|project|verify [--dir <repo>] [--json]
@@ -344,8 +356,8 @@ extension CLIParser {
               faber target overlay.activate|overlay.status|overlay.dismiss --request <json|-> --json
               faber target annotation.create|annotation.list|annotation.replay --request <json|-> --json
               faber app launch|kill|route|open [--target <id>] [--manifest <faber.yaml>] [--workspace workbench|designAtlas] [--lens focus|compare|review|icon] [--json]
-              faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--json]
-              faber act --target <id> <tap|type|key|swipe|scroll|back|wait> [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
+              faber inspect --target <id> [--som] [--logs] [--after <seq>] [--depth <n>] [--limit <1-200>] [--mode fast|evidence] [--include-image|--no-image] [--image-format png|jpeg|webp] [--scale <0.1-2.0>] [--roi x,y,w,h] [--since-snapshot <pN>] [--cache-ttl-ms <0-30000>] [--json]
+              faber act --target <id> (<tap|type|key|swipe|scroll|back|wait> | --steps <json|->) [--mode fast|evidence] [--ref @eN] [--expect-route <r>] [--then-inspect] [--json]
               faber matrix [--manifest <faber.yaml>] [--scenarios <csv>] [--targets <csv>] [--json]
               faber matrix --parity <json|-|http(s)://URL> --json
               faber hig eras|list|rule <id>|crosswalk <pattern>|search <q>|brief|learn|promote [--limit <n>] [--compact|--full] [--json]

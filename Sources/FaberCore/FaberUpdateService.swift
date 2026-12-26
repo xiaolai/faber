@@ -368,9 +368,9 @@ public enum FaberUpdateFeedParser {
 /// Periodic and manual update checks with optional discovery and a legacy ETag-cached JSON feed.
 @MainActor
 public final class FaberUpdateChecker {
-    public static let defaultFeedURL = URL(string: "https://api.github.com/repos/xiaolai/faber/releases/latest")!
-    public static let defaultReleasePageURL = URL(string: "https://github.com/xiaolai/faber/releases/latest")!
-    public static let defaultCheckInterval: TimeInterval = faber_update_interval_v1(.nan)
+    nonisolated public static let defaultFeedURL = URL(string: "https://api.github.com/repos/xiaolai/faber/releases/latest")!
+    nonisolated public static let defaultReleasePageURL = URL(string: "https://github.com/xiaolai/faber/releases/latest")!
+    nonisolated public static let defaultCheckInterval: TimeInterval = faber_update_interval_v1(.nan)
 
     public let feedURL: URL
     public let currentVersion: FaberVersionIdentity

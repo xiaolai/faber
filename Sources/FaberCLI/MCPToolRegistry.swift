@@ -58,6 +58,7 @@ enum MCPToolRegistry {
             CLIOpMapping(command: "onboard", op: "ai", tool: "faber_onboard"),
             CLIOpMapping(command: "onboard", op: "project", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.list", tool: "faber_onboard"),
+            CLIOpMapping(command: "machines", op: "machines.path", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.discover_devices", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.use", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.add", tool: "faber_onboard"),
@@ -107,6 +108,7 @@ enum MCPToolRegistry {
         "targets": "faber_icon",
         "init": "faber_icon",
         "icon-edit": "faber_icon",
+        "icon-discover": "faber_icon",
         "icon-compare": "faber_icon",
         "validate": "faber_icon",
         "build": "faber_icon",
@@ -131,6 +133,8 @@ enum MCPToolRegistry {
         "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 19-tool MCP lock)
         "blade",          // Backward-compatible alias for `faber plugin`
         "stage",          // CLI-first native UX/UI mocking studio (preserves 19-tool MCP lock)
+        "permissions",    // Read-only host macOS TCC & bookmark status (preserves 19-tool MCP lock)
+        "update",         // Read-only local version/channel/appcast status (preserves 19-tool MCP lock)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
@@ -445,6 +449,8 @@ enum MCPToolRegistry {
                     "deep": boolProp("Bypass cached proof and run active canary checks.", defaultValue: false),
                     "fix": boolProp("Execute safe deterministic repairs (dirs, temp-state backup/clear, stale locks).", defaultValue: false),
                     "cached": boolProp("Return cached runtime capabilities without probing guests.", defaultValue: false),
+                    "lan": boolProp("Include LAN/SSH runner scanning when op is onboard.scan.", defaultValue: true),
+                    "ai": boolProp("Include optional AI provider scanning when op is onboard.scan.", defaultValue: true),
                 ],
                 annotations: annotations(readOnly: false, idempotent: true, destructive: false)
             ),
@@ -454,9 +460,11 @@ enum MCPToolRegistry {
                 [
                     "op": enumProp([
                         "status", "scan", "plan", "apply", "pair", "ai", "project", "verify",
-                        "machines.list", "machines.discover_devices", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
+                        "machines.list", "machines.path", "machines.discover_devices", "machines.use", "machines.add", "machines.remove", "machines.test", "machines.provision",
                     ], "Onboarding or machine-management operation."),
                     "dir": stringProp("Target project directory or faber.yaml path."),
+                    "lan": boolProp("Include LAN/SSH runner scanning during scan.", defaultValue: true),
+                    "ai": boolProp("Include optional AI provider scanning during scan.", defaultValue: true),
                     "platform": enumProp(doctorPlatforms, "Target platform or 'all'."),
                     "platforms": arrayProp("Optional platform list (e.g. ['macos','ios'])."),
                     "mode": enumProp(["local_vm", "lan_ssh", "local_native", "physical_device", "host_window_opt_in"], "Platform connection mode for machines.use."),
@@ -518,6 +526,7 @@ enum MCPToolRegistry {
                     "path": stringProp("Local image for import. Omit for a HarmonyOS rescan."),
                     "sha256": stringProp("Published SHA-256 digest of the mobile image to import."),
                     "channel": stringProp("Release channel for provision.", defaultValue: "stable"),
+                    "fromLan": stringProp("Optional LAN SSH cache host for provision."),
                     "dryRun": boolProp("Plan provision or import without installing or launching anything.", defaultValue: false),
                     "id": stringProp("Target id."),
                     "target": stringProp("Alias for target id."),
@@ -530,7 +539,7 @@ enum MCPToolRegistry {
                     "device": stringProp("Managed VM, simulator, avd:<name> or emulator-<port> for up."),
                     "bundleId": stringProp("Native application identifier for up."),
                     "posture": enumProp(postures, "Device posture for up or set."),
-                    "manifest": stringProp("Path to faber.yaml for up or smoke. Linux desktop targets infer the matching guest."),
+                    "manifest": stringProp("Path to faber.yaml for up, set, or smoke. Linux desktop targets infer the matching guest."),
                     "parity": boolProp("Run full GUI/CLI/MCP parity happy-path smoke chain.", defaultValue: false),
                     "faultMatrix": boolProp("Run 18-path fault-injection and runtime fault matrix.", defaultValue: false),
                     "behavioralParity": boolProp("Run 5 macOS+Android pilot journeys and 10 fault-injection fixtures (5/5 FAIL, 5/5 INCONCLUSIVE).", defaultValue: false),
@@ -688,15 +697,15 @@ enum MCPToolRegistry {
                     "strict": boolProp("Fail on measured violations.", defaultValue: false),
                     "changedOnly": boolProp("Limit to changed files.", defaultValue: false),
                     "baseline": stringProp("Ratchet baseline file."),
-                    "timeoutMs": intProp("Maximum audit execution time in milliseconds.", min: 1_000, max: 120_000, defaultValue: 30_000),
                 ],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
             ),
             tool(
                 "faber_hig",
-                "List, fetch, crosswalk, search, brief, learn, or promote HIG guidelines.",
+                "List, fetch, crosswalk, search, inspect eras, brief, learn, or promote HIG guidelines.",
                 [
-                    "op": enumProp(["list", "rule", "crosswalk", "search", "brief", "learn", "promote"], "HIG operation."),
+                    "op": enumProp(["eras", "list", "rule", "crosswalk", "search", "brief", "learn", "promote"], "HIG operation."),
+                    "manifest": stringProp("Optional faber.yaml path for eras."),
                     "id": stringProp("Rule id, legacy alias, or scar id."),
                     "pattern": stringProp("Crosswalk pattern id."),
                     "query": stringProp("Search text."),
@@ -757,16 +766,18 @@ enum MCPToolRegistry {
             ),
             tool(
                 "faber_icon",
-                "Icon Smith operations: list targets, initialize, edit, compare, validate, build, import-foreground, or sample-background.",
+                "Icon Smith operations: list targets, initialize, edit, discover, compare, validate, build, import-foreground, or sample-background.",
                 [
-                    "op": enumProp(["targets", "init", "edit", "compare", "validate", "build", "import-foreground", "sample-background"], "Icon Smith operation."),
+                    "op": enumProp(["targets", "init", "edit", "discover", "compare", "validate", "build", "import-foreground", "sample-background"], "Icon Smith operation."),
                     "action": enumProp(["list", "add", "snapshot", "select", "pin", "move", "remove", "layout", "clear"], "Comparison operation."),
                     "args": arrayProp("Comparison arguments, in CLI order."),
                     "state": stringProp("Comparison board state path."),
-                    "dir": stringProp("Project directory for init."),
-                    "input": stringProp("Input project.json, .icon bundle, or image path."),
-                    "edit": stringProp("Icon edit JSON: layer ops (reset, delete, move, transform) with layer UUID id (move uses destination; transform uses scale, offsetX, offsetY, rotationDegrees, opacity; transform/reset also accept optional platform [apple, android, windows, linux, harmony, web] and resetPlatform [bool] for per-platform scale/offsetX/offsetY overrides), or background-texture op with enabled (bool), optional kind (paper-grain, frosted-ceramic, brushed-titanium, custom-image), intensity (0.0-1.0), assetPath, seed, appearance. Leaves input unchanged unless write is true."),
+                    "dir": stringProp("Project directory for init or discover."),
+                    "input": stringProp("Input project.json, .icon bundle, directory, or image path."),
+                    "edit": stringProp("Icon edit JSON: layer ops (reset, delete, move, transform, layer-state) with layer UUID id or layerName (move uses destination; transform uses scale, offsetX, offsetY, rotationDegrees, opacity, optional platform and resetPlatform; layer-state uses visible, glass, specular, contactShadow, translucency), background op (fillType [solid, gradient, material, preset, image], color, startColor, endColor, angleDegrees, gradientKind, preset, assetPath, appearance, enabled), background-texture op (enabled, kind, intensity, assetPath, seed, appearance), platform-background op (platform, backgroundStyle [os-default, freeform-transparent, plated-background]), or tray-icon op (traySource [auto, custom], assetPath, scale, alphaThreshold, renderingMode, opticalFit, opticalWeightCompensation, opticalCentering, templateStyle, resetTray). Leaves input unchanged unless write is true."),
                     "write": boolProp("Write edited project atomically in place instead of stdout-only preview.", defaultValue: false),
+                    "preview": boolProp("Return dry-run preview envelope with base/candidate digests and forward/inverse patches.", defaultValue: false),
+                    "expectedDigest": stringProp("Expected base SHA-256 digest for optimistic concurrency check on edit."),
                     "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
                     "name": stringProp("Display app name for init."),
                     "appId": stringProp("Bundle / application identifier for init or build."),
@@ -792,6 +803,7 @@ enum MCPToolRegistry {
                     "due": boolProp("Only run radar refresh if interval elapsed.", defaultValue: false),
                     "force": boolProp("Force radar refresh even if interval has not elapsed.", defaultValue: false),
                     "autoPromoteSafe": boolProp("Report safe promotion candidates (report-only).", defaultValue: false),
+                    "observe": arrayProp("Citation SHA-256 observations formatted as <citation=sha256> for refresh."),
                     "compact": boolProp("Emit compact summary for refresh (default true).", defaultValue: true),
                     "full": boolProp("Emit unbounded refresh report.", defaultValue: false),
                     "limit": intProp("Maximum list items in compact refresh output.", min: 0, max: 500, defaultValue: 20),

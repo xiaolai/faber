@@ -335,6 +335,31 @@ extension CLIParser {
         return .iconEdit(path: positional[0], operation: positional[1], write: write, preview: preview, expectedBaseDigest: expectedBaseDigest)
     }
 
+    static func parseIconDiscover(_ args: [String]) throws -> CLICommand {
+        var directory: String?
+        var json = false
+        var i = 0
+        while i < args.count {
+            let arg = args[i]
+            if arg == "-h" || arg == "--help" {
+                return .help(subcommand: "icon-discover")
+            } else if arg == "--json" {
+                json = true
+                i += 1
+            } else if let (flag, inlineValue) = splitFlag(arg), flag == "--dir" {
+                directory = try consumeValue(flag: flag, inlineValue: inlineValue, args: args, index: &i)
+            } else if arg.hasPrefix("-") {
+                throw CLIError.usage("Unknown option '\(arg)' for 'icon-discover'.")
+            } else if directory == nil {
+                directory = arg
+                i += 1
+            } else {
+                throw CLIError.usage("Unexpected positional argument '\(arg)' for 'icon-discover'.")
+            }
+        }
+        return .iconDiscover(directory: directory ?? FileManager.default.currentDirectoryPath, json: json)
+    }
+
     static func parseIconCompare(_ args: [String]) throws -> CLICommand {
         guard let first = args.first else {
             return .iconCompare(action: "list", args: [], statePath: nil, json: false)
@@ -381,6 +406,19 @@ extension CLIRunner {
                 expectedBaseDigest: expectedBaseDigest,
                 previewEnvelope: preview
             )
+            return CLIOutput(stdout: out.stdout, stderr: out.stderr, exitCode: out.exitCode)
+        } catch let err as IconStudioEditError {
+            switch err {
+            case .usage(let msg): throw CLIError.usage(msg)
+            case .validationFailed(let issues): throw CLIError.validationFailed(issues)
+            case .conflict(let msg), .notFound(let msg): throw CLIError.validationFailed([msg])
+            }
+        }
+    }
+
+    static func runIconDiscover(directory: String, json: Bool) throws -> CLIOutput {
+        do {
+            let out = try IconStudioCLI.runIconDiscover(directory: directory, json: json)
             return CLIOutput(stdout: out.stdout, stderr: out.stderr, exitCode: out.exitCode)
         } catch let err as IconStudioEditError {
             switch err {
