@@ -224,6 +224,7 @@
       "id": "inspect",
       "cli_command": "inspect",
       "cli_parser_file": "Sources/FaberCLI/InteractCommands.swift",
+      "cli_parser_func": "parseInspect",
       "mcp_tool": "faber_inspect",
       "mcp_op": null,
       "flags": {
@@ -244,6 +245,7 @@
       "id": "act",
       "cli_command": "act",
       "cli_parser_file": "Sources/FaberCLI/InteractCommands.swift",
+      "cli_parser_func": "parseAct",
       "mcp_tool": "faber_act",
       "mcp_op": null,
       "flags": {
@@ -273,6 +275,7 @@
       "id": "audit",
       "cli_command": "audit",
       "cli_parser_file": "Sources/FaberCLI/HIGCommands.swift",
+      "cli_parser_func": "parseHIGAudit",
       "mcp_tool": "faber_audit",
       "mcp_op": null,
       "flags": {
@@ -288,6 +291,7 @@
       "id": "target provision --from-lan",
       "cli_command": "target",
       "cli_parser_file": "Sources/FaberCLI/TargetCommands.swift",
+      "cli_parser_func": "parseTargetProvision",
       "mcp_tool": "faber_target",
       "mcp_op": "provision",
       "flags": {
@@ -298,6 +302,7 @@
       "id": "target set --manifest",
       "cli_command": "target",
       "cli_parser_file": "Sources/FaberCLI/TargetCommands.swift",
+      "cli_parser_func": "parseTarget",
       "mcp_tool": "faber_target",
       "mcp_op": "set",
       "flags": {
@@ -308,6 +313,7 @@
       "id": "pins add",
       "cli_command": "pins",
       "cli_parser_file": "Sources/FaberCLI/PinCommands.swift",
+      "cli_parser_func": "parsePins",
       "mcp_tool": "faber_pins",
       "mcp_op": "add",
       "flags": {
@@ -328,6 +334,7 @@
       "id": "icon-edit",
       "cli_command": "icon-edit",
       "cli_parser_file": "Sources/FaberCLI/IconCommandAdapter.swift",
+      "cli_parser_func": "parseIconEdit",
       "mcp_tool": "faber_icon",
       "mcp_op": "edit",
       "flags": {
@@ -340,16 +347,17 @@
       "id": "hig eras",
       "cli_command": "hig",
       "cli_parser_file": "Sources/FaberCLI/HIGCommands.swift",
+      "cli_parser_func": "parseHIG",
       "mcp_tool": "faber_hig",
       "mcp_op": "eras",
-      "flags": {
-        "--manifest": "manifest"
-      }
+      "flags": {},
+      "positional_usage": "faber hig eras [faber.yaml] [--json]"
     },
     {
       "id": "spec refresh",
       "cli_command": "spec",
       "cli_parser_file": "Sources/FaberCLI/HIGImmunityCommands.swift",
+      "cli_parser_func": "parseRefresh",
       "mcp_tool": "faber_spec",
       "mcp_op": "refresh",
       "flags": {
@@ -368,6 +376,7 @@
       "id": "machines path",
       "cli_command": "machines",
       "cli_parser_file": "Sources/FaberCLI/MachinesCommands.swift",
+      "cli_parser_func": "parseMachines",
       "mcp_tool": "faber_onboard",
       "mcp_op": "machines.path",
       "flags": {}
@@ -376,9 +385,15 @@
       "id": "onboard scan",
       "cli_command": "onboard",
       "cli_parser_file": "Sources/FaberCLI/OnboardCommands.swift",
+      "cli_parser_func": "parseOnboard",
       "mcp_tool": "faber_onboard",
       "mcp_op": "scan",
-      "flags": {}
+      "flags": {
+        "--lan": "lan",
+        "--no-lan": "lan",
+        "--ai": "ai",
+        "--no-ai": "ai"
+      }
     },
     {
       "id": "review.v2 read",
@@ -425,20 +440,21 @@
     "activePlatformTarget": { "kind": "gui_session_only", "reason": "Read-only preview target lookup." },
     "addAllDiscoveredProjectIconsToCompare": { "kind": "cli_capability", "capability": "icon-compare:add" },
     "addComparisonIcons": { "kind": "cli_capability", "capability": "icon-compare:add" },
-    "addComparisonImage": { "kind": "cli_capability", "capability": "icon-compare:add" },
+    "addComparisonImage": { "kind": "gui_session_only", "reason": "Adds an in-memory CGImage snapshot directly to the comparison board (CLI accepts file paths via icon-compare add/snapshot)." },
     "addDiscoveredProjectIconToCompare": { "kind": "cli_capability", "capability": "icon-compare:add" },
-    "addStarterEmblem": { "kind": "cli_capability", "capability": "init" },
+    "addStarterEmblem": { "kind": "gui_session_only", "reason": "Inserts bundled starter emblem PNG into in-memory workspace draft (no standalone CLI emblem-insert op)." },
     "applyCustomGradient": { "kind": "cli_capability", "capability": "icon-edit:background" },
     "applyCustomSolidColor": { "kind": "cli_capability", "capability": "icon-edit:background" },
     "autoFitSelectedLayerScale": { "kind": "cli_capability", "capability": "icon-edit:transform" },
     "backgroundStyle": { "kind": "gui_session_only", "reason": "Read-only query of platform background style." },
     "bringLayerToFront": { "kind": "cli_capability", "capability": "icon-edit:move" },
     "captureComparisonSnapshot": { "kind": "cli_capability", "capability": "icon-compare:snapshot" },
+    "clearPendingUpdateRecoverySnapshot": { "kind": "gui_session_only", "reason": "App self-update crash/restart UI recovery cleanup." },
     "clearUnpinnedComparisonItems": { "kind": "cli_capability", "capability": "icon-compare:clear" },
     "comparisonImage": { "kind": "gui_session_only", "reason": "Read-only cached CGImage lookup for comparison UI." },
     "deleteLayer": { "kind": "cli_capability", "capability": "icon-edit:delete" },
     "editMetadata": { "kind": "gui_session_only", "reason": "In-memory IconWorkspace name/bundleId editor draft (persisted on save/init; tracked CLI gap if standalone rename is needed)." },
-    "ensureLiveComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:list" },
+    "ensureLiveComparisonItem": { "kind": "gui_session_only", "reason": "Syncs the live in-memory Studio slot on the comparison board." },
     "enterStandaloneIconMode": { "kind": "gui_session_only", "reason": "Pure UI workspace mode toggle." },
     "exportPlatforms": { "kind": "cli_capability", "capability": "build" },
     "foregroundOnlyPreviewImage": { "kind": "gui_session_only", "reason": "Read-only preview render cache." },
@@ -451,7 +467,7 @@
     "importTextureOverlay": { "kind": "cli_capability", "capability": "icon-edit:background-texture" },
     "isLayerVisible": { "kind": "gui_session_only", "reason": "Read-only layer visibility accessor." },
     "loadComparisonBoardState": { "kind": "cli_capability", "capability": "icon-compare:list" },
-    "loadComparisonItemIntoStudio": { "kind": "cli_capability", "capability": "icon-compare:select" },
+    "loadComparisonItemIntoStudio": { "kind": "gui_session_only", "reason": "Loads a comparison item into the active Studio editor canvas (icon-compare:select only selects on the board)." },
     "moveComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:move" },
     "moveLayer": { "kind": "cli_capability", "capability": "icon-edit:move" },
     "moveLayers": { "kind": "cli_capability", "capability": "icon-edit:move" },
@@ -471,7 +487,7 @@
     "savePendingUpdateRecoverySnapshot": { "kind": "gui_session_only", "reason": "App self-update crash/restart UI recovery." },
     "scheduleLiveRender": { "kind": "gui_session_only", "reason": "Debounced UI canvas preview renderer." },
     "scheduleSessionAutosave": { "kind": "gui_session_only", "reason": "Debounced local draft autosave lifecycle." },
-    "selectDiscoveredProjectIcon": { "kind": "cli_capability", "capability": "icon-discover" },
+    "selectDiscoveredProjectIcon": { "kind": "gui_session_only", "reason": "Switches the active Studio canvas selection to an already-discovered project icon (icon-discover only enumerates icons)." },
     "selectGradientSwatch": { "kind": "cli_capability", "capability": "icon-edit:background" },
     "selectPreset": { "kind": "cli_capability", "capability": "icon-edit:background" },
     "selectSolidSwatch": { "kind": "cli_capability", "capability": "icon-edit:background" },

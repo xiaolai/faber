@@ -13,6 +13,7 @@ verifiers:
     watch_paths:
       - "Package.swift"
       - "Sources/**"
+      - "contracts/parity-registry.json"
       - "scripts/check-anti-toy-gates.py"
       - "scripts/anti-toy-baseline.json"
   parity-gates:
@@ -21,12 +22,19 @@ verifiers:
     watch_paths:
       - "contracts/parity-registry.json"
       - "scripts/check-parity-gates.py"
-      - "Sources/FaberCLI/**"
-      - "Sources/FaberApp/**"
-      - "Sources/FaberPluginHostUI/**"
-      - "Sources/FaberPluginIconStudio/**"
-      - "Sources/FaberPluginUICraft/**"
-      - "Sources/FaberProtocol/**"
+      - "Sources/**"
+      - "core/ffi/src/universal.rs"
+      - "conformance/blades/*/blade.json"
+      - "conformance/blades/*/blade.py"
+  plugin-templates:
+    command: "python3 scripts/check-plugin-templates.py"
+    replay_target: REAL_IMPL
+    timeout_sec: 900
+    watch_paths:
+      - "conformance/blades/templates/**"
+      - "conformance/blades/sdk.py"
+      - "Sources/FaberProtocol/ReviewV2Contract.swift"
+      - "scripts/check-plugin-templates.py"
   swift-test-isolated:
     command: "python3 scripts/check-zero-home-drift.py swift test"
     replay_target: REAL_IMPL
@@ -34,6 +42,8 @@ verifiers:
     watch_paths:
       - "Package.swift"
       - "Package.resolved"
+      - "Plugins/RustCore/Plugin.swift"
+      - "scripts/build-core.sh"
       - "Sources/**"
       - "Tests/**"
       - "core/**"
@@ -47,12 +57,14 @@ verifiers:
       - "core/Cargo.lock"
       - "core/**/Cargo.toml"
       - "core/**/src/**"
+      - "core/**/tests/**"
   connection-matrix:
     command: "python3 verification/connection_matrix/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/connection-matrix/**"
       - "verification/connection_matrix/**"
+      - "verification/crate_replay.py"
       - "Sources/FaberRuntime/MachinesRegistry.swift"
       - "Sources/FaberDaemonCore/CapabilityGate.swift"
   reopen:
@@ -97,55 +109,69 @@ verifiers:
     watch_paths:
       - "core/resources/src/**"
       - "verification/resources/**"
+      - "verification/crate_replay.py"
   workbench:
     command: "python3 verification/workbench/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/workbench/src/**"
       - "verification/workbench/**"
+      - "verification/crate_replay.py"
   policy:
     command: "python3 verification/policy/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/policy/src/**"
       - "verification/policy/**"
+      - "verification/crate_replay.py"
   icon:
     command: "python3 verification/icon/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/icon/src/**"
       - "verification/icon/**"
+      - "verification/crate_replay.py"
   storage:
     command: "python3 verification/storage/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/review/src/**"
       - "verification/storage/**"
+      - "verification/crate_replay.py"
   history:
     command: "python3 verification/history/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/review/src/history.rs"
+      - "core/review/src/history/**"
+      - "core/review/src/contract.rs"
+      - "core/review/src/bin/faber-history.rs"
       - "verification/history/**"
+      - "verification/crate_replay.py"
   evidence:
     command: "python3 verification/evidence/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/evidence/src/**"
       - "verification/evidence/**"
+      - "verification/crate_replay.py"
   parity:
     command: "python3 verification/parity/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/parity/src/**"
       - "verification/parity/**"
+      - "verification/crate_replay.py"
   live_reload:
     command: "python3 verification/live_reload/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/icon/src/live_reload.rs"
+      - "core/icon/src/main.rs"
       - "core/workbench/src/live_switch.rs"
+      - "core/workbench/src/main.rs"
       - "verification/live_reload/**"
+      - "verification/crate_replay.py"
   universal_reviewer:
     command: "python3 verification/universal_reviewer/check.py"
     replay_target: REAL_IMPL
@@ -153,6 +179,8 @@ verifiers:
       - "core/anchor/src/**"
       - "core/blade-abi/src/**"
       - "core/review/src/universal/**"
+      - "runtime/review-bench/src/bin/ur-replay.rs"
+      - "runtime/review-bench/src/replay.rs"
       - "verification/universal_reviewer/**"
   t2_evidence_verdict_lattice:
     command: "python3 verification/rebaseline_t2/evidence_verdict_lattice/check.py"
@@ -160,31 +188,46 @@ verifiers:
     watch_paths:
       - "core/evidence-lattice/src/**"
       - "verification/rebaseline_t2/evidence_verdict_lattice/**"
+      - "verification/crate_replay.py"
   t2_capability_coverage_algebra:
     command: "python3 verification/rebaseline_t2/capability_coverage_algebra/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/behavior-parity/src/**"
       - "verification/rebaseline_t2/capability_coverage_algebra/**"
+      - "verification/crate_replay.py"
   t2_session_lease_host_isolation:
     command: "python3 verification/rebaseline_t2/session_lease_host_isolation/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/session-authority/src/**"
       - "verification/rebaseline_t2/session_lease_host_isolation/**"
+      - "verification/crate_replay.py"
   t2_extension_admission_abi:
     command: "python3 verification/rebaseline_t2/extension_admission_abi/check.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "core/plugin-trust/src/**"
       - "verification/rebaseline_t2/extension_admission_abi/**"
+      - "verification/crate_replay.py"
 rules:
+  - name: plugin-templates
+    match:
+      - "conformance/blades/templates/**"
+      - "conformance/blades/sdk.py"
+      - "Sources/FaberProtocol/ReviewV2Contract.swift"
+      - "scripts/check-plugin-templates.py"
+    verifiers:
+      - "plugin-templates"
   - name: swift-package-and-app
     match:
       - "Package.swift"
       - "Package.resolved"
+      - "Plugins/RustCore/Plugin.swift"
+      - "scripts/build-core.sh"
       - "Sources/**"
       - "Tests/**"
+      - "core/**"
       - "runtime/**"
       - "scripts/check-zero-home-drift.py"
     verifiers:
@@ -195,12 +238,14 @@ rules:
       - "core/Cargo.lock"
       - "core/**/Cargo.toml"
       - "core/**/src/**"
+      - "core/**/tests/**"
     verifiers:
       - "cargo-core"
   - name: rust-connection-matrix
     match:
       - "core/connection-matrix/**"
       - "verification/connection_matrix/**"
+      - "verification/crate_replay.py"
       - "Sources/FaberRuntime/MachinesRegistry.swift"
       - "Sources/FaberDaemonCore/CapabilityGate.swift"
     verifiers:
@@ -245,55 +290,69 @@ rules:
     match:
       - "core/resources/src/**"
       - "verification/resources/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "resources"
   - name: formal-workbench
     match:
       - "core/workbench/src/**"
       - "verification/workbench/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "workbench"
   - name: formal-policy
     match:
       - "core/policy/src/**"
       - "verification/policy/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "policy"
   - name: formal-icon
     match:
       - "core/icon/src/**"
       - "verification/icon/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "icon"
   - name: formal-storage
     match:
       - "core/review/src/**"
       - "verification/storage/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "storage"
   - name: formal-history
     match:
       - "core/review/src/history.rs"
+      - "core/review/src/history/**"
+      - "core/review/src/contract.rs"
+      - "core/review/src/bin/faber-history.rs"
       - "verification/history/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "history"
   - name: formal-evidence
     match:
       - "core/evidence/src/**"
       - "verification/evidence/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "evidence"
   - name: formal-parity
     match:
       - "core/parity/src/**"
       - "verification/parity/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "parity"
   - name: formal-live-reload
     match:
       - "core/icon/src/live_reload.rs"
+      - "core/icon/src/main.rs"
       - "core/workbench/src/live_switch.rs"
+      - "core/workbench/src/main.rs"
       - "verification/live_reload/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "live_reload"
   - name: formal-universal-reviewer
@@ -301,6 +360,8 @@ rules:
       - "core/anchor/src/**"
       - "core/blade-abi/src/**"
       - "core/review/src/universal/**"
+      - "runtime/review-bench/src/bin/ur-replay.rs"
+      - "runtime/review-bench/src/replay.rs"
       - "verification/universal_reviewer/**"
     verifiers:
       - "universal_reviewer"
@@ -308,23 +369,27 @@ rules:
     match:
       - "core/evidence-lattice/src/**"
       - "verification/rebaseline_t2/evidence_verdict_lattice/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "t2_evidence_verdict_lattice"
   - name: formal-t2-capability-coverage
     match:
       - "core/behavior-parity/src/**"
       - "verification/rebaseline_t2/capability_coverage_algebra/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "t2_capability_coverage_algebra"
   - name: formal-t2-session-lease
     match:
       - "core/session-authority/src/**"
       - "verification/rebaseline_t2/session_lease_host_isolation/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "t2_session_lease_host_isolation"
   - name: formal-t2-extension-admission
     match:
       - "core/plugin-trust/src/**"
       - "verification/rebaseline_t2/extension_admission_abi/**"
+      - "verification/crate_replay.py"
     verifiers:
       - "t2_extension_admission_abi"

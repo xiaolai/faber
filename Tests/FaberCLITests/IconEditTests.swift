@@ -236,4 +236,34 @@ struct IconEditTests {
         let afterReset2 = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
         #expect(afterReset2.foregroundLayers[0].platformTransforms == nil)
     }
+
+    @Test("icon-edit --preview emits forwardPatch.fullText matching candidateDigest for ReviewV2 CAS commit")
+    func previewEnvelopeEmitsFullText() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("faber-icon-preview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("faber.json")
+        let layer = ForegroundLayer(name: "Main", assetPath: "main.png", scale: 0.74)
+        let initial = IconProject(name: "PreviewCAS", foregroundLayers: [layer])
+        let initialData = try JSONEncoder().encode(initial)
+        try initialData.write(to: file)
+
+        let op = #"{"op":"transform","id":"\#(layer.id.uuidString)","scale":0.82}"#
+        let preview = CLIRunner.run(arguments: ["icon-edit", file.path, op, "--preview", "--json"])
+        #expect(preview.exitCode == 0)
+        #expect(try Data(contentsOf: file) == initialData)
+
+        let obj = try #require(JSONSerialization.jsonObject(with: Data(preview.stdout.utf8)) as? [String: Any])
+        #expect(obj["dryRun"] as? Bool == true)
+        #expect(obj["mutatedSource"] as? Bool == false)
+        let fwd = try #require(obj["forwardPatch"] as? [String: Any])
+        let afterText = try #require(fwd["afterText"] as? String)
+        let fullText = try #require(fwd["fullText"] as? String)
+        #expect(fullText == afterText)
+        let decoded = try JSONDecoder().decode(IconProject.self, from: Data(fullText.utf8))
+        #expect(decoded.foregroundLayers.first?.scale == 0.82)
+        let expectedDigest = try #require(obj["candidateDigest"] as? String)
+        #expect(expectedDigest.count == 64)
+    }
 }

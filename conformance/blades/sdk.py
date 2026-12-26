@@ -656,6 +656,41 @@ def _check_swift_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> List
     return checks
 
 
+def _validate_cargo_target_artifact(
+    *,
+    built_path: Path,
+    expected_bin: str,
+    raw_target_dir: str,
+    blade_dir: Path,
+) -> Tuple[bool, str]:
+    if "\x00" in raw_target_dir:
+        return False, "CARGO_TARGET_DIR contains NUL byte"
+    target_dir = Path(raw_target_dir)
+    if not target_dir.is_absolute():
+        target_dir = blade_dir / target_dir
+    try:
+        resolved_target = target_dir.resolve(strict=True)
+    except OSError as exc:
+        return False, f"CARGO_TARGET_DIR '{raw_target_dir}' could not be resolved: {exc}"
+    if not resolved_target.is_dir():
+        return False, f"CARGO_TARGET_DIR '{resolved_target}' is not a directory"
+    if not built_path.is_file():
+        return False, f"built Rust artifact does not exist: '{built_path}'"
+    try:
+        rel = built_path.relative_to(resolved_target)
+    except ValueError:
+        return (
+            False,
+            f"built artifact '{built_path}' escapes CARGO_TARGET_DIR '{resolved_target}'",
+        )
+    if rel.parts[-1] != expected_bin or "release" not in rel.parts[:-1]:
+        return (
+            False,
+            f"built artifact '{rel.as_posix()}' is not a release binary named '{expected_bin}' under CARGO_TARGET_DIR",
+        )
+    return True, ""
+
+
 def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     cargo_toml = blade_dir / "Cargo.toml"
     cmd = (manifest.get("transport") or {}).get("command") or []
@@ -694,18 +729,28 @@ def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple
                             built_exe = str(Path(exe).resolve())
             if not built_exe:
                 return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": f"cargo did not emit expected binary '{expected_bin}'"}, None
-            # When using default target dir (no CARGO_TARGET_DIR override), require exact path match
-            # with the declared manifest command so broken/missing paths never silently pass.
-            if not os.environ.get("CARGO_TARGET_DIR"):
+            # Validate built Rust artifact path cleanly both with and without CARGO_TARGET_DIR.
+            built_path = Path(built_exe).resolve()
+            raw_target_dir = os.environ.get("CARGO_TARGET_DIR", "")
+            if raw_target_dir:
+                ok_path, path_err = _validate_cargo_target_artifact(
+                    built_path=built_path,
+                    expected_bin=expected_bin,
+                    raw_target_dir=raw_target_dir,
+                    blade_dir=blade_dir,
+                )
+                if not ok_path:
+                    return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": path_err}, None
+            else:
                 declared_abs = (blade_dir / declared_rel).resolve()
-                if declared_abs != Path(built_exe):
+                if declared_abs != built_path:
                     return {
                         "name": "rust.build",
                         "hook": "manifest",
                         "status": "FAIL",
                         "detail": f"manifest command '{declared_rel}' does not match built artifact '{built_exe}'",
                     }, None
-            return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} -> {Path(built_exe).name}"}, built_exe
+            return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} -> {built_path.name}"}, str(built_path)
         last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
     summary = " | ".join(last_err[-6:]) if last_err else "cargo build failed"
     return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": summary}, None

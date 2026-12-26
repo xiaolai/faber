@@ -860,6 +860,8 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
     public var cleanPath: String?
     public var apply: Bool?
     public var viewMode: String?
+    public var actionHook: String?
+    public var actionId: String?
 
     public init(
         op: ReviewV2Op,
@@ -889,7 +891,9 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
         goodPath: String? = nil,
         cleanPath: String? = nil,
         apply: Bool? = nil,
-        viewMode: String? = nil
+        viewMode: String? = nil,
+        actionHook: String? = nil,
+        actionId: String? = nil
     ) {
         self.schema = "review.v2"
         self.op = op
@@ -920,6 +924,8 @@ public struct ReviewV2Request: Codable, Equatable, Sendable {
         self.cleanPath = cleanPath
         self.apply = apply
         self.viewMode = viewMode
+        self.actionHook = actionHook
+        self.actionId = actionId
     }
 }
 

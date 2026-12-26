@@ -131,6 +131,39 @@ struct UITruthfulnessGateTests {
         #expect(linuxTarget.isRemoteTarget)
         #expect(!linuxTarget.needsProvisioning)
 
+        // Positive control: local unprovisioned Linux target with missing VM DOES require provisioning.
+        var localMachines = MachinesConfigDocument.defaultDocument()
+        localMachines.platforms[FaberPlatform.linux.rawValue] = MachinePlatformConfig(
+            activeMode: .localVM,
+            selectedMachineId: nil
+        )
+        let localHealth = HealthDoctorModel(
+            daemonPaths: DaemonPaths(
+                controlURL: tmp.appendingPathComponent("local-control.sock"),
+                mediaURL: tmp.appendingPathComponent("local-media.sock")
+            ),
+            machinesConfigURL: tmp.appendingPathComponent("local-machines.json"),
+            runnersConfigURL: tmp.appendingPathComponent("local-runners.json"),
+            initialMachines: localMachines,
+            isFixtureBacked: true,
+            errorStateStore: nil
+        )
+        let localVM = WorkbenchViewModel(
+            manifest: manifest,
+            userDefaults: defaults,
+            workbenchStateURL: tmp.appendingPathComponent("local-workbench-state.json"),
+            healthModel: localHealth,
+            errorStateStore: nil
+        )
+        var unprovisioned = try #require(localVM.targets.first(where: { $0.platform == .linux }))
+        unprovisioned.runtimeStatus = "UNKNOWN"
+        unprovisioned.isRemoteConfigured = false
+        #expect(!localVM.isRemoteTarget(unprovisioned))
+        #expect(unprovisioned.needsProvisioning)
+        var remoteEligible = unprovisioned
+        remoteEligible.isRemoteConfigured = true
+        #expect(!remoteEligible.needsProvisioning)
+
         let focusSource = try String(
             contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/FocusStageView.swift"),
             encoding: .utf8
@@ -174,14 +207,16 @@ struct UITruthfulnessGateTests {
         vm.recordLedgerEntry(kind: "audit.static", verdict: "PASS", detail: "0 findings")
         vm.recordLedgerEntry(kind: "audit.static", verdict: "PASS", detail: "0 findings")
         #expect(vm.runLedger.count == 1)
-        #expect(vm.runLedger[0].count == 2)
-        #expect(ISO8601DateFormatter().date(from: vm.runLedger[0].timestamp) != nil)
+        let firstPass = try #require(vm.runLedger.first)
+        #expect(firstPass.count == 2)
+        #expect(ISO8601DateFormatter().date(from: firstPass.timestamp) != nil)
 
         vm.recordLedgerEntry(kind: "audit.static", verdict: "FAIL", detail: "1 finding")
         #expect(vm.runLedger.count == 2)
-        #expect(vm.runLedger[0].verdict == "FAIL")
-        #expect(vm.runLedger[0].count == 1)
-        #expect(ISO8601DateFormatter().date(from: vm.runLedger[0].timestamp) != nil)
+        let firstFail = try #require(vm.runLedger.first)
+        #expect(firstFail.verdict == "FAIL")
+        #expect(firstFail.count == 1)
+        #expect(ISO8601DateFormatter().date(from: firstFail.timestamp) != nil)
     }
 
     @Test("promoteScar sends apply: true through ReviewV2Request")
@@ -257,11 +292,17 @@ struct UITruthfulnessGateTests {
 
         let report = try store.errorsReport(limit: 10)
         #expect(report.activeErrorCount >= 1)
+        #expect(report.errorHistory.contains(where: { $0.action == "workbench.daemonError" && $0.message.contains("Daemon unreachable") }))
+        #expect(report.errorHistory.contains(where: { $0.action == "health-doctor.error" && $0.message.contains("LAN probe timed out") }))
 
         vm.daemonError = nil
         let afterClear = try #require(try store.readIfPresent())
         #expect(afterClear.activeGUIErrors?["workbench.daemonError"] == nil)
         #expect(afterClear.activeGUIErrors?["health-doctor.error"] != nil)
+        let reportAfterClear = try store.errorsReport(limit: 10)
+        #expect(reportAfterClear.activeErrorCount >= 1)
+        #expect(reportAfterClear.lastBannerError?.action == "health-doctor.error")
+        #expect(reportAfterClear.lastErrorMessage?.contains("LAN probe timed out") == true)
     }
 
     @Test("FaberSplitWorkspaceShell stays pure SwiftUI with zero NSWindow or CADisplayLink symbols")

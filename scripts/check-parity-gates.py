@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Parity & Zombie-Code Static Gate for Faber (P1-P5).
+"""Parity, Blade-Manifest & Zombie-Code Static Gate for Faber (P1-P5, A2).
 
 Checks fail-closed against contracts/parity-registry.json:
   P1: CLI commands <-> MCP tool registry <-> parity-registry.json (zero drift)
-  P2: Key CLI flags/ops match MCP tool definitions and CLI parsers
-  P3: Every non-private StudioViewModel method maps to a CLI/engine capability or
-      explicit gui_session_only rationale
+  P2: Key CLI flags/ops/positional usage match scoped CLI parsers & MCP tool definitions
+  P3: Every non-private StudioViewModel method (across class & extensions) maps to a
+      CLI/engine capability or explicit gui_session_only rationale
   P4: Zero unreferenced AppDaemonBridge / AppDaemonBridgeProtocol methods
-  P5: Zero resurrected Wave 3 zombie files or symbols
+  P5: Zero resurrected Wave 3 zombie files or symbols (non-empty lists enforced)
+  A2: Honest built-in blade.json manifests (uiTier, permissions.exec vs subprocess)
+      and rendered Tier-1 engine coverage in UniversalReviewView.swift
 """
 from __future__ import annotations
 
@@ -18,36 +20,73 @@ import re
 import sys
 
 HELP_AND_VERSION_TOKENS = frozenset({"-h", "--help", "help", "-v", "--version", "version"})
+BUILTIN_TIER2_LENS_MAP: dict[str, str] = {
+    "faber.icon-asset": "icon",
+    "faber.stage-mock": "stage",
+}
 
 
-def _strip_comments(text: str) -> str:
-    """Drop single-line // comments and block /* ... */ comments while preserving lines."""
-    out_lines: list[str] = []
-    in_block = False
-    for line in text.splitlines():
-        if in_block:
-            end_idx = line.find("*/")
-            if end_idx == -1:
-                out_lines.append("")
+_COMMENT_OR_STRING_RE = re.compile(
+    r'///[^\n]*|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#+"(?:"""[\s\S]*?"""|[\s\S]*?)"#+|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"'
+)
+
+
+def strip_c_style_comments(text: str) -> str:
+    """Fast regex string-literal-aware comment stripper for Swift/Rust (preserves line count)."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if tok.startswith("//") or tok.startswith("/*"):
+            return "\n" * tok.count("\n")
+        return tok
+    return _COMMENT_OR_STRING_RE.sub(_repl, text)
+
+
+def _strip_python_comments(text: str) -> str:
+    """Strip Python # comments outside string literals while preserving line count."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_quote: str | None = None
+    in_comment = False
+    while i < n:
+        ch = text[i]
+        if in_comment:
+            if ch == "\n":
+                in_comment = False
+                out.append("\n")
+            i += 1
+            continue
+        if in_quote is not None:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
                 continue
-            line = line[end_idx + 2 :]
-            in_block = False
-        while "/*" in line:
-            start_idx = line.find("/*")
-            if "//" in line[:start_idx]:
-                break
-            end_idx = line.find("*/", start_idx + 2)
-            if end_idx == -1:
-                line = line[:start_idx]
-                in_block = True
-                break
-            line = line[:start_idx] + line[end_idx + 2 :]
-        stripped = line.lstrip()
-        if stripped.startswith("//"):
-            out_lines.append("")
-        else:
-            out_lines.append(line)
-    return "\n".join(out_lines)
+            if text.startswith(in_quote, i):
+                if len(in_quote) == 3:
+                    out.append(in_quote[1:])
+                i += len(in_quote)
+                in_quote = None
+                continue
+            i += 1
+            continue
+        if ch == "#":
+            in_comment = True
+            i += 1
+            continue
+        if text.startswith('"""', i) or text.startswith("'''", i):
+            in_quote = text[i : i + 3]
+            out.append(in_quote)
+            i += 3
+            continue
+        if ch in ('"', "'"):
+            in_quote = ch
+            out.append(ch)
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
 def _extract_balanced_block(text: str, start_idx: int, open_ch: str = "(", close_ch: str = ")") -> str:
@@ -75,11 +114,24 @@ def _extract_balanced_block(text: str, start_idx: int, open_ch: str = "(", close
     return text[start_idx:]
 
 
+def _extract_swift_func_body(text: str, func_name: str) -> str | None:
+    m = re.search(rf"\bfunc\s+{re.escape(func_name)}\s*\(", text)
+    if not m:
+        return None
+    paren_open = text.find("(", m.start())
+    sig_params = _extract_balanced_block(text, paren_open, "(", ")")
+    brace_search_start = paren_open + len(sig_params)
+    brace_open = text.find("{", brace_search_start)
+    if brace_open < 0:
+        return None
+    return _extract_balanced_block(text, brace_open, "{", "}")
+
+
 def _parse_cli_commands(root: Path) -> set[str]:
     parser_path = root / "Sources/FaberCLI/CLIParserCore.swift"
     if not parser_path.is_file():
         return set()
-    parser_text = _strip_comments(parser_path.read_text(encoding="utf-8", errors="replace"))
+    parser_text = strip_c_style_comments(parser_path.read_text(encoding="utf-8", errors="replace"))
     m = re.search(
         r"static func parse\(_ arguments: \[String\]\) throws -> CLICommand \{.*?switch first \{(.*?)default:",
         parser_text,
@@ -95,11 +147,50 @@ def _parse_cli_commands(root: Path) -> set[str]:
     return cmds
 
 
+def _parse_review_v2_access_map(root: Path) -> dict[str, int]:
+    """Return {ReviewV2Op.caseName: accessClass} from ReviewV2Contract.swift + core/ffi/src/universal.rs."""
+    contract_path = root / "Sources/FaberProtocol/ReviewV2Contract.swift"
+    rs_path = root / "core/ffi/src/universal.rs"
+    if not contract_path.is_file() or not rs_path.is_file():
+        return {}
+    contract_text = strip_c_style_comments(contract_path.read_text(encoding="utf-8", errors="replace"))
+    m_enum = re.search(r"enum\s+ReviewV2Op\b[^{]*\{", contract_text)
+    if not m_enum:
+        return {}
+    enum_body = _extract_balanced_block(contract_text, contract_text.find("{", m_enum.start()), "{", "}")
+    rs_text = strip_c_style_comments(rs_path.read_text(encoding="utf-8", errors="replace"))
+    m_fn = re.search(r"fn\s+faber_review_v2_op_access\b[^{]*\{(.*?)\n\}", rs_text, re.S)
+    if not m_fn:
+        return {}
+    fn_body = m_fn.group(1)
+    arms: list[tuple[str, int]] = [
+        (arms_expr, int(acc_str))
+        for arms_expr, acc_str in re.findall(r"([0-9.\s|=]+)=>\s*(\d+)\s*,", fn_body)
+    ]
+
+    def resolve_access(tag: int) -> int:
+        for arms_expr, acc in arms:
+            for part in arms_expr.split("|"):
+                part = part.strip()
+                if "..=" in part:
+                    lo, hi = part.split("..=", 1)
+                    if int(lo.strip()) <= tag <= int(hi.strip()):
+                        return acc
+                elif part.isdigit() and int(part) == tag:
+                    return acc
+        return 255
+
+    result: dict[str, int] = {}
+    for op_name, tag_str in re.findall(r"\bcase\s+\.([A-Za-z0-9_]+)\s*:\s*(\d+)", enum_body):
+        result[op_name] = resolve_access(int(tag_str))
+    return result
+
+
 def _parse_mcp_registry(root: Path) -> dict[str, object]:
     mcp_path = root / "Sources/FaberCLI/MCPToolRegistry.swift"
     if not mcp_path.is_file():
         return {}
-    text = _strip_comments(mcp_path.read_text(encoding="utf-8", errors="replace"))
+    text = strip_c_style_comments(mcp_path.read_text(encoding="utf-8", errors="replace"))
 
     map_match = re.search(r"static let cliToMCPToolMap:\s*\[String:\s*String\]\s*=\s*\[(.*?)\]", text, re.S)
     cli_to_mcp: dict[str, str] = {}
@@ -118,17 +209,28 @@ def _parse_mcp_registry(root: Path) -> dict[str, object]:
         text,
     ):
         op_map.setdefault(cmd, set()).add(tool)
-    # Review v1/v2 dynamic CLIOpMapping entries map to faber_review_read / faber_review_run.
-    if 'CLIOpMapping(command: "review"' in text:
-        op_map.setdefault("review", set()).update({"faber_review_read", "faber_review_run"})
-    # DesignOp dynamic CLIOpMapping entries map to DesignToolGroup.
-    if 'CLIOpMapping(command: "design"' in text:
-        design_contract = root / "Sources/FaberProtocol/DesignContract.swift"
-        if design_contract.is_file():
-            dc_text = _strip_comments(design_contract.read_text(encoding="utf-8", errors="replace"))
-            dc_match = re.search(r"enum DesignToolGroup[^{]*\{(.*?)\}", dc_text, re.S)
-            if dc_match:
-                op_map.setdefault("design", set()).update(re.findall(r'"(faber_design_[a-z_]+)"', dc_match.group(1)))
+
+    # Dynamically verify review v1 + v2 mappings from actual Swift/Rust declarations.
+    v2_access = _parse_review_v2_access_map(root)
+    if re.search(r"let\s+v1Mappings\s*=\s*ReviewOp\.allCases", text) and re.search(
+        r"let\s+v2Mappings\s*=\s*ReviewV2Op\.allCases", text
+    ):
+        if any(acc == 1 for acc in v2_access.values()) and 'tool: "faber_review_read"' in text:
+            op_map.setdefault("review", set()).add("faber_review_read")
+        if any(acc == 2 for acc in v2_access.values()) and 'tool: "faber_review_run"' in text:
+            op_map.setdefault("review", set()).add("faber_review_run")
+
+    # Dynamically verify design mappings from DesignContract.swift + DesignOp.descriptors.
+    design_contract = root / "Sources/FaberProtocol/DesignContract.swift"
+    if (
+        design_contract.is_file()
+        and re.search(r"let\s+design\s*=\s*DesignOp\.descriptors\(for:\s*profile\)", text)
+        and 'CLIOpMapping(command: "design"' in text
+    ):
+        dc_text = strip_c_style_comments(design_contract.read_text(encoding="utf-8", errors="replace"))
+        dc_match = re.search(r"enum DesignToolGroup[^{]*\{(.*?)\}", dc_text, re.S)
+        if dc_match:
+            op_map.setdefault("design", set()).update(re.findall(r'"(faber_design_[a-z_]+)"', dc_match.group(1)))
 
     legacy_match = re.search(r"static let legacyMacToolNames\s*=\s*\[(.*?)\]", text, re.S)
     legacy_tools = set(re.findall(r'"([^"]+)"', legacy_match.group(1))) if legacy_match else set()
@@ -141,7 +243,6 @@ def _parse_mcp_registry(root: Path) -> dict[str, object]:
         tool_name = tm.group(1)
         start = text.find("(", tm.start())
         block = _extract_balanced_block(text, start, "(", ")")
-        # Keep the largest block (full tool definition rather than offlinePortable subset).
         if tool_name not in tool_blocks or len(block) > len(tool_blocks[tool_name]):
             tool_blocks[tool_name] = block
 
@@ -171,16 +272,16 @@ def check_p1_cli_mcp_registry_parity(root: Path, registry: dict[str, object]) ->
     op_map: dict[str, set[str]] = mcp["op_map"]  # type: ignore[assignment]
     legacy_tools: set[str] = mcp["legacy_tools"]  # type: ignore[assignment]
     review_tools: set[str] = mcp["review_tools"]  # type: ignore[assignment]
+    tool_blocks: dict[str, str] = mcp["tool_blocks"]  # type: ignore[assignment]
 
     reg_tools = set(registry.get("mcp_tools") or [])  # type: ignore[arg-type]
     reg_allow: dict[str, str] = dict(registry.get("cli_only_allowlist") or {})  # type: ignore[arg-type]
     reg_cmds: dict[str, dict[str, object]] = dict(registry.get("cli_commands") or {})  # type: ignore[arg-type]
 
-    # Verify design tool names from DesignContract.swift.
     design_tools: set[str] = set()
     dc_path = root / "Sources/FaberProtocol/DesignContract.swift"
     if dc_path.is_file():
-        dc_text = _strip_comments(dc_path.read_text(encoding="utf-8", errors="replace"))
+        dc_text = strip_c_style_comments(dc_path.read_text(encoding="utf-8", errors="replace"))
         m = re.search(r"enum DesignToolGroup[^{]*\{(.*?)\}", dc_text, re.S)
         if m:
             design_tools = set(re.findall(r'"(faber_design_[a-z_]+)"', m.group(1)))
@@ -190,6 +291,10 @@ def check_p1_cli_mcp_registry_parity(root: Path, registry: dict[str, object]) ->
         violations.append(f"[P1] MCP tool '{missing}' exists in Swift but is missing from contracts/parity-registry.json")
     for extra in sorted(reg_tools - swift_tools):
         violations.append(f"[P1] contracts/parity-registry.json lists unknown MCP tool '{extra}'")
+    # Verify every listed tool actually has a `tool("...")` definition in MCPToolRegistry.swift.
+    for tool_name in sorted(swift_tools):
+        if tool_name not in tool_blocks:
+            violations.append(f"[P1] MCP tool '{tool_name}' lacks an actual tool(\"{tool_name}\", ...) definition in MCPToolRegistry.swift")
 
     for cmd in sorted(swift_allow - set(reg_allow.keys())):
         violations.append(f"[P1] cliOnlyAllowlist command '{cmd}' missing from parity-registry.json cli_only_allowlist")
@@ -231,10 +336,13 @@ def check_p1_cli_mcp_registry_parity(root: Path, registry: dict[str, object]) ->
     for cmd in sorted(set(reg_cmds.keys()) - cli_cmds):
         violations.append(f"[P1] parity-registry.json lists CLI command 'faber {cmd}' not parsed in CLIParserCore.swift")
 
-    # Verify sub_allowlist entries still exist in ReviewCommands.swift.
     sub_allow: dict[str, str] = dict(registry.get("sub_allowlist") or {})  # type: ignore[arg-type]
     review_cmd_path = root / "Sources/FaberCLI/ReviewCommands.swift"
-    review_cmd_text = _strip_comments(review_cmd_path.read_text(encoding="utf-8", errors="replace")) if review_cmd_path.is_file() else ""
+    review_cmd_text = (
+        strip_c_style_comments(review_cmd_path.read_text(encoding="utf-8", errors="replace"))
+        if review_cmd_path.is_file()
+        else ""
+    )
     for sub, reason in sorted(sub_allow.items()):
         if not isinstance(reason, str) or len(reason.strip()) < 8:
             violations.append(f"[P1] sub_allowlist entry '{sub}' lacks a justification string")
@@ -251,6 +359,7 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
     mcp = _parse_mcp_registry(root)
     tool_blocks: dict[str, str] = mcp.get("tool_blocks", {})  # type: ignore[assignment]
     raw_mcp: str = str(mcp.get("raw", ""))
+    v2_access = _parse_review_v2_access_map(root)
 
     contracts = list(registry.get("key_flag_contracts") or [])  # type: ignore[arg-type]
     if not contracts:
@@ -259,14 +368,23 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
     for item in contracts:
         cid = str(item.get("id", "<unnamed>"))
         cli_file = root / str(item.get("cli_parser_file", ""))
+        parser_func = str(item.get("cli_parser_func") or "")
         mcp_tool = str(item.get("mcp_tool", ""))
         mcp_op = item.get("mcp_op")
         flags: dict[str, str] = dict(item.get("flags") or {})
+        positional_usage = str(item.get("positional_usage") or "")
 
         if not cli_file.is_file():
             violations.append(f"[P2] '{cid}': missing CLI parser file {cli_file.relative_to(root).as_posix()}")
             continue
-        cli_text = _strip_comments(cli_file.read_text(encoding="utf-8", errors="replace"))
+        cli_text = strip_c_style_comments(cli_file.read_text(encoding="utf-8", errors="replace"))
+        if parser_func:
+            scoped_cli_text = _extract_swift_func_body(cli_text, parser_func)
+            if scoped_cli_text is None:
+                violations.append(f"[P2] '{cid}': parser function '{parser_func}' not found in {item.get('cli_parser_file')}")
+                continue
+        else:
+            scoped_cli_text = cli_text
 
         block = tool_blocks.get(mcp_tool)
         if not block:
@@ -277,7 +395,7 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
         contract_rel = str(item.get("request_contract_file", ""))
         contract_file = root / contract_rel if contract_rel else None
         contract_text = (
-            _strip_comments(contract_file.read_text(encoding="utf-8", errors="replace"))
+            strip_c_style_comments(contract_file.read_text(encoding="utf-8", errors="replace"))
             if contract_file and contract_file.is_file()
             else ""
         )
@@ -290,53 +408,31 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
                 review_req_block = _extract_balanced_block(contract_text, brace_start, "{", "}")
 
         if mcp_op:
-            # Verify op is declared in tool's op enum, CLIOpMapping, or matched to the exact
-            # accessClass in core/ffi/src/universal.rs for review.v2 tools.
-            v2_op_matches_tool = False
-            if mcp_tool in ("faber_review_read", "faber_review_run") and contract_text:
-                expected_access = 1 if mcp_tool == "faber_review_read" else 2
-                m_enum = re.search(r"enum\s+ReviewV2Op\b[^{]*\{", contract_text)
-                if m_enum:
-                    enum_start = contract_text.find("{", m_enum.start())
-                    enum_body = _extract_balanced_block(contract_text, enum_start, "{", "}")
-                    m_tag = re.search(rf"\bcase\s+\.{re.escape(str(mcp_op))}\s*:\s*(\d+)", enum_body)
-                    if m_tag:
-                        op_tag = int(m_tag.group(1))
-                        rs_path = root / "core/ffi/src/universal.rs"
-                        if rs_path.is_file():
-                            rs_text = rs_path.read_text(encoding="utf-8", errors="replace")
-                            m_fn = re.search(r"fn\s+faber_review_v2_op_access\b[^{]*\{(.*?)\n\}", rs_text, re.S)
-                            if m_fn:
-                                fn_body = m_fn.group(1)
-                                # Parse match arms `a..=b | c..=d => access,`
-                                for arms_expr, acc_str in re.findall(r"([0-9.\s|=]+)=>\s*(\d+)\s*,", fn_body):
-                                    matched_tag = False
-                                    for part in arms_expr.split("|"):
-                                        part = part.strip()
-                                        if "..=" in part:
-                                            lo, hi = part.split("..=", 1)
-                                            if int(lo.strip()) <= op_tag <= int(hi.strip()):
-                                                matched_tag = True
-                                        elif part.isdigit() and int(part) == op_tag:
-                                            matched_tag = True
-                                    if matched_tag:
-                                        v2_op_matches_tool = int(acc_str) == expected_access
-                                        break
             if mcp_tool in ("faber_review_read", "faber_review_run"):
+                expected_access = 1 if mcp_tool == "faber_review_read" else 2
+                actual_access = v2_access.get(str(mcp_op), 255)
                 expected_enum_expr = (
-                    'enumProp(v1ReadOps + v2ReadOps,' if mcp_tool == "faber_review_read" else 'enumProp(v1RunOps + v2RunOps,'
+                    "enumProp(v1ReadOps + v2ReadOps,"
+                    if mcp_tool == "faber_review_read"
+                    else "enumProp(v1RunOps + v2RunOps,"
                 )
-                op_registered = expected_enum_expr in block
-                if not (v2_op_matches_tool and op_registered):
+                if actual_access != expected_access or expected_enum_expr not in block:
                     violations.append(
                         f"[P2] '{cid}': review MCP op '{mcp_op}' is not authorized and registered in '{mcp_tool}' op enum"
                     )
             elif f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp:
                 violations.append(f"[P2] '{cid}': MCP op '{mcp_op}' missing from '{mcp_tool}' definition")
 
+        if positional_usage and positional_usage not in scoped_cli_text:
+            violations.append(
+                f"[P2] '{cid}': positional usage '{positional_usage}' not found in {parser_func or item.get('cli_parser_file')}"
+            )
+
         for cli_flag, mcp_arg in sorted(flags.items()):
-            if f'"{cli_flag}"' not in cli_text:
-                violations.append(f"[P2] '{cid}': CLI flag '{cli_flag}' missing from {item.get('cli_parser_file')}")
+            if f'"{cli_flag}"' not in scoped_cli_text:
+                violations.append(
+                    f"[P2] '{cid}': CLI flag '{cli_flag}' missing from {item.get('cli_parser_file')}::{parser_func or '*'}"
+                )
             if f'"{mcp_arg}":' not in block:
                 violations.append(f"[P2] '{cid}': MCP property '{mcp_arg}' missing from '{mcp_tool}' schema")
 
@@ -346,11 +442,53 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
             else:
                 for field in request_fields:
                     if not re.search(rf"\bvar\s+{re.escape(field)}\s*:", review_req_block):
-                        violations.append(f"[P2] '{cid}': request field '{field}' missing from ReviewV2Request in {contract_rel}")
+                        violations.append(
+                            f"[P2] '{cid}': request field '{field}' missing from ReviewV2Request in {contract_rel}"
+                        )
                     if f'"{field}":' not in block:
                         violations.append(f"[P2] '{cid}': MCP property '{field}' missing from '{mcp_tool}' schema")
 
     return violations
+
+
+_FUNC_DECL_RE = re.compile(
+    r"(?:^|\n)[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
+    r"((?:(?:public|internal|open|package|private|fileprivate|static|class|final|nonisolated|override|mutating)[ \t]+)*)"
+    r"func[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*\("
+)
+
+
+def _extract_non_private_methods_from_body(body: str) -> set[str]:
+    """Extract non-private func names from a Swift class/extension body (handles multiline signatures)."""
+    methods: set[str] = set()
+    depth = 0
+    i = 0
+    n = len(body)
+    buf: list[str] = []
+    while i < n:
+        ch = body[i]
+        if ch == "{":
+            if depth == 1:
+                header = "".join(buf)
+                matches = list(_FUNC_DECL_RE.finditer(header))
+                if matches:
+                    m = matches[-1]
+                    mods = m.group(1)
+                    if not re.search(r"\b(?:private|fileprivate)\b", mods):
+                        methods.add(m.group(2))
+                buf.clear()
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 1:
+                buf.clear()
+        elif depth == 1:
+            if ch == ";":
+                buf.clear()
+            else:
+                buf.append(ch)
+        i += 1
+    return methods
 
 
 def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -> list[str]:
@@ -359,18 +497,16 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
     if not svm_path.is_file():
         return ["[P3] Missing Sources/FaberPluginIconStudio/UI/StudioViewModel.swift"]
 
-    svm_text = _strip_comments(svm_path.read_text(encoding="utf-8", errors="replace"))
     found_methods: set[str] = set()
-    for line in svm_text.splitlines():
-        if re.match(
-            r"^\s*(?:@MainActor\s+)?(?:@discardableResult\s+)?(?:public\s+|internal\s+)?func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
-            line,
-        ):
-            if "private " in line or "fileprivate " in line:
+    icon_studio_dir = root / "Sources/FaberPluginIconStudio"
+    for p in sorted(icon_studio_dir.rglob("*.swift")):
+        cleaned = strip_c_style_comments(p.read_text(encoding="utf-8", errors="replace"))
+        for tm in re.finditer(r"\b(?:class|extension)\s+StudioViewModel\b[^{]*\{", cleaned):
+            brace_open = cleaned.find("{", tm.start())
+            if brace_open < 0:
                 continue
-            m = re.search(r"\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(", line)
-            if m:
-                found_methods.add(m.group(1))
+            body = _extract_balanced_block(cleaned, brace_open, "{", "}")
+            found_methods.update(_extract_non_private_methods_from_body(body))
 
     reg_actions: dict[str, dict[str, object]] = dict(registry.get("studio_view_model_actions") or {})  # type: ignore[arg-type]
     cli_cmds = _parse_cli_commands(root)
@@ -378,7 +514,7 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
     engine_path = root / "Sources/FaberIconCore/CLI/IconStudioEditEngine.swift"
     engine_ops: set[str] = set()
     if engine_path.is_file():
-        eng_text = _strip_comments(engine_path.read_text(encoding="utf-8", errors="replace"))
+        eng_text = strip_c_style_comments(engine_path.read_text(encoding="utf-8", errors="replace"))
         em = re.search(r"public enum Kind:\s*String[^{]*\{(.*?)\}", eng_text, re.S)
         if em:
             for part in re.findall(r"case\s+([^\n]+)", em.group(1)):
@@ -393,10 +529,9 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
     icon_cmd_path = root / "Sources/FaberIconCore/CLI/IconCommands.swift"
     compare_ops: set[str] = set()
     if icon_cmd_path.is_file():
-        ic_text = _strip_comments(icon_cmd_path.read_text(encoding="utf-8", errors="replace"))
-        comp_match = re.search(r"public static func runIconCompare\b.*?\n    \}", ic_text, re.S)
-        scope = comp_match.group(0) if comp_match else ic_text
-        for case_expr in re.findall(r"^\s*case\s+([^:\n]+?)(?:\s+where\b.*?)?:", scope, re.M):
+        ic_text = strip_c_style_comments(icon_cmd_path.read_text(encoding="utf-8", errors="replace"))
+        comp_body = _extract_swift_func_body(ic_text, "runIconCompare") or ic_text
+        for case_expr in re.findall(r"^\s*case\s+([^:\n]+?)(?:\s+where\b.*?)?:", comp_body, re.M):
             for lit in re.findall(r'"([a-z-]+)"', case_expr):
                 compare_ops.add(lit)
 
@@ -440,38 +575,54 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
     return violations
 
 
-def check_p4_app_daemon_bridge_used(root: Path) -> list[str]:
+def _load_swift_cache(root: Path) -> list[tuple[str, str, str]]:
+    """Read and comment-strip every Sources/**/*.swift file once: (rel, raw, cleaned)."""
+    out: list[tuple[str, str, str]] = []
+    src_dir = root / "Sources"
+    if not src_dir.is_dir():
+        return out
+    for p in sorted(src_dir.rglob("*.swift")):
+        rel = p.relative_to(root).as_posix()
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        out.append((rel, raw, strip_c_style_comments(raw)))
+    return out
+
+
+def check_p4_app_daemon_bridge_used(
+    root: Path,
+    swift_cache: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
     violations: list[str] = []
     bridge_path = root / "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift"
     if not bridge_path.is_file():
         return ["[P4] Missing Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift"]
 
-    bridge_text = _strip_comments(bridge_path.read_text(encoding="utf-8", errors="replace"))
+    cache = swift_cache if swift_cache is not None else _load_swift_cache(root)
+    bridge_rel = "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift"
+    bridge_text = next((cleaned for rel, _, cleaned in cache if rel == bridge_rel), "")
+    if not bridge_text:
+        bridge_text = strip_c_style_comments(bridge_path.read_text(encoding="utf-8", errors="replace"))
     declared_methods = sorted(
         set(
             re.findall(
-                r"^\s*(?:public\s+|internal\s+|@discardableResult\s+)*(?:static\s+)?func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
+                r"\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(",
                 bridge_text,
-                re.M,
             )
         )
     )
     if not declared_methods:
         return ["[P4] Failed to parse any methods from AppDaemonBridge.swift"]
 
-    all_swift_texts: list[tuple[Path, str]] = []
-    for p in sorted((root / "Sources").rglob("*.swift")):
-        all_swift_texts.append((p, _strip_comments(p.read_text(encoding="utf-8", errors="replace"))))
+    all_swift_texts = [cleaned for _, _, cleaned in cache]
 
     for method in declared_methods:
-        call_re = re.compile(rf"\b{re.escape(method)}\s*\(")
-        decl_re = re.compile(rf"\bfunc\s+{re.escape(method)}\s*\(")
+        call_re = re.compile(rf"(?<!func )(?<!\w){re.escape(method)}\s*\(")
+        decl_prefix_re = re.compile(r"\bfunc\s+$")
         found_call = False
-        for p, txt in all_swift_texts:
-            for line in txt.splitlines():
-                if not call_re.search(line):
-                    continue
-                if p == bridge_path and decl_re.search(line):
+        for txt in all_swift_texts:
+            for m in call_re.finditer(txt):
+                prefix = txt[max(0, m.start() - 16) : m.start()]
+                if decl_prefix_re.search(prefix):
                     continue
                 found_call = True
                 break
@@ -483,24 +634,151 @@ def check_p4_app_daemon_bridge_used(root: Path) -> list[str]:
     return violations
 
 
-def check_p5_zombie_files_and_symbols(root: Path, registry: dict[str, object]) -> list[str]:
+def check_p5_zombie_files_and_symbols(
+    root: Path,
+    registry: dict[str, object],
+    swift_cache: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
     violations: list[str] = []
     zombie_files = list(registry.get("forbidden_zombie_files") or [])  # type: ignore[arg-type]
     zombie_symbols = list(registry.get("forbidden_zombie_symbols") or [])  # type: ignore[arg-type]
+
+    if not zombie_files:
+        violations.append("[P5] contracts/parity-registry.json forbidden_zombie_files must be non-empty")
+    if not zombie_symbols:
+        violations.append("[P5] contracts/parity-registry.json forbidden_zombie_symbols must be non-empty")
 
     for rel in zombie_files:
         if (root / rel).exists():
             violations.append(f"[P5] Resurrected zombie file detected: {rel}")
 
     if zombie_symbols and (root / "Sources").is_dir():
+        cache = swift_cache if swift_cache is not None else _load_swift_cache(root)
         sym_res = [(sym, re.compile(rf"\b{re.escape(sym)}\b")) for sym in zombie_symbols]
-        for p in sorted((root / "Sources").rglob("*.swift")):
-            rel = p.relative_to(root).as_posix()
-            text = _strip_comments(p.read_text(encoding="utf-8", errors="replace"))
+        for rel, _, text in cache:
             for n, line in enumerate(text.splitlines(), 1):
                 for sym, pat in sym_res:
                     if pat.search(line):
                         violations.append(f"[P5] {rel}:{n} resurrected zombie symbol '{sym}'")
+
+    return violations
+
+
+def _collect_registered_lens_ids(
+    root: Path,
+    swift_cache: list[tuple[str, str, str]] | None = None,
+) -> set[str]:
+    cache = swift_cache if swift_cache is not None else _load_swift_cache(root)
+    lens_ids: set[str] = set()
+    for _, _, txt in cache:
+        for m in re.finditer(r'\b(?:static\s+)?let\s+lensID(?:\s*:\s*String)?\s*=\s*"([^"]+)"', txt):
+            lens_ids.add(m.group(1))
+        for m in re.finditer(r'\bvar\s+lensID\s*:\s*String\s*\{\s*"([^"]+)"\s*\}', txt):
+            lens_ids.add(m.group(1))
+    return lens_ids
+
+
+def check_a2_honest_blade_manifests_and_tier1_engine(
+    root: Path,
+    swift_cache: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
+    """Gate A2: verify built-in blade.json uiTier/permissions.exec & UniversalReviewView coverage."""
+    violations: list[str] = []
+    blades_dir = root / "conformance/blades"
+    manifests = sorted(blades_dir.glob("*/blade.json")) if blades_dir.is_dir() else []
+    if not manifests:
+        return ["[A2] No built-in conformance/blades/*/blade.json manifests found"]
+
+    cache = swift_cache if swift_cache is not None else _load_swift_cache(root)
+    registered_lenses = _collect_registered_lens_ids(root, cache)
+    urv_rel = "Sources/FaberApp/Workbench/UniversalReviewView.swift"
+    urv_text = next((cleaned for rel, _, cleaned in cache if rel == urv_rel), "")
+    if not urv_text:
+        urv_path = root / urv_rel
+        if not urv_path.is_file():
+            return [f"[A2] Missing {urv_rel}"]
+        urv_text = strip_c_style_comments(urv_path.read_text(encoding="utf-8", errors="replace"))
+
+    # Parse supported inspectorSchema field kinds and action hooks from UniversalReviewView switches.
+    handled_field_kinds: set[str] = set()
+    m_kind_sw = re.search(r"switch\s+field\.kind\s*\{", urv_text)
+    if m_kind_sw:
+        sw_body = _extract_balanced_block(urv_text, urv_text.find("{", m_kind_sw.start()), "{", "}")
+        for case_expr in re.findall(r"^\s*case\s+([^:]+):", sw_body, re.M):
+            handled_field_kinds.update(re.findall(r'"([a-z0-9_-]+)"', case_expr))
+    else:
+        violations.append("[A2] UniversalReviewView.swift missing `switch field.kind` renderer")
+
+    handled_hooks: set[str] = set()
+    m_hook_sw = re.search(r"switch\s+action\.hook\s*\{", urv_text)
+    if m_hook_sw:
+        sw_body = _extract_balanced_block(urv_text, urv_text.find("{", m_hook_sw.start()), "{", "}")
+        for case_expr in re.findall(r"^\s*case\s+([^:]+):", sw_body, re.M):
+            handled_hooks.update(re.findall(r'"([a-z0-9_-]+)"', case_expr))
+    else:
+        violations.append("[A2] UniversalReviewView.swift missing `switch action.hook` dispatcher")
+
+    # Verify Tier-1 engine renders image surface, inspectorSchema, actions, and findings[].
+    if not re.search(r'case\s+"image"\s*:|view\.surface\s*==\s*"image"', urv_text) or "imageSurface(" not in urv_text:
+        violations.append("[A2] UniversalReviewView.swift does not render the `image` surface")
+    if "declarativeInspectorSection(" not in urv_text or "inspectorSchema" not in urv_text:
+        violations.append("[A2] UniversalReviewView.swift does not render `inspectorSchema`")
+    if "declarativeActionsBar(" not in urv_text or "triggerAction(" not in urv_text:
+        violations.append("[A2] UniversalReviewView.swift does not render/execute `actions`")
+    if "findingsSection(" not in urv_text or "checkReceipts" not in urv_text:
+        violations.append("[A2] UniversalReviewView.swift does not render `findings[]`")
+
+    exec_call_re = re.compile(r"\b(?:subprocess\.\w+|os\.system|os\.popen|Popen)\s*\(")
+
+    for manifest_path in manifests:
+        rel = manifest_path.relative_to(root).as_posix()
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            violations.append(f"[A2] {rel}: invalid JSON ({exc})")
+            continue
+        blade_id = str(data.get("id") or manifest_path.parent.name)
+        ui_tier = data.get("uiTier")
+        if blade_id == "faber.ui-visual" and ui_tier != "tier0_ir":
+            violations.append(f"[A2] {rel}: faber.ui-visual must declare uiTier='tier0_ir' (got '{ui_tier}')")
+        if ui_tier == "tier2_native":
+            mapped_lens = BUILTIN_TIER2_LENS_MAP.get(blade_id)
+            if not mapped_lens:
+                violations.append(f"[A2] {rel}: blade '{blade_id}' declares tier2_native without a mapped SwiftUI lensID")
+            elif mapped_lens not in registered_lenses:
+                violations.append(
+                    f"[A2] {rel}: blade '{blade_id}' maps to lensID '{mapped_lens}' not registered in Sources/"
+                )
+
+        # Verify permissions.exec matches actual script subprocess usage.
+        perms = data.get("permissions") or {}
+        exec_allowed = bool(perms.get("exec"))
+        cmd = (data.get("transport") or {}).get("command") or []
+        if cmd:
+            entry = str(cmd[-1])
+            script_path = root / entry if (root / entry).is_file() else manifest_path.parent / Path(entry).name
+            if script_path.is_file() and script_path.suffix == ".py":
+                py_clean = _strip_python_comments(script_path.read_text(encoding="utf-8", errors="replace"))
+                if not exec_allowed and exec_call_re.search(py_clean):
+                    violations.append(
+                        f"[A2] {rel}: declares permissions.exec=false but {script_path.relative_to(root).as_posix()} invokes subprocess/exec"
+                    )
+
+        # Verify every declared inspectorSchema field kind and action hook is rendered.
+        schema = data.get("inspectorSchema") or {}
+        for section in schema.get("sections") or []:
+            for field in section.get("fields") or []:
+                kind = str(field.get("kind") or "")
+                if kind not in handled_field_kinds:
+                    violations.append(
+                        f"[A2] {rel}: inspectorSchema field '{field.get('key')}' uses unhandled kind '{kind}'"
+                    )
+        for action in data.get("actions") or []:
+            hook = str(action.get("hook") or "")
+            if hook not in handled_hooks:
+                violations.append(
+                    f"[A2] {rel}: action '{action.get('id')}' uses unhandled hook '{hook}'"
+                )
 
     return violations
 
@@ -513,12 +791,14 @@ def run_all_checks(root: Path, registry_path: Path) -> list[str]:
     except json.JSONDecodeError as exc:
         return [f"[P0] Invalid JSON in {registry_path}: {exc}"]
 
+    swift_cache = _load_swift_cache(root)
     violations: list[str] = []
     violations.extend(check_p1_cli_mcp_registry_parity(root, registry))
     violations.extend(check_p2_key_flag_contracts(root, registry))
     violations.extend(check_p3_studio_view_model_parity(root, registry))
-    violations.extend(check_p4_app_daemon_bridge_used(root))
-    violations.extend(check_p5_zombie_files_and_symbols(root, registry))
+    violations.extend(check_p4_app_daemon_bridge_used(root, swift_cache))
+    violations.extend(check_p5_zombie_files_and_symbols(root, registry, swift_cache))
+    violations.extend(check_a2_honest_blade_manifests_and_tier1_engine(root, swift_cache))
     return violations
 
 
@@ -546,7 +826,7 @@ def main() -> int:
             print(v, file=sys.stderr)
         print(f"Parity gate FAILED ({len(violations)} violation(s))", file=sys.stderr)
         return 1
-    print("Parity gate (P1-P5) passed")
+    print("Parity gate (P1-P5, A2) passed")
     return 0
 
 

@@ -8,10 +8,11 @@ Blocks:
   B4: Hardcoded empty AX / TODO stubs in production Sources/
   B5: Direct runners.json readers bypassing MachinesRegistry
   B6: Decision #210 AppKit / CADisplayLink bans in Sources/FaberApp & Sources/FaberPluginHostUI
+      (per-match allowlist loaded dynamically from contracts/parity-registry.json)
   B7: Stale "Faber Review" branding & nonexistent "faber daemon install" strings in UI sources
-  B8: Hardcoded promoteScar(..., apply: false) regressions in Sources/
-  B9: Duplicate .keyboardShortcut(...) collisions in Sources/FaberApp menus
-  B10: Sticky hostWindowOptIn persistence regressions in Sources/
+  B8: Hardcoded promoteScar(..., apply: false) / ReviewV2Request.init(..., apply: false) regressions
+  B9: Duplicate .keyboardShortcut(...) collisions across CommandGroups, lenses, and plugin shortcutHints
+  B10: Sticky hostWindowOptIn persistence (including variable-bound mode) in Sources/
 """
 from __future__ import annotations
 
@@ -22,7 +23,6 @@ import re
 import sys
 
 HELP_AND_VERSION_TOKENS = frozenset({"-h", "--help", "help", "-v", "--version", "version"})
-# Documented shorthand aliases whose canonical commands are already listed in faber --help.
 CLI_TOPLEVEL_ALIASES = frozenset({"harvest", "smoke"})
 
 STATE_DECL_RE = re.compile(
@@ -55,20 +55,6 @@ DECISION_210_HARD_BAN_RE = re.compile(
     r"\b(?:CADisplayLink|NSHostingView|NSApplicationDelegate|NSWindow\w*|NSToolbar\w*|NSSavePanel)\b"
 )
 DECISION_210_APPKIT_TRIGGER_RE = re.compile(r"\b(?:NSApp|NSApplication\.shared|NSOpenPanel)\b")
-DECISION_210_ALLOWLIST: dict[str, tuple[str, ...]] = {
-    "Sources/FaberApp/FaberApp.swift": (
-        "NSApp?.activate(ignoringOtherApps: true)",
-        "NSApp?.terminate(nil)",
-        "NSApplication.shared.applicationIconImage",
-    ),
-    "Sources/FaberApp/Updates/FaberUpdateController.swift": (
-        "NSApp?.dockTile.badgeLabel =",
-        "NSApp?.terminate(nil)",
-    ),
-    "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": (
-        "NSOpenPanel()",
-    ),
-}
 STALE_BRANDING_RE = re.compile(r"Faber Review")
 NONEXISTENT_CLI_RE = re.compile(r"faber daemon install", re.I)
 STICKY_HOST_WINDOW_PERSIST_RE = re.compile(
@@ -78,6 +64,21 @@ STICKY_HOST_WINDOW_PERSIST_RE = re.compile(
 RUNNERS_JSON_IO_RE = re.compile(
     r"""(?:appendingPathComponent|contentsOf|FileManager|JSONDecoder|JSONEncoder|fileURLWithPath|String\s*\(\s*contentsOf|Data\s*\(\s*contentsOf)"""
 )
+
+
+_COMMENT_OR_STRING_RE = re.compile(
+    r'///[^\n]*|//[^\n]*|/\*(?:[^*]|\*(?!/))*\*/|#+"(?:"""[\s\S]*?"""|[\s\S]*?)"#+|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"'
+)
+
+
+def strip_c_style_comments(text: str) -> str:
+    """Fast regex string-literal-aware comment stripper for Swift (preserves line count)."""
+    def _repl(m: re.Match[str]) -> str:
+        tok = m.group(0)
+        if tok.startswith("//") or tok.startswith("/*"):
+            return "\n" * tok.count("\n")
+        return tok
+    return _COMMENT_OR_STRING_RE.sub(_repl, text)
 
 
 def _ui_swift_files(root: Path) -> list[Path]:
@@ -93,14 +94,75 @@ def _ui_swift_files(root: Path) -> list[Path]:
     return files
 
 
-def check_b1_dead_state(root: Path) -> list[str]:
+def _extract_call_args(text: str, open_paren_idx: int) -> str:
+    depth = 0
+    in_str = False
+    escaped = False
+    for idx in range(open_paren_idx, len(text)):
+        ch = text[idx]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_paren_idx : idx + 1]
+    return text[open_paren_idx:]
+
+
+def _load_appkit_allowlist(root: Path) -> tuple[dict[str, tuple[str, ...]], str | None]:
+    registry_path = root / "contracts/parity-registry.json"
+    if not registry_path.is_file():
+        return {}, f"[B6] Missing parity registry for appkit_allowlist: {registry_path}"
+    try:
+        data = json.loads(registry_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {}, f"[B6] Invalid JSON in parity-registry.json: {exc}"
+    raw_map = data.get("appkit_allowlist")
+    if not isinstance(raw_map, dict) or not raw_map:
+        return {}, "[B6] parity-registry.json appkit_allowlist missing or empty"
+    out: dict[str, tuple[str, ...]] = {}
+    for rel, snippets in raw_map.items():
+        if not isinstance(snippets, list):
+            return {}, f"[B6] appkit_allowlist['{rel}'] must be a list of exact snippet strings"
+        out[str(rel)] = tuple(str(s) for s in snippets if str(s))
+    return out, None
+
+
+def _load_swift_cache(root: Path) -> list[tuple[str, str, str]]:
+    out: list[tuple[str, str, str]] = []
+    src = root / "Sources"
+    if not src.is_dir():
+        return out
+    for p in sorted(src.rglob("*.swift")):
+        rel = p.relative_to(root).as_posix()
+        raw = p.read_text(encoding="utf-8", errors="replace")
+        out.append((rel, raw, strip_c_style_comments(raw)))
+    return out
+
+
+def _is_ui_rel(rel: str) -> bool:
+    return rel.startswith("Sources/FaberApp/") or bool(re.match(r"^Sources/FaberPlugin[^/]+/", rel))
+
+
+def check_b1_dead_state(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    for path in _ui_swift_files(root):
-        rel = path.relative_to(root).as_posix()
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    entries = [(rel, cleaned) for rel, _, cleaned in cache if _is_ui_rel(rel)] if cache is not None else [
+        (p.relative_to(root).as_posix(), strip_c_style_comments(p.read_text(encoding="utf-8", errors="replace")))
+        for p in _ui_swift_files(root)
+    ]
+    for rel, cleaned in entries:
+        lines = cleaned.splitlines()
         for decl_idx, decl_line in enumerate(lines, 1):
-            if decl_line.lstrip().startswith("//"):
-                continue
             m = STATE_DECL_RE.match(decl_line)
             if not m:
                 continue
@@ -112,8 +174,6 @@ def check_b1_dead_state(root: Path) -> list[str]:
             reads = 0
             for idx, line in enumerate(lines, 1):
                 if idx == decl_idx:
-                    continue
-                if line.lstrip().startswith("//"):
                     continue
                 if not word_re.search(line):
                     continue
@@ -136,7 +196,7 @@ def check_b2_cli_help_parity(root: Path) -> list[str]:
     if not parser_path.is_file() or not cli_help_path.is_file():
         return ["[B2] Missing CLIParserCore.swift or CLIHelp.swift"]
 
-    parser_text = parser_path.read_text(encoding="utf-8", errors="replace")
+    parser_text = strip_c_style_comments(parser_path.read_text(encoding="utf-8", errors="replace"))
     m = re.search(
         r"static func parse\(_ arguments: \[String\]\) throws -> CLICommand \{.*?switch first \{(.*?)default:",
         parser_text,
@@ -151,9 +211,9 @@ def check_b2_cli_help_parity(root: Path) -> list[str]:
             if lit not in HELP_AND_VERSION_TOKENS:
                 parsed_cmds.append(lit)
 
-    cli_help_text = cli_help_path.read_text(encoding="utf-8", errors="replace")
+    cli_help_text = strip_c_style_comments(cli_help_path.read_text(encoding="utf-8", errors="replace"))
     orth_help_text = (
-        orth_help_path.read_text(encoding="utf-8", errors="replace")
+        strip_c_style_comments(orth_help_path.read_text(encoding="utf-8", errors="replace"))
         if orth_help_path.is_file()
         else ""
     )
@@ -184,7 +244,11 @@ def check_b2_cli_help_parity(root: Path) -> list[str]:
     return violations
 
 
-def check_b3_ui_localized_description_ratchet(root: Path, baseline_path: Path) -> list[str]:
+def check_b3_ui_localized_description_ratchet(
+    root: Path,
+    baseline_path: Path,
+    cache: list[tuple[str, str, str]] | None = None,
+) -> list[str]:
     if not baseline_path.is_file():
         return [f"[B3] Missing baseline file: {baseline_path}"]
     baseline_data = json.loads(baseline_path.read_text(encoding="utf-8"))
@@ -192,17 +256,24 @@ def check_b3_ui_localized_description_ratchet(root: Path, baseline_path: Path) -
     max_total = int(cfg.get("max_total", 0))
     baseline_files: dict[str, int] = dict(cfg.get("files") or {})
 
+    entries = [(rel, raw, cleaned) for rel, raw, cleaned in cache if _is_ui_rel(rel)] if cache is not None else [
+        (
+            p.relative_to(root).as_posix(),
+            (raw := p.read_text(encoding="utf-8", errors="replace")),
+            strip_c_style_comments(raw),
+        )
+        for p in _ui_swift_files(root)
+    ]
     total = 0
     file_counts: dict[str, int] = {}
-    for path in _ui_swift_files(root):
-        rel = path.relative_to(root).as_posix()
+    for rel, raw, cleaned in entries:
+        raw_lines = raw.splitlines()
+        cleaned_lines = cleaned.splitlines()
         c = 0
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if line.lstrip().startswith("//"):
+        for raw_line, clean_line in zip(raw_lines, cleaned_lines):
+            if "FaberErrorCatalog" in clean_line or "faber-allow: raw-error" in raw_line:
                 continue
-            if "FaberErrorCatalog" in line or "faber-allow: raw-error" in line:
-                continue
-            c += len(re.findall(r"\.localizedDescription\b", line))
+            c += len(re.findall(r"\.localizedDescription\b", clean_line))
         if c:
             file_counts[rel] = c
             total += c
@@ -221,24 +292,21 @@ def check_b3_ui_localized_description_ratchet(root: Path, baseline_path: Path) -
     return violations
 
 
-def check_b4_anti_stub(root: Path) -> list[str]:
+def check_b4_anti_stub(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    sources_dir = root / "Sources"
-    if not sources_dir.is_dir():
-        return violations
-    for path in sorted(sources_dir.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-        for idx, line in enumerate(lines, 1):
-            stripped = line.lstrip()
-            if stripped.startswith("//") or "faber-allow: empty-children" in line:
+    entries = cache if cache is not None else _load_swift_cache(root)
+    for rel, raw, cleaned in entries:
+        raw_lines = raw.splitlines()
+        cleaned_lines = cleaned.splitlines()
+        for idx, (raw_line, line) in enumerate(zip(raw_lines, cleaned_lines), 1):
+            if "faber-allow: empty-children" in raw_line:
                 continue
             if EMPTY_CHILDREN_RE.search(line):
                 violations.append(
                     f"[B4] {rel}:{idx} hardcoded empty 'children: []' stub payload in production Sources/"
                 )
             if HARDCODED_1080P_RE.search(line):
-                window = "\n".join(lines[max(0, idx - 15) : idx + 10])
+                window = "\n".join(cleaned_lines[max(0, idx - 15) : idx + 10])
                 if "'children': apps" not in window and '"children": apps' not in window:
                     violations.append(
                         f"[B4] {rel}:{idx} hardcoded 1920x1080 stub payload in production Sources/"
@@ -250,19 +318,13 @@ def check_b4_anti_stub(root: Path) -> list[str]:
     return violations
 
 
-def check_b5_single_registry_sot(root: Path) -> list[str]:
+def check_b5_single_registry_sot(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    sources_dir = root / "Sources"
-    if not sources_dir.is_dir():
-        return violations
-    for path in sorted(sources_dir.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
+    entries = cache if cache is not None else _load_swift_cache(root)
+    for rel, _, cleaned in entries:
         if rel in RUNNERS_JSON_OWNER_FILES:
             continue
-        for idx, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            stripped = line.lstrip()
-            if stripped.startswith("//"):
-                continue
+        for idx, line in enumerate(cleaned.splitlines(), 1):
             if "runners.json" not in line:
                 continue
             if rel not in RUNNERS_JSON_HINT_ONLY_ALLOWLIST:
@@ -276,74 +338,53 @@ def check_b5_single_registry_sot(root: Path) -> list[str]:
     return violations
 
 
-def _strip_line_comments(text: str) -> str:
-    out: list[str] = []
-    for line in text.splitlines():
-        if line.lstrip().startswith("//"):
-            out.append("")
-        else:
-            out.append(line)
-    return "\n".join(out)
+def _match_covered_by_allowlist(line: str, start: int, end: int, snippets: tuple[str, ...]) -> bool:
+    for snippet in snippets:
+        search_from = 0
+        while True:
+            idx = line.find(snippet, search_from)
+            if idx < 0:
+                break
+            if idx <= start and end <= idx + len(snippet):
+                return True
+            search_from = idx + 1
+    return False
 
 
-def _extract_call_args(text: str, open_paren_idx: int) -> str:
-    depth = 0
-    in_str = False
-    escaped = False
-    for idx in range(open_paren_idx, len(text)):
-        ch = text[idx]
-        if in_str:
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_str = False
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch == "(":
-            depth += 1
-        elif ch == ")":
-            depth -= 1
-            if depth == 0:
-                return text[open_paren_idx : idx + 1]
-    return text[open_paren_idx:]
-
-
-def check_b6_decision_210_pure_swiftui(root: Path) -> list[str]:
+def check_b6_decision_210_pure_swiftui(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    for rel_dir in DECISION_210_DIRS:
-        base = root / rel_dir
-        if not base.is_dir():
+    allowlist, err = _load_appkit_allowlist(root)
+    if err:
+        return [err]
+    entries = cache if cache is not None else _load_swift_cache(root)
+    prefixes = tuple(d + "/" for d in DECISION_210_DIRS)
+    for rel, _, cleaned in entries:
+        if not rel.startswith(prefixes):
             continue
-        for path in sorted(base.rglob("*.swift")):
-            rel = path.relative_to(root).as_posix()
-            allowed_snippets = DECISION_210_ALLOWLIST.get(rel, ())
-            for idx, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                if line.lstrip().startswith("//"):
-                    continue
-                hard = DECISION_210_HARD_BAN_RE.search(line)
-                if hard:
+        allowed_snippets = allowlist.get(rel, ())
+        for idx, line in enumerate(cleaned.splitlines(), 1):
+            hard = DECISION_210_HARD_BAN_RE.search(line)
+            if hard:
+                violations.append(
+                    f"[B6] {rel}:{idx} Decision #210 forbidden AppKit/CADisplayLink symbol '{hard.group(0)}'"
+                )
+                continue
+            for m in DECISION_210_APPKIT_TRIGGER_RE.finditer(line):
+                if not _match_covered_by_allowlist(line, m.start(), m.end(), allowed_snippets):
                     violations.append(
-                        f"[B6] {rel}:{idx} Decision #210 forbidden AppKit/CADisplayLink symbol '{hard.group(0)}'"
+                        f"[B6] {rel}:{idx} Decision #210 non-allowlisted AppKit usage '{m.group(0)}': {line.strip()[:100]}"
                     )
-                    continue
-                if DECISION_210_APPKIT_TRIGGER_RE.search(line):
-                    if not any(snippet in line for snippet in allowed_snippets):
-                        violations.append(
-                            f"[B6] {rel}:{idx} Decision #210 non-allowlisted AppKit usage: {line.strip()[:100]}"
-                        )
     return violations
 
 
-def check_b7_stale_branding_and_cli_strings(root: Path) -> list[str]:
+def check_b7_stale_branding_and_cli_strings(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    for path in _ui_swift_files(root):
-        rel = path.relative_to(root).as_posix()
-        for idx, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            if line.lstrip().startswith("//"):
-                continue
+    entries = [(rel, cleaned) for rel, _, cleaned in cache if _is_ui_rel(rel)] if cache is not None else [
+        (p.relative_to(root).as_posix(), strip_c_style_comments(p.read_text(encoding="utf-8", errors="replace")))
+        for p in _ui_swift_files(root)
+    ]
+    for rel, cleaned in entries:
+        for idx, line in enumerate(cleaned.splitlines(), 1):
             if STALE_BRANDING_RE.search(line):
                 violations.append(f"[B7] {rel}:{idx} stale 'Faber Review' branding string in UI source")
             if NONEXISTENT_CLI_RE.search(line):
@@ -351,15 +392,11 @@ def check_b7_stale_branding_and_cli_strings(root: Path) -> list[str]:
     return violations
 
 
-def check_b8_no_hardcoded_promote_scar_apply_false(root: Path) -> list[str]:
+def check_b8_no_hardcoded_promote_scar_apply_false(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    sources_dir = root / "Sources"
-    if not sources_dir.is_dir():
-        return violations
-    for path in sorted(sources_dir.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
-        text = _strip_line_comments(path.read_text(encoding="utf-8", errors="replace"))
-        for m in re.finditer(r"\b(?:promoteScar|ReviewV2Request)\s*\(", text):
+    entries = cache if cache is not None else _load_swift_cache(root)
+    for rel, _, text in entries:
+        for m in re.finditer(r"\b(?:promoteScar|ReviewV2Request(?:\.init)?)\s*\(", text):
             open_idx = text.find("(", m.start())
             call_text = _extract_call_args(text, open_idx)
             if m.group(0).startswith("ReviewV2Request") and ".promoteScar" not in call_text:
@@ -379,91 +416,96 @@ def _parse_modifiers(raw: str | None) -> tuple[str, ...]:
     return tuple(sorted(set(mods)))
 
 
-def check_b9_duplicate_keyboard_shortcuts(root: Path) -> list[str]:
+def check_b9_duplicate_keyboard_shortcuts(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
     app_dir = root / "Sources" / "FaberApp"
     if not app_dir.is_dir():
         return violations
 
+    entries = cache if cache is not None else _load_swift_cache(root)
     seen: dict[tuple[str, tuple[str, ...]], str] = {}
 
-    # Seed lens digit shortcuts declared in UICraftPluginUI (rendered dynamically as cmd+<digit>).
-    uicraft_ui = root / "Sources/FaberPluginUICraft/UICraftPluginUI.swift"
-    if uicraft_ui.is_file():
-        uc_text = _strip_line_comments(uicraft_ui.read_text(encoding="utf-8", errors="replace"))
+    def register(combo: tuple[str, tuple[str, ...]], loc: str) -> None:
+        if combo in seen:
+            violations.append(
+                f"[B9] {loc} duplicate keyboard shortcut '{'+'.join(combo[1])}+{combo[0]}' collides with {seen[combo]}"
+            )
+        else:
+            seen[combo] = loc
+
+    uc_text = next((cleaned for rel, _, cleaned in entries if rel == "Sources/FaberPluginUICraft/UICraftPluginUI.swift"), "")
+    if uc_text:
         lens_match = re.search(r"var availableLensDescriptors.*?\{(.*?)\n    \}", uc_text, re.S)
         if lens_match:
             for digit in re.findall(r'case\s+\.\w+\s*:\s*"([0-9a-zA-Z])"', lens_match.group(1)):
-                combo = (digit.lower(), ("command",))
-                seen[combo] = f"UICraftPluginUI.availableLensDescriptors ({digit})"
+                register((digit.lower(), ("command",)), f"UICraftPluginUI.availableLensDescriptors ({digit})")
+
+    for rel, _, txt in entries:
+        for m in re.finditer(r'\b(?:let|var)\s+shortcutHint\s*:\s*Character\?\s*=\s*"([0-9a-zA-Z])"', txt):
+            line_no = txt.count("\n", 0, m.start()) + 1
+            register((m.group(1).lower(), ("command",)), f"{rel}:{line_no} (plugin shortcutHint)")
 
     shortcut_re = re.compile(
         r'\.keyboardShortcut\(\s*(?:"([^"]+)"|KeyEquivalent\(\s*"([^"]+)"\s*\)|\.(return|escape|space|tab|delete|upArrow|downArrow|leftArrow|rightArrow))'
         r'(?:\s*,\s*modifiers:\s*(\[[^\]]*\]|\.[A-Za-z]+))?\s*\)'
     )
-    for path in sorted(app_dir.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
-        # Scope menu collision checks to files that declare CommandGroup / menu commands.
-        raw_text = path.read_text(encoding="utf-8", errors="replace")
-        if "CommandGroup" not in raw_text:
+    for rel, _, text in entries:
+        if not rel.startswith("Sources/FaberApp/") or "CommandGroup" not in text:
             continue
-        text = _strip_line_comments(raw_text)
         for m in shortcut_re.finditer(text):
             key = (m.group(1) or m.group(2) or m.group(3) or "").lower()
             mods = _parse_modifiers(m.group(4))
-            combo = (key, mods)
             line_no = text.count("\n", 0, m.start()) + 1
-            loc = f"{rel}:{line_no}"
-            if combo in seen:
-                violations.append(
-                    f"[B9] {loc} duplicate keyboard shortcut '{'+'.join(mods)}+{key}' collides with {seen[combo]}"
-                )
-            else:
-                seen[combo] = loc
+            register((key, mods), f"{rel}:{line_no}")
     return violations
 
 
-def check_b10_no_sticky_host_window_opt_in(root: Path) -> list[str]:
+def check_b10_no_sticky_host_window_opt_in(root: Path, cache: list[tuple[str, str, str]] | None = None) -> list[str]:
     violations: list[str] = []
-    sources_dir = root / "Sources"
-    if not sources_dir.is_dir():
-        return violations
-    for path in sorted(sources_dir.rglob("*.swift")):
-        rel = path.relative_to(root).as_posix()
-        text = _strip_line_comments(path.read_text(encoding="utf-8", errors="replace"))
+    entries = cache if cache is not None else _load_swift_cache(root)
+    var_assign_re = re.compile(
+        r"\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)(?:\s*:[^=\n]+)?\s*=\s*(?:[A-Za-z_][A-Za-z0-9_.]*)?\.hostWindowOptIn\b"
+    )
+    for rel, _, text in entries:
         for m in STICKY_HOST_WINDOW_PERSIST_RE.finditer(text):
             line_no = text.count("\n", 0, m.start()) + 1
             violations.append(
                 f"[B10] {rel}:{line_no} sticky hostWindowOptIn persistence forbidden (Decision #254)"
             )
+        tainted_vars = {m.group(1) for m in var_assign_re.finditer(text)}
         for m in re.finditer(r"MachinesRegistry\.usePlatformMode\s*\(", text):
             open_idx = text.find("(", m.start())
             call_text = _extract_call_args(text, open_idx)
-            if re.search(r"\bmode\s*:\s*\.hostWindowOptIn\b", call_text):
-                line_no = text.count("\n", 0, m.start()) + 1
+            line_no = text.count("\n", 0, m.start()) + 1
+            if re.search(r"\bmode\s*:\s*(?:[A-Za-z_][A-Za-z0-9_.]*)?\.hostWindowOptIn\b", call_text):
                 violations.append(
                     f"[B10] {rel}:{line_no} MachinesRegistry.usePlatformMode must never persist .hostWindowOptIn"
                 )
-    doctor_model = root / "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift"
-    if doctor_model.is_file():
-        dm_text = _strip_line_comments(doctor_model.read_text(encoding="utf-8", errors="replace"))
-        if "func revertToIsolatedVM()" not in dm_text:
-            violations.append("[B10] HealthDoctorModel.swift missing revertToIsolatedVM() reset path")
+                continue
+            mode_var = re.search(r"\bmode\s*:\s*([A-Za-z_][A-Za-z0-9_]*)\b", call_text)
+            if mode_var and mode_var.group(1) in tainted_vars:
+                violations.append(
+                    f"[B10] {rel}:{line_no} MachinesRegistry.usePlatformMode called with variable '{mode_var.group(1)}' assigned .hostWindowOptIn"
+                )
+    dm_text = next((cleaned for rel, _, cleaned in entries if rel == "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift"), "")
+    if dm_text and "func revertToIsolatedVM()" not in dm_text:
+        violations.append("[B10] HealthDoctorModel.swift missing revertToIsolatedVM() reset path")
     return violations
 
 
 def run_all_checks(root: Path, baseline_path: Path) -> list[str]:
+    cache = _load_swift_cache(root)
     violations: list[str] = []
-    violations.extend(check_b1_dead_state(root))
+    violations.extend(check_b1_dead_state(root, cache))
     violations.extend(check_b2_cli_help_parity(root))
-    violations.extend(check_b3_ui_localized_description_ratchet(root, baseline_path))
-    violations.extend(check_b4_anti_stub(root))
-    violations.extend(check_b5_single_registry_sot(root))
-    violations.extend(check_b6_decision_210_pure_swiftui(root))
-    violations.extend(check_b7_stale_branding_and_cli_strings(root))
-    violations.extend(check_b8_no_hardcoded_promote_scar_apply_false(root))
-    violations.extend(check_b9_duplicate_keyboard_shortcuts(root))
-    violations.extend(check_b10_no_sticky_host_window_opt_in(root))
+    violations.extend(check_b3_ui_localized_description_ratchet(root, baseline_path, cache))
+    violations.extend(check_b4_anti_stub(root, cache))
+    violations.extend(check_b5_single_registry_sot(root, cache))
+    violations.extend(check_b6_decision_210_pure_swiftui(root, cache))
+    violations.extend(check_b7_stale_branding_and_cli_strings(root, cache))
+    violations.extend(check_b8_no_hardcoded_promote_scar_apply_false(root, cache))
+    violations.extend(check_b9_duplicate_keyboard_shortcuts(root, cache))
+    violations.extend(check_b10_no_sticky_host_window_opt_in(root, cache))
     return violations
 
 

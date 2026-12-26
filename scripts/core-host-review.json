@@ -15,18 +15,18 @@
     "sha256": "ae0e840ec0058465f9314f713e370e141202ea5607b5f397d9efc0ee66a885f6"
   },
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
-    "role": "adapter",
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
+    "role": "adapter",
     "sha256": "8aa0648f52dfb2623fa7cff9b114a9bb80c1628060bd5118a8027b89f0b3863c"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
-    "role": "presentation",
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
+    "role": "presentation",
     "sha256": "a4fe0e072e722f9a76cf5ceb972213288777af90ff6de4d7cae0afc036958736"
   },
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
-    "role": "presentation",
     "reason": "Host-owned 3-column SwiftUI shell extracted from FaberPluginUICraft with zero FaberPluginUICraft import and registry-driven secondary tool mounting (Wave D2, #3291).",
+    "role": "presentation",
     "sha256": "abb77c7a2347e1a0b29bd2e3c631eb15e713e1804ce5ab220416ecce7fe5ad3b"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "1b39e433080dde3219551fbd0eed068af78fe8e5f1ae5c58cf741ea2c85f27b5"
+    "sha256": "1ecf96f1e2bb53457b2df8a6ed30f17d9f850615b67022013f418eca75676365"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "9e22f84ebb4084b0df6e9568371ddf2291819e95890b413b6fb6c099662fa47e"
+    "sha256": "65d37c3168cbe6947d2c4e74c3dd9200c738329debda80562a47665649ffb5dd"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -732,7 +732,7 @@
   "Sources/FaberIconCore/CLI/IconCommands.swift": {
     "reason": "Icon Studio CLI route classification, preview-envelope edit wrapper, and comparison board command adapter; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "64c7a12aa7a5116b8f5ae1a309347d6b2735222cb6fa449bc0ef8087289b0c22"
+    "sha256": "0fd256abaf37a9c8581b20a84fbfc73681ad4ab4919c9d19bc042318b396b292"
   },
   "Sources/FaberIconCore/CLI/IconStudioEditEngine.swift": {
     "reason": "Canonical faber.json and Apple icon.json edit adapter delegating layer mutations to Rust faber_icon_command_v1; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -880,8 +880,8 @@
     "sha256": "a2d24b31cf84d8bf48818115baa3d6d00f908006a8711456e1e50fb380473e1f"
   },
   "Sources/FaberNativeBridge/FaberNativeBridge.swift": {
-    "role": "adapter",
     "reason": "Thin SwiftPM target anchor owning the RustCore build plugin and libfaber_host_bridge.a + sqlite3 linker settings (Wave D3, #3291).",
+    "role": "adapter",
     "sha256": "13b6439154f1ecb29d644390328e1c50bd1554885ac7993aa5eea2d868f1d80a"
   },
   "Sources/FaberPluginConformance/ConformancePlugin.swift": {
@@ -1557,7 +1557,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "a930b3ede5aa315b83792969efceab7b3c40d9b01dec788c1b329a685872c429"
+    "sha256": "14240a505cb4a301c2c28b2cc291533e9a5aa519bb8f821852b160340a61d851"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",
@@ -2115,8 +2115,8 @@
     "sha256": "214d97ae34589c67c6974f2f911423c1c1c7011038f6018b8e918bde7f95a536"
   },
   "Sources/FaberSpecRegistry/SpecFreshnessModels.swift": {
-    "role": "contract",
     "reason": "Pure Swift DTOs and runner protocol extracted from SpecFreshnessAuditor so FaberSpecRegistry stays free of FaberRust (Wave D3, #3291).",
+    "role": "contract",
     "sha256": "54959d6b2b3bf205b27d8c6db247c69a252e8b1c7a1d769782779a61d3e60217"
   },
   "Sources/FaberStageCore/FaberStageDemoCatalog.swift": {
@@ -2267,7 +2267,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "39592fee3af3215b1ae44a87319b1ac19cf262493f94dfbb43b49e92b0fb650b"
+    "sha256": "efa50da3a31b2260ef43ed8e553e4b963f662c496762a3c2b83fc3d56680fba8"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",

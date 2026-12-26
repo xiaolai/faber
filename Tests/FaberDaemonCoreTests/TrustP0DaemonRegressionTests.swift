@@ -196,4 +196,115 @@ struct TrustP0DaemonRegressionTests {
         #expect(!explicitELF.ok)
         #expect(explicitELF.code == "denied")
     }
+
+    @Test("Wave F1 P0: read-only actionHook executes live inspect/render/match without silent cached fallback")
+    func readOnlyBladeActionHooksExecuteLive() throws {
+        let dir = try makeTempDir("faber-f1-actions")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let proj = dir.appendingPathComponent("proj")
+        let bladeDir = proj.appendingPathComponent("actionblade")
+        try FileManager.default.createDirectory(at: bladeDir, withIntermediateDirectories: true)
+
+        let script = """
+        import hashlib, json, pathlib, sys
+        count = 0
+        for line in sys.stdin:
+            req = json.loads(line)
+            m = req.get("method")
+            p = req.get("params") or {}
+            if m == "shutdown":
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True}}), flush=True)
+                break
+            count += 1
+            if m == "match":
+                ok = str(p.get("path","")).endswith(".act")
+                res = {"matches": ok, "confidence": 97, "mediaType": "text/plain"}
+            elif m == "inspect":
+                res = {
+                    "source":"acme.act",
+                    "status":"FAIL" if p.get("actionId") == "act.verify" else "PASS",
+                    "blocking": 1 if p.get("actionId") == "act.verify" else 0,
+                    "advisory": 0,
+                    "digest": hashlib.sha256(pathlib.Path(p["sourcePath"]).read_bytes()).hexdigest(),
+                    "summary": f"inspect-call-{count}"
+                }
+            elif m == "render":
+                res = {
+                    "schema":"review-view.v1",
+                    "bladeId":"acme.act",
+                    "packetId":(p.get("packet") or {}).get("packetId","p"),
+                    "revisionId":(p.get("packet") or {}).get("revisionId","r"),
+                    "surface":"document",
+                    "compareMode":"side-by-side",
+                    "title":"t",
+                    "subtitle": f"render-{p.get('actionId')}-{count}",
+                    "metrics":[],
+                    "items":[{"kind":"line","text":"live"}],
+                    "overlays":[],
+                    "controls":[]
+                }
+            else:
+                res = {"ok": True}
+            print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":res}), flush=True)
+        """
+        try script.write(to: bladeDir.appendingPathComponent("blade.py"), atomically: true, encoding: .utf8)
+        try """
+        schemaVersion: "1.0"
+        blades:
+          - id: acme.act
+            manifestPath: actionblade/blade.json
+        """.write(to: proj.appendingPathComponent("faber-review.yaml"), atomically: true, encoding: .utf8)
+        try """
+        {"schemaVersion":"1.0","id":"acme.act","version":"0.1.0","displayName":"Action Blade","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".act"],"priority":100},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":4096,"maxFolderBytes":8192},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
+        """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+
+        let trustURL = dir.appendingPathComponent("trusted.json")
+        let digest = try BladeMerkleDigest.computeDirectoryDigest(directory: bladeDir)
+        try JSONEncoder().encode(["acme.act": digest]).write(to: trustURL)
+
+        let srcFile = dir.appendingPathComponent("sample.act")
+        try "alpha\n".write(to: srcFile, atomically: true, encoding: .utf8)
+
+        let pool = BladeWorkerPool(idleTimeoutSeconds: 1.0)
+        defer { pool.shutdownAll() }
+        let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
+        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
+        let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: registry)
+
+        let opened = engine.run(ReviewV2Request(op: .open, bladeId: "acme.act", path: srcFile.path, projectRoot: proj.path))
+        let pkt = try #require(opened.packet)
+        #expect(pkt.checkReceipts.first?.status == .pass)
+
+        let insp = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
+            projectRoot: proj.path, actionHook: "inspect", actionId: "act.verify"
+        ))
+        #expect(insp.ok)
+        #expect(insp.packet?.checkReceipts.first?.status == .fail)
+        #expect(insp.packet?.checkReceipts.first?.blocking == 1)
+
+        let rend = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
+            projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
+        ))
+        #expect(rend.ok)
+        #expect(rend.view?.subtitle?.contains("render-act.variants-") == true)
+
+        let mat = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
+            projectRoot: proj.path, actionHook: "match", actionId: "act.match"
+        ))
+        #expect(mat.ok)
+        #expect(mat.message.contains("Matched acme.act"))
+
+        // Mutated disk file fails closed with conflict instead of running under old packet digest.
+        try "tampered\n".write(to: srcFile, atomically: true, encoding: .utf8)
+        let stale = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
+            projectRoot: proj.path, actionHook: "inspect", actionId: "act.verify"
+        ))
+        #expect(!stale.ok && stale.code == "conflict")
+    }
 }

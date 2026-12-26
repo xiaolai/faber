@@ -383,15 +383,7 @@ final class UniversalReviewModel {
             scarStatusText = nil
             showScarSheet = true
         case "inspect", "render", "match":
-            let ok = await loadPacketDetails(for: packet, requestedViewMode: action.hook == "render" ? activeView?.compareMode : nil)
-            if ok {
-                let detail = action.hook == "render"
-                    ? "Re-rendered '\(packet.sourceTitle ?? packet.packetId)' via \(action.label)."
-                    : "Refreshed packet state for '\(action.label)' (hook '\(action.hook)' is read-only inside packet view)."
-                setBanner(detail, isError: false)
-            } else {
-                setBanner(lastError ?? "Action '\(action.label)' failed to refresh packet.", isError: true)
-            }
+            await executeReadOnlyBladeAction(action, packet: packet)
         default:
             setBanner("Unsupported action hook '\(action.hook)' on '\(action.label)'.", isError: true)
         }
@@ -423,6 +415,111 @@ final class UniversalReviewModel {
             return nil
         }
         return (cgImage.width, cgImage.height, cgImage)
+    }
+
+    func executeReadOnlyBladeAction(_ action: BladeActionDescriptor, packet: ReviewPacketV2) async {
+        let requestedPacketId = packet.packetId
+        let verifiedPath = verifiedLocalSourcePath(for: packet)
+        do {
+            let receipt = try await execute(
+                ReviewV2Request(
+                    op: .packet,
+                    outputId: packet.outputId,
+                    packetId: packet.packetId,
+                    path: verifiedPath,
+                    projectRoot: projectRootURL?.path,
+                    viewMode: action.hook == "render" ? activeView?.compareMode : nil,
+                    actionHook: action.hook,
+                    actionId: action.id
+                )
+            )
+            guard activePacket?.packetId == requestedPacketId else { return }
+            guard receipt.ok else {
+                let msg = receipt.message.isEmpty ? "Action '\(action.label)' failed." : receipt.message
+                lastError = msg
+                setBanner(msg, isError: true)
+                return
+            }
+            if let updated = receipt.packet,
+               let idx = packets.firstIndex(where: { $0.packetId == updated.packetId }) {
+                packets[idx] = updated
+            }
+            if action.hook == "render" {
+                guard let liveView = receipt.view else {
+                    let msg = "Action '\(action.label)' returned no rendered view IR."
+                    lastError = msg
+                    setBanner(msg, isError: true)
+                    return
+                }
+                activeView = liveView
+                await loadActiveImageIfNeeded()
+            } else if let view = receipt.view, activeView == nil {
+                activeView = view
+                await loadActiveImageIfNeeded()
+            }
+            anchors = receipt.anchors
+            decisions = receipt.decisions
+            patches = receipt.patches
+            scars = receipt.scars
+            let detail = receipt.message.isEmpty
+                ? "Executed \(action.hook) action '\(action.label)'."
+                : receipt.message
+            setBanner(detail, isError: false)
+        } catch {
+            guard activePacket?.packetId == requestedPacketId else { return }
+            let msg = "Action '\(action.label)' failed: \(Self.formatError(error))"
+            lastError = msg
+            setBanner(msg, isError: true)
+        }
+    }
+
+    private func verifiedLocalSourcePath(for packet: ReviewPacketV2) -> String? {
+        sourcePathsByOutputId[packet.outputId].flatMap { candidate in
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir) else { return nil }
+            if isDir.boolValue { return candidate }
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: candidate)) else { return nil }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return digest == packet.sourceRef.digest ? candidate : nil
+        }
+    }
+
+    /// Computes the rendered aspect-fit rectangle of `imageSize` inside `containerSize`.
+    static func fittedImageRect(imageSize: CGSize, in containerSize: CGSize) -> CGRect {
+        guard imageSize.width.isFinite, imageSize.height.isFinite,
+              containerSize.width.isFinite, containerSize.height.isFinite,
+              imageSize.width > 0, imageSize.height > 0,
+              containerSize.width > 0, containerSize.height > 0 else {
+            return .zero
+        }
+        let scale = min(containerSize.width / imageSize.width, containerSize.height / imageSize.height)
+        let fittedWidth = imageSize.width * scale
+        let fittedHeight = imageSize.height * scale
+        return CGRect(
+            x: (containerSize.width - fittedWidth) / 2.0,
+            y: (containerSize.height - fittedHeight) / 2.0,
+            width: fittedWidth,
+            height: fittedHeight
+        )
+    }
+
+    /// Maps a normalized `0...1` overlay rect strictly into the fitted image rectangle.
+    static func overlayFrame(normalizedRect: CGRect, fittedRect: CGRect) -> CGRect {
+        CGRect(
+            x: fittedRect.origin.x + normalizedRect.origin.x * fittedRect.width,
+            y: fittedRect.origin.y + normalizedRect.origin.y * fittedRect.height,
+            width: normalizedRect.width * fittedRect.width,
+            height: normalizedRect.height * fittedRect.height
+        )
+    }
+
+    /// Converts physical pixel dimensions into SwiftUI points for true Retina `1:1` pixel display.
+    static func actualPixelPointSize(pixelWidth: Int, pixelHeight: Int, displayScale: CGFloat) -> CGSize {
+        let safeScale = (displayScale.isFinite && displayScale > 0) ? displayScale : 1.0
+        return CGSize(
+            width: CGFloat(max(0, pixelWidth)) / safeScale,
+            height: CGFloat(max(0, pixelHeight)) / safeScale
+        )
     }
 
     /// Parses normalized `@x,y,w,h` coordinates embedded in rational anchor URIs (`0...1`).
@@ -557,13 +654,7 @@ final class UniversalReviewModel {
     @discardableResult
     func loadPacketDetails(for packet: ReviewPacketV2, requestedViewMode: String? = nil) async -> Bool {
         let requestedPacketId = packet.packetId
-        // Verify persisted local source file digest before supplying it so an edited file
-        // can never masquerade under an immutable review revision; otherwise render CAS.
-        let verifiedPath: String? = sourcePathsByOutputId[packet.outputId].flatMap { candidate in
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: candidate)) else { return nil }
-            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            return digest == packet.sourceRef.digest ? candidate : nil
-        }
+        let verifiedPath = verifiedLocalSourcePath(for: packet)
         do {
             let receipt = try await execute(
                 ReviewV2Request(
@@ -983,6 +1074,7 @@ final class UniversalReviewModel {
 /// Pure declarative SwiftUI renderer for live `review-view.v1` Universal Artifact Reviewer packets
 /// backed by `review.v2` RPCs. Zero hardcoded fixtures, zero direct engine imports.
 struct UniversalReviewView: View {
+    @Environment(\.displayScale) private var displayScale
     @State private var model: UniversalReviewModel
 
     init(
@@ -1413,12 +1505,19 @@ struct UniversalReviewView: View {
                     if loadedDigest == activeDigest,
                        let decoded = UniversalReviewModel.decodeImageDimensions(from: data) {
                         let imageCanvas = ZStack(alignment: .topLeading) {
-                            Image(decorative: decoded.image, scale: 1.0)
+                            Image(decorative: decoded.image, scale: model.imageActualSize ? max(displayScale, 1.0) : 1.0)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                             GeometryReader { proxy in
+                                let fitted = UniversalReviewModel.fittedImageRect(
+                                    imageSize: CGSize(width: width, height: height),
+                                    in: proxy.size
+                                )
                                 ForEach(view.overlays) { overlay in
-                                    if let rect = UniversalReviewModel.parseNormalizedRect(fromAnchor: overlay.anchor) {
+                                    if let rect = UniversalReviewModel.parseNormalizedRect(fromAnchor: overlay.anchor),
+                                       fitted.width > 0, fitted.height > 0 {
+                                        let mapped = UniversalReviewModel.overlayFrame(normalizedRect: rect, fittedRect: fitted)
                                         let isSelected = model.selectedAnchor == overlay.anchor
                                         let color: Color = overlay.severity == "blocking" ? .red : .accentColor
                                         Button {
@@ -1433,22 +1532,21 @@ struct UniversalReviewView: View {
                                         }
                                         .buttonStyle(.plain)
                                         .help("\(overlay.label) (\(overlay.anchor))")
-                                        .frame(
-                                            width: rect.width * proxy.size.width,
-                                            height: rect.height * proxy.size.height
-                                        )
-                                        .position(
-                                            x: (rect.midX) * proxy.size.width,
-                                            y: (rect.midY) * proxy.size.height
-                                        )
+                                        .frame(width: mapped.width, height: mapped.height)
+                                        .position(x: mapped.midX, y: mapped.midY)
                                     }
                                 }
                             }
                         }
                         if model.imageActualSize {
+                            let pointSize = UniversalReviewModel.actualPixelPointSize(
+                                pixelWidth: width,
+                                pixelHeight: height,
+                                displayScale: displayScale
+                            )
                             ScrollView([.horizontal, .vertical]) {
                                 imageCanvas
-                                    .frame(width: CGFloat(width), height: CGFloat(height))
+                                    .frame(width: pointSize.width, height: pointSize.height)
                             }
                             .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.focusStageMinHeight)
                         } else {

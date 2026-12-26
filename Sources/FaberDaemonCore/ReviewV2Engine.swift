@@ -302,6 +302,19 @@ public struct ReviewV2Engine: Sendable {
         let patches = try loadPatches(outputId: packet.outputId)
         let scars = try loadScars(outputId: packet.outputId)
         var view: ReviewViewIR?
+        let requestedHook = request.actionHook?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let hook = requestedHook, !hook.isEmpty {
+            return try runReadOnlyBladeAction(
+                hook: hook,
+                actionId: request.actionId,
+                request: request,
+                packet: packet,
+                anchors: anchors,
+                decisions: decisions,
+                patches: patches,
+                scars: scars
+            )
+        }
         let wantsLiveViewMode = request.viewMode.map { !$0.isEmpty } ?? false
         if !wantsLiveViewMode, let cached = loadCachedViewIR(packet: packet) {
             view = cached
@@ -353,6 +366,175 @@ public struct ReviewV2Engine: Sendable {
             patches: patches,
             scars: scars
         )
+    }
+
+    private func runReadOnlyBladeAction(
+        hook: String,
+        actionId: String?,
+        request: ReviewV2Request,
+        packet: ReviewPacketV2,
+        anchors: [ReviewAnchorRecord],
+        decisions: [ReviewDecisionRecord],
+        patches: [ReviewPatchRecord],
+        scars: [ReviewScarRecord]
+    ) throws -> ReviewV2Receipt {
+        guard hook == "inspect" || hook == "render" || hook == "match" else {
+            return .failure("invalidRequest", "Unsupported read-only blade actionHook '\(hook)'.")
+        }
+        let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+        let isBundle = packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
+        var stagedTempDir: URL?
+        defer {
+            if let stagedTempDir { try? FileManager.default.removeItem(at: stagedTempDir) }
+        }
+        let sourceURL: URL
+        if let rawPath = request.path, !rawPath.isEmpty {
+            guard rawPath.hasPrefix("/"), !rawPath.utf8.contains(0) else {
+                return .failure("invalidRequest", "Blade action '\(hook)' requires an absolute local path.")
+            }
+            let candidate = URL(fileURLWithPath: rawPath).standardizedFileURL
+            guard FileManager.default.fileExists(atPath: candidate.path) else {
+                return .failure("gap", "Source artifact no longer exists at \(candidate.lastPathComponent).")
+            }
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir)
+            if !isDir.boolValue {
+                let diskBytes = try Data(contentsOf: candidate)
+                let diskDigest = ArtifactStore.sha256(diskBytes)
+                guard diskDigest == packet.sourceRef.digest else {
+                    return .failure("conflict", "Source file digest changed on disk; re-open the artifact before running '\(hook)'.")
+                }
+            }
+            sourceURL = candidate
+        } else if !isBundle,
+                  let staged = stageCASBlobWithOriginalExtension(
+                    digest: packet.sourceRef.digest,
+                    sourceTitle: packet.sourceTitle,
+                    mediaType: packet.sourceRef.mediaType
+                  ) {
+            stagedTempDir = staged.tempDir
+            sourceURL = staged.fileURL
+        } else {
+            return .failure("gap", "Source artifact is unavailable locally for live '\(hook)' execution.")
+        }
+
+        guard let (blade, mediaType, entryMode, singleBinding) = resolveBlade(
+            requestedId: packet.bladeId,
+            artifactURL: sourceURL,
+            projectRoot: projectRoot
+        ), blade.trusted, singleBinding else {
+            return .failure("gap", "No unique trusted blade '\(packet.bladeId)' is available for '\(hook)'.")
+        }
+
+        var isDir: ObjCBool = false
+        FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir)
+        var magicOK = true
+        if !isDir.boolValue {
+            let head: Data
+            if let fh = try? FileHandle(forReadingFrom: sourceURL) {
+                head = (try? fh.read(upToCount: 4096)) ?? Data()
+                try? fh.close()
+            } else {
+                head = Data()
+            }
+            if let deniedReason = Self.checkMagicGate(header: head, mediaType: mediaType, trusted: blade.trusted) {
+                magicOK = false
+                _ = registry.evaluateAdmission(blade: blade, entryMode: entryMode, singleBinding: singleBinding, magicOK: false)
+                return .failure("denied", deniedReason)
+            }
+        }
+
+        let label = actionId ?? hook
+        switch hook {
+        case "match":
+            var params: [String: JSONValue] = ["path": .string(sourceURL.path)]
+            if let actionId, !actionId.isEmpty { params["actionId"] = .string(actionId) }
+            let matchRaw = try registry.admitAndInvoke(
+                blade: blade,
+                entryMode: entryMode,
+                method: "match",
+                params: params,
+                singleBinding: singleBinding,
+                magicOK: magicOK
+            )
+            let matched = (matchRaw["matches"].flatMap { if case .bool(let b) = $0 { return b }; return nil }) ?? false
+            let confidence = Self.int(matchRaw["confidence"]) ?? 0
+            let matchedType = Self.str(matchRaw["mediaType"]) ?? mediaType
+            guard matched else {
+                return .failure("gap", "Blade '\(blade.manifest.id)' did not match '\(packet.sourceTitle ?? packet.packetId)' during '\(label)'.")
+            }
+            return ReviewV2Receipt(
+                message: "Matched \(blade.manifest.id) (\(matchedType), confidence=\(confidence)) via \(label).",
+                packet: packet,
+                view: loadCachedViewIR(packet: packet),
+                anchors: anchors,
+                decisions: decisions,
+                patches: patches,
+                scars: scars
+            )
+        case "inspect":
+            var params: [String: JSONValue] = ["sourcePath": .string(sourceURL.path)]
+            if let actionId, !actionId.isEmpty { params["actionId"] = .string(actionId) }
+            let inspRaw = try registry.admitAndInvoke(
+                blade: blade,
+                entryMode: entryMode,
+                method: "inspect",
+                params: params,
+                singleBinding: singleBinding,
+                magicOK: magicOK
+            )
+            let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
+            let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
+            let parsedFindings = Self.parseFindings(inspRaw["findings"])
+            let blockingCount = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
+            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity != "blocking" }.count
+            let liveReceipt = ReviewCheckReceiptV2(
+                source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
+                status: status,
+                blocking: blockingCount,
+                advisory: advisoryCount,
+                digest: Self.str(inspRaw["digest"]) ?? packet.sourceRef.digest,
+                summary: Self.str(inspRaw["summary"]),
+                findings: parsedFindings.capped,
+                truncated: parsedFindings.truncated ? true : nil
+            )
+            var updatedPacket = packet
+            updatedPacket.checkReceipts = [liveReceipt]
+            return ReviewV2Receipt(
+                message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).",
+                packet: updatedPacket,
+                view: loadCachedViewIR(packet: packet),
+                anchors: anchors,
+                decisions: decisions,
+                patches: patches,
+                scars: scars
+            )
+        case "render":
+            var liveView = try renderView(
+                blade: blade,
+                packet: packet,
+                sourceURL: sourceURL,
+                viewMode: request.viewMode,
+                actionId: actionId,
+                entryMode: entryMode,
+                singleBinding: singleBinding,
+                magicOK: magicOK
+            )
+            if let title = packet.sourceTitle, !title.isEmpty {
+                liveView.title = title
+            }
+            return ReviewV2Receipt(
+                message: "Re-rendered '\(packet.sourceTitle ?? packet.packetId)' via \(label).",
+                packet: packet,
+                view: liveView,
+                anchors: anchors,
+                decisions: decisions,
+                patches: patches,
+                scars: scars
+            )
+        default:
+            return .failure("invalidRequest", "Unsupported read-only blade actionHook '\(hook)'.")
+        }
     }
 
     private func getContext(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
@@ -1110,6 +1292,7 @@ public struct ReviewV2Engine: Sendable {
         packet: ReviewPacketV2,
         sourceURL: URL,
         viewMode: String?,
+        actionId: String? = nil,
         entryMode: UInt64 = 1,
         singleBinding: Bool = true,
         magicOK: Bool = true
@@ -1119,6 +1302,7 @@ public struct ReviewV2Engine: Sendable {
             "packet": try JSONValue(encoding: packet),
         ]
         if let vm = viewMode { params["viewMode"] = .string(vm) }
+        if let actionId, !actionId.isEmpty { params["actionId"] = .string(actionId) }
         let raw = try registry.admitAndInvoke(
             blade: blade,
             entryMode: entryMode,

@@ -83,7 +83,7 @@ public enum IconStudioCLI {
                 "sourceFormat": result.sourceFormat,
                 "baseDigest": result.baseDigest,
                 "candidateDigest": result.candidateDigest,
-                "forwardPatch": ["afterText": result.afterText],
+                "forwardPatch": ["afterText": result.afterText, "fullText": result.afterText],
                 "inversePatch": ["beforeText": result.beforeText],
                 "previewSummary": result.summary,
             ]

@@ -451,4 +451,88 @@ struct UniversalReviewModelTests {
         #expect(attempt2?.operationId == opId1)
         #expect(attempt2?.patchParams?["scale"] == .number(0.8))
     }
+
+    @MainActor
+    @Test("Wave F1 P0: inspect/render/match actions pass actionHook/actionId and image overlay mapping handles letterboxing & Retina 1:1")
+    func readOnlyActionDispatchAndFittedOverlayGeometry() async {
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_f1",
+            outputId: "out_f1",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "faber.ui-visual",
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "a", count: 64), mediaType: "image/png", bytes: 12),
+            sourceTitle: "capture.png"
+        )
+        let updatedView = ReviewViewIR(
+            bladeId: "faber.ui-visual",
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            surface: "image",
+            compareMode: "side-by-side",
+            title: "capture.png",
+            subtitle: "live-render-ok",
+            items: []
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .open:
+                return ReviewV2Receipt(packet: pkt, view: updatedView)
+            case .packet where req.actionHook == "inspect":
+                return ReviewV2Receipt(message: "Inspected via ui.inspect: PASS (0 blocking, 0 advisory).", packet: pkt)
+            case .packet where req.actionHook == "render":
+                return ReviewV2Receipt(message: "Re-rendered 'capture.png' via ui.compare.", packet: pkt, view: updatedView)
+            case .packet where req.actionHook == "match":
+                return .failure("gap", "No unique trusted blade matched.")
+            default:
+                return ReviewV2Receipt(packet: pkt, view: updatedView)
+            }
+        }
+        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("f1-store-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let model = UniversalReviewModel(transport: bridge, sourcePathsStoreURL: storeURL)
+        await model.openArtifact(at: FileManager.default.temporaryDirectory.appendingPathComponent("capture.png"))
+        bridge.calls.removeAll()
+
+        await model.triggerAction(BladeActionDescriptor(id: "ui.inspect", label: "Inspect", hook: "inspect"))
+        #expect(bridge.calls.last?.actionHook == "inspect")
+        #expect(bridge.calls.last?.actionId == "ui.inspect")
+        #expect(model.statusIsError == false)
+        #expect(model.statusBanner?.contains("Inspected via ui.inspect") == true)
+
+        await model.triggerAction(BladeActionDescriptor(id: "ui.compare", label: "Compare", hook: "render"))
+        #expect(bridge.calls.last?.actionHook == "render")
+        #expect(bridge.calls.last?.actionId == "ui.compare")
+        #expect(model.activeView?.subtitle == "live-render-ok")
+
+        await model.triggerAction(BladeActionDescriptor(id: "ui.match", label: "Match", hook: "match"))
+        #expect(bridge.calls.last?.actionHook == "match")
+        #expect(model.statusIsError == true)
+        #expect(model.statusBanner?.contains("No unique trusted blade") == true)
+
+        // Fitted-rect letterbox mapping for square 100x100 inside 800x400 container -> centered x=200, w=400, h=400.
+        let fitted = UniversalReviewModel.fittedImageRect(
+            imageSize: CGSize(width: 100, height: 100),
+            in: CGSize(width: 800, height: 400)
+        )
+        #expect(abs(fitted.origin.x - 200) < 0.001)
+        #expect(abs(fitted.origin.y - 0) < 0.001)
+        #expect(abs(fitted.width - 400) < 0.001)
+        #expect(abs(fitted.height - 400) < 0.001)
+
+        let mapped = UniversalReviewModel.overlayFrame(
+            normalizedRect: CGRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25),
+            fittedRect: fitted
+        )
+        #expect(abs(mapped.origin.x - 300) < 0.001)
+        #expect(abs(mapped.origin.y - 200) < 0.001)
+        #expect(abs(mapped.width - 200) < 0.001)
+        #expect(abs(mapped.height - 100) < 0.001)
+
+        // Retina 2x display renders 1000x800 physical pixels at 500x400 points in 1:1 mode.
+        let retinaPoints = UniversalReviewModel.actualPixelPointSize(pixelWidth: 1000, pixelHeight: 800, displayScale: 2.0)
+        #expect(retinaPoints == CGSize(width: 500, height: 400))
+        let fallbackPoints = UniversalReviewModel.actualPixelPointSize(pixelWidth: 100, pixelHeight: 50, displayScale: 0)
+        #expect(fallbackPoints == CGSize(width: 100, height: 50))
+    }
 }
