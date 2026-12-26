@@ -57,26 +57,26 @@ package final class BrowserSession {
     }
 
     private let send: @Sendable (ParityRequest) async throws -> ParityReceipt
-    private var lifecycle = FaberParitySession()
+    private var lifecycle = ParityABI.SessionState()
     private var generation: UInt64 { lifecycle.generation }
     private var ownsBoard: Bool { lifecycle.owned }
     private enum Event: UInt8 { case clear, begin, finish, poll, capture, refreshed, own, join }
     private func transition(_ event: Event, _ current: UInt64? = nil) {
-        lifecycle = faber_parity_session_v1(lifecycle, event.rawValue, current ?? generation)
+        lifecycle = ParityABI.session(lifecycle, event.rawValue, current ?? generation)
     }
 
     private enum Intent: UInt8 { case submit, mode, preferences, scroll, join, mutate }
     private enum Plan: UInt8 { case ignore, local, dispatch, attach, queue }
     private func plan(_ intent: Intent, same: Bool = false, permitted: Bool = true) -> Plan {
-        Plan(rawValue: faber_parity_intent_v1(intent.rawValue, boardID != nil, isArchived,
-                                            isWorking, same, permitted)) ?? .ignore
+        Plan(rawValue: ParityABI.intent(intent.rawValue, boardID != nil, isArchived,
+                                        isWorking, same, permitted)) ?? .ignore
     }
 
     private enum Decision: UInt8 {
         case reuseID, sendDraft, confirmDraft, retryClose, closed, focus, usable, address, marker, closeReply, archive, listReply
 
         func evaluate(_ a: Bool, _ b: Bool, _ c: Bool = false, _ d: Bool = false, _ e: Bool = false) -> UInt8 {
-            faber_parity_effect_v1(rawValue, a, b, c, d, e)
+            ParityABI.effect(rawValue, a, b, c, d, e)
         }
     }
 
@@ -312,7 +312,7 @@ package final class BrowserSession {
 
     package func startPin(browser: ParityBrowser, x: Double, y: Double) {
         guard let boardID, let revision = evidence?.receipt.revision,
-              faber_parity_fence_v1(canPin, !isRefreshing, historicalEvidence == nil,
+              ParityABI.fence(canPin, !isRefreshing, historicalEvidence == nil,
                                     evidence?.frames[browser] != nil) else { return }
         focus(browser)
         pinDraft = PinDraft(boardID: boardID, browser: browser, revision: revision, x: x, y: y)
@@ -368,7 +368,7 @@ package final class BrowserSession {
         receipt.locale = note.locale
         receipt.findings = []
         let frames = await loadFrames(receipt)
-        guard faber_parity_fence_v1(current == generation, reviewedNoteID == note.id, boardID == id, !Task.isCancelled) else { return }
+        guard ParityABI.fence(current == generation, reviewedNoteID == note.id, boardID == id, !Task.isCancelled) else { return }
         historicalEvidence = Evidence(receipt: receipt, frames: frames)
     }
 
@@ -456,7 +456,7 @@ package final class BrowserSession {
             case .drop: pendingScroll = nil
             case .deliver: _ = await read(scroll.request, generation: current)
             }
-            if faber_parity_fence_v1(current == generation, pendingScroll?.target == scroll.target,
+            if ParityABI.fence(current == generation, pendingScroll?.target == scroll.target,
                                      pendingScroll?.request == scroll.request, lifecycle.working) {
                 pendingScroll = nil
             }

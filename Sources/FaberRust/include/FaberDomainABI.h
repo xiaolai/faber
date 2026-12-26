@@ -1,14 +1,65 @@
 #pragma once
+#include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+// Consolidated umbrella header (6 legacy headers grouped in Wave E).
+
+// --- BEGIN FaberRFB.h ---
+typedef struct {
+    uint32_t op, width, height, duration;
+    double x, y, endX, endY;
+    const uint8_t *text;
+    size_t length;
+} FaberRFBAction;
+// Borrowed RGBX pixels in row-major order. The stride is width * 4 bytes.
+// Copy width * height * 4 bytes before returning if the frame must be retained.
+typedef bool (*FaberRFBPixels)(void *context, uint32_t width, uint32_t height, const uint8_t *pixels);
+// Consumes a verified socket. On Darwin callers must set F_SETNOSIGPIPE first.
+bool faber_rfb_exchange_v1(int32_t fd, FaberRFBAction action, void *context, FaberRFBPixels pixels);
+
+// Structured result for external TCP / SSH-tunneled VNC/RFB endpoints (RFB 3.3 / 3.7 / 3.8).
+// status: 0=OK, 2=AuthRequired, 3=AuthFailed, 4=UnsupportedAppleDH, 5=UnsupportedVeNCrypt,
+//         6=UnsupportedOther, 7=IOError, 8=ProtocolError, 9=InvalidInput.
+typedef struct {
+    int32_t status;
+    uint8_t negotiated_auth;
+    uint8_t rfb_minor;
+    uint32_t width;
+    uint32_t height;
+    bool suggest_screen_sharing;
+} FaberRFBResult;
+
+FaberRFBResult faber_rfb_tcp_exchange_v1(
+    const uint8_t *host, size_t host_len,
+    uint16_t port,
+    const uint8_t *password, size_t password_len,
+    FaberRFBAction action,
+    void *context,
+    FaberRFBPixels pixels);
+
+size_t faber_windows_qemu_v1(const uint8_t *src, size_t len, bool hvf, uint8_t *dst, size_t capacity);
+bool faber_windows_qemu_owned_v1(const char *base, const char *command);
+bool faber_windows_account_v1(const uint8_t *user, size_t len, bool owner, bool endpoint, bool direct);
+// --- END FaberRFB.h ---
+
+// --- BEGIN FaberSharing.h ---
+uint8_t faber_desktop_v1(uint8_t event, bool bound, bool ready, bool safe);
+size_t faber_sharing_url_v1(const uint8_t *host, size_t len, int32_t port, uint8_t *dst, size_t capacity);
+typedef struct FaberSharingLease FaberSharingLease;
+FaberSharingLease *faber_sharing_begin_v1(int32_t fd);
+uint16_t faber_sharing_port_v1(const FaberSharingLease *lease);
+void faber_sharing_end_v1(FaberSharingLease *lease);
+bool faber_sharing_binding_v1(bool session, bool epoch, size_t owners, bool running, bool same_guest, bool direct);
+bool faber_sharing_authenticated_v1(const FaberSharingLease *lease);
+// --- END FaberSharing.h ---
+
+// --- BEGIN FaberWorkbench.h ---
 uint64_t faber_compare_columns_v1(void);
 uint64_t faber_posture_count_v1(void);
 uint8_t faber_compare_admit_v1(uint64_t count, uint8_t duplicate, uint8_t same_class, uint8_t cross_class);
 uint8_t faber_posture_scope_v1(uint8_t platform, uint64_t declared);
 uint8_t faber_posture_broadcast_v1(uint8_t scope, uint8_t selected, uint8_t current);
 
-#include <stdbool.h>
-#include "FaberRFB.h"
-#include "FaberSharing.h"
 // Input, activate, annotate, dismiss, status (0..4). Results: reject,
 // send, freeze, save without thawing, thaw, live status, frozen status.
 uint8_t faber_console_transition_v1(uint8_t operation, bool bound, bool frozen, bool frame_matches, bool token_matches);
@@ -48,7 +99,6 @@ uint8_t faber_sync_next_v1(uint8_t stage, bool live, bool more, bool ready);
 uint8_t faber_lifecycle_v1(uint8_t stage, bool live, bool valid, bool ok, bool restart, bool bound);
 uint8_t faber_runtime_failure_v1(bool incompatible, bool unavailable, bool desktop, bool known);
 
-#include <stddef.h>
 typedef struct {
     double x, y, width, height;
 } FaberPinRect;
@@ -257,3 +307,39 @@ uint8_t faber_workbench_switch_v1(
     bool is_self_origin,
     bool can_replace_review
 );
+// --- END FaberWorkbench.h ---
+
+// --- BEGIN FaberInteraction.h ---
+
+typedef struct {
+    uint8_t accepted, stage, next_action;
+} FaberRouteStep;
+
+FaberRouteStep faber_route_step_v1(uint8_t surface, uint8_t stage, uint8_t action);
+// --- END FaberInteraction.h ---
+
+// --- BEGIN FaberStageMock.h ---
+
+// Coarse-grained C-ABI entrypoint for the proved Rattle T2 `stage_mock` kernel (`#2973`).
+// Fail-closed: unknown `op` returns `UINT64_MAX`.
+
+typedef struct {
+    uint8_t op;
+    uint64_t a0, a1, a2, a3, a4, a5, a6, a7;
+} FaberStageMockInput;
+
+uint64_t faber_stage_mock_eval_v1(FaberStageMockInput input);
+// --- END FaberStageMock.h ---
+
+// --- BEGIN FaberConnectionMatrix.h ---
+
+// Coarse-grained C-ABI entrypoint for the proved Rattle T2 `connection_matrix` kernel (`#3074`).
+// Fail-closed: unknown `op` returns `UINT64_MAX`.
+
+typedef struct {
+    uint8_t op;
+    uint64_t a0, a1, a2, a3, a4, a5, a6, a7;
+} FaberConnectionMatrixInput;
+
+uint64_t faber_connection_matrix_eval_v1(FaberConnectionMatrixInput input);
+// --- END FaberConnectionMatrix.h ---

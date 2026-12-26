@@ -43,7 +43,7 @@ public enum ParityOp: String, CaseIterable, Codable, Sendable {
                      "mode", "width", "height", "theme", "locale", "scroll"]
         var shape = ParityShape(op: self, required: [])
         for (index, name) in names.enumerated() {
-            switch faber_parity_field_v1(tag, UInt8(index)) {
+            switch ParityABI.field(tag, UInt8(index)) {
             case 1: shape.optional.append(name)
             case 2: shape.required.append(name)
             default: break
@@ -68,12 +68,12 @@ public struct ParityShape: Codable, Equatable, Sendable {
 }
 
 public struct ParityRequest: Codable, Equatable, Sendable {
-    private static let bounds = faber_parity_bounds_v1()
-    public static let viewportWidths = Int(bounds.min_width)...Int(bounds.max_width)
-    public static let viewportHeights = Int(bounds.min_height)...Int(bounds.max_height)
+    private static let bounds = ParityABI.bounds()
+    public static let viewportWidths = Int(bounds.minWidth)...Int(bounds.maxWidth)
+    public static let viewportHeights = Int(bounds.minHeight)...Int(bounds.maxHeight)
     public static let themes: [String] = {
         var names = [String]()
-        while let name = faber_parity_theme_v1(names.count) { names.append(String(cString: name)) }
+        while let name = ParityABI.theme(names.count) { names.append(String(cString: name)) }
         return names
     }()
 
@@ -143,9 +143,9 @@ public struct ParityRequest: Codable, Equatable, Sendable {
     public static func validURL(_ value: String) -> Bool {
         let url = URLComponents(string: value)
         let scheme = url?.scheme?.lowercased()
-        return faber_parity_address_v1(value.utf8.count, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
-                                       scheme == "http" || scheme == "https", url?.host?.isEmpty == false,
-                                       url?.user == nil && url?.password == nil, url?.url != nil)
+        return ParityABI.address(value.utf8.count, value.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+                                 scheme == "http" || scheme == "https", url?.host?.isEmpty == false,
+                                 url?.user == nil && url?.password == nil, url?.url != nil)
     }
 
     public func validate() throws {
@@ -169,7 +169,7 @@ public struct ParityRequest: Codable, Equatable, Sendable {
             }
         }
         if let url, !Self.validURL(url) { throw ReviewValidationError("Enter an HTTP or HTTPS URL without credentials.") }
-        guard faber_parity_viewport_v1(width != nil, height != nil, Int64(width ?? 0), Int64(height ?? 0)) else {
+        guard ParityABI.viewport(width != nil, height != nil, Int64(width ?? 0), Int64(height ?? 0)) else {
             let widths = Self.viewportWidths
             let heights = Self.viewportHeights
             throw ReviewValidationError("Supply both CSS dimensions, width \(widths.lowerBound)–\(widths.upperBound) and height \(heights.lowerBound)–\(heights.upperBound).")
@@ -179,21 +179,21 @@ public struct ParityRequest: Codable, Equatable, Sendable {
         }
         if let locale {
             let bytes = Array(locale.utf8)
-            guard faber_parity_locale_v1(bytes, bytes.count) else {
+            guard ParityABI.locale(bytes) else {
                 throw ReviewValidationError("Use system or a locale such as en-US.")
             }
         }
-        switch faber_parity_navigation_v1(op == .navigate, url != nil, browser != nil,
-                                          width != nil || theme != nil || locale != nil) {
+        switch ParityABI.navigation(op == .navigate, url != nil, browser != nil,
+                                    width != nil || theme != nil || locale != nil) {
         case 1: throw ReviewValidationError("Supply a URL or a change of viewing conditions.")
         case 2: throw ReviewValidationError("Viewport, theme and locale apply to all three columns.")
         default: break
         }
-        if let note, !faber_parity_note_v1(note.utf8.count, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                                           note.utf8.contains(0)) {
+        if let note, !ParityABI.note(note.utf8.count, note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                                     note.utf8.contains(0)) {
             throw ReviewValidationError("Provide a note of 1–4096 bytes.")
         }
-        if !faber_parity_position_v1(x ?? 0, y ?? 0, scroll ?? 0) {
+        if !ParityABI.position(x ?? 0, y ?? 0, scroll ?? 0) {
             throw ReviewValidationError("Use normalized coordinates and scroll in the range 0–1.")
         }
     }

@@ -99,6 +99,9 @@ public struct DoctorDaemonLayer: Codable, Equatable, Sendable {
     public let staleLocks: Int
     public let artifactsDirExists: Bool
     public let warning: String?
+    public let shmFramesSent: UInt64?
+    public let shmBytesAvoidedOnSocket: UInt64?
+    public let socketFallbackFrames: UInt64?
 
     public init(
         running: Bool = false,
@@ -115,7 +118,10 @@ public struct DoctorDaemonLayer: Codable, Equatable, Sendable {
         workbenchStatePath: String? = nil,
         staleLocks: Int = 0,
         artifactsDirExists: Bool = false,
-        warning: String? = nil
+        warning: String? = nil,
+        shmFramesSent: UInt64? = nil,
+        shmBytesAvoidedOnSocket: UInt64? = nil,
+        socketFallbackFrames: UInt64? = nil
     ) {
         self.running = running
         self.mode = mode
@@ -132,6 +138,9 @@ public struct DoctorDaemonLayer: Codable, Equatable, Sendable {
         self.staleLocks = staleLocks
         self.artifactsDirExists = artifactsDirExists
         self.warning = warning
+        self.shmFramesSent = shmFramesSent
+        self.shmBytesAvoidedOnSocket = shmBytesAvoidedOnSocket
+        self.socketFallbackFrames = socketFallbackFrames
     }
 }
 

@@ -182,6 +182,7 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient, FaberCompanionHealthProviding
     func consoleOverlay(_ method: ConsoleOperation, _ request: ConsoleOverlayRequest) async throws -> ConsoleOverlayState
     func parity(_ request: ParityRequest) async throws -> ParityReceipt
     var mediaFrames: AsyncStream<MediaFrame> { get }
+    var shmConsumerStats: ShmTelemetrySnapshot { get }
     func health() async throws -> DaemonHealthStatus
     func listSessions(targetId: String?, platform: FaberPlatform?) async throws -> [DaemonSessionSummary]
     func startSession(
@@ -292,6 +293,10 @@ extension AppDaemonBridgeProtocol {
         self is AppDaemonBridge
     }
 
+    var shmConsumerStats: ShmTelemetrySnapshot {
+        ShmTelemetrySnapshot()
+    }
+
     var controlSocketExists: Bool {
         FileManager.default.fileExists(atPath: AppDaemonBridge.resolvePaths().controlURL.path)
     }
@@ -365,10 +370,12 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     var controlSocketURL: URL { daemonPaths.controlURL }
     var mediaSocketURL: URL { daemonPaths.mediaURL }
     let mediaFrames: AsyncStream<MediaFrame>
+    var shmConsumerStats: ShmTelemetrySnapshot { mediaHub.shmConsumerStats() }
 
     private let coreClient: FaberDaemonCore.FaberDaemonClient
     private let asyncClient: FaberDaemonCore.FaberDaemonAsyncClient
     private let mediaHub: MediaStreamHub
+    private let isLocalDaemonSocket: Bool
 
     func parity(_ request: ParityRequest) async throws -> ParityReceipt {
         try request.validate()
@@ -406,6 +413,8 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
     ) {
         let paths = Self.resolvePaths(controlSocketURL: controlSocketURL, mediaSocketURL: mediaSocketURL)
         self.daemonPaths = paths
+        let isLocal = paths.controlURL.isFileURL && paths.mediaURL.isFileURL && paths.rootURL.path != "/"
+        self.isLocalDaemonSocket = isLocal
         let client = FaberDaemonCore.FaberDaemonClient(paths: paths, timeout: timeout)
         self.coreClient = client
         self.asyncClient = FaberDaemonCore.FaberDaemonAsyncClient(client: client)
@@ -416,7 +425,13 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         ) { continuation in
             capturedContinuation = continuation
         }
-        self.mediaHub = MediaStreamHub(continuation: capturedContinuation!)
+        let shmConsumer = isLocal
+            ? ReviewShmFrameConsumer(
+                rootURL: paths.rootURL.appendingPathComponent("review-shm", isDirectory: true),
+                logsDirectory: paths.logsURL
+            )
+            : nil
+        self.mediaHub = MediaStreamHub(continuation: capturedContinuation!, shmConsumer: shmConsumer)
     }
 
     // MARK: - Control Channel RPCs
@@ -634,24 +649,37 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         let client = coreClient
         let socketPath = controlSocketURL.path
         let logsURL = daemonPaths.logsURL
+        let shmCapable = isLocalDaemonSocket
         let stream: MediaStream = try await Task.detached(priority: .userInitiated) {
             do {
-                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps)
+                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps,
+                                            shmCapable: shmCapable)
             } catch {
                 let mapped = Self.mapClientError(error, socketPath: socketPath)
                 Self.logRPCFailure(method: "media.subscribe", sessionId: session, error: mapped, logsDirectory: logsURL)
                 throw mapped
             }
         }.value
-        await mediaHub.attach(session: session, stream: stream, reconnect: {
+        let reconnectInline: @Sendable () throws -> MediaStream = {
             do {
-                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps, autoLaunch: false)
+                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps,
+                                            shmCapable: false, autoLaunch: false)
             } catch let transport as POSIXError {
                 throw transport
             } catch {
                 throw Self.mapClientError(error, socketPath: socketPath)
             }
-        }, disconnected: disconnected)
+        }
+        await mediaHub.attach(session: session, stream: stream, reconnect: {
+            do {
+                return try client.subscribe(session: session, codecPref: codecPref, maxFps: maxFps,
+                                            shmCapable: shmCapable, autoLaunch: false)
+            } catch let transport as POSIXError {
+                throw transport
+            } catch {
+                throw Self.mapClientError(error, socketPath: socketPath)
+            }
+        }, reconnectInline: reconnectInline, disconnected: disconnected)
         return MediaSubscribeReceipt(streamToken: "token-bound", generation: stream.generation)
     }
 

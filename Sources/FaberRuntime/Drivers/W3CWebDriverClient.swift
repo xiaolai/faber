@@ -993,7 +993,7 @@ public actor W3CWebDriverClient {
     }
 
     package func scroll(sessionId: String, fraction: Double) async throws {
-        guard faber_parity_position_v1(0, 0, fraction) else {
+        guard ParityABI.position(0, 0, fraction) else {
             throw WebBrowserIdentityError.protocolError("Expected a vertical scroll fraction between 0 and 1.")
         }
         let session = try requireOwnedSession(sessionId)
@@ -1331,7 +1331,7 @@ public actor W3CWebDriverClient {
         """
         let (raw, captured) = try await measuredPage(session, script: script, args: [])
         guard let page = try? JSONDecoder().decode(W3CParityMeasurement.self, from: JSONSerialization.data(withJSONObject: raw)),
-              !page.url.isEmpty, faber_parity_position_v1(0, 0, page.scroll) else {
+              !page.url.isEmpty, ParityABI.position(0, 0, page.scroll) else {
             throw WebBrowserIdentityError.protocolError("WebDriver returned an incomplete page measurement.")
         }
         return (page, captured)

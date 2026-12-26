@@ -166,6 +166,29 @@ for ui_dir in ("Sources/FaberApp", "Sources/FaberPluginHostUI"):
             if m := re.search(r"\b(?:CADisplayLink|NSHostingView|NSApplicationDelegate|NSWindow\w*)\b", line):
                 violations.append(f"{rel}:{n} Decision #210 forbidden UIKit/AppKit symbol '{m.group(0)}'")
 
+# 6b. Wave E C-ABI header consolidation & domain extern "C" ratchet.
+MAX_RUST_HEADERS = 7
+MAX_DOMAIN_EXTERN_C = 1034  # Ratcheted down from 1,076 after core/parity (42 fns) moved behind faber_parity_eval_v1.
+rust_headers = sorted((root / "Sources/FaberRust/include").glob("*.h"))
+if len(rust_headers) > MAX_RUST_HEADERS:
+    violations.append(
+        f"Sources/FaberRust/include has {len(rust_headers)} .h headers (max {MAX_RUST_HEADERS})"
+    )
+extern_c_pat = re.compile(r"\bpub\s+(?:unsafe\s+)?extern\s+\"C\"\s+fn\s+[A-Za-z0-9_]+", re.MULTILINE)
+domain_extern_c = 0
+for base in ("core", "runtime"):
+    for rs in sorted((root / base).rglob("src/**/*.rs")):
+        rel_parts = rs.relative_to(root).parts
+        crate_id = f"{rel_parts[0]}/{rel_parts[1]}"
+        if crate_id in ("core/ffi", "runtime/review-shm"):
+            continue
+        domain_extern_c += len(extern_c_pat.findall(rs.read_text()))
+if domain_extern_c > MAX_DOMAIN_EXTERN_C:
+    violations.append(
+        f"domain crates export {domain_extern_c} extern \"C\" fn outside core/ffi & runtime/review-shm "
+        f"(ratchet max {MAX_DOMAIN_EXTERN_C})"
+    )
+
 # 7. Anti-Toy Gate B (B1-B10).
 anti_toy_script = root / "scripts/check-anti-toy-gates.py"
 if not anti_toy_script.is_file():

@@ -147,7 +147,7 @@ enum ParityComparison {
             if let value { bytes.append(contentsOf: value.precomposedStringWithCanonicalMapping.utf8) }
             return bytes.count - start
         }
-        return faber_parity_css_v1(bytes, bytes.count, sizes, sizes.count)
+        return ParityABI.css(bytes, sizes)
     }
 
     private static func cssPixels(_ value: Double) -> String {
@@ -180,6 +180,6 @@ enum ParityComparison {
 
     private static func isControl(_ item: ParityElement) -> Bool {
         let tag = Array(item.tag.utf8)
-        return faber_parity_control_v1(tag, tag.count)
+        return ParityABI.control(tag)
     }
 }

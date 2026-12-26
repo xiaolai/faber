@@ -1,6 +1,8 @@
 import CryptoKit
+import FaberProtocol
 import FaberShm
 import Foundation
+import Synchronization
 
 public enum ReviewShmError: Error, Equatable, LocalizedError {
     case openFailed(String)
@@ -81,6 +83,32 @@ public enum Fbc2AcceptDecision: Int32, Equatable, Sendable {
     case accept = 3
 }
 
+/// Decoded 64-byte `FBC2` frame header payload carried inside `.shmRef` `FBM1` media frames.
+public struct Fbc2DecodedHeader: Equatable, Sendable {
+    public let sha256Bytes: [UInt8]
+    public let sha256Hex: String
+    public let viewEpoch: UInt64
+    public let seekEpoch: UInt64
+    public let payloadLength: UInt64
+    public let flags: UInt16
+
+    public init(
+        sha256Bytes: [UInt8],
+        sha256Hex: String,
+        viewEpoch: UInt64,
+        seekEpoch: UInt64,
+        payloadLength: UInt64,
+        flags: UInt16
+    ) {
+        self.sha256Bytes = sha256Bytes
+        self.sha256Hex = sha256Hex
+        self.viewEpoch = viewEpoch
+        self.seekEpoch = seekEpoch
+        self.payloadLength = payloadLength
+        self.flags = flags
+    }
+}
+
 /// Codec wrapping Rust Zone-1 `FBC2` 64-byte frame header rules via `FaberShm`.
 public enum Fbc2FrameCodec {
     public static let headerBytes = 64
@@ -110,6 +138,28 @@ public enum Fbc2FrameCodec {
         }
         guard rc == 0 else { throw ReviewShmError.invalidHeader(rc) }
         return Data(out)
+    }
+
+    public static func decode(_ headerBytes: Data) throws -> Fbc2DecodedHeader {
+        var header = FaberShmFbc2Header()
+        let decodeRc = headerBytes.withUnsafeBytes { raw in
+            faber_shm_fbc2_decode_v1(
+                raw.bindMemory(to: UInt8.self).baseAddress,
+                raw.count,
+                &header
+            )
+        }
+        guard decodeRc == 0 else { throw ReviewShmError.invalidHeader(decodeRc) }
+        let sha = withUnsafeBytes(of: header.artifact_sha256) { Array($0) }
+        let hex = sha.map { String(format: "%02x", $0) }.joined()
+        return Fbc2DecodedHeader(
+            sha256Bytes: sha,
+            sha256Hex: hex,
+            viewEpoch: header.view_epoch,
+            seekEpoch: header.seek_epoch,
+            payloadLength: header.payload_len,
+            flags: header.flags
+        )
     }
 
     public static func validate(
@@ -144,8 +194,9 @@ public final class ReviewShmChannel: @unchecked Sendable {
     public static var leafBytes: Int { Int(faber_shm_b3t_leaf_bytes_v1()) }
 
     public let rootURL: URL
-    private let ring: OpaquePointer
+    private let ring: OpaquePointer?
     private let cas: OpaquePointer
+    private let ringLock = Mutex(())
 
     public init(rootURL: URL) throws {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -161,14 +212,38 @@ public final class ReviewShmChannel: @unchecked Sendable {
         self.ring = createdRing
     }
 
+    /// Opens an existing `review-shm` CAS root for consumer reads without allocating a writer ring
+    /// or creating a missing directory tree.
+    public init(readOnlyRootURL: URL) throws {
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: readOnlyRootURL.path, isDirectory: &isDir),
+              isDir.boolValue,
+              FileManager.default.fileExists(
+                  atPath: readOnlyRootURL.appendingPathComponent("sha256", isDirectory: true).path,
+                  isDirectory: &isDir
+              ),
+              isDir.boolValue else {
+            throw ReviewShmError.openFailed(readOnlyRootURL.path)
+        }
+        guard let openedCas = readOnlyRootURL.path.withCString({ faber_shm_cas_open_v1($0) }) else {
+            throw ReviewShmError.openFailed(readOnlyRootURL.path)
+        }
+        self.rootURL = readOnlyRootURL
+        self.cas = openedCas
+        self.ring = nil
+    }
+
     deinit {
-        faber_shm_ring_destroy_v1(ring)
+        if let ring {
+            faber_shm_ring_destroy_v1(ring)
+        }
         faber_shm_cas_close_v1(cas)
     }
 
     @discardableResult
     public func advanceSeek(to epoch: UInt64) -> UInt64 {
-        faber_shm_ring_advance_seek_v1(ring, epoch)
+        guard let ring else { return epoch }
+        return ringLock.withLock { _ in faber_shm_ring_advance_seek_v1(ring, epoch) }
     }
 
     /// Publishes frame bytes into the immutable CAS (`.b3t` Merkle sidecar optional) and commits
@@ -204,32 +279,38 @@ public final class ReviewShmChannel: @unchecked Sendable {
             throw ReviewShmError.publishFailed(pubRc)
         }
 
-        let committedEpoch = advanceSeek(to: viewEpoch)
-        let commitRc = sha.withUnsafeBufferPointer { shaPtr in
-            faber_shm_ring_publish_frame_v1(
-                ring,
-                shaPtr.baseAddress,
-                committedEpoch,
-                fenceValue,
-                0,
-                UInt64(payload.count),
-                width,
-                height,
-                pixelFormat,
-                flags,
-                timestampNs,
-                fenceElapsedUs,
-                fenceTimeoutUs,
-                viewEpoch
-            )
+        guard let ring else {
+            throw ReviewShmError.openFailed(rootURL.path)
         }
-        guard commitRc == FABER_SHM_COMMIT_SWAP_SPARE else {
-            throw ReviewShmError.ringCommitRejected(code: commitRc)
+        let slot: FaberShmSlotSnapshot = try ringLock.withLock { _ in
+            let committedEpoch = faber_shm_ring_advance_seek_v1(ring, viewEpoch)
+            let commitRc = sha.withUnsafeBufferPointer { shaPtr in
+                faber_shm_ring_publish_frame_v1(
+                    ring,
+                    shaPtr.baseAddress,
+                    committedEpoch,
+                    fenceValue,
+                    0,
+                    UInt64(payload.count),
+                    width,
+                    height,
+                    pixelFormat,
+                    flags,
+                    timestampNs,
+                    fenceElapsedUs,
+                    fenceTimeoutUs,
+                    viewEpoch
+                )
+            }
+            guard commitRc == FABER_SHM_COMMIT_SWAP_SPARE else {
+                throw ReviewShmError.ringCommitRejected(code: commitRc)
+            }
+            var snapshot = FaberShmSlotSnapshot()
+            _ = faber_shm_ring_read_latest_v1(ring, &snapshot)
+            return snapshot
         }
 
         let hex = sha.map { String(format: "%02x", $0) }.joined()
-        var slot = FaberShmSlotSnapshot()
-        _ = faber_shm_ring_read_latest_v1(ring, &slot)
         return ReviewShmFrameRef(
             sha256Bytes: sha,
             sha256Hex: hex,
@@ -249,8 +330,9 @@ public final class ReviewShmChannel: @unchecked Sendable {
     }
 
     public func latestFrameRef() -> ReviewShmFrameRef? {
+        guard let ring else { return nil }
         var slot = FaberShmSlotSnapshot()
-        let rc = faber_shm_ring_read_latest_v1(ring, &slot)
+        let rc = ringLock.withLock { _ in faber_shm_ring_read_latest_v1(ring, &slot) }
         guard rc == 1 else { return nil }
         let sha = withUnsafeBytes(of: slot.artifact_sha256) { Array($0) }
         let hex = sha.map { String(format: "%02x", $0) }.joined()
@@ -294,15 +376,30 @@ public final class ReviewShmChannel: @unchecked Sendable {
         return Data(buffer)
     }
 
-    public func readFullFrame(ref: ReviewShmFrameRef, verifyDigest: Bool = true) throws -> Data {
-        let data = try readRange(sha256Bytes: ref.sha256Bytes, offset: ref.payloadOffset, length: ref.payloadLength)
+    public func readFullFrame(
+        sha256Bytes: [UInt8],
+        offset: UInt64 = 0,
+        length: UInt64,
+        verifyDigest: Bool = true
+    ) throws -> Data {
+        let data = try readRange(sha256Bytes: sha256Bytes, offset: offset, length: length)
         if verifyDigest {
+            let expectedHex = sha256Bytes.map { String(format: "%02x", $0) }.joined()
             let actual = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            if actual != ref.sha256Hex {
-                throw ReviewShmError.digestMismatch(expected: ref.sha256Hex, actual: actual)
+            if actual != expectedHex {
+                throw ReviewShmError.digestMismatch(expected: expectedHex, actual: actual)
             }
         }
         return data
+    }
+
+    public func readFullFrame(ref: ReviewShmFrameRef, verifyDigest: Bool = true) throws -> Data {
+        try readFullFrame(
+            sha256Bytes: ref.sha256Bytes,
+            offset: ref.payloadOffset,
+            length: ref.payloadLength,
+            verifyDigest: verifyDigest
+        )
     }
 
     public func verifyLeaf(sha256Bytes: [UInt8], leafIndex: UInt64, bytes: Data) -> Bool {
@@ -319,5 +416,152 @@ public final class ReviewShmChannel: @unchecked Sendable {
             }
         }
         return rc == 1
+    }
+}
+
+/// Resolution outcome when a local media consumer decodes an `.shmRef` `FBM1` frame.
+public enum ShmFrameResolution: Sendable {
+    case resolved(MediaFrame)
+    case droppedStaleEpoch
+    case requestInlineFallback(reason: String)
+}
+
+/// Consumer-side resolver reusing a read-only `ReviewShmChannel` handle over `<daemon>/review-shm`
+/// and tracking read/mismatch/stale-epoch/fallback telemetry.
+public final class ReviewShmFrameConsumer: @unchecked Sendable {
+    public let rootURL: URL
+    public let logsDirectory: URL?
+
+    private struct State {
+        var channel: ReviewShmChannel?
+        var shmFramesRead: UInt64 = 0
+        var shmDigestMismatches: UInt64 = 0
+        var shmStaleEpochDrops: UInt64 = 0
+        var shmMissingBlobFallbacks: UInt64 = 0
+    }
+
+    private let state = Mutex(State())
+
+    public init(rootURL: URL, logsDirectory: URL? = nil) {
+        self.rootURL = rootURL
+        self.logsDirectory = logsDirectory
+    }
+
+    public var stats: ShmTelemetrySnapshot {
+        state.withLock {
+            ShmTelemetrySnapshot(
+                shmFramesRead: $0.shmFramesRead,
+                shmDigestMismatches: $0.shmDigestMismatches,
+                shmStaleEpochDrops: $0.shmStaleEpochDrops,
+                shmMissingBlobFallbacks: $0.shmMissingBlobFallbacks
+            )
+        }
+    }
+
+    public func resolve(_ frame: MediaFrame, liveViewEpoch: UInt64) -> ShmFrameResolution {
+        guard frame.header.flags.contains(.shmRef) else {
+            return .resolved(frame)
+        }
+        let decoded: Fbc2DecodedHeader
+        do {
+            decoded = try Fbc2FrameCodec.decode(frame.payload)
+            let decision = try Fbc2FrameCodec.validate(
+                headerBytes: frame.payload,
+                expectedSha256Bytes: decoded.sha256Bytes,
+                liveViewEpoch: liveViewEpoch
+            )
+            switch decision {
+            case .accept:
+                break
+            case .rejectStaleEpoch:
+                if frame.header.generation < liveViewEpoch {
+                    state.withLock { $0.shmStaleEpochDrops &+= 1 }
+                    return .droppedStaleEpoch
+                }
+                // Current FBM1 generation carrying a mismatched FBC2 epoch is corrupt/out-of-sync;
+                // recover via inline keyframe fallback instead of stalling silently.
+                state.withLock { $0.shmDigestMismatches &+= 1 }
+                let msg = "FBC2 epoch mismatch on current FBM1 generation=\(frame.header.generation) (descriptor=\(decoded.viewEpoch), live=\(liveViewEpoch))"
+                FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+                return .requestInlineFallback(reason: msg)
+            case .rejectZeroSha, .rejectStaleRevision:
+                state.withLock { $0.shmDigestMismatches &+= 1 }
+                let msg = "FBC2 descriptor validation rejected (\(decision)) for session frame seq=\(frame.header.seq)"
+                FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+                return .requestInlineFallback(reason: msg)
+            }
+        } catch {
+            state.withLock { $0.shmDigestMismatches &+= 1 }
+            let msg = "Failed to decode FBC2 SHM descriptor: \(error.localizedDescription)"
+            FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+            return .requestInlineFallback(reason: msg)
+        }
+
+        let payloadLength = decoded.payloadLength
+        guard payloadLength > 0, payloadLength <= UInt64(MediaFrameHeader.maxPayloadSize) else {
+            state.withLock { $0.shmDigestMismatches &+= 1 }
+            let msg = "Invalid SHM descriptor payload length (\(payloadLength))."
+            FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+            return .requestInlineFallback(reason: msg)
+        }
+
+        let payload: Data
+        do {
+            let channel = try openOrReuseChannel()
+            payload = try channel.readFullFrame(
+                sha256Bytes: decoded.sha256Bytes,
+                offset: 0,
+                length: payloadLength,
+                verifyDigest: true
+            )
+        } catch let shmErr as ReviewShmError {
+            switch shmErr {
+            case .digestMismatch:
+                state.withLock { $0.shmDigestMismatches &+= 1 }
+            case .openFailed, .readFailed, .publishFailed, .ringCommitRejected, .invalidHeader:
+                state.withLock { $0.shmMissingBlobFallbacks &+= 1 }
+            }
+            let msg = "SHM CAS read fallback triggered for \(decoded.sha256Hex.prefix(12)): \(shmErr.localizedDescription)"
+            FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+            return .requestInlineFallback(reason: msg)
+        } catch {
+            state.withLock { $0.shmMissingBlobFallbacks &+= 1 }
+            let msg = "SHM CAS read fallback triggered for \(decoded.sha256Hex.prefix(12)): \(error.localizedDescription)"
+            FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+            return .requestInlineFallback(reason: msg)
+        }
+
+        do {
+            let inlineHeader = try MediaFrameHeader(
+                codec: frame.header.codec,
+                captureKind: frame.header.captureKind,
+                flags: frame.header.flags.subtracting(.shmRef),
+                sessionHash: frame.header.sessionHash,
+                generation: frame.header.generation,
+                seq: frame.header.seq,
+                ptsNs: frame.header.ptsNs,
+                width: frame.header.width,
+                height: frame.header.height,
+                payloadLen: UInt32(payload.count)
+            )
+            state.withLock { $0.shmFramesRead &+= 1 }
+            return .resolved(MediaFrame(header: inlineHeader, payload: payload))
+        } catch {
+            state.withLock { $0.shmDigestMismatches &+= 1 }
+            let msg = "Resolved SHM frame header invalid: \(error.localizedDescription)"
+            FaberErrorLog.log(level: .warn, source: .app, component: "review.shm", message: msg, directory: logsDirectory)
+            return .requestInlineFallback(reason: msg)
+        }
+    }
+
+    private func openOrReuseChannel() throws -> ReviewShmChannel {
+        try state.withLock { state in
+            if let existing = state.channel {
+                return existing
+            }
+            let opened = try ReviewShmChannel(readOnlyRootURL: rootURL)
+            state.channel = opened
+            return opened
+        }
     }
 }

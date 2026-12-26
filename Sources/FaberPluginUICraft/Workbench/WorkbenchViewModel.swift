@@ -375,6 +375,7 @@ final class WorkbenchViewModel {
         self.workbenchStateURL = workbenchStateURL ?? WorkbenchStateStore.defaultURL
         self.errorStateStore = errorStateStore
         self.healthModel = healthModel ?? HealthDoctorModel(errorStateStore: errorStateStore)
+        self.healthModel.shmConsumerStatsProvider = { resolvedDaemon.shmConsumerStats }
         if let rawSeq = userDefaults.string(forKey: Self.lastAppliedSwitchSeqKey),
            let parsedSeq = UInt64(rawSeq) {
             self.lastAppliedSwitchSeq = parsedSeq

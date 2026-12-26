@@ -22,6 +22,9 @@ public final class MediaHub: Sendable {
         var streams: [UInt64: Stream] = [:]
         var subscriptions: [String: Subscriber] = [:]
         var listeners: [Data: UnixSocket] = [:]
+        var shmFramesSent: UInt64 = 0
+        var shmBytesAvoidedOnSocket: UInt64 = 0
+        var socketFallbackFrames: UInt64 = 0
 
         mutating func removeListener(_ peer: Data) {
             listeners.removeValue(forKey: peer)?.close()
@@ -43,6 +46,67 @@ public final class MediaHub: Sendable {
         self.allowsListeners = allowsListeners
         self.logsDirectory = logsDirectory
         self.shmChannel = shmChannel
+    }
+
+    public var shmTelemetry: ShmTelemetrySnapshot {
+        state.withLock {
+            ShmTelemetrySnapshot(
+                shmFramesSent: $0.shmFramesSent,
+                shmBytesAvoidedOnSocket: $0.shmBytesAvoidedOnSocket,
+                socketFallbackFrames: $0.socketFallbackFrames
+            )
+        }
+    }
+
+    private static func makeShmDescriptorFrame(from frame: MediaFrame, ref: ReviewShmFrameRef) -> MediaFrame? {
+        guard frame.payload.count > Fbc2FrameCodec.headerBytes,
+              ref.viewEpoch == frame.header.generation,
+              ref.fenceValue == frame.header.seq,
+              ref.payloadLength == UInt64(frame.payload.count) else { return nil }
+        guard let fbc2 = try? Fbc2FrameCodec.encode(
+            sha256Bytes: ref.sha256Bytes,
+            viewEpoch: ref.viewEpoch,
+            seekEpoch: ref.seekEpoch,
+            payloadLength: ref.payloadLength,
+            flags: UInt16(frame.header.flags.rawValue)
+        ) else { return nil }
+        guard let descHeader = try? MediaFrameHeader(
+            codec: frame.header.codec,
+            captureKind: frame.header.captureKind,
+            flags: frame.header.flags.union(.shmRef),
+            sessionHash: frame.header.sessionHash,
+            generation: frame.header.generation,
+            seq: frame.header.seq,
+            ptsNs: frame.header.ptsNs,
+            width: frame.header.width,
+            height: frame.header.height,
+            payloadLen: UInt32(fbc2.count)
+        ) else { return nil }
+        return MediaFrame(header: descHeader, payload: fbc2)
+    }
+
+    private static func enqueueResolved(
+        _ subscriber: Subscriber,
+        inlineFrame: MediaFrame,
+        shmRef: ReviewShmFrameRef?,
+        descriptorFrame: MediaFrame?,
+        state: inout State
+    ) {
+        if subscriber.shmCapable,
+           let descriptor = descriptorFrame ?? shmRef.flatMap({ ref -> MediaFrame? in
+               guard ref.viewEpoch == inlineFrame.header.generation,
+                     ref.fenceValue == inlineFrame.header.seq else { return nil }
+               return makeShmDescriptorFrame(from: inlineFrame, ref: ref)
+           }) {
+            state.shmFramesSent &+= 1
+            if inlineFrame.payload.count > descriptor.payload.count {
+                state.shmBytesAvoidedOnSocket &+= UInt64(inlineFrame.payload.count - descriptor.payload.count)
+            }
+            subscriber.enqueue(descriptor)
+        } else {
+            state.socketFallbackFrames &+= 1
+            subscriber.enqueue(inlineFrame)
+        }
     }
 
     public func shmFrameRef(session: String, generation: UInt64) -> ReviewShmFrameRef? {
@@ -130,11 +194,14 @@ public final class MediaHub: Sendable {
         return state.withLock { $0.streams[hash]?.keyframe?.header.generation == generation }
     }
 
-    public func subscribe(session: String, generation: UInt64, maxFps: Int? = nil) throws -> JSONValue {
-        try subscribe(session: session, generation: generation, maxFps: maxFps, peer: nil, dedicated: true)
+    public func subscribe(session: String, generation: UInt64, maxFps: Int? = nil,
+                          shmCapable: Bool = false) throws -> JSONValue {
+        try subscribe(session: session, generation: generation, maxFps: maxFps,
+                      peer: nil, dedicated: true, shmCapable: shmCapable)
     }
 
-    func subscribe(session: String, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool) throws -> JSONValue {
+    func subscribe(session: String, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool,
+                   shmCapable: Bool = false) throws -> JSONValue {
         let hash = MediaFrameHeader.sessionHash(session)
         let token = UUID().uuidString
         return try state.withLock { state in
@@ -158,9 +225,13 @@ public final class MediaHub: Sendable {
             }
             let generation = max(generation, state.streams[hash]?.generation ?? 0)
             let subscriber = Subscriber(hash: hash, generation: generation, maxFps: maxFps,
-                                        peer: peer, dedicated: dedicated, logsDirectory: logsDirectory)
+                                        peer: peer, dedicated: dedicated,
+                                        shmCapable: shmCapable, logsDirectory: logsDirectory)
             if !dedicated, let peer, let socket = state.listeners[peer] { _ = subscriber.attach(socket) }
-            if let first = state.streams[hash]?.keyframe { subscriber.enqueue(first) }
+            if let stream = state.streams[hash], let first = stream.keyframe {
+                Self.enqueueResolved(subscriber, inlineFrame: first, shmRef: stream.shmRef,
+                                     descriptorFrame: nil, state: &state)
+            }
             state.subscriptions[token] = subscriber
             DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(Int(faber_stream_expiry_v1()))) { [weak self] in
                 self?.expireUnused(token)
@@ -188,18 +259,25 @@ public final class MediaHub: Sendable {
         } else {
             publishedShmRef = nil
         }
+        let descriptorFrame = publishedShmRef.flatMap { Self.makeShmDescriptorFrame(from: frame, ref: $0) }
         state.withLock { state in
             let previous = state.streams[header.sessionHash]
             let plan = faber_stream_publish_v1(previous != nil, header.generation, header.seq,
                 previous?.generation ?? 0, previous?.seq ?? 0, header.codec == .h264AnnexB, header.flags.contains(.keyframe))
             let keyframe: MediaFrame?
+            let effectiveShmRef: ReviewShmFrameRef?
             switch plan {
-            case 1: keyframe = previous?.keyframe
-            case 2: keyframe = frame
-            case 3: keyframe = nil
+            case 1:
+                keyframe = previous?.keyframe
+                effectiveShmRef = publishedShmRef ?? previous?.shmRef
+            case 2:
+                keyframe = frame
+                effectiveShmRef = publishedShmRef
+            case 3:
+                keyframe = nil
+                effectiveShmRef = nil
             default: return
             }
-            let effectiveShmRef = publishedShmRef ?? previous?.shmRef
             state.streams[header.sessionHash] = Stream(
                 generation: header.generation,
                 seq: header.seq,
@@ -207,7 +285,8 @@ public final class MediaHub: Sendable {
                 shmRef: effectiveShmRef
             )
             for subscriber in state.subscriptions.values where subscriber.hash == header.sessionHash {
-                subscriber.enqueue(frame)
+                Self.enqueueResolved(subscriber, inlineFrame: frame, shmRef: publishedShmRef,
+                                     descriptorFrame: descriptorFrame, state: &state)
             }
         }
     }
@@ -237,7 +316,10 @@ public final class MediaHub: Sendable {
                     let stream = state.streams[old.hash]
                     let next = old.replacement(generation: stream?.generation ?? 0)
                     old.close()
-                    if let keyframe = stream?.keyframe { next.enqueue(keyframe) }
+                    if let keyframe = stream?.keyframe {
+                        Self.enqueueResolved(next, inlineFrame: keyframe, shmRef: stream?.shmRef,
+                                             descriptorFrame: nil, state: &state)
+                    }
                     state.subscriptions[token] = next
                 }
             default: return false
@@ -294,6 +376,7 @@ private final class Subscriber: Sendable {
     let hash: UInt64
     let peer: Data?
     let dedicated: Bool
+    let shmCapable: Bool
     let logsDirectory: URL?
     private let interval: UInt64
     private let maxFps: Int?
@@ -306,9 +389,11 @@ private final class Subscriber: Sendable {
     }
     private let state: Mutex<State>
 
-    init(hash: UInt64, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool, logsDirectory: URL? = nil) {
+    init(hash: UInt64, generation: UInt64, maxFps: Int?, peer: Data?, dedicated: Bool,
+         shmCapable: Bool = false, logsDirectory: URL? = nil) {
         self.peer = peer
         self.dedicated = dedicated
+        self.shmCapable = shmCapable
         self.hash = hash
         self.logsDirectory = logsDirectory
         state = Mutex(State(generation: generation))
@@ -319,7 +404,7 @@ private final class Subscriber: Sendable {
     func replacement(generation: UInt64) -> Subscriber {
         let minimum = state.withLock { max($0.generation, generation) }
         return Subscriber(hash: hash, generation: minimum, maxFps: maxFps, peer: peer,
-                          dedicated: dedicated, logsDirectory: logsDirectory)
+                          dedicated: dedicated, shmCapable: shmCapable, logsDirectory: logsDirectory)
     }
 
     var isPending: Bool { state.withLock { $0.socket == nil } }

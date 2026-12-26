@@ -2,6 +2,35 @@ import Foundation
 
 // MARK: - Shared Daemon RPC DTOs (Protocol-level so both FaberDaemonCore and sandboxed FaberApp share them)
 
+/// Producer/consumer shared-memory CAS transport telemetry reported by `MediaHub` and `AppDaemonBridge`.
+public struct ShmTelemetrySnapshot: Codable, Equatable, Sendable {
+    public let shmFramesSent: UInt64
+    public let shmBytesAvoidedOnSocket: UInt64
+    public let socketFallbackFrames: UInt64
+    public let shmFramesRead: UInt64
+    public let shmDigestMismatches: UInt64
+    public let shmStaleEpochDrops: UInt64
+    public let shmMissingBlobFallbacks: UInt64
+
+    public init(
+        shmFramesSent: UInt64 = 0,
+        shmBytesAvoidedOnSocket: UInt64 = 0,
+        socketFallbackFrames: UInt64 = 0,
+        shmFramesRead: UInt64 = 0,
+        shmDigestMismatches: UInt64 = 0,
+        shmStaleEpochDrops: UInt64 = 0,
+        shmMissingBlobFallbacks: UInt64 = 0
+    ) {
+        self.shmFramesSent = shmFramesSent
+        self.shmBytesAvoidedOnSocket = shmBytesAvoidedOnSocket
+        self.socketFallbackFrames = socketFallbackFrames
+        self.shmFramesRead = shmFramesRead
+        self.shmDigestMismatches = shmDigestMismatches
+        self.shmStaleEpochDrops = shmStaleEpochDrops
+        self.shmMissingBlobFallbacks = shmMissingBlobFallbacks
+    }
+}
+
 public struct DaemonHealthStatus: Codable, Equatable, Sendable {
     public let pid: Int
     public let version: String
@@ -10,6 +39,7 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
     public let usedMemoryBytes: UInt64?
     public let activeHeavyVMs: Int?
     public let sessionsCount: Int?
+    public let shm: ShmTelemetrySnapshot?
 
     public init(
         pid: Int,
@@ -18,7 +48,8 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
         memoryCeilingBytes: UInt64? = nil,
         usedMemoryBytes: UInt64? = nil,
         activeHeavyVMs: Int? = nil,
-        sessionsCount: Int? = nil
+        sessionsCount: Int? = nil,
+        shm: ShmTelemetrySnapshot? = nil
     ) {
         self.pid = pid
         self.version = version
@@ -27,6 +58,7 @@ public struct DaemonHealthStatus: Codable, Equatable, Sendable {
         self.usedMemoryBytes = usedMemoryBytes
         self.activeHeavyVMs = activeHeavyVMs
         self.sessionsCount = sessionsCount
+        self.shm = shm
     }
 }
 

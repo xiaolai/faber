@@ -17,10 +17,10 @@ actor ParityEngine {
         var open: ParityRequest
         var result: ParityReceipt
         var frames: [ParityBrowser: Data] = [:]
-        var state = FaberParityBoard()
+        var state = ParityABI.BoardState()
         enum Event: UInt8 { case begin, finish, started, stopped, retryClose }
         mutating func transition(_ event: Event, _ mask: UInt8 = 0) {
-            state = faber_parity_board_v1(state, event.rawValue, mask)
+            state = ParityABI.board(state, event.rawValue, mask)
         }
 
         static func bit(_ browser: ParityBrowser) -> UInt8 {
@@ -41,7 +41,7 @@ actor ParityEngine {
     private var boards: [String: Board] = [:]
     // A duplicate open enters through a different router lane than a close
     // or refresh. Never return the previous revision during that await.
-    private var opening = FaberParityBoard()
+    private var opening = ParityABI.BoardState()
     var openIDs: [String] { Array(boards.keys) }
 
     init(ledger: SQLiteLedger, artifacts: ArtifactStore, preview: any ParityDriving = ParityPreviewDriver(),
@@ -66,9 +66,9 @@ actor ParityEngine {
             }
             return .init(boards: active + saved)
         }
-        let lane = faber_parity_lane_v1(request.op.tag)
-        let state = request.op == .open ? opening : boards[key]?.state ?? FaberParityBoard()
-        let route = faber_parity_route_v1(lane, boards[key] != nil, state.closing, state.busy)
+        let lane = ParityABI.lane(request.op.tag)
+        let state = request.op == .open ? opening : boards[key]?.state ?? ParityABI.BoardState()
+        let route = ParityABI.route(lane, boards[key] != nil, state.closing, state.busy)
         do {
             switch route {
             case 0: return .conflict("A request is in progress. Retry after it finishes.")
@@ -78,10 +78,10 @@ actor ParityEngine {
             case 4: return .conflict("Retry close to release this board.")
             default: return .conflict("Board is closed. Open a new one or read saved notes.")
             }
-            if request.op == .open { opening = faber_parity_board_v1(opening, 0, 0) }
+            if request.op == .open { opening = ParityABI.board(opening, 0, 0) }
             else { boards[key]?.transition(.begin) }
             defer {
-                if request.op == .open { opening = faber_parity_board_v1(opening, 1, 0) }
+                if request.op == .open { opening = ParityABI.board(opening, 1, 0) }
                 else { boards[key]?.transition(.finish) }
             }
             switch request.op {
@@ -89,9 +89,9 @@ actor ParityEngine {
                 let existing = boards.values.first { $0.open.operationId == request.operationId }
                 let mode = request.mode ?? .preview
                 let count = boards.values.filter { $0.result.mode == mode }.count
-                switch faber_parity_capacity_v1(UInt64(count), mode == .verify, existing != nil,
-                                                existing?.state.busy == true || existing?.state.closing == true,
-                                                existing?.open == request) {
+                switch ParityABI.capacity(UInt64(count), mode == .verify, existing != nil,
+                                          existing?.state.busy == true || existing?.state.closing == true,
+                                          existing?.open == request) {
                 case 0: break
                 case 1: return existing?.result ?? .conflict("Board not found.")
                 case 2: return .conflict("Board is busy or closing. Check its status before retrying.")
@@ -99,8 +99,8 @@ actor ParityEngine {
                 default: return .conflict("Close another \(mode.rawValue) board first. Use list to find open boards.")
                 }
                 let id = UUID().uuidString
-                let result = ParityReceipt(id: id, mode: mode, width: faber_parity_dimension_v1(false, request.width ?? 0),
-                                           height: faber_parity_dimension_v1(true, request.height ?? 0),
+                let result = ParityReceipt(id: id, mode: mode, width: ParityABI.dimension(false, request.width ?? 0),
+                                           height: ParityABI.dimension(true, request.height ?? 0),
                                            theme: request.theme ?? "system", locale: request.locale ?? "system")
                 return await refresh(id, Board(open: request, result: result), request)
             case .notes:
@@ -111,7 +111,7 @@ actor ParityEngine {
                 let current = boards[key]
                 let bytes = request.browser.flatMap { current?.frames[$0] }
                 let digest = current?.result.columns.first { $0.browser == request.browser }?.digest
-                let plan = faber_parity_frame_source_v1(request.browser != nil, current != nil,
+                let plan = ParityABI.frameSource(request.browser != nil, current != nil,
                     current?.result.revision == request.revision, bytes != nil, bytes.map(ArtifactStore.sha256) == digest)
                 switch plan {
                 case 0: return try evidence.frame(request)
@@ -156,7 +156,7 @@ actor ParityEngine {
                     action, exists: previous != nil, closing: original.state.closing,
                     other: request.browser.map { $0 != browser } ?? false, problem: previous?.problem != nil,
                     started: original.state.started & Board.bit(browser) != 0,
-                    resize: faber_parity_resize_v1(request.url != nil, mode == .verify, result.locale == original.result.locale)
+                    resize: ParityABI.resize(request.url != nil, mode == .verify, result.locale == original.result.locale)
                 )
                 if plan == .reuse {
                     columns[browser] = previous
@@ -172,7 +172,7 @@ actor ParityEngine {
             for await sample in group {
                 columns[sample.column.browser] = sample.column
                 board.frames[sample.column.browser] = sample.image
-                switch faber_parity_lifecycle_v1(sample.image != nil, action == .capture) {
+                switch ParityABI.lifecycle(sample.image != nil, action == .capture) {
                 case 1: board.transition(.started, Board.bit(sample.column.browser))
                 case 2: board.transition(.stopped, Board.bit(sample.column.browser))
                 default: break
@@ -182,8 +182,8 @@ actor ParityEngine {
         result.columns = ParityBrowser.allCases.compactMap { columns[$0] }
         let changedSettings = result.width != original.result.width || result.height != original.result.height
             || result.theme != original.result.theme || result.locale != original.result.locale
-        let publication = faber_parity_publish_v1(action == .close, result.columns.contains { $0.problem != nil },
-                                                   changedSettings, result.columns != original.result.columns)
+        let publication = ParityABI.publish(action == .close, result.columns.contains { $0.problem != nil },
+                                            changedSettings, result.columns != original.result.columns)
         if publication == 0 {
             boards[id] = nil
             return .init(id: id, mode: mode)
@@ -212,15 +212,15 @@ actor ParityEngine {
             let response = try await driver.perform(command)
             if command.action == .close { return Sample(column: column) }
             guard let surface = response,
-                  faber_parity_budget_v1(surface.png.count, JSONRPCCodec.maxPayloadSize),
+                  ParityABI.budget(surface.png.count, JSONRPCCodec.maxPayloadSize),
                   let size = ReviewEvidenceAvailability.validateDecodablePNG(surface.png),
-                  faber_parity_sample_v1(FaberParitySurface(
+                  ParityABI.sample(
                     width: Int64(surface.width), height: Int64(surface.height),
-                    expected_width: Int64(command.width), expected_height: Int64(command.height),
-                    png_width: Int64(size.width), png_height: Int64(size.height), scroll: surface.scroll,
+                    expectedWidth: Int64(command.width), expectedHeight: Int64(command.height),
+                    pngWidth: Int64(size.width), pngHeight: Int64(size.height), scroll: surface.scroll,
                     version: !surface.version.isEmpty, address: ParityRequest.validURL(surface.url),
                     budget: try surface.png.count < 5 * 1024 * 1024 || JSONEncoder().encode(surface.png).count < JSONRPCCodec.maxPayloadSize - 8192,
-                    verify: mode == .verify)) else {
+                    verify: mode == .verify) else {
                 column.problem = "No usable PNG for this viewport. Retry with a smaller viewport."
                 return Sample(column: column)
             }
@@ -248,9 +248,9 @@ extension ParityReceipt {
             let bytes = Array(digest.utf8)
             return faber_registry_digest_v1(bytes, bytes.count)
         }
-        ok = faber_parity_available_v1(columns.count, Set(columns.map(\.browser)).count, frames.count,
-                                       columns.contains { $0.problem != nil },
-                                       columns.contains { !$0.warnings.isEmpty })
+        ok = ParityABI.available(columns.count, Set(columns.map(\.browser)).count, frames.count,
+                                 columns.contains { $0.problem != nil },
+                                 columns.contains { !$0.warnings.isEmpty })
         code = ok ? "ok" : "gap"
         message = ok ? "" : "Some views are unavailable or have warnings. Check each column."
     }

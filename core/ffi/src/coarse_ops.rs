@@ -1,11 +1,25 @@
 //! Coarse-grained `#[repr(C)]` FFI operations replacing high-churn scalar micro-wrappers
 //! across optical craft policy and parity comparison/workflow boundaries.
 use faber_parity::observations::{
-    faber_parity_difference_v1, faber_parity_group_v1, faber_parity_limit_v1,
+    faber_parity_available_v1, faber_parity_budget_v1, faber_parity_control_v1,
+    faber_parity_css_v1, faber_parity_difference_v1, faber_parity_dimension_v1,
+    faber_parity_frame_source_v1, faber_parity_group_v1, faber_parity_hit_v1,
+    faber_parity_lane_v1, faber_parity_lifecycle_v1, faber_parity_limit_v1,
+    faber_parity_mark_v1, faber_parity_peer_v1, faber_parity_resize_v1,
+    faber_parity_sample_v1, Box2D, Surface,
+};
+use faber_parity::request::{
+    faber_parity_address_v1, faber_parity_bounds_v1, faber_parity_field_v1,
+    faber_parity_locale_v1, faber_parity_navigation_v1, faber_parity_note_v1,
+    faber_parity_position_v1, faber_parity_theme_v1, faber_parity_viewport_v1,
 };
 use faber_parity::{
-    faber_parity_cell_v1, faber_parity_column_v1, faber_parity_geometry_v1, faber_parity_hint_v1,
-    faber_parity_refresh_v1, faber_parity_scroll_v1, faber_parity_style_v1, faber_parity_web_v1,
+    faber_parity_board_v1, faber_parity_capacity_v1, faber_parity_cell_v1,
+    faber_parity_column_v1, faber_parity_effect_v1, faber_parity_fence_v1,
+    faber_parity_frame_v1, faber_parity_geometry_v1, faber_parity_hint_v1,
+    faber_parity_intent_v1, faber_parity_publish_v1, faber_parity_refresh_v1,
+    faber_parity_route_v1, faber_parity_scroll_v1, faber_parity_session_v1,
+    faber_parity_style_v1, faber_parity_web_v1, Board, Session,
 };
 use faber_policy::optical_rules::{faber_optical_limit_v1, faber_optical_warnings_v1};
 
@@ -162,6 +176,282 @@ pub extern "C" fn faber_parity_workflow_v2(input: FaberParityWorkflowInput) -> u
     }
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FaberParityEvalInput {
+    pub op: u8,
+    pub a0: u8,
+    pub a1: u8,
+    pub a2: u8,
+    pub b0: bool,
+    pub b1: bool,
+    pub b2: bool,
+    pub b3: bool,
+    pub b4: bool,
+    pub b5: bool,
+    pub u0: u64,
+    pub u1: u64,
+    pub i0: i64,
+    pub i1: i64,
+    pub i2: i64,
+    pub i3: i64,
+    pub i4: i64,
+    pub i5: i64,
+    pub size0: usize,
+    pub size1: usize,
+    pub size2: usize,
+    pub f0: f64,
+    pub f1: f64,
+    pub f2: f64,
+    pub ptr0: *const u8,
+    pub ptr1: *const usize,
+    pub boxes: *const Box2D,
+}
+
+impl Default for FaberParityEvalInput {
+    fn default() -> Self {
+        Self {
+            op: u8::MAX,
+            a0: 0,
+            a1: 0,
+            a2: 0,
+            b0: false,
+            b1: false,
+            b2: false,
+            b3: false,
+            b4: false,
+            b5: false,
+            u0: 0,
+            u1: 0,
+            i0: 0,
+            i1: 0,
+            i2: 0,
+            i3: 0,
+            i4: 0,
+            i5: 0,
+            size0: 0,
+            size1: 0,
+            size2: 0,
+            f0: 0.0,
+            f1: 0.0,
+            f2: 0.0,
+            ptr0: std::ptr::null(),
+            ptr1: std::ptr::null(),
+            boxes: std::ptr::null(),
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct FaberParityEvalResult {
+    pub code: u32,
+    pub a0: u8,
+    pub flag: bool,
+    pub b0: bool,
+    pub b1: bool,
+    pub b2: bool,
+    pub b3: bool,
+    pub u0: u64,
+    pub i0: i64,
+    pub i1: i64,
+    pub i2: i64,
+    pub i3: i64,
+    pub size0: usize,
+    pub cstr: *const std::ffi::c_char,
+}
+
+impl Default for FaberParityEvalResult {
+    fn default() -> Self {
+        Self {
+            code: 0,
+            a0: 0,
+            flag: false,
+            b0: false,
+            b1: false,
+            b2: false,
+            b3: false,
+            u0: 0,
+            i0: 0,
+            i1: 0,
+            i2: 0,
+            i3: 0,
+            size0: 0,
+            cstr: std::ptr::null(),
+        }
+    }
+}
+
+/// Coarse-grained entrypoint consolidating the remaining 31 `core/parity` pure-threshold
+/// and state-machine functions behind a single C-ABI symbol inside `core/ffi`.
+/// Unknown `op` fails closed with `code == u32::MAX` and `flag == false`.
+///
+/// # Safety
+/// For pointer-bearing ops (`15` locale, `23` hit, `24` control, `25` css), non-null pointers
+/// must reference initialized buffers valid for the duration of the call.
+#[no_mangle]
+pub unsafe extern "C" fn faber_parity_eval_v1(
+    input: FaberParityEvalInput,
+) -> FaberParityEvalResult {
+    let mut out = FaberParityEvalResult::default();
+    match input.op {
+        0 => {
+            out.flag = faber_parity_frame_v1(input.b0, input.b1, input.b2, input.b3, input.b4);
+        }
+        1 => {
+            out.code = faber_parity_capacity_v1(input.u0, input.b0, input.b1, input.b2, input.b3)
+                as u32;
+        }
+        2 => {
+            out.code = faber_parity_route_v1(input.a0, input.b0, input.b1, input.b2) as u32;
+        }
+        3 => {
+            out.code = faber_parity_publish_v1(input.b0, input.b1, input.b2, input.b3) as u32;
+        }
+        4 => {
+            out.code = faber_parity_intent_v1(
+                input.a0, input.b0, input.b1, input.b2, input.b3, input.b4,
+            ) as u32;
+        }
+        5 => {
+            out.flag = faber_parity_fence_v1(input.b0, input.b1, input.b2, input.b3);
+        }
+        6 => {
+            let next = faber_parity_session_v1(
+                Session {
+                    generation: input.u0,
+                    working: input.b0,
+                    polling: input.b1,
+                    capturing: input.b2,
+                    owned: input.b3,
+                },
+                input.a0,
+                input.u1,
+            );
+            out.u0 = next.generation;
+            out.b0 = next.working;
+            out.b1 = next.polling;
+            out.b2 = next.capturing;
+            out.b3 = next.owned;
+        }
+        7 => {
+            let next = faber_parity_board_v1(
+                Board {
+                    started: input.a0,
+                    closing: input.b0,
+                    busy: input.b1,
+                },
+                input.a1,
+                input.a2,
+            );
+            out.a0 = next.started;
+            out.b0 = next.closing;
+            out.b1 = next.busy;
+        }
+        8 => {
+            out.code = faber_parity_effect_v1(
+                input.a0, input.b0, input.b1, input.b2, input.b3, input.b4,
+            ) as u32;
+        }
+        9 => {
+            out.code = faber_parity_field_v1(input.a0, input.a1) as u32;
+        }
+        10 => {
+            out.code = faber_parity_navigation_v1(input.b0, input.b1, input.b2, input.b3) as u32;
+        }
+        11 => {
+            out.flag = faber_parity_address_v1(
+                input.size0, input.b0, input.b1, input.b2, input.b3, input.b4,
+            );
+        }
+        12 => {
+            let vp = faber_parity_bounds_v1();
+            out.i0 = vp.min_width;
+            out.i1 = vp.max_width;
+            out.i2 = vp.min_height;
+            out.i3 = vp.max_height;
+        }
+        13 => {
+            out.flag = faber_parity_viewport_v1(input.b0, input.b1, input.i0, input.i1);
+        }
+        14 => {
+            out.cstr = faber_parity_theme_v1(input.size0);
+        }
+        15 => {
+            out.flag = faber_parity_locale_v1(input.ptr0, input.size0);
+        }
+        16 => {
+            out.flag = faber_parity_note_v1(input.size0, input.b0, input.b1);
+        }
+        17 => {
+            out.flag = faber_parity_position_v1(input.f0, input.f1, input.f2);
+        }
+        18 => {
+            out.flag = faber_parity_available_v1(
+                input.size0, input.size1, input.size2, input.b0, input.b1,
+            );
+        }
+        19 => {
+            out.code = faber_parity_mark_v1(
+                input.b0, input.b1, input.b2, input.b3, input.b4, input.size0,
+            ) as u32;
+        }
+        20 => {
+            out.code = faber_parity_peer_v1(input.b0, input.b1, input.b2, input.size0) as u32;
+        }
+        21 => {
+            out.flag = faber_parity_budget_v1(input.size0, input.size1);
+        }
+        22 => {
+            out.flag = faber_parity_sample_v1(Surface {
+                width: input.i0,
+                height: input.i1,
+                expected_width: input.i2,
+                expected_height: input.i3,
+                png_width: input.i4,
+                png_height: input.i5,
+                scroll: input.f0,
+                version: input.b0,
+                address: input.b1,
+                budget: input.b2,
+                verify: input.b3,
+            });
+        }
+        23 => {
+            out.size0 = faber_parity_hit_v1(
+                input.boxes, input.size0, input.f0, input.f1, input.i0, input.i1,
+            );
+        }
+        24 => {
+            out.flag = faber_parity_control_v1(input.ptr0, input.size0);
+        }
+        25 => {
+            out.flag = faber_parity_css_v1(input.ptr0, input.size0, input.ptr1, input.size1);
+        }
+        26 => {
+            out.code = faber_parity_lane_v1(input.a0) as u32;
+        }
+        27 => {
+            out.code = faber_parity_lifecycle_v1(input.b0, input.b1) as u32;
+        }
+        28 => {
+            out.flag = faber_parity_resize_v1(input.b0, input.b1, input.b2);
+        }
+        29 => {
+            out.code = faber_parity_frame_source_v1(
+                input.b0, input.b1, input.b2, input.b3, input.b4,
+            ) as u32;
+        }
+        30 => {
+            out.size0 = faber_parity_dimension_v1(input.b0, input.size0);
+        }
+        _ => {
+            out.code = u32::MAX;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,5 +508,15 @@ mod tests {
             }),
             2
         );
+        let bounds = unsafe {
+            faber_parity_eval_v1(FaberParityEvalInput {
+                op: 12,
+                ..Default::default()
+            })
+        };
+        assert_eq!((bounds.i0, bounds.i1, bounds.i2, bounds.i3), (320, 2560, 240, 2160));
+        let unknown = unsafe { faber_parity_eval_v1(FaberParityEvalInput::default()) };
+        assert_eq!(unknown.code, u32::MAX);
+        assert!(!unknown.flag);
     }
 }

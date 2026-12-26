@@ -1,8 +1,7 @@
 //! Hint precedence for unambiguous DOM samples. Hosts match keys and format messages.
 /// Validate a frame before caching or displaying it. The host supplies
 /// identity and digest comparisons for the exact requested column.
-#[no_mangle]
-pub extern "C" fn faber_parity_frame_v1(
+pub fn faber_parity_frame_v1(
     ok: bool,
     board: bool,
     revision: bool,
@@ -50,8 +49,7 @@ pub fn hint(
     }
 }
 
-#[no_mangle]
-pub extern "C" fn faber_parity_hint_v1(
+pub fn faber_parity_hint_v1(
     history: bool,
     prior: bool,
     clipped: bool,
@@ -62,23 +60,19 @@ pub extern "C" fn faber_parity_hint_v1(
     hint(history, prior, clipped, missing, control, same_tag) as u32
 }
 
-#[no_mangle]
-pub extern "C" fn faber_parity_geometry_v1(spread: f64) -> bool {
+pub fn faber_parity_geometry_v1(spread: f64) -> bool {
     spread > 2.0
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_style_v1(spread: f64) -> bool {
+pub fn faber_parity_style_v1(spread: f64) -> bool {
     spread > 0.01
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_scroll_v1(distance: f64) -> bool {
+pub fn faber_parity_scroll_v1(distance: f64) -> bool {
     distance.abs() <= 0.01 + f64::EPSILON
 }
 
 /// Operations are up, matrix, down, set, inspect, act. The actor holds a
 /// session's lane until publication or compensation completes.
-#[no_mangle]
-pub extern "C" fn faber_parity_web_v1(
+pub fn faber_parity_web_v1(
     op: u8,
     known: bool,
     busy: bool,
@@ -112,8 +106,7 @@ pub extern "C" fn faber_parity_web_v1(
 }
 
 /// Skip, reject, use desktop viewport or use the explicit viewport.
-#[no_mangle]
-pub extern "C" fn faber_parity_cell_v1(selected: bool, admitted: bool, viewport: bool) -> u8 {
+pub fn faber_parity_cell_v1(selected: bool, admitted: bool, viewport: bool) -> u8 {
     match (selected, admitted, viewport) {
         (false, _, _) => 0,
         (_, false, _) => 1,
@@ -123,8 +116,7 @@ pub extern "C" fn faber_parity_cell_v1(selected: bool, admitted: bool, viewport:
 }
 
 /// Plan each browser independently, including retries after partial closure.
-#[no_mangle]
-pub extern "C" fn faber_parity_column_v1(
+pub fn faber_parity_column_v1(
     action: u8,
     exists: bool,
     closing: bool,
@@ -146,8 +138,7 @@ pub extern "C" fn faber_parity_column_v1(
     }
 }
 
-#[no_mangle]
-pub extern "C" fn faber_parity_refresh_v1(
+pub fn faber_parity_refresh_v1(
     archived: bool,
     working: bool,
     pending: bool,

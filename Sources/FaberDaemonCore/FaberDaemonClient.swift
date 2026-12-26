@@ -585,10 +585,13 @@ public struct FaberDaemonClient: Sendable {
     var mediaHandshakeTimeout: TimeInterval { max(timeout, 90) }
 
     public func subscribe(session: String, codecPref: String? = nil, maxFps: Int? = nil,
-                          autoLaunch: Bool = true) throws -> MediaStream {
+                          shmCapable: Bool = false, autoLaunch: Bool = true) throws -> MediaStream {
         var params: [String: JSONValue] = ["session": .string(session), "binding": .string("token")]
         params["codecPref"] = codecPref.map(JSONValue.string)
         params["maxFps"] = maxFps.map { .integer(Int64($0)) }
+        if shmCapable {
+            params["shmCapable"] = .bool(true)
+        }
         struct Subscription: Decodable { let streamToken: String; let generation: UInt64 }
         let ticket = try call("media.subscribe", params: .object(params), autoLaunch: autoLaunch,
                               timeout: mediaHandshakeTimeout).decode(Subscription.self)
@@ -658,6 +661,10 @@ public final class MediaStream: Sendable {
         guard frame.header.sessionHash == hash, frame.header.generation >= generation
         else { throw WireCodecError.invalidMediaHeader }
         return frame
+    }
+
+    public func setReadTimeout(_ seconds: TimeInterval) throws {
+        try socket.setTimeout(seconds)
     }
 
     public func close() { socket.close() }

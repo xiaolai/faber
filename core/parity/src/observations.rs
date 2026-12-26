@@ -2,8 +2,7 @@
 pub fn availability(full: bool, unique: bool, frames: bool, issues: bool, warnings: bool) -> bool {
     full && unique && frames && !issues && !warnings
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_available_v1(
+pub fn faber_parity_available_v1(
     columns: usize,
     browsers: usize,
     frames: usize,
@@ -18,8 +17,7 @@ pub extern "C" fn faber_parity_available_v1(
         warnings,
     )
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_mark_v1(
+pub fn faber_parity_mark_v1(
     prior: bool,
     same: bool,
     current: bool,
@@ -35,8 +33,7 @@ pub extern "C" fn faber_parity_mark_v1(
         _ => 0,
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_peer_v1(
+pub fn faber_parity_peer_v1(
     origin: bool,
     unique: bool,
     same: bool,
@@ -60,27 +57,25 @@ pub fn sample(
 ) -> bool {
     viewport && version && address && scroll && budget && pixels
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_budget_v1(bytes: usize, maximum: usize) -> bool {
+pub fn faber_parity_budget_v1(bytes: usize, maximum: usize) -> bool {
     let encoded = bytes.div_ceil(3).saturating_mul(4).saturating_add(2);
     bytes > 0 && bytes <= 8 * 1024 * 1024 && encoded < maximum.saturating_sub(8192)
 }
 #[repr(C)]
 pub struct Surface {
-    width: i64,
-    height: i64,
-    expected_width: i64,
-    expected_height: i64,
-    png_width: i64,
-    png_height: i64,
-    scroll: f64,
-    version: bool,
-    address: bool,
-    budget: bool,
-    verify: bool,
+    pub width: i64,
+    pub height: i64,
+    pub expected_width: i64,
+    pub expected_height: i64,
+    pub png_width: i64,
+    pub png_height: i64,
+    pub scroll: f64,
+    pub version: bool,
+    pub address: bool,
+    pub budget: bool,
+    pub verify: bool,
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_sample_v1(s: Surface) -> bool {
+pub fn faber_parity_sample_v1(s: Surface) -> bool {
     let expected = (s.expected_width, s.expected_height);
     sample(
         expected == (s.width, s.height),
@@ -95,15 +90,14 @@ pub extern "C" fn faber_parity_sample_v1(s: Surface) -> bool {
 }
 #[repr(C)]
 pub struct Box2D {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 /// # Safety
 /// Pointer addresses count initialized rectangles for this call only.
-#[no_mangle]
-pub unsafe extern "C" fn faber_parity_hit_v1(
+pub unsafe fn faber_parity_hit_v1(
     rects: *const Box2D,
     count: usize,
     x: f64,
@@ -134,8 +128,7 @@ pub unsafe extern "C" fn faber_parity_hit_v1(
     }
     best.0
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_limit_v1(kind: u8) -> usize {
+pub fn faber_parity_limit_v1(kind: u8) -> usize {
     match kind {
         0 => 150,
         1 => 8,
@@ -179,8 +172,7 @@ fn sparse_and_duplicate_boards_never_pass() {
 }
 
 /// 0 discard, 1 align, 2 skip ambiguous key, 3 compare.
-#[no_mangle]
-pub extern "C" fn faber_parity_group_v1(
+pub fn faber_parity_group_v1(
     digest: bool,
     warned: bool,
     url: bool,
@@ -200,8 +192,7 @@ pub extern "C" fn faber_parity_group_v1(
 }
 /// # Safety
 /// The tag points to len readable bytes.
-#[no_mangle]
-pub unsafe extern "C" fn faber_parity_control_v1(tag: *const u8, len: usize) -> bool {
+pub unsafe fn faber_parity_control_v1(tag: *const u8, len: usize) -> bool {
     if tag.is_null() || !(1..=8).contains(&len) {
         return false;
     }
@@ -216,8 +207,7 @@ pub fn style_change(distinct: bool, pixels: bool, spread: bool) -> bool {
 /// # Safety
 /// The byte buffer must contain len readable bytes. Each present UTF-8
 /// value starts with 1, each missing value with 0. Lengths include that byte.
-#[no_mangle]
-pub unsafe extern "C" fn faber_parity_css_v1(
+pub unsafe fn faber_parity_css_v1(
     data: *const u8,
     len: usize,
     sizes: *const usize,
@@ -252,8 +242,7 @@ pub unsafe extern "C" fn faber_parity_css_v1(
     rest.is_empty() && style_change(different, pixels, crate::faber_parity_style_v1(max - min))
 }
 
-#[no_mangle]
-pub extern "C" fn faber_parity_lane_v1(op: u8) -> u8 {
+pub fn faber_parity_lane_v1(op: u8) -> u8 {
     match op {
         2 | 8 | 10 => 0,
         11 => 1,
@@ -262,8 +251,7 @@ pub extern "C" fn faber_parity_lane_v1(op: u8) -> u8 {
         _ => 4,
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_lifecycle_v1(image: bool, capture: bool) -> u8 {
+pub fn faber_parity_lifecycle_v1(image: bool, capture: bool) -> u8 {
     if image {
         1
     } else if capture {
@@ -272,16 +260,13 @@ pub extern "C" fn faber_parity_lifecycle_v1(image: bool, capture: bool) -> u8 {
         2
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_resize_v1(url: bool, verify: bool, same: bool) -> bool {
+pub fn faber_parity_resize_v1(url: bool, verify: bool, same: bool) -> bool {
     !url && (verify || same)
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_difference_v1(prior: bool, changed: bool) -> bool {
+pub fn faber_parity_difference_v1(prior: bool, changed: bool) -> bool {
     !prior && changed
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_frame_source_v1(
+pub fn faber_parity_frame_source_v1(
     browser: bool,
     known: bool,
     revision: bool,
@@ -296,8 +281,7 @@ pub extern "C" fn faber_parity_frame_source_v1(
         1
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_dimension_v1(height: bool, requested: usize) -> usize {
+pub fn faber_parity_dimension_v1(height: bool, requested: usize) -> usize {
     match (requested, height) {
         (0, true) => 800,
         (0, false) => 1280,

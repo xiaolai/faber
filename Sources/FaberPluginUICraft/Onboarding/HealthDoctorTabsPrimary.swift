@@ -115,11 +115,19 @@ struct HealthDaemonTabView: View {
                         detail: "Control \(daemon.socketHealthy ? "OK" : "down") · Media \(daemon.mediaSocketHealthy ? "OK" : "down")",
                         tone: (daemon.socketHealthy && daemon.mediaSocketHealthy) ? .ready : .warning
                     )
+                    let shmConsumer = healthModel.shmConsumerStatsProvider()
+                    let shmSent = daemon.shmFramesSent ?? 0
+                    let shmAvoided = daemon.shmBytesAvoidedOnSocket ?? 0
+                    let shmActive = shmSent > 0 || shmConsumer.shmFramesRead > 0
+                    let shmMismatches = shmConsumer.shmDigestMismatches
+                    let shmHealthyNow = daemon.shmHealthy && daemon.reviewShmOrphans == 0 && shmMismatches == 0
                     metricTile(
                         title: "Shared Memory",
-                        value: daemon.shmHealthy ? "Clean" : "Attention",
-                        detail: "\(daemon.reviewShmOrphans) orphan region\(daemon.reviewShmOrphans == 1 ? "" : "s")",
-                        tone: (daemon.shmHealthy && daemon.reviewShmOrphans == 0) ? .ready : .warning
+                        value: shmActive ? (shmHealthyNow ? "SHM active" : "Attention") : (daemon.shmHealthy ? "Clean" : "Attention"),
+                        detail: shmActive
+                            ? "\(shmMismatches) mismatch\(shmMismatches == 1 ? "" : "es") · \(HealthDoctorModel.formatBytes(shmAvoided)) off-socket"
+                            : "\(daemon.reviewShmOrphans) orphan region\(daemon.reviewShmOrphans == 1 ? "" : "s")",
+                        tone: shmHealthyNow ? .ready : .warning
                     )
                     metricTile(
                         title: "Writer Lease",

@@ -481,7 +481,7 @@ extension BrowserWorkflow {
     package static func capture(_ action: ParityAction, verified: Bool, version: String, same: Bool,
                                 scroll: Double?) -> Capture {
         let known = !version.isEmpty && version.lowercased() != "unknown"
-        let position = scroll.map { faber_parity_position_v1(0, 0, $0) } ?? false
+        let position = scroll.map { ParityABI.position(0, 0, $0) } ?? false
         return Capture(rawValue: faber_driver_capture_v1(actionID(action), verified, known, same, position)) ?? .reject
     }
 

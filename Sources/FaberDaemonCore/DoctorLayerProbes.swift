@@ -289,7 +289,10 @@ public enum DoctorBundleRedactor {
                         workbenchStatePath: cleanOpt(d.workbenchStatePath),
                         staleLocks: d.staleLocks,
                         artifactsDirExists: d.artifactsDirExists,
-                        warning: cleanOpt(d.warning)
+                        warning: cleanOpt(d.warning),
+                        shmFramesSent: d.shmFramesSent,
+                        shmBytesAvoidedOnSocket: d.shmBytesAvoidedOnSocket,
+                        socketFallbackFrames: d.socketFallbackFrames
                     )
                 },
                 localVmsAndEmulators: l.localVmsAndEmulators,
@@ -789,6 +792,9 @@ extension RuntimeDoctor {
         let mediaExists = fm.fileExists(atPath: paths.mediaURL.path)
         var running = false
         var daemonVersion: String?
+        var shmFramesSent: UInt64?
+        var shmBytesAvoidedOnSocket: UInt64?
+        var socketFallbackFrames: UInt64?
         if socketExists {
             let client = FaberDaemonClient(paths: paths, timeout: 6.0)
             if let result = try? client.callResult(method: "daemon.health", params: [:], autoLaunch: false),
@@ -796,6 +802,11 @@ extension RuntimeDoctor {
                let obj = (try? JSONSerialization.jsonObject(with: result.data)) as? [String: Any] {
                 running = (obj["ok"] as? Bool) != false
                 daemonVersion = obj["version"] as? String
+                if let shm = obj["shm"] as? [String: Any] {
+                    shmFramesSent = (shm["shmFramesSent"] as? NSNumber)?.uint64Value
+                    shmBytesAvoidedOnSocket = (shm["shmBytesAvoidedOnSocket"] as? NSNumber)?.uint64Value
+                    socketFallbackFrames = (shm["socketFallbackFrames"] as? NSNumber)?.uint64Value
+                }
             }
         }
         let drift = daemonVersion.map { !$0.isEmpty && $0 != cliVersion } ?? false
@@ -832,7 +843,10 @@ extension RuntimeDoctor {
             workbenchStatePath: fm.fileExists(atPath: stateURL.path) ? stateURL.path : nil,
             staleLocks: staleLocks,
             artifactsDirExists: artifactsExists,
-            warning: warning
+            warning: warning,
+            shmFramesSent: shmFramesSent,
+            shmBytesAvoidedOnSocket: shmBytesAvoidedOnSocket,
+            socketFallbackFrames: socketFallbackFrames
         )
     }
 

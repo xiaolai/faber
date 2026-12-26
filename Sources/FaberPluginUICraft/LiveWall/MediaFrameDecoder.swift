@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import ImageIO
 
@@ -51,22 +52,34 @@ actor MediaStreamHub {
         let id: UUID
         let stream: MediaStream
         let reconnect: @Sendable () throws -> MediaStream
+        let reconnectInline: (@Sendable () throws -> MediaStream)?
         let disconnected: @MainActor @Sendable (String) -> Void
         var isReading: Bool = false
     }
 
     private let continuation: AsyncStream<MediaFrame>.Continuation
+    private let shmConsumer: ReviewShmFrameConsumer?
     private var activeStreams: [String: ActivePump] = [:]
     private var isListening = false
 
-    init(continuation: AsyncStream<MediaFrame>.Continuation) {
+    init(
+        continuation: AsyncStream<MediaFrame>.Continuation,
+        shmConsumer: ReviewShmFrameConsumer? = nil
+    ) {
         self.continuation = continuation
+        self.shmConsumer = shmConsumer
+    }
+
+    nonisolated func shmConsumerStats() -> ShmTelemetrySnapshot {
+        shmConsumer?.stats ?? ShmTelemetrySnapshot()
     }
 
     func attach(session: String, stream: MediaStream, reconnect: @escaping @Sendable () throws -> MediaStream,
+                reconnectInline: (@Sendable () throws -> MediaStream)? = nil,
                 disconnected: @escaping @MainActor @Sendable (String) -> Void) {
         let old = activeStreams[session]
         let pump = ActivePump(id: UUID(), stream: stream, reconnect: reconnect,
+                              reconnectInline: reconnectInline,
                               disconnected: disconnected, isReading: isListening)
         activeStreams[session] = pump
         old?.stream.close()
@@ -105,6 +118,7 @@ actor MediaStreamHub {
     private func replace(session: String, pump: ActivePump, with stream: MediaStream) -> Bool {
         guard shouldContinue(session: session, id: pump.id) else { return false }
         activeStreams[session] = ActivePump(id: pump.id, stream: stream, reconnect: pump.reconnect,
+                                            reconnectInline: pump.reconnectInline,
                                             disconnected: pump.disconnected, isReading: true)
         return true
     }
@@ -143,17 +157,74 @@ actor MediaStreamHub {
 
     private func spawnReader(session: String, pump: ActivePump) {
         let continuation = self.continuation
+        let consumer = self.shmConsumer
         Task.detached(priority: .userInitiated) { [weak self] in
             var stream = pump.stream
             var retries: UInt64 = 0
             var generation = stream.generation
+            var forceInline = false
             defer { stream.close() }
             while let self, await self.shouldContinue(session: session, id: pump.id) {
                 do {
-                    let frame = try stream.readFrame()
+                    let rawFrame = try stream.readFrame()
                     guard await self.shouldContinue(session: session, id: pump.id) else { return }
-                    generation = LiveWallPolicy.advance(generation, incoming: frame.header.generation)
-                    continuation.yield(frame)
+                    var resolvedFrame = rawFrame
+                    if rawFrame.header.flags.contains(.shmRef) {
+                        if forceInline {
+                            // Server ignored `shmCapable: false`; surface failure cleanly rather than looping.
+                            await self.finish(session: session, id: pump.id,
+                                              reason: "Media socket disconnected: Inline fallback stream returned an SHM descriptor.")
+                            return
+                        }
+                        let fallbackReason: String?
+                        if let consumer {
+                            let expectedEpoch = max(generation, rawFrame.header.generation)
+                            switch consumer.resolve(rawFrame, liveViewEpoch: expectedEpoch) {
+                            case .resolved(let full):
+                                resolvedFrame = full
+                                fallbackReason = nil
+                            case .droppedStaleEpoch:
+                                continue
+                            case .requestInlineFallback(let reason):
+                                fallbackReason = reason
+                            }
+                        } else {
+                            fallbackReason = "Local SHM consumer unavailable."
+                        }
+                        if let fallbackReason {
+                            // Release the current SHM slot first and switch to an inline-only replacement;
+                            // retry transient POSIX errors via `LiveWallPolicy.recovery` and surface terminal failures.
+                            forceInline = true
+                            stream.close()
+                            guard let inlineFactory = pump.reconnectInline else {
+                                await self.finish(session: session, id: pump.id,
+                                                  reason: "Media socket disconnected: \(fallbackReason)")
+                                return
+                            }
+                            do {
+                                let next = try inlineFactory()
+                                guard LiveWallPolicy.replace(current: generation, next: next.generation) else {
+                                    next.close()
+                                    await self.finish(session: session, id: pump.id,
+                                                      reason: "Media socket disconnected: The replacement media stream has an older generation.")
+                                    return
+                                }
+                                guard await self.replace(session: session, pump: pump, with: next) else {
+                                    next.close()
+                                    return
+                                }
+                                stream = next
+                                generation = next.generation
+                                retries = 0
+                                continue
+                            } catch {
+                                throw error
+                            }
+                        }
+                    }
+                    retries = 0
+                    generation = LiveWallPolicy.advance(generation, incoming: resolvedFrame.header.generation)
+                    continuation.yield(resolvedFrame)
                 } catch {
                     stream.close()
                     var failure = error
@@ -175,7 +246,12 @@ actor MediaStreamHub {
                         }
                         guard await self.shouldContinue(session: session, id: pump.id) else { return }
                         do {
-                            let next = try pump.reconnect()
+                            let next: MediaStream
+                            if forceInline, let inlineFactory = pump.reconnectInline {
+                                next = try inlineFactory()
+                            } else {
+                                next = try pump.reconnect()
+                            }
                             guard LiveWallPolicy.replace(current: generation, next: next.generation) else {
                                 next.close()
                                 await self.finish(session: session, id: pump.id,

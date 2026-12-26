@@ -13,8 +13,8 @@ package enum ParityFrames {
         guard request.op == .frame, let id = request.id, let revision = request.revision,
               let data = reply.data, let decoded = try? ReviewPNG.decodeImage(data) else { return nil }
         let matches = expectedDigest.map { $0 == decoded.png.digest } ?? true
-        return faber_parity_frame_v1(reply.ok, reply.id == id, reply.revision == revision,
-                                      !data.isEmpty, matches) ? decoded.image : nil
+        return ParityABI.frame(reply.ok, reply.id == id, reply.revision == revision,
+                               !data.isEmpty, matches) ? decoded.image : nil
     }
 
     package static func load(_ receipt: ParityReceipt, reusing previous: Cache?,

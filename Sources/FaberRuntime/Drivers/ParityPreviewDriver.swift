@@ -9,7 +9,7 @@ public actor ParityPreviewDriver {
 
     public func perform(_ command: ParityCommand) async throws -> ParitySurface? {
         if command.action == .scroll {
-            guard let fraction = command.scroll, faber_parity_position_v1(0, 0, fraction) else {
+            guard let fraction = command.scroll, ParityABI.position(0, 0, fraction) else {
                 throw WebTransportFault.unavailable("Use a normalized preview scroll position.")
             }
         }
@@ -60,7 +60,7 @@ public actor ParityPreviewDriver {
                 version: !version.isEmpty && version.lowercased() != "unknown",
                 geometry: BrowserWorkflow.evidence(width: surface.width == command.width,
                     height: surface.height == command.height, pixels: !surface.png.isEmpty)
-                    && faber_parity_position_v1(0, 0, surface.scroll)
+                    && ParityABI.position(0, 0, surface.scroll)
             )
             let warning = BrowserWorkflow.warnings(command, observed: surface.scroll).contains(.scroll)
             let delta = AdapterWorkflow.previewDelta(

@@ -33,6 +33,8 @@ public struct MediaFrameFlags: OptionSet, Hashable, Sendable {
     public init(rawValue: UInt8) { self.rawValue = rawValue }
     public static let keyframe = Self(rawValue: 0x01)
     public static let settled = Self(rawValue: 0x02)
+    /// Payload contains a 64-byte `FBC2` shared-memory CAS descriptor instead of raw media bytes.
+    public static let shmRef = Self(rawValue: 0x04)
 }
 
 /// A validated FBM1 v1 header. The magic is a literal ASCII FourCC.
@@ -41,6 +43,7 @@ public struct MediaFrameHeader: Hashable, Sendable {
     public static let magic: UInt32 = 0x46424D31
     public static let version: UInt8 = 1
     public static let byteCount = 48
+    public static let shmDescriptorByteCount = 64
     public static let maxPayloadSize = 32 * 1_024 * 1_024
 
     public let codec: MediaCodec
@@ -59,9 +62,11 @@ public struct MediaFrameHeader: Hashable, Sendable {
         sessionHash: UInt64, generation: UInt64, seq: UInt64, ptsNs: UInt64,
         width: UInt16, height: UInt16, payloadLen: UInt32
     ) throws {
-        guard width != 0, height != 0, flags.isSubset(of: [.keyframe, .settled])
+        guard width != 0, height != 0, flags.isSubset(of: [.keyframe, .settled, .shmRef])
         else { throw WireCodecError.invalidMediaHeader }
         guard payloadLen > 0 else { throw WireCodecError.invalidLength }
+        guard !flags.contains(.shmRef) || payloadLen == UInt32(Self.shmDescriptorByteCount)
+        else { throw WireCodecError.invalidMediaHeader }
         guard payloadLen <= Self.maxPayloadSize else { throw WireCodecError.payloadTooLarge }
         self.codec = codec
         self.captureKind = captureKind

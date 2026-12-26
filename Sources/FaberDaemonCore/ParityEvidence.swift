@@ -78,9 +78,9 @@ struct ParityEvidence {
         reply.code = "ok"
         reply.message = "Note saved."
         let candidate = current.columns.first { $0.browser == browser }
-        let plan = faber_parity_mark_v1(!prior.isEmpty, prior.first?[0] == hash,
-                                        revision == current.revision, frames[browser] != nil,
-                                        candidate != nil, current.notes.count)
+        let plan = ParityABI.mark(!prior.isEmpty, prior.first?[0] == hash,
+                                  revision == current.revision, frames[browser] != nil,
+                                  candidate != nil, current.notes.count)
         switch plan {
         case 1: return reply
         case 2: return .conflict("Use a new operationId for a different note.")
@@ -91,7 +91,7 @@ struct ParityEvidence {
             return .conflict("The view changed or is unavailable. Refresh and mark the new revision.")
         }
         let boxes = source.elements.map { FaberParityBox(x: $0.x, y: $0.y, w: $0.width, h: $0.height) }
-        let index = faber_parity_hit_v1(boxes, boxes.count, x, y, Int64(current.width), Int64(current.height))
+        let index = ParityABI.hit(boxes, x, y, Int64(current.width), Int64(current.height))
         let hit = source.elements.indices.contains(index) ? source.elements[index] : nil
         func matchesHit(_ element: ParityElement) -> Bool {
             element.key == hit?.key && element.tag == hit?.tag
@@ -107,8 +107,8 @@ struct ParityEvidence {
             }
             // Geometry identifies the source. A peer needs a unique key and tag on both sides.
             let matches = column.elements.filter(matchesHit)
-            switch faber_parity_peer_v1(column.browser == browser, uniqueSource,
-                                        column.url == source.url, matches.count) {
+            switch ParityABI.peer(column.browser == browser, uniqueSource,
+                                  column.url == source.url, matches.count) {
             case 1: columns[index].elements = hit.map { [$0] } ?? []
             case 2: columns[index].elements = matches
             default: columns[index].elements = []

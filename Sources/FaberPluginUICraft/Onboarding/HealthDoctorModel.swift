@@ -272,6 +272,7 @@ final class HealthDoctorModel {
 
     // Shared State (Mirrors ~/.faber/onboarding-state.json + DoctorReport v2)
     var doctorReport: DoctorReport?
+    var shmConsumerStatsProvider: () -> ShmTelemetrySnapshot = { .init() }
     var onboardingState: OnboardingState?
     var environmentScan: EnvironmentScanReport?
     var dismissedBanner: Bool = false

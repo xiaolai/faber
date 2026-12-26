@@ -1158,6 +1158,7 @@ final class DaemonRouter: Sendable {
                 "recent": try JSONValue(encoding: rolling.recent),
             ]),
             "runtimeErrors": .array(runtimeErrors.map(JSONValue.string)),
+            "shm": try JSONValue(encoding: media.shmTelemetry),
             "healthStatus": .string(hasErrors ? "FAIL" : "INVENTORY"),
             "verified": .bool(false)
         ])
@@ -1477,6 +1478,7 @@ final class DaemonRouter: Sendable {
                     let binding: Binding?
                     let codecPref: Codec?
                     let maxFps: Int?
+                    let shmCapable: Bool?
                 }
                 let preference = try value.decode(Preference.self)
                 guard faber_preview_rate_v1(Int64(preference.maxFps ?? 30)) else { throw JSONRPCError.invalid() }
@@ -1506,7 +1508,8 @@ final class DaemonRouter: Sendable {
                 }
                 let peer = DaemonServer.requestPeer
                 let subscription = try media.subscribe(session: id, generation: current.epoch, maxFps: preference.maxFps,
-                                                       peer: peer, dedicated: peer == nil || preference.binding == .token)
+                                                       peer: peer, dedicated: peer == nil || preference.binding == .token,
+                                                       shmCapable: preference.shmCapable ?? false)
                 if (isExternalRFB || Self.needsPreviewProducer(current.platform, device: current.device, remote: remoteLinux)),
                    runtime is RuntimeSessions {
                     startPreview(id)

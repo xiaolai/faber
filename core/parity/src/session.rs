@@ -1,7 +1,6 @@
 //! Synchronous state transitions. Callers serialize events and keep native
 //! browser handles, receipt payloads and frame buffers outside the machine.
-#[no_mangle]
-pub extern "C" fn faber_parity_capacity_v1(
+pub fn faber_parity_capacity_v1(
     count: u64,
     verify: bool,
     duplicate: bool,
@@ -22,8 +21,7 @@ pub extern "C" fn faber_parity_capacity_v1(
         0
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_route_v1(action: u8, exists: bool, closing: bool, busy: bool) -> u8 {
+pub fn faber_parity_route_v1(action: u8, exists: bool, closing: bool, busy: bool) -> u8 {
     if busy {
         return 0;
     }
@@ -36,8 +34,7 @@ pub extern "C" fn faber_parity_route_v1(action: u8, exists: bool, closing: bool,
         _ => 4,
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_publish_v1(
+pub fn faber_parity_publish_v1(
     close: bool,
     failed: bool,
     settings: bool,
@@ -53,8 +50,7 @@ pub extern "C" fn faber_parity_publish_v1(
         4
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_intent_v1(
+pub fn faber_parity_intent_v1(
     action: u8,
     attached: bool,
     saved: bool,
@@ -84,8 +80,7 @@ pub extern "C" fn faber_parity_intent_v1(
         _ => 2,
     }
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_fence_v1(
+pub fn faber_parity_fence_v1(
     current: bool,
     same: bool,
     good: bool,
@@ -97,15 +92,14 @@ pub extern "C" fn faber_parity_fence_v1(
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Session {
-    generation: u64,
-    working: bool,
-    polling: bool,
-    capturing: bool,
-    owned: bool,
+    pub generation: u64,
+    pub working: bool,
+    pub polling: bool,
+    pub capturing: bool,
+    pub owned: bool,
 }
 
-#[no_mangle]
-pub extern "C" fn faber_parity_session_v1(
+pub fn faber_parity_session_v1(
     mut state: Session,
     event: u8,
     generation: u64,
@@ -139,12 +133,11 @@ pub extern "C" fn faber_parity_session_v1(
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Board {
-    started: u8,
-    closing: bool,
-    busy: bool,
+    pub started: u8,
+    pub closing: bool,
+    pub busy: bool,
 }
-#[no_mangle]
-pub extern "C" fn faber_parity_board_v1(mut board: Board, event: u8, mask: u8) -> Board {
+pub fn faber_parity_board_v1(mut board: Board, event: u8, mask: u8) -> Board {
     match event {
         0 => board.busy = true,
         1 => board.busy = false,
@@ -157,8 +150,7 @@ pub extern "C" fn faber_parity_board_v1(mut board: Board, event: u8, mask: u8) -
 }
 
 // Wire tags and the input facts are documented in FaberParity.h.
-#[no_mangle]
-pub extern "C" fn faber_parity_effect_v1(
+pub fn faber_parity_effect_v1(
     event: u8,
     a: bool,
     b: bool,
