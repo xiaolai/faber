@@ -45,7 +45,10 @@ public enum FaberAppShellWiring {
             }
         }
         workbenchHost.onCoreLensChanged = { [weak shellState] lensID in
-            guard let shellState, shellState.activeLensID != lensID else { return }
+            // Do not let a delayed core-lens update dismiss an active secondary tool plugin.
+            guard let shellState,
+                  shellState.activeSecondaryPlugin(in: registry) == nil,
+                  shellState.activeLensID != lensID else { return }
             shellState.selectLens(lensID)
         }
         workbenchHost.onHostProjectChanged = { name, bundleIdentifier, projectURL, forceReload in

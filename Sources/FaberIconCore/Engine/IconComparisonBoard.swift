@@ -324,22 +324,49 @@ public enum IconComparisonBoard {
             }
         }
 
-        // Headless CoreGraphics fallbacks for SVG and PDF so standalone CLI stays AppKit-free.
+        // Prefer the host AppKit decoder when registered so SVG/PDF preserve full fidelity;
+        // otherwise fall back to pure-CoreGraphics headless decoders (rejecting blank SVGs).
+        if let fallback = fallbackImageDecoder?(standardized) {
+            return fallback
+        }
+
         let ext = standardized.pathExtension.lowercased()
         if ext == "svg",
            let svgData = try? Data(contentsOf: standardized),
-           let rasterized = try? SVGRasterizer.rasterize(data: svgData, canvasSize: 512) {
+           let rasterized = try? SVGRasterizer.rasterize(data: svgData, canvasSize: 512),
+           hasVisiblePixels(rasterized) {
             return rasterized
         }
         if ext == "pdf",
            let pdfImage = renderFirstPDFPage(from: standardized, targetSize: 512) {
             return pdfImage
         }
-
-        if let fallback = fallbackImageDecoder?(standardized) {
-            return fallback
-        }
         return nil
+    }
+
+    private static func hasVisiblePixels(_ image: CGImage) -> Bool {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return false }
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else {
+            return false
+        }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        for alphaIndex in stride(from: 3, to: buffer.count, by: 4) where buffer[alphaIndex] > 0 {
+            return true
+        }
+        return false
     }
 
     private static func renderFirstPDFPage(from url: URL, targetSize: Int) -> CGImage? {
@@ -362,13 +389,10 @@ public enum IconComparisonBoard {
             return nil
         }
         ctx.clear(CGRect(x: 0, y: 0, width: targetSize, height: targetSize))
-        let scale = min(CGFloat(targetSize) / mediaBox.width, CGFloat(targetSize) / mediaBox.height)
-        let drawW = mediaBox.width * scale
-        let drawH = mediaBox.height * scale
-        let dx = (CGFloat(targetSize) - drawW) / 2.0
-        let dy = (CGFloat(targetSize) - drawH) / 2.0
-        ctx.translateBy(x: dx - mediaBox.origin.x * scale, y: dy - mediaBox.origin.y * scale)
-        ctx.scaleBy(x: scale, y: scale)
+        let targetRect = CGRect(x: 0, y: 0, width: targetSize, height: targetSize)
+        // `getDrawingTransform` honors the page's `/Rotate` attribute (0/90/180/270).
+        let transform = page.getDrawingTransform(.mediaBox, rect: targetRect, rotate: 0, preserveAspectRatio: true)
+        ctx.concatenate(transform)
         ctx.drawPDFPage(page)
         return ctx.makeImage()
     }

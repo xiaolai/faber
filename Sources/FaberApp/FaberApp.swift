@@ -249,11 +249,11 @@ struct FaberApp: App {
                         (plugin as? any FixtureCapablePlugin)?.applyFixtureIfActive()
                     }
                 } else {
-                    switch shellState.applyLaunchEnvironment(
+                    let launchOutcome = shellState.applyLaunchEnvironment(
                         ProcessInfo.processInfo.environment,
                         registry: .shared
-                    ) {
-                    case .secondaryPlugin(let launchedPlugin):
+                    )
+                    if case .secondaryPlugin(let launchedPlugin) = launchOutcome {
                         (launchedPlugin as? any ProjectSyncPlugin)?.applyStartupPolicy(
                             hasProject: workbenchHost.projectURL != nil,
                             restoredPendingUpdate: false,
@@ -261,9 +261,10 @@ struct FaberApp: App {
                             bundleIdentifier: workbenchHost.primaryBundleIdentifier,
                             projectURL: workbenchHost.projectURL
                         )
-                    case .coreLens(let lensID):
-                        workbenchHost.selectLensID(lensID)
-                    case .none:
+                    } else {
+                        if case .coreLens(let lensID) = launchOutcome {
+                            workbenchHost.selectLensID(lensID)
+                        }
                         let snapshotPlugins = allPlugins.compactMap { $0 as? any UpdateSnapshotPlugin }
                         var restoredPlugin = false
                         for snapshotPlugin in snapshotPlugins {

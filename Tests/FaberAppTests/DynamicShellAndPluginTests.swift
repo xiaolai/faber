@@ -342,6 +342,13 @@ struct DynamicShellAndPluginTests {
         uiCraft.viewModel.activeLens = .focus
         #expect(syncState.activeLensID == "focus")
 
+        // Delayed core-lens transition must NOT displace an active secondary tool plugin.
+        let secondaryGuardState = FaberWorkspaceNavigationState(defaults: defaults)
+        FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: secondaryGuardState, registry: registry)
+        secondaryGuardState.selectLens("stage")
+        uiCraft.viewModel.activeLens = .compare
+        #expect(secondaryGuardState.activeLensID == "stage")
+
         let sceneState = FaberWorkspaceNavigationState(defaults: defaults)
         if case .secondaryPlugin(let sceneMounted) = sceneState.applyLaunchEnvironment(["FABER_UNIVERSAL_SCENE": "demo"], registry: registry) {
             #expect(sceneMounted.lensID == "artifacts")
@@ -404,7 +411,8 @@ struct DynamicShellAndPluginTests {
         let shellState = FaberWorkspaceNavigationState(defaults: defaults)
         FaberAppShellWiring.bind(workbenchHost: uiCraft, shellState: shellState, registry: registry)
 
-        // Open project while a synthetic secondary lens is active: state publication must succeed.
+        // Open project while a synthetic secondary lens is active: falls back to current core lens ("compare").
+        uiCraft.viewModel.activeLens = .compare
         shellState.selectLens("mock-tool")
         try WorkbenchStateStore.withProfileStateOverride(stateURL) {
             uiCraft.applyProjectSwitch(
@@ -424,7 +432,21 @@ struct DynamicShellAndPluginTests {
 
         let persisted = try #require(try WorkbenchStateStore.readIfPresent(from: stateURL))
         #expect(persisted.projectName == "Sync Demo")
-        #expect(WorkbenchStateStore.validLenses.contains(persisted.lens ?? ""))
+        #expect(persisted.lens == "compare")
+
+        // Supported secondary lens ("icon") persists unchanged.
+        shellState.selectLens("icon")
+        try WorkbenchStateStore.withProfileStateOverride(stateURL) {
+            uiCraft.applyProjectSwitch(
+                url: manifestURL,
+                workspace: nil,
+                lens: nil,
+                requestSeq: nil,
+                fromExternal: false
+            )
+        }
+        let persistedIcon = try #require(try WorkbenchStateStore.readIfPresent(from: stateURL))
+        #expect(persistedIcon.lens == "icon")
     }
 
     @Test("ArtifactsReviewPluginUI isolates sidebar/inspector from stale host state and resets view per project")
@@ -471,6 +493,16 @@ struct DynamicShellAndPluginTests {
         let decoded = try #require(IconComparisonBoard.decodeImage(from: svgURL))
         #expect(decoded.width == 512)
         #expect(decoded.height == 512)
+
+        // Blank unsupported SVG must be rejected rather than returning a transparent tile.
+        let blankSVG = FileManager.default.temporaryDirectory.appendingPathComponent("faber-d3-blank-\(UUID().uuidString).svg")
+        defer { try? FileManager.default.removeItem(at: blankSVG) }
+        try Data("""
+        <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+          <rect x="8" y="8" width="48" height="48" fill="not-a-color"/>
+        </svg>
+        """.utf8).write(to: blankSVG)
+        #expect(IconComparisonBoard.decodeImage(from: blankSVG) == nil)
     }
 
     @Test("FaberPluginUICraft target holds zero shell declarations; FaberApp/Shell owns both with zero UICraft imports")

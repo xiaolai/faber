@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "aec67b9ee974c93a1453109ac42135819f4103101c99f7e746b08067d0d94ae3"
+    "sha256": "e07116479578b94bc6fa3f685ab2e8d345b69ea8d799718aa7ef4e9e6ca1c8ed"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
@@ -22,7 +22,7 @@
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "role": "presentation",
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
-    "sha256": "2eaf466bc59d882cbceccc806afd4e953458af6e9af6bc316a326aa3ecc1e74c"
+    "sha256": "a4fe0e072e722f9a76cf5ceb972213288777af90ff6de4d7cae0afc036958736"
   },
   "Sources/FaberApp/Shell/FaberMainWindowView.swift": {
     "role": "presentation",
@@ -787,7 +787,7 @@
   "Sources/FaberIconCore/Engine/IconComparisonBoard.swift": {
     "reason": "Maps UUIDs and native image handles to Rust comparison plans. Serializes atomic CLI and Studio board edits and performs PNG and JSON I/O.",
     "role": "adapter",
-    "sha256": "c9f224ff311295ce2fba16e54092d17f05a29f8124349a369b6a3a9421553782"
+    "sha256": "ad5e63963d56a5d92db79192291e61ffc5968e6ed9048f6808c8ee0785d87a77"
   },
   "Sources/FaberIconCore/Engine/IconDocument.swift": {
     "reason": "Codable project header and platform labels delegate validation and plate defaults through IconPolicy.",
