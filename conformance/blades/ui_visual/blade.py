@@ -74,7 +74,7 @@ def _run_native_diff(baseline: Path, after: Path) -> Optional[Dict[str, Any]]:
         parsed = json.loads(proc.stdout)
         if not isinstance(parsed, dict):
             return {"_error": True, "detail": "faber diff returned non-object JSON."}
-        if parsed.get("ok") is False or "passed" not in parsed or (proc.returncode != 0 and parsed.get("passed") is not False):
+        if parsed.get("ok") is False or not isinstance(parsed.get("passed"), bool) or (proc.returncode != 0 and parsed.get("passed") is not False):
             msg = str(parsed.get("message") or parsed.get("error") or proc.stderr or f"faber diff exited {proc.returncode}").strip()
             return {"_error": True, "detail": msg}
         return parsed

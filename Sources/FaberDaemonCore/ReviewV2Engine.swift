@@ -314,16 +314,14 @@ public struct ReviewV2Engine: Sendable {
             let sourceURL: URL?
             if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
                 sourceURL = URL(fileURLWithPath: rawPath)
-            } else if !packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }),
-                      let casURL = try? artifacts.url(for: packet.sourceRef.digest),
-                      FileManager.default.fileExists(atPath: casURL.path) {
-                let staged = Self.stageCASBlobWithOriginalExtension(
-                    casURL: casURL,
+            } else if !packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }) {
+                let staged = stageCASBlobWithOriginalExtension(
+                    digest: packet.sourceRef.digest,
                     sourceTitle: packet.sourceTitle,
                     mediaType: packet.sourceRef.mediaType
                 )
                 stagedTempDir = staged?.tempDir
-                sourceURL = staged?.fileURL ?? casURL
+                sourceURL = staged?.fileURL
             } else {
                 sourceURL = nil
             }
@@ -1330,25 +1328,31 @@ public struct ReviewV2Engine: Sendable {
         return (parsed, parsed, false)
     }
 
-    private static func stageCASBlobWithOriginalExtension(
-        casURL: URL,
+    private func stageCASBlobWithOriginalExtension(
+        digest: String,
         sourceTitle: String?,
         mediaType: String
     ) -> (tempDir: URL, fileURL: URL)? {
+        // Read strictly via ArtifactStore.read so SHA-256 integrity, O_NOFOLLOW, and regular-file checks run;
+        // fail closed (return nil) on corruption or missing blob — never pass an unverified CAS path to a blade.
+        guard let verifiedBytes = try? artifacts.read(digest) else {
+            return nil
+        }
         let rawName = sourceTitle.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
         let sanitizedBase: String
         if !rawName.isEmpty && rawName != "." && rawName != ".." && !rawName.contains("/") && !rawName.contains("\0") {
             sanitizedBase = rawName
         } else {
-            let ext = inferredExtension(for: mediaType)
-            sanitizedBase = ext.isEmpty ? casURL.lastPathComponent : "artifact.\(ext)"
+            let ext = Self.inferredExtension(for: mediaType)
+            sanitizedBase = ext.isEmpty ? digest : "artifact.\(ext)"
         }
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("faber-cas-rerender-\(UUID().uuidString.lowercased())", isDirectory: true)
         let destURL = tempDir.appendingPathComponent(sanitizedBase, isDirectory: false)
         do {
             try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try FileManager.default.copyItem(at: casURL, to: destURL)
+            try verifiedBytes.write(to: destURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: destURL.path)
             return (tempDir, destURL)
         } catch {
             try? FileManager.default.removeItem(at: tempDir)

@@ -672,6 +672,7 @@ def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple
         except Exception as exc:
             return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)}, None
         if proc.returncode == 0:
+            expected_bin = Path(str(cmd[0])).name
             built_exe: Optional[str] = None
             for line in proc.stdout.splitlines():
                 line = line.strip()
@@ -682,12 +683,14 @@ def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Tuple
                 except ValueError:
                     continue
                 if msg.get("reason") == "compiler-artifact":
-                    target_kinds = (msg.get("target") or {}).get("kind") or []
+                    target_info = msg.get("target") or {}
+                    target_kinds = target_info.get("kind") or []
                     exe = msg.get("executable")
                     if "bin" in target_kinds and isinstance(exe, str) and exe and Path(exe).is_file():
-                        built_exe = str(Path(exe).resolve())
+                        if Path(exe).name == expected_bin or target_info.get("name") == expected_bin:
+                            built_exe = str(Path(exe).resolve())
             if not built_exe:
-                return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": "cargo succeeded but emitted no binary artifact"}, None
+                return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": f"cargo did not emit expected binary '{expected_bin}'"}, None
             return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} -> {Path(built_exe).name}"}, built_exe
         last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
     summary = " | ".join(last_err[-6:]) if last_err else "cargo build failed"

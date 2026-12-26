@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "9d7ee4dc0fdae16c8ceb71aac9fe8908f7528a405cc9fe82c92d39684f9873f1"
+    "sha256": "9e22f84ebb4084b0df6e9568371ddf2291819e95890b413b6fb6c099662fa47e"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -2207,7 +2207,7 @@
   "conformance/blades/icon_asset/blade.py": {
     "reason": "Icon & Asset blade wrapping asset_gate.py and canonical faber CLI with honest SKIPPED/python-structural-fallback reporting when CLI unavailable and relative FABER_CLI_BIN abspath safety (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "ffd06aad725ce8336d106ee6cac6d0ae40578968cca4255df23f16716360cdff"
+    "sha256": "974eefceb1efbf23958dc2207bc08796de77df98157e9f37d13dd1c09f528ff9"
   },
   "conformance/blades/media/blade.py": {
     "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
@@ -2227,7 +2227,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "24e38d764073b438f13fa7c5322b65a36661b30fd0f7cdbb59e65f5876133eb2"
+    "sha256": "de5c894b5a24ad8603ca627920fd8ea9b08ad93abac0b5c1d5f3621a9df76b92"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
@@ -2257,7 +2257,7 @@
   "conformance/blades/ui_visual/blade.py": {
     "reason": "UI & Visual blade delegating visual diff to canonical faber CLI with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "5de60c4099acfe857991a62a78f105643be8fc590a80fdcf2ae0e3d57633e15a"
+    "sha256": "39f2af1ab7f83b487bbcd6a9b3ee1f7d7b96846b51419cd27359749fe70a9189"
   },
   "conformance/blades/video_timeline/blade.py": {
     "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",

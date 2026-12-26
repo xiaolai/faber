@@ -254,14 +254,17 @@ def _run_faber_validate(target: Path) -> Optional[Dict[str, Any]]:
         return None
     if target.name not in ("faber.json", "icon.json") and target.suffix.lower() != ".icon":
         return None
-    proc = subprocess.run([faber_bin, "validate", str(target), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+    try:
+        proc = subprocess.run([faber_bin, "validate", str(target), "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
+    except Exception as exc:
+        return {"_error": True, "detail": str(exc)}
     try:
         data = json.loads(proc.stdout) if proc.stdout.strip() else None
     except json.JSONDecodeError:
         return {"_error": True, "detail": (proc.stderr or proc.stdout or f"faber validate exited {proc.returncode}").strip()}
     if not isinstance(data, dict):
         return {"_error": True, "detail": (proc.stderr or f"faber validate exited {proc.returncode} with non-object output").strip()}
-    if "valid" not in data or (proc.returncode != 0 and data.get("valid") is not False):
+    if not isinstance(data.get("valid"), bool) or (proc.returncode != 0 and data.get("valid") is not False):
         msg = str(data.get("message") or data.get("error") or proc.stderr or f"faber validate exited {proc.returncode}").strip()
         return {"_error": True, "detail": msg}
     return data
