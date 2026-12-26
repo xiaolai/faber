@@ -110,7 +110,7 @@ extension CLIParser {
             Prints the edited project JSON (or preview envelope with --preview).
             By default the source file is unchanged. Pass --write or --in-place to replace atomically.
             Operations:
-              - transform / reset / delete / move (layer UUID id or layerName)
+              - transform / reset / delete / move (faber.json: layer UUID id or layerName; .icon: layerName only)
               - layer-state (visible, glass, specular, contactShadow, translucency)
               - background (fillType: solid|gradient|material|preset|image, color, startColor, endColor, angleDegrees, gradientKind, preset, assetPath, appearance, enabled)
               - background-texture (enabled, kind, intensity, assetPath, seed, appearance)

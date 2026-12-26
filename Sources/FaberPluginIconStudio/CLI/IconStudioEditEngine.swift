@@ -521,6 +521,9 @@ public enum IconStudioEditEngine {
         }
 
         if edit.op == .layerState {
+            guard edit.platform == nil else {
+                throw IconStudioEditError.usage("'platform' is not supported on layer-state operations.")
+            }
             guard edit.visible != nil || edit.glass != nil || edit.specular != nil
                     || edit.contactShadow != nil || edit.translucency != nil else {
                 throw IconStudioEditError.usage("layer-state requires at least one of visible, glass, specular, contactShadow, or translucency.")
@@ -640,6 +643,9 @@ public enum IconStudioEditEngine {
     private static func applyToAppleManifest(_ original: AppleIconManifest, edit: EditOperation) throws -> AppleIconManifest {
         guard edit.op == .transform || edit.op == .reset || edit.op == .delete else {
             throw IconStudioEditError.usage("Operation '\(edit.op.rawValue)' is not supported directly on Apple icon.json manifests.")
+        }
+        guard edit.id == nil else {
+            throw IconStudioEditError.usage("Apple icon.json layers do not have UUIDs; select layers by 'layerName' instead of 'id'.")
         }
         var manifest = original
         // Flatten layers into deterministic index table so `faber_icon_command_v1` enforces exact bounds.

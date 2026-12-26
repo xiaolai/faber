@@ -35,6 +35,7 @@ struct PermissionsStatusReceipt: Codable, Equatable, Sendable {
     let prompted: Bool
     let accessibility: String
     let screenRecording: String
+    let preferencesDomain: String
     let bookmarksStorageKey: String
     let bookmarks: [PermissionsBookmarkStatus]
 }
@@ -54,6 +55,7 @@ struct UpdateStatusReceipt: Codable, Equatable, Sendable {
     let channel: String
     let version: String
     let build: Int
+    let metadataSource: String
     let selfUpdateEnabled: Bool
     let appcastURL: String
     let appcastSource: String
@@ -102,16 +104,82 @@ enum HostStatusCommands {
         return .update(.status(json: json))
     }
 
+    static func resolveBookmarksStore(
+        profile: FaberRuntimeProfile = .current
+    ) -> (defaults: UserDefaults, domain: String) {
+        if FaberEnvironment.isTestProcess {
+            return (FaberEnvironment.defaultUserDefaults, "test-isolated")
+        }
+        if let suite = profile.userDefaultsSuiteName {
+            if suite == Bundle.main.bundleIdentifier {
+                return (.standard, suite)
+            }
+            if let scoped = UserDefaults(suiteName: suite) {
+                return (scoped, suite)
+            }
+        }
+        if Bundle.main.bundleIdentifier == profile.bundleIdentifier {
+            return (.standard, profile.bundleIdentifier)
+        }
+        // Standalone stable CLI runs outside Faber.app's bundle ID; target the app's domain directly.
+        if let appDefaults = UserDefaults(suiteName: profile.bundleIdentifier) {
+            return (appDefaults, profile.bundleIdentifier)
+        }
+        return (FaberEnvironment.defaultUserDefaults, Bundle.main.bundleIdentifier ?? "standard")
+    }
+
+    static func resolveInstalledAppBundleInfo(
+        profile: FaberRuntimeProfile = .current,
+        executableURL: URL? = CommandLine.arguments.first.map { URL(fileURLWithPath: $0) },
+        applicationsDirectory: URL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    ) -> (info: [String: Any]?, source: String) {
+        if Bundle.main.bundleIdentifier == profile.bundleIdentifier,
+           let info = Bundle.main.infoDictionary {
+            return (info, "main-bundle")
+        }
+        var candidates: [URL] = []
+        if let executableURL {
+            var current = executableURL.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent()
+            for _ in 0..<5 {
+                if current.pathExtension == "app" {
+                    candidates.append(current.appendingPathComponent("Contents/Info.plist"))
+                    break
+                }
+                let parent = current.deletingLastPathComponent()
+                if parent == current { break }
+                current = parent
+            }
+        }
+        candidates.append(
+            applicationsDirectory
+                .appendingPathComponent("\(profile.appName).app", isDirectory: true)
+                .appendingPathComponent("Contents/Info.plist")
+        )
+        for plistURL in candidates {
+            guard FileManager.default.fileExists(atPath: plistURL.path),
+                  let data = try? Data(contentsOf: plistURL),
+                  let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+                  (plist["CFBundleIdentifier"] as? String) == profile.bundleIdentifier else {
+                continue
+            }
+            return (plist, "app-bundle")
+        }
+        return (Bundle.main.infoDictionary, "cli-fallback")
+    }
+
     static func runPermissions(
         _ verb: PermissionsVerb,
-        userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults,
+        userDefaults: UserDefaults? = nil,
+        preferencesDomain: String? = nil,
         accessibilityGranted: () -> Bool = { AXIsProcessTrusted() },
         screenRecordingGranted: () -> Bool = { CGPreflightScreenCaptureAccess() }
     ) throws -> CLIOutput {
         switch verb {
         case .status(let json):
+            let resolvedStore = userDefaults.map { ($0, preferencesDomain ?? "injected") } ?? resolveBookmarksStore()
             let receipt = buildPermissionsReceipt(
-                userDefaults: userDefaults,
+                userDefaults: resolvedStore.0,
+                preferencesDomain: resolvedStore.1,
                 accessibilityGranted: accessibilityGranted(),
                 screenRecordingGranted: screenRecordingGranted()
             )
@@ -122,6 +190,7 @@ enum HostStatusCommands {
                 "Permissions Status (read-only, no prompt):",
                 "  Accessibility:    \(receipt.accessibility)",
                 "  Screen Recording: \(receipt.screenRecording)",
+                "  Domain:           \(receipt.preferencesDomain)",
                 "  Folder Bookmarks: \(receipt.bookmarks.count)",
             ]
             for b in receipt.bookmarks {
@@ -135,6 +204,7 @@ enum HostStatusCommands {
 
     static func buildPermissionsReceipt(
         userDefaults: UserDefaults = FaberEnvironment.defaultUserDefaults,
+        preferencesDomain: String = "standard",
         accessibilityGranted: Bool,
         screenRecordingGranted: Bool
     ) -> PermissionsStatusReceipt {
@@ -178,6 +248,7 @@ enum HostStatusCommands {
             prompted: false,
             accessibility: accessibilityGranted ? "granted" : "notGranted",
             screenRecording: screenRecordingGranted ? "granted" : "notGranted",
+            preferencesDomain: preferencesDomain,
             bookmarksStorageKey: folderBookmarksStorageKey,
             bookmarks: bookmarks
         )
@@ -186,16 +257,20 @@ enum HostStatusCommands {
     static func runUpdate(
         _ verb: UpdateVerb,
         profile: FaberRuntimeProfile = .current,
-        versionIdentity: FaberVersionIdentity = .current,
-        bundleInfo: [String: Any]? = Bundle.main.infoDictionary,
+        versionIdentity: FaberVersionIdentity? = nil,
+        bundleInfo: [String: Any]? = nil,
+        metadataSource: String? = nil,
         failureLogURL: URL = DaemonPaths.standard.directory.appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
     ) throws -> CLIOutput {
         switch verb {
         case .status(let json):
+            let resolvedBundle: (info: [String: Any]?, source: String) =
+                bundleInfo != nil ? (bundleInfo, metadataSource ?? "injected") : resolveInstalledAppBundleInfo(profile: profile)
             let receipt = buildUpdateReceipt(
                 profile: profile,
                 versionIdentity: versionIdentity,
-                bundleInfo: bundleInfo,
+                bundleInfo: resolvedBundle.info,
+                metadataSource: resolvedBundle.source,
                 failureLogURL: failureLogURL
             )
             if json {
@@ -204,7 +279,7 @@ enum HostStatusCommands {
             var lines = [
                 "Update Status (read-only):",
                 "  App:          \(receipt.appName) (\(receipt.bundleIdentifier))",
-                "  Version:      \(receipt.version) (build \(receipt.build))",
+                "  Version:      \(receipt.version) (build \(receipt.build)) [\(receipt.metadataSource)]",
                 "  Profile:      \(receipt.profile) (channel=\(receipt.channel), selfUpdate=\(receipt.selfUpdateEnabled))",
                 "  Appcast:      \(receipt.appcastURL) [\(receipt.appcastSource)]",
                 "  Status:       \(receipt.message)",
@@ -218,10 +293,17 @@ enum HostStatusCommands {
 
     static func buildUpdateReceipt(
         profile: FaberRuntimeProfile = .current,
-        versionIdentity: FaberVersionIdentity = .current,
-        bundleInfo: [String: Any]? = Bundle.main.infoDictionary,
+        versionIdentity: FaberVersionIdentity? = nil,
+        bundleInfo: [String: Any]? = nil,
+        metadataSource: String = "cli-fallback",
         failureLogURL: URL = DaemonPaths.standard.directory.appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
     ) -> UpdateStatusReceipt {
+        let shortVersion = (bundleInfo?["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bundleBuild = (bundleInfo?["CFBundleVersion"] as? String).flatMap(Int.init)
+        let resolvedVersion = versionIdentity ?? FaberVersionIdentity(
+            version: (shortVersion?.isEmpty == false) ? shortVersion! : FaberVersionIdentity.current.version,
+            build: (bundleBuild ?? 0) > 0 ? bundleBuild! : FaberVersionIdentity.current.build
+        )
         let rawFeed = (bundleInfo?["SUFeedURL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasBundleFeed = (rawFeed?.isEmpty == false)
         let appcastURL = hasBundleFeed ? rawFeed! : defaultAppcastURL
@@ -248,8 +330,9 @@ enum HostStatusCommands {
             bundleIdentifier: profile.bundleIdentifier,
             profile: profile.isDev ? "dev" : "stable",
             channel: profile.isDev ? "dev" : "stable",
-            version: versionIdentity.version,
-            build: versionIdentity.build,
+            version: resolvedVersion.version,
+            build: resolvedVersion.build,
+            metadataSource: metadataSource,
             selfUpdateEnabled: profile.selfUpdateEnabled,
             appcastURL: appcastURL,
             appcastSource: hasBundleFeed ? "bundle" : "default",

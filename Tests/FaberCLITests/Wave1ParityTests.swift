@@ -53,6 +53,7 @@ struct Wave1ParityTests {
         #expect(throws: CLIError.self) { try CLIParser.parse(["inspect", "--target", "mac", "--scale", "0.05"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["inspect", "--target", "mac", "--roi", "1,2,0,10"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["inspect", "--target", "mac", "--roi", "1,2,3"]) }
+        #expect(throws: CLIError.self) { try CLIParser.parse(["inspect", "--target", "mac", "--roi", "0,,10,20,30"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["inspect", "--target", "mac", "--cache-ttl-ms", "30001"]) }
     }
 
@@ -103,7 +104,18 @@ struct Wave1ParityTests {
         #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "--steps", "[]", "tap"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "--steps", "[]", "--ref", "@e1"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "--steps", "[]", "--then-inspect"]) }
+        #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "--steps", "[]", "--timeout-ms", "1000"]) }
+        #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "tap", "--extract", "route"]) }
         #expect(throws: CLIError.self) { try CLIParser.parse(["act", "--target", "web", "tap", "--mode", "slow"]) }
+
+        let spacedExtract = try CLIParser.parse([
+            "act", "--target", "web", "--steps", #"[{"op":"wait"}]"#, "--extract", #"  ["route","snapshot"]"#,
+        ])
+        if case .act(let parsed) = spacedExtract {
+            #expect(parsed.extract == ["route", "snapshot"])
+        } else {
+            Issue.record("Expected .act command")
+        }
 
         let badJSON = CLIRunner.run(arguments: ["act", "--target", "web", "--steps", "{not-an-array}", "--json"])
         #expect(badJSON.exitCode == 2)
@@ -292,6 +304,36 @@ struct Wave1ParityTests {
         #expect(valid["isError"] as? Bool == false)
         let reloaded = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file))
         #expect(reloaded.background == .proceduralMaterial(.obsidian))
+
+        // preview + write must fail closed without mutating source
+        let conflict = MCPServer.callTool(name: "faber_icon", arguments: [
+            "op": "edit",
+            "input": file.path,
+            "edit": #"{"op":"background","fillType":"preset","preset":"crisp-white"}"#,
+            "preview": true,
+            "write": true,
+        ])
+        #expect(conflict["isError"] as? Bool == true)
+        #expect(try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file)).background == .proceduralMaterial(.obsidian))
+        #expect(CLIRunner.run(arguments: ["icon-edit", file.path, #"{"op":"background","fillType":"preset","preset":"crisp-white"}"#, "--preview", "--write", "--json"]).exitCode == 2)
+
+        // explicitly empty expectedDigest must fail closed
+        let emptyDigest = MCPServer.callTool(name: "faber_icon", arguments: [
+            "op": "edit",
+            "input": file.path,
+            "edit": #"{"op":"background","fillType":"preset","preset":"crisp-white"}"#,
+            "expectedDigest": "",
+            "write": true,
+        ])
+        #expect(emptyDigest["isError"] as? Bool == true)
+        #expect(try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: file)).background == .proceduralMaterial(.obsidian))
+
+        // Apple .icon manifests reject UUID-based selection
+        let iconJSON = dir.appendingPathComponent("icon.json")
+        try #"{"fill":{"solid":"srgb:1,1,1,1"},"groups":[{"layers":[{"image-name":"a.png","name":"A"}]}]}"#.write(to: iconJSON, atomically: true, encoding: .utf8)
+        let uuidOnIcon = CLIRunner.run(arguments: ["icon-edit", iconJSON.path, #"{"op":"delete","id":"\#(UUID().uuidString)"}"#, "--write", "--json"])
+        #expect(uuidOnIcon.exitCode != 0)
+        #expect(try String(contentsOf: iconJSON, encoding: .utf8).contains("a.png"))
     }
 
     // MARK: - 3. Icon Studio Edit Engine Parity & Shared Workspace Wiring
@@ -349,9 +391,26 @@ struct Wave1ParityTests {
         #expect(editedLayer.specular == true)
         #expect(editedLayer.contactShadow == ShadowSpec(kind: .chromatic, opacity: 0.45))
 
+        // Platform-scoped layer-state is rejected instead of modifying all platforms
+        #expect(runEdit(#"{"op":"layer-state","id":"\#(layer.id.uuidString)","platform":"windows","visible":false}"#, write: false).exitCode != 0)
+
         // IconSession.visible hides layers marked visible == false in faber.json
         let visibleProj = IconSession.visible(try load(), hiding: [])
         #expect(visibleProj.foregroundLayers.isEmpty)
+
+        // IconExportWorkflow.export also excludes layers marked visible == false
+        let hiddenPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+        let outDir = dir.appendingPathComponent("export-hidden", isDirectory: true)
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        _ = try IconExportWorkflow.export(
+            project: try load(),
+            assets: ["hero.png": hiddenPNG],
+            targets: [.apple],
+            to: outDir,
+            requireCar: false
+        )
+        let exportedManifest = try String(contentsOf: outDir.appendingPathComponent("apple/AppIcon.icon/icon.json"), encoding: .utf8)
+        #expect(!exportedManifest.contains("hero.png"))
 
         // Restoring visible: true omits key from JSON
         #expect(runEdit(#"{"op":"layer-state","id":"\#(layer.id.uuidString)","visible":true}"#).exitCode == 0)
@@ -489,6 +548,11 @@ struct Wave1ParityTests {
         let parsed = try CLIParser.parse(["permissions", "status", "--json"])
         #expect(parsed == .permissions(.status(json: true)))
         #expect(throws: CLIError.self) { try CLIParser.parse(["permissions", "request"]) }
+
+        // Exposed through faber_status MCP tool (not allowlisted CLI-only)
+        #expect(!MCPToolRegistry.cliOnlyAllowlist.contains("permissions"))
+        let mcpPerms = MCPServer.callTool(name: "faber_status", arguments: ["op": "permissions"])
+        #expect(mcpPerms["isError"] as? Bool == false)
     }
 
     @Test("faber update status reports version, profile, appcast, and preserves error log read-only")
@@ -520,8 +584,41 @@ struct Wave1ParityTests {
         // Read-only guarantee: error file must still exist.
         #expect(FileManager.default.fileExists(atPath: errFile.path))
 
+        // Reads enclosing app bundle Info.plist when bundle ID matches
+        let appDir = dir.appendingPathComponent("Fake.app/Contents/Helpers", isDirectory: true)
+        try FileManager.default.createDirectory(at: appDir, withIntermediateDirectories: true)
+        let plist: [String: Any] = [
+            "CFBundleIdentifier": FaberRuntimeProfile.stable.bundleIdentifier,
+            "CFBundleShortVersionString": "1.2.3",
+            "CFBundleVersion": "20",
+            "SUFeedURL": "https://example.invalid/feed.xml",
+        ]
+        let plistData = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try plistData.write(to: dir.appendingPathComponent("Fake.app/Contents/Info.plist"))
+        let resolved = HostStatusCommands.resolveInstalledAppBundleInfo(
+            profile: .stable,
+            executableURL: appDir.appendingPathComponent("faber"),
+            applicationsDirectory: dir.appendingPathComponent("NoApps")
+        )
+        #expect(resolved.source == "app-bundle")
+        let fromBundle = HostStatusCommands.buildUpdateReceipt(
+            profile: .stable,
+            bundleInfo: resolved.info,
+            metadataSource: resolved.source,
+            failureLogURL: errFile
+        )
+        #expect(fromBundle.version == "1.2.3")
+        #expect(fromBundle.build == 20)
+        #expect(fromBundle.appcastSource == "bundle")
+        #expect(fromBundle.metadataSource == "app-bundle")
+
         let parsed = try CLIParser.parse(["update", "status", "--json"])
         #expect(parsed == .update(.status(json: true)))
         #expect(throws: CLIError.self) { try CLIParser.parse(["update", "install"]) }
+
+        // Exposed through faber_status MCP tool (not allowlisted CLI-only)
+        #expect(!MCPToolRegistry.cliOnlyAllowlist.contains("update"))
+        let mcpUpdate = MCPServer.callTool(name: "faber_status", arguments: ["op": "update"])
+        #expect(mcpUpdate["isError"] as? Bool == false)
     }
 }

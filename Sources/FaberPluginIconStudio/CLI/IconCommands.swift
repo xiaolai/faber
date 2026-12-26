@@ -65,6 +65,9 @@ public enum IconStudioCLI {
         expectedBaseDigest: String? = nil,
         previewEnvelope: Bool = false
     ) throws -> Output {
+        guard !(previewEnvelope && write) else {
+            throw IconStudioEditError.usage("Cannot combine preview with write; preview is strictly dry-run.")
+        }
         let result = try IconStudioEditEngine.apply(
             path: path,
             operationJSON: operation,

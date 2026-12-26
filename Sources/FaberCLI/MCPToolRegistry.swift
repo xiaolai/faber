@@ -60,6 +60,8 @@ enum MCPToolRegistry {
             CLIOpMapping(command: "machines", op: "machines.list", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.path", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.discover_devices", tool: "faber_onboard"),
+            CLIOpMapping(command: "permissions", op: "permissions", tool: "faber_status"),
+            CLIOpMapping(command: "update", op: "update", tool: "faber_status"),
             CLIOpMapping(command: "machines", op: "machines.use", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.add", tool: "faber_onboard"),
             CLIOpMapping(command: "machines", op: "machines.remove", tool: "faber_onboard"),
@@ -133,8 +135,6 @@ enum MCPToolRegistry {
         "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 19-tool MCP lock)
         "blade",          // Backward-compatible alias for `faber plugin`
         "stage",          // CLI-first native UX/UI mocking studio (preserves 19-tool MCP lock)
-        "permissions",    // Read-only host macOS TCC & bookmark status (preserves 19-tool MCP lock)
-        "update",         // Read-only local version/channel/appcast status (preserves 19-tool MCP lock)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
@@ -431,8 +431,10 @@ enum MCPToolRegistry {
         [
             tool(
                 "faber_status",
-                "Report unified control-plane mode (daemon or local), daemon health, and active sessions/targets. Workbench readiness remains unverified. Run faber_target smoke for each target.",
-                [:],
+                "Report unified control-plane status, read-only macOS permissions/bookmark status, or read-only update/channel/appcast status.",
+                [
+                    "op": enumProp(["status", "permissions", "update"], "Status report to return (default 'status').", defaultValue: "status"),
+                ],
                 annotations: annotations(readOnly: true, idempotent: true, destructive: false)
             ),
             tool(
@@ -775,9 +777,9 @@ enum MCPToolRegistry {
                     "dir": stringProp("Project directory for init or discover."),
                     "input": stringProp("Input project.json, .icon bundle, directory, or image path."),
                     "edit": stringProp("Icon edit JSON: layer ops (reset, delete, move, transform, layer-state) with layer UUID id or layerName (move uses destination; transform uses scale, offsetX, offsetY, rotationDegrees, opacity, optional platform and resetPlatform; layer-state uses visible, glass, specular, contactShadow, translucency), background op (fillType [solid, gradient, material, preset, image], color, startColor, endColor, angleDegrees, gradientKind, preset, assetPath, appearance, enabled), background-texture op (enabled, kind, intensity, assetPath, seed, appearance), platform-background op (platform, backgroundStyle [os-default, freeform-transparent, plated-background]), or tray-icon op (traySource [auto, custom], assetPath, scale, alphaThreshold, renderingMode, opticalFit, opticalWeightCompensation, opticalCentering, templateStyle, resetTray). Leaves input unchanged unless write is true."),
-                    "write": boolProp("Write edited project atomically in place instead of stdout-only preview.", defaultValue: false),
-                    "preview": boolProp("Return dry-run preview envelope with base/candidate digests and forward/inverse patches.", defaultValue: false),
-                    "expectedDigest": stringProp("Expected base SHA-256 digest for optimistic concurrency check on edit."),
+                    "write": boolProp("Write edited project atomically in place instead of stdout-only preview (cannot combine with preview: true).", defaultValue: false),
+                    "preview": boolProp("Return dry-run preview envelope with base/candidate digests and forward/inverse patches (cannot combine with write: true).", defaultValue: false),
+                    "expectedDigest": stringProp("Non-empty expected base SHA-256 digest for optimistic concurrency check on edit."),
                     "out": stringProp("Output directory (build) or output PNG path (import-foreground/sample-background)."),
                     "name": stringProp("Display app name for init."),
                     "appId": stringProp("Bundle / application identifier for init or build."),

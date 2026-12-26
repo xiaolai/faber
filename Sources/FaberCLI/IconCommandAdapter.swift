@@ -332,6 +332,9 @@ extension CLIParser {
         guard positional.count == 2 else {
             throw CLIError.usage("Expected icon-edit <project.json|.icon> <operation-json> [--preview] [--expected-digest <sha>] [--write|--in-place] [--json]")
         }
+        guard !(preview && write) else {
+            throw CLIError.usage("Cannot combine --preview with --write/--in-place.")
+        }
         return .iconEdit(path: positional[0], operation: positional[1], write: write, preview: preview, expectedBaseDigest: expectedBaseDigest)
     }
 

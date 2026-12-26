@@ -510,8 +510,8 @@ extension CLIParser {
                 scale = val
             case "--roi":
                 let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                guard parts.count == 4 else {
+                let parts = raw.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+                guard parts.count == 4, parts.allSatisfy({ !$0.isEmpty }) else {
                     throw CLIError.usage("inspect --roi expects x,y,width,height")
                 }
                 let nums = try parts.map { try doubleValue(flag, $0) }
@@ -572,18 +572,22 @@ extension CLIParser {
         var mode: String?
         var steps: String?
         var returnOnlyFinal = true
+        var returnOnlyFinalExplicit = false
         var extract: [String] = []
+        var extractExplicit = false
         var stopOnError = true
+        var stopOnErrorExplicit = false
+        var timeoutMsExplicit = false
         var json = false
         var i = 0
         while i < args.count {
             let arg = args[i]
             if arg == "--json" { json = true; i += 1; continue }
             if arg == "--then-inspect" { thenInspect = true; i += 1; continue }
-            if arg == "--return-only-final" { returnOnlyFinal = true; i += 1; continue }
-            if arg == "--no-return-only-final" { returnOnlyFinal = false; i += 1; continue }
-            if arg == "--stop-on-error" { stopOnError = true; i += 1; continue }
-            if arg == "--no-stop-on-error" { stopOnError = false; i += 1; continue }
+            if arg == "--return-only-final" { returnOnlyFinal = true; returnOnlyFinalExplicit = true; i += 1; continue }
+            if arg == "--no-return-only-final" { returnOnlyFinal = false; returnOnlyFinalExplicit = true; i += 1; continue }
+            if arg == "--stop-on-error" { stopOnError = true; stopOnErrorExplicit = true; i += 1; continue }
+            if arg == "--no-stop-on-error" { stopOnError = false; stopOnErrorExplicit = true; i += 1; continue }
             if arg == "-h" || arg == "--help" { return .help(subcommand: "act") }
             if let (flag, inline) = splitFlag(arg) {
                 switch flag {
@@ -601,7 +605,9 @@ extension CLIParser {
                 case "--epoch": epoch = try uint64Value(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
                 case "--action-id": actionId = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--expect-route": expectRoute = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                case "--timeout-ms": timeoutMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                case "--timeout-ms":
+                    timeoutMs = try uintValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                    timeoutMsExplicit = true
                 case "--mode":
                     let val = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                     guard val == "fast" || val == "evidence" else {
@@ -612,18 +618,22 @@ extension CLIParser {
                     steps = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
                 case "--return-only-final":
                     returnOnlyFinal = try boolValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                    returnOnlyFinalExplicit = true
                 case "--extract":
                     let raw = try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i)
-                    if raw.hasPrefix("[") {
-                        guard let parsed = try? JSONDecoder().decode([String].self, from: Data(raw.utf8)) else {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.hasPrefix("[") {
+                        guard let parsed = try? JSONDecoder().decode([String].self, from: Data(trimmed.utf8)) else {
                             throw CLIError.usage("act --extract JSON must be an array of strings")
                         }
                         extract = parsed.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     } else {
                         extract = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     }
+                    extractExplicit = true
                 case "--stop-on-error":
                     stopOnError = try boolValue(flag, try consumeValue(flag: flag, inlineValue: inline, args: args, index: &i))
+                    stopOnErrorExplicit = true
                 default: throw CLIError.usage("Unknown option '\(flag)' for 'act'.")
                 }
             } else if op == nil {
@@ -650,9 +660,15 @@ extension CLIParser {
             if thenInspect {
                 throw CLIError.usage("act --steps cannot be combined with '--then-inspect'")
             }
+            if timeoutMsExplicit {
+                throw CLIError.usage("act --steps uses per-step timeoutMs; remove top-level '--timeout-ms'")
+            }
         } else {
             guard op != nil else {
                 throw CLIError.usage("act requires --target and an operation (or --steps)")
+            }
+            if returnOnlyFinalExplicit || extractExplicit || stopOnErrorExplicit {
+                throw CLIError.usage("--return-only-final, --extract, and --stop-on-error require --steps")
             }
         }
         guard timeoutMs > 0 else { throw CLIError.usage("act --timeout-ms must be positive") }

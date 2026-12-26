@@ -474,12 +474,26 @@ extension MCPServer {
                   let operation = MCPTransport.nonEmptyString(arguments["edit"]) else {
                 throw MCPDispatchError("Missing icon edit input.", hint: "Supply input project path and edit JSON.")
             }
+            let write = (arguments["write"] as? Bool) == true
+            let preview = (arguments["preview"] as? Bool) == true
+            if preview && write {
+                throw MCPDispatchError("Cannot combine 'preview: true' with 'write: true'.", hint: "Use preview for dry-run inspection or write to persist atomically.")
+            }
+            let expectedDigest: String?
+            if let rawDigest = arguments["expectedDigest"], !(rawDigest is NSNull) {
+                guard let digest = MCPTransport.nonEmptyString(rawDigest) else {
+                    throw MCPDispatchError("Argument 'expectedDigest' must be a non-empty SHA-256 string when provided.")
+                }
+                expectedDigest = digest
+            } else {
+                expectedDigest = nil
+            }
             return .iconEdit(
                 path: path,
                 operation: operation,
-                write: (arguments["write"] as? Bool) == true,
-                preview: (arguments["preview"] as? Bool) == true,
-                expectedBaseDigest: MCPTransport.nonEmptyString(arguments["expectedDigest"])
+                write: write,
+                preview: preview,
+                expectedBaseDigest: expectedDigest
             )
         case "discover":
             let dir = MCPTransport.nonEmptyString(arguments["dir"] ?? arguments["input"]) ?? FileManager.default.currentDirectoryPath

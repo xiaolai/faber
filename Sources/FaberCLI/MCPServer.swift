@@ -387,7 +387,17 @@ enum MCPServer {
     ) throws -> CLICommand {
         switch name {
         case "faber_status":
-            return .status(json: true)
+            let op = MCPTransport.nonEmptyString(arguments["op"]) ?? "status"
+            switch op {
+            case "status":
+                return .status(json: true)
+            case "permissions":
+                return .permissions(.status(json: true))
+            case "update":
+                return .update(.status(json: true))
+            default:
+                throw MCPDispatchError("Unsupported faber_status op '\(op)'.", hint: "Valid ops: status, permissions, update.")
+            }
 
         case "faber_doctor":
             let op = MCPTransport.nonEmptyString(arguments["op"]) ?? "doctor"
