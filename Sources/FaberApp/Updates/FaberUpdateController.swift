@@ -2,7 +2,6 @@ import AppKit
 import FaberCore
 import FaberPluginHostUI
 import FaberRust
-import FaberDaemonCore
 import FaberProtocol
 import Foundation
 import Observation
@@ -21,6 +20,7 @@ final class FaberUpdateController {
     private let dockBadgeApplier: @MainActor (String?) -> Void
     private let appTerminationRequester: @MainActor () -> Void
     private let urlOpener: @MainActor (URL) -> Void
+    private let daemonUpdateProvider: (any FaberDaemonUpdateProviding)?
     private let daemonPlistURLProvider: () -> URL
     private let failureLogURLProvider: () -> URL
     private let targetAppURLProvider: () -> URL
@@ -44,21 +44,16 @@ final class FaberUpdateController {
         profile: FaberRuntimeProfile = .current,
         checker: FaberUpdateChecker? = nil,
         installer: FaberMacUpdateInstaller = FaberMacUpdateInstaller(),
-        daemonPlistURLProvider: @escaping () -> URL = {
-            // Always match DaemonLaunchAgent's global standard LaunchAgent location.
-            DaemonPaths.standard.directory
-                .appendingPathComponent("\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
-        },
-        failureLogURLProvider: @escaping () -> URL = {
-            DaemonPaths.standard.directory
-                .appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
-        },
+        updateProvider: (any FaberDaemonUpdateProviding)? = nil,
+        daemonPlistURLProvider: (() -> URL)? = nil,
+        failureLogURLProvider: (() -> URL)? = nil,
         targetAppURLProvider: @escaping () -> URL = { Bundle.main.bundleURL },
         dockBadgeApplier: (@MainActor (String?) -> Void)? = nil,
         appTerminationRequester: (@MainActor () -> Void)? = nil,
         urlOpener: (@MainActor (URL) -> Void)? = nil
     ) {
         self.profile = profile
+        self.daemonUpdateProvider = updateProvider
         if let checker {
             self.checker = checker
         } else {
@@ -66,8 +61,17 @@ final class FaberUpdateController {
             self.checker = FaberUpdateChecker(discovery: { try await source.check() })
         }
         self.installer = installer
-        self.daemonPlistURLProvider = daemonPlistURLProvider
-        self.failureLogURLProvider = failureLogURLProvider
+        let resolvedDaemonDir = {
+            updateProvider?.standardDaemonDirectory ?? FaberEnvironment.current.dataDir.appendingPathComponent("daemon", isDirectory: true)
+        }
+        self.daemonPlistURLProvider = daemonPlistURLProvider ?? {
+            resolvedDaemonDir()
+                .appendingPathComponent("\(FaberUpdateVerifier.daemonLaunchAgentLabel).plist")
+        }
+        self.failureLogURLProvider = failureLogURLProvider ?? {
+            resolvedDaemonDir()
+                .appendingPathComponent(FaberUpdateVerifier.lastUpdateErrorFilename)
+        }
         self.targetAppURLProvider = targetAppURLProvider
         self.dockBadgeApplier = dockBadgeApplier ?? { label in
             NSApp?.dockTile.badgeLabel = label
@@ -230,7 +234,7 @@ final class FaberUpdateController {
                 }
                 var didSaveRecoverySnapshot = false
                 do {
-                    if let activeReason = await DaemonUpdateSafety.blocker() {
+                    if let activeReason = await daemonUpdateProvider?.activeUpdateBlocker() {
                         throw FaberUpdateError.daemonBusy(activeReason)
                     }
                     try onBeforeTermination?()

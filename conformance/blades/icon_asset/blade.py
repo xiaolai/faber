@@ -304,19 +304,31 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     exit_code = int(report.get("exitCode", 1))
     # Also run real `faber validate --json` when inspecting a project manifest or .icon bundle.
     engine_target = p if (p.name == "faber.json" or p.suffix.lower() == ".icon") else _resolve_icon_json(p)
+    engine = "asset-gate"
     if engine_target is not None:
         val = _run_faber_validate(engine_target)
-        if val is not None and val.get("valid") is False:
-            for idx, issue in enumerate(val.get("issues") or []):
-                findings.append({
-                    "id": f"ICON-ENGINE-{idx + 1}",
-                    "anchor": "asset:macos:default@0.0,0.0,1.0,1.0",
-                    "severity": "blocking",
-                    "detail": str(issue),
-                })
-            exit_code = 1
+        if val is not None:
+            engine = "faber-validate"
+            if val.get("valid") is False:
+                for idx, issue in enumerate(val.get("issues") or []):
+                    findings.append({
+                        "id": f"ICON-ENGINE-{idx + 1}",
+                        "anchor": "asset:macos:default@0.0,0.0,1.0,1.0",
+                        "severity": "blocking",
+                        "detail": str(issue),
+                    })
+                exit_code = 1
+        elif exit_code == 0:
+            engine = "python-structural-fallback"
+            exit_code = 3
+    elif _resolve_faber_cli() is None and exit_code == 0:
+        engine = "python-structural-fallback"
+        exit_code = 3
     status = "PASS" if exit_code == 0 else ("SKIPPED" if exit_code == 3 else "FAIL")
-    return build_receipt(source="faber.icon-asset", status=status, findings=findings, summary=f"asset_gate exit {exit_code}")
+    note = f"asset_gate exit {exit_code} ({engine})"
+    if engine == "python-structural-fallback":
+        note += "; canonical faber validate unavailable"
+    return build_receipt(source="faber.icon-asset", status=status, findings=findings, summary=note, engine=engine)
 
 
 def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
@@ -366,8 +378,10 @@ def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:
 def _resolve_faber_cli() -> Optional[str]:
     """Locate the real `faber` CLI backed by `FaberPluginIconStudio` + `core/icon`."""
     explicit = os.environ.get("FABER_CLI_BIN", "").strip()
-    if explicit and Path(explicit).is_file() and os.access(explicit, os.X_OK):
-        return explicit
+    if explicit:
+        explicit_path = os.path.abspath(explicit)
+        if Path(explicit_path).is_file() and os.access(explicit_path, os.X_OK):
+            return explicit_path
     for candidate in (
         _ROOT / ".build" / "out" / "Products" / "Debug" / "faber",
         _ROOT / ".build" / "out" / "Products" / "Release" / "faber",

@@ -254,12 +254,13 @@ def build_receipt(
     status: str,
     findings: List[Dict[str, Any]],
     summary: str = "",
+    engine: Optional[str] = None,
 ) -> Dict[str, Any]:
     if status not in ("PASS", "FAIL", "SKIPPED"):
         raise ValueError(f"Invalid receipt status {status}")
     blocking = sum(1 for f in findings if f.get("severity") == "blocking")
     advisory = sum(1 for f in findings if f.get("severity") != "blocking")
-    payload = {
+    payload: Dict[str, Any] = {
         "schema": "audit-receipt.v2",
         "source": source,
         "status": status,
@@ -269,6 +270,8 @@ def build_receipt(
         "summary": summary,
         "findings": findings,
     }
+    if engine is not None:
+        payload["engine"] = engine
     digest = sha256_bytes(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     payload["digest"] = digest
     return payload

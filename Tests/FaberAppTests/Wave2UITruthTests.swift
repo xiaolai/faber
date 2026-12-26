@@ -643,7 +643,7 @@ struct Wave2UITruthTests {
         let review = UniversalReviewModel(
             transport: SpyBridge(),
             sourcePathsStoreURL: dir.appendingPathComponent("src.json"),
-            errorStateStore: store
+            errorStateStore: LocalGUIErrorMirror(store: store)
         )
 
         vm.daemonError = "Daemon socket lost"

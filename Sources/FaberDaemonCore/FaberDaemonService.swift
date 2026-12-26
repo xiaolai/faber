@@ -677,6 +677,28 @@ final class DaemonRouter: Sendable {
                 let receipt = ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(req)
                 onReviewMutated.withLock { $0 }?()
                 return try JSONValue(encoding: receipt)
+            case "artifact.read":
+                guard case .string(let digest) = fields["digest"],
+                      digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else {
+                    throw JSONRPCError.invalid("Artifact digest must be a 64-character lowercase SHA-256 hex string.")
+                }
+                let maxBytes = 16 * 1024 * 1024
+                if let url = try? artifacts.url(for: digest),
+                   let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+                   let size = (attrs[.size] as? NSNumber)?.intValue,
+                   size > maxBytes {
+                    throw JSONRPCError(code: -32000, message: "Artifact exceeds \(maxBytes) byte RPC read cap.")
+                }
+                let data = try artifacts.read(digest)
+                guard data.count <= maxBytes else {
+                    throw JSONRPCError(code: -32000, message: "Artifact exceeds \(maxBytes) byte RPC read cap.")
+                }
+                return .object([
+                    "ok": .bool(true),
+                    "digest": .string(digest),
+                    "bytes": .integer(Int64(data.count)),
+                    "dataBase64": .string(data.base64EncodedString()),
+                ])
             case "blade.evict":
                 guard case .string(let bladeId) = fields["bladeId"], BladeMerkleDigest.isValidBladeID(bladeId) else {
                     throw JSONRPCError.invalid("Missing or invalid bladeId.")

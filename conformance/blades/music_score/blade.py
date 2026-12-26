@@ -306,7 +306,7 @@ def handle_edit(params: Dict[str, Any]) -> Dict[str, Any]:
             summary = f"setTempo -> {bpm} BPM"
         elif op == "setPitch":
             idx = int(params.get("eventIndex") or 0)
-            midi = int(params.get("midi") or 60)
+            midi = 60 if params.get("midi") is None else int(params["midi"])
             if idx < 0 or idx >= len(doc.get("events") or []) or not (0 <= midi <= 127):
                 raise BladeError("invalidRequest", "Invalid eventIndex or MIDI note.", exit_code=2)
             doc["events"][idx].setdefault("pitch", {})["soundingMidi"] = midi

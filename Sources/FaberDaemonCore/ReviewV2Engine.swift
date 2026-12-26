@@ -22,6 +22,42 @@ public struct ReviewV2Engine: Sendable {
         self.registry = registry
     }
 
+    /// Runs a strictly read-only `review.v2` projection over `faberd`'s authoritative database
+    /// without exposing `SQLiteLedger` directly to GUI plugin targets.
+    public static func runReadOnlyProjection(
+        _ request: ReviewV2Request,
+        paths: DaemonPaths = .standard
+    ) throws -> ReviewV2Receipt {
+        guard request.op.isReadOnly else {
+            return .failure("daemonRequired", "Start faberd to mutate review artifacts.")
+        }
+        guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
+            return request.op == .list
+                ? ReviewV2Receipt(packets: [])
+                : .failure("gap", "No review database found. Start faberd first.")
+        }
+        let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
+        let artifacts = ArtifactStore(root: paths.artifactsURL)
+        return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
+    }
+
+    /// Reads and verifies a CAS artifact blob by 64-char SHA-256 hex digest with a hard byte cap.
+    public static func readArtifactBlob(
+        digest: String,
+        paths: DaemonPaths = .standard,
+        maxBytes: Int = 16 * 1024 * 1024
+    ) -> Data? {
+        guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+        let store = ArtifactStore(root: paths.artifactsURL)
+        guard let url = try? store.url(for: digest),
+              let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let size = (attrs[.size] as? NSNumber)?.intValue,
+              size <= maxBytes else {
+            return nil
+        }
+        return try? store.read(digest)
+    }
+
     private func sql(_ id: UInt32) throws -> String {
         guard let ptr = faber_review_v2_sql(id) else {
             throw SQLiteLedger.Failure.corruptRecord
@@ -31,7 +67,7 @@ public struct ReviewV2Engine: Sendable {
 
     public func ensureSchema() throws {
         try ledger.reviewTransaction {
-            for id: UInt32 in 1...6 {
+            for id: UInt32 in 1...7 {
                 try ledger.query(sql(id))
             }
         }
@@ -270,22 +306,40 @@ public struct ReviewV2Engine: Sendable {
             view = cached
         } else {
             let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
-            if let blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
-                let sourceURL: URL?
-                if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
-                    sourceURL = URL(fileURLWithPath: rawPath)
-                } else if !packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }),
-                          let casURL = try? artifacts.url(for: packet.sourceRef.digest),
-                          FileManager.default.fileExists(atPath: casURL.path) {
-                    sourceURL = casURL
-                } else {
-                    sourceURL = nil
-                }
-                if let sourceURL {
-                    view = try? renderView(blade: blade, packet: packet, sourceURL: sourceURL, viewMode: request.viewMode)
-                    if let title = packet.sourceTitle, !title.isEmpty {
-                        view?.title = title
-                    }
+            var stagedTempDir: URL?
+            defer {
+                if let stagedTempDir { try? FileManager.default.removeItem(at: stagedTempDir) }
+            }
+            let sourceURL: URL?
+            if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
+                sourceURL = URL(fileURLWithPath: rawPath)
+            } else if !packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }),
+                      let casURL = try? artifacts.url(for: packet.sourceRef.digest),
+                      FileManager.default.fileExists(atPath: casURL.path) {
+                let staged = Self.stageCASBlobWithOriginalExtension(
+                    casURL: casURL,
+                    sourceTitle: packet.sourceTitle,
+                    mediaType: packet.sourceRef.mediaType
+                )
+                stagedTempDir = staged?.tempDir
+                sourceURL = staged?.fileURL ?? casURL
+            } else {
+                sourceURL = nil
+            }
+            if let sourceURL,
+               let (blade, _, entryMode, singleBinding) = resolveBlade(requestedId: packet.bladeId, artifactURL: sourceURL, projectRoot: projectRoot),
+               blade.trusted,
+               singleBinding {
+                view = try? renderView(
+                    blade: blade,
+                    packet: packet,
+                    sourceURL: sourceURL,
+                    viewMode: request.viewMode,
+                    entryMode: entryMode,
+                    singleBinding: singleBinding
+                )
+                if let title = packet.sourceTitle, !title.isEmpty {
+                    view?.title = title
                 }
             }
             if view == nil, let cached = loadCachedViewIR(packet: packet) {
@@ -368,74 +422,85 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func recordDecision(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
-        guard let pkt = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) else {
-            return .failure("denied", "Packet/output not found.")
-        }
-        let revId = request.revisionId ?? pkt.revisionId
-        // INV_ANCHOR_NO_PHANTOM_SIGNOFF enforced in Rust!
-        if request.op == .approve {
-            let valid = ReviewAnchorValidator.isValidApproval(
-                sameSHA: revId == pkt.revisionId,
-                sameAnchor: true,
-                reanchorState: 0,
-                humanActor: true
+        // Wrap packet lookup, exact sealing-count check (>50 safe), and decision insert
+        // inside a single BEGIN IMMEDIATE transaction so concurrent decisions cannot race past SEALED.
+        return try ledger.reviewTransaction {
+            let rows: [[String?]]
+            if let pid = request.packetId {
+                rows = try ledger.query(sql(13), [pid])
+            } else if let oid = request.outputId {
+                rows = try ledger.query(sql(11), [oid])
+            } else {
+                rows = []
+            }
+            guard let rawPkt = rows.first?.first ?? nil,
+                  let pkt = try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(rawPkt.utf8)) else {
+                return .failure("denied", "Packet/output not found.")
+            }
+            let revId = request.revisionId ?? pkt.revisionId
+            // INV_ANCHOR_NO_PHANTOM_SIGNOFF enforced in Rust!
+            if request.op == .approve {
+                let valid = ReviewAnchorValidator.isValidApproval(
+                    sameSHA: revId == pkt.revisionId,
+                    sameAnchor: true,
+                    reanchorState: 0,
+                    humanActor: true
+                )
+                guard valid else {
+                    return .failure("conflict", "Approval rejected: revision does not match current packet SHA.")
+                }
+            }
+            // Rattle T2-3 absorbing SEALED review transition (`faber_t2_authority_eval_v1`, op: 8).
+            // Query exact SQLite counts with zero row truncation so >50 decisions never lose SEALED.
+            let countRows = try ledger.query(sql(28), [pkt.outputId, revId])
+            let approvedCount = countRows.first.flatMap { $0.count > 0 ? $0[0] : nil }.flatMap(UInt64.init) ?? 0
+            let totalRevCount = countRows.first.flatMap { $0.count > 1 ? $0[1] : nil }.flatMap(UInt64.init) ?? 0
+            let curState: UInt64 = approvedCount > 0 ? 2 : 1
+            let event: UInt64 = {
+                switch request.op {
+                case .approve: return 2       // PassSeal
+                case .requestChanges: return 3 // Block
+                default: return 1             // AddFinding / prefer
+                }
+            }()
+            let blockingUnresolved = pkt.checkReceipts.reduce(UInt64(0)) { $0 + UInt64(max(0, $1.blocking)) }
+            let sealVerdict = SessionAuthorityKernel.reviewSealTransition(
+                curState: curState,
+                event: event,
+                blockingUnresolved: request.op == .approve ? blockingUnresolved : 0,
+                blockingWaivedUnauth: 0,
+                nextFindingId: totalRevCount + 1,
+                lastFindingId: totalRevCount
             )
-            guard valid else {
-                return .failure("conflict", "Approval rejected: revision does not match current packet SHA.")
+            if sealVerdict == 3 {
+                return .failure("conflict", "Revision '\(revId)' is already sealed (approved) and cannot be altered.")
             }
-        }
-        // Rattle T2-3 absorbing SEALED review transition (`faber_t2_authority_eval_v1`, op: 8).
-        // Never swallow decision-history read failures — failing closed preserves SEALED immutability.
-        let priorDecisions = try loadDecisions(outputId: pkt.outputId)
-        let revDecisions = priorDecisions.filter { $0.revisionId == revId }
-        let curState: UInt64 = revDecisions.contains(where: { $0.action == ReviewV2Op.approve.rawValue }) ? 2 : 1
-        let event: UInt64 = {
-            switch request.op {
-            case .approve: return 2       // PassSeal
-            case .requestChanges: return 3 // Block
-            default: return 1             // AddFinding / prefer
+            if sealVerdict == 4 {
+                return .failure("conflict", "Approval rejected: \(blockingUnresolved) unresolved blocking finding(s) on '\(revId)'.")
             }
-        }()
-        let blockingUnresolved = pkt.checkReceipts.reduce(UInt64(0)) { $0 + UInt64(max(0, $1.blocking)) }
-        let lastIdx = UInt64(revDecisions.count)
-        let sealVerdict = SessionAuthorityKernel.reviewSealTransition(
-            curState: curState,
-            event: event,
-            blockingUnresolved: request.op == .approve ? blockingUnresolved : 0,
-            blockingWaivedUnauth: 0,
-            nextFindingId: lastIdx + 1,
-            lastFindingId: lastIdx
-        )
-        if sealVerdict == 3 {
-            return .failure("conflict", "Revision '\(revId)' is already sealed (approved) and cannot be altered.")
-        }
-        if sealVerdict == 4 {
-            return .failure("conflict", "Approval rejected: \(blockingUnresolved) unresolved blocking finding(s) on '\(revId)'.")
-        }
-        let expectedState: UInt64 = (request.op == .approve) ? 2 : 1
-        guard sealVerdict == expectedState else {
-            return .failure("conflict", "Review transition rejected by T2-3 authority kernel (verdict=\(sealVerdict)).")
-        }
-        let nextRound = request.op == .requestChanges ? pkt.round + 1 : pkt.round
-        let decision = ReviewDecisionRecord(
-            decisionId: "dec_\(UUID().uuidString.prefix(10).lowercased())",
-            outputId: pkt.outputId,
-            packetId: pkt.packetId,
-            revisionId: revId,
-            action: request.op.rawValue,
-            actor: "human",
-            note: request.note ?? "",
-            round: nextRound
-        )
-        let json = try encodeJSON(decision)
-        _ = try ledger.reviewTransaction {
+            let expectedState: UInt64 = (request.op == .approve) ? 2 : 1
+            guard sealVerdict == expectedState else {
+                return .failure("conflict", "Review transition rejected by T2-3 authority kernel (verdict=\(sealVerdict)).")
+            }
+            let nextRound = request.op == .requestChanges ? pkt.round + 1 : pkt.round
+            let decision = ReviewDecisionRecord(
+                decisionId: "dec_\(UUID().uuidString.prefix(10).lowercased())",
+                outputId: pkt.outputId,
+                packetId: pkt.packetId,
+                revisionId: revId,
+                action: request.op.rawValue,
+                actor: "human",
+                note: request.note ?? "",
+                round: nextRound
+            )
+            let json = try encodeJSON(decision)
             try ledger.query(sql(17), [
                 decision.decisionId, decision.outputId, decision.packetId, decision.revisionId,
                 decision.action, decision.actor, decision.note, String(decision.round), json,
                 String(decision.createdAtMs),
             ])
+            return ReviewV2Receipt(message: "Recorded \(decision.action) on \(revId).", packet: pkt, decisions: [decision])
         }
-        return ReviewV2Receipt(message: "Recorded \(decision.action) on \(revId).", packet: pkt, decisions: [decision])
     }
 
     private func runPatch(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
@@ -449,17 +514,10 @@ public struct ReviewV2Engine: Sendable {
         let pkt = try? loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
         let bladeId = request.bladeId ?? pkt?.bladeId
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
-        let blade: RegisteredBlade?
-        let entryMode: UInt64
-        if let id = bladeId {
-            blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == id && $0.trusted })
-            entryMode = 1
-        } else {
-            blade = registry.match(artifactURL: url, projectRoot: projectRoot)?.0
-            entryMode = 0
-        }
-        guard let blade else {
-            return .failure("gap", "No matching trusted blade for patch.")
+        guard let (blade, _, entryMode, singleBinding) = resolveBlade(requestedId: bladeId, artifactURL: url, projectRoot: projectRoot),
+              blade.trusted,
+              singleBinding else {
+            return .failure("gap", "No unique matching trusted blade for patch.")
         }
 
         // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate + T2-3 CAS idempotency gate (op: 6) BEFORE spawning blade.
@@ -468,20 +526,109 @@ public struct ReviewV2Engine: Sendable {
         let liveBytes = try Data(contentsOf: url)
         let liveDigest = ArtifactStore.sha256(liveBytes)
         let baseDigest = request.baseDigest ?? liveDigest
-        let casGate = SessionAuthorityKernel.casIdempotencyGate(
-            keySeen: false,
-            prevState: 0,
-            inputDigestMatches: true,
-            dryRun: isDryRun,
-            baseRev: baseDigest.isEmpty ? 0 : 1,
-            currentRev: baseDigest == liveDigest ? 1 : 2
+        let outputId = pkt?.outputId ?? "out_\(liveDigest.prefix(12))"
+        let opKey = request.operationId?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
+        let inputDigest = try Self.patchInputDigest(
+            outputId: outputId,
+            bladeId: blade.manifest.id,
+            baseDigest: baseDigest,
+            patchOp: request.patchOp,
+            anchor: request.anchor,
+            patchParams: request.patchParams
         )
-        if !isDryRun && casGate == 4 {
-            return .failure("conflict", "Stale baseDigest rejected by T2-3 CAS idempotency gate; reload artifact before patching.")
+
+        var reservedPending = false
+        if let opId = activeOperationId {
+            enum OpReservation {
+                case proceed
+                case replay(ReviewV2Receipt)
+                case reject(ReviewV2Receipt)
+            }
+            let reservation: OpReservation = try ledger.reviewTransaction {
+                let existingRows = try ledger.query(sql(29), [opId, outputId])
+                let keySeen: Bool
+                let prevState: UInt64
+                let inputDigestMatches: Bool
+                let storedResponseJSON: String?
+                if let row = existingRows.first, row.count >= 3 {
+                    keySeen = true
+                    inputDigestMatches = (row[0] == inputDigest)
+                    prevState = row[1].flatMap(UInt64.init) ?? 5
+                    storedResponseJSON = row[2]
+                } else {
+                    keySeen = false
+                    prevState = 0
+                    inputDigestMatches = true
+                    storedResponseJSON = nil
+                }
+                let casGate = SessionAuthorityKernel.casIdempotencyGate(
+                    keySeen: keySeen,
+                    prevState: prevState,
+                    inputDigestMatches: inputDigestMatches,
+                    dryRun: false,
+                    baseRev: baseDigest.isEmpty ? 0 : 1,
+                    currentRev: baseDigest == liveDigest ? 1 : 2
+                )
+                switch casGate {
+                case 1:
+                    if let storedResponseJSON,
+                       let replayed = try? JSONDecoder().decode(ReviewV2Receipt.self, from: Data(storedResponseJSON.utf8)) {
+                        return .replay(replayed)
+                    }
+                    return .reject(.failure("conflict", "Operation '\(opId)' already committed but receipt is missing."))
+                case 2:
+                    return .reject(.failure("conflict", "Idempotency conflict: operationId '\(opId)' was already used with different patch inputs."))
+                case 4:
+                    return .reject(.failure("conflict", "Stale baseDigest rejected by T2-3 CAS idempotency gate; reload artifact before patching."))
+                case 5:
+                    return .reject(.failure("conflict", "Operation '\(opId)' is currently in-flight or indeterminate."))
+                case 0:
+                    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                    try ledger.query(sql(30), [
+                        opId, outputId, inputDigest, "2", nil, nil, String(nowMs),
+                    ])
+                    return .proceed
+                default:
+                    return .reject(.failure("conflict", "Patch rejected by T2-3 CAS idempotency gate (verdict=\(casGate))."))
+                }
+            }
+            switch reservation {
+            case .replay(let receipt):
+                return receipt
+            case .reject(let receipt):
+                return receipt
+            case .proceed:
+                reservedPending = true
+            }
+        } else {
+            let casGate = SessionAuthorityKernel.casIdempotencyGate(
+                keySeen: false,
+                prevState: 0,
+                inputDigestMatches: true,
+                dryRun: isDryRun,
+                baseRev: baseDigest.isEmpty ? 0 : 1,
+                currentRev: baseDigest == liveDigest ? 1 : 2
+            )
+            if !isDryRun && casGate == 4 {
+                return .failure("conflict", "Stale baseDigest rejected by T2-3 CAS idempotency gate; reload artifact before patching.")
+            }
+            guard casGate == 0 || casGate == 3 else {
+                return .failure("conflict", "Patch rejected by T2-3 CAS idempotency gate (verdict=\(casGate)).")
+            }
         }
-        guard casGate == 0 || casGate == 3 else {
-            return .failure("conflict", "Patch rejected by T2-3 CAS idempotency gate (verdict=\(casGate)).")
+
+        func markOpFailedIfReserved() {
+            guard reservedPending, let opId = activeOperationId else { return }
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try? ledger.reviewTransaction {
+                try ledger.query(sql(30), [
+                    opId, outputId, inputDigest, "4", nil, nil, String(nowMs),
+                ])
+            }
+            reservedPending = false
         }
+
         let route = faber_review_v2_patch_route(
             4, // ProposePatch
             blade.manifest.capabilities.edit ? 1 : 0,
@@ -493,14 +640,18 @@ public struct ReviewV2Engine: Sendable {
         )
         switch route {
         case 2:
+            markOpFailedIfReserved()
             return .failure("invalidRequest", "Blade '\(blade.manifest.id)' is read-only and does not support editing.")
         case 3:
+            markOpFailedIfReserved()
             return .failure("conflict", "Stale baseDigest; reload artifact before patching.")
         case 4, 5:
             break
         case 6:
+            markOpFailedIfReserved()
             return .failure("invalidRequest", "Committing a patch requires explicit confirm: true and dryRun: false.")
         default:
+            markOpFailedIfReserved()
             return .failure("invalidRequest", "Patch rejected by Rust silent-mutation gate (route=\(route)).")
         }
 
@@ -511,7 +662,19 @@ public struct ReviewV2Engine: Sendable {
         if let opName = request.patchOp { params["op"] = .string(opName) }
         if let anchor = request.anchor { params["anchor"] = .string(anchor) }
 
-        let result = try registry.admitAndInvoke(blade: blade, entryMode: entryMode, method: "edit", params: params)
+        let result: [String: JSONValue]
+        do {
+            result = try registry.admitAndInvoke(
+                blade: blade,
+                entryMode: entryMode,
+                method: "edit",
+                params: params,
+                singleBinding: singleBinding
+            )
+        } catch {
+            markOpFailedIfReserved()
+            throw error
+        }
         let candidateDigest = Self.str(result["candidateDigest"])
         let committed = (route == 5)
         let verifiedCandidateDigest: String?
@@ -520,11 +683,13 @@ public struct ReviewV2Engine: Sendable {
             // independently computed SHA-256 matches any blade-claimed candidateDigest and differs from baseDigest.
             guard case .object(let fwd) = result["forwardPatch"],
                   case .string(let fullText) = fwd["fullText"] else {
+                markOpFailedIfReserved()
                 return .failure("conflict", "Patch commit rejected: blade response omitted forwardPatch.fullText bytes for CAS storage.")
             }
             let candidateData = Data(fullText.utf8)
             let computedDigest = ArtifactStore.sha256(candidateData)
             if let claimed = candidateDigest, !claimed.isEmpty, claimed != computedDigest {
+                markOpFailedIfReserved()
                 return .failure("conflict", "Patch commit rejected: computed candidate SHA-256 (\(computedDigest.prefix(12))) does not match blade candidateDigest (\(claimed.prefix(12))).")
             }
             let distinct = faber_review_v2_candidate_distinct(
@@ -533,9 +698,16 @@ public struct ReviewV2Engine: Sendable {
                 1
             )
             guard distinct == 1 else {
+                markOpFailedIfReserved()
                 return .failure("conflict", "Patch produced no distinct candidate digest.")
             }
-            let storedDigest = try artifacts.put(candidateData)
+            let storedDigest: String
+            do {
+                storedDigest = try artifacts.put(candidateData)
+            } catch {
+                markOpFailedIfReserved()
+                throw error
+            }
             let receiptDigest = candidateDigest ?? ""
             let storedTag: UInt64 = storedDigest.isEmpty ? 0 : 1
             let computedTag: UInt64 = computedDigest.isEmpty ? 0 : (computedDigest == storedDigest ? 1 : 2)
@@ -548,6 +720,7 @@ public struct ReviewV2Engine: Sendable {
                 externalAtomic: true
             )
             guard verifyCode == 2, storedDigest == computedDigest else {
+                markOpFailedIfReserved()
                 return .failure("conflict", "Patch commit rejected by T2-3 CAS commit verification (verdict=\(verifyCode)).")
             }
             verifiedCandidateDigest = storedDigest
@@ -556,7 +729,7 @@ public struct ReviewV2Engine: Sendable {
         }
         let patchRec = ReviewPatchRecord(
             patchId: "ptc_\(UUID().uuidString.prefix(10).lowercased())",
-            outputId: pkt?.outputId ?? "out_\(liveDigest.prefix(12))",
+            outputId: outputId,
             baseRevisionId: pkt?.revisionId ?? "rev_local",
             baseDigest: baseDigest,
             candidateDigest: verifiedCandidateDigest,
@@ -571,20 +744,32 @@ public struct ReviewV2Engine: Sendable {
                 return nil
             }()
         )
-        let json = try encodeJSON(patchRec)
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-        _ = try ledger.reviewTransaction {
-            try ledger.query(sql(19), [
-                patchRec.patchId, patchRec.outputId, patchRec.baseRevisionId, patchRec.baseDigest,
-                patchRec.candidateDigest, patchRec.anchorUri, patchRec.opName,
-                patchRec.committed ? "1" : "0", json, String(nowMs),
-            ])
-        }
-        return ReviewV2Receipt(
+        let receipt = ReviewV2Receipt(
             message: committed ? "Patch committed as new CAS candidate (source unchanged)." : "Dry-run patch preview ready (source unchanged).",
             packet: pkt,
             patch: patchRec
         )
+        // Strict read-only invariant: dry-run previews (`patchPreview` / `dryRun: true`)
+        // MUST mutate zero SQLite rows (matching `faber_review_read` readOnlyHint/idempotentHint).
+        if committed && !isDryRun {
+            let json = try encodeJSON(patchRec)
+            let receiptJSON = try encodeJSON(receipt)
+            let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+            _ = try ledger.reviewTransaction {
+                try ledger.query(sql(19), [
+                    patchRec.patchId, patchRec.outputId, patchRec.baseRevisionId, patchRec.baseDigest,
+                    patchRec.candidateDigest, patchRec.anchorUri, patchRec.opName,
+                    "1", json, String(nowMs),
+                ])
+                if let opId = activeOperationId {
+                    try ledger.query(sql(30), [
+                        opId, outputId, inputDigest, "3", patchRec.patchId, receiptJSON, String(nowMs),
+                    ])
+                }
+            }
+            reservedPending = false
+        }
+        return receipt
     }
 
     private func promoteScar(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
@@ -1135,6 +1320,75 @@ public struct ReviewV2Engine: Sendable {
             return (parsed, Array(parsed.prefix(maxFindingsPerReceipt)), true)
         }
         return (parsed, parsed, false)
+    }
+
+    private static func stageCASBlobWithOriginalExtension(
+        casURL: URL,
+        sourceTitle: String?,
+        mediaType: String
+    ) -> (tempDir: URL, fileURL: URL)? {
+        let rawName = sourceTitle.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+        let sanitizedBase: String
+        if !rawName.isEmpty && rawName != "." && rawName != ".." && !rawName.contains("/") && !rawName.contains("\0") {
+            sanitizedBase = rawName
+        } else {
+            let ext = inferredExtension(for: mediaType)
+            sanitizedBase = ext.isEmpty ? casURL.lastPathComponent : "artifact.\(ext)"
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cas-rerender-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let destURL = tempDir.appendingPathComponent(sanitizedBase, isDirectory: false)
+        do {
+            try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.copyItem(at: casURL, to: destURL)
+            return (tempDir, destURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tempDir)
+            return nil
+        }
+    }
+
+    private static func patchInputDigest(
+        outputId: String,
+        bladeId: String,
+        baseDigest: String,
+        patchOp: String?,
+        anchor: String?,
+        patchParams: [String: JSONValue]?
+    ) throws -> String {
+        var payload: [String: JSONValue] = [
+            "outputId": .string(outputId),
+            "bladeId": .string(bladeId),
+            "baseDigest": .string(baseDigest),
+            "patchOp": .string(patchOp ?? ""),
+            "anchor": .string(anchor ?? ""),
+        ]
+        if let patchParams {
+            payload["patchParams"] = .object(patchParams)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return ArtifactStore.sha256(try encoder.encode(payload))
+    }
+
+    private static func inferredExtension(for mediaType: String) -> String {
+        switch mediaType.lowercased() {
+        case "text/markdown": return "md"
+        case "text/plain": return "txt"
+        case "text/x-diff", "text/x-patch": return "diff"
+        case "image/png": return "png"
+        case "image/svg+xml": return "svg"
+        case "application/pdf": return "pdf"
+        case "audio/midi": return "mid"
+        case "audio/wav", "audio/x-wav": return "wav"
+        case "application/vnd.ludus.score+json": return "score.json"
+        case "application/vnd.recordare.musicxml+xml": return "musicxml"
+        case "application/vnd.recordare.musicxml": return "mxl"
+        case "application/vnd.faber.stage-mock+json": return "json"
+        case "application/vnd.apple.icon": return "icon"
+        case "application/json": return "json"
+        default: return ""
+        }
     }
 
     private static func inferredLeafMediaType(for relPath: String) -> String {

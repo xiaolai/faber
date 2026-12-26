@@ -8,6 +8,7 @@ import Testing
 private final class MockReviewV2Bridge: AppDaemonBridgeProtocol, @unchecked Sendable {
     var mediaFrames: AsyncStream<MediaFrame> { AsyncStream { $0.finish() } }
     var handler: (ReviewV2Request) -> ReviewV2Receipt
+    var artifactDataByDigest: [String: Data] = [:]
     var calls: [ReviewV2Request] = []
 
     init(handler: @escaping (ReviewV2Request) -> ReviewV2Receipt) {
@@ -17,6 +18,10 @@ private final class MockReviewV2Bridge: AppDaemonBridgeProtocol, @unchecked Send
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
         calls.append(request)
         return handler(request)
+    }
+
+    func fetchArtifactData(digest: String) async throws -> Data? {
+        artifactDataByDigest[digest]
     }
 
     func health() async throws -> DaemonHealthStatus { fatalError("unused") }
@@ -211,5 +216,162 @@ struct UniversalReviewModelTests {
         #expect(model.engineSource == .daemon)
         #expect(model.blades.map(\.id) == ["faber.doc-v1"])
         #expect(model.daemonBladesFallbackNotice == "Daemon reports 0 blades — showing local bundled blades.")
+    }
+
+    @MainActor
+    @Test("Declarative inspectorSchema supports all 8 kinds, flags unknown kind, and stages editable params dry-run only")
+    func inspectorSchemaAllEightKindsAndUnknown() {
+        let fields: [BladeInspectorField] = [
+            .init(key: "titleText", label: "Title", kind: "text", readOnly: false),
+            .init(key: "scale", label: "Scale", kind: "number", readOnly: false, min: 0.2, max: 1.5),
+            .init(key: "enabled", label: "Enabled", kind: "boolean", readOnly: false),
+            .init(key: "mode", label: "Mode", kind: "enum", readOnly: false, options: ["light", "dark"]),
+            .init(key: "tint", label: "Tint", kind: "color", readOnly: false),
+            .init(key: "status", label: "Status", kind: "badge", readOnly: true),
+            .init(key: "anchor", label: "Anchor", kind: "anchor", readOnly: true),
+            .init(key: "path", label: "Path", kind: "path", readOnly: true),
+            .init(key: "weird", label: "Weird", kind: "matrix3d", readOnly: false),
+        ]
+        let bridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packets: []) }
+        let model = UniversalReviewModel(transport: bridge)
+
+        for field in fields.dropLast() {
+            #expect(model.inspectorFieldDiagnostic(for: field) == nil)
+        }
+        #expect(model.inspectorFieldDiagnostic(for: fields.last!) == "Unsupported field kind: matrix3d")
+
+        #expect(model.stageInspectorValue(.number(99.0), for: fields[1]) == nil)
+        #expect(model.stagedPatchParams["scale"] == .number(1.5))
+        #expect(model.stageInspectorValue(.string("dark"), for: fields[3]) == nil)
+        #expect(model.stagedPatchParams["mode"] == .string("dark"))
+        #expect(model.stageInspectorValue(.string("nope"), for: fields[5]) != nil)
+        #expect(model.stageInspectorValue(.string("nope"), for: fields.last!) == "Unsupported field kind: matrix3d")
+    }
+
+    @MainActor
+    @Test("Declarative actions honor dryRunDefault and destructive confirmation alert")
+    func declarativeActionsDryRunAndDestructive() async {
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_act_1",
+            outputId: "out_act_1",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "acme.custom",
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "c", count: 64), mediaType: "text/plain", bytes: 10),
+            sourceTitle: "demo.txt"
+        )
+        let previewPatch = ReviewPatchRecord(
+            patchId: "ptc_1",
+            outputId: pkt.outputId,
+            baseRevisionId: pkt.revisionId,
+            baseDigest: pkt.sourceRef.digest,
+            anchorUri: "ext:acme.custom:root",
+            opName: "nudge",
+            dryRun: true,
+            committed: false,
+            mutatedSource: false,
+            previewSummary: "Preview ready"
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .open: return ReviewV2Receipt(packet: pkt)
+            case .patchPreview: return ReviewV2Receipt(packet: pkt, patch: previewPatch)
+            default: return ReviewV2Receipt(packet: pkt)
+            }
+        }
+        let tmpFile = FileManager.default.temporaryDirectory.appendingPathComponent("wavec-action-\(UUID().uuidString).txt")
+        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("wavec-action-store-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let model = UniversalReviewModel(transport: bridge, sourcePathsStoreURL: storeURL)
+        await model.openArtifact(at: tmpFile)
+        bridge.calls.removeAll()
+
+        let editAction = BladeActionDescriptor(id: "acme.custom.nudge", label: "Nudge", hook: "edit", dryRunDefault: true, destructive: false)
+        await model.triggerAction(editAction)
+        let firstCall = bridge.calls.first
+        #expect(firstCall?.op == .patchPreview)
+        #expect(firstCall?.dryRun == true)
+        #expect(firstCall?.confirm == false)
+        #expect(model.showPatchSheet == true)
+
+        bridge.calls.removeAll()
+        let destructiveAction = BladeActionDescriptor(id: "acme.custom.purge", label: "Purge", hook: "edit", dryRunDefault: true, destructive: true)
+        await model.triggerAction(destructiveAction)
+        #expect(model.showDestructiveConfirmAlert == true)
+        #expect(bridge.calls.isEmpty)
+
+        await model.confirmDestructiveAction()
+        #expect(model.showDestructiveConfirmAlert == false)
+        #expect(bridge.calls.first?.op == .patchPreview)
+        #expect(bridge.calls.first?.dryRun == true)
+        #expect(bridge.calls.first?.confirm == false)
+    }
+
+    @MainActor
+    @Test("Image surface fetches verified CAS bytes (never title path), parses overlays, and filters findings[]")
+    func imageSurfaceCASAndFindingsFiltering() async {
+        // Minimal valid 1x1 PNG bytes.
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = Data(base64Encoded: pngBase64)!
+        let digest = String(repeating: "d", count: 64)
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_img_1",
+            outputId: "out_img_1",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "faber.ui-visual",
+            sourceRef: ReviewArtifactRef(digest: digest, mediaType: "image/png", bytes: pngData.count),
+            sourceTitle: "/nonexistent/should-never-open.png",
+            checkReceipts: [
+                ReviewCheckReceiptV2(
+                    source: "faber.ui-visual",
+                    status: .fail,
+                    blocking: 1,
+                    advisory: 1,
+                    digest: digest,
+                    findings: [
+                        ReviewFindingV2(id: "UI-1", severity: "blocking", ruleId: "UI-TINY", message: "Too small", anchor: "ui:host:frame@0.1,0.2,0.5,0.4"),
+                        ReviewFindingV2(id: "UI-2", severity: "advisory", ruleId: "UI-DRIFT", message: "Minor drift", anchor: "ui:host:frame@0.0,0.0,1.0,1.0"),
+                    ],
+                    truncated: true
+                ),
+            ]
+        )
+        let view = ReviewViewIR(
+            bladeId: "faber.ui-visual",
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            surface: "image",
+            compareMode: "side-by-side",
+            title: "/nonexistent/should-never-open.png",
+            items: [["kind": .string("image"), "digest": .string(digest)]],
+            overlays: [
+                ReviewViewOverlay(id: "ov1", anchor: "ui:host:frame@0.1,0.2,0.5,0.4", label: "Box", severity: "blocking"),
+            ]
+        )
+        let bridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .blades: return ReviewV2Receipt(blades: [])
+            case .list: return ReviewV2Receipt(packets: [pkt])
+            case .packet: return ReviewV2Receipt(packet: pkt, view: view)
+            default: return ReviewV2Receipt(packet: pkt)
+            }
+        }
+        bridge.artifactDataByDigest[digest] = pngData
+        let model = UniversalReviewModel(transport: bridge)
+        await model.refreshAll()
+
+        #expect(model.imageState == .loaded(digest: digest, width: 1, height: 1, data: pngData))
+        let rect = UniversalReviewModel.parseNormalizedRect(fromAnchor: "ui:host:frame@0.1,0.2,0.5,0.4")
+        #expect(rect != nil)
+        #expect(abs((rect?.origin.x ?? 0) - 0.1) < 0.0001)
+        #expect(abs((rect?.size.height ?? 0) - 0.4) < 0.0001)
+
+        #expect(model.allFindings(for: pkt).count == 2)
+        #expect(model.findingsTruncated(for: pkt) == true)
+        model.findingsSeverityFilter = "blocking"
+        #expect(model.filteredFindings(for: pkt).map(\.id) == ["UI-1"])
+        model.findingsSeverityFilter = "advisory"
+        #expect(model.filteredFindings(for: pkt).map(\.id) == ["UI-2"])
     }
 }

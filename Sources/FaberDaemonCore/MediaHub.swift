@@ -98,14 +98,16 @@ public final class MediaHub: Sendable {
                      ref.fenceValue == inlineFrame.header.seq else { return nil }
                return makeShmDescriptorFrame(from: inlineFrame, ref: ref)
            }) {
-            state.shmFramesSent &+= 1
-            if inlineFrame.payload.count > descriptor.payload.count {
-                state.shmBytesAvoidedOnSocket &+= UInt64(inlineFrame.payload.count - descriptor.payload.count)
+            if subscriber.enqueue(descriptor) {
+                state.shmFramesSent &+= 1
+                if inlineFrame.payload.count > descriptor.payload.count {
+                    state.shmBytesAvoidedOnSocket &+= UInt64(inlineFrame.payload.count - descriptor.payload.count)
+                }
             }
-            subscriber.enqueue(descriptor)
         } else {
-            state.socketFallbackFrames &+= 1
-            subscriber.enqueue(inlineFrame)
+            if subscriber.enqueue(inlineFrame) {
+                state.socketFallbackFrames &+= 1
+            }
         }
     }
 
@@ -418,7 +420,8 @@ private final class Subscriber: Sendable {
         }
     }
 
-    func enqueue(_ frame: MediaFrame) {
+    @discardableResult
+    func enqueue(_ frame: MediaFrame) -> Bool {
         state.withLock { state in
             switch faber_stream_buffer_v1(frame.header.generation, state.generation, state.ring.count) {
             case 1: break
@@ -426,10 +429,11 @@ private final class Subscriber: Sendable {
             case 3:
                 state.generation = frame.header.generation
                 state.ring.removeAll()
-            default: return
+            default: return false
             }
             state.ring.append(frame)
             scheduleIfNeeded(&state)
+            return true
         }
     }
 

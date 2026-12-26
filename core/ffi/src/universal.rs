@@ -218,6 +218,7 @@ pub extern "C" fn faber_review_v2_sql(id: u32) -> *const c_char {
         4 => b"CREATE TABLE IF NOT EXISTS review_v2_patches (patch_id TEXT PRIMARY KEY, output_id TEXT NOT NULL, base_revision_id TEXT NOT NULL, base_digest TEXT NOT NULL, candidate_digest TEXT, anchor_uri TEXT NOT NULL, op_name TEXT NOT NULL, committed INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL)\0",
         5 => b"CREATE TABLE IF NOT EXISTS review_v2_scars (scar_id TEXT PRIMARY KEY, output_id TEXT NOT NULL, blade_id TEXT NOT NULL, issue_id TEXT NOT NULL, rule_tier TEXT NOT NULL, status TEXT NOT NULL, applied_to TEXT, payload_json TEXT NOT NULL, created_at_ms INTEGER NOT NULL)\0",
         6 => b"CREATE TABLE IF NOT EXISTS review_v2_derived (digest TEXT NOT NULL, output_id TEXT NOT NULL, packet_id TEXT NOT NULL, role TEXT NOT NULL, media_type TEXT NOT NULL, bytes INTEGER NOT NULL, last_accessed_ms INTEGER NOT NULL, PRIMARY KEY (digest, packet_id))\0",
+        7 => b"CREATE TABLE IF NOT EXISTS review_v2_patch_ops (operation_id TEXT NOT NULL, output_id TEXT NOT NULL, input_digest TEXT NOT NULL, state INTEGER NOT NULL, patch_id TEXT, response_json TEXT, created_at_ms INTEGER NOT NULL, PRIMARY KEY (operation_id, output_id))\0",
         10 => b"INSERT OR REPLACE INTO review_v2_packets (packet_id, output_id, revision_id, sequence, blade_id, slot, round, source_sha256, media_type, payload_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)\0",
         11 => b"SELECT payload_json FROM review_v2_packets WHERE output_id = ?1 ORDER BY sequence DESC LIMIT 1\0",
         12 => b"SELECT payload_json FROM review_v2_packets WHERE output_id = ?1 ORDER BY sequence DESC LIMIT ?2\0",
@@ -236,6 +237,9 @@ pub extern "C" fn faber_review_v2_sql(id: u32) -> *const c_char {
         25 => b"SELECT digest, packet_id, bytes FROM review_v2_derived WHERE output_id = ?1 ORDER BY last_accessed_ms ASC LIMIT ?2\0",
         26 => b"DELETE FROM review_v2_derived WHERE digest = ?1 AND packet_id = ?2\0",
         27 => b"SELECT packet_id, output_id, blade_id, source_sha256, media_type, payload_json FROM review_v2_packets ORDER BY created_at_ms DESC LIMIT ?1\0",
+        28 => b"SELECT COALESCE(SUM(CASE WHEN action = 'approve' THEN 1 ELSE 0 END), 0), COUNT(*) FROM review_v2_decisions WHERE output_id = ?1 AND revision_id = ?2\0",
+        29 => b"SELECT input_digest, state, response_json FROM review_v2_patch_ops WHERE operation_id = ?1 AND output_id = ?2\0",
+        30 => b"INSERT OR REPLACE INTO review_v2_patch_ops (operation_id, output_id, input_digest, state, patch_id, response_json, created_at_ms) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)\0",
         _ => return core::ptr::null(),
     };
     sql.as_ptr() as *const c_char
@@ -283,7 +287,11 @@ mod tests {
         assert_eq!(ok & 0xff, 5);
         // SQL table statements non-null.
         assert!(!faber_review_v2_sql(1).is_null());
+        assert!(!faber_review_v2_sql(7).is_null());
         assert!(!faber_review_v2_sql(27).is_null());
+        assert!(!faber_review_v2_sql(28).is_null());
+        assert!(!faber_review_v2_sql(29).is_null());
+        assert!(!faber_review_v2_sql(30).is_null());
         assert!(faber_review_v2_sql(999).is_null());
     }
 }

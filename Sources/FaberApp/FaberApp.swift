@@ -44,10 +44,12 @@ struct FaberApp: App {
     private let iconPlugin: any FaberPluginUI
     private let uiCraftPlugin: any FaberWorkbenchHostUI
     private let stagePlugin: any FaberPluginUI
+    private let reviewFallbackProvider: any FaberReviewFallbackProviding
+    private let guiErrorMirror: any FaberGUIErrorMirroring
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
-    @State private var updateController = FaberUpdateController()
+    @State private var updateController: FaberUpdateController
     @AppStorage private var leftSidebarVisible: Bool
     @AppStorage private var isInspectorPresented: Bool
     @AppStorage private var toolbarDisplayModeRaw: String
@@ -83,7 +85,10 @@ struct FaberApp: App {
         self.iconPlugin = registered.iconStudio
         self.uiCraftPlugin = registered.uiCraft
         self.stagePlugin = registered.stageStudio
+        self.reviewFallbackProvider = registered.reviewFallbackProvider
+        self.guiErrorMirror = registered.guiErrorMirror
         self.appStorageDefaults = defaults
+        _updateController = State(initialValue: FaberUpdateController(updateProvider: registered.daemonUpdateProvider))
         _leftSidebarVisible = AppStorage(
             wrappedValue: FaberSidebarPreferences.defaultLeftSidebarVisible,
             FaberSidebarPreferences.leftSidebarVisibleKey,
@@ -167,8 +172,15 @@ struct FaberApp: App {
         )
         let hostActions = makeHostActions()
         let shellHost = FaberWorkbenchShellHost(
-            makeArtifactsLens: { [uiCraftPlugin] projectRootURL in
-                AnyView(UniversalReviewView(transport: uiCraftPlugin.reviewV2Transport, projectRootURL: projectRootURL))
+            makeArtifactsLens: { [uiCraftPlugin, reviewFallbackProvider, guiErrorMirror] projectRootURL in
+                AnyView(
+                    UniversalReviewView(
+                        transport: uiCraftPlugin.reviewV2Transport,
+                        projectRootURL: projectRootURL,
+                        fallbackProvider: reviewFallbackProvider,
+                        errorMirror: guiErrorMirror
+                    )
+                )
             },
             isFixtureMode: fixtureOutcome.active,
             iconPlugin: iconPlugin,

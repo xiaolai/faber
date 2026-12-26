@@ -1,13 +1,13 @@
 {
   "Sources/FaberApp/FaberApp.swift": {
-    "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, and registry-driven FaberDynamicPluginCommands.",
+    "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, registry-driven FaberDynamicPluginCommands, and DI injection of FaberReviewFallbackProviding/FaberGUIErrorMirroring/FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "4fab137e6f535942fe3aa5ea8ec5d59026f0e8544f178fb9daaa92bad86dbb73"
+    "sha256": "3fc1b58ee3df078757c4e0cdb31447b6efdae4a6a31dac8ba2d7332338800124"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
-    "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
+    "reason": "Sole compile-time Tier-2 plugin bootstrapper registering first-party plugins and bridging FaberReviewV2HostServices through FaberPluginHostUI protocols (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "3d9d45dd0b45c809b17bb1364962c1d712ced7785d59c1a361c52d10ec66e972"
+    "sha256": "dcd4fa0ab73422389f586a3a1c5214c9980e8148c8205209b959cbcd28ef17e8"
   },
   "Sources/FaberApp/Settings/FaberSettingsView.swift": {
     "reason": "Settings controls, permission badges and abbreviated paths.",
@@ -15,9 +15,9 @@
     "sha256": "ae0e840ec0058465f9314f713e370e141202ea5607b5f397d9efc0ee66a885f6"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
-    "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, applies Rust busy, destination and recovery effects.",
+    "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, and coordinates daemon update safety/paths strictly via FaberDaemonUpdateProviding (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "d69046db86a6fada433aa575c8caa7da1f42c256186fd4e737a3545b31fd1134"
+    "sha256": "3858b4b74c7d0808b66d750eb0ea794ded4619dd4f33148d2036eec430cc1d0c"
   },
   "Sources/FaberApp/Updates/FaberUpdateSettingsView.swift": {
     "reason": "Binds update settings and progress to the controller.",
@@ -30,9 +30,9 @@
     "sha256": "d8d89eac789d711368c58d24c5523814ba927f9c6ddda6cdc8287d3db8018639"
   },
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
-    "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
+    "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "7f3bb27419d018229d90fb8a3cfdc1edf4a57eaae6d2d349e59f1950b0461bbf"
+    "sha256": "c1ed3928dbf491248a4d800883e315343d271f9a6a0b2e990d1b9b4c39b6f6cd"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -195,9 +195,9 @@
     "sha256": "579678d1518c4c9dbf20e79f0a514ac60f0b617b356cbcd7df48f615cbca2d65"
   },
   "Sources/FaberCLI/PluginCommands.swift": {
-    "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning + daemon eviction via BladeTrustStore) and SDK conformance forwarding (`faber blade` alias).",
+    "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning, fail-closed canonical sdk.py manifest validation, honest daemonNotified=false help, 300s build-aware SDK timeout) and `faber blade` alias (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "13307ad1690b7173c6b034f51044c0871a9ea1da80b9f38e754d752112428755"
+    "sha256": "66e797f26f5e0537742dcc18fb76fd6fc0821c8d97320f4357f571a613fb780f"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
@@ -440,9 +440,9 @@
     "sha256": "efd407071d2fd3eb2f85760da9d80a752d15e91bae928a86f9cd452ed123e91a"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
-    "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, and explicit built-in exec/read allowlists.",
+    "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "9afd7ad451bd458cc702722f8b18a648d0eaf386e8c8fe7f861d9631e2cb89e9"
+    "sha256": "306c6c344bc6998d372acd18a579b9992cf74b20f7cc0ca23127e5c0cfded424"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
@@ -495,9 +495,9 @@
     "sha256": "3fa84d8277663526423b16f65a8c5ffc42740c34201357693c82acfeb828204b"
   },
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
-    "reason": "RPC dispatch including `review.v2.run`, `blade.evict`, and `blade.worker.pid`, physicalDetached outcome, bare_metal_ssh target.set bypass, and non-retryable UNSUPPORTED/INVALID_PARAMS classification.",
+    "reason": "RPC dispatch including `review.v2.run`, read-only capped `artifact.read` CAS blob endpoint, `blade.evict`, and `blade.worker.pid` (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "2e09ece857e379ef145e43f2cca6187a04552f6286b54d509601e827b7b6feff"
+    "sha256": "7255c41a93b4e9f39bfcaf35adbb2360b0a54e6d17ec25502414d4d9cd7a37ec"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -540,9 +540,9 @@
     "sha256": "f1ddf1ae4a06c8319dd88f32d8ce317ef0d82831007ff52a985d57024592b05f"
   },
   "Sources/FaberDaemonCore/MediaHub.swift": {
-    "reason": "Owns synchronized socket queues and native timers. Rust controls stream sequence, keyframe and generation acceptance, listener replacement, budgets, throttle and write scheduling. Retains bounded display frames and associates immutable frame handles with sessions.",
+    "reason": "Owns synchronized socket queues and native timers; increments shmFramesSent/shmBytesAvoidedOnSocket/socketFallbackFrames strictly after successful enqueue (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "f0bf490e1675bc95234f8b8e6a36ba78cf0a50fe27354acb5acd2f03a944f3a9"
+    "sha256": "60e946ee753b6832ed9b2d0b5ce2564c4f988efb17b9bdf8a4799b2de1deb81e"
   },
   "Sources/FaberDaemonCore/MobileGuestStop.swift": {
     "reason": "Detaches verified physical mobile sessions without shutdown (#3182).",
@@ -650,9 +650,9 @@
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
-    "reason": "Enforces T2 admission/authority gates (#3285) and preserves structured findings[], immutable view_ir CAS snapshots with LRU protection, projectRoot propagation, and generalized bundle manifests (#3286).",
+    "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "8f928dbd49a03fbeb86a9a173b263cc27edd5a6ce3898c9e5767251b70c19719"
+    "sha256": "1f81b53aaae4ca1c86e671d91b2d3a0021c95b0ab511dc914c94d50a23dc79a5"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -739,10 +739,15 @@
     "role": "contract",
     "sha256": "6e074842ad33a76f5b24eea2bbc909416bfe14c5caf9c5c0c1987d1b3d464406"
   },
-  "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
-    "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView from FaberPluginUICraft and LiveWall.",
+  "Sources/FaberPluginHostUI/FaberReviewFallbackProtocol.swift": {
+    "reason": "Narrow FaberReviewFallbackProviding, FaberGUIErrorMirroring, and FaberDaemonUpdateProviding protocols decoupling FaberApp from FaberDaemonCore and FaberRuntime (Wave C, #3290).",
     "role": "contract",
-    "sha256": "5de9e3214dab942be9ac6f190729163e16d9b8a509c92acfe643b735f2da7798"
+    "sha256": "6119215b02038c6d1067c2db65bf0edb95a2850050ed3e92166a33a3c0f50b6d"
+  },
+  "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
+    "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView (including fetchArtifactData(digest:)) from FaberPluginUICraft and LiveWall (Wave C, #3290).",
+    "role": "contract",
+    "sha256": "3aee734b889f4b9f028ee894dd108029c595ce2326b8be5639c9176dc72fcc3f"
   },
   "Sources/FaberPluginHostUI/Shell/FaberShellMetrics.swift": {
     "reason": "Host-shell window/sidebar/gutter layout constants decoupled from Icon Studio StudioMetrics.",
@@ -1075,9 +1080,9 @@
     "sha256": "f1b7c926e8ef3b2cbcdc45ec5d624112896725ead44f38f219e7e8eefaa71e1b"
   },
   "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift": {
-    "reason": "Sends typed overlay operations to the existing daemon; detaches media stream before session.stop (#3213).",
+    "reason": "Sends typed overlay and review.v2 operations plus capped read-only artifact.read CAS fetches to faberd; detaches media stream before session.stop (Wave C, #3290).",
     "role": "transport",
-    "sha256": "1cd451603eae223489051e305b88fd120c2531862684a3dfe386f12cc9bc2d93"
+    "sha256": "84cfd2f8e6a6d16df8165294f803f6d97f6be72cfbe84bc2bc5d289b26aaa83e"
   },
   "Sources/FaberPluginUICraft/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -1218,6 +1223,11 @@
     "reason": "Delegates formal evidence status to ReviewEvidenceAvailability and renders diff images, badges and overlays.",
     "role": "presentation",
     "sha256": "efbe33227419b7d044e9ec57868e534c5014affeb21ac070f794afd4a9f66bc1"
+  },
+  "Sources/FaberPluginUICraft/Workbench/ReviewV2HostAdapters.swift": {
+    "reason": "Live host adapters implementing FaberReviewFallbackProviding, FaberGUIErrorMirroring, and FaberDaemonUpdateProviding cleanly via ReviewV2Engine static helpers, DaemonUpdateSafety, and LiveWallStateStore (Wave C, #3290).",
+    "role": "adapter",
+    "sha256": "139a581459baea47837534cd6b02b592886e13847d1f7b3fa324dfbb6fb1f629"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents saved LAN machine picker, VNC/RDP selector, SSH tunnel toggle with sshPort/proxyJump forwarding, tunneled RDP fallback probe, non-fatal post-connect Keychain save warning, and shared ScreenSharing.isLocalHost check (#3096, #3117).",
@@ -1460,8 +1470,8 @@
     "sha256": "8bc4cebcda83e160db40c5b764060113f43a742c55d6fb26cd228415af6d5dc1"
   },
   "Sources/FaberProtocol/ParityABI.swift": {
-    "role": "adapter",
     "reason": "Thin Swift wrapper over the single coarse faber_parity_eval_v1 C-ABI entrypoint in core/ffi (#3287).",
+    "role": "adapter",
     "sha256": "821c1583754aa54f9f0dcc51f0e6010e4cc60b05825033143f7800213d341973"
   },
   "Sources/FaberProtocol/ParityContract.swift": {
@@ -1985,13 +1995,13 @@
     "sha256": "63edf3fe0c12c9d102c2c0f628b0547af037e4bcccc3563c1ca18906744a5d28"
   },
   "Sources/FaberRust/include/FaberCoreABI.h": {
-    "role": "contract",
     "reason": "Consolidated C-ABI umbrella header grouping 12 core domain headers (#3287).",
+    "role": "contract",
     "sha256": "9b7c124819f470cfc6f07c37bdd7582bb291de1da005de254d72fa032072add9"
   },
   "Sources/FaberRust/include/FaberDomainABI.h": {
-    "role": "contract",
     "reason": "Consolidated C-ABI umbrella header grouping 6 workbench/transport/matrix headers (#3287).",
+    "role": "contract",
     "sha256": "a740c30ae9f68e5003dfdb9852f7106fb5eb7efa51ab765be4ce59c514e8ef15"
   },
   "Sources/FaberRust/include/FaberExports.h": {
@@ -2010,8 +2020,8 @@
     "sha256": "c136d88ca37990783ade3f0d39d7aa5f7f690afb082113423c0dbe491726221d"
   },
   "Sources/FaberRust/include/FaberReviewABI.h": {
-    "role": "contract",
     "reason": "Consolidated C-ABI umbrella header grouping 5 review/policy/evidence headers (#3287).",
+    "role": "contract",
     "sha256": "ee71562a86acb4d6f80ff7b33ee4f7a9a2e877f990d57450bfce16fb3dd1214a"
   },
   "Sources/FaberRust/include/FaberRust.h": {
@@ -2195,9 +2205,9 @@
     "sha256": "3f4c2094ccbb5c00b9b0a79f30592b66f0c975600a97ec3fa058ad64852f553a"
   },
   "conformance/blades/icon_asset/blade.py": {
-    "reason": "Icon & Asset blade wrapping asset_gate.py and reversible dry-run icon.json/faber.json layer patches.",
+    "reason": "Icon & Asset blade wrapping asset_gate.py and canonical faber CLI with honest SKIPPED/python-structural-fallback reporting when CLI unavailable and relative FABER_CLI_BIN abspath safety (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "d3d5f60492b7467b5d15ed1f7418601a674f927c6ec90cb5ce269e6da1e1f290"
+    "sha256": "7725351855316078f9bfe2bbeb216d310e74fdcf08fcbd998cfb22c3e8059d0d"
   },
   "conformance/blades/media/blade.py": {
     "reason": "Standalone Media blade probing WAV/FLAC/AAC/MP3 headers, sample rate, clipping, and waveform buckets.",
@@ -2205,24 +2215,24 @@
     "sha256": "af78ee02d7f5e0ea9496e834d7e709d9037e324c9b92829296804e4fcaeeda7a"
   },
   "conformance/blades/music_score/blade.py": {
-    "reason": "Music Score blade handling MusicXML, bomb-guarded MXL, MIDI, and Ludus score-v1 with rational beat anchors.",
+    "reason": "Music Score blade handling MusicXML, bomb-guarded MXL, MIDI, and Ludus score-v1; preserves valid MIDI pitch 0 in setPitch (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "cb7eaaf769932ece6b34ccd28d7029a3dd03392bbf7c946897f4ab15f087a9a0"
+    "sha256": "bc4bcd116dee52b6015cd9c1e48499bbbad157e613ba3ce50178608b4b78429e"
   },
   "conformance/blades/protocol.py": {
-    "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, and Stage B scar helper.",
+    "reason": "5-method blade stdio JSON-RPC protocol, manifest validator, zip-bomb guard, honest engine metadata field on audit-receipt.v2, and Stage B scar helper (Wave C, #3290).",
     "role": "contract",
-    "sha256": "19f03958a84fb1a33e0f3728caccb75e8f87a42a99f04fd80b2a87f6bfe1aa09"
+    "sha256": "1f951991cc6a8c2818823aa3eddb4c661176adc35981c78ca97eed048be499e1"
   },
   "conformance/blades/sdk.py": {
-    "reason": "Custom Blade SDK CLI for scaffolding, validating, and conformance-testing external stdio blades.",
+    "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "b2e5819da408d6a2f853770fb1a9fce790fdfe039c10e4b7d610d4d39d3aded4"
+    "sha256": "85ee6350eb978f8219cbd2584d058206699223236da926aee8707dc872116a14"
   },
   "conformance/blades/stage_mock/blade.py": {
-    "reason": "External blade.v1 stdio-jsonrpc verifier for stage.mock.v1 packets delegating validation to faber stage validate when available.",
+    "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "ced02c2fe039edef622bdea01a3f970cdf54c290b37a913a389f69d9f0e828d5"
+    "sha256": "f3eddd970d7807f8b51175fd2eda36d76f896c2471fd9ec2c08b2442c39ea05f"
   },
   "conformance/blades/templates/python/blade.py": {
     "reason": "Standalone zero-dependency Python stdio-jsonrpc plugin template emitting fullText in forwardPatch/reversePatch for host-side CAS digest verification.",
@@ -2240,14 +2250,14 @@
     "sha256": "1d83000559b07ad47044a165b5d234f5febfd3f39c254315f1ef34510860c450"
   },
   "conformance/blades/templates/swift/Sources/TemplateSwiftPlugin/TemplateSwiftPlugin.swift": {
-    "reason": "Compile-time Tier-2 Swift FaberPlugin template implementing all 5 universal hooks.",
+    "reason": "Compile-time Tier-2 Swift FaberPlugin template updated to match live ReviewV2Contract/FaberPlugin initializers and string-literal field kinds/hooks (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "79f1783fd2215e60c7d07b4c35d4a4d9eeebc4c3ee626bf2b806ed325318a24d"
+    "sha256": "2ef0621ed012010fabd5f0d893d458d16b9decdbd72dca385285575d7946f839"
   },
   "conformance/blades/ui_visual/blade.py": {
-    "reason": "UI & Visual blade wrapping PNG header/polyglot rejection, dimensions, blank-frame check, and dHash drift.",
+    "reason": "UI & Visual blade delegating visual diff to canonical faber CLI with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "118fa7514ed239025556ea075c51bece6b7ffa8b02a3f07fd17723aa789ec2bb"
+    "sha256": "47e1396d639abb57657974f4ffcb946cbc0184ff4e93266958c901e4b957bca9"
   },
   "conformance/blades/video_timeline/blade.py": {
     "reason": "Video Timeline blade handling OTIO/scene graphs and ISOBMFF headers with rational time anchors and CPS checks.",
@@ -2260,9 +2270,9 @@
     "sha256": "42faf2437e365653ff6fbd444cde790fd30dbc5829594f6f0ba1967b10fc0e55"
   },
   "conformance/core_adapter.py": {
-    "reason": "Locates and invokes the versioned conformance helper (honoring fail-closed `FABER_CONFORMANCE_BIN` protocol check inside Blade sandbox) and serializes requests.",
+    "reason": "Locates and invokes versioned conformance helper preserving relative ./ FABER_CONFORMANCE_BIN overrides via os.path.abspath (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "f90e06ad870e49aa0733855c4cfcd66e474513513ec18bc4567e6aa3d5c97db3"
+    "sha256": "cc4f0251617d32edd80a7b681e5c913167663ce68758b5150b7005868aeee844"
   },
   "conformance/dhash.py": {
     "reason": "Pillow pixel I/O and finding formatting. Rust computes perceptual hashes, distance and grading bands.",

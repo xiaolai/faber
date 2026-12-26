@@ -35,8 +35,8 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
                     id: "summary",
                     title: "Summary",
                     fields: [
-                        BladeInspectorField(key: "lineCount", label: "Lines", kind: .number, readOnly: true, min: 0),
-                        BladeInspectorField(key: "status", label: "Status", kind: .badge, readOnly: true),
+                        BladeInspectorField(key: "lineCount", label: "Lines", kind: "number", readOnly: true, min: 0),
+                        BladeInspectorField(key: "status", label: "Status", kind: "badge", readOnly: true),
                     ]
                 ),
             ]
@@ -45,7 +45,7 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
             BladeActionDescriptor(
                 id: "template.swift.append-note",
                 label: "Append Review Note",
-                hook: .edit,
+                hook: "edit",
                 description: "Preview adding a note without mutating disk until confirmed.",
                 dryRunDefault: true,
                 destructive: false
@@ -86,8 +86,8 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
                 status: .skipped,
                 blocking: 0,
                 advisory: 0,
-                findings: [],
-                digest: Self.sha256Hex(Data("SKIPPED".utf8))
+                digest: Self.sha256Hex(Data("SKIPPED".utf8)),
+                findings: []
             )
         }
         let matchResult = match(path: request.sourceURL)
@@ -97,8 +97,8 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
                 status: .fail,
                 blocking: 1,
                 advisory: 0,
-                findings: [],
-                digest: Self.sha256Hex(Data("MAGIC-REJECTED".utf8))
+                digest: Self.sha256Hex(Data("MAGIC-REJECTED".utf8)),
+                findings: []
             )
         }
         let data = try Data(contentsOf: request.sourceURL)
@@ -109,8 +109,8 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
             status: hasBlocker ? .fail : .pass,
             blocking: hasBlocker ? 1 : 0,
             advisory: 0,
-            findings: [],
-            digest: Self.sha256Hex(data)
+            digest: Self.sha256Hex(data),
+            findings: []
         )
     }
 
@@ -139,16 +139,16 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
         let patch = ReviewPatchRecord(
             patchId: "patch_\(UUID().uuidString.prefix(8))",
             outputId: "preview",
-            packetId: "preview",
-            bladeId: id,
-            anchorUri: "ext:\(id):eof",
+            baseRevisionId: "rev_preview",
             baseDigest: actualDigest,
             candidateDigest: Self.sha256Hex(Data(after.utf8)),
+            anchorUri: "ext:\(id):eof",
             opName: "appendNote",
-            forwardPatch: ["afterText": .string(after)],
-            reversePatch: ["afterText": .string(before)],
             dryRun: true,
-            committed: false
+            committed: false,
+            mutatedSource: false,
+            previewSummary: "Dry-run append note preview",
+            afterSnippet: after
         )
         return ReviewV2Receipt(message: "Dry-run patch preview ready.", patch: patch)
     }
@@ -164,10 +164,11 @@ public struct TemplateSwiftPlugin: FaberPlugin, Sendable {
             outputId: "scar",
             bladeId: id,
             issueId: request.scarId,
-            ruleId: request.ruleId,
             ruleTier: request.ruleTier,
+            ruleId: request.ruleId,
             status: promoted ? "PROMOTABLE" : "REJECTED",
-            rationale: promoted ? "Stage B passed." : "Stage B rejected."
+            detail: promoted ? "Stage B passed." : "Stage B rejected.",
+            appliedTo: nil
         )
     }
 

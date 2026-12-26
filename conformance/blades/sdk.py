@@ -105,6 +105,7 @@ def new_blade(
     template: str = "python",
     display_name: Optional[str] = None,
     force: bool = False,
+    faber_package: Optional[Path] = None,
 ) -> Dict[str, Any]:
     if template not in SUPPORTED_TEMPLATES:
         return {"ok": False, "errors": [f"Unsupported template '{template}'. Choose one of: {', '.join(SUPPORTED_TEMPLATES)}."], "exitCode": 2}
@@ -139,10 +140,15 @@ def new_blade(
             ("Template Rust Plugin", label),
         ]
     else:
+        resolved_pkg = (faber_package if faber_package is not None else _ROOT).resolve()
+        escaped_pkg = str(resolved_pkg).replace("\\", "\\\\").replace('"', '\\"')
+        escaped_pkg_name = resolved_pkg.name.replace("\\", "\\\\").replace('"', '\\"')
         replacements = [
             ("template.swift", blade_id),
             ("TemplateSwiftPlugin", swift_module),
             ("Template Swift Plugin", label),
+            ('.package(path: "../../../../..")', f'.package(path: "{escaped_pkg}")'),
+            ('package: "Faber"', f'package: "{escaped_pkg_name}"'),
         ]
 
     created_files: List[str] = []
@@ -176,9 +182,22 @@ def new_blade(
     }
 
 
-def init_blade(blade_id: str, dest_dir: Path, display_name: Optional[str] = None, template: str = "python") -> Dict[str, Any]:
+def init_blade(
+    blade_id: str,
+    dest_dir: Path,
+    display_name: Optional[str] = None,
+    template: str = "python",
+    faber_package: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Backward-compatible wrapper around `new_blade`."""
-    return new_blade(blade_id, dest_dir=dest_dir, template=template, display_name=display_name, force=True)
+    return new_blade(
+        blade_id,
+        dest_dir=dest_dir,
+        template=template,
+        display_name=display_name,
+        force=True,
+        faber_package=faber_package,
+    )
 
 
 def _resolve_command_cwd(blade_dir: Path, cmd: Sequence[str]) -> Tuple[List[str], Path]:
@@ -566,6 +585,97 @@ def _build_scar_bundles(blade_id: str, manifest: Dict[str, Any], blade_dir: Path
     return bad, good, clean, {"rule_id": "SCAR-CONFORMANCE", "detect": "SCAR_FAIL"}
 
 
+def _resolve_faber_core_archive(search_root: Path) -> Optional[str]:
+    env_archive = os.environ.get("FABER_CORE_ARCHIVE", "").strip()
+    if env_archive:
+        resolved = os.path.abspath(env_archive)
+        if Path(resolved).is_file():
+            return resolved
+    candidates: List[Path] = []
+    for root in (search_root, _ROOT):
+        candidates.extend([
+            root / ".build" / "plugins" / "outputs" / root.name.lower() / "FaberSpecRegistry" / "destination" / "RustCore" / "runtime-target" / "release" / "libfaber_host_bridge.a",
+            root / "core" / "target" / "release" / "libfaber_host_bridge.a",
+            root / "core" / "target" / "debug" / "libfaber_host_bridge.a",
+        ])
+        plugins_dir = root / ".build" / "plugins" / "outputs"
+        if plugins_dir.is_dir():
+            for match in sorted(plugins_dir.rglob("libfaber_host_bridge.a")):
+                candidates.append(match)
+    for cand in candidates:
+        if cand.is_file():
+            return str(cand.resolve())
+    return None
+
+
+def _detect_faber_package_from_manifest(pkg_swift: Path) -> Path:
+    try:
+        text = pkg_swift.read_text(encoding="utf-8", errors="replace")
+        m = re.search(r'\.package\s*\(\s*path:\s*"([^"]+)"', text)
+        if m:
+            raw = m.group(1)
+            candidate = Path(raw) if raw.startswith("/") else (pkg_swift.parent / raw).resolve()
+            if (candidate / "Package.swift").is_file():
+                return candidate
+    except OSError:
+        pass
+    return _ROOT
+
+
+def _check_swift_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
+    checks = _check_swift_plugin_static(blade_dir, manifest)
+    pkg_swift = blade_dir / "Package.swift"
+    if not pkg_swift.is_file():
+        return checks
+    env = os.environ.copy()
+    pkg_root = _detect_faber_package_from_manifest(pkg_swift)
+    core_archive = _resolve_faber_core_archive(pkg_root)
+    if core_archive:
+        env["FABER_CORE_ARCHIVE"] = core_archive
+    try:
+        proc = subprocess.run(
+            ["swift", "build", "--package-path", str(blade_dir)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+    except Exception as exc:
+        checks.append({"name": "swift.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)})
+        return checks
+    if proc.returncode == 0:
+        detail = f"swift build succeeded (FABER_CORE_ARCHIVE={'set' if core_archive else 'plugin-built'})"
+        checks.append({"name": "swift.build", "hook": "manifest", "status": "PASS", "detail": detail})
+    else:
+        tail = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
+        summary = " | ".join(tail[-6:]) if tail else f"exit {proc.returncode}"
+        checks.append({"name": "swift.build", "hook": "manifest", "status": "FAIL", "detail": summary})
+    return checks
+
+
+def _check_rust_plugin_build(blade_dir: Path) -> Optional[Dict[str, Any]]:
+    cargo_toml = blade_dir / "Cargo.toml"
+    if not cargo_toml.is_file():
+        return None
+    for flags in (["--release", "--offline"], ["--release"]):
+        try:
+            proc = subprocess.run(
+                ["cargo", "build", *flags, "--manifest-path", str(cargo_toml)],
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=False,
+            )
+        except Exception as exc:
+            return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": str(exc)}
+        if proc.returncode == 0:
+            return {"name": "rust.build", "hook": "manifest", "status": "PASS", "detail": f"cargo build {' '.join(flags)} succeeded"}
+        last_err = (proc.stderr or proc.stdout or f"exit {proc.returncode}").strip().splitlines()
+    summary = " | ".join(last_err[-6:]) if last_err else "cargo build failed"
+    return {"name": "rust.build", "hook": "manifest", "status": "FAIL", "detail": summary}
+
+
 def _check_swift_plugin_static(blade_dir: Path, manifest: Dict[str, Any]) -> List[Dict[str, Any]]:
     checks: List[Dict[str, Any]] = []
     swift_files = sorted(blade_dir.rglob("*.swift"))
@@ -634,14 +744,14 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     blade_id = manifest["id"]
-    trust_digest = compute_trust_digest(blade_dir, manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
     checks: List[Dict[str, Any]] = [
         {"name": "manifest.schema", "hook": "manifest", "status": "PASS", "detail": f"uiTier={manifest.get('uiTier', 'tier0_ir')}"},
-        {"name": "manifest.trustDigest", "hook": "manifest", "status": "PASS" if (manifest["transport"]["kind"] == "builtin" or trust_digest) else "FAIL", "detail": trust_digest or "builtin"},
     ]
 
     if manifest["transport"]["kind"] == "builtin":
-        checks.extend(_check_swift_plugin_static(blade_dir, manifest))
+        trust_digest = compute_trust_digest(blade_dir, manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
+        checks.append({"name": "manifest.trustDigest", "hook": "manifest", "status": "PASS", "detail": trust_digest or "builtin"})
+        checks.extend(_check_swift_plugin_build(blade_dir, manifest))
         hooks = _record_hook_summary(checks)
         ok = all(c["status"] in ("PASS", "SKIPPED") for c in checks)
         return {
@@ -654,6 +764,28 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
             "checks": checks,
             "exitCode": 0 if ok else 1,
         }
+
+    rust_build = _check_rust_plugin_build(blade_dir)
+    if rust_build is not None:
+        checks.append(rust_build)
+        if rust_build["status"] == "FAIL":
+            trust_digest = compute_trust_digest(blade_dir, manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
+            checks.append({"name": "manifest.trustDigest", "hook": "manifest", "status": "FAIL", "detail": trust_digest or "build failed"})
+            hooks = _record_hook_summary(checks)
+            return {
+                "schema": "blade-conformance.v1",
+                "ok": False,
+                "id": blade_id,
+                "uiTier": manifest.get("uiTier", "tier0_ir"),
+                "trustDigest": trust_digest,
+                "hooks": hooks,
+                "checks": checks,
+                "exitCode": 1,
+            }
+
+    # Compute trust digest AFTER building compiled stdio plugins (e.g. Rust target/release binary).
+    trust_digest = compute_trust_digest(blade_dir, manifest, base_root=blade_dir.parents[2] if len(blade_dir.parents) >= 3 else _ROOT)
+    checks.append({"name": "manifest.trustDigest", "hook": "manifest", "status": "PASS" if trust_digest else "FAIL", "detail": trust_digest or "missing transport executable"})
 
     cmd, cwd = _resolve_command_cwd(blade_dir, manifest["transport"]["command"])
     timeout = max(5, int(manifest["transport"].get("timeoutMs", 10000) / 1000))
@@ -901,6 +1033,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_new.add_argument("--template", choices=SUPPORTED_TEMPLATES, default="python")
     p_new.add_argument("--dir", type=Path)
     p_new.add_argument("--name", dest="display_name")
+    p_new.add_argument("--faber-package", type=Path, dest="faber_package", help="Path to local Faber SwiftPM checkout (swift template)")
     p_new.add_argument("--force", action="store_true")
     p_new.add_argument("--json", action="store_true")
 
@@ -909,6 +1042,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_init.add_argument("--dir", type=Path, required=True)
     p_init.add_argument("--name")
     p_init.add_argument("--template", choices=SUPPORTED_TEMPLATES, default="python")
+    p_init.add_argument("--faber-package", type=Path, dest="faber_package", help="Path to local Faber SwiftPM checkout (swift template)")
     p_init.add_argument("--json", action="store_true")
 
     p_val = sub.add_parser("validate", help="Validate blade.json v1 schema and trust digest")
@@ -923,11 +1057,24 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd == "new":
-        res = new_blade(args.name, dest_dir=args.dir, template=args.template, display_name=args.display_name, force=args.force)
+        res = new_blade(
+            args.name,
+            dest_dir=args.dir,
+            template=args.template,
+            display_name=args.display_name,
+            force=args.force,
+            faber_package=args.faber_package,
+        )
         print(json.dumps(res, indent=2))
         return int(res.get("exitCode", 0))
     if args.cmd == "init":
-        res = init_blade(args.id, args.dir, display_name=args.name, template=args.template)
+        res = init_blade(
+            args.id,
+            args.dir,
+            display_name=args.name,
+            template=args.template,
+            faber_package=args.faber_package,
+        )
         print(json.dumps(res, indent=2))
         return int(res.get("exitCode", 0))
     if args.cmd == "validate":

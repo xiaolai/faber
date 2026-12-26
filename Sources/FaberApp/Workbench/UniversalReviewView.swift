@@ -1,9 +1,8 @@
 import CryptoKit
-import FaberDaemonCore
 import FaberPluginHostUI
 import FaberProtocol
-import FaberRuntime
 import Foundation
+import ImageIO
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
@@ -34,12 +33,25 @@ enum UniversalReviewEngineSource: Equatable, Sendable {
     }
 }
 
+/// CAS-backed decoded image state for the declarative `"image"` review surface.
+enum UniversalReviewImageState: Equatable, Sendable {
+    case idle
+    case loading(digest: String)
+    case loaded(digest: String, width: Int, height: Int, data: Data)
+    case unavailable(digest: String, reason: String)
+}
+
 /// View model backing `UniversalReviewView` (`⌘5` Artifacts lens).
 /// Queries real `review.v2` RPCs through `faberd` (sole SQLite writer) and falls back
-/// strictly to read-only projection over `faberd`'s authoritative database when offline.
+/// strictly through `FaberReviewFallbackProviding` without importing `FaberDaemonCore` or `FaberRuntime`.
 @Observable
 @MainActor
 final class UniversalReviewModel {
+    static let supportedInspectorFieldKinds: Set<String> = [
+        "text", "number", "boolean", "enum", "color", "badge", "anchor", "path",
+    ]
+    static let maxInspectorImageBytes = 16 * 1024 * 1024
+
     let transport: any FaberReviewV2Transport
     let projectRootURL: URL?
 
@@ -65,6 +77,13 @@ final class UniversalReviewModel {
     var scarRationale: String = ""
     var scarStatusText: String?
     var pendingPatch: ReviewPatchRecord?
+    var pendingActionOp: String?
+    var pendingDestructiveAction: BladeActionDescriptor?
+    var showDestructiveConfirmAlert: Bool = false
+    var stagedPatchParams: [String: JSONValue] = [:]
+    var findingsSeverityFilter: String = "all"
+    var imageActualSize: Bool = false
+    var imageState: UniversalReviewImageState = .idle
     var lastError: String? {
         didSet {
             errorStateStore?.mirrorGUIError(action: "universal-review.error", message: lastError)
@@ -79,7 +98,8 @@ final class UniversalReviewModel {
     /// Persisted map of `outputId -> absolute source URL path` so Patch Preview & CAS commit survive restart.
     private(set) var sourcePathsByOutputId: [String: String] = [:]
     private let sourcePathsStoreURL: URL
-    private let errorStateStore: LiveWallStateStore?
+    private let errorStateStore: (any FaberGUIErrorMirroring)?
+    private let fallbackProvider: (any FaberReviewFallbackProviding)?
     /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
     private var daemonOfflineUntil: Date = .distantPast
     private let localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])?
@@ -93,12 +113,15 @@ final class UniversalReviewModel {
         projectRootURL: URL? = nil,
         localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])? = nil,
         sourcePathsStoreURL: URL? = nil,
-        errorStateStore: LiveWallStateStore? = LiveWallStateStore.defaultForGUIErrorMirror()
+        errorStateStore: (any FaberGUIErrorMirroring)? = nil,
+        fallbackProvider: (any FaberReviewFallbackProviding)? = nil
     ) {
         self.transport = transport
         self.projectRootURL = projectRootURL
         self.localBladesFallbackProvider = localBladesFallbackProvider
-        self.sourcePathsStoreURL = (sourcePathsStoreURL ?? Self.defaultSourcePathsStoreURL).standardizedFileURL
+        self.fallbackProvider = fallbackProvider
+        let resolvedStore = sourcePathsStoreURL ?? fallbackProvider?.defaultSourcePathsStoreURL ?? Self.defaultSourcePathsStoreURL
+        self.sourcePathsStoreURL = resolvedStore.standardizedFileURL
         self.errorStateStore = errorStateStore
         self.sourcePathsByOutputId = Self.loadSourcePaths(from: self.sourcePathsStoreURL)
     }
@@ -178,6 +201,239 @@ final class UniversalReviewModel {
         packet.checkReceipts.first?.status ?? .skipped
     }
 
+    // MARK: - Findings
+
+    func allFindings(for packet: ReviewPacketV2) -> [ReviewFindingV2] {
+        ReviewFindingV2.disambiguated(packet.checkReceipts.flatMap(\.findings))
+    }
+
+    func findingsTruncated(for packet: ReviewPacketV2) -> Bool {
+        packet.checkReceipts.contains(where: { $0.truncated == true })
+    }
+
+    func filteredFindings(for packet: ReviewPacketV2) -> [ReviewFindingV2] {
+        let all = allFindings(for: packet)
+        switch findingsSeverityFilter {
+        case "blocking":
+            return all.filter { $0.severity.lowercased() == "blocking" }
+        case "advisory":
+            return all.filter { $0.severity.lowercased() != "blocking" }
+        default:
+            return all
+        }
+    }
+
+    // MARK: - Declarative Inspector Schema
+
+    func inspectorFieldDiagnostic(for field: BladeInspectorField) -> String? {
+        guard Self.supportedInspectorFieldKinds.contains(field.kind) else {
+            return "Unsupported field kind: \(field.kind)"
+        }
+        return nil
+    }
+
+    func activeInspectorItem(for view: ReviewViewIR?) -> [String: JSONValue]? {
+        guard let view else { return nil }
+        if !selectedAnchor.isEmpty,
+           let matched = view.items.first(where: { Self.jsonString($0["anchor"]) == selectedAnchor }) {
+            return matched
+        }
+        return view.items.first
+    }
+
+    func resolvedInspectorValue(for field: BladeInspectorField, packet: ReviewPacketV2) -> JSONValue? {
+        if let staged = stagedPatchParams[field.key] {
+            return staged
+        }
+        if let item = activeInspectorItem(for: activeView), let direct = item[field.key] {
+            return direct
+        }
+        if let metric = activeView?.metrics.first(where: { $0.id == field.key }) {
+            return .string(metric.value)
+        }
+        switch field.key {
+        case "status":
+            return .string(checkStatus(for: packet).rawValue)
+        case "title":
+            return .string(activeView?.title ?? packet.sourceTitle ?? packet.packetId)
+        case "digest", "sourceDigest":
+            return .string(packet.sourceRef.digest)
+        case "mediaType":
+            return .string(packet.sourceRef.mediaType)
+        case "bytes":
+            return .integer(Int64(packet.sourceRef.bytes))
+        case "path", "sourcePath":
+            return sourcePathsByOutputId[packet.outputId].map(JSONValue.string)
+        case "anchor":
+            let value = selectedAnchor.isEmpty ? activeView?.overlays.first?.anchor : selectedAnchor
+            return value.map(JSONValue.string)
+        default:
+            return nil
+        }
+    }
+
+    @discardableResult
+    func stageInspectorValue(_ value: JSONValue, for field: BladeInspectorField) -> String? {
+        if let diag = inspectorFieldDiagnostic(for: field) {
+            return diag
+        }
+        guard field.readOnly == false else {
+            return "Field '\(field.key)' is read-only."
+        }
+        if field.kind == "number", let numeric = Self.jsonDouble(value) {
+            var clamped = numeric
+            if let minVal = field.min { clamped = max(minVal, clamped) }
+            if let maxVal = field.max { clamped = min(maxVal, clamped) }
+            stagedPatchParams[field.key] = .number(clamped)
+            return nil
+        }
+        stagedPatchParams[field.key] = value
+        return nil
+    }
+
+    func clearStagedPatchParams() {
+        stagedPatchParams.removeAll()
+    }
+
+    // MARK: - Declarative Actions (INV_ZERO_SILENT_MUTATION)
+
+    func triggerAction(_ action: BladeActionDescriptor) async {
+        guard let packet = activePacket else { return }
+        if action.destructive == true {
+            pendingDestructiveAction = action
+            showDestructiveConfirmAlert = true
+            return
+        }
+        await performAction(action, packet: packet, confirmedDestructive: false)
+    }
+
+    func confirmDestructiveAction() async {
+        guard let action = pendingDestructiveAction else { return }
+        showDestructiveConfirmAlert = false
+        pendingDestructiveAction = nil
+        guard let packet = activePacket else { return }
+        await performAction(action, packet: packet, confirmedDestructive: true)
+    }
+
+    func cancelDestructiveAction() {
+        showDestructiveConfirmAlert = false
+        pendingDestructiveAction = nil
+    }
+
+    private func performAction(
+        _ action: BladeActionDescriptor,
+        packet: ReviewPacketV2,
+        confirmedDestructive: Bool
+    ) async {
+        switch action.hook {
+        case "edit":
+            let opName = Self.inferredPatchOp(from: action)
+            await previewPatch(
+                patchOp: opName,
+                extraParams: stagedPatchParams
+            )
+        case "scar":
+            scarStatusText = nil
+            showScarSheet = true
+        case "inspect", "render", "match":
+            await loadPacketDetails(for: packet)
+            setBanner("Ran '\(action.label)' (\(action.hook)) on \(packet.sourceTitle ?? packet.packetId).", isError: false)
+        default:
+            setBanner("Unsupported action hook '\(action.hook)' on '\(action.label)'.", isError: true)
+        }
+    }
+
+    private static func inferredPatchOp(from action: BladeActionDescriptor) -> String {
+        if let tail = action.id.split(separator: ".").last, !tail.isEmpty {
+            return String(tail)
+        }
+        return action.id
+    }
+
+    // MARK: - CAS-Backed Image Loading
+
+    static func imageDigest(for view: ReviewViewIR, packet: ReviewPacketV2) -> String? {
+        for item in view.items {
+            if let d = jsonString(item["digest"]), d.wholeMatch(of: /[a-f0-9]{64}/) != nil {
+                return d
+            }
+        }
+        if packet.sourceRef.digest.wholeMatch(of: /[a-f0-9]{64}/) != nil {
+            return packet.sourceRef.digest
+        }
+        return nil
+    }
+
+    static func decodeImageDimensions(from data: Data) -> (width: Int, height: Int, image: CGImage)? {
+        guard data.count <= maxInspectorImageBytes,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+        return (cgImage.width, cgImage.height, cgImage)
+    }
+
+    /// Parses normalized `@x,y,w,h` coordinates embedded in rational anchor URIs (`0...1`).
+    static func parseNormalizedRect(fromAnchor anchor: String) -> CGRect? {
+        guard let atIdx = anchor.lastIndex(of: "@") else { return nil }
+        let suffix = anchor[anchor.index(after: atIdx)...]
+        let head = suffix.split(separator: "#", maxSplits: 1).first ?? suffix
+        let parts = head.split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard parts.count == 4 else { return nil }
+        let (x, y, w, h) = (parts[0], parts[1], parts[2], parts[3])
+        guard x.isFinite, y.isFinite, w.isFinite, h.isFinite, w > 0, h > 0 else { return nil }
+        let cx = max(0, min(1, x))
+        let cy = max(0, min(1, y))
+        let cw = max(0, min(1 - cx, w))
+        let ch = max(0, min(1 - cy, h))
+        guard cw > 0, ch > 0 else { return nil }
+        return CGRect(x: cx, y: cy, width: cw, height: ch)
+    }
+
+    func loadActiveImageIfNeeded() async {
+        guard let packet = activePacket,
+              let view = activeView,
+              view.surface == "image" else {
+            imageState = .idle
+            return
+        }
+        guard let digest = Self.imageDigest(for: view, packet: packet) else {
+            imageState = .unavailable(digest: "", reason: "Image view lacks a valid 64-character CAS SHA-256 digest.")
+            return
+        }
+        if case .loaded(let loadedDigest, _, _, _) = imageState, loadedDigest == digest {
+            return
+        }
+        imageState = .loading(digest: digest)
+        do {
+            let data = try await fetchArtifactData(digest: digest)
+            guard let data else {
+                imageState = .unavailable(digest: digest, reason: "CAS blob \(digest.prefix(WorkbenchMetrics.shaPrefixLength))… unavailable from daemon or local store.")
+                return
+            }
+            guard let decoded = Self.decodeImageDimensions(from: data) else {
+                imageState = .unavailable(digest: digest, reason: "CAS blob \(digest.prefix(WorkbenchMetrics.shaPrefixLength))… could not be decoded as an image.")
+                return
+            }
+            imageState = .loaded(digest: digest, width: decoded.width, height: decoded.height, data: data)
+        } catch {
+            imageState = .unavailable(digest: digest, reason: Self.formatError(error))
+        }
+    }
+
+    func fetchArtifactData(digest: String) async throws -> Data? {
+        guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+        let shouldTryDaemon = !transport.usesLiveDaemonSocket || (transport.controlSocketExists && Date() >= daemonOfflineUntil)
+        if shouldTryDaemon {
+            if let remote = try? await transport.fetchArtifactData(digest: digest) {
+                return remote
+            }
+        }
+        return try await fallbackProvider?.fetchArtifactData(digest: digest)
+    }
+
+    // MARK: - Review v2 Operations
+
     func refreshAll(probeDaemon: Bool = false) async {
         isLoading = true
         defer { isLoading = false }
@@ -231,8 +487,10 @@ final class UniversalReviewModel {
     func selectPacket(_ packet: ReviewPacketV2) async {
         selectedPacketId = packet.packetId
         selectedAnchor = ""
+        stagedPatchParams.removeAll()
         lastChipJSON = nil
         statusBanner = nil
+        imageState = .idle
         await loadPacketDetails(for: packet)
     }
 
@@ -250,7 +508,8 @@ final class UniversalReviewModel {
                     op: .packet,
                     outputId: packet.outputId,
                     packetId: packet.packetId,
-                    path: verifiedPath
+                    path: verifiedPath,
+                    projectRoot: projectRootURL?.path
                 )
             )
             if receipt.ok {
@@ -263,6 +522,7 @@ final class UniversalReviewModel {
                 decisions = receipt.decisions
                 patches = receipt.patches
                 scars = receipt.scars
+                await loadActiveImageIfNeeded()
             } else {
                 lastError = receipt.message
             }
@@ -290,6 +550,8 @@ final class UniversalReviewModel {
             persistSourcePath(outputId: packet.outputId, path: url.path)
             selectedPacketId = packet.packetId
             activeView = receipt.view
+            stagedPatchParams.removeAll()
+            imageState = .idle
             if let idx = packets.firstIndex(where: { $0.packetId == packet.packetId }) {
                 packets[idx] = packet
             } else {
@@ -336,13 +598,24 @@ final class UniversalReviewModel {
         }
     }
 
-    func previewPatch() async {
+    func previewPatch(
+        patchOp: String? = nil,
+        extraParams: [String: JSONValue]? = nil
+    ) async {
         guard let packet = activePacket else { return }
         guard let path = sourcePathsByOutputId[packet.outputId] else {
             setBanner("Re-open the source file to generate a dry-run patch preview.", isError: true)
             return
         }
+        let mergedParams: [String: JSONValue]? = {
+            var merged = stagedPatchParams
+            if let extraParams {
+                for (k, v) in extraParams { merged[k] = v }
+            }
+            return merged.isEmpty ? nil : merged
+        }()
         do {
+            // INV_ZERO_SILENT_MUTATION: actions always send dryRun: true, confirm: false first.
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .patchPreview,
@@ -352,7 +625,11 @@ final class UniversalReviewModel {
                     path: path,
                     anchor: selectedAnchor.isEmpty ? nil : selectedAnchor,
                     dryRun: true,
-                    baseDigest: packet.sourceRef.digest
+                    confirm: false,
+                    baseDigest: packet.sourceRef.digest,
+                    patchOp: patchOp,
+                    patchParams: mergedParams,
+                    projectRoot: projectRootURL?.path
                 )
             )
             guard receipt.ok, let patch = receipt.patch else {
@@ -360,6 +637,7 @@ final class UniversalReviewModel {
                 return
             }
             pendingPatch = patch
+            pendingActionOp = patchOp ?? patch.opName
             showPatchSheet = true
         } catch {
             setBanner("Patch preview failed: \(Self.formatError(error))", isError: true)
@@ -372,10 +650,12 @@ final class UniversalReviewModel {
             setBanner("Original source path unavailable for CAS commit.", isError: true)
             return
         }
+        let mergedParams = stagedPatchParams.isEmpty ? nil : stagedPatchParams
         do {
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .patch,
+                    operationId: "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())",
                     outputId: packet.outputId,
                     packetId: packet.packetId,
                     bladeId: packet.bladeId,
@@ -384,7 +664,9 @@ final class UniversalReviewModel {
                     dryRun: false,
                     confirm: true,
                     baseDigest: patch.baseDigest,
-                    patchOp: patch.opName
+                    patchOp: pendingActionOp ?? patch.opName,
+                    patchParams: mergedParams,
+                    projectRoot: projectRootURL?.path
                 )
             )
             guard receipt.ok else {
@@ -393,6 +675,8 @@ final class UniversalReviewModel {
             }
             showPatchSheet = false
             pendingPatch = nil
+            pendingActionOp = nil
+            stagedPatchParams.removeAll()
             setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
             await loadPacketDetails(for: packet)
         } catch {
@@ -476,6 +760,8 @@ final class UniversalReviewModel {
         patches = []
         scars = []
         selectedAnchor = ""
+        stagedPatchParams.removeAll()
+        imageState = .idle
     }
 
     private func setBanner(_ message: String, isError: Bool) {
@@ -499,9 +785,10 @@ final class UniversalReviewModel {
         if let localBladesFallbackProvider {
             return await localBladesFallbackProvider(projectRoot)
         }
-        return await Task.detached(priority: .userInitiated) {
-            BladeRegistry().discover(projectRoot: projectRoot.map { URL(fileURLWithPath: $0) }).map(\.manifest)
-        }.value
+        if let fallbackProvider {
+            return await fallbackProvider.loadLocalBlades(projectRoot: projectRoot)
+        }
+        return []
     }
 
     private func execute(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
@@ -532,29 +819,71 @@ final class UniversalReviewModel {
             engineSource = .unavailable
             return .failure("daemonRequired", "Start faberd to mutate review artifacts.")
         }
-        let localReceipt = try await Task.detached(priority: .userInitiated) {
-            let paths = DaemonPaths.standard
-            guard FileManager.default.fileExists(atPath: paths.databaseURL.path) else {
-                return request.op == .list
-                    ? ReviewV2Receipt(packets: [])
-                    : .failure("gap", "No review database found. Start faberd first.")
-            }
-            let ledger = try SQLiteLedger(url: paths.databaseURL, readOnly: true)
-            let artifacts = ArtifactStore(root: paths.artifactsURL)
-            return ReviewV2Engine(ledger: ledger, artifacts: artifacts).run(request)
-        }.value
+        guard let fallbackProvider else {
+            engineSource = .unavailable
+            return .failure("gap", "No read-only fallback provider available. Start faberd first.")
+        }
+        let localReceipt = try await fallbackProvider.reviewV2ReadOnly(request)
         engineSource = .readOnlyProjection
         return localReceipt
+    }
+
+    // MARK: - JSON Helpers
+
+    static func jsonString(_ value: JSONValue?) -> String? {
+        switch value {
+        case .string(let s): return s
+        case .integer(let n): return String(n)
+        case .unsigned(let n): return String(n)
+        case .number(let n): return n.isFinite ? String(n) : nil
+        case .bool(let b): return b ? "true" : "false"
+        default: return nil
+        }
+    }
+
+    static func jsonDouble(_ value: JSONValue?) -> Double? {
+        switch value {
+        case .number(let n): return n.isFinite ? n : nil
+        case .integer(let n): return Double(n)
+        case .unsigned(let n): return Double(n)
+        case .string(let s): return Double(s)
+        default: return nil
+        }
+    }
+
+    static func jsonBool(_ value: JSONValue?) -> Bool? {
+        switch value {
+        case .bool(let b): return b
+        case .string(let s):
+            switch s.lowercased() {
+            case "true", "yes", "1": return true
+            case "false", "no", "0": return false
+            default: return nil
+            }
+        default: return nil
+        }
     }
 }
 
 /// Pure declarative SwiftUI renderer for live `review-view.v1` Universal Artifact Reviewer packets
-/// backed by `ReviewV2Engine` / daemon `review.v2.run` RPCs. Zero hardcoded fixtures.
+/// backed by `review.v2` RPCs. Zero hardcoded fixtures, zero direct engine imports.
 struct UniversalReviewView: View {
     @State private var model: UniversalReviewModel
 
-    init(transport: any FaberReviewV2Transport, projectRootURL: URL? = nil) {
-        _model = State(initialValue: UniversalReviewModel(transport: transport, projectRootURL: projectRootURL))
+    init(
+        transport: any FaberReviewV2Transport,
+        projectRootURL: URL? = nil,
+        fallbackProvider: (any FaberReviewFallbackProviding)? = nil,
+        errorMirror: (any FaberGUIErrorMirroring)? = nil
+    ) {
+        _model = State(
+            initialValue: UniversalReviewModel(
+                transport: transport,
+                projectRootURL: projectRootURL,
+                errorStateStore: errorMirror,
+                fallbackProvider: fallbackProvider
+            )
+        )
     }
 
     var body: some View {
@@ -572,10 +901,19 @@ struct UniversalReviewView: View {
                             packetHeader(packet)
                             metricsStrip(packet)
                             if let view = model.activeView {
-                                surfaceRenderer(view)
+                                surfaceRenderer(view, packet: packet)
                             } else {
                                 missingViewNotice(packet)
                             }
+                            if let schema = model.bladeManifest(for: packet.bladeId)?.inspectorSchema,
+                               !schema.sections.isEmpty {
+                                declarativeInspectorSection(schema, packet: packet)
+                            }
+                            if let actions = model.bladeManifest(for: packet.bladeId)?.actions,
+                               !actions.isEmpty {
+                                declarativeActionsBar(actions)
+                            }
+                            findingsSection(packet)
                             overlaysAndAnchorsSection(packet)
                             if !model.decisions.isEmpty || !model.patches.isEmpty || !model.scars.isEmpty {
                                 historySection
@@ -626,6 +964,20 @@ struct UniversalReviewView: View {
                     minHeight: WorkbenchMetrics.universalSheetMinHeight,
                     idealHeight: WorkbenchMetrics.universalSheetIdealHeight
                 )
+        }
+        .alert(
+            "Confirm Destructive Action",
+            isPresented: $model.showDestructiveConfirmAlert,
+            presenting: model.pendingDestructiveAction
+        ) { action in
+            Button("Cancel", role: .cancel) {
+                model.cancelDestructiveAction()
+            }
+            Button("Continue to Dry-Run Preview", role: .destructive) {
+                Task { await model.confirmDestructiveAction() }
+            }
+        } message: { action in
+            Text(action.description ?? "'\(action.label)' is marked destructive. A dry-run preview will be shown before any CAS commit.")
         }
     }
 
@@ -880,8 +1232,10 @@ struct UniversalReviewView: View {
     }
 
     @ViewBuilder
-    private func surfaceRenderer(_ view: ReviewViewIR) -> some View {
-        if view.items.isEmpty {
+    private func surfaceRenderer(_ view: ReviewViewIR, packet: ReviewPacketV2) -> some View {
+        if view.surface == "image" {
+            imageSurface(view, packet: packet)
+        } else if view.items.isEmpty {
             ContentUnavailableView(
                 view.title,
                 systemImage: model.symbolName(for: view.bladeId, surface: view.surface),
@@ -905,6 +1259,467 @@ struct UniversalReviewView: View {
                 waveformSurface(view)
             default:
                 genericItemsSurface(view.items)
+            }
+        }
+    }
+
+    private func imageSurface(_ view: ReviewViewIR, packet: ReviewPacketV2) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Text("CAS Image Preview")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if let digest = UniversalReviewModel.imageDigest(for: view, packet: packet) {
+                    Text(String(digest.prefix(WorkbenchMetrics.shaPrefixLength)))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.tertiary)
+                }
+                Spacer(minLength: 0)
+                Toggle("1:1 Pixels", isOn: $model.imageActualSize)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+            }
+
+            Group {
+                switch model.imageState {
+                case .idle, .loading:
+                    ProgressView("Loading verified image blob…")
+                        .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.focusStageMinHeight)
+                case .unavailable(_, let reason):
+                    ContentUnavailableView(
+                        "Image Blob Unavailable",
+                        systemImage: "photo.badge.exclamationmark",
+                        description: Text(reason)
+                    )
+                    .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.reviewCellPreviewHeight)
+                case .loaded(_, let width, let height, let data):
+                    if let decoded = UniversalReviewModel.decodeImageDimensions(from: data) {
+                        let imageCanvas = ZStack(alignment: .topLeading) {
+                            Image(decorative: decoded.image, scale: 1.0)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                            GeometryReader { proxy in
+                                ForEach(view.overlays) { overlay in
+                                    if let rect = UniversalReviewModel.parseNormalizedRect(fromAnchor: overlay.anchor) {
+                                        let isSelected = model.selectedAnchor == overlay.anchor
+                                        let color: Color = overlay.severity == "blocking" ? .red : .accentColor
+                                        Button {
+                                            model.selectedAnchor = overlay.anchor
+                                        } label: {
+                                            RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
+                                                .fill(color.opacity(isSelected ? WorkbenchMetrics.overlayHitOpacity : WorkbenchMetrics.cardFillOpacity))
+                                                .overlay {
+                                                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
+                                                        .strokeBorder(color, lineWidth: isSelected ? WorkbenchMetrics.highlightStrokeWidth : WorkbenchMetrics.borderWidth)
+                                                }
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("\(overlay.label) (\(overlay.anchor))")
+                                        .frame(
+                                            width: rect.width * proxy.size.width,
+                                            height: rect.height * proxy.size.height
+                                        )
+                                        .position(
+                                            x: (rect.midX) * proxy.size.width,
+                                            y: (rect.midY) * proxy.size.height
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if model.imageActualSize {
+                            ScrollView([.horizontal, .vertical]) {
+                                imageCanvas
+                                    .frame(width: CGFloat(width), height: CGFloat(height))
+                            }
+                            .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.focusStageMinHeight)
+                        } else {
+                            imageCanvas
+                                .frame(maxWidth: .infinity, maxHeight: WorkbenchMetrics.focusStageMinHeight)
+                        }
+                    } else {
+                        ContentUnavailableView(
+                            "Image Decode Failed",
+                            systemImage: "exclamationmark.triangle",
+                            description: Text("Verified CAS bytes could not be decoded into a CGImage.")
+                        )
+                        .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.reviewCellPreviewHeight)
+                    }
+                }
+            }
+            .padding(WorkbenchMetrics.spaceSM)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+        .task(id: "\(packet.packetId)-\(UniversalReviewModel.imageDigest(for: view, packet: packet) ?? "")") {
+            await model.loadActiveImageIfNeeded()
+        }
+    }
+
+    // MARK: - Declarative Inspector Schema (All 8 Field Kinds)
+
+    private func declarativeInspectorSection(_ schema: BladeInspectorSchema, packet: ReviewPacketV2) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Text(schema.title ?? "Inspector")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if !model.stagedPatchParams.isEmpty {
+                    Text("\(model.stagedPatchParams.count) staged")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(Color.accentColor.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+                    Spacer(minLength: 0)
+                    Button("Clear Staged") {
+                        model.clearStagedPatchParams()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                }
+            }
+            ForEach(schema.sections) { section in
+                VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                    Text(section.title)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                    ForEach(section.fields, id: \.key) { field in
+                        inspectorFieldRow(field, packet: packet)
+                    }
+                }
+                .padding(WorkbenchMetrics.spaceMD)
+                .background(
+                    Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                        .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func inspectorFieldRow(_ field: BladeInspectorField, packet: ReviewPacketV2) -> some View {
+        let value = model.resolvedInspectorValue(for: field, packet: packet)
+        let isEditable = (field.readOnly == false)
+        if let diagnostic = model.inspectorFieldDiagnostic(for: field) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(field.label)
+                    .font(.caption.weight(.medium))
+                Spacer(minLength: 0)
+                Text(diagnostic)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.orange)
+            }
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
+        } else {
+            HStack(spacing: WorkbenchMetrics.spaceMD) {
+                Text(field.label)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: WorkbenchMetrics.universalClipMinWidth, alignment: .leading)
+                Spacer(minLength: 0)
+                switch field.kind {
+                case "text":
+                    if isEditable {
+                        TextField(
+                            field.label,
+                            text: Binding(
+                                get: { UniversalReviewModel.jsonString(value) ?? "" },
+                                set: { _ = model.stageInspectorValue(.string($0), for: field) }
+                            )
+                        )
+                        .textFieldStyle(.roundedBorder)
+                        .controlSize(.small)
+                        .frame(maxWidth: WorkbenchMetrics.compareColumnMinWidth)
+                    } else {
+                        Text(UniversalReviewModel.jsonString(value) ?? "—")
+                            .font(.caption)
+                            .textSelection(.enabled)
+                    }
+                case "number":
+                    let current = UniversalReviewModel.jsonDouble(value)
+                    if isEditable {
+                        let lo = field.min ?? 0
+                        let hi = field.max ?? max(lo + 100, current ?? 100)
+                        HStack(spacing: WorkbenchMetrics.spaceXS) {
+                            Slider(
+                                value: Binding(
+                                    get: { min(max(current ?? lo, lo), hi) },
+                                    set: { _ = model.stageInspectorValue(.number($0), for: field) }
+                                ),
+                                in: lo...hi
+                            )
+                            .frame(maxWidth: WorkbenchMetrics.diffSliderWidth)
+                            Text(Self.formatNumber(current, unit: field.unit))
+                                .font(.caption.monospacedDigit())
+                        }
+                    } else {
+                        Text(Self.formatNumber(current, unit: field.unit))
+                            .font(.caption.monospacedDigit())
+                    }
+                case "boolean":
+                    let boolVal = UniversalReviewModel.jsonBool(value) ?? false
+                    if isEditable {
+                        Toggle(
+                            field.label,
+                            isOn: Binding(
+                                get: { boolVal },
+                                set: { _ = model.stageInspectorValue(.bool($0), for: field) }
+                            )
+                        )
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                    } else {
+                        Text(boolVal ? "true" : "false")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(boolVal ? .green : .secondary)
+                    }
+                case "enum":
+                    let options = field.options ?? []
+                    let current = UniversalReviewModel.jsonString(value) ?? options.first ?? ""
+                    if isEditable && !options.isEmpty {
+                        Picker(
+                            field.label,
+                            selection: Binding(
+                                get: { current },
+                                set: { _ = model.stageInspectorValue(.string($0), for: field) }
+                            )
+                        ) {
+                            ForEach(options, id: \.self) { opt in
+                                Text(opt).tag(opt)
+                            }
+                        }
+                        .labelsHidden()
+                        .controlSize(.small)
+                    } else {
+                        Text(current.isEmpty ? "—" : current)
+                            .font(.caption.monospaced())
+                            .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                            .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                            .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity), in: Capsule())
+                    }
+                case "color":
+                    let rawColor = UniversalReviewModel.jsonString(value) ?? ""
+                    HStack(spacing: WorkbenchMetrics.spaceXS) {
+                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
+                            .fill(Self.parseColorSwatch(rawColor) ?? Color.secondary.opacity(WorkbenchMetrics.cardFillOpacity))
+                            .frame(width: WorkbenchMetrics.targetIconWidth, height: WorkbenchMetrics.targetIconWidth)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusXS)
+                                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.hairlineWidth)
+                            }
+                        if isEditable {
+                            TextField(
+                                "srgb:… or #RRGGBB",
+                                text: Binding(
+                                    get: { rawColor },
+                                    set: { _ = model.stageInspectorValue(.string($0), for: field) }
+                                )
+                            )
+                            .textFieldStyle(.roundedBorder)
+                            .controlSize(.small)
+                            .frame(maxWidth: WorkbenchMetrics.compareDevicePickerWidth)
+                        } else {
+                            Text(rawColor.isEmpty ? "—" : rawColor)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                case "badge":
+                    let text = UniversalReviewModel.jsonString(value) ?? "—"
+                    let color = Self.badgeColor(for: text)
+                    Text(text)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(color)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(color.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+                case "anchor":
+                    let anc = UniversalReviewModel.jsonString(value) ?? ""
+                    if anc.isEmpty {
+                        Text("—")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        Button {
+                            model.selectedAnchor = anc
+                            model.emitChip(anchor: anc, excerpt: field.label, note: nil)
+                        } label: {
+                            Label(anc, systemImage: "pin")
+                                .font(.caption2.monospaced())
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                case "path":
+                    Text(UniversalReviewModel.jsonString(value) ?? "—")
+                        .font(.caption2.monospaced())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                default:
+                    Text("Unsupported field kind: \(field.kind)")
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(.vertical, WorkbenchMetrics.spaceXXS)
+        }
+    }
+
+    // MARK: - Declarative Actions Bar
+
+    private func declarativeActionsBar(_ actions: [BladeActionDescriptor]) -> some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            Text("Blade Actions")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                    ForEach(actions) { action in
+                        let dryRun = action.dryRunDefault ?? true
+                        Button(role: action.destructive == true ? .destructive : nil) {
+                            Task { await model.triggerAction(action) }
+                        } label: {
+                            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                                Text(action.label)
+                                if action.hook == "edit" && dryRun {
+                                    Text("Dry-Run")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .help(action.description ?? "\(action.hook) action")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Structured Findings Panel (`checkReceipt.findings[]`)
+
+    private func findingsSection(_ packet: ReviewPacketV2) -> some View {
+        let all = model.allFindings(for: packet)
+        let shown = model.filteredFindings(for: packet)
+        return VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack(spacing: WorkbenchMetrics.spaceSM) {
+                Text("Check Findings (\(shown.count)/\(all.count))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                if model.findingsTruncated(for: packet) {
+                    Text("Truncated")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                        .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                        .background(Color.orange.opacity(WorkbenchMetrics.warningFillOpacity), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                if !all.isEmpty {
+                    Picker("Severity", selection: $model.findingsSeverityFilter) {
+                        Text("All").tag("all")
+                        Text("Blocking").tag("blocking")
+                        Text("Advisory").tag("advisory")
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(maxWidth: WorkbenchMetrics.compareDevicePickerWidth)
+                    .controlSize(.small)
+                }
+            }
+            if shown.isEmpty {
+                Text(all.isEmpty ? "No structured findings reported by blade checks." : "No findings match the selected severity filter.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(shown) { finding in
+                    let isBlocking = finding.severity.lowercased() == "blocking"
+                    let sevColor: Color = isBlocking ? .red : .orange
+                    HStack(alignment: .top, spacing: WorkbenchMetrics.spaceMD) {
+                        Text(finding.severity.uppercased())
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(sevColor)
+                            .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                            .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                            .background(sevColor.opacity(WorkbenchMetrics.badgeFillOpacity), in: Capsule())
+                        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                                if let ruleId = finding.ruleId, !ruleId.isEmpty {
+                                    Text(ruleId)
+                                        .font(.caption.monospaced().weight(.semibold))
+                                }
+                                if let file = finding.file, !file.isEmpty {
+                                    Text(finding.line.map { "\(file):\($0)" } ?? file)
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            Text(finding.message)
+                                .font(.callout)
+                            if let excerpt = finding.excerpt, !excerpt.isEmpty {
+                                Text(excerpt)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let remediation = finding.remediation, !remediation.isEmpty {
+                                Text("Fix: \(remediation)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            if let anchor = finding.anchor, !anchor.isEmpty {
+                                Text(anchor)
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if let anchor = finding.anchor, !anchor.isEmpty {
+                            Button("Anchor Chip") {
+                                model.selectedAnchor = anchor
+                                model.emitChip(anchor: anchor, excerpt: finding.message, note: finding.remediation)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(WorkbenchMetrics.spaceMD)
+                    .background(
+                        Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                            .strokeBorder(
+                                finding.anchor != nil && model.selectedAnchor == finding.anchor
+                                    ? Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity)
+                                    : Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity),
+                                lineWidth: WorkbenchMetrics.borderWidth
+                            )
+                    }
+                }
             }
         }
     }
@@ -1421,6 +2236,47 @@ struct UniversalReviewView: View {
         case "skipped": .orange
         default: .primary
         }
+    }
+
+    private static func badgeColor(for text: String) -> Color {
+        switch text.lowercased() {
+        case "pass", "approved", "ok", "promoted": return .green
+        case "fail", "blocking", "rejected", "error": return .red
+        case "skipped", "advisory", "warn", "warning", "pending": return .orange
+        default: return .accentColor
+        }
+    }
+
+    private static func formatNumber(_ value: Double?, unit: String?) -> String {
+        guard let value else { return "—" }
+        let formatted = value.rounded() == value ? String(Int(value)) : String(format: "%.2f", value)
+        if let unit, !unit.isEmpty {
+            return "\(formatted) \(unit)"
+        }
+        return formatted
+    }
+
+    private static func parseColorSwatch(_ raw: String) -> Color? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("srgb:") {
+            let comps = trimmed.dropFirst("srgb:".count).split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            if comps.count == 4 {
+                return Color(.sRGB, red: comps[0], green: comps[1], blue: comps[2], opacity: comps[3])
+            }
+        }
+        if trimmed.hasPrefix("#") {
+            let hex = String(trimmed.dropFirst())
+            if hex.count == 6, let n = UInt32(hex, radix: 16) {
+                return Color(
+                    .sRGB,
+                    red: Double((n >> 16) & 0xFF) / 255.0,
+                    green: Double((n >> 8) & 0xFF) / 255.0,
+                    blue: Double(n & 0xFF) / 255.0,
+                    opacity: 1.0
+                )
+            }
+        }
+        return nil
     }
 
     private func statusDot(_ status: ReviewCheckStatus) -> some View {

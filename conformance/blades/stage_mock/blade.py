@@ -43,6 +43,11 @@ MAX_FILE_BYTES = 1_048_576
 
 
 def _find_faber_bin() -> Optional[str]:
+    explicit = os.environ.get("FABER_CLI_BIN", "").strip()
+    if explicit:
+        explicit_path = os.path.abspath(explicit)
+        if Path(explicit_path).is_file() and os.access(explicit_path, os.X_OK):
+            return explicit_path
     for cand in (
         _ROOT / ".build" / "out" / "Products" / "Debug" / "faber",
         _ROOT / ".build" / "debug" / "faber",
@@ -196,13 +201,17 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
         engine = "faber-stage-kernel"
         stats = list(native.get("variantStats") or [])
         ok = bool(native.get("ok"))
+        status = "PASS" if ok else "FAIL"
+        summary = f"stage.mock.v1 ({len(stats)} variants, {engine})"
     else:
         doc = _load_stage_doc(p)
         report = _validate_doc_pure(doc)
         errors = report["errors"]
-        engine = "blade-python-verifier"
+        engine = "python-structural-fallback"
         stats = report["variantStats"]
         ok = bool(report["ok"])
+        status = "FAIL" if not ok else "SKIPPED"
+        summary = f"stage.mock.v1 ({len(stats)} variants, {engine}; canonical faber stage validate unavailable)"
     findings = [
         {
             "id": "STAGE-SCHEMA-INVALID",
@@ -214,9 +223,10 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
     ]
     return build_receipt(
         source="faber.stage-mock",
-        status="PASS" if ok else "FAIL",
+        status=status,
         findings=findings,
-        summary=f"stage.mock.v1 ({len(stats)} variants, {engine})",
+        summary=summary,
+        engine=engine,
     )
 
 

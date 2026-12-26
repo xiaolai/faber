@@ -14,6 +14,9 @@ enum FaberPluginBootstrap {
         let conformance: any FaberPlugin
         let uiCraft: any FaberWorkbenchHostUI
         let stageStudio: any FaberPluginUI
+        let reviewFallbackProvider: any FaberReviewFallbackProviding
+        let guiErrorMirror: any FaberGUIErrorMirroring
+        let daemonUpdateProvider: any FaberDaemonUpdateProviding
     }
 
     @MainActor
@@ -34,7 +37,10 @@ enum FaberPluginBootstrap {
             iconStudio: iconStudio,
             conformance: conformance,
             uiCraft: uiCraft,
-            stageStudio: stageStudio
+            stageStudio: stageStudio,
+            reviewFallbackProvider: FaberReviewV2HostServices.makeFallbackProvider(),
+            guiErrorMirror: FaberReviewV2HostServices.makeErrorMirror(),
+            daemonUpdateProvider: FaberReviewV2HostServices.makeDaemonUpdateProvider()
         )
     }
 }

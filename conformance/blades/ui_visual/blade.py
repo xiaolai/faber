@@ -33,6 +33,11 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def _find_faber_bin() -> Optional[str]:
+    explicit = os.environ.get("FABER_CLI_BIN", "").strip()
+    if explicit:
+        explicit_path = os.path.abspath(explicit)
+        if Path(explicit_path).is_file() and os.access(explicit_path, os.X_OK):
+            return explicit_path
     for cand in (
         _ROOT / ".build" / "debug" / "faber",
         _ROOT / ".build" / "release" / "faber",
@@ -105,7 +110,8 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
             "detail": f"Frame {w}x{h} is smaller than 16x16 minimum.",
         })
     base = params.get("baselinePath")
-    engine = "builtin-header"
+    faber_bin = _find_faber_bin()
+    engine = "faber-png-header" if faber_bin is not None else "python-structural-fallback"
     if base:
         bp = is_safe_input_file(str(base))
         if bp and bp.is_file():
@@ -123,6 +129,8 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                         "severity": "advisory",
                         "detail": detail,
                     })
+            else:
+                engine = "python-structural-fallback"
     try:
         from PIL import Image, ImageStat  # type: ignore
 
@@ -151,8 +159,16 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                         })
     except Exception:
         pass
-    status = "FAIL" if any(f["severity"] == "blocking" for f in findings) else "PASS"
-    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=f"PNG {w}x{h} ({engine})")
+    if any(f["severity"] == "blocking" for f in findings):
+        status = "FAIL"
+    elif engine == "python-structural-fallback":
+        status = "SKIPPED"
+    else:
+        status = "PASS"
+    note = f"PNG {w}x{h} ({engine})"
+    if engine == "python-structural-fallback":
+        note += "; canonical faber CLI unavailable"
+    return build_receipt(source="faber.ui-visual", status=status, findings=findings, summary=note, engine=engine)
 
 
 def handle_render(params: Dict[str, Any]) -> Dict[str, Any]:

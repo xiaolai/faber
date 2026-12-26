@@ -24,6 +24,13 @@ public protocol FaberReviewV2Transport: Sendable {
     var usesLiveDaemonSocket: Bool { get }
     var controlSocketExists: Bool { get }
     func reviewV2(_ request: ReviewV2Request) async throws -> ReviewV2Receipt
+    func fetchArtifactData(digest: String) async throws -> Data?
+}
+
+public extension FaberReviewV2Transport {
+    func fetchArtifactData(digest: String) async throws -> Data? {
+        nil
+    }
 }
 
 /// Host-provided callbacks passed into the mounted `FaberWorkbenchHostUI` plugin (`FaberPluginUICraft`).

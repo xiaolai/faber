@@ -73,7 +73,7 @@ def _compatible(helper: Path) -> bool:
 def command(root: Path) -> tuple[str, ...]:
     env_bin = os.environ.get("FABER_CONFORMANCE_BIN")
     if env_bin:
-        helper = Path(env_bin)
+        helper = Path(os.path.abspath(env_bin))
         if helper.is_file() and _compatible(helper):
             return (str(helper),)
         raise RuntimeError(f"FABER_CONFORMANCE_BIN '{env_bin}' is missing or incompatible with protocol {_PROTOCOL}")

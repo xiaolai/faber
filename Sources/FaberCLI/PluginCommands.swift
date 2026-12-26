@@ -35,7 +35,7 @@ enum PluginCommands {
           - Installed blades are untrusted (unpinned) by default unless --trust is supplied.
           - Trust pins store canonical Merkle directory digests ('merkle-v1:<hex64>') in trusted-blades.json (0600).
           - Legacy single-file SHA-256 pins fail closed; re-pin with 'faber plugin trust <id>'.
-          - 'untrust' and 'remove' atomically drop the pin and notify faberd to evict any warm worker immediately.
+          - 'untrust' and 'remove' atomically drop the pin and attempt to notify faberd to evict any warm worker immediately ('daemonNotified=false' is reported truthfully when faberd is offline).
 
         Templates:
           python                    Out-of-process stdio-jsonrpc (zero external deps)
@@ -167,17 +167,23 @@ enum PluginCommands {
             return errorOutput(code: "unsafeBundle", message: error.localizedDescription, json: json, exitCode: 1)
         }
 
-        // Validate schema via canonical sdk.py validate when available.
-        if let script = sdkScriptURL() {
-            let validation = runPythonScript(script, args: ["validate", manifestURL.path, "--json"])
-            if validation.exitCode != 0 {
-                return errorOutput(
-                    code: "invalidManifest",
-                    message: "blade.json failed schema validation: \(validation.stdout.trimmingCharacters(in: .whitespacesAndNewlines))",
-                    json: json,
-                    exitCode: 1
-                )
-            }
+        // Validate schema via canonical sdk.py validate — fail closed if SDK is unavailable.
+        guard let script = sdkScriptURL() else {
+            return errorOutput(
+                code: "gap",
+                message: "Cannot validate blade.json: plugin SDK script (conformance/blades/sdk.py) not found.",
+                json: json,
+                exitCode: 3
+            )
+        }
+        let validation = runPythonScript(script, args: ["validate", manifestURL.path, "--json"])
+        if validation.exitCode != 0 {
+            return errorOutput(
+                code: "invalidManifest",
+                message: "blade.json failed schema validation: \(validation.stdout.trimmingCharacters(in: .whitespacesAndNewlines))",
+                json: json,
+                exitCode: 1
+            )
         }
 
         // Verify source Merkle digest and manifest stay consistent before publishing.
@@ -704,13 +710,13 @@ enum PluginCommands {
             let result = try SafeSubprocess.run(
                 executableURL: URL(fileURLWithPath: "/usr/bin/env"),
                 arguments: ["python3", script.path] + args,
-                timeout: 60,
+                timeout: 300,
                 gracePeriod: 1.0,
                 stderrRedactor: SafeSubprocess.defaultStderrRedactor
             )
             if result.timedOut {
                 let tail = result.stderrTail.map { "\n\($0)" } ?? ""
-                return CLIOutput(stdout: result.stdoutString, stderr: "Plugin SDK command timed out after 60s.\(tail)\n", exitCode: 124)
+                return CLIOutput(stdout: result.stdoutString, stderr: "Plugin SDK command timed out after 300s.\(tail)\n", exitCode: 124)
             }
             return CLIOutput(stdout: result.stdoutString, stderr: result.stderrString, exitCode: result.exitCode)
         } catch {

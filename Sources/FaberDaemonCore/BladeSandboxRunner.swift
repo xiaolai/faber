@@ -178,6 +178,9 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
             // Narrow read-only system runtime libraries needed for Python/Node/Ruby dynamic loading.
             "(allow file-read* (subpath \"/usr/lib\") (subpath \"/usr/share\") (subpath \"/System/Library\") (subpath \"/System/Volumes/Preboot/Cryptexes\") (subpath \"/Library/Apple\") (subpath \"/usr/bin\"))",
         ]
+        if FileManager.default.fileExists(atPath: "/Applications/Xcode.app/Contents/Developer/usr/lib") {
+            lines.append("(allow file-read* (subpath \"/Applications/Xcode.app/Contents/Developer/usr/lib\"))")
+        }
 
         // Grant read-only access strictly to the resolved interpreter's runtime prefix (e.g. Homebrew Cellar, uv cpython, Python3.framework).
         var runtimeRoots: Set<String> = []
