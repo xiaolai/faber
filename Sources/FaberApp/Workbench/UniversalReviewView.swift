@@ -1,3 +1,4 @@
+import CryptoKit
 import FaberDaemonCore
 import FaberPluginHostUI
 import FaberProtocol
@@ -236,13 +237,20 @@ final class UniversalReviewModel {
     }
 
     func loadPacketDetails(for packet: ReviewPacketV2) async {
+        // Verify persisted local source file digest before supplying it so an edited file
+        // can never masquerade under an immutable review revision; otherwise render CAS.
+        let verifiedPath: String? = sourcePathsByOutputId[packet.outputId].flatMap { candidate in
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: candidate)) else { return nil }
+            let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            return digest == packet.sourceRef.digest ? candidate : nil
+        }
         do {
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .packet,
                     outputId: packet.outputId,
                     packetId: packet.packetId,
-                    path: sourcePathsByOutputId[packet.outputId]
+                    path: verifiedPath
                 )
             )
             if receipt.ok {
@@ -473,6 +481,10 @@ final class UniversalReviewModel {
     private func setBanner(_ message: String, isError: Bool) {
         statusBanner = message
         statusIsError = isError
+        errorStateStore?.mirrorGUIError(
+            action: "universal-review.bannerError",
+            message: isError ? message : nil
+        )
     }
 
     private static func formatError(_ error: Error) -> String {

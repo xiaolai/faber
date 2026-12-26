@@ -965,22 +965,36 @@ public final class LiveWallStateStore: @unchecked Sendable {
                 _ = try update { state in
                     let now = ISO8601DateFormatter().string(from: Date())
                     var guiErrors = state.activeGUIErrors ?? [:]
-                    guiErrors[action] = LiveBannerError(
+                    let banner = LiveBannerError(
                         message: trimmed,
                         platform: nil,
                         source: "gui",
                         action: action,
                         timestamp: now
                     )
+                    guiErrors[action] = banner
                     state.activeGUIErrors = guiErrors
-                    state.recordError(
-                        platform: nil,
-                        source: "gui",
-                        action: action,
-                        message: trimmed,
-                        updateFrameError: false,
-                        timestamp: now
-                    )
+                    if let current = state.lastBannerError, current.source != "gui" {
+                        // Preserve an unresolved CLI banner; still record the GUI error in activeGUIErrors + history.
+                        var history = state.errorHistory ?? []
+                        history.append(LiveErrorHistoryEntry(
+                            timestamp: now,
+                            platform: nil,
+                            source: "gui",
+                            action: action,
+                            message: trimmed
+                        ))
+                        state.errorHistory = Array(history.suffix(LiveWallPolicy.history(history.count)))
+                    } else {
+                        state.recordError(
+                            platform: nil,
+                            source: "gui",
+                            action: action,
+                            message: trimmed,
+                            updateFrameError: false,
+                            timestamp: now
+                        )
+                    }
                 }
             } else {
                 guard let existing = loadIfExists(),

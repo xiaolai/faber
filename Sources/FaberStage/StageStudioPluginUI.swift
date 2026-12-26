@@ -361,9 +361,26 @@ private struct StageStudioSidebarView: View {
     }
 }
 
+private struct StageSwiftFileDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.swiftSource] }
+    var text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        guard let data = configuration.file.regularFileContents,
+              let decoded = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.text = decoded
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: Data(text.utf8))
+    }
+}
+
 private struct StageStudioHeaderBar: View {
     @Bindable var viewModel: StageStudioViewModel
     let host: FaberPluginHostActions
+    @State private var isExportingSwiftFile = false
 
     var body: some View {
         HStack(spacing: FaberStageTokens.spaceMD) {
@@ -394,7 +411,7 @@ private struct StageStudioHeaderBar: View {
             .buttonStyle(.bordered)
             .disabled(!viewModel.exportPreview.ok)
             Button("Export SwiftUI…", systemImage: "square.and.arrow.up") {
-                presentSavePanel()
+                isExportingSwiftFile = true
             }
             .buttonStyle(.borderedProminent)
             .disabled(!viewModel.exportPreview.ok)
@@ -415,19 +432,18 @@ private struct StageStudioHeaderBar: View {
                 viewModel.statusNote = "Failed to open mock JSON: \(error.localizedDescription)"
             }
         }
-    }
-
-    private func presentSavePanel() {
-        let panel = NSSavePanel()
-        panel.title = "Export SwiftUI View"
-        panel.nameFieldStringValue = viewModel.suggestedExportFilename
-        panel.allowedContentTypes = [.swiftSource]
-        panel.canCreateDirectories = true
-        guard panel.runModal() == .OK, let destination = panel.url else { return }
-        do {
-            try viewModel.exportSwiftUIToFile(destination)
-        } catch {
-            viewModel.statusNote = "Export failed: \(error.localizedDescription)"
+        .fileExporter(
+            isPresented: $isExportingSwiftFile,
+            document: StageSwiftFileDocument(text: viewModel.exportPreview.source),
+            contentType: .swiftSource,
+            defaultFilename: viewModel.suggestedExportFilename
+        ) { result in
+            switch result {
+            case .success(let url):
+                viewModel.statusNote = "Exported \(url.lastPathComponent)"
+            case .failure(let error):
+                viewModel.statusNote = "Export failed: \(error.localizedDescription)"
+            }
         }
     }
 }

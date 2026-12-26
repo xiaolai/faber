@@ -911,11 +911,14 @@ final class WorkbenchViewModel {
         let store = VisualBaselineStore(rootURL: resolvedBaselineStoreRootURL)
         let theme = cell.appearance == .dark ? "dark" : "light"
         let posture = targetState(id: cell.targetId)?.posture?.rawValue ?? "default"
+        let baselineName = cell.targetId == cell.platform.rawValue
+            ? cell.screenId
+            : "\(cell.targetId)-\(cell.screenId)"
         do {
             let receipt = try store.save(
                 imageURL: URL(fileURLWithPath: sourcePath),
                 platform: cell.platform.rawValue,
-                name: cell.screenId,
+                name: baselineName,
                 theme: theme,
                 posture: posture
             )

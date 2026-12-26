@@ -1212,9 +1212,8 @@ extension WorkbenchViewModel {
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             if ok {
                 targets[updatedIdx].isAsleep = false
-                // Force fresh media subscription after resume because daemon suspension terminates prior streams.
-                targets[updatedIdx].mediaTicket = nil
-                applyFrameStatus(at: updatedIdx)
+                // Reset pre-suspension frame, observations, and audits because suspension advances the epoch.
+                targets[updatedIdx].applyReset([.media, .observations, .settings])
                 syncHealthLiveContext()
                 await refreshSessionsFromDaemon(preservingErrors: true)
                 if context == projectContext,

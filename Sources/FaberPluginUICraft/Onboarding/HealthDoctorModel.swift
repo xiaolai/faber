@@ -1089,7 +1089,7 @@ final class HealthDoctorModel {
             if platform == .macos && mode == .hostWindowOptIn {
                 hostWindowRevokedThisSession = false
                 allowHostWindow = true
-                statusMessage = "macOS switched to Host Window mode for this session only (reverts to Isolated VM on relaunch)."
+                statusMessage = "Host Window indicator enabled for this session only (machines.json remains isolated; pass --allow-host-window for CLI desktop attach)."
                 onMachinesChanged?()
                 return
             }
