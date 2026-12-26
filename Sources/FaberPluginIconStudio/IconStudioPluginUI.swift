@@ -1,5 +1,6 @@
 import AppKit
 import FaberCore
+import FaberIconCore
 import FaberPluginHostUI
 import FaberProtocol
 import Foundation
@@ -125,6 +126,13 @@ public final class IconStudioPluginUI: FaberPluginUI,
     private var fixtureConfig: FaberDesignFixtureLaunchConfig = .current()
 
     public init(fixtureMode: Bool = false) {
+        if IconComparisonBoard.fallbackImageDecoder == nil {
+            IconComparisonBoard.fallbackImageDecoder = { url in
+                guard let nsImage = NSImage(contentsOf: url) else { return nil }
+                var proposedRect = CGRect(origin: .zero, size: nsImage.size)
+                return nsImage.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil)
+            }
+        }
         self.plugin = IconStudioPlugin()
         self.viewModel = StudioViewModel(fixtureMode: fixtureMode)
     }

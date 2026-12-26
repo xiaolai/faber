@@ -4,7 +4,7 @@ import FaberCore
 import FaberProtocol
 import FaberRuntime
 @testable import FaberCLI
-@testable import FaberPluginIconStudio
+@testable import FaberIconCore
 
 @Suite("Wave 1 CLI <-> MCP Parity & Icon Studio Engine")
 struct Wave1ParityTests {

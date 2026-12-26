@@ -3,7 +3,7 @@ import FaberPluginHostUI
 import FaberPluginIconStudio
 import FaberPluginUICraft
 import FaberProtocol
-import FaberStage
+import FaberStageUI
 import Foundation
 
 /// Sole compile-time Tier-2 plugin registration bootstrapper in `FaberApp`.

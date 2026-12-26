@@ -1,6 +1,6 @@
 import FaberRust
 import FaberProtocol
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 enum EraCommands {

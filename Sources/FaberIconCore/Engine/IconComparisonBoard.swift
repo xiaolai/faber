@@ -2,7 +2,6 @@ import FaberCore
 import FaberProtocol
 import Darwin
 import FaberRust
-import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -111,6 +110,22 @@ public struct IconCompareBoardState: Codable, Equatable, Sendable {
 
 /// Shared CLI-first engine for managing and persisting unlimited multi-icon comparison boards.
 public enum IconComparisonBoard {
+    private final class FallbackImageDecoderBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var decoder: (@Sendable (URL) -> CGImage?)?
+        func get() -> (@Sendable (URL) -> CGImage?)? { lock.withLock { decoder } }
+        func set(_ value: (@Sendable (URL) -> CGImage?)?) { lock.withLock { decoder = value } }
+    }
+
+    private static let fallbackDecoderBox = FallbackImageDecoderBox()
+
+    /// Optional AppKit fallback decoder registered by GUI hosts (`FaberPluginIconStudio`)
+    /// so `FaberIconCore` stays strictly free of `AppKit` and `SwiftUI`.
+    public static var fallbackImageDecoder: (@Sendable (URL) -> CGImage?)? {
+        get { fallbackDecoderBox.get() }
+        set { fallbackDecoderBox.set(newValue) }
+    }
+
     public static var defaultStateURL: URL {
         FaberEnvironment.current.iconCompareStateURL
     }
@@ -307,11 +322,8 @@ public enum IconComparisonBoard {
             }
         }
 
-        if let nsImage = NSImage(contentsOf: standardized) {
-            var proposedRect = CGRect(origin: .zero, size: nsImage.size)
-            if let cgImage = nsImage.cgImage(forProposedRect: &proposedRect, context: nil, hints: nil) {
-                return cgImage
-            }
+        if let fallback = fallbackImageDecoder?(standardized) {
+            return fallback
         }
         return nil
     }

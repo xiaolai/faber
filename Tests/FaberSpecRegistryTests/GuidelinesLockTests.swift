@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import FaberSpecEngine
 @testable import FaberSpecRegistry
 
 @Suite("Guidelines v2")

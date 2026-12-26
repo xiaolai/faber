@@ -5,6 +5,7 @@ import Testing
 @testable import FaberPluginHostUI
 @testable import FaberPluginUICraft
 @testable import FaberApp
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 
 @Suite("Wave 4A App-Layer Fault-Injection & Parity Regressions")

@@ -1,4 +1,5 @@
 import Darwin
+import FaberStageCore
 import Foundation
 import ImageIO
 import SwiftUI

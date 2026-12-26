@@ -1,3 +1,4 @@
+import FaberStageCore
 import SwiftUI
 
 /// Pure declarative macOS 26/27 SwiftUI renderer for `stage.mock.v1` screens.

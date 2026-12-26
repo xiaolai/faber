@@ -2,7 +2,7 @@ import Foundation
 import Testing
 import FaberCore
 @testable import FaberCLI
-@testable import FaberPluginIconStudio
+@testable import FaberIconCore
 
 @Suite("Icon CLI editing")
 struct IconEditTests {

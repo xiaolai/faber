@@ -1,3 +1,4 @@
+import FaberIconCore
 import FaberCore
 import SwiftUI
 

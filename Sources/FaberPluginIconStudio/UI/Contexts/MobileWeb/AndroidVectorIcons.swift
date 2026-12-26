@@ -1,3 +1,4 @@
+import FaberIconCore
 import SwiftUI
 
 /// Material You & HarmonyOS neighbor vector icons for `AndroidHarmonyContextView`.

@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import FaberCore
-@testable import FaberPluginIconStudio
+@testable import FaberIconCore
 
 @Suite("Cross-Platform Compilers Tests")
 struct CrossPlatformCompilersTests {

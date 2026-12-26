@@ -1,3 +1,4 @@
+import FaberIconCore
 import SwiftUI
 
 /// Centered 8-mode horizontal Context Navigator bar inside `CenterStageView`.

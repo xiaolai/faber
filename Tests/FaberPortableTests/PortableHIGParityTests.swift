@@ -1,5 +1,5 @@
 import FaberPortableCore
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 import Testing
 

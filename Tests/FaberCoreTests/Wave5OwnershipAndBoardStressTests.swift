@@ -1,6 +1,6 @@
 import Darwin
 import FaberCore
-@testable import FaberPluginIconStudio
+@testable import FaberIconCore
 import FaberProtocol
 import Foundation
 import Testing

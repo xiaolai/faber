@@ -1,5 +1,5 @@
 import FaberPortableCore
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 import Testing
 
@@ -99,9 +99,15 @@ struct PortableDependencyTests {
 
         let probeClosure = Self.reachableTargets(from: "FaberPortableProbe", in: graph)
         let coreClosure = Self.reachableTargets(from: "FaberPortableCore", in: graph)
+        let specRegistryClosure = Self.reachableTargets(from: "FaberSpecRegistry", in: graph)
+        let cliClosure = Self.reachableTargets(from: "FaberCLI", in: graph)
 
-        #expect(probeClosure == Set(["FaberPortableProbe", "FaberPortableCore", "FaberSpecRegistry", "FaberRust"]))
-        #expect(coreClosure == Set(["FaberPortableCore", "FaberSpecRegistry", "FaberRust"]))
+        #expect(specRegistryClosure == Set(["FaberSpecRegistry"]))
+        #expect(!cliClosure.contains("FaberPluginIconStudio"))
+        #expect(!cliClosure.contains("FaberStageUI"))
+
+        #expect(probeClosure == Set(["FaberPortableProbe", "FaberPortableCore", "FaberSpecEngine", "FaberSpecRegistry", "FaberNativeBridge", "FaberRust"]))
+        #expect(coreClosure == Set(["FaberPortableCore", "FaberSpecEngine", "FaberSpecRegistry", "FaberNativeBridge", "FaberRust"]))
 
         let probeViolations = probeClosure.intersection(Self.forbiddenTargetsAndModules)
         let coreViolations = coreClosure.intersection(Self.forbiddenTargetsAndModules)

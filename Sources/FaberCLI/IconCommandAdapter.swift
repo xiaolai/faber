@@ -1,5 +1,5 @@
 import FaberCore
-import FaberPluginIconStudio
+import FaberIconCore
 import FaberProtocol
 import FaberRust
 import Foundation

@@ -5,6 +5,7 @@ import Testing
 @testable import FaberPluginHostUI
 @testable import FaberPluginUICraft
 @testable import FaberApp
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 
 @Suite("Desktop Contexts & Real macOS SystemIconProvider Tests")

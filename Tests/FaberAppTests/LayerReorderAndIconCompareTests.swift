@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 @testable import FaberPluginHostUI
 @testable import FaberPluginUICraft
 @testable import FaberApp
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 
 @Suite("GUI Drag-and-Drop Layer Reordering & Multi-Icon Comparison Tests (#2432)")

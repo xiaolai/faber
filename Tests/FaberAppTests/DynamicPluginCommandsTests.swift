@@ -1,9 +1,11 @@
 @testable import FaberApp
 import FaberPluginHostUI
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 import FaberProtocol
-@testable import FaberStage
+@testable import FaberStageCore
+@testable import FaberStageUI
 import Foundation
 import SwiftUI
 import Testing

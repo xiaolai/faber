@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import FaberCore
-@testable import FaberPluginIconStudio
+@testable import FaberIconCore
 
 @Suite("Wave 1A IconSession & IconWorkspace P1 Regressions")
 struct Wave1AIconSessionRegressionTests {

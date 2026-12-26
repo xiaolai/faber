@@ -47,7 +47,7 @@ LONG_LIVED_PROCESS_ALLOWLIST = {
     "Sources/FaberRuntime/RuntimeCommandRunner.swift",  # launchTart only
     "Sources/FaberRuntime/Virtualization/QEMUBackend.swift",  # launchTPM only
     "Sources/FaberDaemonCore/BladeRegistry.swift",  # BladeWorkerPool persistent JSON-RPC worker
-    "Sources/FaberStage/FaberStageHotSwap.swift",  # sandboxed compiler log streaming
+    "Sources/FaberStageCore/FaberStageHotSwap.swift",  # sandboxed compiler log streaming
     "Sources/FaberRuntime/WarmGuest/MacOSGuestDaemonClient.swift",
     "Sources/FaberRuntime/WarmGuest/WindowsAgentPipeClient.swift",
     "Sources/FaberRuntime/WarmGuest/MobileShellMultiplexer.swift",

@@ -3,11 +3,13 @@ import AppKit
 import FaberCore
 import FaberDaemonCore
 import FaberPluginHostUI
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 @testable import FaberProtocol
 import FaberRuntime
-import FaberStage
+import FaberStageCore
+import FaberStageUI
 import Foundation
 import Testing
 

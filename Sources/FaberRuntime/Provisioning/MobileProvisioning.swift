@@ -1,7 +1,7 @@
 import FaberRust
 import Darwin
 import FaberProtocol
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 /// The runtime does not link back to faberd. The CLI supplies the same

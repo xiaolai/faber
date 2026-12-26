@@ -1,4 +1,5 @@
-import FaberStage
+import FaberStageCore
+import FaberStageRenderer
 import Foundation
 
 enum StageCommand: Equatable, Sendable {

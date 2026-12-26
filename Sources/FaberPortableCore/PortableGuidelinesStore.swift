@@ -1,5 +1,5 @@
 import FaberRust
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 public enum PortableGuidelinesError: Error, LocalizedError, Equatable, Sendable {

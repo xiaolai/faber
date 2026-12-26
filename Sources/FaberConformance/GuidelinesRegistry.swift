@@ -1,7 +1,7 @@
 import FaberRust
 @_exported import FaberPortableCore
 import FaberProtocol
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 // MARK: - Executable Guidelines Models (`guidelines/`)

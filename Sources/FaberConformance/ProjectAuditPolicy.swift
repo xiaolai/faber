@@ -1,6 +1,6 @@
 import FaberRust
 import FaberProtocol
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 /// A pinned project's evaluator receives the actual locked rule metadata. An

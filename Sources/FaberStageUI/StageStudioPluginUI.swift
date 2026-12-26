@@ -1,6 +1,8 @@
 import AppKit
 import FaberPluginHostUI
 import FaberProtocol
+import FaberStageCore
+import FaberStageRenderer
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers

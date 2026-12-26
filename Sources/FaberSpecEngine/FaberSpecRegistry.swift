@@ -1,8 +1,10 @@
+@_exported import FaberSpecRegistry
 import FaberRust
 import Foundation
 
-/// Read-only, hash-bound platform specs and stack pins. The embedded registry
-/// comes only from package inputs, never from the caller's working directory.
+/// Read-only, hash-bound platform specs and stack pins backed by `FaberNativeBridge`.
+/// Re-exports pure Swift data models from `FaberSpecRegistry` while keeping
+/// `FaberSpecRegistry` itself 100% pure Swift with zero `FaberRust` / `RustCore` dependency.
 public struct FaberSpecRegistry: Sendable {
     public static let shared = FaberSpecRegistry()
     public static var appleSquircleCornerRadiusRatio: Double { shared.maskGeometry(for: .macos).cornerRadiusRatio }

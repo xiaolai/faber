@@ -1,5 +1,5 @@
 import CryptoKit
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 import Testing
 @testable import FaberConformance

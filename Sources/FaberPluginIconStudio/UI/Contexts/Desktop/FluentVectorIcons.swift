@@ -1,3 +1,4 @@
+import FaberIconCore
 import SwiftUI
 
 /// Multi-layer Windows 11 Fluent 2 vector neighbor icons for the `WindowsContextView` taskbar.

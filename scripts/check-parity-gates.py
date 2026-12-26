@@ -375,7 +375,7 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
     reg_actions: dict[str, dict[str, object]] = dict(registry.get("studio_view_model_actions") or {})  # type: ignore[arg-type]
     cli_cmds = _parse_cli_commands(root)
 
-    engine_path = root / "Sources/FaberPluginIconStudio/CLI/IconStudioEditEngine.swift"
+    engine_path = root / "Sources/FaberIconCore/CLI/IconStudioEditEngine.swift"
     engine_ops: set[str] = set()
     if engine_path.is_file():
         eng_text = _strip_comments(engine_path.read_text(encoding="utf-8", errors="replace"))
@@ -390,7 +390,7 @@ def check_p3_studio_view_model_parity(root: Path, registry: dict[str, object]) -
                     elif token:
                         engine_ops.add(token)
 
-    icon_cmd_path = root / "Sources/FaberPluginIconStudio/CLI/IconCommands.swift"
+    icon_cmd_path = root / "Sources/FaberIconCore/CLI/IconCommands.swift"
     compare_ops: set[str] = set()
     if icon_cmd_path.is_file():
         ic_text = _strip_comments(icon_cmd_path.read_text(encoding="utf-8", errors="replace"))

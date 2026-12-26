@@ -1,3 +1,4 @@
+import FaberIconCore
 import AppKit
 import CoreGraphics
 import Foundation

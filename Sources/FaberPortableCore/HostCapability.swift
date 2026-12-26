@@ -1,4 +1,5 @@
 import FaberRust
+import FaberSpecEngine
 import FaberSpecRegistry
 import Foundation
 

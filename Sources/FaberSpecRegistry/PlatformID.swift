@@ -1,4 +1,3 @@
-import FaberRust
 import Foundation
 
 /// Canonical token output ecosystems emitted by `FaberTokens`.
@@ -13,12 +12,7 @@ public enum TokenEcosystem: String, CaseIterable, Codable, Hashable, Sendable, I
 
     public var id: String { rawValue }
 
-    /// Canonical generated filename for this ecosystem.
-    public var fileName: String {
-        String(cString: faber_token_filename_v1(code))
-    }
-
-    fileprivate var code: UInt8 {
+    public var registryCode: UInt8 {
         switch self {
         case .swift: 1
         case .css: 2
@@ -67,7 +61,7 @@ public enum PlatformID: String, CaseIterable, Codable, Hashable, Sendable, Ident
         }
     }
 
-    var registryCode: UInt8 {
+    public var registryCode: UInt8 {
         switch self {
         case .macos: 0
         case .ios: 1
@@ -79,10 +73,6 @@ public enum PlatformID: String, CaseIterable, Codable, Hashable, Sendable, Ident
         }
     }
 
-    private var defaults: FaberPlatformDefaults { faber_platform_defaults_v1(registryCode) }
-    public var primaryTokenEcosystem: TokenEcosystem {
-        TokenEcosystem.allCases.first { $0.code == defaults.token }!
-    }
-    public var supportsMenuBarArchetype: Bool { defaults.menu }
-    public var defaultIconCanvasSize: Int { defaults.canvas }
+    /// The public wire name differs from the historical stack directory name.
+    public var guidelinesKey: String { self == .harmonyos ? "harmony" : rawValue }
 }

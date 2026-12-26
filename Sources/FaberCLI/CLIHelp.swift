@@ -1,4 +1,4 @@
-import FaberPluginIconStudio
+import FaberIconCore
 import FaberCore
 import Foundation
 

@@ -1,3 +1,4 @@
+import FaberIconCore
 import CryptoKit
 import FaberCore
 import FaberProtocol

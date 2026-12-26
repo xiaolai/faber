@@ -1,3 +1,4 @@
+import FaberIconCore
 import Darwin
 import Foundation
 

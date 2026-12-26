@@ -1,3 +1,4 @@
+import FaberIconCore
 import SwiftUI
 
 /// Hardware device chassis presets supported by `HardwareDeviceFrame`.

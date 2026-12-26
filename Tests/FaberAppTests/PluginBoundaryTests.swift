@@ -1,10 +1,12 @@
 import CoreGraphics
 import FaberPluginConformance
 import FaberPluginHostUI
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 import FaberProtocol
-@testable import FaberStage
+@testable import FaberStageCore
+@testable import FaberStageUI
 import Foundation
 import ImageIO
 import Testing
@@ -79,7 +81,7 @@ struct PluginBoundaryTests {
             ("FaberWorkbenchStageView", #"\bFaberWorkbenchStageView\b"#),
             ("WorkbenchViewModel", #"\bWorkbenchViewModel\b"#),
             // Stage Mocks (#2973)
-            ("import FaberStage", #"\bimport\s+FaberStage\b"#),
+            ("import FaberStage", #"\bimport\s+FaberStage(?:Core|Renderer|UI)?\b"#),
             ("StageStudioPluginUI", #"\bStageStudioPluginUI\b"#),
             ("StageStudioPlugin", #"\bStageStudioPlugin\b"#),
             ("StageStudioViewModel", #"\bStageStudioViewModel\b"#),
@@ -105,7 +107,7 @@ struct PluginBoundaryTests {
             if active.range(of: #"\bimport\s+FaberPluginUICraft\b"#, options: .regularExpression) != nil {
                 uiCraftImporters.append(rel)
             }
-            if active.range(of: #"\bimport\s+FaberStage\b"#, options: .regularExpression) != nil {
+            if active.range(of: #"\bimport\s+FaberStage(?:Core|Renderer|UI)?\b"#, options: .regularExpression) != nil {
                 stageImporters.append(rel)
             }
             guard rel != "Sources/FaberApp/PluginBootstrap.swift" else {
@@ -415,9 +417,11 @@ struct PluginBoundaryTests {
         #expect(diffRes.message.contains("ssim="))
     }
 
-    @Test("FaberStage (#2973) stays isolated from WorkbenchViewModel, sibling plugins, daemon, and SQLiteLedger")
+    @Test("FaberStageCore, FaberStageRenderer, and FaberStageUI stay isolated from WorkbenchViewModel, sibling plugins, daemon, and SQLiteLedger")
     func stagePluginIsIsolated() throws {
-        let pluginFiles = Self.swiftFiles(under: "Sources/FaberStage")
+        let pluginFiles = Self.swiftFiles(under: "Sources/FaberStageCore")
+            + Self.swiftFiles(under: "Sources/FaberStageRenderer")
+            + Self.swiftFiles(under: "Sources/FaberStageUI")
         #expect(!pluginFiles.isEmpty)
 
         let forbidden = [

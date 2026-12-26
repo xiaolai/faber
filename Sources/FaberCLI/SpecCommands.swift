@@ -1,6 +1,6 @@
 import FaberConformance
 import FaberProtocol
-import FaberSpecRegistry
+import FaberSpecEngine
 import Foundation
 
 // MARK: - Spec JSON Receipts

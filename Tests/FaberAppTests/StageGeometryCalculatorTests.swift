@@ -4,6 +4,7 @@ import Testing
 @testable import FaberPluginHostUI
 @testable import FaberPluginUICraft
 @testable import FaberApp
+@testable import FaberIconCore
 @testable import FaberPluginIconStudio
 
 @Suite("Faber 16:9 Stage Geometry & Retina 1:1 Calculator Tests (#2100)")

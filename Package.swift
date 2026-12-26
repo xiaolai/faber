@@ -7,7 +7,7 @@ import Foundation
 // `runtime/review-shm` into the single `libfaber_host_bridge.a` staticlib.
 let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 let suppliedCore = Context.environment["FABER_CORE_ARCHIVE"]
-let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberSpecRegistry/destination/RustCore")
+let pluginRoot = root.appending(path: ".build/plugins/outputs/\(root.lastPathComponent.lowercased())/FaberNativeBridge/destination/RustCore")
 let archive = suppliedCore ?? pluginRoot.appending(path: "runtime-target/release/libfaber_host_bridge.a").path
 
 let package = Package(
@@ -16,17 +16,22 @@ let package = Package(
         .macOS(.v26),
     ],
     products: [
+        .library(name: "FaberNativeBridge", targets: ["FaberNativeBridge"]),
         .library(name: "FaberSpecRegistry", targets: ["FaberSpecRegistry"]),
+        .library(name: "FaberSpecEngine", targets: ["FaberSpecEngine"]),
         .library(name: "FaberPortableCore", targets: ["FaberPortableCore"]),
         .library(name: "FaberProtocol", targets: ["FaberProtocol"]),
         .library(name: "FaberPluginHostUI", targets: ["FaberPluginHostUI"]),
         .library(name: "FaberConformance", targets: ["FaberConformance"]),
         .library(name: "FaberRuntime", targets: ["FaberRuntime"]),
         .library(name: "FaberCore", targets: ["FaberCore"]),
+        .library(name: "FaberIconCore", targets: ["FaberIconCore"]),
         .library(name: "FaberPluginIconStudio", targets: ["FaberPluginIconStudio"]),
         .library(name: "FaberPluginConformance", targets: ["FaberPluginConformance"]),
         .library(name: "FaberPluginUICraft", targets: ["FaberPluginUICraft"]),
-        .library(name: "FaberStage", targets: ["FaberStage"]),
+        .library(name: "FaberStageCore", targets: ["FaberStageCore"]),
+        .library(name: "FaberStageRenderer", targets: ["FaberStageRenderer"]),
+        .library(name: "FaberStageUI", targets: ["FaberStageUI"]),
         .library(name: "FaberDaemonCore", targets: ["FaberDaemonCore"]),
         .executable(name: "FaberPortableProbe", targets: ["FaberPortableProbe"]),
         .executable(name: "faber", targets: ["FaberCLI"]),
@@ -43,18 +48,28 @@ let package = Package(
             checksum: "f5328479d1cc4474e22ee872b4bba05f1db736490aedf9edfa50cf07f98a6c15"
         ),
         .target(
-            name: "FaberSpecRegistry",
+            name: "FaberNativeBridge",
             dependencies: ["FaberRust"],
-            path: "Sources/FaberSpecRegistry",
-            // Verified plain-file copies (zero symlinks) of immutable guidelines and stack pins.
-            // Embed only immutable data, never stack scripts, into standalone tools and MAS.
-            resources: [.embedInCode("Bundled")],
+            path: "Sources/FaberNativeBridge",
             linkerSettings: [.unsafeFlags(["-Xlinker", archive]), .linkedLibrary("sqlite3")],
             plugins: suppliedCore == nil ? ["RustCore"] : []
         ),
         .target(
+            name: "FaberSpecRegistry",
+            dependencies: [],
+            path: "Sources/FaberSpecRegistry",
+            // Verified plain-file copies (zero symlinks) of immutable guidelines and stack pins.
+            // Embed only immutable data, never stack scripts, into standalone tools and MAS.
+            resources: [.embedInCode("Bundled")]
+        ),
+        .target(
+            name: "FaberSpecEngine",
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberSpecRegistry"],
+            path: "Sources/FaberSpecEngine"
+        ),
+        .target(
             name: "FaberPortableCore",
-            dependencies: ["FaberRust", "FaberSpecRegistry"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberSpecEngine", "FaberSpecRegistry"],
             path: "Sources/FaberPortableCore"
         ),
         .executableTarget(
@@ -64,37 +79,42 @@ let package = Package(
         ),
         .target(
             name: "FaberProtocol",
-            dependencies: ["FaberRust", "FaberSpecRegistry"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberSpecRegistry"],
             path: "Sources/FaberProtocol"
         ),
         .target(
             name: "FaberPluginHostUI",
-            dependencies: ["FaberRust", "FaberProtocol"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol"],
             path: "Sources/FaberPluginHostUI"
         ),
         .target(
             name: "FaberConformance",
-            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberSpecEngine", "FaberSpecRegistry", "FaberPortableCore", "FaberProtocol"],
             path: "Sources/FaberConformance"
         ),
         .target(
             name: "FaberPluginConformance",
-            dependencies: ["FaberRust", "FaberProtocol", "FaberSpecRegistry", "FaberConformance"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol", "FaberSpecRegistry", "FaberConformance"],
             path: "Sources/FaberPluginConformance"
         ),
         .target(
             name: "FaberRuntime",
-            dependencies: ["FaberRust", "FaberShm", "FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberShm", "FaberSpecEngine", "FaberSpecRegistry", "FaberProtocol", "FaberConformance"],
             path: "Sources/FaberRuntime"
         ),
         .target(
             name: "FaberCore",
-            dependencies: ["FaberRust", "FaberProtocol"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol"],
             path: "Sources/FaberCore"
         ),
         .target(
+            name: "FaberIconCore",
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol", "FaberCore"],
+            path: "Sources/FaberIconCore"
+        ),
+        .target(
             name: "FaberPluginIconStudio",
-            dependencies: ["FaberRust", "FaberProtocol", "FaberPluginHostUI", "FaberCore"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol", "FaberPluginHostUI", "FaberCore", "FaberIconCore"],
             path: "Sources/FaberPluginIconStudio",
             resources: [
                 .process("Resources"),
@@ -102,17 +122,28 @@ let package = Package(
         ),
         .target(
             name: "FaberDaemonCore",
-            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberSpecEngine", "FaberSpecRegistry", "FaberProtocol", "FaberCore", "FaberConformance", "FaberRuntime"],
             path: "Sources/FaberDaemonCore"
         ),
         .target(
-            name: "FaberStage",
-            dependencies: ["FaberRust", "FaberSpecRegistry", "FaberProtocol", "FaberPluginHostUI"],
-            path: "Sources/FaberStage"
+            name: "FaberStageCore",
+            dependencies: ["FaberNativeBridge", "FaberRust", "FaberProtocol"],
+            path: "Sources/FaberStageCore"
+        ),
+        .target(
+            name: "FaberStageRenderer",
+            dependencies: ["FaberStageCore"],
+            path: "Sources/FaberStageRenderer"
+        ),
+        .target(
+            name: "FaberStageUI",
+            dependencies: ["FaberStageCore", "FaberStageRenderer", "FaberProtocol", "FaberPluginHostUI"],
+            path: "Sources/FaberStageUI"
         ),
         .target(
             name: "FaberPluginUICraft",
             dependencies: [
+                "FaberNativeBridge",
                 "FaberRust",
                 "FaberProtocol",
                 "FaberPluginHostUI",
@@ -132,16 +163,19 @@ let package = Package(
         .executableTarget(
             name: "FaberCLI",
             dependencies: [
+                "FaberNativeBridge",
                 "FaberRust",
+                "FaberSpecEngine",
                 "FaberSpecRegistry",
                 "FaberProtocol",
                 "FaberCore",
-                "FaberPluginIconStudio",
+                "FaberIconCore",
                 "FaberPluginConformance",
                 "FaberConformance",
                 "FaberRuntime",
                 "FaberDaemonCore",
-                "FaberStage",
+                "FaberStageCore",
+                "FaberStageRenderer",
             ],
             path: "Sources/FaberCLI",
             resources: [
@@ -157,7 +191,7 @@ let package = Package(
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
-                "FaberStage",
+                "FaberStageUI",
                 "Sparkle",
                 "FaberRuntime",
                 "FaberDaemonCore",
@@ -174,32 +208,32 @@ let package = Package(
         ),
         .testTarget(
             name: "FaberSpecRegistryTests",
-            dependencies: ["FaberSpecRegistry"],
+            dependencies: ["FaberSpecRegistry", "FaberSpecEngine"],
             path: "Tests/FaberSpecRegistryTests"
         ),
         .testTarget(
             name: "FaberPortableTests",
-            dependencies: ["FaberPortableCore", "FaberSpecRegistry"],
+            dependencies: ["FaberPortableCore", "FaberSpecEngine", "FaberSpecRegistry"],
             path: "Tests/FaberPortableTests"
         ),
         .testTarget(
             name: "FaberConformanceTests",
-            dependencies: ["FaberConformance", "FaberSpecRegistry"],
+            dependencies: ["FaberConformance", "FaberSpecEngine", "FaberSpecRegistry"],
             path: "Tests/FaberConformanceTests"
         ),
         .testTarget(
             name: "FaberRuntimeTests",
-            dependencies: ["FaberRuntime", "FaberSpecRegistry", "FaberProtocol"],
+            dependencies: ["FaberRuntime", "FaberSpecEngine", "FaberSpecRegistry", "FaberProtocol"],
             path: "Tests/FaberRuntimeTests"
         ),
         .testTarget(
             name: "FaberCoreTests",
-            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberProtocol"],
+            dependencies: ["FaberCore", "FaberIconCore", "FaberProtocol"],
             path: "Tests/FaberCoreTests"
         ),
         .testTarget(
             name: "FaberCLITests",
-            dependencies: ["FaberCore", "FaberPluginIconStudio", "FaberCLI", "FaberRuntime", "FaberDaemonCore", "FaberStage"],
+            dependencies: ["FaberCore", "FaberIconCore", "FaberCLI", "FaberRuntime", "FaberDaemonCore", "FaberStageCore", "FaberStageRenderer"],
             path: "Tests/FaberCLITests"
         ),
         .testTarget(
@@ -209,10 +243,13 @@ let package = Package(
                 "FaberProtocol",
                 "FaberPluginHostUI",
                 "FaberCore",
+                "FaberIconCore",
                 "FaberPluginIconStudio",
                 "FaberPluginConformance",
                 "FaberPluginUICraft",
-                "FaberStage",
+                "FaberStageCore",
+                "FaberStageRenderer",
+                "FaberStageUI",
                 "Sparkle",
                 "FaberRuntime",
                 "FaberDaemonCore",

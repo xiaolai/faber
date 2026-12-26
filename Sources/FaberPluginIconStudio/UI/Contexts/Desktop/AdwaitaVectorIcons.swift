@@ -1,3 +1,4 @@
+import FaberIconCore
 import SwiftUI
 
 /// Dimensional GNOME 47 Adwaita vector neighbor icons with signature bottom 3D bevel extrusion.
