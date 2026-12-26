@@ -177,7 +177,9 @@ struct TrustP0DaemonRegressionTests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let polyPNG = dir.appendingPathComponent("poly.png")
         let polyBytes: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]

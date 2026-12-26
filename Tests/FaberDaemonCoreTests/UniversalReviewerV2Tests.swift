@@ -76,7 +76,9 @@ struct UniversalReviewerV2Tests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let mdURL = dir.appendingPathComponent("rfc.md")
         let original = "# RFC\n\n- [ ] Ship universal reviewer\n"
@@ -194,7 +196,9 @@ struct UniversalReviewerV2Tests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
         let payload = Data((0..<4096).map { UInt8($0 % 251) })
         let digest = try artifacts.put(payload)
 
@@ -621,7 +625,9 @@ struct UniversalReviewerV2Tests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
         let quota = BladeManifestV1.QuotaPolicy(maxArtifactBytes: 4096, maxFolderBytes: 16384)
 
         // 1. Two identical non-.icon bundles created in opposite file order yield identical manifest bytes & digest.

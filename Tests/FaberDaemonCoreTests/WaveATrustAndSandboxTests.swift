@@ -433,7 +433,9 @@ struct WaveATrustAndSandboxTests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let mdURL = dir.appendingPathComponent("seal.md")
         try "# Seal Me\n".write(to: mdURL, atomically: true, encoding: .utf8)

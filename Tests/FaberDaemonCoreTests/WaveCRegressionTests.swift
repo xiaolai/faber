@@ -19,7 +19,9 @@ struct WaveCRegressionTests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let mdURL = dir.appendingPathComponent("seal50.md")
         try "# Seal 50\n".write(to: mdURL, atomically: true, encoding: .utf8)
@@ -79,7 +81,9 @@ struct WaveCRegressionTests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool(maxInFlightPerBlade: 8)
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let mdURL = dir.appendingPathComponent("race.md")
         try "# Race\n".write(to: mdURL, atomically: true, encoding: .utf8)
@@ -109,7 +113,10 @@ struct WaveCRegressionTests {
         let dbURL = dir.appendingPathComponent("ledger.sqlite")
         let ledger = try SQLiteLedger(url: dbURL)
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let registry = BladeRegistry(pool: pool)
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: registry)
 
         let mdURL = dir.appendingPathComponent("todo.md")
         try "# Title\n\n- [ ] Check preview\n".write(to: mdURL, atomically: true, encoding: .utf8)
@@ -155,7 +162,7 @@ struct WaveCRegressionTests {
 
         // Also verify read-only SQLite handle executes patchPreview cleanly.
         let roLedger = try SQLiteLedger(url: dbURL, readOnly: true)
-        let roEngine = ReviewV2Engine(ledger: roLedger, artifacts: artifacts)
+        let roEngine = ReviewV2Engine(ledger: roLedger, artifacts: artifacts, registry: registry)
         let roPreview = roEngine.run(ReviewV2Request(
             op: .patchPreview,
             outputId: pkt.outputId,
@@ -230,7 +237,9 @@ struct WaveCRegressionTests {
 
         let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
         let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
-        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
 
         let mdURL = dir.appendingPathComponent("guide.md")
         try "# Heading\n\nBody paragraph.\n".write(to: mdURL, atomically: true, encoding: .utf8)
