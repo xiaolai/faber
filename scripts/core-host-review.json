@@ -787,7 +787,7 @@
   "Sources/FaberIconCore/Engine/IconComparisonBoard.swift": {
     "reason": "Maps UUIDs and native image handles to Rust comparison plans. Serializes atomic CLI and Studio board edits and performs PNG and JSON I/O.",
     "role": "adapter",
-    "sha256": "ad5e63963d56a5d92db79192291e61ffc5968e6ed9048f6808c8ee0785d87a77"
+    "sha256": "0f4997b124ba4b1445443690e019b5a08675dc5284a1d36992f27f582382d612"
   },
   "Sources/FaberIconCore/Engine/IconDocument.swift": {
     "reason": "Codable project header and platform labels delegate validation and plate defaults through IconPolicy.",

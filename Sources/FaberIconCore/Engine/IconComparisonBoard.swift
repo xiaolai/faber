@@ -286,8 +286,10 @@ public enum IconComparisonBoard {
             }
         }
 
+        let ext = standardized.pathExtension.lowercased()
+
         // Native Apple `.icon` bundle directory
-        if standardized.pathExtension.lowercased() == "icon" {
+        if ext == "icon" {
             if let bundle = try? AppleIconBundleCodec.read(from: standardized) {
                 let project = AppleIconBundleCodec.reconstructProject(
                     from: bundle,
@@ -318,7 +320,7 @@ public enum IconComparisonBoard {
                         bestImage = candidate
                     }
                 }
-                if let bestImage {
+                if let bestImage, (ext != "svg" || hasVisiblePixels(bestImage)) {
                     return bestImage
                 }
             }
@@ -326,11 +328,11 @@ public enum IconComparisonBoard {
 
         // Prefer the host AppKit decoder when registered so SVG/PDF preserve full fidelity;
         // otherwise fall back to pure-CoreGraphics headless decoders (rejecting blank SVGs).
-        if let fallback = fallbackImageDecoder?(standardized) {
+        if let fallback = fallbackImageDecoder?(standardized),
+           (ext != "svg" || hasVisiblePixels(fallback)) {
             return fallback
         }
 
-        let ext = standardized.pathExtension.lowercased()
         if ext == "svg",
            let svgData = try? Data(contentsOf: standardized),
            let rasterized = try? SVGRasterizer.rasterize(data: svgData, canvasSize: 512),
