@@ -465,10 +465,9 @@ struct UniversalReviewerV2Tests {
         let bladeDir = proj.appendingPathComponent("findings_blade")
         try FileManager.default.createDirectory(at: bladeDir, withIntermediateDirectories: true)
         let scriptURL = bladeDir.appendingPathComponent("blade.py")
-        let counterURL = dir.appendingPathComponent("render_count.txt")
         let script = """
         import json, os, sys
-        COUNTER = \(String(reflecting: counterURL.path))
+        render_seq = 0
         for line in sys.stdin:
             req = json.loads(line)
             m = req.get("method")
@@ -495,12 +494,7 @@ struct UniversalReviewerV2Tests {
                     ]
                     print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"source":"acme.wv2","status":"FAIL","blocking":1,"advisory":1,"digest":"\(String(repeating: "c", count: 64))","summary":"2 findings","findings":findings}}), flush=True)
             elif m == "render":
-                n = 0
-                if os.path.exists(COUNTER):
-                    n = int(open(COUNTER).read().strip() or "0")
-                n += 1
-                with open(COUNTER, "w") as fh:
-                    fh.write(str(n))
+                render_seq += 1
                 pkt = p.get("packet") or {}
                 vm = p.get("viewMode") or "default"
                 src_path = str(p.get("sourcePath") or "")
@@ -514,7 +508,7 @@ struct UniversalReviewerV2Tests {
                     "surface":"document",
                     "compareMode":"none",
                     "title":"Rendered",
-                    "subtitle":f"seq={n},mode={vm},src={content}",
+                    "subtitle":f"seq={render_seq},mode={vm},src={content}",
                     "metrics":[],
                     "items":[],
                     "overlays":[],
@@ -523,9 +517,7 @@ struct UniversalReviewerV2Tests {
                 print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":view}), flush=True)
         """
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        let digest = SHA256.hash(data: Data(script.utf8)).map { String(format: "%02x", $0) }.joined()
         let trustURL = dir.appendingPathComponent("trusted.json")
-        try JSONEncoder().encode(["acme.wv2": digest]).write(to: trustURL)
         try """
         schemaVersion: "1.0"
         blades:
@@ -535,6 +527,8 @@ struct UniversalReviewerV2Tests {
         try """
         {"schemaVersion":"1.0","id":"acme.wv2","version":"0.1.0","displayName":"WV2","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".wv2",".big"],"priority":90},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":65536,"maxFolderBytes":1024},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
         """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+        let digest = try BladeMerkleDigest.computeDirectoryDigest(directory: bladeDir)
+        try JSONEncoder().encode(["acme.wv2": digest]).write(to: trustURL)
 
         let pool = BladeWorkerPool()
         defer { pool.shutdownAll() }
@@ -566,9 +560,9 @@ struct UniversalReviewerV2Tests {
         let viewRef = try #require(pkt.derivedArtifacts.first { $0.role == "view_ir" })
         #expect(viewRef.mediaType == "application/vnd.faber.review-view.v1+json")
         #expect(artifacts.exists(viewRef.digest))
-        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "1")
+        #expect(opened.view?.subtitle == "seq=1,mode=default,src=hello world")
 
-        // Delete original source AND open a brand-new engine/registry/pool: CAS view_ir replays with ZERO re-render!
+        // Delete original source AND open a brand-new engine/registry/pool: CAS view_ir replays with ZERO worker spawn!
         try FileManager.default.removeItem(at: artifactURL)
         let freshPool = BladeWorkerPool()
         defer { freshPool.shutdownAll() }
@@ -581,13 +575,14 @@ struct UniversalReviewerV2Tests {
         #expect(reloaded.ok)
         #expect(reloaded.packet?.checkReceipts.first?.findings.first?.metric == .number(0.75))
         #expect(reloaded.view?.subtitle == "seq=1,mode=default,src=hello world")
-        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "1")
+        #expect(freshPool.workerPID(for: "acme.wv2") == nil)
 
-        // Calling with viewMode override + projectRoot finds project blade (via CAS sourceURL) and triggers render #2.
+        // Calling with viewMode override + projectRoot spawns worker on freshPool and renders from CAS source!
         let rerendered = freshEngine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, projectRoot: proj.path, viewMode: "compact"))
         #expect(rerendered.ok)
-        #expect(rerendered.view?.subtitle == "seq=2,mode=compact,src=hello world")
-        #expect(try String(contentsOf: counterURL, encoding: .utf8) == "2")
+        #expect(rerendered.view?.subtitle == "seq=1,mode=compact,src=hello world")
+        #expect(freshPool.workerPID(for: "acme.wv2") != nil)
+        #expect(freshPool.workerSnapshot(for: "acme.wv2")?.requestCount == 1)
 
         // End-to-end >500 findings truncation keeps exact blocking/advisory counts including blocking past cutoff.
         let bigURL = dir.appendingPathComponent("many.big")
