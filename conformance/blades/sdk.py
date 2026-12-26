@@ -667,7 +667,8 @@ def _validate_cargo_target_artifact(
         return False, "CARGO_TARGET_DIR contains NUL byte"
     target_dir = Path(raw_target_dir)
     if not target_dir.is_absolute():
-        target_dir = blade_dir / target_dir
+        # `cargo build` inherits the process cwd (not blade_dir).
+        target_dir = Path.cwd() / target_dir
     try:
         resolved_target = target_dir.resolve(strict=True)
     except OSError as exc:
@@ -683,7 +684,11 @@ def _validate_cargo_target_artifact(
             False,
             f"built artifact '{built_path}' escapes CARGO_TARGET_DIR '{resolved_target}'",
         )
-    if rel.parts[-1] != expected_bin or "release" not in rel.parts[:-1]:
+    valid_layout = (
+        (len(rel.parts) == 2 and rel.parts[0] == "release" and rel.parts[1] == expected_bin)
+        or (len(rel.parts) == 3 and rel.parts[1] == "release" and rel.parts[2] == expected_bin)
+    )
+    if not valid_layout:
         return (
             False,
             f"built artifact '{rel.as_posix()}' is not a release binary named '{expected_bin}' under CARGO_TARGET_DIR",

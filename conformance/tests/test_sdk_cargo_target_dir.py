@@ -77,6 +77,19 @@ def test_cargo_target_artifact_rejects_escape_symlink_and_wrong_dir() -> None:
         )
         assert not ok and "release" in err
 
+        # Nested unrelated directories under release/ rejected
+        for bad_rel in (("release", "debug", "demo-blade"), ("release", "deps", "demo-blade")):
+            nested = target_dir.joinpath(*bad_rel)
+            nested.parent.mkdir(parents=True, exist_ok=True)
+            nested.write_bytes(b"nested")
+            ok, err = _validate_cargo_target_artifact(
+                built_path=nested.resolve(),
+                expected_bin="demo-blade",
+                raw_target_dir=str(target_dir),
+                blade_dir=tmp / "blade",
+            )
+            assert not ok and "release" in err
+
         # NUL byte rejected
         ok, err = _validate_cargo_target_artifact(
             built_path=dbg.resolve(),

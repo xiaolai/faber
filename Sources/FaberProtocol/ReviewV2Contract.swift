@@ -1,5 +1,120 @@
+import CryptoKit
+import Darwin
 import FaberRust
 import Foundation
+
+// MARK: - Canonical Directory Bundle Manifest Digest (`faber-bundle-manifest.v1`)
+
+public struct ReviewBundleManifestFileV1: Codable, Equatable, Sendable {
+    public var path: String
+    public var bytes: Int
+    public var sha256: String
+
+    public init(path: String, bytes: Int, sha256: String) {
+        self.path = path
+        self.bytes = bytes
+        self.sha256 = sha256
+    }
+}
+
+public struct ReviewBundleManifestV1: Codable, Equatable, Sendable {
+    public var schema: String = "faber-bundle-manifest.v1"
+    public var files: [ReviewBundleManifestFileV1]
+    public var totalBytes: Int
+
+    public init(files: [ReviewBundleManifestFileV1], totalBytes: Int) {
+        self.schema = "faber-bundle-manifest.v1"
+        self.files = files
+        self.totalBytes = totalBytes
+    }
+}
+
+public enum ReviewBundleManifestDigest {
+    public static let defaultMaxFiles = 1024
+
+    public static func compute(
+        directoryURL: URL,
+        maxFiles: Int = defaultMaxFiles,
+        maxTotalBytes: UInt64? = nil
+    ) -> (digest: String, totalBytes: Int, manifest: ReviewBundleManifestV1)? {
+        let rootReal = directoryURL.resolvingSymlinksInPath().standardizedFileURL
+        let rootPrefix = rootReal.path.hasSuffix("/") ? rootReal.path : rootReal.path + "/"
+        var enumerationError: Error?
+        guard let enumerator = FileManager.default.enumerator(
+            at: rootReal,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: [],
+            errorHandler: { _, err in
+                enumerationError = err
+                return false
+            }
+        ) else {
+            return nil
+        }
+        var collected: [(relPath: String, entryURL: URL)] = []
+        while let next = enumerator.nextObject() as? URL {
+            if enumerationError != nil { return nil }
+            if next.lastPathComponent == ".DS_Store" { continue }
+            let standardized = next.standardizedFileURL
+            let relPath: String
+            if standardized.path.hasPrefix(rootPrefix) {
+                relPath = String(standardized.path.dropFirst(rootPrefix.count))
+            } else {
+                let realEntry = standardized.resolvingSymlinksInPath()
+                guard realEntry.path.hasPrefix(rootPrefix) else { return nil }
+                relPath = String(realEntry.path.dropFirst(rootPrefix.count))
+            }
+            var st = stat()
+            guard lstat(next.path, &st) == 0 else { return nil }
+            let mode = st.st_mode & S_IFMT
+            if mode == S_IFLNK {
+                let resolved = next.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path == rootReal.path || resolved.path.hasPrefix(rootPrefix) else { return nil }
+                var targetStat = stat()
+                guard lstat(resolved.path, &targetStat) == 0,
+                      (targetStat.st_mode & S_IFMT) == S_IFREG else { return nil }
+                collected.append((relPath: relPath, entryURL: resolved))
+            } else if mode == S_IFDIR {
+                continue
+            } else if mode == S_IFREG {
+                collected.append((relPath: relPath, entryURL: next))
+            } else {
+                return nil
+            }
+            if collected.count > maxFiles { return nil }
+        }
+        if enumerationError != nil { return nil }
+        collected.sort { $0.relPath.utf8.lexicographicallyPrecedes($1.relPath.utf8) }
+
+        var totalBytes: UInt64 = 0
+        var manifestFiles: [ReviewBundleManifestFileV1] = []
+        for entry in collected {
+            var leafStat = stat()
+            guard lstat(entry.entryURL.path, &leafStat) == 0,
+                  (leafStat.st_mode & S_IFMT) == S_IFREG else { return nil }
+            let declaredSize = UInt64(max(leafStat.st_size, 0))
+            if let maxTotalBytes {
+                let (nextTotal, overflow) = totalBytes.addingReportingOverflow(declaredSize)
+                if overflow || nextTotal > maxTotalBytes { return nil }
+            }
+            guard let data = try? Data(contentsOf: entry.entryURL) else { return nil }
+            let actualSize = UInt64(data.count)
+            let (nextTotal, overflow) = totalBytes.addingReportingOverflow(actualSize)
+            if overflow { return nil }
+            if let maxTotalBytes, nextTotal > maxTotalBytes { return nil }
+            totalBytes = nextTotal
+            let leafDigest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            manifestFiles.append(ReviewBundleManifestFileV1(path: entry.relPath, bytes: data.count, sha256: leafDigest))
+        }
+
+        let manifest = ReviewBundleManifestV1(files: manifestFiles, totalBytes: Int(clamping: totalBytes))
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let manifestData = try? encoder.encode(manifest) else { return nil }
+        let digest = SHA256.hash(data: manifestData).map { String(format: "%02x", $0) }.joined()
+        return (digest: digest, totalBytes: Int(clamping: totalBytes), manifest: manifest)
+    }
+}
 
 // MARK: - Universal Artifact Reviewer v2 Contracts (`review.v2` + `review-view.v1` + `blade.v1`)
 

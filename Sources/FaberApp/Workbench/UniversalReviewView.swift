@@ -453,9 +453,11 @@ final class UniversalReviewModel {
                 }
                 activeView = liveView
                 await loadActiveImageIfNeeded()
+                guard activePacket?.packetId == requestedPacketId else { return }
             } else if let view = receipt.view, activeView == nil {
                 activeView = view
                 await loadActiveImageIfNeeded()
+                guard activePacket?.packetId == requestedPacketId else { return }
             }
             anchors = receipt.anchors
             decisions = receipt.decisions
@@ -473,12 +475,24 @@ final class UniversalReviewModel {
         }
     }
 
-    private func verifiedLocalSourcePath(for packet: ReviewPacketV2) -> String? {
+    func verifiedLocalSourcePath(for packet: ReviewPacketV2) -> String? {
         sourcePathsByOutputId[packet.outputId].flatMap { candidate in
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: candidate, isDirectory: &isDir) else { return nil }
-            if isDir.boolValue { return candidate }
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: candidate)) else { return nil }
+            let url = URL(fileURLWithPath: candidate)
+            let isBundle = packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
+            guard isDir.boolValue == isBundle else { return nil }
+            if isDir.boolValue {
+                guard let computed = ReviewBundleManifestDigest.compute(
+                    directoryURL: url,
+                    maxTotalBytes: UInt64(max(packet.sourceRef.bytes, 0))
+                ) else { return nil }
+                return computed.digest == packet.sourceRef.digest ? candidate : nil
+            }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: candidate),
+                  let size = (attrs[.size] as? NSNumber)?.uint64Value,
+                  size == UInt64(max(packet.sourceRef.bytes, 0)),
+                  let data = try? Data(contentsOf: url) else { return nil }
             let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
             return digest == packet.sourceRef.digest ? candidate : nil
         }

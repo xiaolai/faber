@@ -1,4 +1,5 @@
 """Enforce Faber architectural boundaries & immunity gates (A1, A3, A5 + Gate B)."""
+from __future__ import annotations
 from pathlib import Path
 import re
 import subprocess

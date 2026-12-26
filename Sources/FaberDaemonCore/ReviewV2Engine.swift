@@ -398,7 +398,27 @@ public struct ReviewV2Engine: Sendable {
             }
             var isDir: ObjCBool = false
             FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDir)
-            if !isDir.boolValue {
+            if isDir.boolValue != isBundle {
+                return .failure("conflict", "Source kind changed on disk; re-open the artifact before running '\(hook)'.")
+            }
+            if isDir.boolValue {
+                guard let computed = ReviewBundleManifestDigest.compute(
+                    directoryURL: candidate,
+                    maxFiles: Self.maxBundleFiles,
+                    maxTotalBytes: UInt64(max(packet.sourceRef.bytes, 0))
+                ), computed.digest == packet.sourceRef.digest else {
+                    return .failure("conflict", "Source bundle digest changed on disk; re-open the artifact before running '\(hook)'.")
+                }
+            } else {
+                var st = stat()
+                guard lstat(candidate.path, &st) == 0,
+                      (st.st_mode & S_IFMT) == S_IFREG else {
+                    return .failure("conflict", "Source artifact is no longer a regular file; re-open before running '\(hook)'.")
+                }
+                let fileSize = UInt64(max(st.st_size, 0))
+                guard fileSize == UInt64(max(packet.sourceRef.bytes, 0)) else {
+                    return .failure("conflict", "Source file size changed on disk; re-open the artifact before running '\(hook)'.")
+                }
                 let diskBytes = try Data(contentsOf: candidate)
                 let diskDigest = ArtifactStore.sha256(diskBytes)
                 guard diskDigest == packet.sourceRef.digest else {
@@ -500,8 +520,23 @@ public struct ReviewV2Engine: Sendable {
             )
             var updatedPacket = packet
             updatedPacket.checkReceipts = [liveReceipt]
+            var persistenceNote = ""
+            if !ledger.readOnly {
+                let payloadJSON = try encodeJSON(updatedPacket)
+                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+                try ledger.reviewTransaction {
+                    try ledger.query(sql(10), [
+                        updatedPacket.packetId, updatedPacket.outputId, updatedPacket.revisionId,
+                        String(updatedPacket.sequence), updatedPacket.bladeId, updatedPacket.slot,
+                        String(updatedPacket.round), updatedPacket.sourceRef.digest,
+                        updatedPacket.sourceRef.mediaType, payloadJSON, String(nowMs),
+                    ])
+                }
+            } else {
+                persistenceNote = " (read-only view; start faberd to persist verdict)"
+            }
             return ReviewV2Receipt(
-                message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).",
+                message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).\(persistenceNote)",
                 packet: updatedPacket,
                 view: loadCachedViewIR(packet: packet),
                 anchors: anchors,

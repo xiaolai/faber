@@ -285,6 +285,12 @@ struct TrustP0DaemonRegressionTests {
         #expect(insp.packet?.checkReceipts.first?.status == .fail)
         #expect(insp.packet?.checkReceipts.first?.blocking == 1)
 
+        // P0-2 regression: live blocking finding persisted by inspect MUST block approval.
+        let blockedApprove = engine.run(ReviewV2Request(
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId
+        ))
+        #expect(!blockedApprove.ok && blockedApprove.code == "conflict")
+
         let rend = engine.run(ReviewV2Request(
             op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
             projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
@@ -306,5 +312,23 @@ struct TrustP0DaemonRegressionTests {
             projectRoot: proj.path, actionHook: "inspect", actionId: "act.verify"
         ))
         #expect(!stale.ok && stale.code == "conflict")
+
+        // P0-1 regression: directory bundle digest must match packet.sourceRef.digest and reject kind mismatch.
+        let bundleDir = dir.appendingPathComponent("bundle.act", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        try "inside\n".write(to: bundleDir.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+        let kindMismatch = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: bundleDir.path,
+            projectRoot: proj.path, actionHook: "inspect", actionId: "act.verify"
+        ))
+        #expect(!kindMismatch.ok && kindMismatch.code == "conflict")
+        let bundleOpened = engine.run(ReviewV2Request(op: .open, bladeId: "acme.act", path: bundleDir.path, projectRoot: proj.path))
+        let bundlePkt = try #require(bundleOpened.packet)
+        try "tampered-inside\n".write(to: bundleDir.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+        let tamperedBundle = engine.run(ReviewV2Request(
+            op: .packet, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, path: bundleDir.path,
+            projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
+        ))
+        #expect(!tamperedBundle.ok && tamperedBundle.code == "conflict")
     }
 }

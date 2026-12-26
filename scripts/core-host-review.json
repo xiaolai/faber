@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "1ecf96f1e2bb53457b2df8a6ed30f17d9f850615b67022013f418eca75676365"
+    "sha256": "9c505c58a59ac9aec3a9fc1cf29c219aaaac00284b497c008aa7a9cba1511f55"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "65d37c3168cbe6947d2c4e74c3dd9200c738329debda80562a47665649ffb5dd"
+    "sha256": "c9570d89eff9fcb62c3ee98f2224d0f443dd32d999e5f7e8fdab4016a22330ad"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -1557,7 +1557,7 @@
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
     "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "14240a505cb4a301c2c28b2cc291533e9a5aa519bb8f821852b160340a61d851"
+    "sha256": "d48778981dbe33b22a98eb15100a10dcb608f998cb97d910500952b751191be1"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",
@@ -2267,7 +2267,7 @@
   "conformance/blades/sdk.py": {
     "reason": "Custom Blade SDK CLI supporting --faber-package, SwiftPM basename rewrite, FABER_CORE_ARCHIVE passthrough, real swift build and cargo build --release checks, and post-build Rust trust digest computation (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "efa50da3a31b2260ef43ed8e553e4b963f662c496762a3c2b83fc3d56680fba8"
+    "sha256": "44243be5f93f4da6b3f94dd32bd63227ff3c65c7bcb62b7ad69e186fbfee721b"
   },
   "conformance/blades/stage_mock/blade.py": {
     "reason": "External blade.v1 verifier for stage.mock.v1 packets delegating to canonical faber stage validate with honest SKIPPED/python-structural-fallback when unavailable (Wave C, #3290).",

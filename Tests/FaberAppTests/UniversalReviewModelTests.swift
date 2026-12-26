@@ -534,5 +534,32 @@ struct UniversalReviewModelTests {
         #expect(retinaPoints == CGSize(width: 500, height: 400))
         let fallbackPoints = UniversalReviewModel.actualPixelPointSize(pixelWidth: 100, pixelHeight: 50, displayScale: 0)
         #expect(fallbackPoints == CGSize(width: 100, height: 50))
+
+        // P0-3 regression: directory bundles must match canonical bundle manifest digest.
+        let bundleDir = FileManager.default.temporaryDirectory.appendingPathComponent("f1-bundle-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bundleDir) }
+        try? "alpha\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        if let computed = ReviewBundleManifestDigest.compute(directoryURL: bundleDir) {
+            let bundlePkt = ReviewPacketV2(
+                packetId: "pkt_bnd",
+                outputId: "out_bnd",
+                revisionId: "rev_1",
+                sequence: 1,
+                bladeId: "faber.icon-asset",
+                sourceRef: ReviewArtifactRef(digest: computed.digest, mediaType: "application/vnd.apple.icon", bytes: computed.totalBytes),
+                derivedArtifacts: [ReviewDerivedArtifact(role: "bundle_manifest", digest: computed.digest, mediaType: "application/vnd.faber.bundle-manifest.v1+json", bytes: 10)]
+            )
+            let bBridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packet: bundlePkt) }
+            let bStore = FileManager.default.temporaryDirectory.appendingPathComponent("f1-bstore-\(UUID().uuidString).json")
+            defer { try? FileManager.default.removeItem(at: bStore) }
+            let bModel = UniversalReviewModel(transport: bBridge, sourcePathsStoreURL: bStore)
+            await bModel.openArtifact(at: bundleDir)
+            #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == bundleDir.path)
+            try? "tampered\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == nil)
+        } else {
+            Issue.record("Failed to compute canonical bundle manifest digest")
+        }
     }
 }
