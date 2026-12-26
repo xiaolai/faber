@@ -383,11 +383,17 @@ struct TrustP0DaemonRegressionTests {
             projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
         ))
         #expect(!tamperedBundle.ok && tamperedBundle.code == "conflict")
-        // Bundle approval MUST also reject live blocking inspection via CAS-staged bundle.
+        // Bundle approval MUST reject live blocking inspection (exact message) AND approve when clean via CAS-staged bundle.
         let bundleBlockedApprove = engine.run(ReviewV2Request(
             op: .approve, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, revisionId: bundlePkt.revisionId,
             projectRoot: proj.path, actionId: "act.verify"
         ))
         #expect(!bundleBlockedApprove.ok && bundleBlockedApprove.code == "conflict")
+        #expect(bundleBlockedApprove.message.contains("reported 1 unresolved blocking finding(s)"))
+        let bundleApproved = engine.run(ReviewV2Request(
+            op: .approve, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, revisionId: bundlePkt.revisionId,
+            projectRoot: proj.path
+        ))
+        #expect(bundleApproved.ok)
     }
 }

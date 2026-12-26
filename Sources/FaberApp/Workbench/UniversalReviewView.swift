@@ -913,7 +913,8 @@ final class UniversalReviewModel {
                     outputId: packet.outputId,
                     packetId: packet.packetId,
                     revisionId: packet.revisionId,
-                    note: note.isEmpty ? nil : note
+                    note: note.isEmpty ? nil : note,
+                    projectRoot: projectRootURL?.path
                 )
             )
             guard receipt.ok else {

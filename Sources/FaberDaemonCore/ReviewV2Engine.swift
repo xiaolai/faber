@@ -527,8 +527,8 @@ public struct ReviewV2Engine: Sendable {
                 $0.source == liveReceipt.source && ($0.blocking > 0 || $0.status == .fail)
             }
             // Keep read-only packet/context strictly non-mutating (never overwrite SQLite or SEALED state),
-            // and never mask prior unresolved blockers from other sources or on SKIPPED/non-PASS live checks.
-            if status == .skipped || (status != .pass && blockingCount == 0) {
+            // and never hide prior unresolved blockers on any non-PASS live check or from other sources.
+            if status != .pass {
                 updatedPacket.checkReceipts = [liveReceipt] + sameSourceBlockers + otherSourceBlockers
             } else {
                 updatedPacket.checkReceipts = [liveReceipt] + otherSourceBlockers
@@ -636,88 +636,93 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func recordDecision(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
-        // For approvals, run any live blade re-inspection OUTSIDE the SQLite write transaction
-        // so subprocess execution never holds BEGIN IMMEDIATE while still preventing approval
-        // when live inspection reports blocking findings (P0-2) and keeping packet reads pure (P0-A/B/C).
-        if request.op == .approve,
-           let candidate = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) {
+        // For approvals, capture the exact packet/revision identity and run live fail-closed
+        // blade re-inspection strictly against immutable CAS-staged bytes OUTSIDE BEGIN IMMEDIATE.
+        var approvedPacketId: String?
+        var approvedRevisionId: String?
+        if request.op == .approve {
+            guard let candidate = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) else {
+                return .failure("denied", "Packet/output not found.")
+            }
+            approvedPacketId = candidate.packetId
+            approvedRevisionId = request.revisionId ?? candidate.revisionId
             let persistedBlocking = candidate.checkReceipts.reduce(0) { $0 + max(0, $1.blocking) }
+            if persistedBlocking > 0 {
+                return .failure("conflict", "Approval rejected: \(persistedBlocking) unresolved blocking finding(s) on '\(candidate.revisionId)'.")
+            }
             let isBundle = candidate.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
-            if persistedBlocking == 0 {
-                let staged: (tempDir: URL, targetURL: URL)?
-                if isBundle {
-                    if let rawPath = request.path, !rawPath.isEmpty {
-                        let candURL = URL(fileURLWithPath: rawPath).standardizedFileURL
-                        var isDir: ObjCBool = false
-                        guard FileManager.default.fileExists(atPath: candURL.path, isDirectory: &isDir),
-                              isDir.boolValue,
-                              let computed = ReviewBundleManifestDigest.compute(
-                                  directoryURL: candURL,
-                                  maxFiles: Self.maxBundleFiles,
-                                  maxTotalBytes: UInt64(max(candidate.sourceRef.bytes, 0))
-                              ),
-                              computed.digest == candidate.sourceRef.digest else {
-                            return .failure("conflict", "Approval rejected: bundle directory digest mismatch or missing.")
-                        }
-                        staged = (tempDir: candURL, targetURL: candURL) // marker: do not delete caller dir
-                    } else if let casBundle = stageCASBundleDirectory(packet: candidate) {
-                        staged = (tempDir: casBundle.tempDir, targetURL: casBundle.bundleURL)
-                    } else {
-                        return .failure("conflict", "Approval rejected: unable to reconstruct verified bundle from CAS for live inspection.")
-                    }
-                } else if let casFile = stageCASBlobWithOriginalExtension(
+            let staged: (tempDir: URL, targetURL: URL)
+            if isBundle {
+                guard let casBundle = stageCASBundleDirectory(packet: candidate) else {
+                    return .failure("conflict", "Approval rejected: unable to reconstruct verified bundle from CAS for live inspection.")
+                }
+                staged = (tempDir: casBundle.tempDir, targetURL: casBundle.bundleURL)
+            } else {
+                guard let casFile = stageCASBlobWithOriginalExtension(
                     digest: candidate.sourceRef.digest,
                     sourceTitle: candidate.sourceTitle,
                     mediaType: candidate.sourceRef.mediaType
-                ) {
-                    staged = (tempDir: casFile.tempDir, targetURL: casFile.fileURL)
-                } else {
+                ) else {
                     return .failure("conflict", "Approval rejected: immutable CAS source blob missing for live inspection.")
                 }
+                staged = (tempDir: casFile.tempDir, targetURL: casFile.fileURL)
+            }
+            defer { try? FileManager.default.removeItem(at: staged.tempDir) }
 
-                if let staged {
-                    let shouldCleanup = staged.tempDir != staged.targetURL || !isBundle
-                    defer {
-                        if shouldCleanup { try? FileManager.default.removeItem(at: staged.tempDir) }
-                    }
-                    let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
-                    if let (blade, _, entryMode, singleBinding) = resolveBlade(
-                        requestedId: candidate.bladeId,
-                        artifactURL: staged.targetURL,
-                        projectRoot: projectRoot
-                    ), blade.trusted, singleBinding {
-                        var params: [String: JSONValue] = ["sourcePath": .string(staged.targetURL.path)]
-                        if let actionId = request.actionId, !actionId.isEmpty {
-                            params["actionId"] = .string(actionId)
-                        }
-                        let inspRaw: [String: JSONValue]
-                        do {
-                            inspRaw = try registry.admitAndInvoke(
-                                blade: blade,
-                                entryMode: entryMode,
-                                method: "inspect",
-                                params: params,
-                                singleBinding: singleBinding
-                            )
-                        } catch {
-                            return .failure(
-                                "conflict",
-                                "Approval rejected: live inspection via \(blade.manifest.id) failed (\(error.localizedDescription))."
-                            )
-                        }
-                        let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
-                        let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
-                        let parsedFindings = Self.parseFindings(inspRaw["findings"])
-                        let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
-                        let liveBlocking = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
-                        if status == .fail || liveBlocking > 0 {
-                            let count = max(liveBlocking, status == .fail ? 1 : 0)
-                            return .failure(
-                                "conflict",
-                                "Approval rejected: live inspection via \(blade.manifest.id) reported \(count) unresolved blocking finding(s)."
-                            )
-                        }
-                    }
+            let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+            guard let (blade, _, entryMode, singleBinding) = resolveBlade(
+                requestedId: candidate.bladeId,
+                artifactURL: staged.targetURL,
+                projectRoot: projectRoot
+            ), blade.trusted, singleBinding else {
+                return .failure("conflict", "Approval rejected: blade '\(candidate.bladeId)' could not be resolved uniquely and trusted for live verification.")
+            }
+
+            // Re-run default inspect plus any explicitly declared inspect action IDs and optional caller actionId.
+            var inspectActionIDs: [String?] = [nil]
+            if let reqAction = request.actionId, !reqAction.isEmpty {
+                inspectActionIDs.append(reqAction)
+            }
+            for act in (blade.manifest.actions ?? []) where act.hook == "inspect" && !act.id.isEmpty {
+                if !inspectActionIDs.contains(act.id) {
+                    inspectActionIDs.append(act.id)
+                }
+            }
+            for actId in inspectActionIDs {
+                var params: [String: JSONValue] = ["sourcePath": .string(staged.targetURL.path)]
+                if let actId { params["actionId"] = .string(actId) }
+                let inspRaw: [String: JSONValue]
+                do {
+                    inspRaw = try registry.admitAndInvoke(
+                        blade: blade,
+                        entryMode: entryMode,
+                        method: "inspect",
+                        params: params,
+                        singleBinding: singleBinding
+                    )
+                } catch {
+                    return .failure(
+                        "conflict",
+                        "Approval rejected: live inspection via \(blade.manifest.id) failed (\(error.localizedDescription))."
+                    )
+                }
+                guard let statusStr = Self.str(inspRaw["status"]),
+                      let status = ReviewCheckStatus(rawValue: statusStr) else {
+                    return .failure(
+                        "conflict",
+                        "Approval rejected: live inspection via \(blade.manifest.id) returned malformed or missing status."
+                    )
+                }
+                let parsedFindings = Self.parseFindings(inspRaw["findings"])
+                let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
+                let liveBlocking = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
+                if status == .fail || liveBlocking > 0 {
+                    let count = max(liveBlocking, status == .fail ? 1 : 0)
+                    let label = actId ?? blade.manifest.id
+                    return .failure(
+                        "conflict",
+                        "Approval rejected: live inspection via \(label) reported \(count) unresolved blocking finding(s)."
+                    )
                 }
             }
         }
@@ -726,7 +731,7 @@ public struct ReviewV2Engine: Sendable {
         // inside a single BEGIN IMMEDIATE transaction so concurrent decisions cannot race past SEALED.
         return try ledger.reviewTransaction {
             let rows: [[String?]]
-            if let pid = request.packetId {
+            if let pid = approvedPacketId ?? request.packetId {
                 rows = try ledger.query(sql(13), [pid])
             } else if let oid = request.outputId {
                 rows = try ledger.query(sql(11), [oid])
@@ -737,7 +742,13 @@ public struct ReviewV2Engine: Sendable {
                   let pkt = try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(rawPkt.utf8)) else {
                 return .failure("denied", "Packet/output not found.")
             }
-            let revId = request.revisionId ?? pkt.revisionId
+            if let expectedPid = approvedPacketId, pkt.packetId != expectedPid {
+                return .failure("conflict", "Approval rejected: packet changed during live inspection; retry approval.")
+            }
+            let revId = approvedRevisionId ?? request.revisionId ?? pkt.revisionId
+            if let expectedRev = approvedRevisionId, pkt.revisionId != expectedRev {
+                return .failure("conflict", "Approval rejected: revision changed during live inspection; retry approval.")
+            }
             // INV_ANCHOR_NO_PHANTOM_SIGNOFF enforced in Rust!
             if request.op == .approve {
                 let valid = ReviewAnchorValidator.isValidApproval(
