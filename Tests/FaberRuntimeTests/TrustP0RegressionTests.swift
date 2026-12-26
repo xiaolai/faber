@@ -89,8 +89,15 @@ struct TrustP0RegressionTests {
         do {
             _ = try adapter.axTree(maxDepth: 4, allowHostWindow: false, session: sticky)
             Issue.record("Expected IOSLiveAdapter.axTree to refuse sticky metadata allowHostWindow fallback")
-        } catch LiveRuntimeError.missingTool {
-            // Expected fail-closed behavior: refused sticky host fallback without touching host Simulator!
+        } catch LiveRuntimeError.missingTool(let platform, let tool, let detail) {
+            #expect(platform == .ios)
+            #expect(tool == "idb")
+            #expect(detail.contains("--allow-host-window"))
+            let forbiddenHostTools: Set<String> = ["osascript", "screencapture", "open", "cliclick"]
+            #expect(mock.executedSpecs.allSatisfy { spec in
+                let base = URL(fileURLWithPath: spec.executable).lastPathComponent
+                return !forbiddenHostTools.contains(base)
+            }, "Unexpected host command: \(mock.executedSpecs.map(\.displayString))")
         }
 
         // Direct T2-3 kernel invariants (op: 0..=5).

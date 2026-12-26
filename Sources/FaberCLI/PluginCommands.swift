@@ -122,13 +122,13 @@ enum PluginCommands {
     // MARK: - Lifecycle Commands
 
     private static func runInstall(_ args: [String]) -> CLIOutput {
-        var json = false
+        let json = args.contains("--json")
         var shouldTrust = false
         var force = false
         var positionals: [String] = []
         for arg in args {
             switch arg {
-            case "--json": json = true
+            case "--json": break
             case "--trust": shouldTrust = true
             case "--force": force = true
             case "-h", "--help":
@@ -151,6 +151,9 @@ enum PluginCommands {
         }
         let sourceDir = isDir.boolValue ? inputURL : inputURL.deletingLastPathComponent()
         let manifestURL = isDir.boolValue ? inputURL.appendingPathComponent("blade.json") : inputURL
+        guard manifestURL.lastPathComponent == "blade.json" else {
+            return errorOutput(code: "invalidManifest", message: "Manifest file must be named blade.json (got '\(manifestURL.lastPathComponent)').", json: json, exitCode: 1)
+        }
         guard FileManager.default.fileExists(atPath: manifestURL.path) else {
             return errorOutput(code: "invalidManifest", message: "Missing blade.json at \(manifestURL.path).", json: json, exitCode: 1)
         }
@@ -201,9 +204,23 @@ enum PluginCommands {
             return errorOutput(code: "invalidId", message: "Blade destination escapes blades directory.", json: json, exitCode: 1)
         }
 
-        // Reject symlink at destination.
+        // Serialize check + atomic staging swap under an exclusive install lock so concurrent installs
+        // cannot clobber each other without --force and forced replacement never drops the prior version.
+        let lockURL = bladesDir.appendingPathComponent(".install.lock")
+        let lockFD = Darwin.open(lockURL.path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard lockFD >= 0 else {
+            return errorOutput(code: "ioFailed", message: "Unable to open install lock (errno=\(errno)).", json: json, exitCode: 1)
+        }
+        defer { Darwin.close(lockFD) }
+        while flock(lockFD, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            return errorOutput(code: "ioFailed", message: "Unable to lock blades directory (errno=\(errno)).", json: json, exitCode: 1)
+        }
+        defer { _ = flock(lockFD, LOCK_UN) }
+
         var dstStat = stat()
-        if lstat(destURL.path, &dstStat) == 0 {
+        let destExists = (lstat(destURL.path, &dstStat) == 0)
+        if destExists {
             if (dstStat.st_mode & S_IFMT) == S_IFLNK {
                 return errorOutput(code: "unsafePath", message: "Refusing to overwrite symlink at \(destURL.path).", json: json, exitCode: 1)
             }
@@ -212,7 +229,6 @@ enum PluginCommands {
             }
         }
 
-        // Atomic staging copy inside bladesDir (skipping __pycache__ and .DS_Store).
         let stageURL = bladesDir.appendingPathComponent(".stage-\(manifest.id)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
         defer { try? fm.removeItem(at: stageURL) }
         do {
@@ -221,10 +237,24 @@ enum PluginCommands {
             guard stagedDigest == sourceDigest else {
                 return errorOutput(code: "unsafeBundle", message: "Source blade changed during install (Merkle mismatch).", json: json, exitCode: 1)
             }
-            if fm.fileExists(atPath: destURL.path) {
-                try fm.removeItem(at: destURL)
+            if destExists {
+                // Atomic APFS/Darwin directory swap: destURL is never absent on crash/failure!
+                let swapRC = renameatx_np(AT_FDCWD, stageURL.path, AT_FDCWD, destURL.path, UInt32(RENAME_SWAP))
+                if swapRC != 0 {
+                    // Fallback with restore-on-failure if filesystem lacks RENAME_SWAP.
+                    let backupURL = bladesDir.appendingPathComponent(".bak-\(manifest.id)-\(UUID().uuidString.prefix(8).lowercased())", isDirectory: true)
+                    try fm.moveItem(at: destURL, to: backupURL)
+                    do {
+                        try fm.moveItem(at: stageURL, to: destURL)
+                        try? fm.removeItem(at: backupURL)
+                    } catch {
+                        try? fm.moveItem(at: backupURL, to: destURL)
+                        throw error
+                    }
+                }
+            } else {
+                try fm.moveItem(at: stageURL, to: destURL)
             }
-            try fm.moveItem(at: stageURL, to: destURL)
         } catch {
             return errorOutput(code: "ioFailed", message: "Failed to install blade '\(manifest.id)': \(error.localizedDescription)", json: json, exitCode: 1)
         }
@@ -269,14 +299,14 @@ enum PluginCommands {
     }
 
     private static func runList(_ args: [String]) -> CLIOutput {
-        var json = false
+        let json = args.contains("--json")
         var projectRoot: URL?
         var idx = 0
         while idx < args.count {
             let arg = args[idx]
             switch arg {
             case "--json":
-                json = true
+                break
             case "--project":
                 idx += 1
                 guard idx < args.count else {
@@ -347,7 +377,7 @@ enum PluginCommands {
     }
 
     private static func runTrust(_ args: [String]) -> CLIOutput {
-        var json = false
+        let json = args.contains("--json")
         var projectRoot: URL?
         var positionals: [String] = []
         var idx = 0
@@ -355,7 +385,7 @@ enum PluginCommands {
             let arg = args[idx]
             switch arg {
             case "--json":
-                json = true
+                break
             case "--project":
                 idx += 1
                 guard idx < args.count else {
@@ -421,11 +451,11 @@ enum PluginCommands {
     }
 
     private static func runUntrust(_ args: [String]) -> CLIOutput {
-        var json = false
+        let json = args.contains("--json")
         var positionals: [String] = []
         for arg in args {
             switch arg {
-            case "--json": json = true
+            case "--json": break
             case "-h", "--help":
                 return CLIOutput(stdout: "Usage: faber plugin untrust <id> [--json]\n", stderr: "", exitCode: 0)
             default:
@@ -464,11 +494,11 @@ enum PluginCommands {
     }
 
     private static func runRemove(_ args: [String]) -> CLIOutput {
-        var json = false
+        let json = args.contains("--json")
         var positionals: [String] = []
         for arg in args {
             switch arg {
-            case "--json": json = true
+            case "--json": break
             case "-h", "--help":
                 return CLIOutput(stdout: "Usage: faber plugin remove <id> [--json]\n", stderr: "", exitCode: 0)
             default:
@@ -506,18 +536,29 @@ enum PluginCommands {
         }
 
         var dirRemoved = false
+        var removeError: String?
         let fm = FileManager.default
         if fm.fileExists(atPath: destURL.path) {
             do {
                 try fm.removeItem(at: destURL)
                 dirRemoved = true
             } catch {
-                return errorOutput(code: "ioFailed", message: "Failed to remove '\(destURL.path)': \(error.localizedDescription)", json: json, exitCode: 1)
+                removeError = error.localizedDescription
             }
         }
 
+        // Always evict local and daemon workers immediately once trust pin is revoked.
         BladeWorkerPool.shared.evict(bladeId: bladeId)
         let daemonNotified = notifyDaemonEvict(bladeId: bladeId)
+
+        if let removeError {
+            return errorOutput(
+                code: "ioFailed",
+                message: "Revoked trust and evicted workers for '\(bladeId)', but failed to remove '\(destURL.path)': \(removeError)",
+                json: json,
+                exitCode: 1
+            )
+        }
 
         let payload: [String: Any] = [
             "ok": true,

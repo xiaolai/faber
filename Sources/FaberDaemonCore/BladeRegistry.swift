@@ -251,7 +251,8 @@ public final class BladeWorkerPool: @unchecked Sendable {
         workerSnapshot(for: bladeId).flatMap { $0.isRunning ? $0.pid : nil }
     }
 
-    public func evict(bladeId: String) {
+    @discardableResult
+    public func evict(bladeId: String) -> Bool {
         poolLock.lock()
         let removed = entries.removeValue(forKey: bladeId)
         if let removed { removed.retired = true }
@@ -261,9 +262,44 @@ public final class BladeWorkerPool: @unchecked Sendable {
 
         if let removed {
             removed.callLock.lock()
+            let wasRunning = (removed.process?.isRunning == true)
             terminateWorkerLocked(removed, sendShutdown: true)
             removed.callLock.unlock()
+            return wasRunning
         }
+        return false
+    }
+
+    /// Atomically checks T2-4 `extension_invoke_allow` (`op: 2`) and reserves an in-flight slot under `poolLock`.
+    func tryReserveInFlightSlot(bladeId: String, sandboxState: UInt64, budgetOK: UInt64) -> UInt64 {
+        poolLock.lock()
+        defer { poolLock.unlock() }
+        let inFlight = UInt64(inFlightByBlade[bladeId] ?? 0)
+        let verdict = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
+            op: 2, // extension_invoke_allow
+            a0: sandboxState,
+            a1: 0, // op_is_mutating = 0
+            a2: 0, // grant_write = 0
+            a3: inFlight,
+            a4: UInt64(maxInFlightPerBlade),
+            a5: budgetOK,
+            a6: 0, a7: 0
+        ))
+        if verdict == 4 {
+            inFlightByBlade[bladeId, default: 0] += 1
+        }
+        return verdict
+    }
+
+    func releaseInFlightSlot(bladeId: String) {
+        poolLock.lock()
+        let next = (inFlightByBlade[bladeId] ?? 1) - 1
+        if next <= 0 {
+            inFlightByBlade.removeValue(forKey: bladeId)
+        } else {
+            inFlightByBlade[bladeId] = next
+        }
+        poolLock.unlock()
     }
 
     @discardableResult
@@ -338,21 +374,6 @@ public final class BladeWorkerPool: @unchecked Sendable {
         let timeoutMs = blade.manifest.transport.timeoutMs ?? 10_000
         let timeoutSec = Double(timeoutMs) / 1000.0
         let overallDeadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0.1, timeoutSec) * 1_000_000_000)
-
-        // Track active in-flight calls so T2-4 op:2 guards concurrency cleanly.
-        poolLock.lock()
-        inFlightByBlade[key.bladeId, default: 0] += 1
-        poolLock.unlock()
-        defer {
-            poolLock.lock()
-            let next = (inFlightByBlade[key.bladeId] ?? 1) - 1
-            if next <= 0 {
-                inFlightByBlade.removeValue(forKey: key.bladeId)
-            } else {
-                inFlightByBlade[key.bladeId] = next
-            }
-            poolLock.unlock()
-        }
 
         for _ in 0..<2 {
             let entry = acquireEntry(for: key)
@@ -805,6 +826,10 @@ public final class BladeWorkerPool: @unchecked Sendable {
         let jsonrpcOK = (envelope["jsonrpc"] == .string("2.0")) || (envelope["jsonrpc"] == nil)
 
         if case .object(let errObj) = envelope["error"] {
+            guard reqIdMatches, jsonrpcOK, sizeOK else {
+                reqState = transitionRequest(curState: reqState, event: 0, reqIdMatches: reqIdMatches, schemaValid: jsonrpcOK, sizeOK: sizeOK)
+                throw TransportFailure.invalidPayload("Malformed or mismatched JSON-RPC error from '\(bladeId)' (state=\(reqState)).")
+            }
             reqState = transitionRequest(curState: reqState, event: 1, reqIdMatches: reqIdMatches, schemaValid: jsonrpcOK, sizeOK: sizeOK)
             let msg: String
             if case .string(let s) = errObj["message"] { msg = s } else { msg = "RPC error" }
@@ -881,8 +906,7 @@ public final class BladeWorkerPool: @unchecked Sendable {
             }
             if bytesRead > 0 {
                 entry.readBuffer.append(contentsOf: chunk[0..<bytesRead])
-                if entry.readBuffer.count > maxResponseBytes + 1,
-                   let firstNewline = entry.readBuffer.firstIndex(of: 0x0A) {
+                if let firstNewline = entry.readBuffer.firstIndex(of: 0x0A) {
                     if entry.readBuffer.distance(from: entry.readBuffer.startIndex, to: firstNewline) > maxResponseBytes {
                         throw TransportFailure.payloadTooLarge(maxResponseBytes)
                     }
@@ -1160,6 +1184,10 @@ public struct BladeRegistry: Sendable {
     /// Selects the highest-priority trusted blade matching `artifactURL` through unified admission.
     public func match(artifactURL: URL, projectRoot: URL? = nil) -> (RegisteredBlade, String)? {
         let candidates = discover(projectRoot: projectRoot)
+        // Evict any lingering warm workers for revoked/drifted/untrusted blades discovered now.
+        for blade in candidates where !blade.trusted {
+            pool.evict(bladeId: blade.manifest.id)
+        }
         var best: (RegisteredBlade, Int, String)?
         for blade in candidates where blade.trusted {
             guard let res = try? admitAndInvoke(
@@ -1247,23 +1275,18 @@ public struct BladeRegistry: Sendable {
             throw BladeRegistryError.sandboxDenied("Sandbox gate rejected '\(blade.manifest.id)' (state=\(sandboxState), fs=\(fs), sandboxAvailable=\(pool.sandboxRunner.isAvailable)).")
         }
 
-        // Enforce op: 2 invocation budget and bounded in-flight count.
+        // Enforce op: 2 invocation budget and bounded in-flight count atomically under poolLock.
         let timeoutMs = blade.manifest.transport.timeoutMs ?? 10_000
         let budgetOK: UInt64 = (timeoutMs > 0 && timeoutMs <= 120_000) ? 1 : 0
-        let inFlight = UInt64(pool.inFlightCount(for: blade.manifest.id))
-        let invokeVerdict = faber_t2_admission_eval_v1(FaberT2AdmissionInput(
-            op: 2, // extension_invoke_allow
-            a0: sandboxState,
-            a1: 0, // op_is_mutating = 0 (all edits write CAS candidates)
-            a2: 0, // grant_write = 0
-            a3: inFlight,
-            a4: UInt64(pool.maxInFlightPerBlade),
-            a5: budgetOK,
-            a6: 0, a7: 0
-        ))
+        let invokeVerdict = pool.tryReserveInFlightSlot(
+            bladeId: blade.manifest.id,
+            sandboxState: sandboxState,
+            budgetOK: budgetOK
+        )
         guard invokeVerdict == 4 else {
-            throw BladeRegistryError.admissionDenied("Invocation gate denied '\(blade.manifest.id)' (verdict=\(invokeVerdict), inFlight=\(inFlight)).")
+            throw BladeRegistryError.admissionDenied("Invocation gate denied '\(blade.manifest.id)' (verdict=\(invokeVerdict)).")
         }
+        defer { pool.releaseInFlightSlot(bladeId: blade.manifest.id) }
 
         guard let cmd = blade.manifest.transport.command, !cmd.isEmpty else {
             throw BladeRegistryError.invalidResponse("Blade '\(blade.manifest.id)' has no transport command.")

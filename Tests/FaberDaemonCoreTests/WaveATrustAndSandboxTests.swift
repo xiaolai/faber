@@ -188,14 +188,25 @@ struct WaveATrustAndSandboxTests {
 
         final class AcceptState: @unchecked Sendable {
             private let lock = NSLock()
+            private let done = DispatchSemaphore(value: 0)
             var keepListening = true
+            var joined = false
             var acceptedCount = 0
             func shouldContinue() -> Bool { lock.withLock { keepListening } }
             func recordAccept() { lock.withLock { acceptedCount += 1 } }
-            func stopAndCount() -> Int { lock.withLock { keepListening = false; return acceptedCount } }
+            func markDone() { done.signal() }
+            func stopAndJoin() -> Int {
+                let needsWait = lock.withLock {
+                    keepListening = false
+                    if joined { return false }
+                    joined = true
+                    return true
+                }
+                if needsWait { done.wait() }
+                return lock.withLock { acceptedCount }
+            }
         }
         let acceptState = AcceptState()
-        let acceptDone = DispatchSemaphore(value: 0)
         let stopAccept = DispatchQueue(label: "test.accept")
         stopAccept.async {
             while acceptState.shouldContinue() {
@@ -208,8 +219,9 @@ struct WaveATrustAndSandboxTests {
                     }
                 }
             }
-            acceptDone.signal()
+            acceptState.markDone()
         }
+        defer { _ = acceptState.stopAndJoin() }
 
         let trustURL = dir.appendingPathComponent("trusted-blades.json")
         let packetURL = dir.appendingPathComponent("packet.txt")
@@ -288,33 +300,31 @@ struct WaveATrustAndSandboxTests {
             if case .object(let d) = obj[key] { return d }
             return [:]
         }
-        #expect(field("passwd", in: roRes)["ok"] == .bool(false))
-        #expect(field("passwd", in: roRes)["err"] == .string("PermissionError"))
-        #expect(field("trust", in: roRes)["ok"] == .bool(false))
-        #expect(field("trust", in: roRes)["err"] == .string("PermissionError"))
-        #expect(field("net", in: roRes)["ok"] == .bool(false))
-        #expect(field("net", in: roRes)["err"] == .string("PermissionError"))
-        #expect(field("exec", in: roRes)["ok"] == .bool(false))
-        #expect(field("exec", in: roRes)["err"] == .string("PermissionError"))
+        let eperm = JSONValue.integer(Int64(EPERM))
+        for deniedKey in ["passwd", "trust", "net", "exec"] {
+            let f = field(deniedKey, in: roRes)
+            #expect(f["ok"] == .bool(false), "ro \(deniedKey) must fail closed")
+            #expect(f["err"] == .string("PermissionError"), "ro \(deniedKey) must raise PermissionError")
+            #expect(f["errno"] == eperm, "ro \(deniedKey) must return EPERM (1), got \(String(describing: f["errno"]))")
+        }
         #expect(field("packet", in: roRes)["ok"] == .bool(true))
         #expect(field("packet", in: roRes)["val"] == .string("hello-mailbox-packet"))
 
-        // Repeat with fs: "none" — even reading packetURL must fail with PermissionError!
+        // Repeat with fs: "none" — even reading packetURL must fail with EPERM!
         let noneBlade = try #require(registry.discover(projectRoot: proj).first { $0.manifest.id == "acme.sandbox.none" })
         let noneRes = try registry.invoke(blade: noneBlade, method: "probe", params: [
             "sourcePath": .string(packetURL.path),
             "trustPath": .string(trustURL.path),
             "port": .integer(Int64(listenPort)),
         ])
-        #expect(field("packet", in: noneRes)["ok"] == .bool(false))
-        #expect(field("packet", in: noneRes)["err"] == .string("PermissionError"))
-        #expect(field("passwd", in: noneRes)["ok"] == .bool(false))
-        #expect(field("net", in: noneRes)["ok"] == .bool(false))
-        #expect(field("exec", in: noneRes)["ok"] == .bool(false))
+        for deniedKey in ["packet", "passwd", "trust", "net", "exec"] {
+            let f = field(deniedKey, in: noneRes)
+            #expect(f["ok"] == .bool(false), "none \(deniedKey) must fail closed")
+            #expect(f["err"] == .string("PermissionError"), "none \(deniedKey) must raise PermissionError")
+            #expect(f["errno"] == eperm, "none \(deniedKey) must return EPERM (1), got \(String(describing: f["errno"]))")
+        }
 
-        let totalAccepted = acceptState.stopAndCount()
-        acceptDone.wait()
-        #expect(totalAccepted == 0)
+        #expect(acceptState.stopAndJoin() == 0)
     }
 
     @Test("16 MiB response cap and T2-4 terminal transition reject oversized responses and mismatched request IDs")
@@ -336,8 +346,15 @@ struct WaveATrustAndSandboxTests {
             if m == "shutdown":
                 print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True}}), flush=True)
                 break
-            if m == "wrong_id":
+            if m == "ping":
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True}}), flush=True)
+            elif m == "wrong_id":
                 print(json.dumps({"jsonrpc":"2.0","id":999999,"result":{"ok":True}}), flush=True)
+            elif m == "exact_cap":
+                prefix = '{"jsonrpc":"2.0","id":%d,"result":{"b":"' % req["id"]
+                suffix = '"}}'
+                pad = 1024 - len(prefix) - len(suffix)
+                print(prefix + ("y" * pad) + suffix, flush=True)
             elif m == "huge":
                 print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"blob":"x" * 4096}}), flush=True)
         """.write(to: bladeDir.appendingPathComponent("blade.py"), atomically: true, encoding: .utf8)
@@ -351,16 +368,30 @@ struct WaveATrustAndSandboxTests {
         let trustURL = dir.appendingPathComponent("trusted.json")
         try BladeTrustStore(fileURL: trustURL).trust(bladeId: "acme.big", directory: bladeDir)
 
+        #expect(BladeWorkerPool.defaultMaxResponseBytes == 16 * 1024 * 1024)
         let pool = BladeWorkerPool(idleTimeoutSeconds: 1.0, maxResponseBytes: 1024)
         defer { pool.shutdownAll() }
         let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
         let blade = try #require(registry.discover(projectRoot: proj).first { $0.manifest.id == "acme.big" })
 
-        #expect(throws: BladeRegistryError.self) {
+        // Control ping and exact-cap response (1024 bytes) must both succeed.
+        #expect((try registry.invoke(blade: blade, method: "ping", params: [:])["ok"]) == .bool(true))
+        #expect((try registry.invoke(blade: blade, method: "exact_cap", params: [:])["b"]) != nil)
+
+        do {
             _ = try registry.invoke(blade: blade, method: "wrong_id", params: [:])
+            Issue.record("Expected wrong_id to be rejected by T2-4 terminal transition")
+        } catch BladeRegistryError.invalidResponse(let msg) {
+            #expect(msg.contains("T2-4"))
+            #expect(pool.workerPID(for: "acme.big") == nil)
         }
-        #expect(throws: BladeRegistryError.self) {
+
+        do {
             _ = try registry.invoke(blade: blade, method: "huge", params: [:])
+            Issue.record("Expected huge response to be rejected by byte cap")
+        } catch BladeRegistryError.invalidResponse(let msg) {
+            #expect(msg.contains("1024"))
+            #expect(pool.workerPID(for: "acme.big") == nil)
         }
     }
 
@@ -372,18 +403,24 @@ struct WaveATrustAndSandboxTests {
         let pool = BladeWorkerPool(idleTimeoutSeconds: 2.0)
         defer { pool.shutdownAll() }
         let registry = BladeRegistry(trustStoreURL: dir.appendingPathComponent("empty-trust.json"), pool: pool)
-        let blades = registry.discover()
-        #expect(blades.count >= 8)
-
-        let byId = Dictionary(uniqueKeysWithValues: blades.map { ($0.manifest.id, $0) })
-        #expect(byId["faber.stage-mock"]?.manifest.permissions.exec == true)
-        #expect(byId["faber.ui-visual"]?.manifest.permissions.exec == true)
-        #expect(byId["faber.icon-asset"]?.manifest.permissions.exec == true)
+        let builtins = registry.discover().filter { $0.origin == "builtin" }
+        let byId = Dictionary(uniqueKeysWithValues: builtins.map { ($0.manifest.id, $0) })
+        let expectedBuiltins: Set<String> = [
+            "faber.doc-v1", "faber.code-diff", "faber.ui-visual", "faber.stage-mock",
+            "faber.icon-asset", "faber.media", "ludus.music-score", "faber.video-timeline",
+        ]
+        #expect(Set(byId.keys) == expectedBuiltins)
+        let execExpected: Set<String> = ["faber.stage-mock", "faber.ui-visual", "faber.icon-asset"]
+        for (id, blade) in byId {
+            #expect(blade.manifest.permissions.exec == execExpected.contains(id), "Unexpected exec permission for \(id)")
+        }
         #expect(byId["faber.ui-visual"]?.manifest.uiTier == .tier0IR)
+        #expect(byId["faber.stage-mock"]?.manifest.uiTier == .tier2Native)
+        #expect(byId["faber.icon-asset"]?.manifest.uiTier == .tier2Native)
 
         let mdURL = dir.appendingPathComponent("note.md")
         try "# Note\n".write(to: mdURL, atomically: true, encoding: .utf8)
-        for blade in blades where blade.origin == "builtin" {
+        for blade in builtins {
             let res = try registry.invoke(blade: blade, method: "match", params: ["path": .string(mdURL.path)])
             #expect(res["matches"] != nil, "Blade \(blade.manifest.id) returned invalid match response")
         }

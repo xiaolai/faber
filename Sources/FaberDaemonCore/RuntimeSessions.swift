@@ -351,20 +351,27 @@ struct RuntimeSessions: SessionRuntime {
                 ) == .host
                 guard AdapterWorkflow.isolatedGuest(local: live.host == "local",
                       opted: opted, matching: session.device == name) else { throw JSONRPCError.offline("Not an isolated local VM.") }
-                // T2-3 op:2 & op:3: validate lease transition before checkpointing.
-                let leaseOp: UInt64 = (operation == .suspend) ? 4 : ((operation == .resume) ? 6 : 3)
+                // T2-3 op:2 & op:3: validate lease transition using real persisted ownership, epoch, and expiry.
+                let leaseOp: UInt64 = (operation == .suspend) ? 4 : ((operation == .resume) ? 7 : 3)
                 let curLeaseState: UInt64 = (live.status == "suspended") ? 5 : 3
                 let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))
-                let expired = SessionAuthorityKernel.isLeaseExpired(nowTs: nowTs, expiresAt: nowTs &+ 60)
-                guard !expired else { throw JSONRPCError.offline("Guest lease expired.") }
+                let persistedExpiry = live.metadata["leaseExpiresAt"].flatMap(UInt64.init)
+                if let persistedExpiry, SessionAuthorityKernel.isLeaseExpired(nowTs: nowTs, expiresAt: persistedExpiry) {
+                    throw JSONRPCError.offline("Guest lease expired.")
+                }
+                let ownerMatches = (live.sessionId == session.session && live.platform == platform && live.host == "local" && (live.metadata["vmName"] ?? live.metadata["instance"]) == session.device)
+                let genMatches = live.metadata["leaseEpoch"].map { $0 == String(session.epoch) } ?? (live.sessionId == session.session)
+                let hasPeerConflict = peers.contains {
+                    $0.sessionId != live.sessionId && ($0.metadata["vmName"] ?? $0.metadata["instance"]) == name
+                }
                 let nextLease = SessionAuthorityKernel.leaseTransition(
                     state: curLeaseState,
                     op: leaseOp,
-                    ownerMatches: true,
-                    genMatches: true,
+                    ownerMatches: ownerMatches,
+                    genMatches: genMatches,
                     nowTs: nowTs,
-                    expiresAt: nowTs &+ 60,
-                    hasActiveWriter: true
+                    expiresAt: persistedExpiry ?? UInt64.max,
+                    hasActiveWriter: hasPeerConflict
                 )
                 guard nextLease <= 5 || nextLease >= 10 else {
                     throw JSONRPCError.offline("Checkpoint lease transition rejected by T2-3 authority kernel (code=\(nextLease)).")
@@ -689,20 +696,31 @@ struct RuntimeSessions: SessionRuntime {
             viewportWidth: viewport?.first, viewportHeight: viewport?.last,
             bundleId: platform == .web || preview != nil ? nil : request.bundleId ?? target?.app,
             allowHostWindow: SessionAuthorityKernel.nextSessionAllowHost(prevMetaAllowHost: false, reqExplicitHostConsent: false))
-        // T2-3 op:4: overflow-safe single-slot reservation check before guest launch.
-        let reserveVerdict = SessionAuthorityKernel.resourceReserve(capacity: 1, reserved: 0, allocated: 0, request: 1)
-        guard reserveVerdict == 2 else {
-            throw JSONRPCError.offline("Session slot reservation rejected by T2-3 authority kernel (code=\(reserveVerdict)).")
-        }
         return try lifecycle(platform) {
             let manager = manager()
+            let activeSessions = try manager.loadSessions()
             if LocalVMManager.supportedPlatforms.contains(platform), remoteSSHHost(for: request.platform) == nil {
-                let device = try manager.runnerRegistry.resolvedDevice(for: platform, explicitDevice: options.device)
+                let resolvedName = try manager.runnerRegistry.resolvedDevice(for: platform, explicitDevice: options.device)
                     ?? LocalVMManager.defaultVMName(for: platform)
-                if try manager.loadSessions().contains(where: {
+                if activeSessions.contains(where: {
                     $0.platform == platform && $0.status == "suspended" &&
-                    ($0.metadata["vmName"] ?? $0.metadata["instance"] ?? $0.device) == device
+                    ($0.metadata["vmName"] ?? $0.metadata["instance"] ?? $0.device) == resolvedName
                 }) { throw JSONRPCError.offline("This guest is suspended. Use target resume.") }
+                // T2-3 op:4: overflow-safe reservation check against real active guest allocations.
+                if platform == .macos {
+                    let activeLocalMacVMs = UInt64(activeSessions.filter {
+                        $0.platform == .macos && $0.host == "local" && $0.metadata["mode"] != "local-window" && $0.status != "stopped"
+                    }.count)
+                    let reserveVerdict = SessionAuthorityKernel.resourceReserve(
+                        capacity: UInt64(MacOSEULAGuard.maxConcurrentMacOSVMs),
+                        reserved: 0,
+                        allocated: activeLocalMacVMs,
+                        request: 1
+                    )
+                    guard reserveVerdict == 2 else {
+                        throw JSONRPCError.offline("macOS guest capacity exhausted (active=\(activeLocalMacVMs)/\(MacOSEULAGuard.maxConcurrentMacOSVMs), code=\(reserveVerdict)).")
+                    }
+                }
             }
             var prepare: ((LiveSession) throws -> [String: String])? = pilot.map { fixture in
                 { live in try fixture.launch(live, native: self.native) }
@@ -845,17 +863,23 @@ struct RuntimeSessions: SessionRuntime {
                 ) == .host
                 let managed = AdapterWorkflow.isolatedGuest(local: live.host == "local",
                     opted: opted, matching: name != nil && name == session.device)
-                // T2-3 op:3: validate lease stop transition before terminating managed guest.
+                // T2-3 op:3: validate lease stop transition using real persisted ownership and epoch.
                 if managed && live.status != "suspended" {
                     let nowTs = UInt64(max(0, Int64(Date().timeIntervalSince1970)))
+                    let persistedExpiry = live.metadata["leaseExpiresAt"].flatMap(UInt64.init)
+                    let ownerMatches = (live.sessionId == session.session && live.host == "local" && name == session.device)
+                    let genMatches = live.metadata["leaseEpoch"].map { $0 == String(session.epoch) } ?? (live.sessionId == session.session)
+                    let hasPeerConflict = peers.contains {
+                        $0.sessionId != live.sessionId && ($0.metadata["vmName"] ?? $0.metadata["instance"]) == name
+                    }
                     let stopVerdict = SessionAuthorityKernel.leaseTransition(
                         state: 3,
                         op: 4, // Stop
-                        ownerMatches: true,
-                        genMatches: true,
+                        ownerMatches: ownerMatches,
+                        genMatches: genMatches,
                         nowTs: nowTs,
-                        expiresAt: nowTs &+ 60,
-                        hasActiveWriter: true
+                        expiresAt: persistedExpiry ?? UInt64.max,
+                        hasActiveWriter: hasPeerConflict
                     )
                     guard stopVerdict == 4 else {
                         throw JSONRPCError.offline("Stop lease transition rejected by T2-3 authority kernel (code=\(stopVerdict)).")

@@ -331,7 +331,8 @@ public struct ReviewV2Engine: Sendable {
             }
         }
         // Rattle T2-3 absorbing SEALED review transition (`faber_t2_authority_eval_v1`, op: 8).
-        let priorDecisions = (try? loadDecisions(outputId: pkt.outputId)) ?? []
+        // Never swallow decision-history read failures — failing closed preserves SEALED immutability.
+        let priorDecisions = try loadDecisions(outputId: pkt.outputId)
         let revDecisions = priorDecisions.filter { $0.revisionId == revId }
         let curState: UInt64 = revDecisions.contains(where: { $0.action == ReviewV2Op.approve.rawValue }) ? 2 : 1
         let event: UInt64 = {
@@ -481,7 +482,7 @@ public struct ReviewV2Engine: Sendable {
                 return .failure("conflict", "Patch produced no distinct candidate digest.")
             }
             let storedDigest = try artifacts.put(candidateData)
-            let receiptDigest = (candidateDigest?.isEmpty == false) ? candidateDigest! : computedDigest
+            let receiptDigest = candidateDigest ?? ""
             let storedTag: UInt64 = storedDigest.isEmpty ? 0 : 1
             let computedTag: UInt64 = computedDigest.isEmpty ? 0 : (computedDigest == storedDigest ? 1 : 2)
             let receiptTag: UInt64 = receiptDigest.isEmpty ? 0 : (receiptDigest == storedDigest ? 1 : 3)

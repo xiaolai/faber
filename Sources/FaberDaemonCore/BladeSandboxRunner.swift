@@ -466,7 +466,8 @@ public enum BladePacketMailbox {
             )
             let destURL = slotDir.appendingPathComponent(srcURL.lastPathComponent)
             var totalBytes: UInt64 = 0
-            try copyReadOnly(srcPath: srcReal, dstPath: destURL.path, rootReal: srcReal, remainingMaxBytes: &totalBytes, maxBytes: maxBytes)
+            var visitedDirs: Set<String> = []
+            try copyReadOnly(srcPath: srcReal, dstPath: destURL.path, rootReal: srcReal, remainingMaxBytes: &totalBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
             return destURL.path
         }
 
@@ -491,8 +492,15 @@ public enum BladePacketMailbox {
         }
 
         var rewritten: [String: JSONValue] = [:]
-        for (k, v) in params {
-            rewritten[k] = try rewriteValue(v, key: k, depth: 0)
+        do {
+            for (k, v) in params {
+                rewritten[k] = try rewriteValue(v, key: k, depth: 0)
+            }
+        } catch {
+            if createdReqDir {
+                removeDirectory(reqDir)
+            }
+            throw error
         }
         return (rewritten, createdReqDir ? reqDir : nil)
     }
@@ -502,7 +510,8 @@ public enum BladePacketMailbox {
         dstPath: String,
         rootReal: String,
         remainingMaxBytes: inout UInt64,
-        maxBytes: UInt64
+        maxBytes: UInt64,
+        visitedDirs: inout Set<String>
     ) throws {
         var lst = stat()
         guard lstat(srcPath, &lst) == 0 else {
@@ -515,11 +524,16 @@ public enum BladePacketMailbox {
                   resolved == rootReal || resolved.hasPrefix(rootPrefix) else {
                 throw BladeSandboxError.stagingFailed("Symlink escapes staged artifact root.")
             }
-            try copyReadOnly(srcPath: resolved, dstPath: dstPath, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes)
+            try copyReadOnly(srcPath: resolved, dstPath: dstPath, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
             return
         }
         switch ftype {
         case S_IFDIR:
+            let dirReal = BladeMerkleDigest.realPath(of: srcPath) ?? srcPath
+            guard visitedDirs.insert(dirReal).inserted else {
+                throw BladeSandboxError.stagingFailed("Directory cycle detected while staging artifact.")
+            }
+            defer { visitedDirs.remove(dirReal) }
             try FileManager.default.createDirectory(
                 atPath: dstPath,
                 withIntermediateDirectories: true,
@@ -529,7 +543,7 @@ public enum BladePacketMailbox {
             for child in children {
                 let sChild = "\(srcPath)/\(child)"
                 let dChild = "\(dstPath)/\(child)"
-                try copyReadOnly(srcPath: sChild, dstPath: dChild, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes)
+                try copyReadOnly(srcPath: sChild, dstPath: dChild, rootReal: rootReal, remainingMaxBytes: &remainingMaxBytes, maxBytes: maxBytes, visitedDirs: &visitedDirs)
             }
             try? FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dstPath)
         case S_IFREG:

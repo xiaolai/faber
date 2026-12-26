@@ -197,7 +197,7 @@
   "Sources/FaberCLI/PluginCommands.swift": {
     "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning + daemon eviction via BladeTrustStore) and SDK conformance forwarding (`faber blade` alias).",
     "role": "adapter",
-    "sha256": "a57f11b7208af88c889d4de85590d6f72e559af008b7e61c3834a51ded08392d"
+    "sha256": "6462c59e1b6854427bcd72666acab80877370563d77d8c233e6e3a25f60480f0"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
@@ -437,17 +437,17 @@
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
     "role": "adapter",
-    "sha256": "da1c5df81e85fd4ffee8178ee9e9bef6801b9887ce5b8f1718ddabcd46efd7b9"
+    "sha256": "aa921223406656a74f804263f06ec6c5b772d308ccea2961ccb9f08e5e847b3e"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, and explicit built-in exec/read allowlists.",
     "role": "adapter",
-    "sha256": "012505565ad26cb45df6a8003d1e0b6cbb22bc5432d7543e4c860cc518a5ee07"
+    "sha256": "db61828d2471966d2dd1783af23aebd811d7afc115958d176f40adfcf1652703"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
     "role": "adapter",
-    "sha256": "2aec825564ba3330391927179ac88b11342348378437f33489d1d8e5b11fcfbd"
+    "sha256": "643959a9908461de51e380fb88475833ec96320cf4a3cb722ddc78f48e390a92"
   },
   "Sources/FaberDaemonCore/CapabilityGate.swift": {
     "reason": "Routes capability checks via Rust matrix; bare_metal_ssh bypasses LinuxPreview (#3182).",
@@ -497,7 +497,7 @@
   "Sources/FaberDaemonCore/FaberDaemonService.swift": {
     "reason": "RPC dispatch including `review.v2.run`, `blade.evict`, and `blade.worker.pid`, physicalDetached outcome, bare_metal_ssh target.set bypass, and non-retryable UNSUPPORTED/INVALID_PARAMS classification.",
     "role": "adapter",
-    "sha256": "cb9aea2459bc582e0c309b65b1b637e2486bffa3d72decf4ba886873bb8f3b35"
+    "sha256": "3325ebf20282f102102fe4582dac56f15e84dc9f2250efd4b8699400a4e253e4"
   },
   "Sources/FaberDaemonCore/GuestReservationStore.swift": {
     "reason": "Provides persistence callbacks and host observations for Rust reservation, settlement and compare-and-swap decisions.",
@@ -652,7 +652,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Coordinates review.v2 packets, anchors, decisions, CAS-verified patches, and scar promotion; routes admission through `faber_t2_admission_eval_v1` and CAS/seal authority through `faber_t2_authority_eval_v1` (op 6, 7, 8).",
     "role": "adapter",
-    "sha256": "43f6ea792b3704a003c29713741776d30093509812853e9870a7854a62998ac9"
+    "sha256": "07649b3185ea98549ed7bf72704329bfa71a397c0b42ce9526607426ef19801d"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -662,7 +662,7 @@
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
     "reason": "Session binding and W3C act adapter; routes host-window authority, non-sticky allowHostWindow reset, lease transitions, and reservation checks through `faber_t2_authority_eval_v1` (op 0..=4).",
     "role": "adapter",
-    "sha256": "8078d351b943a7f60d5fe4e07304d853b0c5f07ef810f4c5c024c556cfb67043"
+    "sha256": "11f9a8e1b8bb40f7b9fbff49208720228c0b6f36f40f174515a3c574e796aedd"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",
@@ -1767,7 +1767,7 @@
   "Sources/FaberRuntime/LiveSessionStore.swift": {
     "reason": "Locks and serializes session records using Rust decisions and enforces T2-3 non-sticky `allowHostWindow` reset (op 0, 1) and wall projection commit state (op 5).",
     "role": "adapter",
-    "sha256": "11bcd07b198524bd770db6beccd307090de8084590db0f821c5515f64a4b567f"
+    "sha256": "301c9e4825cbbafe873ddc99dfa9c404da5acae9335388787bd0bad869b6527f"
   },
   "Sources/FaberRuntime/LiveSurfaceAdapter.swift": {
     "reason": "Parses OS accessibility and geometry observations for Rust posture, tier, visibility and element scoring.",

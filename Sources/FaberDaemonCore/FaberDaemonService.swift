@@ -681,9 +681,8 @@ final class DaemonRouter: Sendable {
                 guard case .string(let bladeId) = fields["bladeId"], BladeMerkleDigest.isValidBladeID(bladeId) else {
                     throw JSONRPCError.invalid("Missing or invalid bladeId.")
                 }
-                let hadWorker = BladeWorkerPool.shared.hasWarmWorker(for: bladeId)
-                BladeWorkerPool.shared.evict(bladeId: bladeId)
-                return .object(["ok": .bool(true), "bladeId": .string(bladeId), "evicted": .bool(hadWorker)])
+                let evicted = BladeWorkerPool.shared.evict(bladeId: bladeId)
+                return .object(["ok": .bool(true), "bladeId": .string(bladeId), "evicted": .bool(evicted)])
             case "blade.worker.pid":
                 guard case .string(let bladeId) = fields["bladeId"], BladeMerkleDigest.isValidBladeID(bladeId) else {
                     throw JSONRPCError.invalid("Missing or invalid bladeId.")

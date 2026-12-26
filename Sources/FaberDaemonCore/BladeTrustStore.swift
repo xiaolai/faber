@@ -158,12 +158,13 @@ public enum BladeMerkleDigest {
                     if totalFiles > maxFiles {
                         throw BladeTrustError.fileLimitExceeded(maxFiles: maxFiles)
                     }
-                    let size = UInt64(max(0, effectiveStat.st_size))
-                    if size > maxBytes || totalBytes > maxBytes - size {
+                    let remaining = maxBytes >= totalBytes ? maxBytes - totalBytes : 0
+                    let bytes = try readRegularFile(path: targetPath, relPath: relPath, expectedMax: remaining)
+                    let actualSize = UInt64(bytes.count)
+                    if actualSize > remaining {
                         throw BladeTrustError.byteLimitExceeded(maxBytes: maxBytes)
                     }
-                    totalBytes += size
-                    let bytes = try readRegularFile(path: targetPath, relPath: relPath, expectedMax: maxBytes)
+                    totalBytes += actualSize
                     let leafHex = hashLeaf(relPath: relPath, size: bytes.count, bytes: bytes)
                     entries.append((relPath: relPath, leafHex: leafHex))
                 default:

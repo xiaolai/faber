@@ -329,7 +329,7 @@ public final class LiveSessionStore: Sendable {
                     prevMetaAllowHost: existing?.allowHostWindow == true,
                     reqExplicitHostConsent: allowHostWindow
                 )
-                let wallUpdated = (try? liveWallStateStore.update { state in
+                _ = try liveWallStateStore.update { state in
                     let same = state.matchesManifest(root: resolvedRepoURL, source: manifestURL)
                     finalBaseURL = resolvedBaseURL ?? (same ? state.webBaseURL : nil)
                     finalBundleId = resolvedBundleId ?? (same ? state.targetBundleId : nil)
@@ -348,15 +348,6 @@ public final class LiveSessionStore: Sendable {
                     state.activePlatforms = finalPlatforms
                     state.clearBannerErrorIfMatching(platform: nil)
                     state.lastActionMessage = "Opened workspace '\(manifest.app)' (\(manifest.routes.count) routes)"
-                }) != nil
-                // T2-3 op:5: wall JSON projection failure never rolls back an already-resolved workspace state.
-                let projState = SessionAuthorityKernel.wallProjCommitState(
-                    dbCommitted: true,
-                    dbNextState: 3,
-                    wallProjOk: wallUpdated
-                )
-                if projState == 0 {
-                    throw LiveRuntimeError.ioFailed("Workspace projection state rejected by T2-3 authority kernel.")
                 }
             }
 
