@@ -1,8 +1,8 @@
 {
   "Sources/FaberApp/FaberApp.swift": {
-    "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
+    "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard, capability-protocol casts, and registry-driven FaberDynamicPluginCommands.",
     "role": "presentation",
-    "sha256": "314ef8d2066c6ac12e24c67de2536e9d4f84929b9c06c37fbc3f44d9fed7e332"
+    "sha256": "4fab137e6f535942fe3aa5ea8ec5d59026f0e8544f178fb9daaa92bad86dbb73"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
@@ -15,9 +15,9 @@
     "sha256": "ae0e840ec0058465f9314f713e370e141202ea5607b5f397d9efc0ee66a885f6"
   },
   "Sources/FaberApp/Updates/FaberUpdateController.swift": {
-    "reason": "Presents native badges, drives timer and installer callbacks, applies Rust busy, destination and recovery effects.",
+    "reason": "Presents native badges via TrayIconPlugin capability cast, drives timer and installer callbacks, applies Rust busy, destination and recovery effects.",
     "role": "presentation",
-    "sha256": "4257b956df55e6142d867c2f61bc98219eeb638b302d4481ecf83089a4db1477"
+    "sha256": "d69046db86a6fada433aa575c8caa7da1f42c256186fd4e737a3545b31fd1134"
   },
   "Sources/FaberApp/Updates/FaberUpdateSettingsView.swift": {
     "reason": "Binds update settings and progress to the controller.",
@@ -735,9 +735,9 @@
     "sha256": "98939bc82acd2e89a0140156b536e1d9278950ec511e823a177f1ba9652a3474"
   },
   "Sources/FaberPluginHostUI/FaberPluginUI.swift": {
-    "reason": "Tier-2 compile-time SwiftUI FaberPluginUI mounting protocol, host callbacks, command slots, and FaberPluginUIRegistry.",
+    "reason": "Lean Tier-2 FaberPluginUI core protocol, opt-in capability protocols, implicit-Shift-aware FaberShortcutChord, namespaced FaberPluginCommandResolver, host callbacks, and FaberPluginUIRegistry.",
     "role": "contract",
-    "sha256": "41640c328d61c4cba570d12748b79fa606fc12e5d3b573f073170c3c71668ba8"
+    "sha256": "6e074842ad33a76f5b24eea2bbc909416bfe14c5caf9c5c0c1987d1b3d464406"
   },
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView from FaberPluginUICraft and LiveWall.",
@@ -925,9 +925,9 @@
     "sha256": "12abd87229f9384da784cc9c82e500f92f90aaba1ffe691f4c87cd1b8aa1830d"
   },
   "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": {
-    "reason": "Tier-2 SwiftUI FaberPluginUI mounting adapter for Icon Studio sidebar, stage, inspector, dialogs, commands, and fixture config.",
+    "reason": "Tier-2 SwiftUI FaberPluginUI adapter conforming explicitly to Icon Studio capability protocols (fixture, project sync, snapshot, live watch, dialogs, commands, tray icon, preview image).",
     "role": "presentation",
-    "sha256": "84b43d729df8cd0a1477c839bfc4feb61d81f0ac693b16816016fe28209e4384"
+    "sha256": "0d830eba2cfbd19d2ead7ec031ce0c0d6fa9a250ffeeec7c2687c7e6f7d825dd"
   },
   "Sources/FaberPluginIconStudio/UI/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -1140,9 +1140,9 @@
     "sha256": "1ec96ba0127f404d3bd4706937ba0839a0c5a7bae5ce5382d25e4dccaa07e4c8"
   },
   "Sources/FaberPluginUICraft/UICraftPluginUI.swift": {
-    "reason": "Tier-2 compile-time SwiftUI mounting adapter for Workbench, Live Wall, Browser Parity, Design Atlas, and Compare Overflow; wired P3 Get Started, Readiness button, checklist banner, and 5-tab Health & Doctor sheet.",
+    "reason": "Tier-2 SwiftUI FaberWorkbenchHostUI adapter with zero unused capability stubs and capability-protocol casts for Icon Studio integrations.",
     "role": "presentation",
-    "sha256": "259797a4934990d9e97c0fd97048441fbb0e8844606902a0ef9699c2c0853e5a"
+    "sha256": "32ee41ad3f568a83ae7064beb945660059320a458b062353ca663a02941c944b"
   },
   "Sources/FaberPluginUICraft/Workbench/BrowserParityPanels.swift": {
     "reason": "Renders board rows, status symbols, notes and inspector details.",
@@ -1180,9 +1180,9 @@
     "sha256": "fe6e9198e31b8e2b5ed832c6401a68f38083b1ad9c54febbe296a7dfec6bb195"
   },
   "Sources/FaberPluginUICraft/Workbench/FaberWorkbenchView.swift": {
-    "reason": "Displays sidebar/stage; passes isRemote + effectiveStatusWord to TargetReadinessBadge and renders foreign-project session banner (#3213).",
+    "reason": "Displays sidebar/stage via PreviewImagePlugin capability cast; passes isRemote + effectiveStatusWord to TargetReadinessBadge and renders foreign-project session banner (#3213).",
     "role": "presentation",
-    "sha256": "a8fc6f829f3852d032c7c6090588a86390f82f27b1b8eaaad54c742de4b9c035"
+    "sha256": "38cb1148d804ae2b130142adbb93dc64c798650076dbfd92891e77f90c28826e"
   },
   "Sources/FaberPluginUICraft/Workbench/FocusStageView.swift": {
     "reason": "Focus tile & uniform-width peer filmstrip bound to effectiveStatusWord/fallback thumbnails, plus foreign-project session banner (#3213).",
@@ -2110,9 +2110,9 @@
     "sha256": "9289ee1fb3e75e32c9220185cfe3a8cc26f8d9e98600539d3bd62dc36cbb12f8"
   },
   "Sources/FaberStage/StageStudioPluginUI.swift": {
-    "reason": "Pure SwiftUI FaberPluginUI adapter mounting FaberStage inside FaberPluginUIRegistry with narrow FaberPluginHostActions and zero coupling to WorkbenchViewModel.",
+    "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "bfa4d5567e5555405f6a6d297fff8009cf32f9a4613b7f7d3f13c07506278320"
+    "sha256": "27094371576fba4a6d427b941b8f088e901f5ed2b88029c4466f6e6441a6b62b"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",

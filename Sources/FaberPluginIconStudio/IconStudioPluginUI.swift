@@ -105,11 +105,21 @@ public struct FaberDesignFixtureLaunchConfig: Equatable, Sendable {
 
 /// Tier-2 compile-time SwiftUI mounting adapter for `FaberPluginIconStudio`.
 @MainActor
-public final class IconStudioPluginUI: FaberPluginUI {
+public final class IconStudioPluginUI: FaberPluginUI,
+    FixtureCapablePlugin,
+    ProjectSyncPlugin,
+    UpdateSnapshotPlugin,
+    LiveWatchPlugin,
+    DialogAttachingPlugin,
+    MenuCommandsPlugin,
+    TrayIconPlugin,
+    PreviewImagePlugin {
     public let plugin: any FaberPlugin
     public let lensID: String = IconStudioPlugin.lensID
     public let displayName: String = "App Icon"
     public let symbolName: String = "app.dashed"
+    public let placement: FaberPluginPlacement = .secondaryTool
+    public let shortcutHint: Character? = "4"
 
     private(set) var viewModel: StudioViewModel
     private var fixtureConfig: FaberDesignFixtureLaunchConfig = .current()

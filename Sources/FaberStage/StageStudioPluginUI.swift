@@ -167,31 +167,19 @@ public final class StageStudioViewModel {
 /// Mounts strictly through `FaberPluginUIRegistry` and `FaberPluginHostActions` with zero
 /// direct coupling to `WorkbenchViewModel` or sibling plugins.
 @MainActor
-public final class StageStudioPluginUI: FaberPluginUI {
+public final class StageStudioPluginUI: FaberPluginUI, ProjectSyncPlugin, MenuCommandsPlugin {
     public let plugin: any FaberPlugin
     public let lensID: String = StageStudioPlugin.lensID
     public let displayName: String = "Stage"
     public let symbolName: String = "wand.and.stars"
+    public let placement: FaberPluginPlacement = .secondaryTool
+    public let shortcutHint: Character? = "6"
     public let viewModel: StageStudioViewModel
 
     public init(viewModel: StageStudioViewModel? = nil) {
         self.plugin = StageStudioPlugin()
         self.viewModel = viewModel ?? StageStudioViewModel()
     }
-
-    public var isStandaloneMode: Bool { false }
-    public var usedNativePreview: Bool { true }
-    public var previewImage: CGImage? { nil }
-
-    public func configureFixtureMode(_ isFixtureMode: Bool) {}
-
-    public func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome {
-        .inactive
-    }
-
-    public func makeIsolatedFixtureDefaults() -> UserDefaults? { nil }
-
-    public func applyFixtureIfActive() {}
 
     public func applyStartupPolicy(
         hasProject: Bool,
@@ -216,16 +204,6 @@ public final class StageStudioPluginUI: FaberPluginUI {
         }
     }
 
-    public func savePendingUpdateSnapshot() throws {}
-
-    public func restorePendingUpdateSnapshotIfPresent() -> Bool { false }
-
-    public func clearPendingUpdateSnapshot() {}
-
-    public func startLiveWatch() {}
-
-    public func stopLiveWatch() {}
-
     public func makeSidebarView() -> AnyView {
         AnyView(StageStudioSidebarView(viewModel: viewModel))
     }
@@ -242,12 +220,14 @@ public final class StageStudioPluginUI: FaberPluginUI {
         AnyView(StageStudioInspectorView(viewModel: viewModel))
     }
 
-    public func attachDialogs(to content: AnyView, fixtureMode: Bool) -> AnyView {
-        content
-    }
-
     public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
-        [
+        func isStageLensActive() -> Bool {
+            let workspaceOK = (host.activeWorkspaceID() ?? "workbench") == "workbench"
+            let lensOK = (host.activeLensID() ?? StageStudioPlugin.lensID) == StageStudioPlugin.lensID
+            return workspaceOK && lensOK
+        }
+        let inStageLens = isStageLensActive()
+        return [
             FaberPluginCommandSection(
                 id: "faber.stage-mock.commands",
                 placement: .afterToolbar,
@@ -261,17 +241,15 @@ public final class StageStudioPluginUI: FaberPluginUI {
                     },
                     FaberPluginCommandItem(
                         id: "stage.toggle-export-preview",
-                        title: "Toggle SwiftUI Export Preview"
+                        title: "Toggle SwiftUI Export Preview",
+                        isDisabled: !inStageLens
                     ) { [viewModel] in
+                        guard isStageLensActive() else { return }
                         viewModel.showExportPreview.toggle()
                     },
                 ]
             ),
         ]
-    }
-
-    public func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage? {
-        nil
     }
 }
 

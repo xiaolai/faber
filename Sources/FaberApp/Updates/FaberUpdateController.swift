@@ -287,8 +287,8 @@ final class FaberUpdateController {
 
     static func loadTrayTemplateImage() -> NSImage {
         let pointSize = NSSize(width: trayIconPointSize, height: trayIconPointSize)
-        if let pluginImage = FaberPluginUIRegistry.shared
-            .plugin(id: "faber.icon-asset")?
+        if let pluginImage = (FaberPluginUIRegistry.shared
+            .plugin(id: "faber.icon-asset") as? any TrayIconPlugin)?
             .makeTrayTemplateImage(pointSize: trayIconPointSize) {
             return pluginImage
         }

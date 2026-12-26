@@ -56,22 +56,23 @@ struct FaberApp: App {
 
     init() {
         let registered = FaberPluginBootstrap.registerFirstPartyPlugins(fixtureMode: false)
-        let outcome = registered.iconStudio.parseFixtureLaunch(
+        let fixturePlugin = registered.iconStudio as? any FixtureCapablePlugin
+        let outcome = fixturePlugin?.parseFixtureLaunch(
             arguments: ProcessInfo.processInfo.arguments,
             environment: ProcessInfo.processInfo.environment
-        )
+        ) ?? .inactive
         if let validationError = outcome.validationError {
             FileHandle.standardError.write(Data("FaberApp: \(validationError)\n".utf8))
             Foundation.exit(2)
         }
         if outcome.active {
-            registered.iconStudio.configureFixtureMode(true)
+            fixturePlugin?.configureFixtureMode(true)
         }
         let defaults = FaberAppPreferences.resolveDefaults(
             profile: FaberRuntimeProfile.current,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             isExportSheetFixture: outcome.active,
-            isolatedFixtureDefaultsProvider: { registered.iconStudio.makeIsolatedFixtureDefaults() }
+            isolatedFixtureDefaultsProvider: { fixturePlugin?.makeIsolatedFixtureDefaults() }
         )
         registered.uiCraft.configure(
             defaults: defaults,
@@ -190,7 +191,7 @@ struct FaberApp: App {
                     if let targetLens = fixtureOutcome.targetLensID {
                         uiCraftPlugin.selectLensID(targetLens)
                     }
-                    iconPlugin.applyFixtureIfActive()
+                    (iconPlugin as? any FixtureCapablePlugin)?.applyFixtureIfActive()
                 } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "artifacts"
                     || ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"] != nil {
                     uiCraftPlugin.selectWorkspaceID("workbench")
@@ -204,18 +205,18 @@ struct FaberApp: App {
                     uiCraftPlugin.selectLensID("stage")
                 } else {
                     var restoredPlugin = false
-                    restoredPlugin = iconPlugin.restorePendingUpdateSnapshotIfPresent()
+                    restoredPlugin = (iconPlugin as? any UpdateSnapshotPlugin)?.restorePendingUpdateSnapshotIfPresent() ?? false
                     uiCraftPlugin.restorePendingUpdatePinsIfPresent()
                     uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: restoredPlugin)
-                    let activePlugin = iconPlugin
+                    let activeSnapshotPlugin = iconPlugin as? any UpdateSnapshotPlugin
                     let activeUICraft = uiCraftPlugin
                     updateController.onBeforeTermination = {
                         try activeUICraft.savePendingUpdatePinsSnapshot()
-                        try activePlugin.savePendingUpdateSnapshot()
+                        try activeSnapshotPlugin?.savePendingUpdateSnapshot()
                     }
                     updateController.onCancelTermination = {
                         activeUICraft.clearPendingUpdatePinsSnapshot()
-                        activePlugin.clearPendingUpdateSnapshot()
+                        activeSnapshotPlugin?.clearPendingUpdateSnapshot()
                     }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
@@ -345,8 +346,8 @@ struct FaberApp: App {
 
             FaberDynamicPluginCommands(
                 uiCraftPlugin: uiCraftPlugin,
-                iconPlugin: iconPlugin,
-                hostActions: hostActions
+                hostActions: hostActions,
+                registry: .shared
             )
 
             CommandGroup(after: .windowSize) {
@@ -433,26 +434,57 @@ struct FaberApp: App {
     }
 }
 
-/// Evaluates plugin command sections dynamically against the active workspace and lens so
-/// Icon Studio shortcuts (`⌘I`, `⌘⇧B`, `⌘E`, `⌘9`, `⌘G`) only bind when Icon Studio is active.
-private struct FaberDynamicPluginCommands: Commands {
+/// Evaluates all registered `MenuCommandsPlugin` sections dynamically against the active
+/// workspace and lens, resolving keyboard shortcut collisions deterministically so host
+/// shell shortcuts take precedence over plugin shortcuts.
+struct FaberDynamicPluginCommands: Commands {
     let uiCraftPlugin: any FaberWorkbenchHostUI
-    let iconPlugin: any FaberPluginUI
     let hostActions: FaberPluginHostActions
+    var registry: FaberPluginUIRegistry = .shared
+
+    @MainActor
+    static func resolvedSections(
+        uiCraftPlugin: any FaberWorkbenchHostUI,
+        hostActions: FaberPluginHostActions,
+        registry: FaberPluginUIRegistry = .shared
+    ) -> [FaberPluginCommandSection] {
+        let lensChords = Set(
+            uiCraftPlugin.availableLensDescriptors.map {
+                FaberShortcutChord(key: KeyEquivalent($0.shortcutDigit), modifiers: .command)
+            }
+        )
+        return FaberPluginCommandResolver.resolveSections(
+            from: registry.allPlugins(),
+            host: hostActions,
+            additionalReservedChords: lensChords
+        )
+    }
 
     var body: some Commands {
         let _ = uiCraftPlugin.activeWorkspaceID
         let _ = uiCraftPlugin.activeLensID
-        let sections = iconPlugin.makeCommandSections(host: hostActions)
+        let sections = Self.resolvedSections(
+            uiCraftPlugin: uiCraftPlugin,
+            hostActions: hostActions,
+            registry: registry
+        )
+        let newItemSections = sections.filter { $0.placement == .afterNewItem }
+        let toolbarSections = sections.filter { $0.placement == .afterToolbar }
 
         CommandGroup(after: .newItem) {
-            ForEach(sections.filter { $0.placement == .afterNewItem }) { section in
+            ForEach(Array(newItemSections.enumerated()), id: \.element.id) { index, section in
+                if index > 0 {
+                    Divider()
+                }
                 render(section.items)
             }
         }
 
         CommandGroup(after: .toolbar) {
-            ForEach(sections.filter { $0.placement == .afterToolbar }) { section in
+            ForEach(Array(toolbarSections.enumerated()), id: \.element.id) { index, section in
+                if index > 0 {
+                    Divider()
+                }
                 render(section.items)
             }
         }

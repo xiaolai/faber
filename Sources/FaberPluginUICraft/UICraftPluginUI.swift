@@ -65,6 +65,8 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public let lensID: String = UICraftPlugin.lensID
     public let displayName: String = "Workbench"
     public let symbolName: String = "macwindow.on.rectangle"
+    public let placement: FaberPluginPlacement = .primaryWorkbench
+    public let shortcutHint: Character? = nil
 
     public private(set) var permissionsManager: FaberPermissionsManager
     private(set) var viewModel: WorkbenchViewModel
@@ -84,10 +86,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
             workbenchViewModel: vm
         )
     }
-
-    public var isStandaloneMode: Bool { false }
-    public var usedNativePreview: Bool { false }
-    public var previewImage: CGImage? { nil }
 
     public var appDisplayTitle: String { WorkbenchMode.applicationDisplayTitle }
     public var companionHealthProvider: any FaberCompanionHealthProviding { viewModel.daemonClient }
@@ -202,7 +200,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public func syncIconPluginOnLaunch(restoredPendingUpdate: Bool) {
-        guard let iconPlugin = iconPluginRef else { return }
+        guard let iconPlugin = iconPluginRef as? any ProjectSyncPlugin else { return }
         iconPlugin.applyStartupPolicy(
             hasProject: viewModel.projectURL != nil,
             restoredPendingUpdate: restoredPendingUpdate,
@@ -241,58 +239,8 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         )
     }
 
-    public func configureFixtureMode(_ isFixtureMode: Bool) {}
-
-    public func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome {
-        .inactive
-    }
-
-    public func makeIsolatedFixtureDefaults() -> UserDefaults? { nil }
-
-    public func applyFixtureIfActive() {}
-
-    public func applyStartupPolicy(
-        hasProject: Bool,
-        restoredPendingUpdate: Bool,
-        projectName: String,
-        bundleIdentifier: String?,
-        projectURL: URL?
-    ) {}
-
-    public func syncFromHostProject(
-        name: String,
-        bundleIdentifier: String?,
-        projectURL: URL?,
-        forceReload: Bool
-    ) {
-        if let projectURL {
-            viewModel.loadProject(at: projectURL)
-        }
-    }
-
-    public func savePendingUpdateSnapshot() throws {
-        try viewModel.savePendingUpdatePinsSnapshot()
-    }
-
-    public func restorePendingUpdateSnapshotIfPresent() -> Bool {
-        viewModel.restorePendingUpdatePinsIfPresent()
-        return false
-    }
-
-    public func clearPendingUpdateSnapshot() {
-        WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
-    }
-
-    public func startLiveWatch() {}
-
-    public func stopLiveWatch() {}
-
     public func makeSidebarView() -> AnyView {
         AnyView(FaberWorkbenchSidebarView(viewModel: viewModel, iconPlugin: iconPluginRef))
-    }
-
-    public func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView {
-        AnyView(EmptyView())
     }
 
     public func makeStageView() -> AnyView {
@@ -301,18 +249,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
 
     public func makeInspectorView() -> AnyView {
         AnyView(HIGInspectorCard(viewModel: viewModel))
-    }
-
-    public func attachDialogs(to content: AnyView, fixtureMode: Bool) -> AnyView {
-        content
-    }
-
-    public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
-        []
-    }
-
-    public func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage? {
-        nil
     }
 
     public func makeMainWindowView(
@@ -720,7 +656,7 @@ struct FaberMainWindowView: View {
         }
         .onAppear {
             guard !fixtureMode else { return }
-            iconPlugin.startLiveWatch()
+            (iconPlugin as? any LiveWatchPlugin)?.startLiveWatch()
             checkPendingWorkbenchSwitch()
             if workbenchStateWatcher == nil {
                 let watcher = WorkbenchStateWatcher(stateURL: workbenchViewModel.workbenchStateURL) {
@@ -733,7 +669,7 @@ struct FaberMainWindowView: View {
         .onDisappear {
             workbenchStateWatcher?.stop()
             workbenchStateWatcher = nil
-            iconPlugin.stopLiveWatch()
+            (iconPlugin as? any LiveWatchPlugin)?.stopLiveWatch()
         }
         .onChange(of: workbenchViewModel.canReplaceReview) { _, canReplace in
             guard canReplace, let deferred = workbenchViewModel.pendingSwitchRecord else { return }
@@ -751,7 +687,11 @@ struct FaberMainWindowView: View {
             return FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: workbenchViewModel)
         }
 
-        iconPlugin.attachDialogs(to: AnyView(baseShell), fixtureMode: fixtureMode)
+        if let dialogPlugin = iconPlugin as? any DialogAttachingPlugin {
+            dialogPlugin.attachDialogs(to: AnyView(baseShell), fixtureMode: fixtureMode)
+        } else {
+            baseShell
+        }
     }
 
     private func applyWorkbenchProjectSwitch(
@@ -772,7 +712,7 @@ struct FaberMainWindowView: View {
             return
         }
         workbenchViewModel.pngReview = nil
-        iconPlugin.syncFromHostProject(
+        (iconPlugin as? any ProjectSyncPlugin)?.syncFromHostProject(
             name: workbenchViewModel.projectDisplayName,
             bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
             projectURL: workbenchViewModel.projectURL,

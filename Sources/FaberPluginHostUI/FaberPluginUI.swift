@@ -68,7 +68,33 @@ public enum FaberPluginCommandPlacement: String, Sendable {
     case afterToolbar
 }
 
-/// Declarative menu command entry contributed by a `FaberPluginUI`.
+/// Placement slot inside the host workbench shell.
+public enum FaberPluginPlacement: String, Sendable {
+    case primaryWorkbench
+    case secondaryTool
+}
+
+/// Normalized keyboard shortcut chord used for deterministic collision detection across
+/// host shell commands and plugin-contributed `MenuCommandsPlugin` sections.
+public struct FaberShortcutChord: Hashable, Sendable {
+    public let key: Character
+    public let command: Bool
+    public let shift: Bool
+    public let option: Bool
+    public let control: Bool
+
+    public init(key: KeyEquivalent, modifiers: EventModifiers) {
+        let raw = key.character
+        let hasImplicitShift = raw.isASCII && raw.isUppercase
+        self.key = raw.isASCII ? Character(String(raw).lowercased()) : raw
+        self.command = modifiers.contains(.command)
+        self.shift = modifiers.contains(.shift) || hasImplicitShift
+        self.option = modifiers.contains(.option)
+        self.control = modifiers.contains(.control)
+    }
+}
+
+/// Declarative menu command entry contributed by a `MenuCommandsPlugin`.
 @MainActor
 public struct FaberPluginCommandItem: Identifiable {
     public enum Kind {
@@ -117,15 +143,34 @@ public struct FaberPluginCommandItem: Identifiable {
     }
 
     public static func divider(id: String) -> Self {
-        Self(id: id, title: "", kind: .divider)
+        Self(id: id, title: "", shortcutKey: nil, shortcutModifiers: [], isDisabled: false, kind: .divider)
     }
 
-    private init(id: String, title: String, kind: Kind) {
+    /// Returns a copy of this command item without its keyboard shortcut binding.
+    public func strippingShortcut() -> Self {
+        Self(
+            id: id,
+            title: title,
+            shortcutKey: nil,
+            shortcutModifiers: [],
+            isDisabled: isDisabled,
+            kind: kind
+        )
+    }
+
+    private init(
+        id: String,
+        title: String,
+        shortcutKey: KeyEquivalent?,
+        shortcutModifiers: EventModifiers,
+        isDisabled: Bool,
+        kind: Kind
+    ) {
         self.id = id
         self.title = title
-        self.shortcutKey = nil
-        self.shortcutModifiers = []
-        self.isDisabled = false
+        self.shortcutKey = shortcutKey
+        self.shortcutModifiers = shortcutModifiers
+        self.isDisabled = isDisabled
         self.kind = kind
     }
 }
@@ -144,26 +189,128 @@ public struct FaberPluginCommandSection: Identifiable {
     }
 }
 
-/// Tier-2 compile-time SwiftUI plugin mounting contract.
+/// Deterministically merges `MenuCommandsPlugin` sections in registry priority order,
+/// stripping colliding keyboard shortcuts so host shell bindings and higher-priority
+/// plugins always take precedence.
+public enum FaberPluginCommandResolver {
+    public static let reservedHostChords: Set<FaberShortcutChord> = {
+        var chords: [FaberShortcutChord] = [
+            FaberShortcutChord(key: "d", modifiers: [.command, .shift]),
+            FaberShortcutChord(key: "o", modifiers: .command),
+            FaberShortcutChord(key: "r", modifiers: [.command, .shift]),
+            FaberShortcutChord(key: "s", modifiers: [.command, .control]),
+            FaberShortcutChord(key: "i", modifiers: [.command, .option]),
+            FaberShortcutChord(key: "0", modifiers: .command),
+            FaberShortcutChord(key: "i", modifiers: [.command, .shift]),
+            FaberShortcutChord(key: "h", modifiers: [.command, .shift]),
+            FaberShortcutChord(key: "0", modifiers: [.command, .option, .control]),
+        ]
+        for digit in ["1", "2", "3", "4", "5", "6"] as [KeyEquivalent] {
+            chords.append(FaberShortcutChord(key: digit, modifiers: .command))
+        }
+        return Set(chords)
+    }()
+
+    @MainActor
+    public static func resolveSections(
+        from plugins: [any FaberPluginUI],
+        host: FaberPluginHostActions,
+        additionalReservedChords: Set<FaberShortcutChord> = []
+    ) -> [FaberPluginCommandSection] {
+        var claimed = reservedHostChords.union(additionalReservedChords)
+        var resolved: [FaberPluginCommandSection] = []
+        for plugin in plugins {
+            guard let menuPlugin = plugin as? any MenuCommandsPlugin else { continue }
+            for section in menuPlugin.makeCommandSections(host: host) {
+                let items = section.items.map { item -> FaberPluginCommandItem in
+                    guard let key = item.shortcutKey, !item.isDisabled else {
+                        return item
+                    }
+                    let chord = FaberShortcutChord(key: key, modifiers: item.shortcutModifiers)
+                    if claimed.contains(chord) {
+                        return item.strippingShortcut()
+                    }
+                    claimed.insert(chord)
+                    return item
+                }
+                resolved.append(
+                    FaberPluginCommandSection(
+                        id: "\(plugin.plugin.id)::\(section.id)",
+                        placement: section.placement,
+                        items: items
+                    )
+                )
+            }
+        }
+        return resolved
+    }
+}
+
+/// Lean Tier-2 compile-time SwiftUI plugin mounting contract.
 ///
 /// Strictly isolated from `SQLiteLedger`, `FaberDaemonCore`, and sibling plugins.
-/// Host shells (`FaberApp.swift`, `FaberWorkbenchView.swift`) interact with first-party
-/// interactive studios exclusively through this protocol and `FaberPluginUIRegistry`.
+/// Optional host integrations live in dedicated capability protocols below so plugins
+/// never carry empty no-op stubs.
 @MainActor
 public protocol FaberPluginUI: AnyObject {
     var plugin: any FaberPlugin { get }
     var lensID: String { get }
     var displayName: String { get }
     var symbolName: String { get }
-    var isStandaloneMode: Bool { get }
-    var usedNativePreview: Bool { get }
-    var previewImage: CGImage? { get }
+    var placement: FaberPluginPlacement { get }
+    var shortcutHint: Character? { get }
 
+    func makeSidebarView() -> AnyView
+    func makeStageView() -> AnyView
+    func makeInspectorView() -> AnyView
+    func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView
+}
+
+public extension FaberPluginUI {
+    func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView {
+        AnyView(EmptyView())
+    }
+}
+
+/// Opt-in capability for plugins that support isolated design fixture launch scenes.
+@MainActor
+public protocol FixtureCapablePlugin: FaberPluginUI {
     func configureFixtureMode(_ isFixtureMode: Bool)
     func parseFixtureLaunch(arguments: [String], environment: [String: String]) -> FaberPluginFixtureOutcome
     func makeIsolatedFixtureDefaults() -> UserDefaults?
     func applyFixtureIfActive()
+}
 
+/// Opt-in capability for plugins that contribute dynamic macOS menu bar commands.
+@MainActor
+public protocol MenuCommandsPlugin: FaberPluginUI {
+    func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection]
+}
+
+/// Opt-in capability for plugins that supply the macOS menu bar template icon.
+@MainActor
+public protocol TrayIconPlugin: FaberPluginUI {
+    func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage?
+}
+
+/// Opt-in capability for plugins that maintain live filesystem or asset watchers.
+@MainActor
+public protocol LiveWatchPlugin: FaberPluginUI {
+    func startLiveWatch()
+    func stopLiveWatch()
+}
+
+/// Opt-in capability for plugins that persist unsaved state across self-update restarts.
+@MainActor
+public protocol UpdateSnapshotPlugin: FaberPluginUI {
+    func savePendingUpdateSnapshot() throws
+    func restorePendingUpdateSnapshotIfPresent() -> Bool
+    func clearPendingUpdateSnapshot()
+}
+
+/// Opt-in capability for plugins that sync state with the host workbench's active project.
+@MainActor
+public protocol ProjectSyncPlugin: FaberPluginUI {
     func applyStartupPolicy(
         hasProject: Bool,
         restoredPendingUpdate: Bool,
@@ -177,19 +324,19 @@ public protocol FaberPluginUI: AnyObject {
         projectURL: URL?,
         forceReload: Bool
     )
-    func savePendingUpdateSnapshot() throws
-    func restorePendingUpdateSnapshotIfPresent() -> Bool
-    func clearPendingUpdateSnapshot()
-    func startLiveWatch()
-    func stopLiveWatch()
+}
 
-    func makeSidebarView() -> AnyView
-    func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView
-    func makeStageView() -> AnyView
-    func makeInspectorView() -> AnyView
+/// Opt-in capability for plugins that attach sheets or file importers to the host shell.
+@MainActor
+public protocol DialogAttachingPlugin: FaberPluginUI {
     func attachDialogs(to content: AnyView, fixtureMode: Bool) -> AnyView
-    func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection]
-    func makeTrayTemplateImage(pointSize: CGFloat) -> NSImage?
+}
+
+/// Opt-in capability for plugins that publish a preview thumbnail image to the host sidebar.
+@MainActor
+public protocol PreviewImagePlugin: FaberPluginUI {
+    var usedNativePreview: Bool { get }
+    var previewImage: CGImage? { get }
 }
 
 /// Main-actor host registry for statically linked Tier-2 `FaberPluginUI` modules.

@@ -141,7 +141,8 @@ struct FaberWorkbenchSidebarView: View {
             cornerRadius: WorkbenchMetrics.projectIconCornerRadius,
             style: .continuous
         )
-        if let cgImage = iconPlugin?.previewImage {
+        let previewProvider = iconPlugin as? any PreviewImagePlugin
+        if let cgImage = previewProvider?.previewImage {
             let image = Image(decorative: cgImage, scale: 1.0)
                 .resizable()
                 .interpolation(.high)
@@ -151,7 +152,7 @@ struct FaberWorkbenchSidebarView: View {
                     height: WorkbenchMetrics.projectIconThumbSize
                 )
             Group {
-                if iconPlugin?.usedNativePreview == true {
+                if previewProvider?.usedNativePreview == true {
                     image
                 } else {
                     image.clipShape(thumbShape)
