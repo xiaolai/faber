@@ -1147,7 +1147,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 including Physical Device mode, Scan Phones, and Linux/Web remote kind selectors (#3074).",
     "role": "presentation",
-    "sha256": "2898bb440b2699d9c03d40a2fd39e9f4017ae1ba749fedda2c53e7d7b0ec3d5a"
+    "sha256": "170aa110d61b93576164d3ca691974c432f91e3a8f22814f570c385d73ebd2f6"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsSecondary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 4-5 (Optional AI Providers with Keychain opt-in, Project & Errors with side-by-side YAML repair diff).",
@@ -1252,7 +1252,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
     "role": "adapter",
-    "sha256": "22f344ad49d820ca30d479a320068913166b12d7185812e56b163c05c222c518"
+    "sha256": "040123a340292fbd795d42a2afd2a5afe72f440f7f8c290e7637a5920a28b75a"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
@@ -1282,7 +1282,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
     "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "9ceae485cbc1f03cf1eb63eb21ad01527632e6060e79f1829a74ce7c85583a89"
+    "sha256": "8e38cd285e0787b10ddc093a037aaf9529d048172037a6fd2bb4042bc3d64c02"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",

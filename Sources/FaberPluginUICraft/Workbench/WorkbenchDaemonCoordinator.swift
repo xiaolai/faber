@@ -328,7 +328,7 @@ extension WorkbenchViewModel {
                     epoch: targets[idx].epoch, desktop: targets[idx].desktop != nil)
                 guard action != .keep else {
                     applySessionForegroundState(session, at: idx)
-                    if status == "suspended" || WorkbenchWorkflow.sceneState(session.session, status) == .asleep {
+                    if session.epoch >= targets[idx].epoch && (status == "suspended" || WorkbenchWorkflow.sceneState(session.session, status) == .asleep) {
                         targets[idx].isAsleep = true
                         targets[idx].statusWord = .asleep
                     } else if targets[idx].statusWord == .offline && !targets[idx].isAsleep && !targets[idx].isBusy {
@@ -1151,11 +1151,12 @@ extension WorkbenchViewModel {
             guard context == projectContext,
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             recordLedgerEntry(kind: "target.restore", verdict: ok ? "OK" : "FAIL", detail: title)
+            // Restoring advances the guest epoch and ends media before invoking the driver,
+            // so stale frames/observations/audits must be cleared on both success and failure.
+            targets[updatedIdx].applyReset([.media, .observations, .settings])
+            syncHealthLiveContext()
+            await refreshSessionsFromDaemon(preservingErrors: true)
             if ok {
-                // Restoring advances the guest epoch and invalidates pre-restore frames, AX snapshots, and audits.
-                targets[updatedIdx].applyReset([.media, .observations, .settings])
-                syncHealthLiveContext()
-                await refreshSessionsFromDaemon(preservingErrors: true)
                 if context == projectContext,
                    let live = targetState(id: targetId),
                    live.sessionId == sessionId,
@@ -1168,6 +1169,11 @@ extension WorkbenchViewModel {
             }
         } catch {
             guard context == projectContext else { return }
+            if let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) {
+                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                syncHealthLiveContext()
+                await refreshSessionsFromDaemon(preservingErrors: true)
+            }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
             recordLedgerEntry(kind: "target.restore", verdict: "ERROR", detail: "\(title): \(msg)")
@@ -1184,16 +1190,25 @@ extension WorkbenchViewModel {
             let ok = try await daemonClient.suspendTarget(session: sessionId)
             guard context == projectContext,
                   let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
+            targets[updatedIdx].mediaTicket = nil
             if ok {
                 targets[updatedIdx].isAsleep = true
                 targets[updatedIdx].statusWord = .asleep
                 syncHealthLiveContext()
             } else {
+                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                syncHealthLiveContext()
+                await refreshSessionsFromDaemon(preservingErrors: true)
                 daemonError = "Suspend failed for \(title)."
             }
             recordLedgerEntry(kind: "target.suspend", verdict: ok ? "OK" : "FAIL", detail: title)
         } catch {
             guard context == projectContext else { return }
+            if let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) {
+                targets[updatedIdx].applyReset([.media, .observations, .settings])
+                syncHealthLiveContext()
+                await refreshSessionsFromDaemon(preservingErrors: true)
+            }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
             recordLedgerEntry(kind: "target.suspend", verdict: "ERROR", detail: "\(title): \(msg)")

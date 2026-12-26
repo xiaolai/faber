@@ -911,9 +911,11 @@ final class WorkbenchViewModel {
         let store = VisualBaselineStore(rootURL: resolvedBaselineStoreRootURL)
         let theme = cell.appearance == .dark ? "dark" : "light"
         let posture = targetState(id: cell.targetId)?.posture?.rawValue ?? "default"
-        let baselineName = cell.targetId == cell.platform.rawValue
-            ? cell.screenId
-            : "\(cell.targetId)-\(cell.screenId)"
+        let scenarioSlug = cell.scenarioName.lowercased()
+            .replacingOccurrences(of: " ", with: "-")
+            .filter { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        let safeScenario = scenarioSlug.isEmpty ? "default" : scenarioSlug
+        let baselineName = "\(cell.targetId)-\(cell.screenId)-\(safeScenario)"
         do {
             let receipt = try store.save(
                 imageURL: URL(fileURLWithPath: sourcePath),

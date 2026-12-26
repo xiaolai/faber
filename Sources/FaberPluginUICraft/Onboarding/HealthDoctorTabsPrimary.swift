@@ -394,7 +394,10 @@ struct HealthLocalVMsTabView: View {
             switch result {
             case .success(let urls):
                 guard let url = urls.first else { return }
-                Task { await healthModel.importImage(for: platform, path: url.path) }
+                let configuredVMName = healthModel.provisionDraft(for: platform).vmName?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let resolvedName = (configuredVMName?.isEmpty == false) ? configuredVMName : nil
+                Task { await healthModel.importImage(for: platform, path: url.path, name: resolvedName) }
             case .failure(let error):
                 healthModel.errorMessage = FaberErrorCatalog.describe(error, platform: platform).summary
             }
@@ -897,12 +900,14 @@ struct HealthLocalVMsTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
-                Button("Import Image…") {
-                    presentImageImporter(for: platform)
+                if platform == .windows {
+                    Button("Import Image…") {
+                        presentImageImporter(for: platform)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(healthModel.provisioningPlatform != nil)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(healthModel.provisioningPlatform != nil)
 
                 Button {
                     Task { await healthModel.runProvision(for: platform, execute: false) }
