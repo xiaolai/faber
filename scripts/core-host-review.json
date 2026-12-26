@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "31c2d82d9d8aa6a6a381b40537c0bc1f1dfe73d7f1cbe2998395c5d3a38192df"
+    "sha256": "314ef8d2066c6ac12e24c67de2536e9d4f84929b9c06c37fbc3f44d9fed7e332"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
@@ -747,7 +747,7 @@
   "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift": {
     "reason": "Pure 3-column SwiftUI workspace shell extracted from FaberApp.swift so host and plugin previews share one implementation.",
     "role": "presentation",
-    "sha256": "4209a906da25891ad3e154d5981b550dea45c03076d251ed30e1cd9ff21b4847"
+    "sha256": "d1793b6791888d90ff78660b10cfe97053517f6af3f8b804a0dbcae1ac33d4d9"
   },
   "Sources/FaberPluginHostUI/Shell/FaberStageGeometryCalculator.swift": {
     "reason": "Restored window geometry, live canvas scaling and display readouts.",
@@ -757,7 +757,7 @@
   "Sources/FaberPluginHostUI/Shell/FaberToolbarDisplayMode.swift": {
     "reason": "Pure SwiftUI toolbar display mode enum (Icon Only / Icon and Text default) and environment/label-style modifiers.",
     "role": "presentation",
-    "sha256": "54e572d9de57b91c02490851af8c63016a8027b806fc9f84211eb97585021196"
+    "sha256": "16e2cd9336c37b4932671e915ff927454e48b096a78e31b55fda6f50ff246d6d"
   },
   "Sources/FaberPluginIconStudio/CLI/IconCommands.swift": {
     "reason": "Icon Studio CLI route classification, preview-envelope edit wrapper, and comparison board command adapter; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -1162,7 +1162,7 @@
   "Sources/FaberPluginUICraft/Workbench/ConsoleSurface.swift": {
     "reason": "Renders editor state and delegates save eligibility and completion to the console adapter.",
     "role": "presentation",
-    "sha256": "9125a014166346489c7062b26f04f3b3f36754d5f722e14efcff129273fd38b0"
+    "sha256": "094f6fcd3c127bcdf651429903b396ff4a0286661bde26d7eabfc811fab37cdf"
   },
   "Sources/FaberPluginUICraft/Workbench/EraRuntimeDigest.swift": {
     "reason": "Aliases shared EraEditor.",
@@ -1247,7 +1247,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
     "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "d617c83ba79ca916bd66723192a296a4147ca435fdd85856fe5de38f11a8083b"
+    "sha256": "3dcfea887586271d7758b89fe88c3ea80d9f1c93020d1947c768d0c374bad0e6"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",

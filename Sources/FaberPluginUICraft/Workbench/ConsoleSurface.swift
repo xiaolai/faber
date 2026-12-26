@@ -83,16 +83,29 @@ struct ConsoleOverlayButton: View {
             console != nil, console?.busy == true, frozen, held
         )
         let isActive = frozen || held
+        let helpText: String = {
+            if frozen && held {
+                return "Resume live stream and clear hold (Esc)"
+            }
+            if frozen {
+                return "Return to live input (Esc)"
+            }
+            if held {
+                return "Resume live frame (Space)"
+            }
+            return "Freeze frame to inspect and annotate (⇧⌘A)"
+        }()
         Button {
             Task {
                 if mutex == 2, let console {
                     await console.dismiss()
+                    if held && !console.canDismissFrozenFrame {
+                        viewModel.isLiveFrameHeld = false
+                    }
                 } else if held {
                     viewModel.toggleHoldLiveFrame()
                 } else if mutex == 1, let console {
                     await console.activate()
-                } else {
-                    viewModel.toggleHoldLiveFrame()
                 }
             }
         } label: {
@@ -103,8 +116,8 @@ struct ConsoleOverlayButton: View {
             .font(.caption.weight(.medium))
         }
         .keyboardShortcut("a", modifiers: [.command, .shift])
-        .disabled(console?.busy == true)
-        .help(isActive ? "Resume live stream (Space / Esc)" : "Freeze frame to inspect or annotate (⇧⌘A · Space)")
+        .disabled(console?.busy == true || (!isActive && mutex == 0))
+        .help(helpText)
         .accessibilityLabel(isActive ? "Resume live frame" : "Freeze and annotate frame")
     }
 }

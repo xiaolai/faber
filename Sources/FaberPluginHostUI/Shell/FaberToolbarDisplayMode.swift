@@ -1,10 +1,11 @@
-import AppKit
 import SwiftUI
 
-/// Native macOS toolbar display mode supporting `Icon Only` and `Icon and Text` (default).
+/// Pure SwiftUI toolbar display mode supporting `Icon Only` and `Icon and Text` (default).
 public enum FaberToolbarDisplayMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     case iconOnly
     case iconAndText
+
+    public static let defaultMode: FaberToolbarDisplayMode = .iconAndText
 
     public var id: String { rawValue }
 
@@ -15,25 +16,16 @@ public enum FaberToolbarDisplayMode: String, CaseIterable, Identifiable, Hashabl
         }
     }
 
-    public var nsDisplayMode: NSToolbar.DisplayMode {
-        switch self {
-        case .iconOnly: .iconOnly
-        case .iconAndText: .iconAndLabel
+    public static func resolve(rawValue: String?) -> FaberToolbarDisplayMode {
+        guard let rawValue, let mode = FaberToolbarDisplayMode(rawValue: rawValue) else {
+            return defaultMode
         }
-    }
-
-    public init(nsDisplayMode: NSToolbar.DisplayMode) {
-        switch nsDisplayMode {
-        case .iconAndLabel, .labelOnly:
-            self = .iconAndText
-        default:
-            self = .iconOnly
-        }
+        return mode
     }
 }
 
 private struct FaberToolbarDisplayModeKey: EnvironmentKey {
-    static let defaultValue: FaberToolbarDisplayMode = .iconAndText
+    static let defaultValue: FaberToolbarDisplayMode = .defaultMode
 }
 
 public extension EnvironmentValues {
@@ -44,7 +36,7 @@ public extension EnvironmentValues {
 }
 
 public extension View {
-    /// Applies the active toolbar display mode purely via SwiftUI label styles (zero `NSToolbar` mutation).
+    /// Applies the active toolbar display mode purely via SwiftUI label styles (zero AppKit / `NSToolbar` mutation).
     @ViewBuilder
     func faberToolbarLabelStyle(_ mode: FaberToolbarDisplayMode) -> some View {
         switch mode {

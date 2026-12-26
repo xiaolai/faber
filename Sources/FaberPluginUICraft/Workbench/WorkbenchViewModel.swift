@@ -782,13 +782,23 @@ final class WorkbenchViewModel {
         switch segment {
         case .desktop:
             compareKind = .devices
-            selectDeviceClass(.desktop)
+            if selectedDeviceClass != .desktop || !hasValidCompareSelection(for: .desktop) {
+                selectDeviceClass(.desktop)
+            }
         case .phone:
             compareKind = .devices
-            selectDeviceClass(.phone)
+            if selectedDeviceClass != .phone || !hasValidCompareSelection(for: .phone) {
+                selectDeviceClass(.phone)
+            }
         case .browsers:
             compareKind = .browsers
         }
+    }
+
+    private func hasValidCompareSelection(for deviceClass: WorkbenchDeviceClass) -> Bool {
+        let valid = compareTargetIds.compactMap { targetState(id: $0) }
+        guard !valid.isEmpty, valid.count == compareTargetIds.count else { return false }
+        return allowCrossClassCompare || valid.allSatisfy { $0.deviceClass == deviceClass }
     }
 
     /// Formats contrast ratio honestly: `nil` renders as `"Unmeasured"` (never `"21:1"`).
@@ -844,7 +854,14 @@ final class WorkbenchViewModel {
         in existing: [String],
         for deviceClass: WorkbenchDeviceClass
     ) -> [String] {
-        var ids = existing
+        // Strictly enforce same-class membership unless cross-class opt-in is enabled.
+        var ids = existing.compactMap { id -> String? in
+            guard let target = targetState(id: id) else { return nil }
+            return (allowCrossClassCompare || target.deviceClass == deviceClass) ? id : nil
+        }
+        if ids.isEmpty, let columns = comparisonPlan(for: deviceClass, cross: allowCrossClassCompare).columns {
+            ids = columns.map { targets[$0].id }
+        }
         guard let focused = targetState(id: focusedTargetId),
               allowCrossClassCompare || focused.deviceClass == deviceClass else {
             return ids

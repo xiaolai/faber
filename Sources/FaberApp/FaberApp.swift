@@ -94,7 +94,7 @@ struct FaberApp: App {
             store: defaults
         )
         _toolbarDisplayModeRaw = AppStorage(
-            wrappedValue: FaberToolbarDisplayMode.iconAndText.rawValue,
+            wrappedValue: FaberToolbarDisplayMode.defaultMode.rawValue,
             "faber.ui.toolbarDisplayMode",
             store: defaults
         )
@@ -107,7 +107,7 @@ struct FaberApp: App {
 
     private var toolbarDisplayModeBinding: Binding<FaberToolbarDisplayMode> {
         Binding(
-            get: { FaberToolbarDisplayMode(rawValue: toolbarDisplayModeRaw) ?? .iconAndText },
+            get: { FaberToolbarDisplayMode.resolve(rawValue: toolbarDisplayModeRaw) },
             set: { toolbarDisplayModeRaw = $0.rawValue }
         )
     }

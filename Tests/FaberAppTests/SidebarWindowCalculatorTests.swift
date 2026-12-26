@@ -1,5 +1,5 @@
-import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import FaberPluginHostUI
 @testable import FaberPluginUICraft
@@ -170,28 +170,34 @@ struct SidebarWindowCalculatorTests {
         #expect(FaberSidebarAnimationDuration.clamped(-1.0) == 0.0)
         #expect(FaberSidebarAnimationDuration.clamped(5.0) == 2.0)
 
+        #expect(FaberToolbarDisplayMode.defaultMode == .iconAndText)
         #expect(FaberToolbarDisplayMode.iconOnly.displayName == "Icon Only")
         #expect(FaberToolbarDisplayMode.iconAndText.displayName == "Icon and Text")
-        #expect(FaberToolbarDisplayMode.iconOnly.nsDisplayMode == .iconOnly)
-        #expect(FaberToolbarDisplayMode.iconAndText.nsDisplayMode == .iconAndLabel)
-        #expect(FaberToolbarDisplayMode(nsDisplayMode: .iconOnly) == .iconOnly)
-        #expect(FaberToolbarDisplayMode(nsDisplayMode: .iconAndLabel) == .iconAndText)
+        #expect(FaberToolbarDisplayMode.resolve(rawValue: nil) == .iconAndText)
+        #expect(FaberToolbarDisplayMode.resolve(rawValue: "unknown") == .iconAndText)
+        #expect(FaberToolbarDisplayMode.resolve(rawValue: "iconOnly") == .iconOnly)
+        #expect(FaberToolbarDisplayMode.resolve(rawValue: "iconAndText") == .iconAndText)
     }
 
     @Test("Sidebar preferences default to collapsed on fresh launch and persist across relaunches")
+    @MainActor
     func sidebarPreferencesPersistence() throws {
         let suiteName = "review.faber.tests.sidebar.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        // Fresh launch: both sidebars start collapsed.
+        // Fresh launch: both sidebars start collapsed and map to .detailOnly.
         #expect(FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults) == false)
         #expect(FaberSidebarPreferences.loadRightInspectorVisible(from: defaults) == false)
+        #expect(FaberSplitWorkspaceShell<EmptyView, EmptyView, EmptyView>.resolvedColumnVisibility(leftSidebarVisible: false) == .detailOnly)
 
-        // Persist toggled state and verify reload.
+        // Persist toggled state and verify reload + NavigationSplitView column mapping.
         FaberSidebarPreferences.save(leftSidebarVisible: true, rightInspectorVisible: false, to: defaults)
-        #expect(FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults) == true)
-        #expect(FaberSidebarPreferences.loadRightInspectorVisible(from: defaults) == false)
+        let restoredLeft = FaberSidebarPreferences.loadLeftSidebarVisible(from: defaults)
+        let restoredRight = FaberSidebarPreferences.loadRightInspectorVisible(from: defaults)
+        #expect(restoredLeft == true)
+        #expect(restoredRight == false)
+        #expect(FaberSplitWorkspaceShell<EmptyView, EmptyView, EmptyView>.resolvedColumnVisibility(leftSidebarVisible: restoredLeft) == .all)
 
         // Persist both open and verify reload.
         FaberSidebarPreferences.save(leftSidebarVisible: true, rightInspectorVisible: true, to: defaults)

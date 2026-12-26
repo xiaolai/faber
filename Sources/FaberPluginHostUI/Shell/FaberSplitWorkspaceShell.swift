@@ -55,9 +55,13 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
         self.inspector = inspector
     }
 
+    public static func resolvedColumnVisibility(leftSidebarVisible: Bool) -> NavigationSplitViewVisibility {
+        leftSidebarVisible ? .all : .detailOnly
+    }
+
     private var columnVisibilityBinding: Binding<NavigationSplitViewVisibility> {
         Binding(
-            get: { leftSidebarVisible ? .all : .detailOnly },
+            get: { Self.resolvedColumnVisibility(leftSidebarVisible: leftSidebarVisible) },
             set: { newValue in
                 let shouldShow = (newValue != .detailOnly)
                 if leftSidebarVisible != shouldShow {
@@ -94,7 +98,7 @@ public struct FaberSplitWorkspaceShell<Sidebar: View, Detail: View, Inspector: V
                     isInspectorPresented.toggle()
                 } label: {
                     Label("Inspector", systemImage: "sidebar.right")
-                        .labelStyle(.iconOnly)
+                        .faberToolbarLabelStyle(toolbarDisplayMode)
                 }
                 .help("Toggle Inspector (⌥⌘I)")
                 .accessibilityLabel(isInspectorPresented ? "Hide Inspector" : "Show Inspector")

@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import FaberPluginHostUI
+@testable import FaberPluginIconStudio
 @testable import FaberPluginUICraft
 
 @Suite("Wave 3 Pure SwiftUI Shell, Dead Code & UI Simplification (#3275)")
@@ -12,21 +13,31 @@ struct Wave3PureSwiftUIShellTests {
             .deletingLastPathComponent()
     }
 
-    @Test("Decision #210 shell uses pure SwiftUI NavigationSplitView and inspector with zero AppKit frame loops")
+    @Test("Decision #210 shell and toolbar mode use pure SwiftUI with zero AppKit dependencies")
     func pureSwiftUIShellInvariants() throws {
-        let shellURL = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift")
-        let source = try String(contentsOf: shellURL, encoding: .utf8)
-        let code = source.components(separatedBy: .newlines)
-            .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
-            .joined(separator: "\n")
+        for rel in [
+            "Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift",
+            "Sources/FaberPluginHostUI/Shell/FaberToolbarDisplayMode.swift",
+        ] {
+            let source = try String(contentsOf: Self.repoRoot.appendingPathComponent(rel), encoding: .utf8)
+            let code = source.components(separatedBy: .newlines)
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            #expect(!code.contains("import AppKit"))
+            #expect(!code.contains("NSToolbar"))
+            #expect(!code.contains("NSWindow"))
+            #expect(!code.contains("CADisplayLink"))
+            #expect(!code.contains("NSViewRepresentable"))
+            #expect(!code.contains("FaberSidebarWindowCoordinator"))
+        }
 
-        #expect(code.contains("NavigationSplitView("))
-        #expect(code.contains(".inspector(isPresented:"))
-        #expect(!code.contains("import AppKit"))
-        #expect(!code.contains("NSWindow"))
-        #expect(!code.contains("CADisplayLink"))
-        #expect(!code.contains("NSViewRepresentable"))
-        #expect(!code.contains("FaberSidebarWindowCoordinator"))
+        let shellSource = try String(
+            contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSplitWorkspaceShell.swift"),
+            encoding: .utf8
+        )
+        #expect(shellSource.contains("NavigationSplitView("))
+        #expect(shellSource.contains(".inspector(isPresented:"))
+        #expect(shellSource.contains(".faberToolbarLabelStyle(toolbarDisplayMode)"))
 
         let deletedCoordinator = Self.repoRoot.appendingPathComponent("Sources/FaberPluginHostUI/Shell/FaberSidebarWindowCoordinator.swift")
         #expect(!FileManager.default.fileExists(atPath: deletedCoordinator.path))
@@ -57,7 +68,7 @@ struct Wave3PureSwiftUIShellTests {
         #expect(workbenchSource.contains(".scrollEdgeEffectStyle(.soft, for: .bottom)"))
     }
 
-    @Test("Compare segment merges Desktop, Phone, and Browsers and seeds focused target first")
+    @Test("Compare segment enforces same-class seeding, preserves customized columns across Browsers round trip, and filters Phone targets")
     @MainActor
     func compareSegmentAndFocusedSeed() throws {
         let suite = "review.faber.tests.wave3.\(UUID().uuidString)"
@@ -66,26 +77,94 @@ struct Wave3PureSwiftUIShellTests {
 
         let vm = WorkbenchViewModel(manifest: .starter, userDefaults: defaults)
         #expect(WorkbenchCompareSegment.allCases == [.desktop, .phone, .browsers])
+        #expect(vm.allowCrossClassCompare == false)
 
+        // Start on Desktop with a customized subset of columns.
+        vm.selectCompareSegment(.desktop)
+        #expect(vm.compareTargetIds.count >= 2)
+        let removedId = vm.compareTargetIds.last!
+        vm.removeCompareTarget(removedId)
+        let customizedDesktop = vm.compareTargetIds
+
+        // Round-tripping Desktop -> Browsers -> Desktop preserves customized columns.
         vm.selectCompareSegment(.browsers)
         #expect(vm.compareKind == .browsers)
         #expect(vm.activeCompareSegment == .browsers)
-
         vm.selectCompareSegment(.desktop)
         #expect(vm.compareKind == .devices)
         #expect(vm.selectedDeviceClass == .desktop)
-        #expect(vm.activeCompareSegment == .desktop)
+        #expect(vm.compareTargetIds == customizedDesktop)
 
+        // Focusing a phone while Desktop columns are populated and entering Compare MUST NOT mix classes.
+        let phoneTarget = try #require(vm.targets.first(where: { $0.deviceClass == .phone }))
+        vm.focusTarget(phoneTarget.id)
+        vm.selectLens(.compare)
+        #expect(vm.compareTargetIds.first == phoneTarget.id)
+        #expect(!vm.compareTargetIds.isEmpty)
+        #expect(vm.compareTargetIds.count <= WorkbenchMetrics.compareMaxInlineColumns)
+        #expect(vm.orderedCompareTargets.allSatisfy { $0.deviceClass == .phone })
+
+        // Switching back to Desktop seeds the focused desktop target cleanly with desktop-only targets.
         let lastDesktop = try #require(vm.desktopTargets.last)
         vm.focusTarget(lastDesktop.id)
-        vm.selectLens(.compare)
+        vm.selectCompareSegment(.desktop)
         #expect(vm.compareTargetIds.first == lastDesktop.id)
-        #expect(vm.compareTargetIds.count <= WorkbenchMetrics.compareMaxInlineColumns)
+        #expect(!vm.compareTargetIds.isEmpty)
+        #expect(vm.orderedCompareTargets.allSatisfy { $0.deviceClass == .desktop })
 
+        // Switching to Phone produces non-empty phone-only IDs.
         vm.selectCompareSegment(.phone)
         #expect(vm.selectedDeviceClass == .phone)
         #expect(vm.activeCompareSegment == .phone)
+        #expect(!vm.compareTargetIds.isEmpty)
         #expect(vm.compareTargetIds.count <= WorkbenchMetrics.compareMaxInlineColumns)
+        #expect(vm.orderedCompareTargets.allSatisfy { $0.deviceClass == .phone })
+    }
+
+    @Test("Icon Studio shortcuts bind and release cleanly across workspace and lens transitions")
+    @MainActor
+    func dynamicIconShortcutRebindingAcrossTransitions() {
+        let plugin = IconStudioPluginUI(fixtureMode: true)
+        var workspace = "workbench"
+        var lens = "focus"
+        let host = FaberPluginHostActions(
+            projectDisplayName: { "Demo" },
+            projectURL: { nil },
+            primaryBundleIdentifier: { nil },
+            canReplaceReview: { true },
+            openProjectImporter: {},
+            activateHostLens: { _ in },
+            switchToWorkbenchMode: {},
+            activeLensID: { lens },
+            activeWorkspaceID: { workspace }
+        )
+        let scopedIDs: Set<String> = [
+            "icon.import-foreground",
+            "icon.sample-background",
+            "icon.export-all",
+            "icon.compare",
+            "icon.keyline-grid",
+        ]
+        func scopedItems() -> [FaberPluginCommandItem] {
+            plugin.makeCommandSections(host: host).flatMap(\.items).filter { scopedIDs.contains($0.id) }
+        }
+
+        // Starts in Focus: all 5 disabled with nil shortcut.
+        #expect(scopedItems().count == 5)
+        #expect(scopedItems().allSatisfy { $0.isDisabled && $0.shortcutKey == nil })
+
+        // Transition into Icon Studio: all 5 enabled with shortcuts.
+        lens = IconStudioPlugin.lensID
+        #expect(scopedItems().allSatisfy { !$0.isDisabled && $0.shortcutKey != nil })
+
+        // Transition to Design Atlas (remembering icon lens): all 5 released again.
+        workspace = "designAtlas"
+        #expect(scopedItems().allSatisfy { $0.isDisabled && $0.shortcutKey == nil })
+
+        // Transition back to Workbench Focus: still released.
+        workspace = "workbench"
+        lens = "focus"
+        #expect(scopedItems().allSatisfy { $0.isDisabled && $0.shortcutKey == nil })
     }
 
     @Test("Filmstrip captions drop redundant Typical and Desktop preview middle segments")
@@ -106,8 +185,12 @@ struct Wave3PureSwiftUIShellTests {
 
     @Test("Toolbar defaults to Icon and Text and inspector removes duplicate Apply screen picker")
     func toolbarAndInspectorSimplifications() throws {
+        #expect(FaberToolbarDisplayMode.defaultMode == .iconAndText)
+        #expect(FaberToolbarDisplayMode.resolve(rawValue: nil) == .iconAndText)
+
         let appSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberApp/FaberApp.swift"), encoding: .utf8)
-        #expect(appSource.contains("FaberToolbarDisplayMode.iconAndText.rawValue"))
+        #expect(appSource.contains("wrappedValue: FaberToolbarDisplayMode.defaultMode.rawValue"))
+        #expect(appSource.contains("FaberToolbarDisplayMode.resolve(rawValue: toolbarDisplayModeRaw)"))
         #expect(appSource.contains("FaberDynamicPluginCommands"))
 
         let inspectorSource = try String(contentsOf: Self.repoRoot.appendingPathComponent("Sources/FaberPluginUICraft/Workbench/HIGInspectorCard.swift"), encoding: .utf8)
