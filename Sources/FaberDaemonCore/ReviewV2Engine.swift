@@ -519,24 +519,18 @@ public struct ReviewV2Engine: Sendable {
                 truncated: parsedFindings.truncated ? true : nil
             )
             var updatedPacket = packet
-            updatedPacket.checkReceipts = [liveReceipt]
-            var persistenceNote = ""
-            if !ledger.readOnly {
-                let payloadJSON = try encodeJSON(updatedPacket)
-                let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-                try ledger.reviewTransaction {
-                    try ledger.query(sql(10), [
-                        updatedPacket.packetId, updatedPacket.outputId, updatedPacket.revisionId,
-                        String(updatedPacket.sequence), updatedPacket.bladeId, updatedPacket.slot,
-                        String(updatedPacket.round), updatedPacket.sourceRef.digest,
-                        updatedPacket.sourceRef.mediaType, payloadJSON, String(nowMs),
-                    ])
-                }
+            let priorBlockers = packet.checkReceipts.filter { $0.blocking > 0 || $0.status == .fail }
+            // Keep read-only packet/context strictly non-mutating (never overwrite SQLite or SEALED state),
+            // and never allow SKIPPED/lower live receipts to mask prior unresolved blockers.
+            if status == .skipped && !priorBlockers.isEmpty {
+                updatedPacket.checkReceipts = [liveReceipt] + priorBlockers
+            } else if !priorBlockers.isEmpty && blockingCount == 0 && status != .pass {
+                updatedPacket.checkReceipts = [liveReceipt] + priorBlockers
             } else {
-                persistenceNote = " (read-only view; start faberd to persist verdict)"
+                updatedPacket.checkReceipts = [liveReceipt]
             }
             return ReviewV2Receipt(
-                message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).\(persistenceNote)",
+                message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).",
                 packet: updatedPacket,
                 view: loadCachedViewIR(packet: packet),
                 anchors: anchors,
@@ -638,6 +632,53 @@ public struct ReviewV2Engine: Sendable {
     }
 
     private func recordDecision(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
+        // For approvals, run any live blade re-inspection OUTSIDE the SQLite write transaction
+        // so subprocess execution never holds BEGIN IMMEDIATE while still preventing approval
+        // when live inspection reports blocking findings (P0-2) and keeping packet reads pure (P0-A/B/C).
+        if request.op == .approve,
+           let candidate = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) {
+            let persistedBlocking = candidate.checkReceipts.reduce(0) { $0 + max(0, $1.blocking) }
+            let isBundle = candidate.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
+            if persistedBlocking == 0, !isBundle,
+               let staged = stageCASBlobWithOriginalExtension(
+                   digest: candidate.sourceRef.digest,
+                   sourceTitle: candidate.sourceTitle,
+                   mediaType: candidate.sourceRef.mediaType
+               ) {
+                defer { try? FileManager.default.removeItem(at: staged.tempDir) }
+                let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+                if let (blade, _, entryMode, singleBinding) = resolveBlade(
+                    requestedId: candidate.bladeId,
+                    artifactURL: staged.fileURL,
+                    projectRoot: projectRoot
+                ), blade.trusted, singleBinding {
+                    var params: [String: JSONValue] = ["sourcePath": .string(staged.fileURL.path)]
+                    if let actionId = request.actionId, !actionId.isEmpty {
+                        params["actionId"] = .string(actionId)
+                    }
+                    if let inspRaw = try? registry.admitAndInvoke(
+                        blade: blade,
+                        entryMode: entryMode,
+                        method: "inspect",
+                        params: params,
+                        singleBinding: singleBinding
+                    ) {
+                        let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
+                        let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
+                        let parsedFindings = Self.parseFindings(inspRaw["findings"])
+                        let liveBlocking = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
+                        if status == .fail || liveBlocking > 0 {
+                            let count = max(liveBlocking, status == .fail ? 1 : 0)
+                            return .failure(
+                                "conflict",
+                                "Approval rejected: live inspection via \(blade.manifest.id) reported \(count) unresolved blocking finding(s)."
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Wrap packet lookup, exact sealing-count check (>50 safe), and decision insert
         // inside a single BEGIN IMMEDIATE transaction so concurrent decisions cannot race past SEALED.
         return try ledger.reviewTransaction {

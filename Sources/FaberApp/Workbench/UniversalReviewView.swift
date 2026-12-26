@@ -466,6 +466,7 @@ final class UniversalReviewModel {
             let detail = receipt.message.isEmpty
                 ? "Executed \(action.hook) action '\(action.label)'."
                 : receipt.message
+            lastError = nil
             setBanner(detail, isError: false)
         } catch {
             guard activePacket?.packetId == requestedPacketId else { return }

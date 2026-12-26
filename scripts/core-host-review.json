@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "9c505c58a59ac9aec3a9fc1cf29c219aaaac00284b497c008aa7a9cba1511f55"
+    "sha256": "87ce404ba1d89ea92564d41b54dadd6236835c4a76cc1da48dd225b4a6640b5f"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "c9570d89eff9fcb62c3ee98f2224d0f443dd32d999e5f7e8fdab4016a22330ad"
+    "sha256": "96bde8b2a36efc30b43494237bd175e9032166ab722019c24fee73e6d04a4fa4"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",

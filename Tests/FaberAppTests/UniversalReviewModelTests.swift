@@ -464,6 +464,16 @@ struct UniversalReviewModelTests {
             sourceRef: ReviewArtifactRef(digest: String(repeating: "a", count: 64), mediaType: "image/png", bytes: 12),
             sourceTitle: "capture.png"
         )
+        let initialView = ReviewViewIR(
+            bladeId: "faber.ui-visual",
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            surface: "image",
+            compareMode: "side-by-side",
+            title: "capture.png",
+            subtitle: "initial-cached-view",
+            items: []
+        )
         let updatedView = ReviewViewIR(
             bladeId: "faber.ui-visual",
             packetId: pkt.packetId,
@@ -477,7 +487,7 @@ struct UniversalReviewModelTests {
         let bridge = MockReviewV2Bridge { req in
             switch req.op {
             case .open:
-                return ReviewV2Receipt(packet: pkt, view: updatedView)
+                return ReviewV2Receipt(packet: pkt, view: initialView)
             case .packet where req.actionHook == "inspect":
                 return ReviewV2Receipt(message: "Inspected via ui.inspect: PASS (0 blocking, 0 advisory).", packet: pkt)
             case .packet where req.actionHook == "render":
@@ -485,7 +495,7 @@ struct UniversalReviewModelTests {
             case .packet where req.actionHook == "match":
                 return .failure("gap", "No unique trusted blade matched.")
             default:
-                return ReviewV2Receipt(packet: pkt, view: updatedView)
+                return ReviewV2Receipt(packet: pkt, view: initialView)
             }
         }
         let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("f1-store-\(UUID().uuidString).json")
@@ -493,6 +503,7 @@ struct UniversalReviewModelTests {
         let model = UniversalReviewModel(transport: bridge, sourcePathsStoreURL: storeURL)
         await model.openArtifact(at: FileManager.default.temporaryDirectory.appendingPathComponent("capture.png"))
         bridge.calls.removeAll()
+        #expect(model.activeView?.subtitle == "initial-cached-view")
 
         await model.triggerAction(BladeActionDescriptor(id: "ui.inspect", label: "Inspect", hook: "inspect"))
         #expect(bridge.calls.last?.actionHook == "inspect")
@@ -507,6 +518,7 @@ struct UniversalReviewModelTests {
 
         await model.triggerAction(BladeActionDescriptor(id: "ui.match", label: "Match", hook: "match"))
         #expect(bridge.calls.last?.actionHook == "match")
+        #expect(bridge.calls.last?.actionId == "ui.match")
         #expect(model.statusIsError == true)
         #expect(model.statusBanner?.contains("No unique trusted blade") == true)
 
@@ -556,7 +568,8 @@ struct UniversalReviewModelTests {
             let bModel = UniversalReviewModel(transport: bBridge, sourcePathsStoreURL: bStore)
             await bModel.openArtifact(at: bundleDir)
             #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == bundleDir.path)
-            try? "tampered\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            // Equal-length replacement (6 bytes -> 6 bytes) proves digest check, not size check.
+            try? "bravo\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
             #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == nil)
         } else {
             Issue.record("Failed to compute canonical bundle manifest digest")

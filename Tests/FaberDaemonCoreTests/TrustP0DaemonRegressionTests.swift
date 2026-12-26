@@ -219,12 +219,20 @@ struct TrustP0DaemonRegressionTests {
             count += 1
             if m == "match":
                 ok = str(p.get("path","")).endswith(".act")
-                res = {"matches": ok, "confidence": 97, "mediaType": "text/plain"}
+                conf = 88 if p.get("actionId") == "act.match" else 97
+                res = {"matches": ok, "confidence": conf, "mediaType": "text/plain"}
             elif m == "inspect":
+                aid = p.get("actionId")
+                if aid == "act.skip":
+                    st, blk = "SKIPPED", 0
+                elif aid == "act.verify":
+                    st, blk = "FAIL", 1
+                else:
+                    st, blk = "PASS", 0
                 res = {
                     "source":"acme.act",
-                    "status":"FAIL" if p.get("actionId") == "act.verify" else "PASS",
-                    "blocking": 1 if p.get("actionId") == "act.verify" else 0,
+                    "status": st,
+                    "blocking": blk,
                     "advisory": 0,
                     "digest": hashlib.sha256(pathlib.Path(p["sourcePath"]).read_bytes()).hexdigest(),
                     "summary": f"inspect-call-{count}"
@@ -285,11 +293,31 @@ struct TrustP0DaemonRegressionTests {
         #expect(insp.packet?.checkReceipts.first?.status == .fail)
         #expect(insp.packet?.checkReceipts.first?.blocking == 1)
 
-        // P0-2 regression: live blocking finding persisted by inspect MUST block approval.
+        // P0-A: read-only inspect MUST NOT overwrite persisted packet verdict in SQLite.
+        let reloadedAfterInspect = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
+        #expect(reloadedAfterInspect.packet?.checkReceipts.first?.status == .pass)
+
+        // P0-2: live blocking inspection MUST reject approval even when persisted packet was PASS.
         let blockedApprove = engine.run(ReviewV2Request(
-            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
+            projectRoot: proj.path, actionId: "act.verify"
         ))
         #expect(!blockedApprove.ok && blockedApprove.code == "conflict")
+
+        // P0-B: sealing a passing revision stays immutable even after a subsequent live FAIL inspect.
+        let approved = engine.run(ReviewV2Request(
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
+            projectRoot: proj.path
+        ))
+        #expect(approved.ok)
+        let afterSealInspect = engine.run(ReviewV2Request(
+            op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
+            projectRoot: proj.path, actionHook: "inspect", actionId: "act.verify"
+        ))
+        #expect(afterSealInspect.ok && afterSealInspect.packet?.checkReceipts.first?.status == .fail)
+        let reloadedAfterSeal = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
+        #expect(reloadedAfterSeal.packet?.checkReceipts.first?.status == .pass)
+        #expect(reloadedAfterSeal.decisions.contains(where: { $0.action == "approve" }))
 
         let rend = engine.run(ReviewV2Request(
             op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, path: srcFile.path,
@@ -303,7 +331,7 @@ struct TrustP0DaemonRegressionTests {
             projectRoot: proj.path, actionHook: "match", actionId: "act.match"
         ))
         #expect(mat.ok)
-        #expect(mat.message.contains("Matched acme.act"))
+        #expect(mat.message.contains("Matched acme.act") && mat.message.contains("confidence=88"))
 
         // Mutated disk file fails closed with conflict instead of running under old packet digest.
         try "tampered\n".write(to: srcFile, atomically: true, encoding: .utf8)
@@ -313,7 +341,7 @@ struct TrustP0DaemonRegressionTests {
         ))
         #expect(!stale.ok && stale.code == "conflict")
 
-        // P0-1 regression: directory bundle digest must match packet.sourceRef.digest and reject kind mismatch.
+        // P0-1 regression: directory bundle accepts unchanged bundle, rejects kind mismatch and equal-length tamper.
         let bundleDir = dir.appendingPathComponent("bundle.act", isDirectory: true)
         try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
         try "inside\n".write(to: bundleDir.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
@@ -324,7 +352,13 @@ struct TrustP0DaemonRegressionTests {
         #expect(!kindMismatch.ok && kindMismatch.code == "conflict")
         let bundleOpened = engine.run(ReviewV2Request(op: .open, bladeId: "acme.act", path: bundleDir.path, projectRoot: proj.path))
         let bundlePkt = try #require(bundleOpened.packet)
-        try "tampered-inside\n".write(to: bundleDir.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
+        let unchangedBundle = engine.run(ReviewV2Request(
+            op: .packet, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, path: bundleDir.path,
+            projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
+        ))
+        #expect(unchangedBundle.ok)
+        // Equal-length replacement (7 bytes -> 7 bytes) proves digest check, not size check.
+        try "tamper\n".write(to: bundleDir.appendingPathComponent("item.txt"), atomically: true, encoding: .utf8)
         let tamperedBundle = engine.run(ReviewV2Request(
             op: .packet, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, path: bundleDir.path,
             projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
