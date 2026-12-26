@@ -437,12 +437,12 @@
   "Sources/FaberDaemonCore/BladeRegistry.swift": {
     "reason": "Discovers built-in, user, and Merkle-pinned project blades; enforces Rattle T2-4 admission (`faber_t2_admission_eval_v1` op 0..=6), Seatbelt sandboxing, 16 MiB response cap, and warm-worker eviction.",
     "role": "adapter",
-    "sha256": "a912c4ded574b842a10eebecf5774485be41389e1bc8ab6d8a578244ce4c7559"
+    "sha256": "efd407071d2fd3eb2f85760da9d80a752d15e91bae928a86f9cd452ed123e91a"
   },
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, and explicit built-in exec/read allowlists.",
     "role": "adapter",
-    "sha256": "db61828d2471966d2dd1783af23aebd811d7afc115958d176f40adfcf1652703"
+    "sha256": "9afd7ad451bd458cc702722f8b18a648d0eaf386e8c8fe7f861d9631e2cb89e9"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",

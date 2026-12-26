@@ -227,12 +227,22 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
             lines.append("(allow file-read* (subpath \"\(escapedMailbox)\"))")
         }
 
-        // Execution allowlist:
-        // - Always allow exec of the resolved interpreter itself (sandbox-exec evaluates profile before execve).
-        // - When exec == false: deny process-fork and all other process-exec.
-        // - When exec == true with explicit allowedExecPaths: allow process-fork + ONLY those resolved paths.
-        // - When exec == true with nil allowedExecPaths: allow process-fork + process-exec.
+        // Always allow exec of the resolved interpreter itself (sandbox-exec evaluates profile before execve).
+        // On Homebrew/framework Python, bin/python3.x is a thin stub that posix_spawn()s Resources/Python.app/Contents/MacOS/Python.
         var execLiterals: [String] = [resolvedExe]
+        if resolvedExe.contains(".framework/Versions/") {
+            let comps = resolvedExe.split(separator: "/", omittingEmptySubsequences: false)
+            if let vIdx = comps.firstIndex(of: "Versions"), vIdx + 1 < comps.count {
+                let fwVersion = comps[0...(vIdx + 1)].joined(separator: "/")
+                let appPython = "\(fwVersion)/Resources/Python.app/Contents/MacOS/Python"
+                if FileManager.default.isExecutableFile(atPath: appPython) {
+                    let appReal = BladeMerkleDigest.realPath(of: appPython) ?? appPython
+                    if !execLiterals.contains(appReal) {
+                        execLiterals.append(appReal)
+                    }
+                }
+            }
+        }
         if config.permissions.exec, let allowed = config.allowedExecPaths {
             for path in allowed {
                 let real = BladeMerkleDigest.realPath(of: path) ?? path
@@ -257,7 +267,10 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
         } else {
             lines.append("(deny process-fork)")
             lines.append("(deny process-exec)")
-            lines.append("(allow process-exec (literal \"\(escapedExe)\"))")
+            for exe in execLiterals {
+                let esc = try escapeSBPL(exe)
+                lines.append("(allow process-exec (literal \"\(esc)\"))")
+            }
         }
 
         // Network policy.

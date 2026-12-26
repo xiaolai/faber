@@ -975,10 +975,6 @@ public struct BladeRegistry: Sendable {
                 return url
             }
         }
-        let share = FaberEnvironment.userLocalShareDirectory(shareDirName: "faber")
-        if FileManager.default.fileExists(atPath: share.appendingPathComponent("conformance/blades").path) {
-            return share
-        }
         if let res = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: res.appendingPathComponent("conformance/blades").path) {
             return res
@@ -987,12 +983,17 @@ public struct BladeRegistry: Sendable {
         if FileManager.default.fileExists(atPath: cwd.appendingPathComponent("conformance/blades").path) {
             return cwd
         }
+        // Prefer active source checkout/worktree over stale ~/.local/share/faber during swift test / dev runs.
         var cursor = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         for _ in 0..<5 {
             if FileManager.default.fileExists(atPath: cursor.appendingPathComponent("conformance/blades").path) {
                 return cursor
             }
             cursor.deleteLastPathComponent()
+        }
+        let share = FaberEnvironment.userLocalShareDirectory(shareDirName: "faber")
+        if FileManager.default.fileExists(atPath: share.appendingPathComponent("conformance/blades").path) {
+            return share
         }
         return nil
     }
