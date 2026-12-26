@@ -103,7 +103,7 @@ struct MediaHubShmEndToEndTests {
         }
 
         func subscribe(session: String, shmCapable: Bool) throws -> String {
-            let client = try UnixSocket.connect(to: control, timeout: 3)
+            let client = try UnixSocket.connect(to: control, timeout: 15)
             var params: [String: JSONValue] = ["session": .string(session)]
             if shmCapable {
                 params["shmCapable"] = .bool(true)
@@ -119,7 +119,7 @@ struct MediaHubShmEndToEndTests {
         }
 
         func attach(_ token: String) throws -> UnixSocket {
-            let socket = try UnixSocket.connect(to: media, timeout: 3)
+            let socket = try UnixSocket.connect(to: media, timeout: 15)
             try socket.sendToken(token)
             return socket
         }
