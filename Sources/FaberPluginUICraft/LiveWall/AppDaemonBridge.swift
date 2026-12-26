@@ -449,11 +449,12 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
 
     func fetchArtifactData(digest: String) async throws -> Data? {
         guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+        let maxRawBytes = 10 * 1024 * 1024
         let value = try await call(method: "artifact.read", params: .object(["digest": .string(digest)]))
         guard case .object(let obj) = value,
               case .string(let base64) = obj["dataBase64"],
               let data = Data(base64Encoded: base64),
-              data.count <= 16 * 1024 * 1024 else {
+              data.count <= maxRawBytes else {
             return nil
         }
         return data

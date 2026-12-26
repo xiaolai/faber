@@ -374,4 +374,81 @@ struct UniversalReviewModelTests {
         model.findingsSeverityFilter = "advisory"
         #expect(model.filteredFindings(for: pkt).map(\.id) == ["UI-2"])
     }
+
+    @MainActor
+    @Test("Numeric bounds, huge/non-finite numbers, and frozen preview commit snapshot prevent crashes & drift")
+    func p0SafetyGuardsForNumbersSlidersAndFrozenCommit() async {
+        // 1. Huge & non-finite numbers never trap in jsonDouble or formatNumber.
+        #expect(UniversalReviewModel.jsonDouble(.string("inf")) == nil)
+        #expect(UniversalReviewModel.jsonDouble(.string("nan")) == nil)
+        #expect(UniversalReviewView.formatNumber(1e20, unit: nil) != "—")
+        #expect(UniversalReviewView.formatNumber(.infinity, unit: nil) == "—")
+
+        // 2. Optional/reversed numeric bounds never trap in slider range construction.
+        #expect(UniversalReviewModel.safeSliderRange(min: nil, max: -1, current: nil) == nil)
+        #expect(UniversalReviewModel.safeSliderRange(min: nil, max: -1, current: -5) == (-5.0)...(-1.0))
+        #expect(UniversalReviewModel.safeSliderRange(min: 10, max: 2, current: 5) == nil)
+        let badField = BladeInspectorField(key: "k", label: "K", kind: "number", readOnly: false, min: 10, max: 2)
+        let bridge = MockReviewV2Bridge { _ in ReviewV2Receipt(packets: []) }
+        let model = UniversalReviewModel(transport: bridge)
+        #expect(model.inspectorFieldDiagnostic(for: badField) != nil)
+
+        // 3. Editing stagedPatchParams after preview does NOT alter frozen CAS commit snapshot or operationId.
+        let pkt = ReviewPacketV2(
+            packetId: "pkt_frz",
+            outputId: "out_frz",
+            revisionId: "rev_1",
+            sequence: 1,
+            bladeId: "acme.custom",
+            sourceRef: ReviewArtifactRef(digest: String(repeating: "e", count: 64), mediaType: "text/plain", bytes: 10),
+            sourceTitle: "freeze.txt"
+        )
+        let preview = ReviewPatchRecord(
+            patchId: "ptc_frz",
+            outputId: pkt.outputId,
+            baseRevisionId: pkt.revisionId,
+            baseDigest: pkt.sourceRef.digest,
+            anchorUri: "ext:acme.custom:root",
+            opName: "edit",
+            dryRun: true,
+            committed: false,
+            mutatedSource: false,
+            previewSummary: "Frozen"
+        )
+        var failCommitOnce = true
+        let frzBridge = MockReviewV2Bridge { req in
+            switch req.op {
+            case .open: return ReviewV2Receipt(packet: pkt)
+            case .patchPreview: return ReviewV2Receipt(packet: pkt, patch: preview)
+            case .patch:
+                if failCommitOnce {
+                    failCommitOnce = false
+                    return .failure("retryable", "Simulated transient failure")
+                }
+                return ReviewV2Receipt(packet: pkt, patch: preview)
+            default: return ReviewV2Receipt(packet: pkt)
+            }
+        }
+        let storeURL = FileManager.default.temporaryDirectory.appendingPathComponent("frz-store-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: storeURL) }
+        let frzModel = UniversalReviewModel(transport: frzBridge, sourcePathsStoreURL: storeURL)
+        await frzModel.openArtifact(at: FileManager.default.temporaryDirectory.appendingPathComponent("freeze.txt"))
+        frzModel.stagedPatchParams = ["scale": .number(0.8)]
+        await frzModel.previewPatch(patchOp: "setScale", extraParams: ["layerName": .string("fg")])
+        // Mutate staged params after preview; commit must still send frozen preview snapshot!
+        frzModel.stagedPatchParams = ["scale": .number(9.9)]
+        frzBridge.calls.removeAll()
+        await frzModel.commitPendingPatch()
+        let attempt1 = frzBridge.calls.first
+        #expect(attempt1?.op == .patch)
+        #expect(attempt1?.patchParams?["scale"] == .number(0.8))
+        #expect(attempt1?.patchParams?["layerName"] == .string("fg"))
+        let opId1 = attempt1?.operationId
+        #expect(opId1?.isEmpty == false)
+        // Retry must reuse identical operationId & frozen params.
+        await frzModel.commitPendingPatch()
+        let attempt2 = frzBridge.calls.dropFirst().first
+        #expect(attempt2?.operationId == opId1)
+        #expect(attempt2?.patchParams?["scale"] == .number(0.8))
+    }
 }

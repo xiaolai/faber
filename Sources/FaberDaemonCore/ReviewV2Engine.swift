@@ -45,7 +45,7 @@ public struct ReviewV2Engine: Sendable {
     public static func readArtifactBlob(
         digest: String,
         paths: DaemonPaths = .standard,
-        maxBytes: Int = 16 * 1024 * 1024
+        maxBytes: Int = 10 * 1024 * 1024
     ) -> Data? {
         guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
         let store = ArtifactStore(root: paths.artifactsURL)
@@ -55,7 +55,8 @@ public struct ReviewV2Engine: Sendable {
               size <= maxBytes else {
             return nil
         }
-        return try? store.read(digest)
+        guard let data = try? store.read(digest), data.count <= maxBytes else { return nil }
+        return data
     }
 
     private func sql(_ id: UInt32) throws -> String {
@@ -511,7 +512,7 @@ public struct ReviewV2Engine: Sendable {
         guard FileManager.default.fileExists(atPath: url.path) else {
             return .failure("gap", "Source file missing at \(url.path).")
         }
-        let pkt = try? loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
+        let pkt = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId)
         let bladeId = request.bladeId ?? pkt?.bladeId
         let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
         guard let (blade, _, entryMode, singleBinding) = resolveBlade(requestedId: bladeId, artifactURL: url, projectRoot: projectRoot),
@@ -755,17 +756,22 @@ public struct ReviewV2Engine: Sendable {
             let json = try encodeJSON(patchRec)
             let receiptJSON = try encodeJSON(receipt)
             let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
-            _ = try ledger.reviewTransaction {
-                try ledger.query(sql(19), [
-                    patchRec.patchId, patchRec.outputId, patchRec.baseRevisionId, patchRec.baseDigest,
-                    patchRec.candidateDigest, patchRec.anchorUri, patchRec.opName,
-                    "1", json, String(nowMs),
-                ])
-                if let opId = activeOperationId {
-                    try ledger.query(sql(30), [
-                        opId, outputId, inputDigest, "3", patchRec.patchId, receiptJSON, String(nowMs),
+            do {
+                _ = try ledger.reviewTransaction {
+                    try ledger.query(sql(19), [
+                        patchRec.patchId, patchRec.outputId, patchRec.baseRevisionId, patchRec.baseDigest,
+                        patchRec.candidateDigest, patchRec.anchorUri, patchRec.opName,
+                        "1", json, String(nowMs),
                     ])
+                    if let opId = activeOperationId {
+                        try ledger.query(sql(30), [
+                            opId, outputId, inputDigest, "3", patchRec.patchId, receiptJSON, String(nowMs),
+                        ])
+                    }
                 }
+            } catch {
+                markOpFailedIfReserved()
+                throw error
             }
             reservedPending = false
         }
@@ -1360,12 +1366,10 @@ public struct ReviewV2Engine: Sendable {
             "outputId": .string(outputId),
             "bladeId": .string(bladeId),
             "baseDigest": .string(baseDigest),
-            "patchOp": .string(patchOp ?? ""),
-            "anchor": .string(anchor ?? ""),
         ]
-        if let patchParams {
-            payload["patchParams"] = .object(patchParams)
-        }
+        if let patchOp { payload["patchOp"] = .string(patchOp) }
+        if let anchor { payload["anchor"] = .string(anchor) }
+        if let patchParams { payload["patchParams"] = .object(patchParams) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return ArtifactStore.sha256(try encoder.encode(payload))

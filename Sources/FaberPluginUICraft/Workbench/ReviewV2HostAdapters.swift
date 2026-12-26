@@ -20,15 +20,17 @@ public struct LocalReviewV2FallbackProvider: FaberReviewFallbackProviding {
     }
 
     public func reviewV2ReadOnly(_ request: ReviewV2Request) async throws -> ReviewV2Receipt {
-        try await Task.detached(priority: .userInitiated) {
-            try ReviewV2Engine.runReadOnlyProjection(request)
+        let paths = DaemonPaths.standard
+        return try await Task.detached(priority: .userInitiated) {
+            try ReviewV2Engine.runReadOnlyProjection(request, paths: paths)
         }.value
     }
 
     public func fetchArtifactData(digest: String) async throws -> Data? {
         guard digest.wholeMatch(of: /[a-f0-9]{64}/) != nil else { return nil }
+        let paths = DaemonPaths.standard
         return await Task.detached(priority: .userInitiated) {
-            ReviewV2Engine.readArtifactBlob(digest: digest)
+            ReviewV2Engine.readArtifactBlob(digest: digest, paths: paths)
         }.value
     }
 }

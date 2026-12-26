@@ -77,6 +77,8 @@ final class UniversalReviewModel {
     var scarRationale: String = ""
     var scarStatusText: String?
     var pendingPatch: ReviewPatchRecord?
+    var pendingPatchParams: [String: JSONValue]?
+    var pendingCommitOperationId: String?
     var pendingActionOp: String?
     var pendingDestructiveAction: BladeActionDescriptor?
     var showDestructiveConfirmAlert: Bool = false
@@ -229,7 +231,41 @@ final class UniversalReviewModel {
         guard Self.supportedInspectorFieldKinds.contains(field.kind) else {
             return "Unsupported field kind: \(field.kind)"
         }
+        if let minVal = field.min, !minVal.isFinite {
+            return "Invalid non-finite min bound for '\(field.key)'."
+        }
+        if let maxVal = field.max, !maxVal.isFinite {
+            return "Invalid non-finite max bound for '\(field.key)'."
+        }
+        if let minVal = field.min, let maxVal = field.max, minVal > maxVal {
+            return "Invalid slider range (\(minVal) > \(maxVal)) for '\(field.key)'."
+        }
         return nil
+    }
+
+    static func safeSliderRange(min minBound: Double?, max maxBound: Double?, current: Double?) -> ClosedRange<Double>? {
+        if let minBound, !minBound.isFinite { return nil }
+        if let maxBound, !maxBound.isFinite { return nil }
+        if let minBound, let maxBound, minBound >= maxBound { return nil }
+        let safeCurrent = (current?.isFinite == true) ? current : nil
+        let lo: Double
+        let hi: Double
+        if let minBound, let maxBound {
+            lo = minBound
+            hi = maxBound
+        } else if let maxBound {
+            lo = min(0, maxBound, safeCurrent ?? maxBound)
+            hi = maxBound
+        } else if let minBound {
+            lo = minBound
+            hi = max(minBound + 100, safeCurrent ?? (minBound + 100))
+        } else {
+            let base = safeCurrent ?? 0
+            lo = min(0, base)
+            hi = max(lo + 100, base)
+        }
+        guard lo.isFinite, hi.isFinite, lo < hi else { return nil }
+        return lo...hi
     }
 
     func activeInspectorItem(for view: ReviewViewIR?) -> [String: JSONValue]? {
@@ -397,6 +433,7 @@ final class UniversalReviewModel {
             imageState = .idle
             return
         }
+        let expectedPacketId = packet.packetId
         guard let digest = Self.imageDigest(for: view, packet: packet) else {
             imageState = .unavailable(digest: "", reason: "Image view lacks a valid 64-character CAS SHA-256 digest.")
             return
@@ -407,6 +444,12 @@ final class UniversalReviewModel {
         imageState = .loading(digest: digest)
         do {
             let data = try await fetchArtifactData(digest: digest)
+            // Guard against stale async completion after switching packets/views.
+            guard activePacket?.packetId == expectedPacketId,
+                  let liveView = activeView,
+                  Self.imageDigest(for: liveView, packet: activePacket!) == digest else {
+                return
+            }
             guard let data else {
                 imageState = .unavailable(digest: digest, reason: "CAS blob \(digest.prefix(WorkbenchMetrics.shaPrefixLength))… unavailable from daemon or local store.")
                 return
@@ -417,6 +460,7 @@ final class UniversalReviewModel {
             }
             imageState = .loaded(digest: digest, width: decoded.width, height: decoded.height, data: data)
         } catch {
+            guard activePacket?.packetId == expectedPacketId else { return }
             imageState = .unavailable(digest: digest, reason: Self.formatError(error))
         }
     }
@@ -637,6 +681,8 @@ final class UniversalReviewModel {
                 return
             }
             pendingPatch = patch
+            pendingPatchParams = mergedParams
+            pendingCommitOperationId = "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())"
             pendingActionOp = patchOp ?? patch.opName
             showPatchSheet = true
         } catch {
@@ -650,12 +696,16 @@ final class UniversalReviewModel {
             setBanner("Original source path unavailable for CAS commit.", isError: true)
             return
         }
-        let mergedParams = stagedPatchParams.isEmpty ? nil : stagedPatchParams
+        // Submit the exact frozen parameter snapshot approved in dry-run preview,
+        // and reuse the same operationId across retries of this preview.
+        let frozenParams = pendingPatchParams
+        let operationId = pendingCommitOperationId ?? "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())"
+        pendingCommitOperationId = operationId
         do {
             let receipt = try await execute(
                 ReviewV2Request(
                     op: .patch,
-                    operationId: "ui_ptc_\(UUID().uuidString.prefix(12).lowercased())",
+                    operationId: operationId,
                     outputId: packet.outputId,
                     packetId: packet.packetId,
                     bladeId: packet.bladeId,
@@ -665,7 +715,7 @@ final class UniversalReviewModel {
                     confirm: true,
                     baseDigest: patch.baseDigest,
                     patchOp: pendingActionOp ?? patch.opName,
-                    patchParams: mergedParams,
+                    patchParams: frozenParams,
                     projectRoot: projectRootURL?.path
                 )
             )
@@ -675,6 +725,8 @@ final class UniversalReviewModel {
             }
             showPatchSheet = false
             pendingPatch = nil
+            pendingPatchParams = nil
+            pendingCommitOperationId = nil
             pendingActionOp = nil
             stagedPatchParams.removeAll()
             setBanner(receipt.message.isEmpty ? "Staged immutable CAS candidate patch (source untouched)." : receipt.message, isError: false)
@@ -682,6 +734,14 @@ final class UniversalReviewModel {
         } catch {
             setBanner("CAS commit failed: \(Self.formatError(error))", isError: true)
         }
+    }
+
+    func cancelPendingPatch() {
+        showPatchSheet = false
+        pendingPatch = nil
+        pendingPatchParams = nil
+        pendingCommitOperationId = nil
+        pendingActionOp = nil
     }
 
     func recordDecision(_ op: ReviewV2Op) async {
@@ -846,7 +906,9 @@ final class UniversalReviewModel {
         case .number(let n): return n.isFinite ? n : nil
         case .integer(let n): return Double(n)
         case .unsigned(let n): return Double(n)
-        case .string(let s): return Double(s)
+        case .string(let s):
+            guard let parsed = Double(s), parsed.isFinite else { return nil }
+            return parsed
         default: return nil
         }
     }
@@ -1293,8 +1355,10 @@ struct UniversalReviewView: View {
                         description: Text(reason)
                     )
                     .frame(maxWidth: .infinity, minHeight: WorkbenchMetrics.reviewCellPreviewHeight)
-                case .loaded(_, let width, let height, let data):
-                    if let decoded = UniversalReviewModel.decodeImageDimensions(from: data) {
+                case .loaded(let loadedDigest, let width, let height, let data):
+                    let activeDigest = UniversalReviewModel.imageDigest(for: view, packet: packet)
+                    if loadedDigest == activeDigest,
+                       let decoded = UniversalReviewModel.decodeImageDimensions(from: data) {
                         let imageCanvas = ZStack(alignment: .topLeading) {
                             Image(decorative: decoded.image, scale: 1.0)
                                 .resizable()
@@ -1452,16 +1516,14 @@ struct UniversalReviewView: View {
                     }
                 case "number":
                     let current = UniversalReviewModel.jsonDouble(value)
-                    if isEditable {
-                        let lo = field.min ?? 0
-                        let hi = field.max ?? max(lo + 100, current ?? 100)
+                    if isEditable, let range = UniversalReviewModel.safeSliderRange(min: field.min, max: field.max, current: current) {
                         HStack(spacing: WorkbenchMetrics.spaceXS) {
                             Slider(
                                 value: Binding(
-                                    get: { min(max(current ?? lo, lo), hi) },
+                                    get: { min(max(current ?? range.lowerBound, range.lowerBound), range.upperBound) },
                                     set: { _ = model.stageInspectorValue(.number($0), for: field) }
                                 ),
-                                in: lo...hi
+                                in: range
                             )
                             .frame(maxWidth: WorkbenchMetrics.diffSliderWidth)
                             Text(Self.formatNumber(current, unit: field.unit))
@@ -2162,7 +2224,7 @@ struct UniversalReviewView: View {
             }
             Spacer(minLength: 0)
             HStack {
-                Button("Cancel") { model.showPatchSheet = false }
+                Button("Cancel") { model.cancelPendingPatch() }
                     .buttonStyle(.bordered)
                 Spacer(minLength: 0)
                 Button("Commit to CAS Candidate") {
@@ -2247,9 +2309,16 @@ struct UniversalReviewView: View {
         }
     }
 
-    private static func formatNumber(_ value: Double?, unit: String?) -> String {
-        guard let value else { return "—" }
-        let formatted = value.rounded() == value ? String(Int(value)) : String(format: "%.2f", value)
+    static func formatNumber(_ value: Double?, unit: String?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let formatted: String
+        if let exactInt = Int(exactly: value) {
+            formatted = String(exactInt)
+        } else if value.rounded() == value && abs(value) >= 1e9 {
+            formatted = String(format: "%.6g", value)
+        } else {
+            formatted = String(format: "%.2f", value)
+        }
         if let unit, !unit.isEmpty {
             return "\(formatted) \(unit)"
         }

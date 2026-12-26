@@ -592,7 +592,7 @@ def _resolve_faber_core_archive(search_root: Path) -> Optional[str]:
         if Path(resolved).is_file():
             return resolved
     candidates: List[Path] = []
-    for root in (search_root, _ROOT):
+    for root in [search_root]:
         candidates.extend([
             root / ".build" / "plugins" / "outputs" / root.name.lower() / "FaberSpecRegistry" / "destination" / "RustCore" / "runtime-target" / "release" / "libfaber_host_bridge.a",
             root / "core" / "target" / "release" / "libfaber_host_bridge.a",
@@ -654,9 +654,10 @@ def _check_swift_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> List
     return checks
 
 
-def _check_rust_plugin_build(blade_dir: Path) -> Optional[Dict[str, Any]]:
+def _check_rust_plugin_build(blade_dir: Path, manifest: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     cargo_toml = blade_dir / "Cargo.toml"
-    if not cargo_toml.is_file():
+    cmd = (manifest.get("transport") or {}).get("command") or []
+    if not cargo_toml.is_file() or not cmd or not str(cmd[0]).startswith("./target/"):
         return None
     for flags in (["--release", "--offline"], ["--release"]):
         try:
@@ -765,7 +766,7 @@ def check_blade(blade_dir: Path, sample_path: Optional[Path] = None) -> Dict[str
             "exitCode": 0 if ok else 1,
         }
 
-    rust_build = _check_rust_plugin_build(blade_dir)
+    rust_build = _check_rust_plugin_build(blade_dir, manifest)
     if rust_build is not None:
         checks.append(rust_build)
         if rust_build["status"] == "FAIL":

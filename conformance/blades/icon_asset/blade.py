@@ -321,7 +321,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
         elif exit_code == 0:
             engine = "python-structural-fallback"
             exit_code = 3
-    elif _resolve_faber_cli() is None and exit_code == 0:
+    elif exit_code == 0:
         engine = "python-structural-fallback"
         exit_code = 3
     status = "PASS" if exit_code == 0 else ("SKIPPED" if exit_code == 3 else "FAIL")

@@ -110,8 +110,7 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
             "detail": f"Frame {w}x{h} is smaller than 16x16 minimum.",
         })
     base = params.get("baselinePath")
-    faber_bin = _find_faber_bin()
-    engine = "faber-png-header" if faber_bin is not None else "python-structural-fallback"
+    engine = "python-structural-fallback"
     if base:
         bp = is_safe_input_file(str(base))
         if bp and bp.is_file():
@@ -129,8 +128,6 @@ def handle_inspect(params: Dict[str, Any]) -> Dict[str, Any]:
                         "severity": "advisory",
                         "detail": detail,
                     })
-            else:
-                engine = "python-structural-fallback"
     try:
         from PIL import Image, ImageStat  # type: ignore
 
