@@ -158,6 +158,15 @@ enum PluginCommands {
             return errorOutput(code: "invalidManifest", message: "Missing blade.json at \(manifestURL.path).", json: json, exitCode: 1)
         }
 
+        // Verify source Merkle digest first (rejects escaping symlinks, FIFOs/sockets/devices, oversized bundles)
+        // before opening or validating blade.json so special files cannot block.
+        let sourceDigest: String
+        do {
+            sourceDigest = try BladeMerkleDigest.computeDirectoryDigest(directory: sourceDir)
+        } catch {
+            return errorOutput(code: "unsafeBundle", message: error.localizedDescription, json: json, exitCode: 1)
+        }
+
         // Validate schema via canonical sdk.py validate when available.
         if let script = sdkScriptURL() {
             let validation = runPythonScript(script, args: ["validate", manifestURL.path, "--json"])
@@ -171,6 +180,7 @@ enum PluginCommands {
             }
         }
 
+        // Verify source Merkle digest and manifest stay consistent before publishing.
         let manifest: BladeManifestV1
         do {
             let data = try Data(contentsOf: manifestURL)
@@ -181,14 +191,6 @@ enum PluginCommands {
 
         guard BladeMerkleDigest.isValidBladeID(manifest.id) else {
             return errorOutput(code: "invalidId", message: "Invalid or unsafe blade id '\(manifest.id)'.", json: json, exitCode: 1)
-        }
-
-        // Verify source Merkle digest first (rejects escaping symlinks, FIFOs/sockets/devices, oversized bundles).
-        let sourceDigest: String
-        do {
-            sourceDigest = try BladeMerkleDigest.computeDirectoryDigest(directory: sourceDir)
-        } catch {
-            return errorOutput(code: "unsafeBundle", message: error.localizedDescription, json: json, exitCode: 1)
         }
 
         let bladesDir = FaberEnvironment.current.bladesDir
@@ -223,6 +225,12 @@ enum PluginCommands {
                 let stagedDigest = try BladeMerkleDigest.computeDirectoryDigest(directory: stageURL)
                 guard stagedDigest == sourceDigest else {
                     return errorOutput(code: "unsafeBundle", message: "Source blade changed during install (Merkle mismatch).", json: json, exitCode: 1)
+                }
+                let stagedManifestURL = stageURL.appendingPathComponent("blade.json")
+                guard let stagedData = try? Data(contentsOf: stagedManifestURL),
+                      let stagedManifest = try? JSONDecoder().decode(BladeManifestV1.self, from: stagedData),
+                      stagedManifest.id == manifest.id else {
+                    return errorOutput(code: "unsafeBundle", message: "Staged blade.json identity changed during install.", json: json, exitCode: 1)
                 }
                 if destExists {
                     let swapRC = renameatx_np(AT_FDCWD, stageURL.path, AT_FDCWD, destURL.path, UInt32(RENAME_SWAP))
@@ -518,7 +526,21 @@ enum PluginCommands {
             var dirRemoved = false
             var removeError: String?
             let fm = FileManager.default
-            if fm.fileExists(atPath: destURL.path) {
+            var dstStat = stat()
+            if lstat(destURL.path, &dstStat) == 0 {
+                // Only delete a real non-symlink directory containing a blade.json whose manifest.id matches bladeId.
+                guard (dstStat.st_mode & S_IFMT) == S_IFDIR else {
+                    return errorOutput(code: "unsafePath", message: "Refusing to remove non-directory entry at '\(destURL.path)'.", json: json, exitCode: 1)
+                }
+                let installedManifestURL = destURL.appendingPathComponent("blade.json")
+                var manStat = stat()
+                guard lstat(installedManifestURL.path, &manStat) == 0,
+                      (manStat.st_mode & S_IFMT) == S_IFREG,
+                      let manData = try? Data(contentsOf: installedManifestURL),
+                      let installedManifest = try? JSONDecoder().decode(BladeManifestV1.self, from: manData),
+                      installedManifest.id == bladeId else {
+                    return errorOutput(code: "unsafePath", message: "Refusing to remove '\(destURL.path)': missing or mismatched blade.json identity.", json: json, exitCode: 1)
+                }
                 do {
                     try fm.removeItem(at: destURL)
                     dirRemoved = true

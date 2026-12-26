@@ -197,7 +197,7 @@
   "Sources/FaberCLI/PluginCommands.swift": {
     "reason": "CLI adapter for `faber plugin install|list|trust|untrust|remove` (Merkle pinning + daemon eviction via BladeTrustStore) and SDK conformance forwarding (`faber blade` alias).",
     "role": "adapter",
-    "sha256": "95241050e6fe97743c973ea806ff623d9258dc014faa2be1e09c7e427ff0d708"
+    "sha256": "bdd2e04107714e09164a2238c8f3bc706450998febf56f7604bc5a80311e9f27"
   },
   "Sources/FaberCLI/PreviewInputCommand.swift": {
     "reason": "Decodes RPC replies with the shared Rust-backed PreviewInputAck and emits explicit unverified dispatch receipts. Serializes refusals separately from unconfirmed sends without echoing input.",
