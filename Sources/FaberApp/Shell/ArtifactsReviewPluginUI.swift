@@ -1,6 +1,7 @@
 import FaberPluginHostUI
 import FaberProtocol
 import Foundation
+import Observation
 import SwiftUI
 
 /// First-party host-owned `FaberPlugin` descriptor for the Universal Artifact Reviewer (`⌘5`).
@@ -53,10 +54,84 @@ struct ArtifactsReviewPlugin: FaberPlugin {
     }
 }
 
-/// Host-owned thin `FaberPluginUI` wrapper around `UniversalReviewView` so `Artifacts` (`⌘5`)
-/// mounts dynamically through `FaberPluginUIRegistry` without modifying `UniversalReviewView.swift`.
+/// Shared observable model container owned by `ArtifactsReviewPluginUI` so the `⌘5` left sidebar
+/// packet list and center review stage operate on one `UniversalReviewModel` and reset cleanly
+/// whenever the host project URL changes.
+@Observable
 @MainActor
-final class ArtifactsReviewPluginUI: FaberPluginUI {
+final class UniversalReviewModelStore {
+    private let transportProvider: () -> any FaberReviewV2Transport
+    private let projectURLProvider: () -> URL?
+    private let fallbackProvider: (any FaberReviewFallbackProviding)?
+    private let errorMirror: (any FaberGUIErrorMirroring)?
+
+    private(set) var projectKey: String
+    private(set) var model: UniversalReviewModel
+
+    init(
+        transportProvider: @escaping () -> any FaberReviewV2Transport,
+        projectURLProvider: @escaping () -> URL?,
+        fallbackProvider: (any FaberReviewFallbackProviding)?,
+        errorMirror: (any FaberGUIErrorMirroring)?
+    ) {
+        self.transportProvider = transportProvider
+        self.projectURLProvider = projectURLProvider
+        self.fallbackProvider = fallbackProvider
+        self.errorMirror = errorMirror
+        let initialURL = projectURLProvider()
+        self.projectKey = Self.key(for: initialURL)
+        self.model = UniversalReviewModel(
+            transport: transportProvider(),
+            projectRootURL: initialURL,
+            errorStateStore: errorMirror,
+            fallbackProvider: fallbackProvider
+        )
+    }
+
+    @discardableResult
+    func syncProjectIfNeeded(explicitProjectURL: URL? = nil, useExplicit: Bool = false) -> UniversalReviewModel {
+        let projectURL = useExplicit ? explicitProjectURL : projectURLProvider()
+        let nextKey = Self.key(for: projectURL)
+        if nextKey != projectKey {
+            projectKey = nextKey
+            model = UniversalReviewModel(
+                transport: transportProvider(),
+                projectRootURL: projectURL,
+                errorStateStore: errorMirror,
+                fallbackProvider: fallbackProvider
+            )
+        }
+        return model
+    }
+
+    private static func key(for url: URL?) -> String {
+        url?.standardizedFileURL.path ?? "<no-project>"
+    }
+}
+
+private struct ArtifactsReviewSidebarHost: View {
+    let store: UniversalReviewModelStore
+
+    var body: some View {
+        UniversalReviewSidebarView(model: store.model)
+            .id(store.projectKey)
+    }
+}
+
+private struct ArtifactsReviewStageHost: View {
+    let store: UniversalReviewModelStore
+
+    var body: some View {
+        UniversalReviewView(model: store.model, showsPacketPicker: false)
+            .id(store.projectKey)
+    }
+}
+
+/// Host-owned thin `FaberPluginUI` wrapper around `UniversalReviewView` so `Artifacts` (`⌘5`)
+/// mounts dynamically through `FaberPluginUIRegistry` with a shared sidebar packet list and
+/// zero `FaberDaemonCore` / `FaberRuntime` imports.
+@MainActor
+final class ArtifactsReviewPluginUI: FaberPluginUI, ProjectSyncPlugin {
     let plugin: any FaberPlugin
     let lensID: String = ArtifactsReviewPlugin.lensID
     let displayName: String = "Artifacts"
@@ -64,13 +139,7 @@ final class ArtifactsReviewPluginUI: FaberPluginUI {
     let placement: FaberPluginPlacement = .secondaryTool
     let shortcutHint: Character? = "5"
     let showsStageHeaderBar: Bool = false
-
-    private let transportProvider: () -> any FaberReviewV2Transport
-    private let projectURLProvider: () -> URL?
-    private let fallbackProvider: (any FaberReviewFallbackProviding)?
-    private let errorMirror: (any FaberGUIErrorMirroring)?
-    private let hostSidebarProvider: () -> AnyView
-    private let hostInspectorProvider: () -> AnyView
+    let modelStore: UniversalReviewModelStore
 
     init(
         transportProvider: @escaping () -> any FaberReviewV2Transport,
@@ -81,12 +150,14 @@ final class ArtifactsReviewPluginUI: FaberPluginUI {
         hostInspectorProvider: @escaping () -> AnyView
     ) {
         self.plugin = ArtifactsReviewPlugin()
-        self.transportProvider = transportProvider
-        self.projectURLProvider = projectURLProvider
-        self.fallbackProvider = fallbackProvider
-        self.errorMirror = errorMirror
-        self.hostSidebarProvider = hostSidebarProvider
-        self.hostInspectorProvider = hostInspectorProvider
+        self.modelStore = UniversalReviewModelStore(
+            transportProvider: transportProvider,
+            projectURLProvider: projectURLProvider,
+            fallbackProvider: fallbackProvider,
+            errorMirror: errorMirror
+        )
+        _ = hostSidebarProvider
+        _ = hostInspectorProvider
     }
 
     convenience init(
@@ -104,22 +175,42 @@ final class ArtifactsReviewPluginUI: FaberPluginUI {
         )
     }
 
+    func applyStartupPolicy(
+        hasProject: Bool,
+        restoredPendingUpdate: Bool,
+        projectName: String,
+        bundleIdentifier: String?,
+        projectURL: URL?
+    ) {
+        if hasProject {
+            modelStore.syncProjectIfNeeded(explicitProjectURL: projectURL, useExplicit: true)
+        } else {
+            modelStore.syncProjectIfNeeded()
+        }
+    }
+
+    func syncFromHostProject(
+        name: String,
+        bundleIdentifier: String?,
+        projectURL: URL?,
+        forceReload: Bool
+    ) {
+        modelStore.syncProjectIfNeeded(explicitProjectURL: projectURL, useExplicit: true)
+    }
+
     func makeSidebarView() -> AnyView {
-        AnyView(EmptyView())
+        modelStore.syncProjectIfNeeded()
+        return AnyView(
+            ArtifactsReviewSidebarHost(store: modelStore)
+                .id(modelStore.projectKey)
+        )
     }
 
     func makeStageView() -> AnyView {
-        let projectURL = projectURLProvider()
+        modelStore.syncProjectIfNeeded()
         return AnyView(
-            UniversalReviewView(
-                transport: transportProvider(),
-                projectRootURL: projectURL,
-                fallbackProvider: fallbackProvider,
-                errorMirror: errorMirror
-            )
-            // Recreate UniversalReviewView when switching projects so @State model never
-            // retains the previous repository root URL for subsequent scar promotions.
-            .id(projectURL?.standardizedFileURL.path ?? "<no-project>")
+            ArtifactsReviewStageHost(store: modelStore)
+                .id(modelStore.projectKey)
         )
     }
 

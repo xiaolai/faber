@@ -1087,26 +1087,160 @@ final class UniversalReviewModel {
     }
 }
 
+/// Native left-sidebar packet list for the Artifacts lens (`⌘5`), bound directly to the
+/// shared `UniversalReviewModel` owned by `ArtifactsReviewPluginUI`.
+struct UniversalReviewSidebarView: View {
+    @Bindable var model: UniversalReviewModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Text("Artifacts")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                Spacer(minLength: 0)
+                Text("\(model.packets.count)")
+                    .font(.caption2.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, WorkbenchMetrics.badgeHorizontalPadding)
+                    .padding(.vertical, WorkbenchMetrics.badgeVerticalPadding)
+                    .background(
+                        Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                        in: Capsule()
+                    )
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceSM)
+
+            Divider()
+
+            if model.packets.isEmpty {
+                VStack(spacing: WorkbenchMetrics.spaceSM) {
+                    Spacer(minLength: 0)
+                    Image(systemName: "doc.viewfinder")
+                        .font(.title2)
+                        .foregroundStyle(.tertiary)
+                    Text("No Artifacts")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text("Open a file or bundle to start reviewing.")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        model.isShowingImporter = true
+                    } label: {
+                        Label("Open…", systemImage: "doc.badge.plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    Spacer(minLength: 0)
+                }
+                .padding(WorkbenchMetrics.spaceLG)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                        ForEach(model.packets, id: \.packetId) { packet in
+                            let isSelected = model.activePacket?.packetId == packet.packetId
+                            Button {
+                                Task { await model.selectPacket(packet) }
+                            } label: {
+                                HStack(spacing: WorkbenchMetrics.spaceSM) {
+                                    Image(systemName: model.symbolName(for: packet.bladeId))
+                                        .font(.callout)
+                                        .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                        .frame(width: WorkbenchMetrics.targetIconWidth)
+                                    VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXXS) {
+                                        Text(packet.sourceTitle ?? model.bladeDisplayName(for: packet.bladeId))
+                                            .font(.callout.weight(isSelected ? .semibold : .regular))
+                                            .foregroundStyle(.primary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                        Text("\(model.bladeDisplayName(for: packet.bladeId)) · R\(packet.round)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: WorkbenchMetrics.spaceXXS)
+                                    statusDot(model.checkStatus(for: packet))
+                                }
+                                .padding(.horizontal, WorkbenchMetrics.spaceSM)
+                                .padding(.vertical, WorkbenchMetrics.spaceSMTight)
+                                .background(
+                                    isSelected ? Color.accentColor.opacity(WorkbenchMetrics.selectionFillOpacity) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                )
+                                .overlay {
+                                    if isSelected {
+                                        RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM)
+                                            .strokeBorder(
+                                                Color.accentColor.opacity(WorkbenchMetrics.selectionBorderOpacity),
+                                                lineWidth: WorkbenchMetrics.borderWidth
+                                            )
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Inspect \(packet.sourceTitle ?? packet.packetId)")
+                        }
+                    }
+                    .padding(WorkbenchMetrics.spaceSM)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            Divider()
+
+            HStack(spacing: WorkbenchMetrics.spaceXS) {
+                Circle()
+                    .fill(model.engineSource.dotColor)
+                    .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+                Text("\(model.blades.count) \(model.blades.count == 1 ? "blade" : "blades") registered")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, WorkbenchMetrics.spaceMD)
+            .padding(.vertical, WorkbenchMetrics.spaceSM)
+        }
+    }
+
+    private func statusDot(_ status: ReviewCheckStatus) -> some View {
+        Circle()
+            .fill(status == .pass ? Color.green : (status == .fail ? Color.red : Color.orange))
+            .frame(width: WorkbenchMetrics.statusDotSize, height: WorkbenchMetrics.statusDotSize)
+    }
+}
+
 /// Pure declarative SwiftUI renderer for live `review-view.v1` Universal Artifact Reviewer packets
 /// backed by `review.v2` RPCs. Zero hardcoded fixtures, zero direct engine imports.
 struct UniversalReviewView: View {
     @Environment(\.displayScale) private var displayScale
-    @State private var model: UniversalReviewModel
+    @Bindable var model: UniversalReviewModel
+    var showsPacketPicker: Bool = true
+
+    init(model: UniversalReviewModel, showsPacketPicker: Bool = true) {
+        self.model = model
+        self.showsPacketPicker = showsPacketPicker
+    }
 
     init(
         transport: any FaberReviewV2Transport,
         projectRootURL: URL? = nil,
         fallbackProvider: (any FaberReviewFallbackProviding)? = nil,
-        errorMirror: (any FaberGUIErrorMirroring)? = nil
+        errorMirror: (any FaberGUIErrorMirroring)? = nil,
+        showsPacketPicker: Bool = true
     ) {
-        _model = State(
-            initialValue: UniversalReviewModel(
-                transport: transport,
-                projectRootURL: projectRootURL,
-                errorStateStore: errorMirror,
-                fallbackProvider: fallbackProvider
-            )
+        self.model = UniversalReviewModel(
+            transport: transport,
+            projectRootURL: projectRootURL,
+            errorStateStore: errorMirror,
+            fallbackProvider: fallbackProvider
         )
+        self.showsPacketPicker = showsPacketPicker
     }
 
     var body: some View {
@@ -1116,8 +1250,10 @@ struct UniversalReviewView: View {
             if model.packets.isEmpty {
                 emptyStateView
             } else {
-                packetPickerBar
-                Divider()
+                if showsPacketPicker {
+                    packetPickerBar
+                    Divider()
+                }
                 ScrollView(.vertical) {
                     if let packet = model.activePacket {
                         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceLG) {

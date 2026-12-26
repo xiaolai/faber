@@ -78,6 +78,7 @@ public protocol BladeSandboxRunner: Sendable {
 public struct SeatbeltSandboxRunner: BladeSandboxRunner {
     public static let sandboxExecPath = "/usr/bin/sandbox-exec"
     private static let defaultSearchPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    static let applePythonShimPaths: Set<String> = ["/usr/bin/python3"]
 
     public init() {}
 
@@ -134,26 +135,52 @@ public struct SeatbeltSandboxRunner: BladeSandboxRunner {
     }
 
     public static func resolveExecutable(_ raw: String, searchPath: String? = nil) throws -> String {
+        try resolveExecutable(
+            raw,
+            searchPath: searchPath,
+            environmentPath: ProcessInfo.processInfo.environment["PATH"],
+            fallbackSearchPath: defaultSearchPath,
+            shimPaths: applePythonShimPaths
+        )
+    }
+
+    static func resolveExecutable(
+        _ raw: String,
+        searchPath: String? = nil,
+        environmentPath: String?,
+        fallbackSearchPath: String = defaultSearchPath,
+        shimPaths: Set<String> = applePythonShimPaths
+    ) throws -> String {
         let fm = FileManager.default
         let candidates: [String]
+        let preferNonShimPython = (raw == "python3")
         if raw.contains("/") {
             candidates = [raw]
         } else {
-            let envPath = ProcessInfo.processInfo.environment["PATH"]
-            let pathList = [searchPath, envPath, defaultSearchPath]
+            var seenDirs: Set<String> = []
+            let pathList = [searchPath, environmentPath, fallbackSearchPath]
                 .compactMap { $0 }
                 .joined(separator: ":")
                 .split(separator: ":")
                 .map(String.init)
+                .filter { !$0.isEmpty && seenDirs.insert($0).inserted }
             candidates = pathList.map { dir in
                 dir.hasSuffix("/") ? "\(dir)\(raw)" : "\(dir)/\(raw)"
             }
         }
+        var firstShimMatch: String?
         for candidate in candidates where fm.isExecutableFile(atPath: candidate) {
-            if let real = BladeMerkleDigest.realPath(of: candidate) {
-                return real
+            let resolved = BladeMerkleDigest.realPath(of: candidate) ?? candidate
+            if preferNonShimPython && (shimPaths.contains(candidate) || shimPaths.contains(resolved)) {
+                if firstShimMatch == nil {
+                    firstShimMatch = resolved
+                }
+                continue
             }
-            return candidate
+            return resolved
+        }
+        if let firstShimMatch {
+            return firstShimMatch
         }
         throw BladeSandboxError.executableNotFound(raw)
     }

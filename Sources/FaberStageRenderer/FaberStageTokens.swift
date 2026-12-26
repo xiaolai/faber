@@ -34,6 +34,9 @@ public enum FaberStageTokens {
     public static let focusedMaxWidth: CGFloat = 760
     public static let defaultWindowWidth: CGFloat = 1120
     public static let defaultWindowHeight: CGFloat = 720
+    public static let embeddedPreviewMinWidth: CGFloat = defaultWindowWidth
+    public static let metricCardMinWidth: CGFloat = 148
+    public static let metricValueMinScaleFactor: CGFloat = 0.72
     public static let controlMinHeight: CGFloat = 28
 
     // Icon & badge sizing

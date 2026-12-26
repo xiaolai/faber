@@ -374,34 +374,50 @@ private struct StageStudioHeaderBar: View {
             VStack(alignment: .leading, spacing: FaberStageTokens.zero) {
                 Text(viewModel.activeVariant?.resolvedLabel(for: viewModel.activeLocale) ?? "No Variant")
                     .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Text(viewModel.activeVariant?.resolvedSummary(for: viewModel.activeLocale) ?? "Load a stage.mock.v1 document to preview.")
                     .font(.system(size: FaberStageTokens.fontCaption))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
             }
+            .layoutPriority(1)
             Spacer(minLength: FaberStageTokens.spaceSM)
-            Button("Open Mock JSON…", systemImage: "doc.badge.plus") {
-                viewModel.isShowingMockImporter = true
+            HStack(spacing: FaberStageTokens.spaceXS) {
+                Button("Open Mock JSON…", systemImage: "doc.badge.plus") {
+                    viewModel.isShowingMockImporter = true
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                Button("Reload Demo", systemImage: "arrow.clockwise") {
+                    viewModel.resetToDemo()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                Button(viewModel.showExportPreview ? "Show Mock" : "Preview Code", systemImage: viewModel.showExportPreview ? "rectangle.on.rectangle" : "chevron.left.forwardslash.chevron.right") {
+                    viewModel.showExportPreview.toggle()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                Button("Copy SwiftUI", systemImage: "doc.on.doc") {
+                    viewModel.copyExportedSwiftUI()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!viewModel.exportPreview.ok)
+                Button("Export SwiftUI…", systemImage: "square.and.arrow.up") {
+                    isExportingSwiftFile = true
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .fixedSize(horizontal: true, vertical: false)
+                .disabled(!viewModel.exportPreview.ok)
             }
-            .buttonStyle(.bordered)
-            Button("Reload Demo", systemImage: "arrow.clockwise") {
-                viewModel.resetToDemo()
-            }
-            .buttonStyle(.bordered)
-            Button(viewModel.showExportPreview ? "Show Mock" : "Preview Code", systemImage: viewModel.showExportPreview ? "rectangle.on.rectangle" : "chevron.left.forwardslash.chevron.right") {
-                viewModel.showExportPreview.toggle()
-            }
-            .buttonStyle(.bordered)
-            Button("Copy SwiftUI", systemImage: "doc.on.doc") {
-                viewModel.copyExportedSwiftUI()
-            }
-            .buttonStyle(.bordered)
-            .disabled(!viewModel.exportPreview.ok)
-            Button("Export SwiftUI…", systemImage: "square.and.arrow.up") {
-                isExportingSwiftFile = true
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(!viewModel.exportPreview.ok)
         }
         .padding(.horizontal, FaberStageTokens.spaceLG)
         .padding(.vertical, FaberStageTokens.spaceSM)
@@ -435,6 +451,29 @@ private struct StageStudioHeaderBar: View {
     }
 }
 
+public enum StageStudioLayout {
+    public static func minimumPreviewWidth(for variant: StageVariant) -> CGFloat? {
+        if variant.root.kind == .navigationSplit || containsFloatingInspector(variant.root) {
+            return FaberStageTokens.embeddedPreviewMinWidth
+        }
+        return nil
+    }
+
+    public static func effectivePreviewWidth(for variant: StageVariant, availableWidth: CGFloat) -> CGFloat {
+        guard let minimum = minimumPreviewWidth(for: variant) else {
+            return max(availableWidth, FaberStageTokens.zero)
+        }
+        return max(availableWidth, minimum)
+    }
+
+    private static func containsFloatingInspector(_ node: StageNode) -> Bool {
+        if node.kind == .card && node.spacing == "glass" {
+            return true
+        }
+        return (node.children ?? []).contains(where: containsFloatingInspector)
+    }
+}
+
 private struct StageStudioStageView: View {
     @Bindable var viewModel: StageStudioViewModel
 
@@ -452,14 +491,26 @@ private struct StageStudioStageView: View {
                 }
             }
         } else if let variant = viewModel.activeVariant {
-            FaberStageSwiftUIRenderer(
-                document: viewModel.document,
-                variant: variant,
-                theme: viewModel.activeTheme,
-                locale: viewModel.activeLocale,
-                liveControls: true
-            )
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            GeometryReader { proxy in
+                let minWidth = StageStudioLayout.minimumPreviewWidth(for: variant)
+                let preview = FaberStageSwiftUIRenderer(
+                    document: viewModel.document,
+                    variant: variant,
+                    theme: viewModel.activeTheme,
+                    locale: viewModel.activeLocale,
+                    liveControls: true
+                )
+                if let minWidth, proxy.size.width < minWidth {
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        preview
+                            .frame(width: minWidth, height: max(proxy.size.height, FaberStageTokens.zero))
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    preview
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         } else {
             ContentUnavailableView(
                 "No Stage Variants",

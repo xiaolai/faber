@@ -695,4 +695,160 @@ struct UniversalReviewerV2Tests {
             #expect(error.localizedDescription.contains("escapes bundle root"))
         }
     }
+
+    @Test("ReviewV2Engine runPatch handles .icon directory bundles cleanly with dry-run preview, manifest checks, and CAS commit")
+    func iconDirectoryBundlePatchPreviewAndCommit() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
+        let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: BladeRegistry(pool: pool))
+
+        // Build a valid minimal .icon directory bundle with 1x1 PNG asset.
+        let iconBundle = dir.appendingPathComponent("Claviger.icon", isDirectory: true)
+        let assetsDir = iconBundle.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        let pngBase64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        let pngData = try #require(Data(base64Encoded: pngBase64))
+        let pngURL = assetsDir.appendingPathComponent("fg.png")
+        try pngData.write(to: pngURL)
+
+        let iconJSONURL = iconBundle.appendingPathComponent("icon.json")
+        let iconJSON = """
+        {
+          "fill": { "solid": "extended-srgb:0.10000,0.20000,0.30000,1.00000" },
+          "groups": [
+            {
+              "name": "foreground",
+              "specular": false,
+              "shadow": { "kind": "none", "opacity": 0.0 },
+              "translucency": { "enabled": false, "value": 0.0 },
+              "layers": [
+                {
+                  "image-name": "fg.png",
+                  "name": "fg",
+                  "glass": false,
+                  "position": { "scale": 0.90, "translation-in-points": [0, 0] }
+                }
+              ]
+            }
+          ],
+          "supported-platforms": {
+            "circles": ["watchOS"],
+            "squares": "shared"
+          }
+        }
+        """
+        try iconJSON.write(to: iconJSONURL, atomically: true, encoding: .utf8)
+        let iconJSONBytes = try Data(contentsOf: iconJSONURL)
+        let iconJSONDigest = ArtifactStore.sha256(iconJSONBytes)
+
+        // 1. Open .icon directory bundle packet.
+        let opened = engine.run(ReviewV2Request(op: .open, path: iconBundle.path))
+        #expect(opened.ok, "\(opened.message)")
+        let pkt = try #require(opened.packet)
+        #expect(pkt.bladeId == "faber.icon-asset")
+        #expect(pkt.derivedArtifacts.contains { $0.role == "bundle_manifest" })
+
+        // 2. Dry-run Patch Preview passing the packet's bundle manifest digest succeeds and targets icon.json!
+        let dryPatch = engine.run(ReviewV2Request(
+            op: .patchPreview,
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: true,
+            confirm: false,
+            baseDigest: pkt.sourceRef.digest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+        ))
+        #expect(dryPatch.ok, "\(dryPatch.message)")
+        let preview = try #require(dryPatch.patch)
+        #expect(preview.dryRun == true)
+        #expect(preview.committed == false)
+        #expect(preview.mutatedSource == false)
+        #expect(preview.baseDigest == iconJSONDigest)
+        #expect(try Data(contentsOf: iconJSONURL) == iconJSONBytes)
+
+        // 3. Stale baseDigest fails closed with conflict.
+        let stale = engine.run(ReviewV2Request(
+            op: .patch,
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: false,
+            confirm: true,
+            baseDigest: String(repeating: "0", count: 64),
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+        ))
+        #expect(!stale.ok && stale.code == "conflict")
+
+        // 4. Explicit commit stores verified candidate icon.json bytes in CAS without mutating source bundle.
+        let commit = engine.run(ReviewV2Request(
+            op: .patch,
+            operationId: "op_icon_bundle_1",
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: false,
+            confirm: true,
+            baseDigest: preview.baseDigest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.82)]
+        ))
+        #expect(commit.ok, "\(commit.message)")
+        #expect(commit.patch?.committed == true)
+        #expect(commit.patch?.mutatedSource == false)
+        let candidateDigest = try #require(commit.patch?.candidateDigest)
+        let casData = try artifacts.read(candidateDigest)
+        let casText = String(decoding: casData, as: UTF8.self)
+        #expect(casText.contains("0.82"))
+        #expect(try Data(contentsOf: iconJSONURL) == iconJSONBytes)
+
+        // 5. Mutating a sibling asset inside the .icon bundle invalidates manifest integrity and fails closed.
+        var tamperedPNG = pngData
+        tamperedPNG.append(0x00)
+        try tamperedPNG.write(to: pngURL)
+        let tampered = engine.run(ReviewV2Request(
+            op: .patchPreview,
+            outputId: pkt.outputId,
+            packetId: pkt.packetId,
+            revisionId: pkt.revisionId,
+            bladeId: pkt.bladeId,
+            path: iconBundle.path,
+            dryRun: true,
+            confirm: false,
+            baseDigest: pkt.sourceRef.digest,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
+        ))
+        #expect(!tampered.ok && tampered.code == "conflict")
+
+        // 6. Symlinked icon.json inside a .icon bundle is rejected fail-closed with denied.
+        let symBundle = dir.appendingPathComponent("Symlink.icon", isDirectory: true)
+        try FileManager.default.createDirectory(at: symBundle, withIntermediateDirectories: true)
+        let outsideJSON = dir.appendingPathComponent("outside-icon.json")
+        try iconJSON.write(to: outsideJSON, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symBundle.appendingPathComponent("icon.json"), withDestinationURL: outsideJSON)
+        let symPatch = engine.run(ReviewV2Request(
+            op: .patchPreview,
+            bladeId: "faber.icon-asset",
+            path: symBundle.path,
+            dryRun: true,
+            confirm: false,
+            patchOp: "icon.set-scale",
+            patchParams: ["layerName": .string("fg"), "scale": .number(0.80)]
+        ))
+        #expect(!symPatch.ok && symPatch.code == "denied")
+    }
 }

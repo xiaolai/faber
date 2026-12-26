@@ -271,19 +271,23 @@ public struct FaberStageSwiftUIRenderer: View {
 
     private func renderDetail(_ node: StageNode) -> some View {
         let children = node.children ?? []
-        return VStack(alignment: .leading, spacing: FaberStageTokens.spaceLG) {
+        let content = VStack(alignment: .leading, spacing: FaberStageTokens.spaceLG) {
             if let title = node.resolvedTitle(for: locale), !title.isEmpty {
                 HStack(alignment: .firstTextBaseline, spacing: FaberStageTokens.spaceMD) {
                     VStack(alignment: .leading, spacing: FaberStageTokens.spaceXXS) {
                         Text(title)
                             .font(.system(size: FaberStageTokens.fontHeroTitle, weight: .bold))
                             .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         if let subtitle = node.resolvedSubtitle(for: locale), !subtitle.isEmpty {
                             Text(subtitle)
                                 .font(.system(size: FaberStageTokens.fontSubheadline))
                                 .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .layoutPriority(1)
                     Spacer(minLength: FaberStageTokens.spaceSM)
                     if let tag = node.resolvedValue(for: locale), !tag.isEmpty {
                         pillBadge(text: tag, symbol: node.symbol ?? "sparkles", tone: node.tone ?? .accent)
@@ -296,7 +300,19 @@ public struct FaberStageSwiftUIRenderer: View {
             Spacer(minLength: FaberStageTokens.zero)
         }
         .padding(FaberStageTokens.spaceXL)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+
+        return Group {
+            if liveControls {
+                ScrollView(.vertical, showsIndicators: false) {
+                    content
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                content
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
     }
 
     private func renderInspector(_ node: StageNode) -> some View {
@@ -551,6 +567,16 @@ public struct FaberStageSwiftUIRenderer: View {
 
     private func renderMetric(_ node: StageNode) -> some View {
         let tint = toneColor(node.tone)
+        let valueText = Text(node.resolvedValue(for: locale) ?? "")
+            .font(.system(size: FaberStageTokens.fontMetricValue, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+            .minimumScaleFactor(FaberStageTokens.metricValueMinScaleFactor)
+            .layoutPriority(1)
+        let deltaText = node.delta.flatMap { delta -> Text? in
+            delta.isEmpty ? nil : Text(delta)
+        }
         return VStack(alignment: .leading, spacing: FaberStageTokens.spaceXS) {
             HStack(spacing: FaberStageTokens.spaceXS) {
                 Image(systemName: node.symbol ?? "chart.bar.fill")
@@ -561,20 +587,29 @@ public struct FaberStageSwiftUIRenderer: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline, spacing: FaberStageTokens.spaceSM) {
-                Text(node.resolvedValue(for: locale) ?? "")
-                    .font(.system(size: FaberStageTokens.fontMetricValue, weight: .bold))
+            if let deltaText {
+                let deltaBadge = deltaText
+                    .font(.system(size: FaberStageTokens.fontCaption, weight: .semibold))
                     .monospacedDigit()
-                    .foregroundStyle(.primary)
-                if let delta = node.delta, !delta.isEmpty {
-                    Text(delta)
-                        .font(.system(size: FaberStageTokens.fontCaption, weight: .semibold))
-                        .monospacedDigit()
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, FaberStageTokens.spaceXS)
-                        .padding(.vertical, FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth)
-                        .background(tint.opacity(FaberStageTokens.badgeFillOpacity), in: Capsule())
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .padding(.horizontal, FaberStageTokens.spaceXS)
+                    .padding(.vertical, FaberStageTokens.hairlineWidth + FaberStageTokens.strokeWidth)
+                    .background(tint.opacity(FaberStageTokens.badgeFillOpacity), in: Capsule())
+                    .fixedSize(horizontal: true, vertical: false)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: FaberStageTokens.spaceSM) {
+                        valueText
+                            .fixedSize(horizontal: true, vertical: false)
+                        deltaBadge
+                    }
+                    VStack(alignment: .leading, spacing: FaberStageTokens.spaceXXS) {
+                        valueText
+                        deltaBadge
+                    }
                 }
+            } else {
+                valueText
             }
             if let subtitle = node.resolvedSubtitle(for: locale), !subtitle.isEmpty {
                 Text(subtitle)
@@ -584,7 +619,7 @@ public struct FaberStageSwiftUIRenderer: View {
             }
         }
         .padding(FaberStageTokens.spaceMD)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: FaberStageTokens.metricCardMinWidth, maxWidth: .infinity, alignment: .leading)
         .modifier(ControlSurfaceModifier(radius: FaberStageTokens.radiusMD))
     }
 
@@ -783,7 +818,8 @@ public struct FaberStageSwiftUIRenderer: View {
 
     private func renderBanner(_ node: StageNode) -> some View {
         let tint = toneColor(node.tone)
-        return HStack(alignment: .center, spacing: FaberStageTokens.spaceMD) {
+        let children = node.children ?? []
+        let headerBlock = HStack(alignment: .top, spacing: FaberStageTokens.spaceMD) {
             Image(systemName: node.symbol ?? "info.circle.fill")
                 .font(.system(size: FaberStageTokens.symbolLarge, weight: .semibold))
                 .foregroundStyle(tint)
@@ -791,15 +827,39 @@ public struct FaberStageSwiftUIRenderer: View {
                 Text(node.resolvedTitle(for: locale) ?? "")
                     .font(.system(size: FaberStageTokens.fontCardTitle, weight: .semibold))
                     .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let subtitle = node.resolvedSubtitle(for: locale), !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.system(size: FaberStageTokens.fontSubheadline))
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: FaberStageTokens.spaceSM)
-            ForEach(node.children ?? []) { child in
-                renderNode(child)
+            .layoutPriority(1)
+        }
+        return Group {
+            if children.isEmpty {
+                headerBlock
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: FaberStageTokens.spaceMD) {
+                        headerBlock
+                        Spacer(minLength: FaberStageTokens.spaceSM)
+                        ForEach(children) { child in
+                            renderNode(child)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: FaberStageTokens.spaceSM) {
+                        headerBlock
+                        HStack(spacing: FaberStageTokens.spaceSM) {
+                            ForEach(children) { child in
+                                renderNode(child)
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                    }
+                }
             }
         }
         .padding(FaberStageTokens.spaceMD)
@@ -830,6 +890,7 @@ public struct FaberStageSwiftUIRenderer: View {
         .padding(.horizontal, FaberStageTokens.spaceSM)
         .padding(.vertical, FaberStageTokens.spaceXXS)
         .background(tint.opacity(FaberStageTokens.badgeFillOpacity), in: Capsule())
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var strokeOpacity: Double {

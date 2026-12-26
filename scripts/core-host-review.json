@@ -17,7 +17,7 @@
   "Sources/FaberApp/Shell/ArtifactsReviewPluginUI.swift": {
     "reason": "Host-owned thin FaberPluginUI wrapper mounting UniversalReviewView dynamically as the Cmd+5 Artifacts tool plugin (Wave D2, #3291).",
     "role": "adapter",
-    "sha256": "8aa0648f52dfb2623fa7cff9b114a9bb80c1628060bd5118a8027b89f0b3863c"
+    "sha256": "feff912f1907bfcb81ee63559e03a4d2b7d3c64b7e1f8fc750cff5c41e705416"
   },
   "Sources/FaberApp/Shell/FaberAppShellState.swift": {
     "reason": "Host-owned observable workspace/lens navigation state and registry-driven Tools menu resolver extracted from FaberPluginUICraft (Wave D2, #3291).",
@@ -47,7 +47,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Decoupled pure SwiftUI Tier-1 review-view.v1 renderer (zero FaberDaemonCore/FaberRuntime imports) with CAS-backed image surface + normalized overlays, all-8-kind inspectorSchema renderer, dry-run-first actions bar with destructive confirm alert, and filterable findings[] panel (Wave C, #3290).",
     "role": "presentation",
-    "sha256": "89d13f6bc1e299f178fb3ca13a4e8161849a2e814f3e4c3f593b88f733169236"
+    "sha256": "84404e3d9e931a9e73b982acb25ffef6ab388990dbaed218a6e49e2f6ece9984"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -457,7 +457,7 @@
   "Sources/FaberDaemonCore/BladeSandboxRunner.swift": {
     "reason": "Protocol-wrapped macOS Seatbelt (`/usr/bin/sandbox-exec`) runner with host-side executable resolution, SBPL escaping, read-only packet mailbox staging, explicit built-in allowlists, and conditional read-only /Applications/Xcode.app/Contents/Developer/usr/lib grant (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "306c6c344bc6998d372acd18a579b9992cf74b20f7cc0ca23127e5c0cfded424"
+    "sha256": "9d3645737ec32a64efec582bdd722571da487c2fbf427dc4aeaeb475ef8b5832"
   },
   "Sources/FaberDaemonCore/BladeTrustStore.swift": {
     "reason": "Deterministic Merkle directory SHA-256 digester (`merkle-v1:<hex64>`, skips __pycache__/.DS_Store, rejects escaping symlinks and special files) and atomic locked 0600 trust store.",
@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "018583b395230fcb5bfca2106094093168b95d21f0026d447ca4e797b20602d9"
+    "sha256": "6b909c1a2a8ed1b0d8634ba449fe6587a729a49ba917f6b5b4ba9c47e0bd7acd"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -2152,17 +2152,17 @@
   "Sources/FaberStageRenderer/FaberStageSwiftUIRenderer.swift": {
     "reason": "Pure declarative macOS 26/27 SwiftUI renderer for all 22 stage.mock.v1 native control kinds.",
     "role": "presentation",
-    "sha256": "743de6cbe1bead3a1b91b26c64f4d5db14409fc1fb609ee5393eae95e56278e7"
+    "sha256": "94b6515b3bbdf3ad2397546f91d4d7f47d75c7a7d2b4251821278d89afd834b7"
   },
   "Sources/FaberStageRenderer/FaberStageTokens.swift": {
     "reason": "Centralized layout, radius, typography, and opacity design tokens for FaberStage.",
     "role": "presentation",
-    "sha256": "b77a3796a301f1184f4b5a8aabf0da87a1d48542b776b6fd9a8c37ab6190b475"
+    "sha256": "4314b6a0901f7782ef3c2e4a63a9a5779fbfc54a5f7ef9d532d0e033055ae6e1"
   },
   "Sources/FaberStageUI/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter conforming strictly to ProjectSyncPlugin and MenuCommandsPlugin with Stage-scoped export preview command and zero no-op capability stubs.",
     "role": "presentation",
-    "sha256": "130d4f880f925441146892a767b9a78bdbab73b16efe6aa40b25c848a31c6f75"
+    "sha256": "c369edca92165837d264ed3b398937ba37217d32d94b4c7564b5d9279d6108ac"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",

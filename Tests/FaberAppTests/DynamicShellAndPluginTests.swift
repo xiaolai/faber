@@ -6,6 +6,7 @@ import FaberPluginHostUI
 @testable import FaberPluginUICraft
 import FaberProtocol
 @testable import FaberStageCore
+import FaberStageRenderer
 @testable import FaberStageUI
 import Foundation
 import SwiftUI
@@ -449,7 +450,7 @@ struct DynamicShellAndPluginTests {
         #expect(persistedIcon.lens == "icon")
     }
 
-    @Test("ArtifactsReviewPluginUI isolates sidebar/inspector from stale host state and resets view per project")
+    @Test("ArtifactsReviewPluginUI mounts shared sidebar packet list, hides duplicate picker, isolates inspector, and resets per project")
     @MainActor
     func artifactsWrapperIsolatesChromeAndProjectIdentity() throws {
         let suite = "review.faber.tests.d2.artifacts.\(UUID().uuidString)"
@@ -465,15 +466,60 @@ struct DynamicShellAndPluginTests {
             hostInspectorProvider: { AnyView(Text("Host Inspector")) }
         )
 
-        #expect(String(describing: artifacts.makeSidebarView()).contains("EmptyView"))
+        #expect(artifacts is any ProjectSyncPlugin)
+        let sidebarA = String(describing: artifacts.makeSidebarView())
+        let modelA = artifacts.modelStore.model
+        let keyA = artifacts.modelStore.projectKey
+        #expect(!sidebarA.contains("EmptyView"))
+        #expect(!sidebarA.contains("Host Sidebar"))
+        #expect(sidebarA.contains("project-a"))
         #expect(String(describing: artifacts.makeInspectorView()).contains("EmptyView"))
 
         let stageA = String(describing: artifacts.makeStageView())
+        #expect(stageA.contains("project-a"))
+        #expect(artifacts.modelStore.model === modelA)
+        #expect(artifacts.modelStore.projectKey == keyA)
+
+        // Switching projects resets the shared @Observable model and updates both sidebar & stage IDs.
         currentProject = URL(fileURLWithPath: "/tmp/project-b")
         let stageB = String(describing: artifacts.makeStageView())
-        #expect(stageA.contains("project-a"))
+        let sidebarB = String(describing: artifacts.makeSidebarView())
         #expect(stageB.contains("project-b"))
+        #expect(sidebarB.contains("project-b"))
         #expect(stageA != stageB)
+        #expect(sidebarA != sidebarB)
+        #expect(artifacts.modelStore.model !== modelA)
+        #expect(artifacts.modelStore.model.projectRootURL?.path == "/tmp/project-b")
+
+        // ProjectSyncPlugin fan-out also resets the shared model even before views re-evaluate.
+        let modelB = artifacts.modelStore.model
+        let projectC = URL(fileURLWithPath: "/tmp/project-c")
+        artifacts.syncFromHostProject(
+            name: "Project C",
+            bundleIdentifier: nil,
+            projectURL: projectC,
+            forceReload: true
+        )
+        #expect(artifacts.modelStore.model !== modelB)
+        #expect(artifacts.modelStore.projectKey == projectC.standardizedFileURL.path)
+        #expect(artifacts.modelStore.model.projectRootURL?.path == projectC.path)
+    }
+
+    @Test("StageStudioLayout enforces readable minimum width for multi-column Stage previews")
+    func stageStudioLayoutMinimumWidths() {
+        let doc = FaberStageDemoCatalog.healthStudioDocument()
+        let variantA = doc.variants.first { $0.id == "A" }!
+        let variantB = doc.variants.first { $0.id == "B" }!
+        let variantC = doc.variants.first { $0.id == "C" }!
+
+        #expect(StageStudioLayout.minimumPreviewWidth(for: variantA) == FaberStageTokens.embeddedPreviewMinWidth)
+        #expect(StageStudioLayout.effectivePreviewWidth(for: variantA, availableWidth: 762) == FaberStageTokens.embeddedPreviewMinWidth)
+        #expect(StageStudioLayout.effectivePreviewWidth(for: variantA, availableWidth: 1400) == 1400)
+        #expect(StageStudioLayout.minimumPreviewWidth(for: variantB) == FaberStageTokens.embeddedPreviewMinWidth)
+        #expect(StageStudioLayout.minimumPreviewWidth(for: variantC) == nil)
+        #expect(StageStudioLayout.effectivePreviewWidth(for: variantC, availableWidth: 762) == 762)
+        #expect(FaberStageTokens.metricCardMinWidth >= 140)
+        #expect(FaberStageTokens.metricValueMinScaleFactor > 0 && FaberStageTokens.metricValueMinScaleFactor <= 1)
     }
 
     @Test("IconComparisonBoard decodes SVG headlessly without AppKit fallback registration")

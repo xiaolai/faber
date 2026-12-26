@@ -332,4 +332,67 @@ struct WaveCRegressionTests {
         }
         #expect(!profile.contains("(allow file-write* (subpath \"\(xcodeLib)\"))"))
     }
+
+    @Test("SeatbeltSandboxRunner prefers non-shim python3 ahead of Apple /usr/bin/python3 under bare launchd PATH")
+    func seatbeltPrefersRealPythonOverAppleShim() throws {
+        let dir = try makeTempDir("faber-python-shim")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let shimDir = dir.appendingPathComponent("shim-bin", isDirectory: true)
+        let brewDir = dir.appendingPathComponent("brew-bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: shimDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: brewDir, withIntermediateDirectories: true)
+
+        let shimPython = shimDir.appendingPathComponent("python3")
+        let brewPython = brewDir.appendingPathComponent("python3")
+        try "#!/bin/sh\nexit 1\n".write(to: shimPython, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\nexit 0\n".write(to: brewPython, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shimPython.path)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: brewPython.path)
+
+        let shimReal = BladeMerkleDigest.realPath(of: shimPython.path) ?? shimPython.path
+        let brewReal = BladeMerkleDigest.realPath(of: brewPython.path) ?? brewPython.path
+
+        // Bare launchd PATH hits shim first; resolver must skip shim and pick real candidate from fallback search path.
+        let resolved = try SeatbeltSandboxRunner.resolveExecutable(
+            "python3",
+            searchPath: nil,
+            environmentPath: shimDir.path,
+            fallbackSearchPath: "\(brewDir.path):\(shimDir.path)",
+            shimPaths: [shimPython.path, shimReal]
+        )
+        #expect(resolved == brewReal)
+
+        // When only the shim exists, resolver still falls back to it instead of throwing executableNotFound.
+        let shimOnly = try SeatbeltSandboxRunner.resolveExecutable(
+            "python3",
+            searchPath: nil,
+            environmentPath: shimDir.path,
+            fallbackSearchPath: shimDir.path,
+            shimPaths: [shimPython.path, shimReal]
+        )
+        #expect(shimOnly == shimReal)
+
+        // Explicit path containing '/' is never rewritten.
+        let explicit = try SeatbeltSandboxRunner.resolveExecutable(
+            shimPython.path,
+            searchPath: nil,
+            environmentPath: shimDir.path,
+            fallbackSearchPath: brewDir.path,
+            shimPaths: [shimPython.path, shimReal]
+        )
+        #expect(explicit == shimReal)
+
+        // Live bare launchd PATH check: when Homebrew or /usr/local python3 exists, never return /usr/bin/python3.
+        let liveHasNonShim = FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/python3")
+            || FileManager.default.isExecutableFile(atPath: "/usr/local/bin/python3")
+        if liveHasNonShim {
+            let liveResolved = try SeatbeltSandboxRunner.resolveExecutable(
+                "python3",
+                searchPath: nil,
+                environmentPath: "/usr/bin:/bin:/usr/sbin:/sbin"
+            )
+            #expect(liveResolved != "/usr/bin/python3")
+        }
+    }
 }

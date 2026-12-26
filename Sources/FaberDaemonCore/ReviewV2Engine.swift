@@ -121,6 +121,92 @@ public struct ReviewV2Engine: Sendable {
         var errorDescription: String? { receipt.message }
     }
 
+    private struct PatchTarget {
+        let liveDigest: String
+        let baseDigest: String
+    }
+
+    private static func resolvePatchTarget(
+        url: URL,
+        packet: ReviewPacketV2?,
+        requestedBaseDigest: String?,
+        maxBundleBytes: UInt64
+    ) throws -> Result<PatchTarget, ReviewV2Failure> {
+        var entryStat = stat()
+        guard lstat(url.path, &entryStat) == 0 else {
+            return .failure(ReviewV2Failure(receipt: .failure("gap", "Unable to inspect source at \(url.lastPathComponent).")))
+        }
+        let mode = entryStat.st_mode & S_IFMT
+        if mode == S_IFLNK {
+            return .failure(ReviewV2Failure(receipt: .failure("denied", "Refusing to patch symlink '\(url.lastPathComponent)'.")))
+        }
+        if mode == S_IFREG {
+            let liveBytes = try Data(contentsOf: url)
+            let liveDigest = ArtifactStore.sha256(liveBytes)
+            return .success(PatchTarget(liveDigest: liveDigest, baseDigest: requestedBaseDigest ?? liveDigest))
+        }
+        guard mode == S_IFDIR else {
+            return .failure(ReviewV2Failure(receipt: .failure("invalidRequest", "Unsupported source type for patching '\(url.lastPathComponent)'.")))
+        }
+        guard url.pathExtension.lowercased() == "icon" else {
+            return .failure(ReviewV2Failure(receipt: .failure("invalidRequest", "Directory patching is supported only for .icon bundles.")))
+        }
+        guard let bundleReal = BladeMerkleDigest.realPath(of: url.path) else {
+            return .failure(ReviewV2Failure(receipt: .failure("gap", "Unable to resolve .icon bundle path for '\(url.lastPathComponent)'.")))
+        }
+        let iconJSONURL = url.appendingPathComponent("icon.json")
+        var iconStat = stat()
+        guard lstat(iconJSONURL.path, &iconStat) == 0 else {
+            return .failure(ReviewV2Failure(receipt: .failure("gap", "Bundle '\(url.lastPathComponent)' is missing icon.json.")))
+        }
+        guard (iconStat.st_mode & S_IFMT) == S_IFREG else {
+            return .failure(ReviewV2Failure(receipt: .failure("denied", "Refusing to patch non-regular or symlinked icon.json inside '\(url.lastPathComponent)'.")))
+        }
+        let bundlePrefix = bundleReal.hasSuffix("/") ? bundleReal : bundleReal + "/"
+        guard let iconReal = BladeMerkleDigest.realPath(of: iconJSONURL.path),
+              iconReal.hasPrefix(bundlePrefix) else {
+            return .failure(ReviewV2Failure(receipt: .failure("denied", "icon.json escapes .icon bundle root.")))
+        }
+        guard let liveBundle = ReviewBundleManifestDigest.compute(
+            directoryURL: url,
+            maxFiles: Self.maxBundleFiles,
+            maxTotalBytes: maxBundleBytes
+        ) else {
+            return .failure(ReviewV2Failure(receipt: .failure("conflict", "Unable to verify .icon bundle manifest integrity.")))
+        }
+        let bundleMatchesPacket: Bool
+        if let packet {
+            bundleMatchesPacket = packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
+                && packet.sourceRef.digest == liveBundle.digest
+        } else {
+            bundleMatchesPacket = true
+        }
+        guard bundleMatchesPacket else {
+            return .failure(ReviewV2Failure(receipt: .failure("conflict", "Stale .icon bundle manifest; reload artifact before patching.")))
+        }
+        let fd = open(iconReal, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            return .failure(ReviewV2Failure(receipt: .failure("denied", "Unable to safely open icon.json inside '\(url.lastPathComponent)'.")))
+        }
+        var openedStat = stat()
+        guard fstat(fd, &openedStat) == 0, (openedStat.st_mode & S_IFMT) == S_IFREG else {
+            close(fd)
+            return .failure(ReviewV2Failure(receipt: .failure("denied", "icon.json is not a regular file.")))
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        let liveBytes = (try? handle.readToEnd()) ?? Data()
+        let iconJSONDigest = ArtifactStore.sha256(liveBytes)
+
+        let trimmedBase = requestedBaseDigest?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let requested = trimmedBase, !requested.isEmpty {
+            if requested == liveBundle.digest || requested == iconJSONDigest {
+                return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest))
+            }
+            return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: requested))
+        }
+        return .success(PatchTarget(liveDigest: iconJSONDigest, baseDigest: iconJSONDigest))
+    }
+
     private func openArtifact(_ request: ReviewV2Request) throws -> ReviewV2Receipt {
         guard let rawPath = request.path, rawPath.hasPrefix("/"), !rawPath.utf8.contains(0) else {
             return .failure("invalidRequest", "open requires an absolute local path.")
@@ -842,9 +928,20 @@ public struct ReviewV2Engine: Sendable {
         // Enforce INV_ZERO_SILENT_MUTATION via pure Rust C-ABI gate + T2-3 CAS idempotency gate (op: 6) BEFORE spawning blade.
         let isDryRun = (request.op == .patchPreview) ? true : (request.dryRun ?? true)
         let explicitConfirm = (request.confirm ?? false) && !isDryRun
-        let liveBytes = try Data(contentsOf: url)
-        let liveDigest = ArtifactStore.sha256(liveBytes)
-        let baseDigest = request.baseDigest ?? liveDigest
+        let liveDigest: String
+        let baseDigest: String
+        switch try Self.resolvePatchTarget(
+            url: url,
+            packet: pkt,
+            requestedBaseDigest: request.baseDigest,
+            maxBundleBytes: blade.manifest.quotaPolicy.maxArtifactBytes
+        ) {
+        case .failure(let failure):
+            return failure.receipt
+        case .success(let target):
+            liveDigest = target.liveDigest
+            baseDigest = target.baseDigest
+        }
         let outputId = pkt?.outputId ?? "out_\(liveDigest.prefix(12))"
         let opKey = request.operationId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let activeOperationId: String? = (!isDryRun && opKey?.isEmpty == false) ? opKey : nil
