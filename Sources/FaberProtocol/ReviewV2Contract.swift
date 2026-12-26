@@ -127,6 +127,76 @@ public struct ReviewDerivedArtifact: Codable, Equatable, Sendable {
     }
 }
 
+public struct ReviewFindingV2: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var severity: String
+    public var ruleId: String?
+    public var message: String
+    public var anchor: String?
+    public var excerpt: String?
+    public var line: Int?
+    public var file: String?
+    public var remediation: String?
+
+    public init(
+        id: String,
+        severity: String,
+        ruleId: String? = nil,
+        message: String,
+        anchor: String? = nil,
+        excerpt: String? = nil,
+        line: Int? = nil,
+        file: String? = nil,
+        remediation: String? = nil
+    ) {
+        self.id = id
+        self.severity = severity
+        self.ruleId = ruleId
+        self.message = message
+        self.anchor = anchor
+        self.excerpt = excerpt
+        self.line = line
+        self.file = file
+        self.remediation = remediation
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, severity, ruleId, message, detail, anchor, excerpt, line, file, remediation
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedRuleId = try c.decodeIfPresent(String.self, forKey: .ruleId)
+        let decodedId = try c.decodeIfPresent(String.self, forKey: .id)
+        id = decodedId ?? decodedRuleId ?? ""
+        severity = try c.decodeIfPresent(String.self, forKey: .severity) ?? "advisory"
+        ruleId = decodedRuleId ?? decodedId
+        if let msg = try c.decodeIfPresent(String.self, forKey: .message) {
+            message = msg
+        } else {
+            message = try c.decodeIfPresent(String.self, forKey: .detail) ?? ""
+        }
+        anchor = try c.decodeIfPresent(String.self, forKey: .anchor)
+        excerpt = try c.decodeIfPresent(String.self, forKey: .excerpt)
+        line = try c.decodeIfPresent(Int.self, forKey: .line)
+        file = try c.decodeIfPresent(String.self, forKey: .file)
+        remediation = try c.decodeIfPresent(String.self, forKey: .remediation)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(severity, forKey: .severity)
+        try c.encodeIfPresent(ruleId, forKey: .ruleId)
+        try c.encode(message, forKey: .message)
+        try c.encodeIfPresent(anchor, forKey: .anchor)
+        try c.encodeIfPresent(excerpt, forKey: .excerpt)
+        try c.encodeIfPresent(line, forKey: .line)
+        try c.encodeIfPresent(file, forKey: .file)
+        try c.encodeIfPresent(remediation, forKey: .remediation)
+    }
+}
+
 public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
     public var source: String
     public var status: ReviewCheckStatus
@@ -134,14 +204,43 @@ public struct ReviewCheckReceiptV2: Codable, Equatable, Sendable {
     public var advisory: Int
     public var digest: String
     public var summary: String?
+    public var findings: [ReviewFindingV2]
+    public var truncated: Bool?
 
-    public init(source: String, status: ReviewCheckStatus, blocking: Int, advisory: Int, digest: String, summary: String? = nil) {
+    public init(
+        source: String,
+        status: ReviewCheckStatus,
+        blocking: Int,
+        advisory: Int,
+        digest: String,
+        summary: String? = nil,
+        findings: [ReviewFindingV2] = [],
+        truncated: Bool? = nil
+    ) {
         self.source = source
         self.status = status
         self.blocking = blocking
         self.advisory = advisory
         self.digest = digest
         self.summary = summary
+        self.findings = findings
+        self.truncated = truncated
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case source, status, blocking, advisory, digest, summary, findings, truncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decode(String.self, forKey: .source)
+        status = try c.decode(ReviewCheckStatus.self, forKey: .status)
+        blocking = try c.decode(Int.self, forKey: .blocking)
+        advisory = try c.decode(Int.self, forKey: .advisory)
+        digest = try c.decode(String.self, forKey: .digest)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        findings = try c.decodeIfPresent([ReviewFindingV2].self, forKey: .findings) ?? []
+        truncated = try c.decodeIfPresent(Bool.self, forKey: .truncated)
     }
 }
 

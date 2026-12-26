@@ -43,7 +43,7 @@ struct WarmGuestCLITests {
         }
     }
 
-    @Test("faber vm helpers status/drain --json reports all 4 warm helpers and preserves 19-tool MCP lock")
+    @Test("faber vm helpers status/drain --json reports all 4 warm helpers and preserves 20-registered / 19-enabled MCP lock")
     func statusDrainAndMCPLock() throws {
         let registry = WarmGuestHelperRegistry(
             macOSPool: MacOSGuestDaemonPool(),

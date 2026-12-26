@@ -131,7 +131,7 @@ struct StageCLITests {
         #expect(r3.gateCode == 3)
     }
 
-    @Test("CLI stage demo/validate/variants/export preserve 19-tool MCP lock")
+    @Test("CLI stage demo/validate/variants/export preserve 20-registered / 19-enabled MCP lock")
     func cliStageRoundtripAndMCPLock() throws {
         #expect(MCPToolRegistry.cliOnlyAllowlist.contains("stage"))
         #expect(MCPToolRegistry.orthogonalToolNames.count == 19)

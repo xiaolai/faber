@@ -132,9 +132,9 @@ enum MCPToolRegistry {
         "contact-sheet",  // Local PNG montage helper
         "skill",          // Local host agent skill installer/status helper
         "logs",           // Direct-from-disk structured error log inspector (works when faberd is down)
-        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 19-tool MCP lock)
+        "plugin",         // Local plugin SDK scaffolder & 5-hook conformance harness (preserves 20-registered / 19-enabled MCP catalog; faber_design_source staged)
         "blade",          // Backward-compatible alias for `faber plugin`
-        "stage",          // CLI-first native UX/UI mocking studio (preserves 19-tool MCP lock)
+        "stage",          // CLI-first native UX/UI mocking studio (preserves 20-registered / 19-enabled MCP catalog; faber_design_source staged)
     ]
 
     private static let allPlatforms = ["macos", "ios", "android", "windows", "linux", "harmony", "harmonyos", "web"]
@@ -209,48 +209,109 @@ enum MCPToolRegistry {
     }
 
     private static func reviewToolDefinitions() -> [[String: Any]] {
-        reviewToolNames.map { name in
-            let read = name == "faber_review_read"
-            let v1Ops = ReviewOp.allCases.filter { reviewTool(for: $0) == name }.map(\.rawValue)
-            let v2Ops = ReviewV2Op.allCases.filter {
-                $0.accessClass == (read ? 1 : 2) && !v1Ops.contains($0.rawValue)
-            }.map(\.rawValue)
-            let ops = v1Ops + v2Ops
-            var properties: [String: [String: Any]] = [
-                "schema": enumProp(["review.v1", "review.v2"], "Optional review schema selector (defaults to review.v1)."),
-                "op": enumProp(ops, "Review operation."),
-                "outputId": stringProp("Identifier of an output already granted by the producer."),
-                "packetId": stringProp("Optional immutable review.v2 packet identifier."),
-                "revisionId": stringProp("Immutable revision identifier."),
-                "bladeId": stringProp("Optional blade identifier for polymorphic review.v2 calls."),
-                "anchor": stringProp("Optional 8-scheme rational Anchor URI (review.v2)."),
-            ]
-            if read {
-                properties["after"] = intProp("Events cursor from the previous receipt.", min: 0)
-                properties["offset"] = intProp("History offset from the previous get, context or export receipt.", min: 0)
-            } else {
-                properties["issueId"] = stringProp("Review issue identifier.")
-                properties["operationId"] = stringProp("Unique write key. Reuse it only to retry the same request.")
-                properties["note"] = stringProp("Producer note or agent reply in the original wording.")
-                properties["x"] = numberProp("Horizontal coordinate normalized to the image.", min: 0, max: 1)
-                properties["y"] = numberProp("Vertical coordinate normalized to the image.", min: 0, max: 1)
-                properties["agent"] = stringProp("Agent identifier for the claim.")
-                properties["generation"] = intProp("Current claim generation.", min: 1)
-                properties["digest"] = stringProp("Lowercase SHA-256 digest of the delivered PNG.")
-                properties["foreground"] = ["type": "boolean", "description": "Follow only while clients poll status."]
-                properties["zoom"] = numberProp("Review magnification.", min: 1, max: 8)
-                properties["dryRun"] = boolProp("Preview patch without committing (review.v2 defaults to true).", defaultValue: true)
-            }
-            return tool(
-                name,
-                read
-                    ? "Discover local review operations or read authorized PNG revisions, issues and events."
-                    : "Follow a granted PNG, annotate a revision, manage a claim, report delivery or observe the result.",
-                properties,
-                required: read ? ["op"] : ["op", "operationId", "outputId"],
-                annotations: annotations(readOnly: read, idempotent: read, destructive: false)
-            )
-        }
+        let v1ReadOps = ReviewOp.allCases.filter { reviewTool(for: $0) == "faber_review_read" }.map(\.rawValue)
+        let v2ReadOps = ReviewV2Op.allCases.filter {
+            $0.accessClass == 1 && !v1ReadOps.contains($0.rawValue)
+        }.map(\.rawValue)
+        let v1RunOps = ReviewOp.allCases.filter { reviewTool(for: $0) == "faber_review_run" }.map(\.rawValue)
+        let v2RunOps = ReviewV2Op.allCases.filter {
+            $0.accessClass == 2 && !v1RunOps.contains($0.rawValue)
+        }.map(\.rawValue)
+        // Local-only human ops (`approve`, `requestChanges`, `prefer`, `promoteScar`) have accessClass == 0
+        // and stay strictly excluded from MCP op enums and denied in ReviewCommands.decodeV2(_:tool:).
+        return [
+            tool(
+                "faber_review_read",
+                "Discover local review operations or read authorized PNG revisions, issues and events.",
+                [
+                    "schema": enumProp(["review.v1", "review.v2"], "Optional review schema selector (defaults to review.v1)."),
+                    "op": enumProp(v1ReadOps + v2ReadOps, "Review operation."),
+                    "outputId": stringProp("Identifier of an output already granted by the producer."),
+                    "packetId": stringProp("Optional immutable review.v2 packet identifier."),
+                    "revisionId": stringProp("Immutable revision identifier."),
+                    "bladeId": stringProp("Optional blade identifier for polymorphic review.v2 calls."),
+                    "anchor": stringProp("Optional 8-scheme rational Anchor URI (review.v2)."),
+                    "projectRoot": stringProp("Optional project root directory for discovering project-local review.v2 blades."),
+                    "after": intProp("Events cursor from the previous receipt.", min: 0),
+                    "offset": intProp("History offset from the previous get, context or export receipt.", min: 0),
+                ],
+                required: ["op"],
+                annotations: annotations(readOnly: true, idempotent: true, destructive: false)
+            ),
+            tool(
+                "faber_review_run",
+                "Follow a granted PNG, annotate a revision, manage a claim, report delivery, observe the result, or run review.v2 dry-run/CAS patches (local-only accessClass==0 ops stay rejected over MCP).",
+                [
+                    "schema": enumProp(["review.v1", "review.v2"], "Optional review schema selector (defaults to review.v1)."),
+                    "op": enumProp(v1RunOps + v2RunOps, "Review operation."),
+                    "outputId": stringProp("Identifier of an output already granted by the producer."),
+                    "packetId": stringProp("Optional immutable review.v2 packet identifier."),
+                    "revisionId": stringProp("Immutable revision identifier."),
+                    "bladeId": stringProp("Optional blade identifier for polymorphic review.v2 calls."),
+                    "anchor": stringProp("Optional 8-scheme rational Anchor URI (review.v2)."),
+                    "issueId": stringProp("Review issue identifier."),
+                    "operationId": stringProp("Unique write key. Reuse it only to retry the same request."),
+                    "note": stringProp("Producer note or agent reply in the original wording."),
+                    "x": numberProp("Horizontal coordinate normalized to the image.", min: 0, max: 1),
+                    "y": numberProp("Vertical coordinate normalized to the image.", min: 0, max: 1),
+                    "agent": stringProp("Agent identifier for the claim."),
+                    "generation": intProp("Current claim generation.", min: 1),
+                    "digest": stringProp("Lowercase SHA-256 digest of the delivered PNG."),
+                    "foreground": ["type": "boolean", "description": "Follow only while clients poll status."],
+                    "zoom": numberProp("Review magnification.", min: 1, max: 8),
+                    "dryRun": boolProp("Preview patch without committing (review.v2 defaults to true).", defaultValue: true),
+                    "projectRoot": stringProp("Optional project root directory for discovering project-local review.v2 blades."),
+                    "kind": stringProp("Optional anchor feedback kind for review.v2 mark ('taste' or 'ruleViolation')."),
+                    "patchOp": stringProp("Blade edit operation identifier for review.v2 patch."),
+                    "confirm": boolProp("Explicit human confirmation required with dryRun: false to commit a review.v2 CAS patch.", defaultValue: false),
+                    "baseDigest": stringProp("Expected 64-char SHA-256 base digest for optimistic review.v2 patch checks."),
+                    "path": stringProp("Local artifact path for review.v2 patch (rejected for review.v1 agent ops)."),
+                    "patchParams": [
+                        "type": "object",
+                        "description": "Optional blade-specific edit parameters for review.v2 patch.",
+                        "additionalProperties": false,
+                        "properties": [
+                            "nodeId": stringProp("Target node identifier for doc_v1 edits."),
+                            "text": stringProp("Replacement text for doc_v1 replaceNodeText."),
+                            "startLine": intProp("1-based start line for code_diff replaceLines.", min: 1),
+                            "endLine": intProp("1-based end line for code_diff replaceLines.", min: 1),
+                            "replacement": stringProp("Replacement line content for code_diff replaceLines."),
+                            "bpm": intProp("Tempo in BPM for music_score setTempo.", min: 1, max: 600),
+                            "eventIndex": intProp("0-based event index for music_score edits.", min: 0),
+                            "midi": intProp("MIDI pitch value for music_score edits.", min: 0, max: 127),
+                            "clipId": stringProp("Target clip identifier for video_timeline edits."),
+                            "caption": stringProp("Caption text for video_timeline setCaption."),
+                            "durationValue": numberProp("Clip duration value for video_timeline edits.", min: 0),
+                            "id": stringProp("Target layer ID for icon_asset edits."),
+                            "layerId": stringProp("Alias target layer ID for icon_asset edits."),
+                            "layerName": stringProp("Target layer name for icon_asset edits."),
+                            "value": numberProp("Scalar value for icon_asset setScale/setOpacity."),
+                            "scale": numberProp("Layer scale for icon_asset transform.", min: 0),
+                            "offsetX": numberProp("Horizontal layer offset for icon_asset transform."),
+                            "offsetY": numberProp("Vertical layer offset for icon_asset transform."),
+                            "rotationDegrees": numberProp("Layer rotation in degrees for icon_asset transform."),
+                            "opacity": numberProp("Layer opacity for icon_asset transform.", min: 0, max: 1),
+                            "destination": intProp("Target layer index for icon_asset move.", min: 0),
+                            "enabled": boolProp("Toggle flag for icon_asset background-texture."),
+                            "kind": stringProp("Texture kind for icon_asset background-texture."),
+                            "intensity": numberProp("Texture intensity for icon_asset background-texture.", min: 0, max: 1),
+                            "assetPath": stringProp("Local texture asset path for icon_asset background-texture."),
+                            "seed": intProp("Deterministic seed for icon_asset background-texture."),
+                            "appearance": stringProp("Appearance variant selector for icon_asset edits."),
+                            "platform": stringProp("Platform selector for icon_asset edits."),
+                            "resetPlatform": boolProp("Reset platform override for icon_asset edits."),
+                        ],
+                    ],
+                    "viewMode": stringProp("Optional blade view mode selector for review.v2 rendering."),
+                    "ruleTier": stringProp("Optional review.v2 scar rule tier (schema parity only; promoteScar stays local-only)."),
+                    "ruleId": stringProp("Optional review.v2 scar rule identifier (schema parity only; promoteScar stays local-only)."),
+                    "detect": stringProp("Optional review.v2 scar detector pattern (schema parity only; promoteScar stays local-only)."),
+                    "rationale": stringProp("Optional review.v2 scar rationale (schema parity only; promoteScar stays local-only)."),
+                ],
+                required: ["op", "operationId", "outputId"],
+                annotations: annotations(readOnly: false, idempotent: false, destructive: false)
+            ),
+        ]
     }
 
     private static func designToolDefinitions(for profile: DesignBuildProfile) -> [[String: Any]] {

@@ -110,7 +110,7 @@ struct OnboardAndDoctorV2CLITests {
         }
     }
 
-    @Test("MCP faber_doctor and faber_target serve onboard ops while preserving exact 19-tool lock (incl. faber_onboard)")
+    @Test("MCP faber_doctor and faber_target serve onboard ops while preserving exact 20-registered / 19-enabled MCP lock (incl. faber_onboard)")
     func mcpOnboardRoutingPreserves18Tools() throws {
         let tools = MCPToolRegistry.toolDefinitions()
         #expect(tools.count == 19)

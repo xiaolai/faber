@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import FaberProtocol
+import FaberRust
 import Foundation
 import Testing
 @testable import FaberDaemonCore
@@ -390,6 +391,226 @@ struct UniversalReviewerV2Tests {
         let invalidTierJSON = legacyJSON.replacingOccurrences(of: "\"schemaVersion\":\"1.0\"", with: "\"schemaVersion\":\"1.0\",\"uiTier\":\"tier99_dylib\"")
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(BladeManifestV1.self, from: Data(invalidTierJSON.utf8))
+        }
+    }
+
+    @Test("Legacy ReviewCheckReceiptV2 decodes missing findings as [] and caps >500 findings preserving exact counts")
+    func legacyFindingsDecodeAndTruncation() throws {
+        let legacyJSON = """
+        {"source":"faber.doc-v1","status":"PASS","blocking":0,"advisory":1,"digest":"\(String(repeating: "a", count: 64))","summary":"legacy row"}
+        """
+        let decoded = try JSONDecoder().decode(ReviewCheckReceiptV2.self, from: Data(legacyJSON.utf8))
+        #expect(decoded.findings.isEmpty)
+        #expect(decoded.truncated == nil)
+        #expect(decoded.advisory == 1)
+
+        // Blade payload emitting `detail` and `id` decodes canonically with ruleId & message populated.
+        let bladeFindingJSON = """
+        {"id":"DOC-MERMAID-BALANCE","anchor":"doc.v1:mmd#0","severity":"blocking","detail":"Unbalanced Mermaid."}
+        """
+        let bladeFinding = try JSONDecoder().decode(ReviewFindingV2.self, from: Data(bladeFindingJSON.utf8))
+        #expect(bladeFinding.id == "DOC-MERMAID-BALANCE")
+        #expect(bladeFinding.ruleId == "DOC-MERMAID-BALANCE")
+        #expect(bladeFinding.message == "Unbalanced Mermaid.")
+        #expect(bladeFinding.severity == "blocking")
+        #expect(bladeFinding.anchor == "doc.v1:mmd#0")
+
+        // Cap at 500 while preserving full count.
+        let many: [JSONValue] = (0..<520).map { i in
+            .object([
+                "id": .string("R-\(i)"),
+                "severity": .string(i < 3 ? "blocking" : "advisory"),
+                "detail": .string("Issue \(i)"),
+            ])
+        }
+        let parsed = ReviewV2Engine.parseFindings(.array(many))
+        #expect(parsed.all.count == 520)
+        #expect(parsed.capped.count == 500)
+        #expect(parsed.truncated == true)
+        #expect(parsed.all.filter { $0.severity == "blocking" }.count == 3)
+        #expect(parsed.all.filter { $0.severity != "blocking" }.count == 517)
+    }
+
+    @Test("ReviewV2Engine preserves findings[], persists immutable view_ir across source deletion, protects it from LRU eviction, and propagates projectRoot")
+    func findingsPersistenceImmutableViewIRAndProjectRoot() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let proj = dir.appendingPathComponent("proj")
+        let bladeDir = proj.appendingPathComponent("findings_blade")
+        try FileManager.default.createDirectory(at: bladeDir, withIntermediateDirectories: true)
+        let scriptURL = bladeDir.appendingPathComponent("blade.py")
+        let script = """
+        import json, os, sys
+        for line in sys.stdin:
+            req = json.loads(line)
+            m = req.get("method")
+            p = req.get("params") or {}
+            if m == "shutdown":
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"ok":True}}), flush=True)
+                break
+            elif m == "match":
+                path = str(p.get("path") or "")
+                ok = path.endswith(".wv2")
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"matches":ok,"confidence":100 if ok else 0,"mediaType":"text/plain"}}), flush=True)
+            elif m == "inspect":
+                findings = [
+                    {"id":"WV2-1","ruleId":"WV2-RULE-A","severity":"blocking","anchor":"ext:wv2:line-1","message":"First finding","line":1,"file":"sample.wv2","remediation":"Fix A"},
+                    {"id":"WV2-2","severity":"advisory","anchor":"ext:wv2:line-2","detail":"Second blade detail"},
+                ]
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":{"source":"acme.wv2","status":"FAIL","blocking":1,"advisory":1,"digest":"\(String(repeating: "c", count: 64))","summary":"2 findings","findings":findings}}), flush=True)
+            elif m == "render":
+                pkt = p.get("packet") or {}
+                vm = p.get("viewMode") or "default"
+                exists = os.path.exists(str(p.get("sourcePath") or ""))
+                view = {
+                    "schema":"review-view.v1",
+                    "bladeId":"acme.wv2",
+                    "packetId":pkt.get("packetId",""),
+                    "revisionId":pkt.get("revisionId",""),
+                    "surface":"document",
+                    "compareMode":"none",
+                    "title":"Rendered",
+                    "subtitle":f"mode={vm},exists={exists}",
+                    "metrics":[],
+                    "items":[],
+                    "overlays":[],
+                    "controls":[],
+                }
+                print(json.dumps({"jsonrpc":"2.0","id":req["id"],"result":view}), flush=True)
+        """
+        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+        let digest = SHA256.hash(data: Data(script.utf8)).map { String(format: "%02x", $0) }.joined()
+        let trustURL = dir.appendingPathComponent("trusted.json")
+        try JSONEncoder().encode(["acme.wv2": digest]).write(to: trustURL)
+        try """
+        schemaVersion: "1.0"
+        blades:
+          - id: acme.wv2
+            manifestPath: findings_blade/blade.json
+        """.write(to: proj.appendingPathComponent("faber-review.yaml"), atomically: true, encoding: .utf8)
+        try """
+        {"schemaVersion":"1.0","id":"acme.wv2","version":"0.1.0","displayName":"WV2","transport":{"kind":"stdio-jsonrpc","command":["python3","blade.py"]},"match":{"extensions":[".wv2"],"priority":90},"anchorSchemes":["ext"],"capabilities":{"inspect":true,"renderIR":"review-view.v1","edit":false,"scar":false,"stream":false},"quotaPolicy":{"maxArtifactBytes":65536,"maxFolderBytes":1024},"permissions":{"fs":"read-packet-only","network":false,"exec":false}}
+        """.write(to: bladeDir.appendingPathComponent("blade.json"), atomically: true, encoding: .utf8)
+
+        let pool = BladeWorkerPool()
+        defer { pool.shutdownAll() }
+        let registry = BladeRegistry(trustStoreURL: trustURL, pool: pool)
+        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
+        let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts, registry: registry)
+
+        let artifactURL = dir.appendingPathComponent("sample.wv2")
+        try "hello world".write(to: artifactURL, atomically: true, encoding: .utf8)
+
+        let opened = engine.run(ReviewV2Request(op: .open, path: artifactURL.path, projectRoot: proj.path))
+        #expect(opened.ok, "\(opened.message)")
+        let pkt = try #require(opened.packet)
+        let receipt = try #require(pkt.checkReceipts.first)
+        #expect(receipt.blocking == 1)
+        #expect(receipt.advisory == 1)
+        #expect(receipt.findings.count == 2)
+        #expect(receipt.findings[0].ruleId == "WV2-RULE-A")
+        #expect(receipt.findings[0].message == "First finding")
+        #expect(receipt.findings[0].remediation == "Fix A")
+        #expect(receipt.findings[1].ruleId == "WV2-2")
+        #expect(receipt.findings[1].message == "Second blade detail")
+
+        let viewRef = try #require(pkt.derivedArtifacts.first { $0.role == "view_ir" })
+        #expect(viewRef.mediaType == "application/vnd.faber.review-view.v1+json")
+        #expect(artifacts.exists(viewRef.digest))
+
+        // Delete original source AND omit projectRoot — persisted view_ir CAS snapshot still serves packet cleanly!
+        try FileManager.default.removeItem(at: artifactURL)
+        let reloaded = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
+        #expect(reloaded.ok)
+        #expect(reloaded.packet?.checkReceipts.first?.findings.count == 2)
+        #expect(reloaded.view?.subtitle == "mode=default,exists=True")
+
+        // Calling with viewMode override + projectRoot finds project blade (via CAS sourceURL) and re-renders.
+        let rerendered = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId, projectRoot: proj.path, viewMode: "compact"))
+        #expect(rerendered.ok)
+        #expect(rerendered.view?.subtitle == "mode=compact,exists=True")
+
+        // LRU quota eviction must protect latest packet's source + view_ir while evicting old non-protected rows.
+        let evictableDigest = String(repeating: "e", count: 64)
+        try ledger.reviewTransaction {
+            let insertSQL = String(cString: faber_review_v2_sql(23)!)
+            try ledger.query(insertSQL, [evictableDigest, pkt.outputId, "pkt_old", "bundle_leaf", "application/octet-stream", "5000", "1"])
+            try engine.enforceDerivedQuotaLocked(outputId: pkt.outputId, maxFolderBytes: 1)
+            let remaining = try ledger.query(String(cString: faber_review_v2_sql(25)!), [pkt.outputId, "32"])
+            let remainingPairs = Set(remaining.compactMap { row -> String? in
+                guard let d = row[0], let p = row[1] else { return nil }
+                return "\(p):\(d)"
+            })
+            #expect(!remainingPairs.contains("pkt_old:\(evictableDigest)"))
+            #expect(remainingPairs.contains("\(pkt.packetId):\(pkt.sourceRef.digest)"))
+            #expect(remainingPairs.contains("\(pkt.packetId):\(viewRef.digest)"))
+        }
+    }
+
+    @Test("storeBundleDirectory emits deterministic faber-bundle-manifest.v1, rejects escaping symlinks/Mach-O, and enforces cumulative quota")
+    func storeBundleDirectorySecurityAndQuota() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let ledger = try SQLiteLedger(url: dir.appendingPathComponent("ledger.sqlite"))
+        let artifacts = ArtifactStore(root: dir.appendingPathComponent("artifacts"))
+        let engine = ReviewV2Engine(ledger: ledger, artifacts: artifacts)
+        let quota = BladeManifestV1.QuotaPolicy(maxArtifactBytes: 4096, maxFolderBytes: 16384)
+
+        // 1. Non-.icon multi-file bundle (.appiconset) stores deterministic manifest + leaves in CAS.
+        let bundle = dir.appendingPathComponent("AppIcon.appiconset")
+        try FileManager.default.createDirectory(at: bundle.appendingPathComponent("nested"), withIntermediateDirectories: true)
+        try "{\"images\":[]}".write(to: bundle.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+        try "hello".write(to: bundle.appendingPathComponent("nested/meta.txt"), atomically: true, encoding: .utf8)
+        try Data().write(to: bundle.appendingPathComponent(".keep")) // 0-byte file must succeed when quota fits.
+
+        let first = try engine.storeBundleDirectory(url: bundle, mediaType: "application/octet-stream", quota: quota)
+        let manifestData = try artifacts.read(first.digest)
+        let manifest = try JSONDecoder().decode(ReviewV2Engine.BundleManifestV1.self, from: manifestData)
+        #expect(manifest.schema == "faber-bundle-manifest.v1")
+        #expect(manifest.files.map(\.path) == [".keep", "Contents.json", "nested/meta.txt"])
+        #expect(first.primaryDerivedRole == "bundle_manifest")
+        #expect(first.derivedArtifacts.contains { $0.role == "bundle_manifest" && $0.digest == first.digest })
+        for f in manifest.files {
+            #expect(artifacts.exists(f.sha256))
+        }
+
+        // Modifying a non-icon.json file changes manifest digest.
+        try "hello-v2".write(to: bundle.appendingPathComponent("nested/meta.txt"), atomically: true, encoding: .utf8)
+        let second = try engine.storeBundleDirectory(url: bundle, mediaType: "application/octet-stream", quota: quota)
+        #expect(second.digest != first.digest)
+
+        // 2. Cumulative quota exceeded across multiple files fails closed.
+        let tightQuota = BladeManifestV1.QuotaPolicy(maxArtifactBytes: 15, maxFolderBytes: 1024)
+        #expect(throws: Error.self) {
+            _ = try engine.storeBundleDirectory(url: bundle, quota: tightQuota)
+        }
+
+        // 3. Mach-O executable dropped inside bundle is rejected fail-closed.
+        let badExecBundle = dir.appendingPathComponent("Exec.appiconset")
+        try FileManager.default.createDirectory(at: badExecBundle, withIntermediateDirectories: true)
+        try "{}".write(to: badExecBundle.appendingPathComponent("Contents.json"), atomically: true, encoding: .utf8)
+        try Data([0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0x00, 0x00, 0x01]).write(to: badExecBundle.appendingPathComponent("disguised.bin"))
+        do {
+            _ = try engine.storeBundleDirectory(url: badExecBundle, quota: quota)
+            Issue.record("Bundle containing Mach-O header must be rejected fail-closed")
+        } catch {
+            #expect(error.localizedDescription.contains("executable"))
+        }
+
+        // 4. Symlink escaping bundle root is rejected fail-closed.
+        let outside = dir.appendingPathComponent("outside.txt")
+        try "secret".write(to: outside, atomically: true, encoding: .utf8)
+        let symlinkBundle = dir.appendingPathComponent("Sym.appiconset")
+        try FileManager.default.createDirectory(at: symlinkBundle, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: symlinkBundle.appendingPathComponent("escape.txt"), withDestinationURL: outside)
+        do {
+            _ = try engine.storeBundleDirectory(url: symlinkBundle, quota: quota)
+            Issue.record("Bundle containing escaping symlink must be rejected fail-closed")
+        } catch {
+            #expect(error.localizedDescription.contains("escapes bundle root"))
         }
     }
 }

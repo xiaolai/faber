@@ -379,6 +379,41 @@
       "mcp_tool": "faber_onboard",
       "mcp_op": "scan",
       "flags": {}
+    },
+    {
+      "id": "review.v2 read",
+      "cli_command": "review",
+      "cli_parser_file": "Sources/FaberCLI/ReviewCommands.swift",
+      "request_contract_file": "Sources/FaberProtocol/ReviewV2Contract.swift",
+      "mcp_tool": "faber_review_read",
+      "mcp_op": "packet",
+      "flags": {},
+      "request_fields": [
+        "projectRoot"
+      ]
+    },
+    {
+      "id": "review.v2 run",
+      "cli_command": "review",
+      "cli_parser_file": "Sources/FaberCLI/ReviewCommands.swift",
+      "request_contract_file": "Sources/FaberProtocol/ReviewV2Contract.swift",
+      "mcp_tool": "faber_review_run",
+      "mcp_op": "patch",
+      "flags": {},
+      "request_fields": [
+        "projectRoot",
+        "kind",
+        "patchOp",
+        "confirm",
+        "baseDigest",
+        "path",
+        "patchParams",
+        "viewMode",
+        "ruleTier",
+        "ruleId",
+        "detect",
+        "rationale"
+      ]
     }
   ],
   "studio_view_model_actions": {

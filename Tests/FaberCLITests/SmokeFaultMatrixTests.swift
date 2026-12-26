@@ -27,7 +27,7 @@ struct SmokeFaultMatrixTests {
         #expect(MCPServer.toolDefinitions().count == 19)
     }
 
-    @Test("faber smoke --behavioral-parity --json reports 10/10 pilots, 5/5 FAIL, 5/5 INCONCLUSIVE while keeping 19-tool MCP lock")
+    @Test("faber smoke --behavioral-parity --json reports 10/10 pilots, 5/5 FAIL, 5/5 INCONCLUSIVE while keeping 20-registered / 19-enabled MCP lock")
     func behavioralParityCLIGate() throws {
         let output = CLIRunner.run(arguments: ["smoke", "--behavioral-parity", "--json"])
         #expect(output.exitCode == 0, "Expected exit 0, got \(output.exitCode): \(output.stdout)\n\(output.stderr)")

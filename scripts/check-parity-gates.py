@@ -273,9 +273,23 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
             violations.append(f"[P2] '{cid}': MCP tool '{mcp_tool}' not found in MCPToolRegistry.swift")
             continue
 
+        request_fields: list[str] = list(item.get("request_fields") or [])
+        contract_rel = str(item.get("request_contract_file", ""))
+        contract_file = root / contract_rel if contract_rel else None
+        contract_text = (
+            _strip_comments(contract_file.read_text(encoding="utf-8", errors="replace"))
+            if contract_file and contract_file.is_file()
+            else ""
+        )
+
         if mcp_op:
-            # Verify op is declared in tool's op enum or CLIOpMapping.
-            if f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp:
+            # Verify op is declared in tool's op enum, CLIOpMapping, or ReviewV2Op contract enum.
+            v2_op_declared = False
+            if mcp_tool in ("faber_review_read", "faber_review_run") and contract_text:
+                m_enum = re.search(r"enum\s+ReviewV2Op\b[^{]*\{(.*?)\n\}", contract_text, re.S)
+                if m_enum and re.search(rf"\bcase\s+{re.escape(str(mcp_op))}\b", m_enum.group(1)):
+                    v2_op_declared = True
+            if f'"{mcp_op}"' not in block and f'op: "{mcp_op}"' not in raw_mcp and not v2_op_declared:
                 violations.append(f"[P2] '{cid}': MCP op '{mcp_op}' missing from '{mcp_tool}' definition")
 
         for cli_flag, mcp_arg in sorted(flags.items()):
@@ -283,6 +297,16 @@ def check_p2_key_flag_contracts(root: Path, registry: dict[str, object]) -> list
                 violations.append(f"[P2] '{cid}': CLI flag '{cli_flag}' missing from {item.get('cli_parser_file')}")
             if f'"{mcp_arg}":' not in block:
                 violations.append(f"[P2] '{cid}': MCP property '{mcp_arg}' missing from '{mcp_tool}' schema")
+
+        if request_fields:
+            if not contract_text:
+                violations.append(f"[P2] '{cid}': missing request_contract_file '{contract_rel}'")
+            else:
+                for field in request_fields:
+                    if not re.search(rf"\bvar\s+{re.escape(field)}\s*:", contract_text):
+                        violations.append(f"[P2] '{cid}': request field '{field}' missing from {contract_rel}")
+                    if f'"{field}":' not in block:
+                        violations.append(f"[P2] '{cid}': MCP property '{field}' missing from '{mcp_tool}' schema")
 
     return violations
 

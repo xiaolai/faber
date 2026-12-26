@@ -46,7 +46,18 @@ struct ReviewParityTests {
             #expect(annotations["readOnlyHint"] == readOnly)
             let schema = try #require(tool["inputSchema"] as? [String: Any])
             let props = try #require(schema["properties"] as? [String: [String: Any]])
-            #expect(props["path"] == nil)
+            if readOnly {
+                #expect(props["path"] == nil)
+                #expect(props["projectRoot"] != nil)
+            } else {
+                #expect(props["path"] != nil) // Allowed strictly for review.v2 patch; review.v1 rejects path.
+                for key in [
+                    "projectRoot", "kind", "patchOp", "confirm", "baseDigest",
+                    "path", "patchParams", "viewMode", "ruleTier", "ruleId", "detect", "rationale",
+                ] {
+                    #expect(props[key] != nil, "Missing faber_review_run property '\(key)'")
+                }
+            }
             #expect(Set(props["op"]?["enum"] as? [String] ?? []) == Set(ops))
             let mapped = MCPToolRegistry.cliOpToMCPToolMap.filter { $0.command == "review" && $0.tool == name }
             #expect(Set(mapped.map(\.op)) == Set(ops))
@@ -65,6 +76,18 @@ struct ReviewParityTests {
         for op in humanOnly {
             #expect(try mcp(["op": op, "operationId": "no-grant"], tool: "faber_review_run").exitCode == 5)
         }
+        // review.v2 accessClass == 0 local-only human ops stay excluded from MCP enums and fail closed (exit 5).
+        let v2LocalOnly = ["approve", "requestChanges", "prefer", "promoteScar"]
+        for op in v2LocalOnly {
+            let rec = try mcp(
+                ["schema": "review.v2", "op": op, "operationId": "local-only", "outputId": "out_1"],
+                tool: "faber_review_run"
+            )
+            #expect(rec.exitCode == 5)
+            #expect(rec.code == "denied")
+        }
+        // review.v1 agent ops MUST still reject `path` even though faber_review_run exposes it for review.v2 patch.
+        #expect(try mcp(["op": "mark", "operationId": "m-path", "outputId": "out_1", "revisionId": "rev_1", "note": "nope", "path": "/tmp/x.png"], tool: "faber_review_run").exitCode == 2)
     }
 
     @Test("Offline discovery works with a missing daemon, including literal and stdin requests")

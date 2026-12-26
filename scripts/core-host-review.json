@@ -155,9 +155,9 @@
     "sha256": "247d07274e3f52cd491ab2404e602522bbb5c429abab96a4ca48b6e5f5c4a46f"
   },
   "Sources/FaberCLI/MCPToolRegistry.swift": {
-    "reason": "Publishes locked 19-tool MCP schemas including faber_onboard machines.discover_devices and 7x5 mode sub-kinds (#3074); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
+    "reason": "Publishes 20-registered / 19-enabled MCP schemas (faber_design_source staged) including review.v2 read/run schema parity while keeping accessClass==0 ops local-only (#3286).",
     "role": "contract",
-    "sha256": "4dfa65d3ede7c1221a81d74b1eab4cf2eda5a1eab7b30fd387135ed6acd95a06"
+    "sha256": "6497a18d244dc83f8840e7d7bfea1d26b3620d0253bf817343cc1c429b67881d"
   },
   "Sources/FaberCLI/MCPTransport.swift": {
     "reason": "Frames and queues JSON-RPC, delegating error and inventory interpretation to the Rust MCP predicates.",
@@ -650,9 +650,9 @@
     "sha256": "d5c9206d39200860f90fcd48a6bf6c34ec446ca455968d9f05d5c8b71f68cd55"
   },
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
-    "reason": "Coordinates review.v2 packets, anchors, decisions, CAS-verified patches, and scar promotion; routes admission through `faber_t2_admission_eval_v1` and CAS/seal authority through `faber_t2_authority_eval_v1` (op 6, 7, 8).",
+    "reason": "Enforces T2 admission/authority gates (#3285) and preserves structured findings[], immutable view_ir CAS snapshots with LRU protection, projectRoot propagation, and generalized bundle manifests (#3286).",
     "role": "adapter",
-    "sha256": "07649b3185ea98549ed7bf72704329bfa71a397c0b42ce9526607426ef19801d"
+    "sha256": "b50ad27b8afc74da9795a54ca57e9b2fc2ef01c8a11eb6505dc2db3a43fe8c81"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",
@@ -1520,9 +1520,9 @@
     "sha256": "11b57c0ae26a37779e35402585553a1a427c234a7b8b62d5566ce72d8b778d7e"
   },
   "Sources/FaberProtocol/ReviewV2Contract.swift": {
-    "reason": "Codable review.v2, review-view.v1, blade.v1, and mochie-anchor-chip.v1 contracts delegating anchor and access checks to Rust C-ABI.",
+    "reason": "Adds ReviewFindingV2 (with metric + unique occurrence IDs) and backward-compatible ReviewCheckReceiptV2 decoding (#3286).",
     "role": "contract",
-    "sha256": "b9d1506a40f90b8765c0877fc32acbd818925af80f12f7ca51af6efaa1c88639"
+    "sha256": "66cecf63c9a95edcf430403058e7c8301d4f05dcb27f9753d8a0c4f34663d8d8"
   },
   "Sources/FaberProtocol/SafeSubprocess.swift": {
     "reason": "Unified SafeSubprocess runner enforcing FD defer cleanup, concurrent poll-based pipe draining with byte caps, mandatory finite timeout, redacted stderrTail, and bounded terminateAndReap/reap without unbounded waitUntilExit hangs (#3218).",

@@ -90,7 +90,7 @@ struct OnboardPairP2bCLITests {
         #expect(!FileManager.default.fileExists(atPath: isolatedRunners.path))
     }
 
-    @Test("MCP faber_target keeps exact 19-tool lock and exposes discover flag on onboard.pair")
+    @Test("MCP faber_target keeps exact 20-registered / 19-enabled MCP lock and exposes discover flag on onboard.pair")
     func mcpToolLockIncludesDiscover() throws {
         let tools = MCPToolRegistry.toolDefinitions()
         #expect(tools.count == 19)

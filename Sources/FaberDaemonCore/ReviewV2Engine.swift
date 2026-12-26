@@ -126,14 +126,21 @@ public struct ReviewV2Engine: Sendable {
             return .failure("denied", admErr.localizedDescription)
         }
 
-        // Canonical source bytes hashed and stored in CAS ArtifactStore (or directory manifest digest for .icon bundles).
-        let (sourceDigest, byteCount) = try storeSource(url: url, mediaType: mediaType, quota: blade.manifest.quotaPolicy)
+        // Canonical source bytes hashed and stored in CAS ArtifactStore (or generalized directory bundle manifest).
+        let storedSource = try storeSource(
+            url: url,
+            mediaType: mediaType,
+            quota: blade.manifest.quotaPolicy,
+            trusted: blade.trusted
+        )
+        let sourceDigest = storedSource.digest
+        let byteCount = storedSource.totalBytes
         let outputId = request.outputId ?? "out_\(sourceDigest.prefix(12))"
         let seq = try nextSequence(outputId: outputId)
         let revisionId = "rev_\(seq)_\(sourceDigest.prefix(8))"
         let packetId = "pkt_\(UUID().uuidString.prefix(12).lowercased())"
 
-        // Stage 1: inspect (fail-honest SKIPPED on missing tool / error).
+        // Stage 1: inspect (fail-honest SKIPPED on missing tool / error; preserve structured findings[]).
         let checkReceipt: ReviewCheckReceiptV2
         if let inspRaw = try? registry.admitAndInvoke(
             blade: blade,
@@ -145,13 +152,18 @@ public struct ReviewV2Engine: Sendable {
         ) {
             let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
             let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
+            let parsedFindings = Self.parseFindings(inspRaw["findings"])
+            let blockingCount = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
+            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity != "blocking" }.count
             checkReceipt = ReviewCheckReceiptV2(
                 source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
                 status: status,
-                blocking: Self.int(inspRaw["blocking"]) ?? 0,
-                advisory: Self.int(inspRaw["advisory"]) ?? 0,
+                blocking: blockingCount,
+                advisory: advisoryCount,
                 digest: Self.str(inspRaw["digest"]) ?? sourceDigest,
-                summary: Self.str(inspRaw["summary"])
+                summary: Self.str(inspRaw["summary"]),
+                findings: parsedFindings.capped,
+                truncated: parsedFindings.truncated ? true : nil
             )
         } else {
             checkReceipt = ReviewCheckReceiptV2(
@@ -164,8 +176,8 @@ public struct ReviewV2Engine: Sendable {
             )
         }
 
-        // Stage 2: render Tier-1 review-view.v1 declarative IR.
-        let packet = ReviewPacketV2(
+        // Stage 2: render Tier-1 review-view.v1 declarative IR and snapshot it immutably in CAS.
+        var packet = ReviewPacketV2(
             packetId: packetId,
             outputId: outputId,
             revisionId: revisionId,
@@ -175,21 +187,36 @@ public struct ReviewV2Engine: Sendable {
             round: 1,
             sourceRef: ReviewArtifactRef(digest: sourceDigest, mediaType: mediaType, bytes: byteCount),
             sourceTitle: url.lastPathComponent,
-            derivedArtifacts: [
-                ReviewDerivedArtifact(
-                    role: "source",
-                    digest: sourceDigest,
-                    mediaType: mediaType,
-                    bytes: byteCount,
-                    stream: byteCount > 262_144 ? "mediaURL" : nil
-                ),
-            ],
+            derivedArtifacts: storedSource.derivedArtifacts,
             checkReceipts: [checkReceipt]
         )
 
-        let viewIR = try renderView(blade: blade, packet: packet, sourceURL: url, viewMode: request.viewMode, entryMode: entryMode, singleBinding: singleBinding, magicOK: magicOK)
+        let viewIR = try renderView(
+            blade: blade,
+            packet: packet,
+            sourceURL: url,
+            viewMode: request.viewMode,
+            entryMode: entryMode,
+            singleBinding: singleBinding,
+            magicOK: magicOK
+        )
+        let viewIRMediaType = "application/vnd.faber.review-view.v1+json"
+        let viewIRData = Data(try encodeJSON(viewIR).utf8)
+        let viewIRDigest = try artifacts.put(viewIRData)
+        packet.derivedArtifacts.append(
+            ReviewDerivedArtifact(
+                role: "view_ir",
+                digest: viewIRDigest,
+                mediaType: viewIRMediaType,
+                bytes: viewIRData.count
+            )
+        )
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let payloadJSON = try encodeJSON(packet)
+        var protectedDigests: Set<String> = [sourceDigest, viewIRDigest]
+        for ref in packet.derivedArtifacts where ref.role == "source" || ref.role == "view_ir" || ref.role == "bundle_manifest" {
+            protectedDigests.insert(ref.digest)
+        }
 
         try ledger.reviewTransaction {
             try ledger.query(sql(10), [
@@ -198,10 +225,27 @@ public struct ReviewV2Engine: Sendable {
                 packet.sourceRef.mediaType, payloadJSON, String(nowMs),
             ])
             try ledger.query(sql(23), [
-                sourceDigest, packet.outputId, packet.packetId, "source",
-                mediaType, String(byteCount), String(nowMs),
+                sourceDigest, packet.outputId, packet.packetId, storedSource.primaryDerivedRole,
+                storedSource.primaryDerivedMediaType, String(storedSource.primaryDerivedBytes), String(nowMs),
             ])
-            try enforceDerivedQuotaLocked(outputId: packet.outputId, maxFolderBytes: blade.manifest.quotaPolicy.maxFolderBytes)
+            for leaf in storedSource.leafDerivedRows where leaf.digest != sourceDigest {
+                try ledger.query(sql(23), [
+                    leaf.digest, packet.outputId, packet.packetId, leaf.role,
+                    leaf.mediaType, String(leaf.bytes), String(nowMs),
+                ])
+            }
+            if viewIRDigest != sourceDigest && !storedSource.leafDerivedRows.contains(where: { $0.digest == viewIRDigest }) {
+                try ledger.query(sql(23), [
+                    viewIRDigest, packet.outputId, packet.packetId, "view_ir",
+                    viewIRMediaType, String(viewIRData.count), String(nowMs),
+                ])
+            }
+            try enforceDerivedQuotaLocked(
+                outputId: packet.outputId,
+                maxFolderBytes: blade.manifest.quotaPolicy.maxFolderBytes,
+                protectedPacketId: packet.packetId,
+                protectedDigests: protectedDigests
+            )
         }
 
         return ReviewV2Receipt(
@@ -221,21 +265,31 @@ public struct ReviewV2Engine: Sendable {
         let patches = try loadPatches(outputId: packet.outputId)
         let scars = try loadScars(outputId: packet.outputId)
         var view: ReviewViewIR?
-        if let blade = registry.discover().first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
-            let sourceURL: URL?
-            if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
-                sourceURL = URL(fileURLWithPath: rawPath)
-            } else if let casURL = try? artifacts.url(for: packet.sourceRef.digest),
-                      FileManager.default.fileExists(atPath: casURL.path) {
-                sourceURL = casURL
-            } else {
-                sourceURL = nil
-            }
-            if let sourceURL {
-                view = try? renderView(blade: blade, packet: packet, sourceURL: sourceURL, viewMode: request.viewMode)
-                if let title = packet.sourceTitle, !title.isEmpty {
-                    view?.title = title
+        let wantsLiveViewMode = request.viewMode.map { !$0.isEmpty } ?? false
+        if !wantsLiveViewMode, let cached = loadCachedViewIR(packet: packet) {
+            view = cached
+        } else {
+            let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+            if let blade = registry.discover(projectRoot: projectRoot).first(where: { $0.manifest.id == packet.bladeId && $0.trusted }) {
+                let sourceURL: URL?
+                if let rawPath = request.path, FileManager.default.fileExists(atPath: rawPath) {
+                    sourceURL = URL(fileURLWithPath: rawPath)
+                } else if !packet.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" }),
+                          let casURL = try? artifacts.url(for: packet.sourceRef.digest),
+                          FileManager.default.fileExists(atPath: casURL.path) {
+                    sourceURL = casURL
+                } else {
+                    sourceURL = nil
                 }
+                if let sourceURL {
+                    view = try? renderView(blade: blade, packet: packet, sourceURL: sourceURL, viewMode: request.viewMode)
+                    if let title = packet.sourceTitle, !title.isEmpty {
+                        view?.title = title
+                    }
+                }
+            }
+            if view == nil, let cached = loadCachedViewIR(packet: packet) {
+                view = cached
             }
         }
         return ReviewV2Receipt(
@@ -632,15 +686,48 @@ public struct ReviewV2Engine: Sendable {
         return (blade, mediaType, 0, true)
     }
 
-    private func storeSource(url: URL, mediaType: String, quota: BladeManifestV1.QuotaPolicy) throws -> (String, Int) {
+    static let maxFindingsPerReceipt = 500
+    static let maxBundleFiles = 1024
+
+    struct BundleManifestFileV1: Codable, Equatable, Sendable {
+        var path: String
+        var bytes: Int
+        var sha256: String
+    }
+
+    struct BundleManifestV1: Codable, Equatable, Sendable {
+        var schema: String = "faber-bundle-manifest.v1"
+        var files: [BundleManifestFileV1]
+        var totalBytes: Int
+    }
+
+    struct DerivedRowEntry {
+        var digest: String
+        var role: String
+        var mediaType: String
+        var bytes: Int
+    }
+
+    struct StoredSourceResult {
+        var digest: String
+        var totalBytes: Int
+        var primaryDerivedRole: String
+        var primaryDerivedMediaType: String
+        var primaryDerivedBytes: Int
+        var derivedArtifacts: [ReviewDerivedArtifact]
+        var leafDerivedRows: [DerivedRowEntry]
+    }
+
+    private func storeSource(
+        url: URL,
+        mediaType: String,
+        quota: BladeManifestV1.QuotaPolicy,
+        trusted: Bool
+    ) throws -> StoredSourceResult {
         var isDir: ObjCBool = false
         FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
         if isDir.boolValue {
-            // Deterministic manifest digest for directory bundles (.icon / .appiconset).
-            let iconJSON = url.appendingPathComponent("icon.json")
-            let data = (try? Data(contentsOf: iconJSON)) ?? Data(url.lastPathComponent.utf8)
-            let digest = try artifacts.put(data)
-            return (digest, data.count)
+            return try storeBundleDirectory(url: url, mediaType: mediaType, quota: quota, trusted: trusted)
         }
         let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
@@ -648,8 +735,183 @@ public struct ReviewV2Engine: Sendable {
             throw ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota."))
         }
         let data = try Data(contentsOf: url)
+        guard faber_review_v2_quota_fits(0, max(UInt64(data.count), 1), quota.maxArtifactBytes) == 1 else {
+            throw ReviewV2Failure(receipt: .failure("gap", "Artifact exceeds blade maxArtifactBytes quota."))
+        }
         let digest = try artifacts.put(data)
-        return (digest, data.count)
+        let stream = data.count > 262_144 ? "mediaURL" : nil
+        return StoredSourceResult(
+            digest: digest,
+            totalBytes: data.count,
+            primaryDerivedRole: "source",
+            primaryDerivedMediaType: mediaType,
+            primaryDerivedBytes: data.count,
+            derivedArtifacts: [
+                ReviewDerivedArtifact(
+                    role: "source",
+                    digest: digest,
+                    mediaType: mediaType,
+                    bytes: data.count,
+                    stream: stream
+                ),
+            ],
+            leafDerivedRows: []
+        )
+    }
+
+    func storeBundleDirectory(
+        url: URL,
+        mediaType: String = "application/octet-stream",
+        quota: BladeManifestV1.QuotaPolicy,
+        trusted: Bool = true
+    ) throws -> StoredSourceResult {
+        let rootReal = url.standardizedFileURL.resolvingSymlinksInPath()
+        let rootPrefix = rootReal.path.hasSuffix("/") ? rootReal.path : rootReal.path + "/"
+        var enumerationError: Error?
+        guard let enumerator = FileManager.default.enumerator(
+            at: rootReal,
+            includingPropertiesForKeys: nil,
+            options: [],
+            errorHandler: { _, err in
+                enumerationError = err
+                return false
+            }
+        ) else {
+            throw ReviewV2Failure(receipt: .failure("gap", "Unable to enumerate directory bundle at \(url.lastPathComponent)."))
+        }
+
+        var collected: [(relPath: String, entryURL: URL)] = []
+        while let next = enumerator.nextObject() as? URL {
+            if let err = enumerationError {
+                throw ReviewV2Failure(receipt: .failure("gap", "Failed reading directory bundle: \(err.localizedDescription)"))
+            }
+            if next.lastPathComponent == ".DS_Store" { continue }
+            let standardized = next.standardizedFileURL
+            let relPath: String
+            if standardized.path.hasPrefix(rootPrefix) {
+                relPath = String(standardized.path.dropFirst(rootPrefix.count))
+            } else {
+                let realEntry = standardized.resolvingSymlinksInPath()
+                guard realEntry.path.hasPrefix(rootPrefix) else {
+                    throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: entry escapes bundle root."))
+                }
+                relPath = String(realEntry.path.dropFirst(rootPrefix.count))
+            }
+
+            var st = stat()
+            guard lstat(next.path, &st) == 0 else {
+                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: unable to inspect '\(relPath)'."))
+            }
+            let mode = st.st_mode & S_IFMT
+            if mode == S_IFLNK {
+                let resolved = next.resolvingSymlinksInPath().standardizedFileURL
+                guard resolved.path == rootReal.path || resolved.path.hasPrefix(rootPrefix) else {
+                    throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: symlink '\(relPath)' escapes bundle root."))
+                }
+                var targetStat = stat()
+                guard lstat(resolved.path, &targetStat) == 0 else {
+                    throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: dangling symlink '\(relPath)'."))
+                }
+                let targetMode = targetStat.st_mode & S_IFMT
+                guard targetMode == S_IFREG else {
+                    throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: symlink '\(relPath)' must target a regular file inside bundle root."))
+                }
+                collected.append((relPath: relPath, entryURL: resolved))
+            } else if mode == S_IFDIR {
+                continue
+            } else if mode == S_IFREG {
+                collected.append((relPath: relPath, entryURL: next))
+            } else {
+                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: unsupported special file '\(relPath)'."))
+            }
+            if collected.count > Self.maxBundleFiles {
+                throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds \(Self.maxBundleFiles) files limit."))
+            }
+        }
+        if let err = enumerationError {
+            throw ReviewV2Failure(receipt: .failure("gap", "Failed reading directory bundle: \(err.localizedDescription)"))
+        }
+
+        collected.sort { $0.relPath.utf8.lexicographicallyPrecedes($1.relPath.utf8) }
+
+        var totalBytes: UInt64 = 0
+        var manifestFiles: [BundleManifestFileV1] = []
+        var seenLeafDigests: Set<String> = []
+        var leafRows: [DerivedRowEntry] = []
+
+        for entry in collected {
+            var leafStat = stat()
+            guard lstat(entry.entryURL.path, &leafStat) == 0,
+                  (leafStat.st_mode & S_IFMT) == S_IFREG else {
+                throw ReviewV2Failure(receipt: .failure("denied", "Rejected directory bundle: leaf '\(entry.relPath)' is no longer a regular file."))
+            }
+            let declaredSize = UInt64(max(leafStat.st_size, 0))
+            if declaredSize > 0 {
+                guard faber_review_v2_quota_fits(totalBytes, declaredSize, quota.maxArtifactBytes) == 1 else {
+                    throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
+                }
+            } else if totalBytes > quota.maxArtifactBytes || quota.maxArtifactBytes == 0 {
+                throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
+            }
+
+            let data = try Data(contentsOf: entry.entryURL)
+            let actualSize = UInt64(data.count)
+            if actualSize > 0 {
+                guard faber_review_v2_quota_fits(totalBytes, actualSize, quota.maxArtifactBytes) == 1 else {
+                    throw ReviewV2Failure(receipt: .failure("gap", "Directory bundle exceeds blade maxArtifactBytes quota."))
+                }
+            }
+
+            let leafMedia = Self.inferredLeafMediaType(for: entry.relPath)
+            if let denied = Self.checkMagicGate(header: data.prefix(4096), mediaType: leafMedia, trusted: trusted) {
+                throw ReviewV2Failure(receipt: .failure("denied", "Bundle leaf '\(entry.relPath)': \(denied)"))
+            }
+
+            let leafDigest = try artifacts.put(data)
+            totalBytes += actualSize
+            manifestFiles.append(BundleManifestFileV1(path: entry.relPath, bytes: data.count, sha256: leafDigest))
+            if seenLeafDigests.insert(leafDigest).inserted {
+                leafRows.append(DerivedRowEntry(digest: leafDigest, role: "bundle_leaf", mediaType: leafMedia, bytes: data.count))
+            }
+        }
+
+        let totalInt = Int(clamping: totalBytes)
+        let manifest = BundleManifestV1(files: manifestFiles, totalBytes: totalInt)
+        let manifestData = Data(try encodeJSON(manifest).utf8)
+        let manifestDigest = try artifacts.put(manifestData)
+        let manifestMediaType = "application/vnd.faber.bundle-manifest.v1+json"
+        return StoredSourceResult(
+            digest: manifestDigest,
+            totalBytes: totalInt,
+            primaryDerivedRole: "bundle_manifest",
+            primaryDerivedMediaType: manifestMediaType,
+            primaryDerivedBytes: manifestData.count,
+            derivedArtifacts: [
+                ReviewDerivedArtifact(
+                    role: "source",
+                    digest: manifestDigest,
+                    mediaType: mediaType,
+                    bytes: totalInt,
+                    stream: totalInt > 262_144 ? "mediaURL" : nil
+                ),
+                ReviewDerivedArtifact(
+                    role: "bundle_manifest",
+                    digest: manifestDigest,
+                    mediaType: manifestMediaType,
+                    bytes: manifestData.count
+                ),
+            ],
+            leafDerivedRows: leafRows
+        )
+    }
+
+    private func loadCachedViewIR(packet: ReviewPacketV2) -> ReviewViewIR? {
+        guard let viewRef = packet.derivedArtifacts.first(where: { $0.role == "view_ir" }),
+              let data = try? artifacts.read(viewRef.digest),
+              let decoded = try? JSONDecoder().decode(ReviewViewIR.self, from: data) else {
+            return nil
+        }
+        return decoded
     }
 
     private func renderView(
@@ -685,13 +947,34 @@ public struct ReviewV2Engine: Sendable {
         return (rows.first?.first.flatMap { $0 }.flatMap(Int.init) ?? 0) + 1
     }
 
-    private func enforceDerivedQuotaLocked(outputId: String, maxFolderBytes: UInt64) throws {
+    func enforceDerivedQuotaLocked(
+        outputId: String,
+        maxFolderBytes: UInt64,
+        protectedPacketId: String? = nil,
+        protectedDigests: Set<String> = []
+    ) throws {
         let sumRows = try ledger.query(sql(24), [outputId])
         var used = sumRows.first?.first.flatMap { $0 }.flatMap(UInt64.init) ?? 0
         guard used > maxFolderBytes else { return }
-        let oldest = try ledger.query(sql(25), [outputId, "32"])
+
+        var guardPacketId = protectedPacketId
+        var guardDigests = protectedDigests
+        if guardPacketId == nil,
+           let latestRaw = (try? ledger.query(sql(11), [outputId]))?.first?.first ?? nil,
+           let latestPkt = try? JSONDecoder().decode(ReviewPacketV2.self, from: Data(latestRaw.utf8)) {
+            guardPacketId = latestPkt.packetId
+            guardDigests = Set([latestPkt.sourceRef.digest])
+            for ref in latestPkt.derivedArtifacts where ref.role == "source" || ref.role == "view_ir" || ref.role == "bundle_manifest" {
+                guardDigests.insert(ref.digest)
+            }
+        }
+
+        let oldest = try ledger.query(sql(25), [outputId, "256"])
         for row in oldest where used > maxFolderBytes {
             guard let digest = row[0], let pktId = row[1], let bStr = row[2], let b = UInt64(bStr) else { continue }
+            if pktId == guardPacketId && guardDigests.contains(digest) {
+                continue
+            }
             try ledger.query(sql(26), [digest, pktId])
             used = used > b ? used - b : 0
         }
@@ -799,6 +1082,52 @@ public struct ReviewV2Engine: Sendable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return String(data: try encoder.encode(value), encoding: .utf8) ?? "{}"
+    }
+
+    static func parseFindings(_ raw: JSONValue?) -> (all: [ReviewFindingV2], capped: [ReviewFindingV2], truncated: Bool) {
+        guard case .array(let items) = raw else { return ([], [], false) }
+        var parsed: [ReviewFindingV2] = []
+        parsed.reserveCapacity(items.count)
+        for (idx, item) in items.enumerated() {
+            guard case .object(let obj) = item else { continue }
+            let rawRuleId = str(obj["ruleId"])
+            let rawId = str(obj["id"])
+            let id = (rawId?.isEmpty == false ? rawId : nil) ?? (rawRuleId?.isEmpty == false ? rawRuleId : nil) ?? "finding-\(idx + 1)"
+            let ruleId = (rawRuleId?.isEmpty == false ? rawRuleId : nil) ?? rawId
+            let severity = str(obj["severity"]) ?? "advisory"
+            let message = str(obj["message"]) ?? str(obj["detail"]) ?? ""
+            parsed.append(ReviewFindingV2(
+                id: id,
+                severity: severity,
+                ruleId: ruleId,
+                message: message,
+                anchor: str(obj["anchor"]),
+                excerpt: str(obj["excerpt"]),
+                line: int(obj["line"]),
+                file: str(obj["file"]),
+                remediation: str(obj["remediation"])
+            ))
+        }
+        if parsed.count > maxFindingsPerReceipt {
+            return (parsed, Array(parsed.prefix(maxFindingsPerReceipt)), true)
+        }
+        return (parsed, parsed, false)
+    }
+
+    private static func inferredLeafMediaType(for relPath: String) -> String {
+        switch URL(fileURLWithPath: relPath).pathExtension.lowercased() {
+        case "png": return "image/png"
+        case "pdf": return "application/pdf"
+        case "mid", "midi": return "audio/midi"
+        case "glb": return "model/gltf-binary"
+        case "zip": return "application/zip"
+        case "mxl": return "application/vnd.musicxml+zip"
+        case "json": return "application/json"
+        case "svg": return "image/svg+xml"
+        case "md", "markdown": return "text/markdown"
+        case "txt": return "text/plain"
+        default: return "application/octet-stream"
+        }
     }
 
     private static func str(_ v: JSONValue?) -> String? {
