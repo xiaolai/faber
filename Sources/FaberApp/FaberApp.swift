@@ -115,13 +115,14 @@ struct FaberApp: App {
     private func makeHostActions() -> FaberPluginHostActions {
         let uiCraft = uiCraftPlugin
         return FaberPluginHostActions(
-            projectDisplayName: { "" },
-            projectURL: { nil },
-            primaryBundleIdentifier: { nil },
+            projectDisplayName: { uiCraft.projectDisplayName },
+            projectURL: { uiCraft.projectURL },
+            primaryBundleIdentifier: { uiCraft.primaryBundleIdentifier },
             canReplaceReview: { uiCraft.canReplaceReview },
             openProjectImporter: { uiCraft.requestOpenProjectImporter() },
             activateHostLens: { lensID in uiCraft.selectLensID(lensID) },
-            switchToWorkbenchMode: { uiCraft.selectWorkspaceID("workbench") }
+            switchToWorkbenchMode: { uiCraft.selectWorkspaceID("workbench") },
+            activeLensID: { uiCraft.activeLensID }
         )
     }
 

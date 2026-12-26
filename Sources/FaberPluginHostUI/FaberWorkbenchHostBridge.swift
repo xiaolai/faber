@@ -63,6 +63,9 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     var permissionsManager: FaberPermissionsManager { get }
     var isRunningStaticAudit: Bool { get }
     var hasProjectURL: Bool { get }
+    var projectDisplayName: String { get }
+    var projectURL: URL? { get }
+    var primaryBundleIdentifier: String? { get }
     var canReplaceReview: Bool { get }
     var higAtlasNeedsAttention: Bool { get }
     var activeLensID: String { get set }

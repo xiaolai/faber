@@ -226,6 +226,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
 
     public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
         let vm = viewModel
+        let inIconLens = (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID
         return [
             FaberPluginCommandSection(
                 id: "faber.icon-asset.file",
@@ -235,31 +236,31 @@ public final class IconStudioPluginUI: FaberPluginUI {
                     FaberPluginCommandItem(
                         id: "icon.import-foreground",
                         title: "Import Foreground…",
-                        shortcutKey: "i",
-                        shortcutModifiers: .command
+                        shortcutKey: inIconLens ? "i" : nil,
+                        shortcutModifiers: .command,
+                        isDisabled: !inIconLens
                     ) {
-                        host.switchToWorkbenchMode()
-                        host.activateHostLens(IconStudioPlugin.lensID)
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.isImportingForeground = true
                     },
                     FaberPluginCommandItem(
                         id: "icon.sample-background",
                         title: "Sample Background Texture…",
-                        shortcutKey: "b",
-                        shortcutModifiers: [.command, .shift]
+                        shortcutKey: inIconLens ? "b" : nil,
+                        shortcutModifiers: [.command, .shift],
+                        isDisabled: !inIconLens
                     ) {
-                        host.switchToWorkbenchMode()
-                        host.activateHostLens(IconStudioPlugin.lensID)
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.isSamplingBackground = true
                     },
                     FaberPluginCommandItem(
                         id: "icon.export-all",
                         title: "Export All Platforms…",
-                        shortcutKey: "e",
-                        shortcutModifiers: .command
+                        shortcutKey: inIconLens ? "e" : nil,
+                        shortcutModifiers: .command,
+                        isDisabled: !inIconLens
                     ) {
-                        host.switchToWorkbenchMode()
-                        host.activateHostLens(IconStudioPlugin.lensID)
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.isShowingExportSheet = true
                     },
                 ]
@@ -272,37 +273,40 @@ public final class IconStudioPluginUI: FaberPluginUI {
                     FaberPluginCommandItem(
                         id: "icon.compare",
                         title: "Compare Icons",
-                        shortcutKey: "9",
-                        shortcutModifiers: .command
+                        shortcutKey: inIconLens ? "9" : nil,
+                        shortcutModifiers: .command,
+                        isDisabled: !inIconLens
                     ) {
-                        host.switchToWorkbenchMode()
-                        host.activateHostLens(IconStudioPlugin.lensID)
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.contextMode = .compare
                     },
                     FaberPluginCommandItem(
                         id: "icon.move-layer-up",
                         title: "Move Layer Up",
-                        shortcutKey: .upArrow,
+                        shortcutKey: inIconLens ? .upArrow : nil,
                         shortcutModifiers: [.command, .option],
-                        isDisabled: vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                        isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
                     ) {
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.moveSelectedLayer(by: -1, undoManager: vm.activeUndoManager)
                     },
                     FaberPluginCommandItem(
                         id: "icon.move-layer-down",
                         title: "Move Layer Down",
-                        shortcutKey: .downArrow,
+                        shortcutKey: inIconLens ? .downArrow : nil,
                         shortcutModifiers: [.command, .option],
-                        isDisabled: vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
+                        isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
                     ) {
+                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
                         vm.moveSelectedLayer(by: 1, undoManager: vm.activeUndoManager)
                     },
                     .divider(id: "icon-grid-divider"),
                     FaberPluginCommandItem(
                         id: "icon.keyline-grid",
                         title: "Show Apple Keyline Grid",
-                        shortcutKey: "g",
+                        shortcutKey: inIconLens ? "g" : nil,
                         shortcutModifiers: .command,
+                        isDisabled: !inIconLens,
                         isOn: Binding(
                             get: { vm.showKeylineGrid },
                             set: { vm.showKeylineGrid = $0 }

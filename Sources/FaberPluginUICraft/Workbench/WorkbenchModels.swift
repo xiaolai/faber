@@ -268,6 +268,7 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
     var lifecycleOperation: TargetLifecycleOperation? = nil
     var runtimeStatus: String? = nil
     var runtimeRemediation: String? = nil
+    var isRemoteConfigured: Bool = false
     var desktop: LinuxDesktop?
     var appliedRouteID: String?
     var appliedAppearance: String?
@@ -366,8 +367,12 @@ struct WorkbenchTargetState: Identifiable, @unchecked Sendable {
         lifecycleOperation != nil
     }
 
+    var isRemoteTarget: Bool {
+        isRemoteConfigured || runtimeStatus == AttestationStatus.verifiedRemote.rawValue
+    }
+
     var needsProvisioning: Bool {
-        !isRunning && WorkbenchWorkflow.provision(runtimeStatus)
+        !isRunning && !isRemoteTarget && WorkbenchWorkflow.provision(runtimeStatus)
     }
 
     var waitingForFirstFrame: Bool {
@@ -482,6 +487,7 @@ struct RunLedgerEntry: Identifiable, Hashable, Sendable {
     let detail: String
     var evidenceCells: [ReviewScenarioCell] = []
     var captureOnly = false
+    var count: Int = 1
 
     @MainActor var currentSummary: (verdict: String, detail: String) {
         guard WorkbenchWorkflow.recomputeSummary(evidenceCells.count) else { return (verdict, detail) }

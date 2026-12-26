@@ -2,6 +2,7 @@ import FaberPluginHostUI
 import FaberCore
 import FaberDaemonCore
 import FaberProtocol
+import FaberRuntime
 import FaberRust
 import Foundation
 import Observation
@@ -56,7 +57,11 @@ final class WorkbenchViewModel {
     var manifest: FaberManifest?
     var quarantinedPlatforms: [FaberPlatform: ManifestDiagnostic] = [:]
     var projectWarnings: [ManifestDiagnostic] = []
-    var projectLoadError: String?
+    var projectLoadError: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "workbench.projectLoadError", message: projectLoadError)
+        }
+    }
     var isShowingProjectImporter = false {
         didSet { if isShowingProjectImporter { focusedGuestKeys = nil } }
     }
@@ -238,12 +243,47 @@ final class WorkbenchViewModel {
 
     // MARK: - Review & Diff
     var reviewCells: [ReviewScenarioCell] = []
+    var reviewTargetFilter: String = ""
+    var reviewScenarioFilter: String = ""
+    var reviewStatusMessage: String?
+    var baselineStoreRootURL: URL?
     var activeDiffState: DiffComparisonState?
     /// When true, Review keeps the diff overlay inline instead of jumping to Focus.
     var reviewKeepsDiffInline: Bool = false
     /// Platforms whose target era was adopted. New findings on these platforms read `era-shift`.
     var eraShiftPlatformKeys: Set<String> = []
     var higAtlasNeedsAttention: Bool = false
+
+    // MARK: - Design Contract v1 (Read-Only)
+    var designDescribeReceipt: DesignReceipt?
+    var designStatusReceipt: DesignReceipt?
+    var designStatusError: String?
+    var isLoadingDesignStatus: Bool = false
+
+    var availableReviewTargets: [String] {
+        Array(Set(reviewCells.map(\.targetId))).sorted()
+    }
+
+    var availableReviewScenarios: [String] {
+        Array(Set(reviewCells.map(\.scenarioName))).sorted()
+    }
+
+    var filteredReviewCells: [ReviewScenarioCell] {
+        reviewCells.filter { cell in
+            (reviewTargetFilter.isEmpty || cell.targetId == reviewTargetFilter)
+                && (reviewScenarioFilter.isEmpty || cell.scenarioName == reviewScenarioFilter)
+        }
+    }
+
+    var resolvedBaselineStoreRootURL: URL {
+        if let baselineStoreRootURL {
+            return baselineStoreRootURL
+        }
+        if let projectURL {
+            return projectURL.appendingPathComponent(VisualBaselineStore.defaultRelativePath, isDirectory: true)
+        }
+        return VisualBaselineStore.defaultDirectoryURL()
+    }
 
     // MARK: - Confirm-First Smart Pins
     var isPinModeEnabled: Bool = false {
@@ -282,7 +322,11 @@ final class WorkbenchViewModel {
 
     // MARK: - Daemon Sync, In-Process Static Audit & Run Ledger
     var daemonConnected: Bool = false
-    var daemonError: String?
+    var daemonError: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "workbench.daemonError", message: daemonError)
+        }
+    }
     var foreignProjectSessions: [DaemonSessionSummary] = []
     var liveRuntimeGuidanceBanner: String?
     var isRunningStaticAudit: Bool = false
@@ -295,6 +339,7 @@ final class WorkbenchViewModel {
     let permissionsManager: FaberPermissionsManager?
     let allowTempManifests: Bool?
     var workbenchStateURL: URL
+    @ObservationIgnored private let errorStateStore: LiveWallStateStore?
     private(set) var lastAppliedSwitchSeq: UInt64 = 0
     var pendingSwitchRecord: WorkbenchStateRecord?
     @ObservationIgnored private var localRequestIds: [String] = []
@@ -307,7 +352,8 @@ final class WorkbenchViewModel {
         permissionsManager: FaberPermissionsManager? = nil,
         workbenchStateURL: URL? = nil,
         allowTempManifests: Bool? = nil,
-        healthModel: HealthDoctorModel? = nil
+        healthModel: HealthDoctorModel? = nil,
+        errorStateStore: LiveWallStateStore? = LiveWallStateStore.defaultForGUIErrorMirror()
     ) {
         self.allowTempManifests = allowTempManifests
         self.manifest = manifest
@@ -317,7 +363,8 @@ final class WorkbenchViewModel {
         self.userDefaults = userDefaults
         self.permissionsManager = permissionsManager
         self.workbenchStateURL = workbenchStateURL ?? WorkbenchStateStore.defaultURL
-        self.healthModel = healthModel ?? HealthDoctorModel()
+        self.errorStateStore = errorStateStore
+        self.healthModel = healthModel ?? HealthDoctorModel(errorStateStore: errorStateStore)
         if let rawSeq = userDefaults.string(forKey: Self.lastAppliedSwitchSeqKey),
            let parsedSeq = UInt64(rawSeq) {
             self.lastAppliedSwitchSeq = parsedSeq
@@ -330,11 +377,35 @@ final class WorkbenchViewModel {
         }
 
         restoreLastOpenedProjectIfAvailable(explicit: manifest != nil)
+        syncTargetRemoteFlags()
+        syncHealthLiveContext()
         refreshEraAttention()
         self.healthModel.onProjectFixed = { [weak self] in
             guard let self, let url = self.sessionManifestURL ?? self.projectURL else { return }
             self.loadProject(at: url)
         }
+        self.healthModel.onMachinesChanged = { [weak self] in
+            guard let self else { return }
+            self.syncTargetRemoteFlags()
+            self.syncHealthLiveContext()
+        }
+    }
+
+    func syncTargetRemoteFlags() {
+        for idx in targets.indices {
+            targets[idx].isRemoteConfigured =
+                healthModel.machinesDocument.platformConfig(for: targets[idx].platform).activeMode == .lanSSH
+        }
+    }
+
+    func syncHealthLiveContext() {
+        let running = targets.filter(\.isRunning)
+        healthModel.syncLiveProjectContext(
+            projectURL: projectURL ?? sessionManifestURL,
+            readyTargetCount: targets.count,
+            runningTargetCount: running.count,
+            runningPlatforms: Set(running.map(\.platform))
+        )
     }
 
     func targetReadinessKind(for target: WorkbenchTargetState) -> TargetReadinessKind {
@@ -811,16 +882,97 @@ final class WorkbenchViewModel {
         activeDiffState?.showStructuralBounds.toggle()
     }
 
+    @discardableResult
+    func saveReviewCellBaseline(_ cellId: String) -> BaselineSaveReceipt? {
+        guard let idx = reviewCells.firstIndex(where: { $0.id == cellId }) else { return nil }
+        let cell = reviewCells[idx]
+        guard let sourcePath = [cell.afterImagePath, cell.beforeImagePath]
+            .compactMap({ $0 })
+            .first(where: { ReviewEvidenceAvailability.isReadableImage(at: $0) })
+        else {
+            reviewStatusMessage = "No readable PNG available to save as baseline for \(cell.screenTitle)."
+            return nil
+        }
+
+        let store = VisualBaselineStore(rootURL: resolvedBaselineStoreRootURL)
+        let theme = cell.appearance == .dark ? "dark" : "light"
+        let posture = targetState(id: cell.targetId)?.posture?.rawValue ?? "default"
+        do {
+            let receipt = try store.save(
+                imageURL: URL(fileURLWithPath: sourcePath),
+                platform: cell.platform.rawValue,
+                name: cell.screenId,
+                theme: theme,
+                posture: posture
+            )
+            let updatedCell = ReviewScenarioCell(
+                id: cell.id,
+                targetId: cell.targetId,
+                platform: cell.platform,
+                screenId: cell.screenId,
+                screenTitle: cell.screenTitle,
+                scenarioName: cell.scenarioName,
+                appearance: cell.appearance,
+                beforeImagePath: receipt.baseline.imagePath,
+                afterImagePath: sourcePath,
+                heatmapImagePath: nil,
+                passed: true,
+                ssim: 1.0,
+                observation: cell.observation,
+                findingTag: .none,
+                browserProduct: cell.browserProduct,
+                browserVersion: cell.browserVersion,
+                driverVersion: cell.driverVersion,
+                evidenceStatus: "PASS",
+                incomparableReason: nil
+            )
+            reviewCells[idx] = updatedCell
+            if activeDiffState?.cell.id == cellId {
+                activeDiffState?.cell = updatedCell
+            }
+            reviewStatusMessage = "Saved baseline for \(cell.platform.displayTitle) · \(cell.screenTitle) (\(receipt.action))."
+            recordLedgerEntry(
+                kind: "baseline.save",
+                verdict: "SAVED",
+                detail: "\(cell.platform.displayTitle) · \(cell.screenTitle) (\(theme))"
+            )
+            return receipt
+        } catch {
+            reviewStatusMessage = "Failed to save baseline: \(FaberErrorCatalog.describe(error).summary)"
+            return nil
+        }
+    }
+
     func recordLedgerEntry(kind: String, verdict: String, detail: String,
                            evidenceCells: [ReviewScenarioCell] = [], captureOnly: Bool = false) {
+        let now = ISO8601DateFormatter().string(from: Date())
+        if let first = runLedger.first,
+           first.kind == kind,
+           first.verdict == verdict,
+           first.detail == detail,
+           first.captureOnly == captureOnly,
+           first.evidenceCells == evidenceCells {
+            runLedger[0] = RunLedgerEntry(
+                id: first.id,
+                timestamp: now,
+                kind: kind,
+                verdict: verdict,
+                detail: detail,
+                evidenceCells: evidenceCells,
+                captureOnly: captureOnly,
+                count: first.count + 1
+            )
+            return
+        }
         let entry = RunLedgerEntry(
             id: UUID().uuidString,
-            timestamp: ISO8601DateFormatter().string(from: Date()),
+            timestamp: now,
             kind: kind,
             verdict: verdict,
             detail: detail,
             evidenceCells: evidenceCells,
-            captureOnly: captureOnly
+            captureOnly: captureOnly,
+            count: 1
         )
         runLedger.insert(entry, at: 0)
     }

@@ -1,6 +1,7 @@
 import FaberDaemonCore
 import FaberPluginHostUI
 import FaberProtocol
+import FaberRuntime
 import Foundation
 import Observation
 import SwiftUI
@@ -63,27 +64,60 @@ final class UniversalReviewModel {
     var scarRationale: String = ""
     var scarStatusText: String?
     var pendingPatch: ReviewPatchRecord?
-    var lastError: String?
+    var lastError: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "universal-review.error", message: lastError)
+        }
+    }
     var daemonBladesFallbackNotice: String?
     var statusBanner: String?
     var statusIsError: Bool = false
     var lastChipJSON: String?
     var playheadFraction: Double = 0
 
-    /// Local session map of `outputId -> absolute source URL path` for live patch / re-render calls.
-    private var sourcePathsByOutputId: [String: String] = [:]
+    /// Persisted map of `outputId -> absolute source URL path` so Patch Preview & CAS commit survive restart.
+    private(set) var sourcePathsByOutputId: [String: String] = [:]
+    private let sourcePathsStoreURL: URL
+    private let errorStateStore: LiveWallStateStore?
     /// Short circuit window avoiding repeated daemon-socket timeouts when `faberd` is offline.
     private var daemonOfflineUntil: Date = .distantPast
     private let localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])?
 
+    static var defaultSourcePathsStoreURL: URL {
+        FaberRuntimeProfile.current.dataDir.appendingPathComponent("review-source-paths.json", isDirectory: false)
+    }
+
     init(
         transport: any FaberReviewV2Transport,
         projectRootURL: URL? = nil,
-        localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])? = nil
+        localBladesFallbackProvider: (@Sendable (String?) async -> [BladeManifestV1])? = nil,
+        sourcePathsStoreURL: URL? = nil,
+        errorStateStore: LiveWallStateStore? = LiveWallStateStore.defaultForGUIErrorMirror()
     ) {
         self.transport = transport
         self.projectRootURL = projectRootURL
         self.localBladesFallbackProvider = localBladesFallbackProvider
+        self.sourcePathsStoreURL = (sourcePathsStoreURL ?? Self.defaultSourcePathsStoreURL).standardizedFileURL
+        self.errorStateStore = errorStateStore
+        self.sourcePathsByOutputId = Self.loadSourcePaths(from: self.sourcePathsStoreURL)
+    }
+
+    private static func loadSourcePaths(from url: URL) -> [String: String] {
+        guard let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return [:]
+        }
+        return decoded
+    }
+
+    private func persistSourcePaths() {
+        let fm = FileManager.default
+        let dir = sourcePathsStoreURL.deletingLastPathComponent()
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(sourcePathsByOutputId) else { return }
+        try? data.write(to: sourcePathsStoreURL, options: .atomic)
     }
 
     var activePacket: ReviewPacketV2? {
@@ -223,6 +257,7 @@ final class UniversalReviewModel {
                 return
             }
             sourcePathsByOutputId[packet.outputId] = url.path
+            persistSourcePaths()
             selectedPacketId = packet.packetId
             activeView = receipt.view
             if let idx = packets.firstIndex(where: { $0.packetId == packet.packetId }) {
@@ -375,7 +410,7 @@ final class UniversalReviewModel {
                     detect: scarDetectPattern.isEmpty ? nil : scarDetectPattern,
                     rationale: scarRationale.isEmpty ? nil : scarRationale,
                     projectRoot: projectRootURL?.path,
-                    apply: false
+                    apply: true
                 )
             )
             scarStatusText = receipt.message

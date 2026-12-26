@@ -1,6 +1,8 @@
+import AppKit
 import FaberProtocol
 import FaberRuntime
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - Tab 1: Health & Daemon (Layer 1)
 
@@ -42,8 +44,14 @@ struct HealthDaemonTabView: View {
                 HStack(spacing: HealthDoctorMetrics.spaceSM) {
                     Text(HealthDoctorModel.tierDisplayTitle(healthModel.readinessTier))
                         .font(.title3.weight(.semibold))
-                    if healthModel.allowHostWindow {
+                    if healthModel.allowHostWindow || healthModel.hasPersistedHostWindowMode {
                         HealthStatusBadge(label: "Host Window Active", tone: .warning)
+                        Button("Revert to Isolated VM") {
+                            healthModel.revertToIsolatedVM()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .controlSize(.mini)
                     } else {
                         HealthStatusBadge(label: "Isolated VM Mode", tone: .ready)
                     }
@@ -132,6 +140,14 @@ struct HealthDaemonTabView: View {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")
                         .font(.caption)
                         .foregroundStyle(.orange)
+                }
+            } else if healthModel.isRefreshing {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Scanning daemon health…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             } else {
                 Text("Click Refresh to inspect daemon health, sockets, and state hygiene.")
@@ -315,6 +331,17 @@ struct HealthDaemonTabView: View {
             in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
         )
     }
+
+    private func presentImageImporter(for platform: FaberPlatform) {
+        let panel = NSOpenPanel()
+        panel.title = "Import \(platform.displayTitle) Runtime Image"
+        panel.prompt = "Import"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await healthModel.importImage(for: platform, path: url.path) }
+    }
 }
 
 // MARK: - Tab 2: Machines, Local VMs & Provisioning (Layer 2)
@@ -372,6 +399,9 @@ struct HealthLocalVMsTabView: View {
     private func platformRow(_ platform: FaberPlatform) -> some View {
         let report = healthModel.doctorReport?.platforms.first { $0.platform == platform }
         let pCfg = healthModel.machinesDocument.platformConfig(for: platform)
+        let effectiveMode: MachineConnectionMode = (platform == .macos && healthModel.allowHostWindow)
+            ? .hostWindowOptIn
+            : pCfg.activeMode
         let statusRaw = report?.status ?? AttestationStatus.needsSetup.rawValue
         let tone = HealthDoctorModel.statusTone(statusRaw)
         let artifacts = healthModel.cachedArtifacts(for: platform)
@@ -452,7 +482,7 @@ struct HealthLocalVMsTabView: View {
                 Picker(
                     "Mode",
                     selection: Binding<MachineConnectionMode>(
-                        get: { pCfg.activeMode },
+                        get: { effectiveMode },
                         set: { newMode in
                             healthModel.setPlatformMode(platform, mode: newMode)
                         }
@@ -477,6 +507,8 @@ struct HealthLocalVMsTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(isTesting)
+                .help("Test (Connection): fast reachability and transport check")
+                .accessibilityLabel("Test (Connection) for \(platform.displayTitle)")
 
                 Button {
                     Task { await healthModel.verifyPlatform(platform, projectDir: projectDir) }
@@ -490,16 +522,24 @@ struct HealthLocalVMsTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(healthModel.verifyingPlatform != nil)
+                .help("Verify (Full Probe): deep runtime attestation probe")
+                .accessibilityLabel("Verify (Full Probe) for \(platform.displayTitle)")
             }
 
-            if pCfg.activeMode == .hostWindowOptIn && platform == .macos {
+            if (effectiveMode == .hostWindowOptIn || healthModel.hasPersistedHostWindowMode) && platform == .macos {
                 HStack(spacing: HealthDoctorMetrics.spaceSM) {
                     Image(systemName: "exclamationmark.triangle.fill")
                         .foregroundStyle(.orange)
-                    Text("Safety warning: Host Window mode controls your active macOS desktop windows instead of an isolated VM (explicit opt-in override of Decision #254).")
+                    Text("Safety warning: Host Window mode controls your active macOS desktop windows instead of an isolated VM (this session only; never persisted across launches).")
                         .font(.caption)
                         .foregroundStyle(.primary)
                     Spacer(minLength: 0)
+                    Button("Revert to Isolated VM") {
+                        healthModel.revertToIsolatedVM()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.orange)
+                    .controlSize(.small)
                 }
                 .padding(HealthDoctorMetrics.spaceSM)
                 .background(
@@ -643,12 +683,39 @@ struct HealthLocalVMsTabView: View {
                 }
             }
 
-            if isVMPlatform(platform) {
+            if pCfg.activeMode == .lanSSH {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Text("Configured via LAN SSH — local VM provisioning is not required.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button {
+                        Task { await healthModel.testMachine(target: platform.rawValue) }
+                    } label: {
+                        Label(isTesting ? "Testing…" : "Test SSH / Reconnect", systemImage: "network")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isTesting)
+                }
+            } else if isVMPlatform(platform) {
                 DisclosureGroup("Provision Settings", isExpanded: isExpanded) {
                     provisionEditor(for: platform)
                         .padding(.top, HealthDoctorMetrics.spaceSM)
                 }
                 .font(.caption.weight(.medium))
+            } else if platform != .web {
+                HStack(spacing: HealthDoctorMetrics.spaceSM) {
+                    Spacer(minLength: 0)
+                    Button {
+                        presentImageImporter(for: platform)
+                    } label: {
+                        Label("Import Image…", systemImage: "square.and.arrow.down")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(healthModel.provisioningPlatform != nil)
+                }
             }
 
             if healthModel.showTechnicalDetails, let report {
@@ -825,6 +892,13 @@ struct HealthLocalVMsTabView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
 
+                Button("Import Image…") {
+                    presentImageImporter(for: platform)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(healthModel.provisioningPlatform != nil)
+
                 Button {
                     Task { await healthModel.runProvision(for: platform, execute: false) }
                 } label: {
@@ -868,6 +942,17 @@ struct HealthLocalVMsTabView: View {
             Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
         )
+    }
+
+    private func presentImageImporter(for platform: FaberPlatform) {
+        let panel = NSOpenPanel()
+        panel.title = "Import \(platform.displayTitle) Runtime Image"
+        panel.prompt = "Import"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await healthModel.importImage(for: platform, path: url.path) }
     }
 }
 

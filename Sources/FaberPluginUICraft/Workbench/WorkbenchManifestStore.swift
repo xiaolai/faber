@@ -205,6 +205,8 @@ extension WorkbenchViewModel {
         if reset.contains(.posture), let posture = focusedTarget?.posture {
             selectedPosture = posture
         }
+        syncTargetRemoteFlags()
+        syncHealthLiveContext()
         populateReviewCellsFromManifestIfEmpty()
     }
 

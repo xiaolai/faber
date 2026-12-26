@@ -129,7 +129,8 @@ struct FocusStageView: View {
                 isAsleep: target.isAsleep,
                 isBusy: target.isBusy || target.waitingForFirstFrame,
                 busyLabel: target.busyLabel,
-                needsProvisioning: target.needsProvisioning,
+                needsProvisioning: target.needsProvisioning && !viewModel.isRemoteTarget(target),
+                isRemote: viewModel.isRemoteTarget(target),
                 remediationMessage: target.runtimeRemediation,
                 errorMessage: target.lastError,
                 isHeld: viewModel.isLiveFrameHeld,
@@ -144,7 +145,7 @@ struct FocusStageView: View {
                 onStart: {
                     Task { await viewModel.startTarget(target.id) }
                 },
-                onProvision: {
+                onProvision: viewModel.isRemoteTarget(target) ? nil : {
                     Task { await viewModel.provisionTarget(target.id) }
                 },
                 onHoverNormalized: { point in
@@ -314,7 +315,7 @@ struct TargetHeaderLifecycleControls: View {
                     .help(target.busyLabel ?? "Working on \(target.displayTitle)…")
                     .accessibilityLabel(target.busyLabel ?? "Working on \(target.displayTitle)")
             } else if target.sessionId == nil {
-                if target.needsProvisioning {
+                if target.needsProvisioning && !viewModel.isRemoteTarget(target) {
                     Button {
                         Task { await viewModel.provisionTarget(target.id) }
                     } label: {
@@ -557,7 +558,7 @@ struct TargetErrorBannerView: View {
                             .lineLimit(WorkbenchMetrics.compactLineLimit)
                     }
                     Spacer(minLength: 0)
-                    if target.needsProvisioning {
+                    if target.needsProvisioning && !viewModel.isRemoteTarget(target) {
                         Button("Provision") {
                             Task { await viewModel.provisionTarget(target.id) }
                         }

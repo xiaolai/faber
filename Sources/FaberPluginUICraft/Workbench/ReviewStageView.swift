@@ -2,6 +2,7 @@ import FaberPluginHostUI
 import AppKit
 import FaberProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// `⌘3` Review Stage Lens:
 /// Contact sheet of project-declared scenarios from the latest `faber matrix` / `faber diff` run.
@@ -14,11 +15,45 @@ struct ReviewStageView: View {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Text("Scenario Matrix Contact Sheet")
                     .font(.headline)
-                Text("(\(viewModel.reviewCells.count))")
+                Text("(\(viewModel.filteredReviewCells.count)\(viewModel.filteredReviewCells.count == viewModel.reviewCells.count ? "" : "/\(viewModel.reviewCells.count)"))")
                     .font(.subheadline)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
+
+                if !viewModel.availableReviewTargets.isEmpty {
+                    Picker("Target", selection: $viewModel.reviewTargetFilter) {
+                        Text("All Targets").tag("")
+                        ForEach(viewModel.availableReviewTargets, id: \.self) { tid in
+                            Text(viewModel.targetState(id: tid).map { viewModel.targetDisplayTitle(for: $0) } ?? tid).tag(tid)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 140)
+                }
+
+                if !viewModel.availableReviewScenarios.isEmpty {
+                    Picker("Scenario", selection: $viewModel.reviewScenarioFilter) {
+                        Text("All Scenarios").tag("")
+                        ForEach(viewModel.availableReviewScenarios, id: \.self) { sc in
+                            Text(sc).tag(sc)
+                        }
+                    }
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .frame(maxWidth: 140)
+                }
+
+                Button {
+                    presentComparePNGsPanel()
+                } label: {
+                    Label("Compare Two PNGs…", systemImage: "photo.on.rectangle")
+                }
+                .controlSize(.small)
+                .disabled(!viewModel.daemonConnected)
+                .help(viewModel.daemonConnected ? "Pick two PNG files to run an A/B visual diff" : "Daemon offline — start faberd to diff two PNGs")
+
                 Button {
                     Task { await viewModel.runMatrixFromDaemon() }
                 } label: {
@@ -26,6 +61,30 @@ struct ReviewStageView: View {
                 }
                 .controlSize(.small)
                 .disabled(!viewModel.daemonConnected)
+                .help(viewModel.daemonConnected ? "Run declared matrix captures via faberd" : "Daemon offline — start faberd to run matrix")
+            }
+
+            if !viewModel.daemonConnected {
+                Label("Daemon offline — start faberd to run matrix captures or compare arbitrary PNGs.", systemImage: "info.circle")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let message = viewModel.reviewStatusMessage, !message.isEmpty {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Dismiss") {
+                        viewModel.reviewStatusMessage = nil
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                }
+                .padding(.horizontal, WorkbenchMetrics.spaceMD)
+                .padding(.vertical, WorkbenchMetrics.spaceXS)
+                .background(Color.accentColor.opacity(WorkbenchMetrics.cardFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
             }
 
             if viewModel.reviewKeepsDiffInline, viewModel.activeDiffState != nil {
@@ -34,11 +93,13 @@ struct ReviewStageView: View {
                     .frame(minHeight: WorkbenchMetrics.focusStageMinHeight)
             }
 
-            if viewModel.reviewCells.isEmpty {
+            if viewModel.filteredReviewCells.isEmpty {
                 ContentUnavailableView(
-                    "No Matrix Captures Yet",
+                    viewModel.reviewCells.isEmpty ? "No Matrix Captures Yet" : "No Matching Captures",
                     systemImage: "photo.on.rectangle.angled",
-                    description: Text("Run `faber matrix` or click Run Matrix when faberd is connected.")
+                    description: Text(viewModel.reviewCells.isEmpty
+                        ? "Run `faber matrix` or click Run Matrix when faberd is connected."
+                        : "Adjust the target or scenario filter to see captures.")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -49,7 +110,7 @@ struct ReviewStageView: View {
                         ],
                         spacing: WorkbenchMetrics.spaceMD
                     ) {
-                        ForEach(viewModel.reviewCells) { cell in
+                        ForEach(viewModel.filteredReviewCells) { cell in
                             reviewCellCard(cell)
                         }
                     }
@@ -104,12 +165,14 @@ struct ReviewStageView: View {
                         .foregroundStyle(statusDotColor(for: cell))
                 }
 
-                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                HStack(alignment: .top, spacing: WorkbenchMetrics.spaceXS) {
                     let state = Self.evidenceState(for: cell)
                     Text(cellSubtitle(cell, state: state))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                     if !state.isIncomparable && cell.findingTag == .eraShift {
                         Text(cell.findingTag.rawValue)
@@ -120,6 +183,17 @@ struct ReviewStageView: View {
                             .font(.caption2)
                             .monospacedDigit()
                             .foregroundStyle(state.isFormallyPassed ? Color.secondary : Color.red)
+                    }
+                }
+                let cardState = Self.evidenceState(for: cell)
+                if !cardState.isFormallyPassed && (cardState.hasReadableAfter || cardState.hasReadableBefore) {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(cardState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
+                            _ = viewModel.saveReviewCellBaseline(cell.id)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
                 }
             }
@@ -143,6 +217,12 @@ struct ReviewStageView: View {
         .contextMenu {
             Button("Open in Focus") {
                 viewModel.openReviewCellInDiff(cell.id)
+            }
+            let menuState = Self.evidenceState(for: cell)
+            if menuState.hasReadableAfter || menuState.hasReadableBefore {
+                Button(menuState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
+                    _ = viewModel.saveReviewCellBaseline(cell.id)
+                }
             }
         }
         .help("Split Wipe, Onion-Skin, Heatmap, and Structural Bounds. Use Open in Focus to freeze the capture.")
@@ -204,6 +284,24 @@ struct ReviewStageView: View {
             return Color.orange
         }
         return Color.red
+    }
+
+    private func presentComparePNGsPanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Select Two PNGs to Compare (Baseline, then Candidate)"
+        panel.prompt = "Compare"
+        panel.allowedContentTypes = [.png]
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK, panel.urls.count == 2 else {
+            if panel.urls.count != 0 && panel.urls.count != 2 {
+                viewModel.reviewStatusMessage = "Select exactly two PNG files to compare."
+            }
+            return
+        }
+        let sorted = panel.urls
+        Task { await viewModel.compareTwoPNGs(beforeURL: sorted[0], afterURL: sorted[1]) }
     }
 
     private func loadPreviewImage(cell: ReviewScenarioCell) -> NSImage? {
@@ -319,6 +417,13 @@ struct ReviewDiffOverlay: View {
                         .font(.caption.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(evidenceState.isFormallyPassed ? Color.green : Color.red)
+                }
+
+                if evidenceState.hasReadableAfter || evidenceState.hasReadableBefore {
+                    Button(evidenceState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
+                        _ = viewModel.saveReviewCellBaseline(cell.id)
+                    }
+                    .controlSize(.small)
                 }
 
                 Button("Close Diff") {

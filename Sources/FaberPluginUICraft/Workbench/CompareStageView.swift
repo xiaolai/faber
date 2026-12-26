@@ -201,7 +201,8 @@ private struct CompareColumn: View {
                 isAsleep: target.isAsleep,
                 isBusy: target.isBusy || target.waitingForFirstFrame,
                 busyLabel: target.busyLabel,
-                needsProvisioning: target.needsProvisioning,
+                needsProvisioning: target.needsProvisioning && !viewModel.isRemoteTarget(target),
+                isRemote: viewModel.isRemoteTarget(target),
                 remediationMessage: target.runtimeRemediation,
                 errorMessage: target.lastError,
                 isHeld: viewModel.isLiveFrameHeld && isFocused,
@@ -216,7 +217,7 @@ private struct CompareColumn: View {
                 onStart: {
                     Task { await viewModel.startTarget(target.id) }
                 },
-                onProvision: {
+                onProvision: viewModel.isRemoteTarget(target) ? nil : {
                     Task { await viewModel.provisionTarget(target.id) }
                 },
                 onHoverNormalized: { point in

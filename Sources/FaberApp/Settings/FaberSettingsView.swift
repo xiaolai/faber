@@ -4,7 +4,7 @@ import FaberPluginHostUI
 import FaberProtocol
 import SwiftUI
 
-/// Native macOS Settings (`⌘,`) for Faber Review (`Permissions` + `Updates` tabs).
+/// Native macOS Settings (`⌘,`) for Faber (`Permissions` + `Updates` tabs).
 struct FaberSettingsView: View {
     @Bindable var permissionsManager: FaberPermissionsManager
     let workbenchHost: any FaberWorkbenchHostUI
@@ -251,7 +251,7 @@ struct FaberPermissionsSettingsView: View {
             }
 
             HStack {
-                Text("If macOS asks you to add the app manually, drag Faber Review into the System Settings list.")
+                Text("If macOS asks you to add the app manually, drag Faber into the System Settings list.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: WorkbenchMetrics.spaceSM)
@@ -314,7 +314,7 @@ struct FaberPermissionsSettingsView: View {
         } header: {
             Text("Companion Runtime")
         } footer: {
-            Text("Faber Review connects to `review.faber.daemon` over its local control and media sockets for live multi-OS streaming and automated matrix captures.")
+            Text("Faber connects to `review.faber.daemon` over its local control and media sockets for live multi-OS streaming and automated matrix captures.")
         }
     }
 
@@ -338,7 +338,7 @@ struct FaberPermissionsSettingsView: View {
             let versionLabel = version.map { "v\($0)" } ?? "connected"
             return "Connected (\(versionLabel)) · \(activeSessions) active live session\(activeSessions == 1 ? "" : "s")."
         case .offline(let detail):
-            return "Daemon offline (\(detail)). Start `faberd` or install via `faber daemon install` for live VM streaming."
+            return "Daemon offline (\(detail)). Start `faberd` or run `faber doctor --fix` for live VM streaming."
         }
     }
 

@@ -201,7 +201,11 @@ protocol AppDaemonBridgeProtocol: PNGReviewClient, FaberCompanionHealthProviding
         ephemeralPassword: String?
     ) async throws -> DaemonSessionSummary
     func stopSession(session: String) async throws -> Bool
+    func snapshotTarget(session: String) async throws -> Bool
+    func restoreTarget(session: String) async throws -> Bool
+    func suspendTarget(session: String) async throws -> Bool
     func resumeSession(session: String) async throws -> Bool
+    func design(_ request: DesignRequest) async throws -> DesignReceipt
     func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability]
     func provisionTarget(platform: FaberPlatform, name: String?, dryRun: Bool) async throws -> TargetProvisionReceipt
     func setTargetState(
@@ -262,6 +266,21 @@ extension AppDaemonBridgeProtocol {
         requestId: String
     ) async throws -> (seq: UInt64, requestId: String)? {
         nil
+    }
+
+    func snapshotTarget(session: String) async throws -> Bool { false }
+    func restoreTarget(session: String) async throws -> Bool { false }
+    func suspendTarget(session: String) async throws -> Bool { false }
+
+    func design(_ request: DesignRequest) async throws -> DesignReceipt {
+        DesignReceipt(
+            op: request.op,
+            status: "unsupported",
+            verified: false,
+            exitCode: 1,
+            code: .unsupported,
+            message: "Design Contract viewer requires Faber's companion daemon."
+        )
     }
 
     func healthSnapshot() async throws -> FaberCompanionHealthSnapshot {
@@ -479,12 +498,34 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
         return try decodeValue(StopResult.self, from: value).ok
     }
 
+    func snapshotTarget(session: String) async throws -> Bool {
+        let value = try await call(method: "target.snapshot", params: .object(["session": .string(session)]), timeout: 180)
+        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
+        return true
+    }
+
+    func restoreTarget(session: String) async throws -> Bool {
+        let value = try await call(method: "target.restore", params: .object(["session": .string(session)]), timeout: 180)
+        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
+        return true
+    }
+
+    func suspendTarget(session: String) async throws -> Bool {
+        let value = try await call(method: "target.suspend", params: .object(["session": .string(session)]), timeout: 180)
+        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
+        return true
+    }
+
     func resumeSession(session: String) async throws -> Bool {
         let value = try await call(method: "target.resume", params: .object(["session": .string(session)]), timeout: 180)
         if case .object(let obj) = value, case .bool(let ok) = obj["ok"] {
             return ok
         }
         return true
+    }
+
+    func design(_ request: DesignRequest) async throws -> DesignReceipt {
+        try await asyncClient.design(request, autoLaunch: false)
     }
 
     func runtimeCapabilities() async throws -> [FaberPlatform: DaemonRuntimeCapability] {

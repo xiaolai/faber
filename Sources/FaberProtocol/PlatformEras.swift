@@ -5,7 +5,16 @@ import Foundation
 public struct MissingPlatformEra: LocalizedError, Equatable, Sendable {
     public let platform: FaberPlatform?
     public var errorDescription: String? {
-        "Declare platforms\(platform.map { "." + $0.rawValue } ?? "") in faber.yaml before evaluating guidelines."
+        let example: String = switch platform {
+        case .web, nil: "platforms.web.baseline"
+        case .macos: "platforms.macos.targetOS"
+        case .ios: "platforms.ios.targetOS"
+        case .windows: "platforms.windows.targetOS"
+        case .android: "platforms.android.targetSdk"
+        case .harmony: "platforms.harmony.target"
+        case .linux: "platforms.linux.gtk"
+        }
+        return "Declare target OS versions under platforms: in faber.yaml (e.g. \(example)) to run guideline checks."
     }
 }
 

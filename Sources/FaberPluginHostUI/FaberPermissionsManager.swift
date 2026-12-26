@@ -317,7 +317,7 @@ public final class FaberPermissionsManager {
     public func presentAddFolderPanel() -> URL? {
         let panel = NSOpenPanel()
         panel.title = "Grant Project Folder Access"
-        panel.message = "Choose a project folder containing faber.yaml so Faber Review can audit design tokens, assets, and review artifacts."
+        panel.message = "Choose a project folder containing faber.yaml so Faber can audit design tokens, assets, and review artifacts."
         panel.prompt = "Grant Access"
         panel.canChooseDirectories = true
         panel.canChooseFiles = false

@@ -932,4 +932,54 @@ public final class LiveWallStateStore: @unchecked Sendable {
     private func withFileLock<T>(exclusive: Bool, _ body: () throws -> T) throws -> T {
         try atomicStore.withLock(exclusive: exclusive, body)
     }
+
+    // MARK: - GUI Error Mirroring (No Test Pollution)
+
+    /// Returns the default `LiveWallStateStore` for GUI error mirroring, or `nil` inside test runs
+    /// unless `FABER_HOME` is explicitly isolated so tests never pollute `~/.faber/live-wall-state.json`.
+    public static func defaultForGUIErrorMirror() -> LiveWallStateStore? {
+        if FaberEnvironment.isTestProcess {
+            let envHome = ProcessInfo.processInfo.environment["FABER_HOME"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !envHome.isEmpty else { return nil }
+        }
+        return LiveWallStateStore(fileURL: defaultFileURL)
+    }
+
+    /// Mirrors an active GUI error message into `live-wall-state.json` (or clears the matching GUI error).
+    /// Never overwrites CLI errors or unrelated GUI actions on clear.
+    public func mirrorGUIError(action: String, message: String?) {
+        let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmed, !trimmed.isEmpty {
+            if let existing = loadIfExists(),
+               let banner = existing.lastBannerError,
+               banner.source == "gui",
+               banner.action == action,
+               banner.message == trimmed {
+                return
+            }
+            _ = try? update { state in
+                state.recordError(
+                    platform: nil,
+                    source: "gui",
+                    action: action,
+                    message: trimmed,
+                    updateFrameError: false
+                )
+            }
+        } else {
+            guard let existing = loadIfExists(),
+                  let banner = existing.lastBannerError,
+                  banner.source == "gui",
+                  banner.action == action else {
+                return
+            }
+            _ = try? update { state in
+                if state.lastBannerError?.source == "gui", state.lastBannerError?.action == action {
+                    state.lastBannerError = nil
+                    state.lastErrorMessage = nil
+                }
+            }
+        }
+    }
 }

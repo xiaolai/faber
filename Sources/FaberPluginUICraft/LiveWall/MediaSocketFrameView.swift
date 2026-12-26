@@ -80,6 +80,7 @@ struct MediaSocketFrameView: View {
     var isBusy: Bool = false
     var busyLabel: String? = nil
     var needsProvisioning: Bool = false
+    var isRemote: Bool = false
     var remediationMessage: String? = nil
     var errorMessage: String? = nil
     var isHeld: Bool = false
@@ -369,7 +370,7 @@ struct MediaSocketFrameView: View {
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
-            } else if needsProvisioning {
+            } else if needsProvisioning && !isRemote {
                 Image(systemName: platform.symbolName)
                     .font(.title2)
                     .foregroundStyle(.secondary)

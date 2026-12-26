@@ -148,15 +148,22 @@ struct HealthDoctorSheetView: View {
             Image(systemName: "doc.badge.gearshape")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Text("Config:")
+            Text(healthModel.showTechnicalDetails ? "Config:" : "Machine configuration:")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
-            Text(FaberEnvironment.abbreviatedPath(healthModel.machinesConfigURL.path))
-                .font(.caption2.monospaced())
-                .foregroundStyle(.primary)
-                .lineLimit(HealthDoctorMetrics.singleLine)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
+            if healthModel.showTechnicalDetails {
+                Text(FaberEnvironment.abbreviatedPath(healthModel.machinesConfigURL.path))
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.primary)
+                    .lineLimit(HealthDoctorMetrics.singleLine)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+            } else {
+                Text(healthModel.machinesConfigURL.lastPathComponent)
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(HealthDoctorMetrics.singleLine)
+            }
             if healthModel.machinesMigratedFrom != nil {
                 HealthStatusBadge(label: "Migrated", tone: .remote)
             }

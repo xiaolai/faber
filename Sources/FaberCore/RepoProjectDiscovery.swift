@@ -1,45 +1,44 @@
-import FaberCore
 import FaberProtocol
 import Foundation
 
 // MARK: - Rich Target Discovery & Repair Diff Models
 
-struct DiscoveredTargetInfo: Codable, Equatable, Sendable {
-    let targetID: String
-    let platform: String
-    let app: String?
-    let detectedPort: Int?
-    let staticDir: String?
-    let serve: FaberManifest.Serve?
-    let sourcePaths: [String]
-    let desktop: String?
-    let toolkit: String?
-    let evidenceFiles: [String]
+public struct DiscoveredTargetInfo: Codable, Equatable, Sendable {
+    public let targetID: String
+    public let platform: String
+    public let app: String?
+    public let detectedPort: Int?
+    public let staticDir: String?
+    public let serve: FaberManifest.Serve?
+    public let sourcePaths: [String]
+    public let desktop: String?
+    public let toolkit: String?
+    public let evidenceFiles: [String]
 }
 
-struct ProjectFinding: Codable, Equatable, Sendable {
-    let code: String
-    let severity: String
-    let platform: String?
-    let targetID: String?
-    let message: String
-    let suggestedFix: String?
-    let autoFixable: Bool
+public struct ProjectFinding: Codable, Equatable, Sendable {
+    public let code: String
+    public let severity: String
+    public let platform: String?
+    public let targetID: String?
+    public let message: String
+    public let suggestedFix: String?
+    public let autoFixable: Bool
 }
 
-struct RepoProjectReport: Codable, Equatable, Sendable {
-    let repoPath: String
-    let faberYamlPath: String
-    let exists: Bool
-    let loadStatus: String
-    let quarantinedPlatforms: [String]
-    let findings: [ProjectFinding]
-    let discoveredTargets: [DiscoveredTargetInfo]
-    let hasChanges: Bool
-    let diffPreview: String
-    let proposedYaml: String
-    let wroteFile: Bool
-    let backupPath: String?
+public struct RepoProjectReport: Codable, Equatable, Sendable {
+    public let repoPath: String
+    public let faberYamlPath: String
+    public let exists: Bool
+    public let loadStatus: String
+    public let quarantinedPlatforms: [String]
+    public let findings: [ProjectFinding]
+    public let discoveredTargets: [DiscoveredTargetInfo]
+    public let hasChanges: Bool
+    public let diffPreview: String
+    public let proposedYaml: String
+    public let wroteFile: Bool
+    public let backupPath: String?
 }
 
 struct RepoTargetDiscoverySnapshot: Sendable {

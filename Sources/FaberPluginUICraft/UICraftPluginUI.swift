@@ -94,6 +94,9 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public var reviewV2Transport: any FaberReviewV2Transport { viewModel.daemonClient }
     public var isRunningStaticAudit: Bool { viewModel.isRunningStaticAudit }
     public var hasProjectURL: Bool { viewModel.projectURL != nil }
+    public var projectDisplayName: String { viewModel.projectDisplayName }
+    public var projectURL: URL? { viewModel.projectURL }
+    public var primaryBundleIdentifier: String? { viewModel.primaryBundleIdentifier }
     public var canReplaceReview: Bool { viewModel.canReplaceReview }
     public var higAtlasNeedsAttention: Bool { viewModel.higAtlasNeedsAttention }
 

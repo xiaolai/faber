@@ -3,6 +3,7 @@ import FaberPluginHostUI
 import FaberProtocol
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Observable state owned exclusively by `StageStudioPluginUI` (zero coupling to `WorkbenchViewModel`).
 @Observable
@@ -21,6 +22,7 @@ public final class StageStudioViewModel {
         didSet { refreshDerivedState() }
     }
     public var showExportPreview: Bool = false
+    public var isShowingMockImporter: Bool = false
     public var statusNote: String = "Validated by stage_mock kernel (0 escapes)"
 
     public private(set) var validationReport: StageValidationReport
@@ -100,6 +102,61 @@ public final class StageStudioViewModel {
         activeTheme = StageTheme(rawValue: demo.theme) ?? .light
         activeLocale = StageLocale(rawValue: demo.locale) ?? .en
         statusNote = "Demo reloaded (Variants A / B / C)"
+    }
+
+    @discardableResult
+    public func openMockDocument(from url: URL) -> Bool {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let loaded = try StageDocumentLoader.load(from: url)
+            let report = StageDocumentLoader.validate(loaded)
+            guard report.ok else {
+                statusNote = "Rejected \(url.lastPathComponent): \(report.errors.first ?? "validation code \(report.schemaCode)")"
+                return false
+            }
+            document = loaded
+            activeVariantID = report.activeVariantID ?? loaded.activeVariant
+            activeTheme = StageTheme(rawValue: loaded.theme) ?? .light
+            activeLocale = StageLocale(rawValue: loaded.locale) ?? .en
+            statusNote = "Opened \(url.lastPathComponent)"
+            return true
+        } catch {
+            statusNote = "Failed to open \(url.lastPathComponent): \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    public func exportSwiftUIToFile(_ destinationURL: URL) throws {
+        let exported = exportPreview
+        guard exported.ok else {
+            let msg = exported.error ?? "Export blocked by purity guard (code \(exported.purityCode))."
+            statusNote = msg
+            throw NSError(domain: "FaberStageExport", code: Int(exported.purityCode), userInfo: [
+                NSLocalizedDescriptionKey: msg,
+            ])
+        }
+        try Data(exported.source.utf8).write(to: destinationURL, options: .atomic)
+        statusNote = "Exported \(destinationURL.lastPathComponent)"
+    }
+
+    @discardableResult
+    public func copyExportedSwiftUI() -> Bool {
+        let exported = exportPreview
+        guard exported.ok else {
+            statusNote = exported.error ?? "Export blocked by purity guard (code \(exported.purityCode))."
+            return false
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(exported.source, forType: .string)
+        statusNote = "Copied SwiftUI code to clipboard"
+        return true
+    }
+
+    public var suggestedExportFilename: String {
+        let variant = (activeVariant?.id ?? "stage").lowercased()
+            .map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "-" }
+        return "StageView-\(String(variant)).swift"
     }
 }
 
@@ -194,9 +251,7 @@ public final class StageStudioPluginUI: FaberPluginUI {
                 items: [
                     FaberPluginCommandItem(
                         id: "stage.open-lens",
-                        title: "Open Stage Mock Studio",
-                        shortcutKey: "6",
-                        shortcutModifiers: .command
+                        title: "Open Stage Mock Studio"
                     ) {
                         host.switchToWorkbenchMode()
                         host.activateHostLens(StageStudioPlugin.lensID)
@@ -318,17 +373,50 @@ private struct StageStudioHeaderBar: View {
                     .lineLimit(1)
             }
             Spacer(minLength: FaberStageTokens.spaceSM)
+            Button("Open Mock JSON…", systemImage: "doc.badge.plus") {
+                viewModel.isShowingMockImporter = true
+            }
+            .buttonStyle(.bordered)
             Button("Reload Demo", systemImage: "arrow.clockwise") {
                 viewModel.resetToDemo()
             }
             .buttonStyle(.bordered)
-            Button(viewModel.showExportPreview ? "Show Mock" : "Export SwiftUI", systemImage: "square.and.arrow.up") {
+            Button(viewModel.showExportPreview ? "Show Mock" : "Preview Code", systemImage: viewModel.showExportPreview ? "rectangle.on.rectangle" : "chevron.left.forwardslash.chevron.right") {
                 viewModel.showExportPreview.toggle()
             }
+            .buttonStyle(.bordered)
+            Button("Copy SwiftUI", systemImage: "doc.on.doc") {
+                viewModel.copyExportedSwiftUI()
+            }
+            .buttonStyle(.bordered)
+            .disabled(!viewModel.exportPreview.ok)
+            Button("Export SwiftUI…", systemImage: "square.and.arrow.up") {
+                presentSavePanel()
+            }
             .buttonStyle(.borderedProminent)
+            .disabled(!viewModel.exportPreview.ok)
         }
         .padding(.horizontal, FaberStageTokens.spaceLG)
         .padding(.vertical, FaberStageTokens.spaceSM)
+        .fileImporter(
+            isPresented: $viewModel.isShowingMockImporter,
+            allowedContentTypes: [.json],
+            allowsMultipleSelection: false
+        ) { result in
+            if case .success(let urls) = result, let url = urls.first {
+                viewModel.openMockDocument(from: url)
+            }
+        }
+    }
+
+    private func presentSavePanel() {
+        let panel = NSSavePanel()
+        panel.title = "Export SwiftUI View"
+        panel.nameFieldStringValue = viewModel.suggestedExportFilename
+        panel.allowedContentTypes = [.swiftSource]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        _ = try? viewModel.exportSwiftUIToFile(destination)
     }
 }
 

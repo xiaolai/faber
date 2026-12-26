@@ -20,6 +20,7 @@ struct HIGInspectorCard: View {
                 if let activePin = selectedOrLatestPin {
                     activePinSection(pin: activePin)
                 }
+                designContractSection
                 runLedgerSection
             }
             .padding(.top, WorkbenchMetrics.spaceMD)
@@ -543,6 +544,94 @@ struct HIGInspectorCard: View {
         }
     }
 
+    // MARK: - Design Contract v1 (Read-Only)
+
+    private var designContractSection: some View {
+        VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
+            HStack {
+                sectionHeader("Design Contract v1")
+                Spacer(minLength: 0)
+                Button {
+                    Task { await viewModel.refreshDesignContractStatus() }
+                } label: {
+                    if viewModel.isLoadingDesignStatus {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption)
+                    }
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.isLoadingDesignStatus)
+                .help("Refresh read-only Design Contract v1 status and lease state")
+                .accessibilityLabel("Refresh Design Contract Status")
+            }
+
+            VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceXS) {
+                if let describe = viewModel.designDescribeReceipt {
+                    let enabledOps = describe.operations?.filter(\.enabled).count ?? 0
+                    labeledValueRow("Profile", value: describe.profile?.rawValue ?? "default")
+                    labeledValueRow("Enabled Ops", value: "\(enabledOps)")
+                }
+                if let status = viewModel.designStatusReceipt {
+                    labeledValueRow("Status", value: status.currentSessionStatus ?? status.status)
+                    if let owner = status.ownerId {
+                        labeledValueRow("Lease Owner", value: owner)
+                    }
+                    if let writer = status.writerId {
+                        labeledValueRow("Writer", value: writer)
+                    }
+                    if let epoch = status.epoch, let gen = status.leaseGeneration {
+                        labeledValueRow("Epoch / Gen", value: "\(epoch) / \(gen)")
+                    }
+                    if status.frozen == true {
+                        Text("Lease frozen")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    } else if status.expired == true {
+                        Text("Lease expired")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                    if let job = status.job {
+                        labeledValueRow("Active Job", value: "\(job.jobId) (\(job.state.rawValue))")
+                    }
+                } else if let err = viewModel.designStatusError, !err.isEmpty {
+                    Text(err)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                } else {
+                    Text("Click refresh to inspect read-only Design Contract v1 status and active leases.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(WorkbenchMetrics.spaceMD)
+            .background(
+                Color.primary.opacity(WorkbenchMetrics.cardFillOpacity),
+                in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusMD)
+                    .strokeBorder(Color.primary.opacity(WorkbenchMetrics.cardBorderOpacity), lineWidth: WorkbenchMetrics.borderWidth)
+            }
+        }
+    }
+
+    private func labeledValueRow(_ label: String, value: String) -> some View {
+        HStack {
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(value)
+                .font(.caption2.monospaced().weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+    }
+
     // MARK: - Run Ledger
 
     private var runLedgerSection: some View {
@@ -564,12 +653,39 @@ struct HIGInspectorCard: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                        if entry.count > 1 {
+                            Text("×\(entry.count)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, WorkbenchMetrics.spaceXS)
+                                .background(Color.primary.opacity(WorkbenchMetrics.cardFillOpacity), in: Capsule())
+                        }
                         Spacer(minLength: 0)
+                        let rel = Self.relativeTimestamp(for: entry.timestamp)
+                        if !rel.isEmpty {
+                            Text(rel)
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                     .padding(.vertical, WorkbenchMetrics.spaceXXS)
                 }
             }
         }
+    }
+
+    static func relativeTimestamp(for isoString: String, now: Date = Date()) -> String {
+        guard !isoString.isEmpty else { return "" }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let parsed = iso.date(from: isoString) ?? ISO8601DateFormatter().date(from: isoString)
+        guard let date = parsed else { return "" }
+        if abs(now.timeIntervalSince(date)) < 5 {
+            return "just now"
+        }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     // MARK: - Helpers

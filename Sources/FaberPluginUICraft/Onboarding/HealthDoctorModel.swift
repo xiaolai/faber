@@ -199,73 +199,58 @@ struct ProjectOnboardCLIEnvelope: Codable, Sendable {
     let data: ProjectOnboardReport
 }
 
-// MARK: - CLI Project Runner (Single Source of Truth with `faber onboard project`)
+// MARK: - In-Process Project Inspector (Single Source of Truth with `faber onboard project`)
 
 enum FaberProjectCLIClient {
-    static func resolveFaberExecutable() -> URL? {
-        let fm = FileManager.default
-        let bundleURL = Bundle.main.bundleURL
-        let candidates: [URL] = [
-            bundleURL.appendingPathComponent("Contents/Helpers/faber"),
-            bundleURL.appendingPathComponent("Contents/MacOS/faber"),
-            FaberEnvironment.userLocalBinDirectory.appendingPathComponent("faber"),
-            URL(fileURLWithPath: "/opt/homebrew/bin/faber"),
-            URL(fileURLWithPath: "/usr/local/bin/faber"),
-        ]
-        for candidate in candidates where fm.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        if let pathEnv = ProcessInfo.processInfo.environment["PATH"] {
-            for dir in pathEnv.split(separator: ":") {
-                let candidate = URL(fileURLWithPath: String(dir)).appendingPathComponent("faber")
-                if fm.isExecutableFile(atPath: candidate.path) {
-                    return candidate
-                }
-            }
-        }
-        return nil
-    }
-
-    static func runProject(repoPath: String, repair: Bool) throws -> ProjectOnboardReport {
-        guard let executable = resolveFaberExecutable() else {
-            throw CocoaError(.fileNoSuchFile, userInfo: [
-                NSLocalizedDescriptionKey: "The faber CLI helper was not found. Install Faber locally or check Contents/Helpers/faber."
-            ])
-        }
-        var args = ["onboard", "project", "--dir", repoPath]
-        if repair {
-            args.append("--repair")
-        } else {
-            args.append("--dry-run")
-        }
-        args.append("--json")
-
-        let result = try SafeSubprocess.run(
-            executableURL: executable,
-            arguments: args,
-            timeout: HealthDoctorMetrics.cliTimeoutSeconds,
-            gracePeriod: 1.0,
-            stderrRedactor: SafeSubprocess.defaultStderrRedactor
+    static func runProject(repoPath: String, repair: Bool, daemonPaths: DaemonPaths = .fromEnvironment()) throws -> ProjectOnboardReport {
+        let backupRoot = daemonPaths.rootURL.appendingPathComponent("backups", isDirectory: true)
+        let coreReport = try RepoInitAnalyzer.inspectProject(
+            directory: repoPath,
+            write: repair,
+            repair: repair,
+            dryRun: !repair,
+            backupRoot: backupRoot
         )
-        if result.timedOut {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ETIMEDOUT), userInfo: [
-                NSLocalizedDescriptionKey: "Project inspection timed out."
-            ])
-        }
-
-        // Exit codes 0 (ok) and 3 (partial/missing) both carry a valid AgentEnvelope payload.
-        if let envelope = try? JSONDecoder().decode(ProjectOnboardCLIEnvelope.self, from: result.stdout) {
-            var report = envelope.data
-            if report.exists, let text = try? String(contentsOfFile: report.faberYamlPath, encoding: .utf8) {
-                report.currentYaml = text
-            }
-            return report
-        }
-
-        let errText = result.stderrTail ?? result.stderrString.trimmingCharacters(in: .whitespacesAndNewlines)
-        throw CocoaError(.fileReadUnknown, userInfo: [
-            NSLocalizedDescriptionKey: errText.isEmpty ? "Could not parse faber onboard project output." : errText
-        ])
+        let currentYaml: String? = coreReport.exists
+            ? try? String(contentsOfFile: coreReport.faberYamlPath, encoding: .utf8)
+            : nil
+        return ProjectOnboardReport(
+            repoPath: coreReport.repoPath,
+            faberYamlPath: coreReport.faberYamlPath,
+            exists: coreReport.exists,
+            loadStatus: coreReport.loadStatus,
+            quarantinedPlatforms: coreReport.quarantinedPlatforms,
+            findings: coreReport.findings.map {
+                ProjectOnboardFinding(
+                    code: $0.code,
+                    severity: $0.severity,
+                    platform: $0.platform,
+                    targetID: $0.targetID,
+                    message: $0.message,
+                    suggestedFix: $0.suggestedFix,
+                    autoFixable: $0.autoFixable
+                )
+            },
+            discoveredTargets: coreReport.discoveredTargets.map {
+                ProjectOnboardDiscoveredTarget(
+                    targetID: $0.targetID,
+                    platform: $0.platform,
+                    app: $0.app,
+                    detectedPort: $0.detectedPort,
+                    staticDir: $0.staticDir,
+                    sourcePaths: $0.sourcePaths,
+                    desktop: $0.desktop,
+                    toolkit: $0.toolkit,
+                    evidenceFiles: $0.evidenceFiles
+                )
+            },
+            hasChanges: coreReport.hasChanges,
+            diffPreview: coreReport.diffPreview,
+            proposedYaml: coreReport.proposedYaml,
+            wroteFile: coreReport.wroteFile,
+            backupPath: coreReport.backupPath,
+            currentYaml: currentYaml
+        )
     }
 }
 
@@ -291,6 +276,10 @@ final class HealthDoctorModel {
     var environmentScan: EnvironmentScanReport?
     var dismissedBanner: Bool = false
     var allowHostWindow: Bool = false
+    var liveProjectURL: URL?
+    var liveProjectReadyTargetCount: Int = 0
+    var liveRunningTargetCount: Int = 0
+    var liveRunningPlatforms: Set<FaberPlatform> = []
 
     var isRefreshing: Bool = false
     var isRunningDeepProbe: Bool = false
@@ -298,7 +287,11 @@ final class HealthDoctorModel {
     var verifyingPlatform: FaberPlatform?
     var copiedDiagnostics: Bool = false
     var statusMessage: String?
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "health-doctor.error", message: errorMessage)
+        }
+    }
 
     // Tab 2 & 3: Centralized ~/.faber/machines.json Management & Provisioning
     var machinesDocument: MachinesConfigDocument = .defaultDocument()
@@ -368,9 +361,12 @@ final class HealthDoctorModel {
     @ObservationIgnored private let machineTestRunner: @Sendable (String, URL) throws -> MachinesTestReport
     @ObservationIgnored private let physicalDeviceScanner: @Sendable () -> PhysicalDevicesDiscoveryReport
     @ObservationIgnored private let provisionRunner: @Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt
+    @ObservationIgnored private let imageImportRunner: @Sendable (FaberPlatform, String, String?, Bool, URL) -> TargetProvisionReceipt
     @ObservationIgnored private let saveOnboardingState: @Sendable (OnboardingState) throws -> Void
     @ObservationIgnored private let isFixtureBacked: Bool
+    @ObservationIgnored private let errorStateStore: LiveWallStateStore?
     @ObservationIgnored var onProjectFixed: (() -> Void)?
+    @ObservationIgnored var onMachinesChanged: (() -> Void)?
 
     init(
         daemonPaths: DaemonPaths = .fromEnvironment(),
@@ -385,12 +381,14 @@ final class HealthDoctorModel {
         machineTestRunner: (@Sendable (String, URL) throws -> MachinesTestReport)? = nil,
         physicalDeviceScanner: (@Sendable () -> PhysicalDevicesDiscoveryReport)? = nil,
         provisionRunner: (@Sendable (FaberPlatform, MachineProvisionSettings, Bool, URL) -> TargetProvisionReceipt)? = nil,
+        imageImportRunner: (@Sendable (FaberPlatform, String, String?, Bool, URL) -> TargetProvisionReceipt)? = nil,
         saveOnboardingState: (@Sendable (OnboardingState) throws -> Void)? = nil,
         initialState: OnboardingState? = nil,
         initialReport: DoctorReport? = nil,
         initialMachines: MachinesConfigDocument? = nil,
         allowHostWindow: Bool = ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1",
-        isFixtureBacked: Bool = false
+        isFixtureBacked: Bool = false,
+        errorStateStore: LiveWallStateStore? = LiveWallStateStore.defaultForGUIErrorMirror()
     ) {
         self.daemonPaths = daemonPaths
         let resolvedMachinesURL = (machinesConfigURL ?? daemonPaths.machinesConfigURL).standardizedFileURL
@@ -417,7 +415,7 @@ final class HealthDoctorModel {
             ).pair(request)
         }
         self.projectRunner = projectRunner ?? { repoPath, repair in
-            try FaberProjectCLIClient.runProject(repoPath: repoPath, repair: repair)
+            try FaberProjectCLIClient.runProject(repoPath: repoPath, repair: repair, daemonPaths: daemonPaths)
         }
         self.machineTestRunner = machineTestRunner ?? { target, configURL in
             try MachinesRegistry.testTarget(target, at: configURL)
@@ -461,10 +459,24 @@ final class HealthDoctorModel {
                 execute: execute
             )
         }
+        self.imageImportRunner = imageImportRunner ?? { platform, path, name, execute, configURL in
+            let provisioner = TargetProvisioner(
+                runnersConfigURL: daemonPaths.runnersConfigURL,
+                machinesConfigURL: configURL,
+                governor: .shared
+            )
+            return provisioner.importImage(
+                platform: platform.rawValue,
+                path: path,
+                name: name,
+                execute: execute
+            )
+        }
         self.saveOnboardingState = saveOnboardingState ?? { state in
             _ = try OnboardingStateStore.save(state, paths: daemonPaths)
         }
         self.isFixtureBacked = isFixtureBacked
+        self.errorStateStore = errorStateStore
         self.allowHostWindow = allowHostWindow
 
         let persisted = initialState ?? (isFixtureBacked ? nil : (try? OnboardingStateStore.readIfPresent(paths: daemonPaths)))
@@ -474,9 +486,6 @@ final class HealthDoctorModel {
         if let initialMachines {
             self.machinesDocument = initialMachines
             self.syncDraftsFromDocument(initialMachines)
-            if initialMachines.platformConfig(for: .macos).activeMode == .hostWindowOptIn {
-                self.allowHostWindow = true
-            }
         } else {
             self.syncDraftsFromDocument(self.machinesDocument)
         }
@@ -486,6 +495,33 @@ final class HealthDoctorModel {
         }
     }
 
+    var hasPersistedHostWindowMode: Bool {
+        machinesDocument.platformConfig(for: .macos).activeMode == .hostWindowOptIn
+    }
+
+    /// Reverts macOS back to isolated VM mode for this session and clears any legacy persisted opt-in.
+    func revertToIsolatedVM() {
+        allowHostWindow = false
+        if hasPersistedHostWindowMode {
+            setPlatformMode(.macos, mode: .localVM)
+        } else {
+            onMachinesChanged?()
+            statusMessage = "macOS reverted to Isolated VM mode."
+        }
+    }
+
+    func syncLiveProjectContext(
+        projectURL: URL?,
+        readyTargetCount: Int,
+        runningTargetCount: Int,
+        runningPlatforms: Set<FaberPlatform>
+    ) {
+        self.liveProjectURL = projectURL
+        self.liveProjectReadyTargetCount = readyTargetCount
+        self.liveRunningTargetCount = runningTargetCount
+        self.liveRunningPlatforms = runningPlatforms
+    }
+
     // MARK: - Computed Summaries
 
     var readinessTier: ReadinessTier {
@@ -493,12 +529,20 @@ final class HealthDoctorModel {
     }
 
     var readinessCounts: (ready: Int, total: Int, needsSetup: Int, degradedOrError: Int) {
+        let totalPlatforms = LivePlatform.allCases.count
         guard let report = doctorReport else {
-            return (0, LivePlatform.allCases.count, LivePlatform.allCases.count, 0)
+            let liveReady = liveRunningPlatforms.count
+            return (liveReady, totalPlatforms, max(totalPlatforms - liveReady, 0), 0)
         }
         let platforms = report.platforms
-        let ready = platforms.filter { Self.isHealthyStatus($0.status) }.count
-        let needsSetup = platforms.filter { $0.status == AttestationStatus.needsSetup.rawValue }.count
+        let ready = platforms.filter {
+            Self.isHealthyStatus($0.status)
+                || FaberPlatform(rawValue: $0.platform.rawValue).map { liveRunningPlatforms.contains($0) } == true
+        }.count
+        let needsSetup = platforms.filter {
+            $0.status == AttestationStatus.needsSetup.rawValue
+                && FaberPlatform(rawValue: $0.platform.rawValue).map { !liveRunningPlatforms.contains($0) } != false
+        }.count
         let trouble = platforms.filter {
             $0.status == AttestationStatus.degraded.rawValue
                 || $0.status == AttestationStatus.configError.rawValue
@@ -512,6 +556,9 @@ final class HealthDoctorModel {
             return "Host Window"
         }
         guard doctorReport != nil else {
+            if liveRunningTargetCount > 0 {
+                return "Live (\(liveRunningTargetCount))"
+            }
             return "Setup & Health"
         }
         let counts = readinessCounts
@@ -623,7 +670,18 @@ final class HealthDoctorModel {
     var checklistSummaryLine: String {
         var parts: [String] = []
         if let project = doctorReport?.layers?.projectAndErrors?.activeProject {
-            parts.append("Project opened (\(project.readyTargets) ready)")
+            var label = "Project opened (\(project.readyTargets) ready)"
+            if liveRunningTargetCount > 0 {
+                label += " · \(liveRunningTargetCount) live"
+            }
+            parts.append(label)
+        } else if liveProjectURL != nil {
+            var label = "Project opened (\(liveProjectReadyTargetCount) target\(liveProjectReadyTargetCount == 1 ? "" : "s")"
+            if liveRunningTargetCount > 0 {
+                label += ", \(liveRunningTargetCount) live"
+            }
+            label += ")"
+            parts.append(label)
         } else {
             parts.append("No project open")
         }
@@ -976,11 +1034,12 @@ final class HealthDoctorModel {
         machinesMigratedFrom = registry.migratedFrom
         syncDraftsFromDocument(registry.document)
         configuredRunners = registry.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
-        if registry.document.platformConfig(for: .macos).activeMode == .hostWindowOptIn {
+        // Never auto-enable hostWindowOptIn from persisted machines.json across launches;
+        // explicit per-session opt-in or FABER_ALLOW_HOST_WINDOW=1 is required.
+        if ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1" {
             allowHostWindow = true
-        } else {
-            allowHostWindow = ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1"
         }
+        onMachinesChanged?()
     }
 
     func reloadConfiguredRunners() {
@@ -1024,6 +1083,13 @@ final class HealthDoctorModel {
     ) {
         errorMessage = nil
         do {
+            // Host Window mode is strictly per-session and must never persist across launches.
+            if platform == .macos && mode == .hostWindowOptIn {
+                allowHostWindow = true
+                statusMessage = "macOS switched to Host Window mode for this session only (reverts to Isolated VM on relaunch)."
+                onMachinesChanged?()
+                return
+            }
             if mode == .lanSSH, host == nil, machineId == nil,
                lanMachines(for: platform).isEmpty {
                 errorMessage = "Add a LAN SSH machine for \(platform.displayTitle) in the LAN & SSH tab first."
@@ -1066,8 +1132,9 @@ final class HealthDoctorModel {
             syncDraftsFromDocument(updated.document)
             configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
             if platform == .macos {
-                allowHostWindow = (mode == .hostWindowOptIn)
+                allowHostWindow = false
             }
+            onMachinesChanged?()
             statusMessage = "\(platform.displayTitle) switched to \(mode.displayTitle(for: platform))."
         } catch {
             errorMessage = Self.formatError(error, platform: platform)
@@ -1112,6 +1179,7 @@ final class HealthDoctorModel {
             machinesDocument = updated.document
             syncDraftsFromDocument(updated.document)
             configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+            onMachinesChanged?()
             let shouldInstall = newMachineInstallHelper
             newMachineID = ""
             newMachineName = ""
@@ -1133,6 +1201,7 @@ final class HealthDoctorModel {
             machinesDocument = updated.document
             syncDraftsFromDocument(updated.document)
             configuredRunners = updated.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
+            onMachinesChanged?()
             statusMessage = "Removed machine '\(id)' from machines.json."
         } catch {
             errorMessage = Self.formatError(error)
@@ -1206,6 +1275,25 @@ final class HealthDoctorModel {
             if !isFixtureBacked { reloadMachines() }
         }
         statusMessage = "\(platform.displayTitle) provision (\(execute ? "execute" : "dry-run")): \(receipt.status)."
+    }
+
+    func importImage(for platform: FaberPlatform, path: String, name: String? = nil, execute: Bool = true) async {
+        guard provisioningPlatform == nil else { return }
+        provisioningPlatform = platform
+        errorMessage = nil
+        defer { provisioningPlatform = nil }
+        let runner = imageImportRunner
+        let url = machinesConfigURL
+        let receipt = await Task.detached(priority: .userInitiated) {
+            runner(platform, path, name, execute, url)
+        }.value
+        lastProvisionReceipt = receipt
+        if receipt.exitCode == 0 {
+            if !isFixtureBacked { reloadMachines() }
+            statusMessage = "Imported image for \(platform.displayTitle): \(receipt.status)."
+        } else {
+            errorMessage = receipt.remediation ?? "Failed to import image for \(platform.displayTitle)."
+        }
     }
 
     func copyMachinesConfigPath() {

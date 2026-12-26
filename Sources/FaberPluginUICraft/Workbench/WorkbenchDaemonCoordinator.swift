@@ -55,13 +55,13 @@ extension WorkbenchViewModel {
     }
 
     /// Fast idle launch health check (<10 ms local `daemon.health` RPC only; zero SSH/AI probes).
+    /// Does not raise a false `daemonError` banner simply because `faberd` is not running yet.
     func checkLocalDaemonHealthIfIdle() async {
         do {
             _ = try await daemonClient.health()
             daemonConnected = true
         } catch {
             daemonConnected = false
-            daemonError = error.localizedDescription
         }
     }
 
@@ -204,6 +204,8 @@ extension WorkbenchViewModel {
                 continue
             }
         }
+        syncTargetRemoteFlags()
+        syncHealthLiveContext()
     }
 
     @discardableResult
@@ -385,6 +387,8 @@ extension WorkbenchViewModel {
             if plan.clear_asleep { targets[idx].isAsleep = false }
             if plan.set_offline { targets[idx].statusWord = .offline }
         }
+        syncTargetRemoteFlags()
+        syncHealthLiveContext()
     }
 
     func stopForeignSession(_ sessionId: String) async {
@@ -1115,6 +1119,146 @@ extension WorkbenchViewModel {
         case .ignore: break
         case .stopFirst: await stopTarget(targetId, restart: true)
         case .start: await startTarget(targetId)
+        }
+    }
+
+    func snapshotTarget(_ targetId: String) async {
+        guard let target = targetState(id: targetId), let sessionId = target.sessionId, !target.isBusy else { return }
+        do {
+            let ok = try await daemonClient.snapshotTarget(session: sessionId)
+            recordLedgerEntry(kind: "target.snapshot", verdict: ok ? "OK" : "FAIL", detail: target.displayTitle)
+            if !ok {
+                daemonError = "Snapshot failed for \(target.displayTitle)."
+            }
+        } catch {
+            let msg = FaberErrorCatalog.describe(error).summary
+            daemonError = msg
+            recordLedgerEntry(kind: "target.snapshot", verdict: "ERROR", detail: "\(target.displayTitle): \(msg)")
+        }
+    }
+
+    func restoreTarget(_ targetId: String) async {
+        guard let target = targetState(id: targetId), let sessionId = target.sessionId, !target.isBusy else { return }
+        do {
+            let ok = try await daemonClient.restoreTarget(session: sessionId)
+            recordLedgerEntry(kind: "target.restore", verdict: ok ? "OK" : "FAIL", detail: target.displayTitle)
+            if ok {
+                await refreshSessionsFromDaemon(preservingErrors: true)
+            } else {
+                daemonError = "Restore failed for \(target.displayTitle)."
+            }
+        } catch {
+            let msg = FaberErrorCatalog.describe(error).summary
+            daemonError = msg
+            recordLedgerEntry(kind: "target.restore", verdict: "ERROR", detail: "\(target.displayTitle): \(msg)")
+        }
+    }
+
+    func suspendTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
+              let sessionId = targets[idx].sessionId,
+              !targets[idx].isBusy else { return }
+        let title = targets[idx].displayTitle
+        do {
+            let ok = try await daemonClient.suspendTarget(session: sessionId)
+            if ok {
+                targets[idx].isAsleep = true
+                targets[idx].statusWord = .asleep
+                syncHealthLiveContext()
+            } else {
+                daemonError = "Suspend failed for \(title)."
+            }
+            recordLedgerEntry(kind: "target.suspend", verdict: ok ? "OK" : "FAIL", detail: title)
+        } catch {
+            let msg = FaberErrorCatalog.describe(error).summary
+            daemonError = msg
+            recordLedgerEntry(kind: "target.suspend", verdict: "ERROR", detail: "\(title): \(msg)")
+        }
+    }
+
+    func resumeTarget(_ targetId: String) async {
+        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
+              let sessionId = targets[idx].sessionId,
+              !targets[idx].isBusy else { return }
+        let title = targets[idx].displayTitle
+        do {
+            let ok = try await daemonClient.resumeSession(session: sessionId)
+            if ok {
+                targets[idx].isAsleep = false
+                applyFrameStatus(at: idx)
+                syncHealthLiveContext()
+                await refreshSessionsFromDaemon(preservingErrors: true)
+            } else {
+                daemonError = "Resume failed for \(title)."
+            }
+            recordLedgerEntry(kind: "target.resume", verdict: ok ? "OK" : "FAIL", detail: title)
+        } catch {
+            let msg = FaberErrorCatalog.describe(error).summary
+            daemonError = msg
+            recordLedgerEntry(kind: "target.resume", verdict: "ERROR", detail: "\(title): \(msg)")
+        }
+    }
+
+    func compareTwoPNGs(beforeURL: URL, afterURL: URL) async {
+        do {
+            let result = try await daemonClient.runDiff(beforePath: beforeURL.path, afterPath: afterURL.path)
+            let cell = ReviewScenarioCell(
+                id: "manual-diff-\(UUID().uuidString.prefix(8))",
+                targetId: focusedTarget?.id ?? "manual",
+                platform: focusedTarget?.platform ?? .macos,
+                screenId: beforeURL.deletingPathExtension().lastPathComponent,
+                screenTitle: "\(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent)",
+                scenarioName: "Manual Diff",
+                appearance: selectedAppearance,
+                beforeImagePath: beforeURL.path,
+                afterImagePath: afterURL.path,
+                heatmapImagePath: result.heatmapPath,
+                passed: result.passed,
+                ssim: result.ssim,
+                evidenceStatus: result.passed ? "PASS" : "FAIL"
+            )
+            reviewCells.insert(cell, at: 0)
+            activeDiffState = DiffComparisonState(cell: cell)
+            reviewKeepsDiffInline = true
+            activeLens = .review
+            reviewStatusMessage = "Compared \(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent) (\(result.passed ? "PASS" : "DIFF"))."
+            recordLedgerEntry(
+                kind: "diff.run",
+                verdict: result.passed ? "PASS" : "DIFF",
+                detail: "\(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent)"
+            )
+        } catch {
+            let msg = FaberErrorCatalog.describe(error).summary
+            reviewStatusMessage = "PNG diff failed: \(msg)"
+            recordLedgerEntry(kind: "diff.run", verdict: "ERROR", detail: msg)
+        }
+    }
+
+    func refreshDesignContractStatus() async {
+        guard !isLoadingDesignStatus else { return }
+        isLoadingDesignStatus = true
+        designStatusError = nil
+        defer { isLoadingDesignStatus = false }
+        do {
+            let describeReq = try DesignRequest(op: .describe)
+            let describe = try await daemonClient.design(describeReq)
+            designDescribeReceipt = describe
+            if describe.status == "unsupported" {
+                designStatusError = describe.message
+                return
+            }
+            let statusReq = try DesignRequest(
+                op: .status,
+                projectId: manifest?.project.id,
+                session: focusedTarget?.sessionId
+            )
+            let status = try await daemonClient.design(statusReq)
+            designStatusReceipt = status
+            if status.status == "error" {
+                designStatusError = status.message
+            }
+        } catch {
+            designStatusError = FaberErrorCatalog.describe(error).summary
         }
     }
 

@@ -320,10 +320,40 @@ struct FaberWorkbenchSidebarView: View {
 
                     Divider()
 
-                    Button("Provision \(target.displayTitle) Runtime…") {
-                        Task { await viewModel.provisionTarget(target.id) }
+                    Button("Snapshot") {
+                        Task { await viewModel.snapshotTarget(target.id) }
                     }
-                    .disabled(target.isBusy)
+                    .disabled(target.sessionId == nil || target.isBusy)
+
+                    Button("Restore Snapshot") {
+                        Task { await viewModel.restoreTarget(target.id) }
+                    }
+                    .disabled(target.sessionId == nil || target.isBusy)
+
+                    Button("Suspend") {
+                        Task { await viewModel.suspendTarget(target.id) }
+                    }
+                    .disabled(target.sessionId == nil || target.isAsleep || target.isBusy)
+
+                    Button("Resume") {
+                        Task { await viewModel.resumeTarget(target.id) }
+                    }
+                    .disabled(target.sessionId == nil || !target.isAsleep || target.isBusy)
+
+                    Divider()
+
+                    if viewModel.isRemoteTarget(target) {
+                        Button("Test SSH / Reconnect") {
+                            viewModel.healthModel.open(tab: .localVMs, projectDir: viewModel.projectURL?.path)
+                            Task { await viewModel.healthModel.testMachine(target: target.platform.rawValue) }
+                        }
+                        .disabled(target.isBusy)
+                    } else {
+                        Button("Provision \(target.displayTitle) Runtime…") {
+                            Task { await viewModel.provisionTarget(target.id) }
+                        }
+                        .disabled(target.isBusy)
+                    }
                 }
                 .help("Focus \(viewModel.targetDisplayTitle(for: target)) (\(target.statusWord.rawValue))")
             }
@@ -381,7 +411,10 @@ struct FaberWorkbenchSidebarView: View {
                         Task { await viewModel.applyScenarioToScope() }
                     } label: {
                         HStack(spacing: WorkbenchMetrics.spaceXS) {
-                            Text("\(viewModel.screenDisplayTitle(for: item.scenario.route)) · \(item.scenario.target)")
+                            let targetTitle = viewModel.targetState(id: item.scenario.target)
+                                .map { viewModel.targetDisplayTitle(for: $0) }
+                                ?? item.scenario.target
+                            Text("\(viewModel.screenDisplayTitle(for: item.scenario.route)) · \(targetTitle)")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
