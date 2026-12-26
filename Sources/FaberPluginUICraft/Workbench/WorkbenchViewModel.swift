@@ -493,6 +493,15 @@ final class WorkbenchViewModel {
         workspace: WorkbenchMode?,
         lens: WorkbenchLens?
     ) throws -> WorkbenchStateRecord {
+        try recordLocalProjectOpen(manifestURL: manifestURL, workspaceID: workspace?.rawValue, lensID: lens?.rawValue)
+    }
+
+    @discardableResult
+    func recordLocalProjectOpen(
+        manifestURL: URL,
+        workspaceID: String?,
+        lensID: String?
+    ) throws -> WorkbenchStateRecord {
         let requestId = UUID().uuidString
         localRequestIds.append(requestId)
         if localRequestIds.count > 16 {
@@ -502,8 +511,8 @@ final class WorkbenchViewModel {
         let canonical = (doc.source ?? doc.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
         return try WorkbenchStateStore.publish(
             manifestPath: canonical,
-            workspace: workspace?.rawValue,
-            lens: lens?.rawValue,
+            workspace: workspaceID,
+            lens: lensID,
             source: "gui",
             requestId: requestId,
             projectId: manifest?.project.id,
@@ -519,6 +528,14 @@ final class WorkbenchViewModel {
         workspace: WorkbenchMode?,
         lens: WorkbenchLens?
     ) async {
+        await recordDaemonProjectOpen(manifestURL: manifestURL, workspaceID: workspace?.rawValue, lensID: lens?.rawValue)
+    }
+
+    func recordDaemonProjectOpen(
+        manifestURL: URL,
+        workspaceID: String?,
+        lensID: String?
+    ) async {
         let requestId = UUID().uuidString
         localRequestIds.append(requestId)
         if localRequestIds.count > 16 {
@@ -528,8 +545,8 @@ final class WorkbenchViewModel {
         let canonical = (doc.source ?? doc.root.appendingPathComponent(FaberManifest.defaultRelativePath)).path
         if let ack = try? await daemonClient.openWorkbenchProject(
             manifestPath: canonical,
-            workspace: workspace?.rawValue,
-            lens: lens?.rawValue,
+            workspace: workspaceID,
+            lens: lensID,
             requestId: requestId
         ) {
             markSelfAck(seq: ack.seq)

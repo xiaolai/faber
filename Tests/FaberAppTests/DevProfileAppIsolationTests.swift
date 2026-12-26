@@ -93,38 +93,34 @@ struct DevProfileAppIsolationTests {
         let (suite, defaults) = FaberDesignFixtureLaunchConfig.makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let workbench = WorkbenchViewModel(userDefaults: defaults)
         let nav = FaberWorkspaceNavigationState(
             defaults: defaults,
-            isExportSheetFixture: false,
-            workbenchViewModel: workbench
+            isExportSheetFixture: false
         )
-        #expect(nav.activeWorkspace == .workbench)
+        #expect(nav.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID)
+        #expect(nav.activeLensID == "focus")
 
-        nav.select(.designAtlas)
-        #expect(nav.activeWorkspace == .designAtlas)
+        nav.selectWorkspace(FaberWorkspaceNavigationState.designAtlasWorkspaceID)
+        #expect(nav.activeWorkspaceID == FaberWorkspaceNavigationState.designAtlasWorkspaceID)
         #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.designAtlas.rawValue)
 
         let restored = FaberWorkspaceNavigationState(
             defaults: defaults,
-            isExportSheetFixture: false,
-            workbenchViewModel: workbench
+            isExportSheetFixture: false
         )
-        #expect(restored.activeWorkspace == .designAtlas)
+        #expect(restored.activeWorkspaceID == FaberWorkspaceNavigationState.designAtlasWorkspaceID)
 
-        restored.binding.wrappedValue = .workbench
-        #expect(restored.activeWorkspace == .workbench)
+        restored.workspaceBinding.wrappedValue = FaberWorkspaceNavigationState.workbenchWorkspaceID
+        #expect(restored.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID)
         #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.workbench.rawValue)
 
         defaults.set(WorkbenchMode.iconStudio.rawValue, forKey: FaberAppPreferences.activeWorkspaceKey)
-        let migratedWB = WorkbenchViewModel(userDefaults: defaults)
         let migrated = FaberWorkspaceNavigationState(
             defaults: defaults,
-            isExportSheetFixture: false,
-            workbenchViewModel: migratedWB
+            isExportSheetFixture: false
         )
-        #expect(migrated.activeWorkspace == .workbench)
-        #expect(migratedWB.activeLens == .icon)
+        #expect(migrated.activeWorkspaceID == FaberWorkspaceNavigationState.workbenchWorkspaceID)
+        #expect(migrated.activeLensID == "icon")
         #expect(defaults.string(forKey: FaberAppPreferences.activeWorkspaceKey) == WorkbenchMode.workbench.rawValue)
     }
 }

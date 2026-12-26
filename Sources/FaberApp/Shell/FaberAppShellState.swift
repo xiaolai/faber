@@ -1,0 +1,160 @@
+import FaberPluginHostUI
+import Foundation
+import Observation
+import SwiftUI
+
+/// Descriptor for an entry rendered dynamically inside the host shell `Tools` menu.
+public struct FaberSecondaryToolMenuItem: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let lensID: String
+    public let displayName: String
+    public let symbolName: String
+    public let shortcutDigit: Character?
+    public let isActive: Bool
+}
+
+/// Observable host-shell navigation state shared between menu bar commands,
+/// `FaberApp`, and `FaberMainWindowView`. Holds zero dependency on `FaberPluginUICraft`.
+@Observable
+@MainActor
+public final class FaberWorkspaceNavigationState {
+    public static let activeWorkspaceKey = "faber.ui.activeWorkspace"
+    public static let workbenchWorkspaceID = "workbench"
+    public static let designAtlasWorkspaceID = "designAtlas"
+    public static let defaultLensID = "focus"
+
+    @ObservationIgnored private let defaults: UserDefaults
+
+    public var activeWorkspaceID: String {
+        didSet {
+            guard activeWorkspaceID != oldValue else { return }
+            defaults.set(activeWorkspaceID, forKey: Self.activeWorkspaceKey)
+        }
+    }
+
+    public var activeLensID: String
+
+    public init(
+        defaults: UserDefaults,
+        isExportSheetFixture: Bool = false,
+        fixtureTargetLensID: String? = nil,
+        defaultLensID: String = FaberWorkspaceNavigationState.defaultLensID
+    ) {
+        self.defaults = defaults
+        if isExportSheetFixture {
+            self.activeWorkspaceID = Self.workbenchWorkspaceID
+            self.activeLensID = fixtureTargetLensID ?? "icon"
+            defaults.set(Self.workbenchWorkspaceID, forKey: Self.activeWorkspaceKey)
+        } else if let persistedRaw = defaults.string(forKey: Self.activeWorkspaceKey) {
+            let resolved = Self.resolvePersistedDirectMode(rawValue: persistedRaw)
+            self.activeWorkspaceID = resolved.workspaceID
+            self.activeLensID = resolved.initialLensID ?? defaultLensID
+            if persistedRaw == "iconStudio" {
+                defaults.set(resolved.workspaceID, forKey: Self.activeWorkspaceKey)
+            }
+        } else {
+            self.activeWorkspaceID = Self.workbenchWorkspaceID
+            self.activeLensID = defaultLensID
+        }
+    }
+
+    /// Migrates persisted `faber.ui.activeWorkspace` values into the 2-mode shell:
+    /// legacy `"iconStudio"` maps to `("workbench", "icon")`.
+    public static func resolvePersistedDirectMode(
+        rawValue: String
+    ) -> (workspaceID: String, initialLensID: String?) {
+        switch rawValue {
+        case "iconStudio":
+            return (workbenchWorkspaceID, "icon")
+        case designAtlasWorkspaceID:
+            return (designAtlasWorkspaceID, nil)
+        default:
+            return (workbenchWorkspaceID, nil)
+        }
+    }
+
+    public var workspaceBinding: Binding<String> {
+        Binding(
+            get: { self.activeWorkspaceID },
+            set: { self.activeWorkspaceID = $0 }
+        )
+    }
+
+    public var lensBinding: Binding<String> {
+        Binding(
+            get: { self.activeLensID },
+            set: { self.activeLensID = $0 }
+        )
+    }
+
+    public func selectWorkspace(_ workspaceID: String) {
+        activeWorkspaceID = workspaceID
+    }
+
+    public func selectLens(_ lensID: String) {
+        activeLensID = lensID
+    }
+
+    /// Resolves the active `.secondaryTool` plugin from the registry when in Workbench mode.
+    public func activeSecondaryPlugin(in registry: FaberPluginUIRegistry) -> (any FaberPluginUI)? {
+        guard activeWorkspaceID == Self.workbenchWorkspaceID else { return nil }
+        return registry.secondaryToolPlugin(forLensID: activeLensID)
+    }
+
+    /// Label and SF Symbol shown on the leading `Tools` menu button in the host toolbar.
+    public func activeToolsMenuLabel(in registry: FaberPluginUIRegistry) -> (title: String, symbol: String) {
+        if activeWorkspaceID == Self.designAtlasWorkspaceID {
+            return ("Design Atlas", "book.closed")
+        }
+        if let activeTool = activeSecondaryPlugin(in: registry) {
+            return (activeTool.displayName, activeTool.symbolName)
+        }
+        return ("Tools", "square.grid.2x2")
+    }
+
+    /// Builds the dynamic `Tools` menu entries directly from `FaberPluginUIRegistry`
+    /// with deterministic `⌘4`–`⌘9` shortcut assignments.
+    public func secondaryToolMenuItems(in registry: FaberPluginUIRegistry) -> [FaberSecondaryToolMenuItem] {
+        registry.resolvedSecondaryToolShortcuts().map { entry in
+            let plugin = entry.plugin
+            return FaberSecondaryToolMenuItem(
+                id: plugin.plugin.id,
+                lensID: plugin.lensID,
+                displayName: plugin.displayName,
+                symbolName: plugin.symbolName,
+                shortcutDigit: entry.digit,
+                isActive: activeWorkspaceID == Self.workbenchWorkspaceID && activeLensID == plugin.lensID
+            )
+        }
+    }
+
+    /// Resolves `FABER_OPEN_LENS` and `FABER_UNIVERSAL_SCENE` strictly through
+    /// `FaberPluginUIRegistry.shared.plugin(forLensID:)` (zero hardcoded lens switches).
+    @discardableResult
+    public func applyLaunchEnvironment(
+        _ environment: [String: String],
+        registry: FaberPluginUIRegistry,
+        coreLensIDs: Set<String> = ["focus", "compare", "review"]
+    ) -> (any FaberPluginUI)? {
+        if let requested = environment["FABER_OPEN_LENS"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !requested.isEmpty {
+            if let plugin = registry.plugin(forLensID: requested), plugin.placement == .secondaryTool {
+                activeWorkspaceID = Self.workbenchWorkspaceID
+                activeLensID = plugin.lensID
+                return plugin
+            }
+            if coreLensIDs.contains(requested) {
+                activeWorkspaceID = Self.workbenchWorkspaceID
+                activeLensID = requested
+                return nil
+            }
+        }
+        if environment["FABER_UNIVERSAL_SCENE"] != nil,
+           let artifactsPlugin = registry.plugin(forLensID: "artifacts") {
+            activeWorkspaceID = Self.workbenchWorkspaceID
+            activeLensID = artifactsPlugin.lensID
+            return artifactsPlugin
+        }
+        return nil
+    }
+}

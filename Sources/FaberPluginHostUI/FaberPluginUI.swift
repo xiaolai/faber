@@ -264,9 +264,12 @@ public protocol FaberPluginUI: AnyObject {
     func makeStageView() -> AnyView
     func makeInspectorView() -> AnyView
     func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView
+    var showsStageHeaderBar: Bool { get }
 }
 
 public extension FaberPluginUI {
+    var showsStageHeaderBar: Bool { true }
+
     func makeStageHeaderBar(host: FaberPluginHostActions) -> AnyView {
         AnyView(EmptyView())
     }
@@ -369,6 +372,44 @@ public final class FaberPluginUIRegistry {
             }
             return lhs.plugin.id < rhs.plugin.id
         }
+    }
+
+    public func secondaryToolPlugins() -> [any FaberPluginUI] {
+        allPlugins().filter { $0.placement == .secondaryTool }
+    }
+
+    public func secondaryToolPlugin(forLensID lensID: String) -> (any FaberPluginUI)? {
+        guard let found = pluginsByLensID[lensID], found.placement == .secondaryTool else {
+            return nil
+        }
+        return found
+    }
+
+    /// Deterministically assigns keyboard shortcuts `⌘4`–`⌘9` across registered `.secondaryTool`
+    /// plugins in priority order. Pass 1 honors preferred `shortcutHint` digits in `"4"..."9"`;
+    /// Pass 2 fills remaining plugins with the lowest unclaimed digit in `"4"..."9"`.
+    public func resolvedSecondaryToolShortcuts(
+        reservedDigits: Set<Character> = []
+    ) -> [(plugin: any FaberPluginUI, digit: Character?)] {
+        let candidateDigits: [Character] = ["4", "5", "6", "7", "8", "9"]
+        let allowed = Set(candidateDigits)
+        var claimed = reservedDigits
+        let tools = secondaryToolPlugins()
+        var assigned: [String: Character] = [:]
+
+        for tool in tools {
+            if let hint = tool.shortcutHint, allowed.contains(hint), !claimed.contains(hint) {
+                assigned[tool.plugin.id] = hint
+                claimed.insert(hint)
+            }
+        }
+        for tool in tools where assigned[tool.plugin.id] == nil {
+            if let free = candidateDigits.first(where: { !claimed.contains($0) }) {
+                assigned[tool.plugin.id] = free
+                claimed.insert(free)
+            }
+        }
+        return tools.map { (plugin: $0, digit: assigned[$0.plugin.id]) }
     }
 
     public func resetForTesting() {

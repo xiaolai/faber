@@ -37,12 +37,12 @@ enum WorkbenchMode: String, CaseIterable, Identifiable, Hashable, Sendable {
     }
 
     /// Migrates persisted `@AppStorage("faber.ui.activeWorkspace")` values into the 2-mode shell:
-    /// legacy `"iconStudio"` maps to `.workbench` with the `.icon` (`App Icon`) lens active.
-    static func resolvePersistedDirectMode(rawValue: String) -> (mode: WorkbenchMode, initialLens: WorkbenchLens?) {
+    /// legacy `"iconStudio"` maps to `.workbench` with the `"icon"` (`App Icon`) lens ID active.
+    static func resolvePersistedDirectMode(rawValue: String) -> (mode: WorkbenchMode, initialLensID: String?) {
         switch WorkbenchWorkflow.workspace(icon: rawValue == WorkbenchMode.iconStudio.rawValue,
                                            atlas: rawValue == WorkbenchMode.designAtlas.rawValue) {
         case .icon:
-            return (.workbench, .icon)
+            return (.workbench, "icon")
         case .atlas:
             return (.designAtlas, nil)
         default:
@@ -77,14 +77,12 @@ enum WorkbenchCompareSegment: String, CaseIterable, Identifiable, Hashable {
     var displayName: String { rawValue }
 }
 
-/// Six Stage Lenses in Faber Workbench (`⌘1`–`⌘6` / `⇧⌘I`).
+/// Core Workbench Stage Lenses (`⌘1`–`⌘3`). Secondary tools (`App Icon`, `Artifacts`,
+/// `Stage`, and future plugins) mount dynamically through `FaberPluginUIRegistry`.
 enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
     case focus
     case compare
     case review
-    case icon
-    case artifacts
-    case stage
 
     var id: String { rawValue }
 
@@ -93,9 +91,6 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "Focus"
         case .compare: "Compare"
         case .review: "Review"
-        case .icon: "App Icon"
-        case .artifacts: "Artifacts"
-        case .stage: "Stage"
         }
     }
 
@@ -104,9 +99,6 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "rectangle.inset.filled"
         case .compare: "rectangle.split.2x1"
         case .review: "square.grid.3x2"
-        case .icon: "app.dashed"
-        case .artifacts: "doc.viewfinder"
-        case .stage: "wand.and.stars"
         }
     }
 
@@ -115,9 +107,6 @@ enum WorkbenchLens: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .focus: "1"
         case .compare: "2"
         case .review: "3"
-        case .icon: "4"
-        case .artifacts: "5"
-        case .stage: "6"
         }
     }
 }

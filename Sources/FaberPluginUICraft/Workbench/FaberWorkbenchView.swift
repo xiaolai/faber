@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct FaberWorkbenchSidebarView: View {
     @Bindable var viewModel: WorkbenchViewModel
     var iconPlugin: (any FaberPluginUI)? = nil
+    var onOpenLens: ((String) -> Void)? = nil
     @State private var hoveredTargetId: String?
 
     var body: some View {
@@ -48,7 +49,7 @@ struct FaberWorkbenchSidebarView: View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceSM) {
             HStack(spacing: WorkbenchMetrics.spaceSM) {
                 Button {
-                    viewModel.selectLens(.icon)
+                    onOpenLens?("icon")
                 } label: {
                     projectIconThumbnail
                 }
@@ -509,7 +510,6 @@ struct FaberWorkbenchSidebarView: View {
 /// Center stage for the Operate Workbench mode with floating Liquid Glass HUD.
 struct FaberWorkbenchStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
-    var makeArtifactsLens: ((URL?) -> AnyView)? = nil
     var onSwitchProject: ((URL) -> Void)? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
@@ -547,24 +547,6 @@ struct FaberWorkbenchStageView: View {
                         compareStage
                     case .review:
                         ReviewStageView(viewModel: viewModel)
-                    case .icon:
-                        if let iconPlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.icon.rawValue) {
-                            iconPlugin.makeStageView()
-                        } else {
-                            EmptyView()
-                        }
-                    case .artifacts:
-                        if let makeArtifactsLens {
-                            makeArtifactsLens(viewModel.projectURL)
-                        } else {
-                            ContentUnavailableView("Artifacts", systemImage: "doc.viewfinder")
-                        }
-                    case .stage:
-                        if let stagePlugin = FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue) {
-                            stagePlugin.makeStageView()
-                        } else {
-                            ContentUnavailableView("Stage Mocks", systemImage: "wand.and.stars")
-                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -572,7 +554,7 @@ struct FaberWorkbenchStageView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(nsColor: .windowBackgroundColor))
 
-            if viewModel.activeLens != .review && viewModel.activeLens != .icon && viewModel.activeLens != .artifacts && viewModel.activeLens != .stage && !viewModel.isBrowserCompareActive {
+            if viewModel.activeLens != .review && !viewModel.isBrowserCompareActive {
                 floatingStageHUD
                     .padding(.bottom, WorkbenchMetrics.spaceLG)
             }

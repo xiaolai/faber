@@ -9,11 +9,9 @@ import Foundation
 /// Sole compile-time Tier-2 plugin registration bootstrapper in `FaberApp`.
 /// All other shell, settings, update, and Artifacts lens files depend strictly on `FaberPluginHostUI`.
 enum FaberPluginBootstrap {
-    struct RegisteredPlugins {
-        let iconStudio: any FaberPluginUI
+    struct BootstrapResult {
+        let primaryHost: any FaberWorkbenchHostUI
         let conformance: any FaberPlugin
-        let uiCraft: any FaberWorkbenchHostUI
-        let stageStudio: any FaberPluginUI
         let reviewFallbackProvider: any FaberReviewFallbackProviding
         let guiErrorMirror: any FaberGUIErrorMirroring
         let daemonUpdateProvider: any FaberDaemonUpdateProviding
@@ -22,24 +20,31 @@ enum FaberPluginBootstrap {
     @MainActor
     static func registerFirstPartyPlugins(
         fixtureMode: Bool = false,
-        defaults: UserDefaults = FaberEnvironment.defaultUserDefaults
-    ) -> RegisteredPlugins {
+        defaults: UserDefaults = FaberEnvironment.defaultUserDefaults,
+        registry: FaberPluginUIRegistry = .shared
+    ) -> BootstrapResult {
         let iconStudio = IconStudioPluginUI(fixtureMode: fixtureMode)
         let conformance = ConformancePlugin()
         let uiCraft = UICraftPluginUI(defaults: defaults)
+        let reviewFallbackProvider = FaberReviewV2HostServices.makeFallbackProvider()
+        let guiErrorMirror = FaberReviewV2HostServices.makeErrorMirror()
+        let artifactsReview = ArtifactsReviewPluginUI(
+            workbenchHost: uiCraft,
+            fallbackProvider: reviewFallbackProvider,
+            errorMirror: guiErrorMirror
+        )
         let stageStudio = StageStudioPluginUI()
 
-        FaberPluginUIRegistry.shared.register(iconStudio)
-        FaberPluginUIRegistry.shared.register(uiCraft)
-        FaberPluginUIRegistry.shared.register(stageStudio)
+        registry.register(iconStudio)
+        registry.register(uiCraft)
+        registry.register(artifactsReview)
+        registry.register(stageStudio)
 
-        return RegisteredPlugins(
-            iconStudio: iconStudio,
+        return BootstrapResult(
+            primaryHost: uiCraft,
             conformance: conformance,
-            uiCraft: uiCraft,
-            stageStudio: stageStudio,
-            reviewFallbackProvider: FaberReviewV2HostServices.makeFallbackProvider(),
-            guiErrorMirror: FaberReviewV2HostServices.makeErrorMirror(),
+            reviewFallbackProvider: reviewFallbackProvider,
+            guiErrorMirror: guiErrorMirror,
             daemonUpdateProvider: FaberReviewV2HostServices.makeDaemonUpdateProvider()
         )
     }

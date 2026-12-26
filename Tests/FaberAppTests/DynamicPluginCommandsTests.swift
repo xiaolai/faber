@@ -124,7 +124,7 @@ struct DynamicPluginCommandsTests {
         )
 
         let focusSections = FaberDynamicPluginCommands.resolvedSections(
-            uiCraftPlugin: uiCraft,
+            reservedLensChords: Set(uiCraft.availableLensDescriptors.map { FaberShortcutChord(key: KeyEquivalent($0.shortcutDigit), modifiers: .command) }),
             hostActions: host,
             registry: registry
         )
@@ -162,7 +162,7 @@ struct DynamicPluginCommandsTests {
         activeLens = StageStudioPlugin.lensID
         activeWorkspace = "workbench"
         let stageSections = FaberDynamicPluginCommands.resolvedSections(
-            uiCraftPlugin: uiCraft,
+            reservedLensChords: Set(uiCraft.availableLensDescriptors.map { FaberShortcutChord(key: KeyEquivalent($0.shortcutDigit), modifiers: .command) }),
             hostActions: host,
             registry: registry
         )

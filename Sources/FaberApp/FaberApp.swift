@@ -36,16 +36,14 @@ enum FaberAppPreferences {
 }
 
 /// Pure declarative SwiftUI macOS 26+ Faber microkernel application shell.
-/// Mounts all first-party Tier-2 plugins strictly through `FaberPluginBootstrap` and
-/// `FaberPluginHostUI` (`FaberPluginUI` / `FaberWorkbenchHostUI`).
+/// Owns `FaberWorkspaceNavigationState`, `FaberMainWindowView`, and the registry-driven
+/// `Tools` switcher; mounts all first-party plugins strictly through `FaberPluginBootstrap`
+/// and `FaberPluginUIRegistry`.
 @main
 struct FaberApp: App {
     private let fixtureOutcome: FaberPluginFixtureOutcome
-    private let iconPlugin: any FaberPluginUI
-    private let uiCraftPlugin: any FaberWorkbenchHostUI
-    private let stagePlugin: any FaberPluginUI
-    private let reviewFallbackProvider: any FaberReviewFallbackProviding
-    private let guiErrorMirror: any FaberGUIErrorMirroring
+    private let workbenchHost: any FaberWorkbenchHostUI
+    private let shellState: FaberWorkspaceNavigationState
     private let appStorageDefaults: UserDefaults
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
@@ -58,35 +56,68 @@ struct FaberApp: App {
 
     init() {
         let registered = FaberPluginBootstrap.registerFirstPartyPlugins(fixtureMode: false)
-        let fixturePlugin = registered.iconStudio as? any FixtureCapablePlugin
-        let outcome = fixturePlugin?.parseFixtureLaunch(
-            arguments: ProcessInfo.processInfo.arguments,
-            environment: ProcessInfo.processInfo.environment
-        ) ?? .inactive
-        if let validationError = outcome.validationError {
-            FileHandle.standardError.write(Data("FaberApp: \(validationError)\n".utf8))
-            Foundation.exit(2)
-        }
-        if outcome.active {
-            fixturePlugin?.configureFixtureMode(true)
+        let fixturePlugins = FaberPluginUIRegistry.shared.allPlugins().compactMap { $0 as? any FixtureCapablePlugin }
+        var outcome: FaberPluginFixtureOutcome = .inactive
+        var matchedFixturePlugin: (any FixtureCapablePlugin)?
+        for candidate in fixturePlugins {
+            let parsed = candidate.parseFixtureLaunch(
+                arguments: ProcessInfo.processInfo.arguments,
+                environment: ProcessInfo.processInfo.environment
+            )
+            if let validationError = parsed.validationError {
+                FileHandle.standardError.write(Data("FaberApp: \(validationError)\n".utf8))
+                Foundation.exit(2)
+            }
+            if parsed.active {
+                outcome = parsed
+                matchedFixturePlugin = candidate
+                candidate.configureFixtureMode(true)
+                break
+            }
         }
         let defaults = FaberAppPreferences.resolveDefaults(
             profile: FaberRuntimeProfile.current,
             bundleIdentifier: Bundle.main.bundleIdentifier,
             isExportSheetFixture: outcome.active,
-            isolatedFixtureDefaultsProvider: { fixturePlugin?.makeIsolatedFixtureDefaults() }
+            isolatedFixtureDefaultsProvider: { matchedFixturePlugin?.makeIsolatedFixtureDefaults() }
         )
-        registered.uiCraft.configure(
+        registered.primaryHost.configure(
             defaults: defaults,
             isExportSheetFixture: outcome.active,
             fixtureTargetLensID: outcome.targetLensID
         )
+        let shell = FaberWorkspaceNavigationState(
+            defaults: defaults,
+            isExportSheetFixture: outcome.active,
+            fixtureTargetLensID: outcome.targetLensID
+        )
+        let primaryHost = registered.primaryHost
+        primaryHost.activeLensIDProvider = { shell.activeLensID }
+        primaryHost.onOpenSecondaryLensRequested = { lensID in
+            shell.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+            shell.selectLens(lensID)
+        }
+        primaryHost.onExternalNavigationRequested = { workspaceID, lensID in
+            if let workspaceID {
+                shell.selectWorkspace(workspaceID)
+            }
+            if let lensID {
+                shell.selectLens(lensID)
+            }
+        }
+        primaryHost.onHostProjectChanged = { name, bundleIdentifier, projectURL, forceReload in
+            for plugin in FaberPluginUIRegistry.shared.allPlugins() {
+                (plugin as? any ProjectSyncPlugin)?.syncFromHostProject(
+                    name: name,
+                    bundleIdentifier: bundleIdentifier,
+                    projectURL: projectURL,
+                    forceReload: forceReload
+                )
+            }
+        }
         self.fixtureOutcome = outcome
-        self.iconPlugin = registered.iconStudio
-        self.uiCraftPlugin = registered.uiCraft
-        self.stagePlugin = registered.stageStudio
-        self.reviewFallbackProvider = registered.reviewFallbackProvider
-        self.guiErrorMirror = registered.guiErrorMirror
+        self.workbenchHost = primaryHost
+        self.shellState = shell
         self.appStorageDefaults = defaults
         _updateController = State(initialValue: FaberUpdateController(updateProvider: registered.daemonUpdateProvider))
         _leftSidebarVisible = AppStorage(
@@ -119,17 +150,24 @@ struct FaberApp: App {
     }
 
     private func makeHostActions() -> FaberPluginHostActions {
-        let uiCraft = uiCraftPlugin
+        let host = workbenchHost
+        let shell = shellState
         return FaberPluginHostActions(
-            projectDisplayName: { uiCraft.projectDisplayName },
-            projectURL: { uiCraft.projectURL },
-            primaryBundleIdentifier: { uiCraft.primaryBundleIdentifier },
-            canReplaceReview: { uiCraft.canReplaceReview },
-            openProjectImporter: { uiCraft.requestOpenProjectImporter() },
-            activateHostLens: { lensID in uiCraft.selectLensID(lensID) },
-            switchToWorkbenchMode: { uiCraft.selectWorkspaceID("workbench") },
-            activeLensID: { uiCraft.activeLensID },
-            activeWorkspaceID: { uiCraft.activeWorkspaceID }
+            projectDisplayName: { host.projectDisplayName },
+            projectURL: { host.projectURL },
+            primaryBundleIdentifier: { host.primaryBundleIdentifier },
+            canReplaceReview: { host.canReplaceReview },
+            openProjectImporter: { host.requestOpenProjectImporter() },
+            activateHostLens: { lensID in
+                shell.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                shell.selectLens(lensID)
+                host.selectLensID(lensID)
+            },
+            switchToWorkbenchMode: {
+                shell.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+            },
+            activeLensID: { shell.activeLensID },
+            activeWorkspaceID: { shell.activeWorkspaceID }
         )
     }
 
@@ -171,6 +209,7 @@ struct FaberApp: App {
             minWindowHeight: WorkbenchMetrics.windowMinHeight
         )
         let hostActions = makeHostActions()
+<<<<<<< HEAD
         let shellHost = FaberWorkbenchShellHost(
             makeArtifactsLens: { [uiCraftPlugin, reviewFallbackProvider, guiErrorMirror] projectRootURL in
                 AnyView(
@@ -185,50 +224,89 @@ struct FaberApp: App {
             isFixtureMode: fixtureOutcome.active,
             iconPlugin: iconPlugin,
             stagePlugin: stagePlugin
+||||||| parent of 1ce2144 (feat(shell): extract FaberMainWindowView and navigation state into FaberApp/Shell with registry-driven Tools switcher (Wave D2, #3291))
+        let shellHost = FaberWorkbenchShellHost(
+            makeArtifactsLens: { [uiCraftPlugin] projectRootURL in
+                AnyView(UniversalReviewView(transport: uiCraftPlugin.reviewV2Transport, projectRootURL: projectRootURL))
+            },
+            isFixtureMode: fixtureOutcome.active,
+            iconPlugin: iconPlugin,
+            stagePlugin: stagePlugin
+=======
+        let secondaryTools = FaberPluginUIRegistry.shared.resolvedSecondaryToolShortcuts()
+        let dynamicLensChords = Set(
+            workbenchHost.availableLensDescriptors.map {
+                FaberShortcutChord(key: KeyEquivalent($0.shortcutDigit), modifiers: .command)
+            } + secondaryTools.compactMap { entry in
+                entry.digit.map { FaberShortcutChord(key: KeyEquivalent($0), modifiers: .command) }
+            }
+>>>>>>> 1ce2144 (feat(shell): extract FaberMainWindowView and navigation state into FaberApp/Shell with registry-driven Tools switcher (Wave D2, #3291))
         )
 
-        Window(uiCraftPlugin.appDisplayTitle, id: "workbench") {
-            uiCraftPlugin.makeMainWindowView(
-                host: shellHost,
+        Window(workbenchHost.appDisplayTitle, id: "workbench") {
+            FaberMainWindowView(
+                shellState: shellState,
+                workbenchHost: workbenchHost,
+                registry: .shared,
                 leftSidebarVisible: $leftSidebarVisible,
                 isInspectorPresented: $isInspectorPresented,
                 toolbarDisplayMode: toolbarDisplayModeBinding,
                 userCustomizedWindowFrame: $userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount
+                resetStageRequestCount: resetStageRequestCount,
+                fixtureMode: fixtureOutcome.active
             )
             .onAppear {
+                let allPlugins = FaberPluginUIRegistry.shared.allPlugins()
                 if fixtureOutcome.active {
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: true)
-                    uiCraftPlugin.selectWorkspaceID("workbench")
+                    shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
                     if let targetLens = fixtureOutcome.targetLensID {
-                        uiCraftPlugin.selectLensID(targetLens)
+                        shellState.selectLens(targetLens)
                     }
-                    (iconPlugin as? any FixtureCapablePlugin)?.applyFixtureIfActive()
-                } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "artifacts"
-                    || ProcessInfo.processInfo.environment["FABER_UNIVERSAL_SCENE"] != nil {
-                    uiCraftPlugin.selectWorkspaceID("workbench")
-                    uiCraftPlugin.selectLensID("artifacts")
-                } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "icon" {
-                    uiCraftPlugin.selectWorkspaceID("workbench")
-                    uiCraftPlugin.selectLensID("icon")
-                    uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: false)
-                } else if ProcessInfo.processInfo.environment["FABER_OPEN_LENS"] == "stage" {
-                    uiCraftPlugin.selectWorkspaceID("workbench")
-                    uiCraftPlugin.selectLensID("stage")
+                    for plugin in allPlugins {
+                        (plugin as? any FixtureCapablePlugin)?.applyFixtureIfActive()
+                    }
+                } else if let launchedPlugin = shellState.applyLaunchEnvironment(
+                    ProcessInfo.processInfo.environment,
+                    registry: .shared
+                ) {
+                    (launchedPlugin as? any ProjectSyncPlugin)?.applyStartupPolicy(
+                        hasProject: workbenchHost.projectURL != nil,
+                        restoredPendingUpdate: false,
+                        projectName: workbenchHost.projectDisplayName,
+                        bundleIdentifier: workbenchHost.primaryBundleIdentifier,
+                        projectURL: workbenchHost.projectURL
+                    )
                 } else {
+                    let snapshotPlugins = allPlugins.compactMap { $0 as? any UpdateSnapshotPlugin }
                     var restoredPlugin = false
-                    restoredPlugin = (iconPlugin as? any UpdateSnapshotPlugin)?.restorePendingUpdateSnapshotIfPresent() ?? false
-                    uiCraftPlugin.restorePendingUpdatePinsIfPresent()
-                    uiCraftPlugin.syncIconPluginOnLaunch(restoredPendingUpdate: restoredPlugin)
-                    let activeSnapshotPlugin = iconPlugin as? any UpdateSnapshotPlugin
-                    let activeUICraft = uiCraftPlugin
+                    for snapshotPlugin in snapshotPlugins {
+                        if snapshotPlugin.restorePendingUpdateSnapshotIfPresent() {
+                            restoredPlugin = true
+                        }
+                    }
+                    workbenchHost.restorePendingUpdatePinsIfPresent()
+                    for syncPlugin in allPlugins.compactMap({ $0 as? any ProjectSyncPlugin }) {
+                        syncPlugin.applyStartupPolicy(
+                            hasProject: workbenchHost.projectURL != nil,
+                            restoredPendingUpdate: restoredPlugin,
+                            projectName: workbenchHost.projectDisplayName,
+                            bundleIdentifier: workbenchHost.primaryBundleIdentifier,
+                            projectURL: workbenchHost.projectURL
+                        )
+                    }
+                    let activeHost = workbenchHost
                     updateController.onBeforeTermination = {
-                        try activeUICraft.savePendingUpdatePinsSnapshot()
-                        try activeSnapshotPlugin?.savePendingUpdateSnapshot()
+                        try activeHost.savePendingUpdatePinsSnapshot()
+                        for snapshotPlugin in snapshotPlugins {
+                            try snapshotPlugin.savePendingUpdateSnapshot()
+                        }
                     }
                     updateController.onCancelTermination = {
-                        activeUICraft.clearPendingUpdatePinsSnapshot()
-                        activeSnapshotPlugin?.clearPendingUpdateSnapshot()
+                        activeHost.clearPendingUpdatePinsSnapshot()
+                        for snapshotPlugin in snapshotPlugins {
+                            snapshotPlugin.clearPendingUpdateSnapshot()
+                        }
                     }
                     updateController.startPeriodicChecksIfNeeded(fixtureMode: false) {
                         NSApp?.activate(ignoringOtherApps: true)
@@ -243,7 +321,7 @@ struct FaberApp: App {
                               !rawHealthTab.isEmpty {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
                             NSApp?.activate(ignoringOtherApps: true)
-                            uiCraftPlugin.openOnboardingHealth()
+                            workbenchHost.openOnboardingHealth()
                         }
                     }
                 }
@@ -265,7 +343,7 @@ struct FaberApp: App {
                 Button("Onboarding & Health…") {
                     NSApp?.activate(ignoringOtherApps: true)
                     openWindow(id: "workbench")
-                    uiCraftPlugin.openOnboardingHealth()
+                    workbenchHost.openOnboardingHealth()
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
 
@@ -294,16 +372,16 @@ struct FaberApp: App {
 
             CommandGroup(after: .newItem) {
                 Button("Open Project or PNG…") {
-                    uiCraftPlugin.requestOpenProjectImporter()
+                    workbenchHost.requestOpenProjectImporter()
                 }
                 .keyboardShortcut("o", modifiers: .command)
-                .disabled(!uiCraftPlugin.canReplaceReview)
+                .disabled(!workbenchHost.canReplaceReview)
 
                 Button("Run Static & Asset Audit") {
-                    Task { await uiCraftPlugin.runStaticAndAssetAudit() }
+                    Task { await workbenchHost.runStaticAndAssetAudit() }
                 }
                 .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(!uiCraftPlugin.hasProjectURL || uiCraftPlugin.isRunningStaticAudit)
+                .disabled(!workbenchHost.hasProjectURL || workbenchHost.isRunningStaticAudit)
             }
 
             CommandGroup(after: .toolbar) {
@@ -323,31 +401,49 @@ struct FaberApp: App {
 
                 Divider()
 
-                ForEach(uiCraftPlugin.availableLensDescriptors) { lens in
+                ForEach(workbenchHost.availableLensDescriptors) { lens in
                     Button(lens.displayName) {
-                        uiCraftPlugin.selectWorkspaceID("workbench")
-                        uiCraftPlugin.selectLensID(lens.id)
+                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                        shellState.selectLens(lens.id)
+                        workbenchHost.selectLensID(lens.id)
                     }
                     .keyboardShortcut(KeyEquivalent(lens.shortcutDigit), modifiers: .command)
+                }
+
+                ForEach(secondaryTools, id: \.plugin.plugin.id) { entry in
+                    if let digit = entry.digit {
+                        Button(entry.plugin.displayName) {
+                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                            shellState.selectLens(entry.plugin.lensID)
+                        }
+                        .keyboardShortcut(KeyEquivalent(digit), modifiers: .command)
+                    } else {
+                        Button(entry.plugin.displayName) {
+                            shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                            shellState.selectLens(entry.plugin.lensID)
+                        }
+                    }
                 }
 
                 Divider()
 
                 Button("Workbench") {
-                    uiCraftPlugin.selectWorkspaceID("workbench")
+                    shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
                 }
                 .keyboardShortcut("0", modifiers: .command)
 
-                Button(iconPlugin.displayName) {
-                    uiCraftPlugin.selectWorkspaceID("workbench")
-                    uiCraftPlugin.selectLensID(iconPlugin.lensID)
+                if let iconTool = FaberPluginUIRegistry.shared.plugin(forLensID: "icon") {
+                    Button(iconTool.displayName) {
+                        shellState.selectWorkspace(FaberWorkspaceNavigationState.workbenchWorkspaceID)
+                        shellState.selectLens(iconTool.lensID)
+                    }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
                 }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
 
                 Button {
-                    uiCraftPlugin.selectWorkspaceID("designAtlas")
+                    shellState.selectWorkspace(FaberWorkspaceNavigationState.designAtlasWorkspaceID)
                 } label: {
-                    if uiCraftPlugin.higAtlasNeedsAttention {
+                    if workbenchHost.higAtlasNeedsAttention {
                         Label("Design Atlas", systemImage: "circle.fill")
                     } else {
                         Text("Design Atlas")
@@ -357,7 +453,9 @@ struct FaberApp: App {
             }
 
             FaberDynamicPluginCommands(
-                uiCraftPlugin: uiCraftPlugin,
+                activeWorkspaceID: shellState.activeWorkspaceID,
+                activeLensID: shellState.activeLensID,
+                reservedLensChords: dynamicLensChords,
                 hostActions: hostActions,
                 registry: .shared
             )
@@ -373,7 +471,7 @@ struct FaberApp: App {
 
         WindowGroup("Compare Window", id: "compare-overflow", for: String.self) { $targetId in
             if let targetId {
-                uiCraftPlugin.makeCompareOverflowView(targetId: targetId)
+                workbenchHost.makeCompareOverflowView(targetId: targetId)
             } else {
                 ContentUnavailableView("Select a Target", systemImage: "macwindow")
             }
@@ -409,7 +507,7 @@ struct FaberApp: App {
             Button("Onboarding & Health…") {
                 NSApp?.activate(ignoringOtherApps: true)
                 openWindow(id: "workbench")
-                uiCraftPlugin.openOnboardingHealth()
+                workbenchHost.openOnboardingHealth()
             }
 
             if !fixtureOutcome.active, updateController.selfUpdateEnabled {
@@ -438,8 +536,8 @@ struct FaberApp: App {
 
         Settings {
             FaberSettingsView(
-                permissionsManager: uiCraftPlugin.permissionsManager,
-                workbenchHost: uiCraftPlugin,
+                permissionsManager: workbenchHost.permissionsManager,
+                workbenchHost: workbenchHost,
                 updateController: updateController
             )
         }
@@ -450,33 +548,30 @@ struct FaberApp: App {
 /// workspace and lens, resolving keyboard shortcut collisions deterministically so host
 /// shell shortcuts take precedence over plugin shortcuts.
 struct FaberDynamicPluginCommands: Commands {
-    let uiCraftPlugin: any FaberWorkbenchHostUI
+    let activeWorkspaceID: String
+    let activeLensID: String
+    let reservedLensChords: Set<FaberShortcutChord>
     let hostActions: FaberPluginHostActions
     var registry: FaberPluginUIRegistry = .shared
 
     @MainActor
     static func resolvedSections(
-        uiCraftPlugin: any FaberWorkbenchHostUI,
+        reservedLensChords: Set<FaberShortcutChord>,
         hostActions: FaberPluginHostActions,
         registry: FaberPluginUIRegistry = .shared
     ) -> [FaberPluginCommandSection] {
-        let lensChords = Set(
-            uiCraftPlugin.availableLensDescriptors.map {
-                FaberShortcutChord(key: KeyEquivalent($0.shortcutDigit), modifiers: .command)
-            }
-        )
-        return FaberPluginCommandResolver.resolveSections(
+        FaberPluginCommandResolver.resolveSections(
             from: registry.allPlugins(),
             host: hostActions,
-            additionalReservedChords: lensChords
+            additionalReservedChords: reservedLensChords
         )
     }
 
     var body: some Commands {
-        let _ = uiCraftPlugin.activeWorkspaceID
-        let _ = uiCraftPlugin.activeLensID
+        let _ = activeWorkspaceID
+        let _ = activeLensID
         let sections = Self.resolvedSections(
-            uiCraftPlugin: uiCraftPlugin,
+            reservedLensChords: reservedLensChords,
             hostActions: hostActions,
             registry: registry
         )

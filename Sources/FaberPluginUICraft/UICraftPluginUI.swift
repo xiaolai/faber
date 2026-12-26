@@ -2,63 +2,22 @@ import AppKit
 import FaberCore
 import FaberPluginHostUI
 import FaberProtocol
+import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Observable top-level workspace state shared between menu bar commands
-/// and `FaberMainWindowView`, persisting every transition directly to the resolved store.
 @Observable
 @MainActor
-final class FaberWorkspaceNavigationState {
-    static let activeWorkspaceKey = "faber.ui.activeWorkspace"
-
-    @ObservationIgnored private let defaults: UserDefaults
-
-    var activeWorkspace: WorkbenchMode {
-        didSet {
-            guard activeWorkspace != oldValue else { return }
-            defaults.set(activeWorkspace.rawValue, forKey: Self.activeWorkspaceKey)
-        }
-    }
-
-    init(
-        defaults: UserDefaults,
-        isExportSheetFixture: Bool,
-        workbenchViewModel: WorkbenchViewModel
-    ) {
-        self.defaults = defaults
-        if isExportSheetFixture {
-            self.activeWorkspace = .workbench
-            defaults.set(WorkbenchMode.workbench.rawValue, forKey: Self.activeWorkspaceKey)
-            workbenchViewModel.selectLens(.icon)
-        } else if let persistedRaw = defaults.string(forKey: Self.activeWorkspaceKey) {
-            let resolved = WorkbenchMode.resolvePersistedDirectMode(rawValue: persistedRaw)
-            self.activeWorkspace = resolved.mode
-            if persistedRaw == WorkbenchMode.iconStudio.rawValue {
-                defaults.set(resolved.mode.rawValue, forKey: Self.activeWorkspaceKey)
-            }
-            if let initialLens = resolved.initialLens {
-                workbenchViewModel.selectLens(initialLens)
-            }
-        } else {
-            self.activeWorkspace = .workbench
-        }
-    }
-
-    var binding: Binding<WorkbenchMode> {
-        Binding(
-            get: { self.activeWorkspace },
-            set: { self.activeWorkspace = $0 }
-        )
-    }
-
-    func select(_ mode: WorkbenchMode) {
-        activeWorkspace = mode
-    }
+final class UICraftChromeState {
+    var selectedAtlasPlatformFilter: String?
+    var pendingEraAdoption: FaberEraTargetEditor.Adoption?
 }
 
-/// Tier-2 compile-time SwiftUI mounting adapter for `FaberPluginUICraft`
-/// (Workbench, Live Wall, Browser Parity, Compare/Focus/Review, Design Atlas, Screen Sharing).
+/// Tier-2 compile-time SwiftUI peer plugin adapter for `FaberPluginUICraft`
+/// (Workbench core lenses Focus/Compare/Review, Live Wall, Browser Parity, Design Atlas, Health Doctor).
+///
+/// The top-level host shell (`FaberMainWindowView`, `FaberWorkspaceNavigationState`,
+/// dynamic `Tools` switcher) lives in `Sources/FaberApp/Shell/`.
 @MainActor
 public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public let plugin: any FaberPlugin
@@ -71,8 +30,14 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public private(set) var permissionsManager: FaberPermissionsManager
     private(set) var viewModel: WorkbenchViewModel
     private(set) var atlasViewModel = HIGAtlasViewModel()
-    private(set) var navigationState: FaberWorkspaceNavigationState
-    private weak var iconPluginRef: (any FaberPluginUI)?
+    private let chromeState = UICraftChromeState()
+    private var currentWorkspaceID: String = "workbench"
+    private var fixtureMode: Bool = false
+
+    public var onHostProjectChanged: ((_ name: String, _ bundleIdentifier: String?, _ projectURL: URL?, _ forceReload: Bool) -> Void)?
+    public var onExternalNavigationRequested: ((_ workspaceID: String?, _ lensID: String?) -> Void)?
+    public var onOpenSecondaryLensRequested: ((_ lensID: String) -> Void)?
+    public var activeLensIDProvider: (() -> String)?
 
     public init(defaults: UserDefaults = FaberEnvironment.defaultUserDefaults) {
         self.plugin = UICraftPlugin()
@@ -80,11 +45,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         let vm = WorkbenchViewModel(userDefaults: defaults, permissionsManager: perms)
         self.permissionsManager = perms
         self.viewModel = vm
-        self.navigationState = FaberWorkspaceNavigationState(
-            defaults: defaults,
-            isExportSheetFixture: false,
-            workbenchViewModel: vm
-        )
     }
 
     public var appDisplayTitle: String { WorkbenchMode.applicationDisplayTitle }
@@ -97,6 +57,12 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public var primaryBundleIdentifier: String? { viewModel.primaryBundleIdentifier }
     public var canReplaceReview: Bool { viewModel.canReplaceReview }
     public var higAtlasNeedsAttention: Bool { viewModel.higAtlasNeedsAttention }
+    public var isFocusedPNGActive: Bool { focusedPNG != nil }
+    public var isBrowserCompareActive: Bool { viewModel.isBrowserCompareActive }
+
+    private var focusedPNG: PNGReviewSession? {
+        viewModel.activeLens == .focus ? viewModel.pngReview : nil
+    }
 
     public var activeLensID: String {
         get { viewModel.activeLens.rawValue }
@@ -108,10 +74,10 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public var activeWorkspaceID: String {
-        get { navigationState.activeWorkspace.rawValue }
+        get { currentWorkspaceID }
         set {
             if let mode = WorkbenchMode(rawValue: newValue) {
-                navigationState.select(mode)
+                currentWorkspaceID = mode.rawValue
             }
         }
     }
@@ -122,9 +88,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
             case .focus: "1"
             case .compare: "2"
             case .review: "3"
-            case .icon: "4"
-            case .artifacts: "5"
-            case .stage: "6"
             }
             return FaberWorkbenchLensDescriptor(
                 id: lens.rawValue,
@@ -156,14 +119,9 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     ) {
         let perms = FaberPermissionsManager(userDefaults: defaults)
         let vm = WorkbenchViewModel(userDefaults: defaults, permissionsManager: perms)
-        let nav = FaberWorkspaceNavigationState(
-            defaults: defaults,
-            isExportSheetFixture: isExportSheetFixture,
-            workbenchViewModel: vm
-        )
         self.permissionsManager = perms
         self.viewModel = vm
-        self.navigationState = nav
+        self.fixtureMode = isExportSheetFixture
         if let fixtureTargetLensID, let lens = WorkbenchLens(rawValue: fixtureTargetLensID) {
             vm.selectLens(lens)
         }
@@ -174,7 +132,8 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public func requestOpenProjectImporter() {
-        navigationState.select(.workbench)
+        currentWorkspaceID = WorkbenchMode.workbench.rawValue
+        onExternalNavigationRequested?(WorkbenchMode.workbench.rawValue, nil)
         viewModel.isShowingProjectImporter = true
     }
 
@@ -183,7 +142,8 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     }
 
     public func runStaticAndAssetAudit() async {
-        navigationState.select(.workbench)
+        currentWorkspaceID = WorkbenchMode.workbench.rawValue
+        onExternalNavigationRequested?(WorkbenchMode.workbench.rawValue, nil)
         _ = await viewModel.runInProcessStaticAndAssetAudit()
     }
 
@@ -199,17 +159,6 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         WorkbenchViewModel.clearPendingUpdatePinsSnapshot()
     }
 
-    public func syncIconPluginOnLaunch(restoredPendingUpdate: Bool) {
-        guard let iconPlugin = iconPluginRef as? any ProjectSyncPlugin else { return }
-        iconPlugin.applyStartupPolicy(
-            hasProject: viewModel.projectURL != nil,
-            restoredPendingUpdate: restoredPendingUpdate,
-            projectName: viewModel.projectDisplayName,
-            bundleIdentifier: viewModel.primaryBundleIdentifier,
-            projectURL: viewModel.projectURL
-        )
-    }
-
     public func selectLensID(_ lensID: String) {
         if let lens = WorkbenchLens(rawValue: lensID) {
             viewModel.selectLens(lens)
@@ -218,7 +167,7 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
 
     public func selectWorkspaceID(_ workspaceID: String) {
         if let mode = WorkbenchMode(rawValue: workspaceID) {
-            navigationState.select(mode)
+            currentWorkspaceID = mode.rawValue
         }
     }
 
@@ -239,41 +188,172 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
         )
     }
 
+    public func reloadAtlasDigest() {
+        atlasViewModel.reloadDigest(projectYAML: viewModel.projectYAMLForAtlas)
+        viewModel.higAtlasNeedsAttention = atlasViewModel.atlasNeedsAttention
+    }
+
+    public func handleStageKeyPress(_ press: KeyPress) -> KeyPress.Result {
+        FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: viewModel)
+    }
+
     public func makeSidebarView() -> AnyView {
-        AnyView(FaberWorkbenchSidebarView(viewModel: viewModel, iconPlugin: iconPluginRef))
+        makeWorkspaceSidebarView(workspaceID: WorkbenchMode.workbench.rawValue)
     }
 
     public func makeStageView() -> AnyView {
-        AnyView(FaberWorkbenchStageView(viewModel: viewModel))
+        makeWorkspaceStageView(workspaceID: WorkbenchMode.workbench.rawValue) { [weak self] url in
+            self?.applyProjectSwitch(url: url, workspace: nil, lens: nil, requestSeq: nil, fromExternal: false)
+        }
     }
 
     public func makeInspectorView() -> AnyView {
-        AnyView(HIGInspectorCard(viewModel: viewModel))
+        makeWorkspaceInspectorView(workspaceID: WorkbenchMode.workbench.rawValue)
     }
 
-    public func makeMainWindowView(
-        host: FaberWorkbenchShellHost,
-        leftSidebarVisible: Binding<Bool>,
-        isInspectorPresented: Binding<Bool>,
-        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>,
-        userCustomizedWindowFrame: Binding<Bool>,
-        resetStageRequestCount: Int
-    ) -> AnyView {
-        self.iconPluginRef = host.iconPlugin
+    public func makeWorkspaceSidebarView(workspaceID: String) -> AnyView {
+        if workspaceID == WorkbenchMode.designAtlas.rawValue {
+            return AnyView(DesignAtlasSidebarView(viewModel: atlasViewModel))
+        }
+        if let focusedPNG {
+            return AnyView(
+                PNGReviewSidebar(session: focusedPNG) {
+                    self.viewModel.isShowingProjectImporter = true
+                }
+            )
+        }
         return AnyView(
-            FaberMainWindowView(
-                activeWorkspace: navigationState.binding,
-                workbenchViewModel: viewModel,
-                iconPlugin: host.iconPlugin,
-                stagePlugin: host.stagePlugin,
-                atlasViewModel: atlasViewModel,
-                makeArtifactsLens: host.makeArtifactsLens,
-                leftSidebarVisible: leftSidebarVisible,
-                isInspectorPresented: isInspectorPresented,
-                toolbarDisplayMode: toolbarDisplayMode,
-                userCustomizedWindowFrame: userCustomizedWindowFrame,
-                resetStageRequestCount: resetStageRequestCount,
-                fixtureMode: host.isFixtureMode
+            FaberWorkbenchSidebarView(
+                viewModel: viewModel,
+                iconPlugin: FaberPluginUIRegistry.shared.plugin(forLensID: "icon"),
+                onOpenLens: { [weak self] lensID in
+                    self?.onOpenSecondaryLensRequested?(lensID)
+                }
+            )
+        )
+    }
+
+    public func makeWorkspaceStageView(
+        workspaceID: String,
+        onSwitchProject: @escaping (URL) -> Void
+    ) -> AnyView {
+        if workspaceID == WorkbenchMode.designAtlas.rawValue {
+            return AnyView(
+                DesignAtlasDetailHostView(viewModel: atlasViewModel, chromeState: chromeState)
+            )
+        }
+        if let focusedPNG {
+            return AnyView(
+                PNGReviewStage(session: focusedPNG) { self.viewModel.pngReview = nil }
+                    .id(focusedPNG.id)
+            )
+        }
+        return AnyView(
+            FaberWorkbenchStageView(
+                viewModel: viewModel,
+                onSwitchProject: onSwitchProject
+            )
+        )
+    }
+
+    public func makeWorkspaceInspectorView(workspaceID: String) -> AnyView {
+        if workspaceID == WorkbenchMode.designAtlas.rawValue {
+            return AnyView(
+                DesignAtlasInspectorHostView(
+                    viewModel: atlasViewModel,
+                    workbench: viewModel,
+                    chromeState: chromeState
+                )
+            )
+        }
+        if let focusedPNG {
+            return AnyView(PNGReviewNotes(session: focusedPNG))
+        }
+        if viewModel.isBrowserCompareActive {
+            return AnyView(BrowserParityInspector(model: viewModel.browserParity))
+        }
+        return AnyView(HIGInspectorCard(viewModel: viewModel))
+    }
+
+    public func makeHealthToolbarButton() -> AnyView {
+        AnyView(
+            HealthReadinessToolbarButton(healthModel: viewModel.healthModel) {
+                self.viewModel.healthModel.open(
+                    tab: self.viewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors,
+                    projectDir: self.viewModel.projectURL?.path
+                )
+            }
+        )
+    }
+
+    public func makeWorkspaceTrailingToolbarItems(
+        workspaceID: String,
+        isInspectorPresented: Binding<Bool>,
+        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>
+    ) -> AnyView {
+        if workspaceID == WorkbenchMode.designAtlas.rawValue {
+            return AnyView(
+                Button {
+                    isInspectorPresented.wrappedValue.toggle()
+                } label: {
+                    Label(
+                        "Era & Runtime",
+                        systemImage: atlasViewModel.atlasNeedsAttention ? "clock.badge" : "clock"
+                    )
+                    .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
+                }
+                .help("Toggle Era & Runtime Inspector")
+                .accessibilityLabel(atlasViewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
+            )
+        }
+        if let focusedPNG {
+            return AnyView(
+                Button {
+                    isInspectorPresented.wrappedValue.toggle()
+                } label: {
+                    Label("Review Notes", systemImage: focusedPNG.issues.isEmpty ? "text.bubble" : "text.bubble.fill")
+                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
+                }
+                .accessibilityLabel("Review Notes")
+                .help("Show or hide review notes and agent replies")
+            )
+        }
+        if viewModel.isBrowserCompareActive {
+            return AnyView(
+                Button {
+                    isInspectorPresented.wrappedValue.toggle()
+                } label: {
+                    Label(
+                        "Browser Notes",
+                        systemImage: viewModel.browserParity.evidence?.receipt.notes.isEmpty == false
+                            ? "text.bubble.fill" : "text.bubble"
+                    )
+                    .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
+                }
+                .help("Show or hide browser notes and findings")
+                .accessibilityLabel("Browser Notes")
+            )
+        }
+        return AnyView(EmptyView())
+    }
+
+    public func attachWorkbenchChrome(
+        to content: AnyView,
+        activeWorkspaceID: Binding<String>,
+        activeLensID: Binding<String>,
+        fixtureMode: Bool
+    ) -> AnyView {
+        self.fixtureMode = fixtureMode
+        return AnyView(
+            content.modifier(
+                UICraftWorkbenchChromeModifier(
+                    pluginUI: self,
+                    workbenchViewModel: viewModel,
+                    chromeState: chromeState,
+                    activeWorkspaceID: activeWorkspaceID,
+                    activeLensID: activeLensID,
+                    fixtureMode: fixtureMode
+                )
             )
         )
     }
@@ -281,504 +361,96 @@ public final class UICraftPluginUI: FaberWorkbenchHostUI {
     public func makeCompareOverflowView(targetId: String) -> AnyView {
         AnyView(CompareOverflowWindowView(viewModel: viewModel, targetId: targetId))
     }
-}
 
-/// Single-window 3-column shell hosting Workbench (Focus/Compare/Review/App Icon/Artifacts)
-/// and Design Atlas inside ONE persistent `FaberSplitWorkspaceShell`.
-struct FaberMainWindowView: View {
-    @Binding var activeWorkspace: WorkbenchMode
-    @Bindable var workbenchViewModel: WorkbenchViewModel
-    let iconPlugin: any FaberPluginUI
-    var stagePlugin: (any FaberPluginUI)? = nil
-    @Bindable var atlasViewModel: HIGAtlasViewModel
-    var makeArtifactsLens: (_ projectRootURL: URL?) -> AnyView = { _ in AnyView(EmptyView()) }
-    @Binding var leftSidebarVisible: Bool
-    @Binding var isInspectorPresented: Bool
-    var toolbarDisplayMode: Binding<FaberToolbarDisplayMode> = .constant(.iconAndText)
-    var userCustomizedWindowFrame: Binding<Bool> = .constant(false)
-    var resetStageRequestCount: Int = 0
-    var fixtureMode: Bool = false
-
-    @State private var selectedAtlasPlatformFilter: String?
-    @State private var pendingEraAdoption: FaberEraTargetEditor.Adoption?
-    @State private var workbenchStateWatcher: WorkbenchStateWatcher?
-
-    private var isAppIconLensActive: Bool {
-        activeWorkspace == .workbench && workbenchViewModel.activeLens.rawValue == iconPlugin.lensID
-    }
-
-    private var activeStagePlugin: (any FaberPluginUI)? {
-        stagePlugin ?? FaberPluginUIRegistry.shared.plugin(forLensID: WorkbenchLens.stage.rawValue)
-    }
-
-    private var isStageLensActive: Bool {
-        activeWorkspace == .workbench && workbenchViewModel.activeLens == .stage
-    }
-
-    private var activeSecondaryToolLabel: (title: String, symbol: String) {
-        if activeWorkspace == .designAtlas {
-            return (WorkbenchMode.designAtlas.displayName, WorkbenchMode.designAtlas.symbolName)
-        }
-        switch workbenchViewModel.activeLens {
-        case .icon:
-            return (WorkbenchLens.icon.displayName, WorkbenchLens.icon.symbolName)
-        case .artifacts:
-            return (WorkbenchLens.artifacts.displayName, WorkbenchLens.artifacts.symbolName)
-        case .stage:
-            return (WorkbenchLens.stage.displayName, WorkbenchLens.stage.symbolName)
-        case .focus, .compare, .review:
-            return ("Tools", "square.grid.2x2")
-        }
-    }
-
-    private var primaryReviewLenses: [WorkbenchLens] {
-        [.focus, .compare, .review]
-    }
-
-    private var focusedPNG: PNGReviewSession? {
-        workbenchViewModel.activeLens == .focus ? workbenchViewModel.pngReview : nil
-    }
-
-    private var hostActions: FaberPluginHostActions {
-        FaberPluginHostActions(
-            projectDisplayName: { workbenchViewModel.projectDisplayName },
-            projectURL: { workbenchViewModel.projectURL },
-            primaryBundleIdentifier: { workbenchViewModel.primaryBundleIdentifier },
-            canReplaceReview: { workbenchViewModel.canReplaceReview },
-            openProjectImporter: { workbenchViewModel.isShowingProjectImporter = true },
-            activateHostLens: { lensID in
-                if let lens = WorkbenchLens(rawValue: lensID) {
-                    workbenchViewModel.selectLens(lens)
-                }
-            },
-            switchToWorkbenchMode: { activeWorkspace = .workbench }
-        )
-    }
-
-    var body: some View {
-        let baseShell = FaberSplitWorkspaceShell(
-            leftSidebarVisible: $leftSidebarVisible,
-            isInspectorPresented: $isInspectorPresented,
-            toolbarDisplayMode: toolbarDisplayMode,
-            userCustomizedWindowFrame: userCustomizedWindowFrame,
-            resetStageRequestCount: resetStageRequestCount,
-            windowMinHeight: WorkbenchMetrics.windowMinHeight,
-            sidebarMinWidth: WorkbenchMetrics.sidebarMinWidth,
-            sidebarIdealWidth: WorkbenchMetrics.sidebarWidth,
-            sidebarMaxWidth: WorkbenchMetrics.sidebarMaxWidth,
-            inspectorMinWidth: WorkbenchMetrics.inspectorMinWidth,
-            inspectorIdealWidth: WorkbenchMetrics.inspectorWidth,
-            inspectorMaxWidth: WorkbenchMetrics.inspectorMaxWidth
-        ) {
-            switch activeWorkspace {
-            case .workbench, .iconStudio:
-                if let focusedPNG {
-                    PNGReviewSidebar(session: focusedPNG) {
-                        workbenchViewModel.isShowingProjectImporter = true
-                    }
-                } else if workbenchViewModel.activeLens.rawValue == iconPlugin.lensID {
-                    iconPlugin.makeSidebarView()
-                } else if isStageLensActive, let stage = activeStagePlugin {
-                    stage.makeSidebarView()
-                } else {
-                    FaberWorkbenchSidebarView(
-                        viewModel: workbenchViewModel,
-                        iconPlugin: iconPlugin
-                    )
-                }
-            case .designAtlas:
-                DesignAtlasSidebarView(viewModel: atlasViewModel)
-            }
-        } detail: {
-            switch activeWorkspace {
-            case .workbench, .iconStudio:
-                if let focusedPNG {
-                    PNGReviewStage(session: focusedPNG) { workbenchViewModel.pngReview = nil }
-                        .id(focusedPNG.id)
-                } else if workbenchViewModel.activeLens.rawValue == iconPlugin.lensID {
-                    VStack(spacing: 0) {
-                        iconPlugin.makeStageHeaderBar(host: hostActions)
-                        Divider()
-                        iconPlugin.makeStageView()
-                    }
-                } else if isStageLensActive, let stage = activeStagePlugin {
-                    VStack(spacing: 0) {
-                        stage.makeStageHeaderBar(host: hostActions)
-                        Divider()
-                        stage.makeStageView()
-                    }
-                } else {
-                    FaberWorkbenchStageView(
-                        viewModel: workbenchViewModel,
-                        makeArtifactsLens: makeArtifactsLens,
-                        onSwitchProject: { url in
-                            applyWorkbenchProjectSwitch(
-                                url: url,
-                                workspace: nil,
-                                lens: nil,
-                                requestSeq: nil,
-                                fromExternal: false
-                            )
-                        }
-                    )
-                }
-            case .designAtlas:
-                DesignAtlasDetailView(
-                    viewModel: atlasViewModel,
-                    selectedPlatformFilter: $selectedAtlasPlatformFilter
-                )
-            }
-        } inspector: {
-            switch activeWorkspace {
-            case .workbench, .iconStudio:
-                if let focusedPNG {
-                    PNGReviewNotes(session: focusedPNG)
-                } else if workbenchViewModel.activeLens.rawValue == iconPlugin.lensID {
-                    iconPlugin.makeInspectorView()
-                } else if isStageLensActive, let stage = activeStagePlugin {
-                    stage.makeInspectorView()
-                } else if workbenchViewModel.isBrowserCompareActive {
-                    BrowserParityInspector(model: workbenchViewModel.browserParity)
-                } else {
-                    HIGInspectorCard(viewModel: workbenchViewModel)
-                }
-            case .designAtlas:
-                DesignAtlasInspectorView(
-                    viewModel: atlasViewModel,
-                    workbench: workbenchViewModel,
-                    pendingAdoption: $pendingEraAdoption
-                )
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Menu {
-                    Button {
-                        activeWorkspace = .workbench
-                        workbenchViewModel.selectLens(.icon)
-                    } label: {
-                        Label(
-                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .icon
-                                ? "\(WorkbenchLens.icon.displayName) (Active)"
-                                : WorkbenchLens.icon.displayName,
-                            systemImage: WorkbenchLens.icon.symbolName
-                        )
-                    }
-                    Button {
-                        activeWorkspace = .workbench
-                        workbenchViewModel.selectLens(.artifacts)
-                    } label: {
-                        Label(
-                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .artifacts
-                                ? "\(WorkbenchLens.artifacts.displayName) (Active)"
-                                : WorkbenchLens.artifacts.displayName,
-                            systemImage: WorkbenchLens.artifacts.symbolName
-                        )
-                    }
-                    Button {
-                        activeWorkspace = .workbench
-                        workbenchViewModel.selectLens(.stage)
-                    } label: {
-                        Label(
-                            activeWorkspace == .workbench && workbenchViewModel.activeLens == .stage
-                                ? "\(WorkbenchLens.stage.displayName) (Active)"
-                                : WorkbenchLens.stage.displayName,
-                            systemImage: WorkbenchLens.stage.symbolName
-                        )
-                    }
-                    Divider()
-                    Button {
-                        activeWorkspace = .designAtlas
-                    } label: {
-                        Label(
-                            activeWorkspace == .designAtlas
-                                ? "\(WorkbenchMode.designAtlas.displayName) (Active)"
-                                : WorkbenchMode.designAtlas.displayName,
-                            systemImage: WorkbenchMode.designAtlas.symbolName
-                        )
-                    }
-                } label: {
-                    let tool = activeSecondaryToolLabel
-                    Label(tool.title, systemImage: tool.symbol)
-                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                }
-                .help("Switch secondary workspace (App Icon, Artifacts, Stage, Design Atlas)")
-                .accessibilityLabel("Workspaces & Tools: \(activeSecondaryToolLabel.title)")
-            }
-
-            if FaberRuntimeProfile.current.isDev {
-                ToolbarItem(placement: .navigation) {
-                    Text("DEV")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(Color.orange)
-                        .padding(.horizontal, WorkbenchMetrics.spaceSMTight)
-                        .padding(.vertical, WorkbenchMetrics.spaceXXS)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(Color.orange.opacity(0.16))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.75)
-                        )
-                        .help("Faber Dev (isolated profile: ~/.faber-dev)")
-                        .accessibilityLabel("Faber Dev Profile")
-                }
-                .sharedBackgroundVisibility(.hidden)
-            }
-
-            ToolbarItemGroup(placement: .principal) {
-                ForEach(primaryReviewLenses) { lens in
-                    Toggle(isOn: Binding(
-                        get: { activeWorkspace == .workbench && workbenchViewModel.activeLens == lens },
-                        set: {
-                            if $0 {
-                                activeWorkspace = .workbench
-                                workbenchViewModel.selectLens(lens)
-                            }
-                        }
-                    )) {
-                        Label(lens.displayName, systemImage: lens.symbolName)
-                            .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                    }
-                    .help(lens.toolbarTooltip)
-                    .accessibilityLabel(lens.displayName)
-                }
-            }
-
-            ToolbarItem(placement: .automatic) {
-                HealthReadinessToolbarButton(healthModel: workbenchViewModel.healthModel) {
-                    workbenchViewModel.healthModel.open(
-                        tab: workbenchViewModel.quarantinedPlatforms.isEmpty ? .daemon : .projectErrors,
-                        projectDir: workbenchViewModel.projectURL?.path
-                    )
-                }
-            }
-
-            ToolbarItemGroup(placement: .automatic) {
-                switch activeWorkspace {
-                case .workbench, .iconStudio:
-                    if let focusedPNG {
-                        Button {
-                            isInspectorPresented.toggle()
-                        } label: {
-                            Label("Review Notes", systemImage: focusedPNG.issues.isEmpty ? "text.bubble" : "text.bubble.fill")
-                                .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                        }
-                        .accessibilityLabel("Review Notes")
-                        .help("Show or hide review notes and agent replies")
-                    } else if workbenchViewModel.isBrowserCompareActive {
-                        Button {
-                            isInspectorPresented.toggle()
-                        } label: {
-                            Label(
-                                "Browser Notes",
-                                systemImage: workbenchViewModel.browserParity.evidence?.receipt.notes.isEmpty == false
-                                    ? "text.bubble.fill" : "text.bubble"
-                            )
-                            .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                        }
-                        .help("Show or hide browser notes and findings")
-                        .accessibilityLabel("Browser Notes")
-                    }
-                case .designAtlas:
-                    Button {
-                        isInspectorPresented.toggle()
-                    } label: {
-                        Label(
-                            "Era & Runtime",
-                            systemImage: atlasViewModel.atlasNeedsAttention ? "clock.badge" : "clock"
-                        )
-                        .faberToolbarLabelStyle(toolbarDisplayMode.wrappedValue)
-                    }
-                    .help("Toggle Era & Runtime Inspector")
-                    .accessibilityLabel(atlasViewModel.atlasNeedsAttention ? "Era & Runtime, needs attention" : "Era & Runtime")
-                }
-            }
-        }
-        .task(id: workbenchViewModel.pngReview?.id) {
-            await workbenchViewModel.pngReview?.monitor()
-        }
-        .onOpenURL { url in
-            if workbenchViewModel.openPNGIfSelected(url, fromPicker: false) { activeWorkspace = .workbench }
-        }
-        .fileImporter(
-            isPresented: $workbenchViewModel.isShowingProjectImporter,
-            allowedContentTypes: [.folder, .yaml, .json, .png],
-            allowsMultipleSelection: false
-        ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                guard workbenchViewModel.canReplaceReview else { return }
-                if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) { return }
-                applyWorkbenchProjectSwitch(
-                    url: url,
-                    workspace: nil,
-                    lens: nil,
-                    requestSeq: nil,
-                    fromExternal: false
-                )
-            }
-        }
-        .confirmationDialog(
-            "Use these rules?",
-            isPresented: Binding(
-                get: { pendingEraAdoption != nil },
-                set: { if !$0 { pendingEraAdoption = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button("Update \(pendingEraAdoption?.field ?? "targetOS")") {
-                if let pendingEraAdoption {
-                    _ = workbenchViewModel.commitEraAdoption(pendingEraAdoption)
-                }
-                self.pendingEraAdoption = nil
-                reloadAtlasDigest()
-            }
-            Button("Cancel", role: .cancel) {
-                pendingEraAdoption = nil
-            }
-        } message: {
-            Text(HIGAtlasWindowView.eraAdoptionConfirmMessage(for: pendingEraAdoption))
-        }
-        .sheet(isPresented: $workbenchViewModel.healthModel.isPresented) {
-            HealthDoctorSheetView(
-                healthModel: workbenchViewModel.healthModel,
-                projectDir: workbenchViewModel.projectURL?.path,
-                onDismiss: { workbenchViewModel.healthModel.isPresented = false }
-            )
-        }
-        .task {
-            await workbenchViewModel.connectAndSyncWithDaemon()
-            if !fixtureMode {
-                await workbenchViewModel.checkLocalDaemonHealthIfIdle()
-            }
-            reloadAtlasDigest()
-        }
-        .onAppear {
-            guard !fixtureMode else { return }
-            (iconPlugin as? any LiveWatchPlugin)?.startLiveWatch()
-            checkPendingWorkbenchSwitch()
-            if workbenchStateWatcher == nil {
-                let watcher = WorkbenchStateWatcher(stateURL: workbenchViewModel.workbenchStateURL) {
-                    checkPendingWorkbenchSwitch()
-                }
-                workbenchStateWatcher = watcher
-                watcher.start()
-            }
-        }
-        .onDisappear {
-            workbenchStateWatcher?.stop()
-            workbenchStateWatcher = nil
-            (iconPlugin as? any LiveWatchPlugin)?.stopLiveWatch()
-        }
-        .onChange(of: workbenchViewModel.canReplaceReview) { _, canReplace in
-            guard canReplace, let deferred = workbenchViewModel.pendingSwitchRecord else { return }
-            workbenchViewModel.pendingSwitchRecord = nil
-            processExternalWorkbenchRecord(deferred)
-        }
-        .onChange(of: activeWorkspace) { _, newValue in
-            if newValue == .designAtlas {
-                reloadAtlasDigest()
-            }
-        }
-        .onKeyPress { press in
-            guard activeWorkspace == .workbench && !isAppIconLensActive && !isStageLensActive,
-                  focusedPNG == nil else { return .ignored }
-            return FaberWorkbenchStageView.handleStageKeyPress(press, viewModel: workbenchViewModel)
-        }
-
-        if let dialogPlugin = iconPlugin as? any DialogAttachingPlugin {
-            dialogPlugin.attachDialogs(to: AnyView(baseShell), fixtureMode: fixtureMode)
-        } else {
-            baseShell
-        }
-    }
-
-    private func applyWorkbenchProjectSwitch(
+    public func applyProjectSwitch(
         url: URL,
         workspace: String?,
         lens: String?,
         requestSeq: UInt64?,
         fromExternal: Bool
     ) {
-        let priorContext = workbenchViewModel.projectContext
-        workbenchViewModel.loadProject(at: url)
-        guard workbenchViewModel.projectLoadError == nil || workbenchViewModel.projectContext != priorContext else {
-            let reason = workbenchViewModel.projectLoadError ?? "invalid manifest"
-            workbenchViewModel.lastStaticAuditSummary = "Rejected project switch: \(reason)"
+        let priorContext = viewModel.projectContext
+        viewModel.loadProject(at: url)
+        guard viewModel.projectLoadError == nil || viewModel.projectContext != priorContext else {
+            let reason = viewModel.projectLoadError ?? "invalid manifest"
+            viewModel.lastStaticAuditSummary = "Rejected project switch: \(reason)"
             if fromExternal, let requestSeq {
-                workbenchViewModel.markSwitchApplied(seq: requestSeq)
+                viewModel.markSwitchApplied(seq: requestSeq)
             }
             return
         }
-        workbenchViewModel.pngReview = nil
-        (iconPlugin as? any ProjectSyncPlugin)?.syncFromHostProject(
-            name: workbenchViewModel.projectDisplayName,
-            bundleIdentifier: workbenchViewModel.primaryBundleIdentifier,
-            projectURL: workbenchViewModel.projectURL,
-            forceReload: true
+        viewModel.pngReview = nil
+        onHostProjectChanged?(
+            viewModel.projectDisplayName,
+            viewModel.primaryBundleIdentifier,
+            viewModel.projectURL,
+            true
         )
         if let workspace, let mode = WorkbenchMode(rawValue: workspace) {
-            activeWorkspace = mode
+            currentWorkspaceID = mode.rawValue
         }
         if let lens, let resolvedLens = WorkbenchLens(rawValue: lens) {
-            workbenchViewModel.selectLens(resolvedLens)
+            viewModel.selectLens(resolvedLens)
+        }
+        if workspace != nil || lens != nil {
+            onExternalNavigationRequested?(workspace, lens)
         }
         reloadAtlasDigest()
         Task {
-            await workbenchViewModel.connectAndSyncWithDaemon()
-            if !fixtureMode, workbenchViewModel.healthModel.isPresented {
-                await workbenchViewModel.healthModel.refreshFast(projectDir: workbenchViewModel.projectURL?.path)
+            await viewModel.connectAndSyncWithDaemon()
+            if !fixtureMode, viewModel.healthModel.isPresented {
+                await viewModel.healthModel.refreshFast(projectDir: viewModel.projectURL?.path)
             }
         }
         if fromExternal, let requestSeq {
-            workbenchViewModel.markSwitchApplied(seq: requestSeq)
+            viewModel.markSwitchApplied(seq: requestSeq)
         } else if !fromExternal {
-            let manifestURL = workbenchViewModel.sessionManifestURL ?? url
-            let lens = workbenchViewModel.activeLens
-            if WorkbenchStateStore.isDaemonWriterLeaseHeld(for: workbenchViewModel.workbenchStateURL) {
+            let manifestURL = viewModel.sessionManifestURL ?? url
+            let resolvedLensID = activeLensIDProvider?() ?? viewModel.activeLens.rawValue
+            let workspaceID = currentWorkspaceID
+            if WorkbenchStateStore.isDaemonWriterLeaseHeld(for: viewModel.workbenchStateURL) {
                 Task {
-                    await workbenchViewModel.recordDaemonProjectOpen(
+                    await viewModel.recordDaemonProjectOpen(
                         manifestURL: manifestURL,
-                        workspace: activeWorkspace,
-                        lens: lens
+                        workspaceID: workspaceID,
+                        lensID: resolvedLensID
                     )
                 }
             } else {
-                _ = try? workbenchViewModel.recordLocalProjectOpen(
+                _ = try? viewModel.recordLocalProjectOpen(
                     manifestURL: manifestURL,
-                    workspace: activeWorkspace,
-                    lens: lens
+                    workspaceID: workspaceID,
+                    lensID: resolvedLensID
                 )
             }
         }
     }
 
-    private func checkPendingWorkbenchSwitch() {
+    func checkPendingWorkbenchSwitch() {
         do {
-            guard let record = try WorkbenchStateStore.readIfPresent(from: workbenchViewModel.workbenchStateURL) else {
+            guard let record = try WorkbenchStateStore.readIfPresent(from: viewModel.workbenchStateURL) else {
                 return
             }
             processExternalWorkbenchRecord(record)
         } catch {
-            workbenchViewModel.lastStaticAuditSummary = "Ignored invalid workbench state: \(error.localizedDescription)"
+            viewModel.lastStaticAuditSummary = "Ignored invalid workbench state: \(error.localizedDescription)"
         }
     }
 
-    private func processExternalWorkbenchRecord(_ record: WorkbenchStateRecord) {
-        switch workbenchViewModel.evaluateExternalSwitch(record) {
+    func processExternalWorkbenchRecord(_ record: WorkbenchStateRecord) {
+        switch viewModel.evaluateExternalSwitch(record) {
         case 0:
             return
         case 1:
-            workbenchViewModel.markSelfAck(seq: record.seq)
+            viewModel.markSelfAck(seq: record.seq)
         case 2:
-            workbenchViewModel.lastStaticAuditSummary = "Rejected external project switch: invalid manifest '\(record.manifestPath)'"
+            viewModel.lastStaticAuditSummary = "Rejected external project switch: invalid manifest '\(record.manifestPath)'"
         case 3:
-            workbenchViewModel.pendingSwitchRecord = record
-            workbenchViewModel.lastStaticAuditSummary = "External project switch deferred while PNG review has unsaved state"
+            viewModel.pendingSwitchRecord = record
+            viewModel.lastStaticAuditSummary = "External project switch deferred while PNG review has unsaved state"
         case 4:
-            workbenchViewModel.pendingSwitchRecord = nil
-            applyWorkbenchProjectSwitch(
+            viewModel.pendingSwitchRecord = nil
+            applyProjectSwitch(
                 url: URL(fileURLWithPath: record.manifestPath),
                 workspace: record.workspace,
                 lens: record.lens,
@@ -789,10 +461,136 @@ struct FaberMainWindowView: View {
             return
         }
     }
+}
 
-    private func reloadAtlasDigest() {
-        atlasViewModel.reloadDigest(projectYAML: workbenchViewModel.projectYAMLForAtlas)
-        workbenchViewModel.higAtlasNeedsAttention = atlasViewModel.atlasNeedsAttention
+private struct DesignAtlasDetailHostView: View {
+    @Bindable var viewModel: HIGAtlasViewModel
+    @Bindable var chromeState: UICraftChromeState
+
+    var body: some View {
+        DesignAtlasDetailView(
+            viewModel: viewModel,
+            selectedPlatformFilter: $chromeState.selectedAtlasPlatformFilter
+        )
+    }
+}
+
+private struct DesignAtlasInspectorHostView: View {
+    @Bindable var viewModel: HIGAtlasViewModel
+    @Bindable var workbench: WorkbenchViewModel
+    @Bindable var chromeState: UICraftChromeState
+
+    var body: some View {
+        DesignAtlasInspectorView(
+            viewModel: viewModel,
+            workbench: workbench,
+            pendingAdoption: $chromeState.pendingEraAdoption
+        )
+    }
+}
+
+private struct UICraftWorkbenchChromeModifier: ViewModifier {
+    let pluginUI: UICraftPluginUI
+    @Bindable var workbenchViewModel: WorkbenchViewModel
+    @Bindable var chromeState: UICraftChromeState
+    @Binding var activeWorkspaceID: String
+    @Binding var activeLensID: String
+    let fixtureMode: Bool
+
+    @State private var workbenchStateWatcher: WorkbenchStateWatcher?
+
+    func body(content: Content) -> some View {
+        content
+            .task(id: workbenchViewModel.pngReview?.id) {
+                await workbenchViewModel.pngReview?.monitor()
+            }
+            .onOpenURL { url in
+                if workbenchViewModel.openPNGIfSelected(url, fromPicker: false) {
+                    activeWorkspaceID = WorkbenchMode.workbench.rawValue
+                    activeLensID = WorkbenchLens.focus.rawValue
+                }
+            }
+            .fileImporter(
+                isPresented: $workbenchViewModel.isShowingProjectImporter,
+                allowedContentTypes: [.folder, .yaml, .json, .png],
+                allowsMultipleSelection: false
+            ) { result in
+                if case .success(let urls) = result, let url = urls.first {
+                    guard workbenchViewModel.canReplaceReview else { return }
+                    if workbenchViewModel.openPNGIfSelected(url, fromPicker: true) {
+                        activeLensID = WorkbenchLens.focus.rawValue
+                        return
+                    }
+                    pluginUI.applyProjectSwitch(
+                        url: url,
+                        workspace: nil,
+                        lens: nil,
+                        requestSeq: nil,
+                        fromExternal: false
+                    )
+                }
+            }
+            .confirmationDialog(
+                "Use these rules?",
+                isPresented: Binding(
+                    get: { chromeState.pendingEraAdoption != nil },
+                    set: { if !$0 { chromeState.pendingEraAdoption = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Update \(chromeState.pendingEraAdoption?.field ?? "targetOS")") {
+                    if let pending = chromeState.pendingEraAdoption {
+                        _ = workbenchViewModel.commitEraAdoption(pending)
+                    }
+                    chromeState.pendingEraAdoption = nil
+                    pluginUI.reloadAtlasDigest()
+                }
+                Button("Cancel", role: .cancel) {
+                    chromeState.pendingEraAdoption = nil
+                }
+            } message: {
+                Text(HIGAtlasWindowView.eraAdoptionConfirmMessage(for: chromeState.pendingEraAdoption))
+            }
+            .sheet(isPresented: $workbenchViewModel.healthModel.isPresented) {
+                HealthDoctorSheetView(
+                    healthModel: workbenchViewModel.healthModel,
+                    projectDir: workbenchViewModel.projectURL?.path,
+                    onDismiss: { workbenchViewModel.healthModel.isPresented = false }
+                )
+            }
+            .task {
+                await workbenchViewModel.connectAndSyncWithDaemon()
+                if !fixtureMode {
+                    await workbenchViewModel.checkLocalDaemonHealthIfIdle()
+                }
+                pluginUI.reloadAtlasDigest()
+            }
+            .onAppear {
+                guard !fixtureMode else { return }
+                pluginUI.checkPendingWorkbenchSwitch()
+                if workbenchStateWatcher == nil {
+                    let watcher = WorkbenchStateWatcher(stateURL: workbenchViewModel.workbenchStateURL) {
+                        pluginUI.checkPendingWorkbenchSwitch()
+                    }
+                    workbenchStateWatcher = watcher
+                    watcher.start()
+                }
+            }
+            .onDisappear {
+                workbenchStateWatcher?.stop()
+                workbenchStateWatcher = nil
+            }
+            .onChange(of: workbenchViewModel.canReplaceReview) { _, canReplace in
+                guard canReplace, let deferred = workbenchViewModel.pendingSwitchRecord else { return }
+                workbenchViewModel.pendingSwitchRecord = nil
+                pluginUI.processExternalWorkbenchRecord(deferred)
+            }
+            .onChange(of: activeWorkspaceID) { _, newValue in
+                pluginUI.selectWorkspaceID(newValue)
+                if newValue == WorkbenchMode.designAtlas.rawValue {
+                    pluginUI.reloadAtlasDigest()
+                }
+            }
     }
 }
 
@@ -812,9 +610,6 @@ private extension WorkbenchLens {
         case .focus: "Focus Lens (⌘1)"
         case .compare: "Compare Lens (⌘2)"
         case .review: "Review Lens (⌘3)"
-        case .icon: "App Icon Lens (⌘4 / ⇧⌘I)"
-        case .artifacts: "Universal Artifact Reviewer (⌘5)"
-        case .stage: "Stage Mock Lens (⌘6)"
         }
     }
 }

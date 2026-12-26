@@ -18,7 +18,7 @@ struct WorkbenchTests {
         #expect(WorkbenchMode.workbench.displayName == "Workbench")
         #expect(WorkbenchMode.designAtlas.displayName == "Design Atlas")
         #expect(WorkbenchMode.applicationDisplayTitle == "Faber")
-        #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon, .artifacts, .stage])
+        #expect(WorkbenchLens.allCases == [.focus, .compare, .review])
         #expect(WorkbenchMode.applicationSubtitle == "A workbench for Producers")
         #expect(WorkbenchMode.websiteURL.absoluteString == "https://faber.review")
         #expect(WorkbenchMode.supportURL.absoluteString == "https://faber.review/support")
@@ -113,22 +113,16 @@ struct WorkbenchTests {
         let manifest = try FaberManifest.parse(yaml: yaml)
         let vm = WorkbenchViewModel(manifest: manifest, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
 
-        // Lenses & shortcuts
-        #expect(WorkbenchLens.allCases == [.focus, .compare, .review, .icon, .artifacts, .stage])
+        // Core lenses & shortcuts (secondary tools resolve dynamically via FaberPluginUIRegistry)
+        #expect(WorkbenchLens.allCases == [.focus, .compare, .review])
         #expect(WorkbenchLens.focus.shortcutKey == "1")
         #expect(WorkbenchLens.compare.shortcutKey == "2")
         #expect(WorkbenchLens.review.shortcutKey == "3")
-        #expect(WorkbenchLens.icon.shortcutKey == "4")
-        #expect(WorkbenchLens.icon.displayName == "App Icon")
-        #expect(WorkbenchLens.stage.shortcutKey == "6")
-        #expect(WorkbenchLens.stage.displayName == "Stage")
         #expect(vm.activeLens == .focus)
         vm.selectLens(.compare)
         #expect(vm.activeLens == .compare)
         vm.selectLens(.review)
         #expect(vm.activeLens == .review)
-        vm.selectLens(.icon)
-        #expect(vm.activeLens == .icon)
         vm.selectLens(.focus)
 
         // Device-class filtering (Desktop vs Phone)
@@ -745,19 +739,21 @@ struct WorkbenchTests {
             #expect(column.designSystemName == expected[column.id])
         }
 
-        let workbenchVM = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
-        let iconPlugin = IconStudioPluginUI()
-        let atlasVM = HIGAtlasViewModel()
+        let defaults = UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!
+        let uiCraftHost = UICraftPluginUI(defaults: defaults)
+        let registry = FaberPluginUIRegistry()
+        registry.register(IconStudioPluginUI())
+        registry.register(uiCraftHost)
+        let shellState = FaberWorkspaceNavigationState(defaults: defaults)
         var leftVisible = true
         var inspectorVisible = true
 
         for mode in WorkbenchMode.availableModes {
-            var activeMode = mode
+            shellState.selectWorkspace(mode.rawValue)
             let mainView = FaberMainWindowView(
-                activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
-                workbenchViewModel: workbenchVM,
-                iconPlugin: iconPlugin,
-                atlasViewModel: atlasVM,
+                shellState: shellState,
+                workbenchHost: uiCraftHost,
+                registry: registry,
                 leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
                 isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })
             )
@@ -791,27 +787,31 @@ struct WorkbenchTests {
     @Test("Persisted iconStudio mode migrates to Workbench App Icon lens, never wakes sleeping guests, and supports Linked + Standalone sync (#2178)")
     @MainActor
     func appIconLensMigrationAndLinkedStandaloneSync() throws {
-        // Legacy persisted "iconStudio" migrates to .workbench + .icon lens
+        // Legacy persisted "iconStudio" migrates to .workbench + "icon" lens ID
         let migrated = WorkbenchMode.resolvePersistedDirectMode(rawValue: "iconStudio")
         #expect(migrated.mode == .workbench)
-        #expect(migrated.initialLens == .icon)
+        #expect(migrated.initialLensID == "icon")
 
         let atlas = WorkbenchMode.resolvePersistedDirectMode(rawValue: "designAtlas")
         #expect(atlas.mode == .designAtlas)
-        #expect(atlas.initialLens == nil)
+        #expect(atlas.initialLensID == nil)
 
         let fallback = WorkbenchMode.resolvePersistedDirectMode(rawValue: "unknown-mode")
         #expect(fallback.mode == .workbench)
-        #expect(fallback.initialLens == nil)
+        #expect(fallback.initialLensID == nil)
 
-        // Switching to App Icon lens never wakes sleeping guests
-        let wb = WorkbenchViewModel(manifest: .starter, userDefaults: UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!)
+        // Switching shell to App Icon lens never wakes sleeping guests
+        let wbDefaults = UserDefaults(suiteName: "faber.test.\(UUID().uuidString)")!
+        let uiCraftHost = UICraftPluginUI(defaults: wbDefaults)
+        let wb = WorkbenchViewModel(manifest: .starter, userDefaults: wbDefaults)
         if let idx = wb.targets.firstIndex(where: { $0.id == "macosMain" }) {
             wb.targets[idx].statusWord = .asleep
             wb.targets[idx].isAsleep = true
         }
-        wb.selectLens(.icon)
-        #expect(wb.activeLens == .icon)
+        #expect(wb.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
+        let shellState = FaberWorkspaceNavigationState(defaults: wbDefaults)
+        shellState.selectLens("icon")
+        #expect(shellState.activeLensID == "icon")
         #expect(wb.targets.first(where: { $0.id == "macosMain" })?.isAsleep == true)
 
         // Linked sync updates project name & bundle ID unless manually overridden
@@ -839,16 +839,15 @@ struct WorkbenchTests {
         #expect(studio.project.bundleIdentifier == nil)
 
         // Smoke check FaberMainWindowView body with App Icon lens active
-        let iconPlugin = IconStudioPluginUI()
-        let atlasVM = HIGAtlasViewModel()
-        var activeMode: WorkbenchMode = .workbench
+        let registry = FaberPluginUIRegistry()
+        registry.register(IconStudioPluginUI())
+        registry.register(uiCraftHost)
         var leftVisible = true
         var inspectorVisible = true
         let mainView = FaberMainWindowView(
-            activeWorkspace: Binding(get: { activeMode }, set: { activeMode = $0 }),
-            workbenchViewModel: wb,
-            iconPlugin: iconPlugin,
-            atlasViewModel: atlasVM,
+            shellState: shellState,
+            workbenchHost: uiCraftHost,
+            registry: registry,
             leftSidebarVisible: Binding(get: { leftVisible }, set: { leftVisible = $0 }),
             isInspectorPresented: Binding(get: { inspectorVisible }, set: { inspectorVisible = $0 })
         )

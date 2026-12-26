@@ -33,35 +33,12 @@ public extension FaberReviewV2Transport {
     }
 }
 
-/// Host-provided callbacks passed into the mounted `FaberWorkbenchHostUI` plugin (`FaberPluginUICraft`).
-@MainActor
-public struct FaberWorkbenchShellHost {
-    public var makeArtifactsLens: (_ projectRootURL: URL?) -> AnyView
-    public var isFixtureMode: Bool
-    public var iconPlugin: any FaberPluginUI
-    public var stagePlugin: (any FaberPluginUI)?
-    public var registerOpenSettings: (@escaping () -> Void) -> Void
-
-    public init(
-        makeArtifactsLens: @escaping (_ projectRootURL: URL?) -> AnyView,
-        isFixtureMode: Bool,
-        iconPlugin: any FaberPluginUI,
-        stagePlugin: (any FaberPluginUI)? = nil,
-        registerOpenSettings: @escaping (@escaping () -> Void) -> Void = { _ in }
-    ) {
-        self.makeArtifactsLens = makeArtifactsLens
-        self.isFixtureMode = isFixtureMode
-        self.iconPlugin = iconPlugin
-        self.stagePlugin = stagePlugin
-        self.registerOpenSettings = registerOpenSettings
-    }
-}
-
-/// Compile-time Tier-2 SwiftUI Workbench host contract implemented by `FaberPluginUICraft`.
+/// Compile-time Tier-2 SwiftUI Workbench peer plugin contract implemented by `FaberPluginUICraft`.
 ///
-/// `FaberApp` interacts with Workbench, Live Wall, Browser Parity, Design Atlas, and
-/// Screen Sharing strictly through this protocol and `FaberPluginUIRegistry` — holding zero
-/// direct `FaberPluginUICraft` or `LiveWall` imports outside `PluginBootstrap.swift`.
+/// `FaberApp` owns the host shell (`FaberMainWindowView`, `FaberWorkspaceNavigationState`,
+/// dynamic `Tools` switcher) and interacts with Workbench, Live Wall, Browser Parity,
+/// Design Atlas, and Health Doctor strictly through this protocol and `FaberPluginUIRegistry` —
+/// holding zero direct `FaberPluginUICraft` or `LiveWall` imports outside `PluginBootstrap.swift`.
 @MainActor
 public protocol FaberWorkbenchHostUI: FaberPluginUI {
     var appDisplayTitle: String { get }
@@ -75,10 +52,17 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
     var primaryBundleIdentifier: String? { get }
     var canReplaceReview: Bool { get }
     var higAtlasNeedsAttention: Bool { get }
+    var isFocusedPNGActive: Bool { get }
+    var isBrowserCompareActive: Bool { get }
     var activeLensID: String { get set }
     var activeWorkspaceID: String { get set }
     var availableLensDescriptors: [FaberWorkbenchLensDescriptor] { get }
     var availableWorkspaceDescriptors: [FaberWorkbenchWorkspaceDescriptor] { get }
+
+    var onHostProjectChanged: ((_ name: String, _ bundleIdentifier: String?, _ projectURL: URL?, _ forceReload: Bool) -> Void)? { get set }
+    var onExternalNavigationRequested: ((_ workspaceID: String?, _ lensID: String?) -> Void)? { get set }
+    var onOpenSecondaryLensRequested: ((_ lensID: String) -> Void)? { get set }
+    var activeLensIDProvider: (() -> String)? { get set }
 
     func configure(
         defaults: UserDefaults,
@@ -86,24 +70,39 @@ public protocol FaberWorkbenchHostUI: FaberPluginUI {
         fixtureTargetLensID: String?
     )
     func loadProject(at url: URL)
+    func applyProjectSwitch(
+        url: URL,
+        workspace: String?,
+        lens: String?,
+        requestSeq: UInt64?,
+        fromExternal: Bool
+    )
     func requestOpenProjectImporter()
     func connectAndSyncWithDaemon() async
     func runStaticAndAssetAudit() async
     func savePendingUpdatePinsSnapshot() throws
     func restorePendingUpdatePinsIfPresent()
     func clearPendingUpdatePinsSnapshot()
-    func syncIconPluginOnLaunch(restoredPendingUpdate: Bool)
     func selectLensID(_ lensID: String)
     func selectWorkspaceID(_ workspaceID: String)
     func openOnboardingHealth()
+    func reloadAtlasDigest()
+    func handleStageKeyPress(_ press: KeyPress) -> KeyPress.Result
 
-    func makeMainWindowView(
-        host: FaberWorkbenchShellHost,
-        leftSidebarVisible: Binding<Bool>,
+    func makeWorkspaceSidebarView(workspaceID: String) -> AnyView
+    func makeWorkspaceStageView(workspaceID: String, onSwitchProject: @escaping (URL) -> Void) -> AnyView
+    func makeWorkspaceInspectorView(workspaceID: String) -> AnyView
+    func makeHealthToolbarButton() -> AnyView
+    func makeWorkspaceTrailingToolbarItems(
+        workspaceID: String,
         isInspectorPresented: Binding<Bool>,
-        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>,
-        userCustomizedWindowFrame: Binding<Bool>,
-        resetStageRequestCount: Int
+        toolbarDisplayMode: Binding<FaberToolbarDisplayMode>
+    ) -> AnyView
+    func attachWorkbenchChrome(
+        to content: AnyView,
+        activeWorkspaceID: Binding<String>,
+        activeLensID: Binding<String>,
+        fixtureMode: Bool
     ) -> AnyView
 
     func makeCompareOverflowView(targetId: String) -> AnyView
