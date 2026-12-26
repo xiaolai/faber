@@ -398,6 +398,18 @@ struct Wave1ParityTests {
         let visibleProj = IconSession.visible(try load(), hiding: [])
         #expect(visibleProj.foregroundLayers.isEmpty)
 
+        // Live autosave preserves layers with persisted visible == false (never drops them from faber.json)
+        let autosaveDir = dir.appendingPathComponent("autosave-hidden", isDirectory: true)
+        let hiddenPNGData = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
+        let loadedHidden = try load()
+        let expectedDigest = try IconSession.prepareLiveDigest(project: loadedHidden, assets: ["hero.png": hiddenPNGData], hidden: [layer.id])
+        try IconSession.save(project: loadedHidden, assets: ["hero.png": hiddenPNGData], hidden: [layer.id], recovery: false, exporting: false, to: autosaveDir)
+        let diskDigest = try IconSession.bundleContentDigest(directory: autosaveDir, manifestName: "faber.json")
+        #expect(expectedDigest == diskDigest)
+        let savedAfterAutosave = try JSONDecoder().decode(IconProject.self, from: Data(contentsOf: autosaveDir.appendingPathComponent("faber.json")))
+        #expect(savedAfterAutosave.foregroundLayers.count == 1)
+        #expect(savedAfterAutosave.foregroundLayers[0].visible == false)
+
         // IconExportWorkflow.export also excludes layers marked visible == false
         let hiddenPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
         let outDir = dir.appendingPathComponent("export-hidden", isDirectory: true)

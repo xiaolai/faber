@@ -857,7 +857,7 @@
   "Sources/FaberPluginIconStudio/Engine/IconSession.swift": {
     "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "3059a792cfad5da69ca13ce526a32783404bda22089cb1a0c3e2d8be9eec4a1b"
+    "sha256": "98313dc384a54fec3136ea4a9b6d32aa74fe96348b6127bf7e123ffb760350f5"
   },
   "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",

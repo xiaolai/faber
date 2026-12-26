@@ -71,6 +71,21 @@ public enum IconSession {
         return result
     }
 
+    /// Preserves layers carrying explicit persisted `visible == false` during live autosave so
+    /// CLI/MCP/Studio hide operations remain reversible across save/reload while honoring the
+    /// legacy transient `hidden` set contract for layers without persisted `visible == false`.
+    private static func livePersistable(_ project: IconProject, hiding hidden: Set<UUID>) -> IconProject {
+        let transientOnly = Set(project.foregroundLayers.compactMap { layer in
+            (hidden.contains(layer.id) && layer.visible != false) ? layer.id : nil
+        })
+        guard !transientOnly.isEmpty else { return project }
+        var result = project
+        var focus: UUID?
+        var mask = transientOnly
+        result.applyLayers(.visible, selection: &focus, hidden: &mask)
+        return result
+    }
+
     private static func resolveRealDirectory(_ directory: URL) throws -> URL {
         guard let ptr = realpath(directory.path, nil) else {
             let err = errno
@@ -96,7 +111,7 @@ public enum IconSession {
 
     /// Computes the exact content digest that `save(..., recovery: false)` will publish for a live `faber.json` session.
     public static func prepareLiveDigest(project: IconProject, assets: [String: Data], hidden: Set<UUID>) throws -> String {
-        let document = visible(project, hiding: hidden)
+        let document = livePersistable(project, hiding: hidden)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let manifestBytes = try encoder.encode(document)
@@ -182,7 +197,7 @@ public enum IconSession {
         case 4: throw UpdateRestartPreconditionError.unrecoveredPreviousSnapshot(directory.path)
         default: throw CocoaError(.coderInvalidValue)
         }
-        let document = live ? visible(project, hiding: hidden) : project
+        let document = live ? livePersistable(project, hiding: hidden) : project
         let parent = live ? directory : directory.deletingLastPathComponent()
         let staging = parent.appendingPathComponent(".studio-stage-\(UUID().uuidString)", isDirectory: true)
         try SafeFileIO.assertNoSymlinkPath(relativePath: staging.lastPathComponent, under: parent)
