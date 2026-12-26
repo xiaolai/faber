@@ -1,113 +1,32 @@
 version: "1"
 always_required:
-  - "anti-toy-static"
-  - "cargo-core"
-  - "connection-matrix"
-  - "swift-test-isolated"
-  - "desktop"
-  - "editor"
-  - "console"
   - "host-review"
-  - "startup"
-  - "comparison"
-  - "reopen"
-  - "resources"
-  - "workbench"
-  - "policy"
-  - "icon"
-  - "storage"
-  - "history"
-  - "evidence"
-  - "parity"
-  - "live_reload"
-  - "universal_reviewer"
-  - "t2_evidence_verdict_lattice"
-  - "t2_capability_coverage_algebra"
-  - "t2_session_lease_host_isolation"
-  - "t2_extension_admission_abi"
+  - "anti-toy-static"
+  - "parity-gates"
 verifiers:
-  cargo-core:
-    command: "cd core && cargo test --workspace"
-  reopen:
-    command: "python3 verification/reopen/check.py"
-    replay_target: REAL_IMPL
-  comparison:
-    command: "python3 verification/comparison/check.py"
-    replay_target: REAL_IMPL
-  startup:
-    command: "python3 verification/startup/check.py"
-    replay_target: REAL_IMPL
-  desktop:
-    command: "python3 verification/desktop/check.py"
-    replay_target: REAL_IMPL
-  editor:
-    command: "python3 verification/editor/check.py"
-    replay_target: REAL_IMPL
-  console:
-    command: "python3 verification/console/check.py"
-    replay_target: REAL_IMPL
-  resources:
-    command: "python3 verification/resources/check.py"
-    replay_target: REAL_IMPL
-  workbench:
-    command: "python3 verification/workbench/check.py"
-    replay_target: REAL_IMPL
-  policy:
-    command: "python3 verification/policy/check.py"
-    replay_target: REAL_IMPL
-  icon:
-    command: "python3 verification/icon/check.py"
-    replay_target: REAL_IMPL
-  storage:
-    command: "python3 verification/storage/check.py"
-    replay_target: REAL_IMPL
-  history:
-    command: "python3 verification/history/check.py"
-    replay_target: REAL_IMPL
-  evidence:
-    command: "python3 verification/evidence/check.py"
-    replay_target: REAL_IMPL
-  parity:
-    command: "python3 verification/parity/check.py"
-    replay_target: REAL_IMPL
-  live_reload:
-    command: "python3 verification/live_reload/check.py"
-    replay_target: REAL_IMPL
-  universal_reviewer:
-    command: "python3 verification/universal_reviewer/check.py"
-    replay_target: REAL_IMPL
-  t2_evidence_verdict_lattice:
-    command: "python3 verification/rebaseline_t2/evidence_verdict_lattice/check.py"
-    replay_target: REAL_IMPL
-  t2_capability_coverage_algebra:
-    command: "python3 verification/rebaseline_t2/capability_coverage_algebra/check.py"
-    replay_target: REAL_IMPL
-  t2_session_lease_host_isolation:
-    command: "python3 verification/rebaseline_t2/session_lease_host_isolation/check.py"
-    replay_target: REAL_IMPL
-  t2_extension_admission_abi:
-    command: "python3 verification/rebaseline_t2/extension_admission_abi/check.py"
-    replay_target: REAL_IMPL
   host-review:
     command: "python3 scripts/audit-core-migration.py --require-complete && python3 scripts/check-core-boundaries.py"
-  connection-matrix:
-    command: "python3 verification/connection_matrix/check.py"
     replay_target: REAL_IMPL
-    watch_paths:
-      - "core/connection-matrix/**"
-      - "verification/connection_matrix/**"
-      - "Sources/FaberRuntime/MachinesRegistry.swift"
-      - "Sources/FaberDaemonCore/CapabilityGate.swift"
   anti-toy-static:
-    command: "python3 scripts/check-core-boundaries.py"
+    command: "python3 scripts/check-anti-toy-gates.py"
     replay_target: REAL_IMPL
     watch_paths:
       - "Package.swift"
       - "Sources/**"
-      - "core/**"
       - "scripts/check-anti-toy-gates.py"
       - "scripts/anti-toy-baseline.json"
-      - "scripts/check-core-boundaries.py"
+  parity-gates:
+    command: "python3 scripts/check-parity-gates.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "contracts/parity-registry.json"
+      - "scripts/check-parity-gates.py"
+      - "Sources/FaberCLI/**"
+      - "Sources/FaberApp/**"
+      - "Sources/FaberPluginHostUI/**"
+      - "Sources/FaberPluginIconStudio/**"
+      - "Sources/FaberPluginUICraft/**"
+      - "Sources/FaberProtocol/**"
   swift-test-isolated:
     command: "python3 scripts/check-zero-home-drift.py swift test"
     replay_target: REAL_IMPL
@@ -120,3 +39,292 @@ verifiers:
       - "core/**"
       - "runtime/**"
       - "scripts/check-zero-home-drift.py"
+  cargo-core:
+    command: "cd core && cargo test --workspace"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - "core/**/Cargo.toml"
+      - "core/**/src/**"
+  connection-matrix:
+    command: "python3 verification/connection_matrix/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/connection-matrix/**"
+      - "verification/connection_matrix/**"
+      - "Sources/FaberRuntime/MachinesRegistry.swift"
+      - "Sources/FaberDaemonCore/CapabilityGate.swift"
+  reopen:
+    command: "python3 verification/reopen/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/icon/src/reopen.rs"
+      - "verification/reopen/**"
+  comparison:
+    command: "python3 verification/comparison/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/icon/src/comparison.rs"
+      - "verification/comparison/**"
+  startup:
+    command: "python3 verification/startup/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/resources/src/startup.rs"
+      - "verification/startup/**"
+  desktop:
+    command: "python3 verification/desktop/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/workbench/src/desktop.rs"
+      - "verification/desktop/**"
+  editor:
+    command: "python3 verification/editor/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/workbench/src/editor.rs"
+      - "verification/editor/**"
+  console:
+    command: "python3 verification/console/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/workbench/src/console.rs"
+      - "verification/console/**"
+  resources:
+    command: "python3 verification/resources/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/resources/src/**"
+      - "verification/resources/**"
+  workbench:
+    command: "python3 verification/workbench/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/workbench/src/**"
+      - "verification/workbench/**"
+  policy:
+    command: "python3 verification/policy/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/policy/src/**"
+      - "verification/policy/**"
+  icon:
+    command: "python3 verification/icon/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/icon/src/**"
+      - "verification/icon/**"
+  storage:
+    command: "python3 verification/storage/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/review/src/**"
+      - "verification/storage/**"
+  history:
+    command: "python3 verification/history/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/review/src/history.rs"
+      - "verification/history/**"
+  evidence:
+    command: "python3 verification/evidence/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/evidence/src/**"
+      - "verification/evidence/**"
+  parity:
+    command: "python3 verification/parity/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/parity/src/**"
+      - "verification/parity/**"
+  live_reload:
+    command: "python3 verification/live_reload/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/icon/src/live_reload.rs"
+      - "core/workbench/src/live_switch.rs"
+      - "verification/live_reload/**"
+  universal_reviewer:
+    command: "python3 verification/universal_reviewer/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/anchor/src/**"
+      - "core/blade-abi/src/**"
+      - "core/review/src/universal/**"
+      - "verification/universal_reviewer/**"
+  t2_evidence_verdict_lattice:
+    command: "python3 verification/rebaseline_t2/evidence_verdict_lattice/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/evidence-lattice/src/**"
+      - "verification/rebaseline_t2/evidence_verdict_lattice/**"
+  t2_capability_coverage_algebra:
+    command: "python3 verification/rebaseline_t2/capability_coverage_algebra/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/behavior-parity/src/**"
+      - "verification/rebaseline_t2/capability_coverage_algebra/**"
+  t2_session_lease_host_isolation:
+    command: "python3 verification/rebaseline_t2/session_lease_host_isolation/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/session-authority/src/**"
+      - "verification/rebaseline_t2/session_lease_host_isolation/**"
+  t2_extension_admission_abi:
+    command: "python3 verification/rebaseline_t2/extension_admission_abi/check.py"
+    replay_target: REAL_IMPL
+    watch_paths:
+      - "core/plugin-trust/src/**"
+      - "verification/rebaseline_t2/extension_admission_abi/**"
+rules:
+  - name: swift-package-and-app
+    match:
+      - "Package.swift"
+      - "Package.resolved"
+      - "Sources/**"
+      - "Tests/**"
+      - "runtime/**"
+      - "scripts/check-zero-home-drift.py"
+    verifiers:
+      - "swift-test-isolated"
+  - name: rust-core-workspace
+    match:
+      - "core/Cargo.toml"
+      - "core/Cargo.lock"
+      - "core/**/Cargo.toml"
+      - "core/**/src/**"
+    verifiers:
+      - "cargo-core"
+  - name: rust-connection-matrix
+    match:
+      - "core/connection-matrix/**"
+      - "verification/connection_matrix/**"
+      - "Sources/FaberRuntime/MachinesRegistry.swift"
+      - "Sources/FaberDaemonCore/CapabilityGate.swift"
+    verifiers:
+      - "connection-matrix"
+  - name: formal-desktop
+    match:
+      - "core/workbench/src/desktop.rs"
+      - "verification/desktop/**"
+    verifiers:
+      - "desktop"
+  - name: formal-editor
+    match:
+      - "core/workbench/src/editor.rs"
+      - "verification/editor/**"
+    verifiers:
+      - "editor"
+  - name: formal-console
+    match:
+      - "core/workbench/src/console.rs"
+      - "verification/console/**"
+    verifiers:
+      - "console"
+  - name: formal-startup
+    match:
+      - "core/resources/src/startup.rs"
+      - "verification/startup/**"
+    verifiers:
+      - "startup"
+  - name: formal-comparison
+    match:
+      - "core/icon/src/comparison.rs"
+      - "verification/comparison/**"
+    verifiers:
+      - "comparison"
+  - name: formal-reopen
+    match:
+      - "core/icon/src/reopen.rs"
+      - "verification/reopen/**"
+    verifiers:
+      - "reopen"
+  - name: formal-resources
+    match:
+      - "core/resources/src/**"
+      - "verification/resources/**"
+    verifiers:
+      - "resources"
+  - name: formal-workbench
+    match:
+      - "core/workbench/src/**"
+      - "verification/workbench/**"
+    verifiers:
+      - "workbench"
+  - name: formal-policy
+    match:
+      - "core/policy/src/**"
+      - "verification/policy/**"
+    verifiers:
+      - "policy"
+  - name: formal-icon
+    match:
+      - "core/icon/src/**"
+      - "verification/icon/**"
+    verifiers:
+      - "icon"
+  - name: formal-storage
+    match:
+      - "core/review/src/**"
+      - "verification/storage/**"
+    verifiers:
+      - "storage"
+  - name: formal-history
+    match:
+      - "core/review/src/history.rs"
+      - "verification/history/**"
+    verifiers:
+      - "history"
+  - name: formal-evidence
+    match:
+      - "core/evidence/src/**"
+      - "verification/evidence/**"
+    verifiers:
+      - "evidence"
+  - name: formal-parity
+    match:
+      - "core/parity/src/**"
+      - "verification/parity/**"
+    verifiers:
+      - "parity"
+  - name: formal-live-reload
+    match:
+      - "core/icon/src/live_reload.rs"
+      - "core/workbench/src/live_switch.rs"
+      - "verification/live_reload/**"
+    verifiers:
+      - "live_reload"
+  - name: formal-universal-reviewer
+    match:
+      - "core/anchor/src/**"
+      - "core/blade-abi/src/**"
+      - "core/review/src/universal/**"
+      - "verification/universal_reviewer/**"
+    verifiers:
+      - "universal_reviewer"
+  - name: formal-t2-evidence-lattice
+    match:
+      - "core/evidence-lattice/src/**"
+      - "verification/rebaseline_t2/evidence_verdict_lattice/**"
+    verifiers:
+      - "t2_evidence_verdict_lattice"
+  - name: formal-t2-capability-coverage
+    match:
+      - "core/behavior-parity/src/**"
+      - "verification/rebaseline_t2/capability_coverage_algebra/**"
+    verifiers:
+      - "t2_capability_coverage_algebra"
+  - name: formal-t2-session-lease
+    match:
+      - "core/session-authority/src/**"
+      - "verification/rebaseline_t2/session_lease_host_isolation/**"
+    verifiers:
+      - "t2_session_lease_host_isolation"
+  - name: formal-t2-extension-admission
+    match:
+      - "core/plugin-trust/src/**"
+      - "verification/rebaseline_t2/extension_admission_abi/**"
+    verifiers:
+      - "t2_extension_admission_abi"

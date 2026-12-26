@@ -1,0 +1,485 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-26",
+  "description": "Canonical machine-readable parity registry linking Faber CLI commands/flags, MCP tools, GUI StudioViewModel mutations, Decision #210 AppKit allowlists, and forbidden Wave 3 zombie files.",
+  "mcp_tools": [
+    "faber_status",
+    "faber_doctor",
+    "faber_onboard",
+    "faber_target",
+    "faber_app",
+    "faber_inspect",
+    "faber_act",
+    "faber_matrix",
+    "faber_diff",
+    "faber_baseline",
+    "faber_audit",
+    "faber_hig",
+    "faber_pins",
+    "faber_icon",
+    "faber_spec",
+    "faber_design_read",
+    "faber_design_run",
+    "faber_design_source",
+    "faber_review_read",
+    "faber_review_run"
+  ],
+  "cli_only_allowlist": {
+    "mcp": "Transport host process for MCP stdio server itself.",
+    "daemon": "Subsumed by faber_status (daemon.health); daemon start/stop stays host-local.",
+    "harvest": "Internal spec harvester script wrapper (offline repository maintenance).",
+    "gate": "Legacy v2 gate wrapper superseded by faber_audit.",
+    "routes": "Legacy v3 routes.json helper superseded by faber.yaml.",
+    "live": "Legacy v3 live wall wrapper superseded by faber_target/faber_inspect/faber_act.",
+    "screen-sharing": "Opens a native window and requires interactive human authentication.",
+    "vm": "Host VM bootstrap and lifecycle helper superseded by faber_target provision/up.",
+    "contact-sheet": "Local PNG montage helper for human/artifact review.",
+    "skill": "Local host agent skill installer and status helper.",
+    "logs": "Direct-from-disk structured error log inspector that must work when faberd is down.",
+    "plugin": "Local plugin SDK scaffolder and 5-hook conformance harness (keeps MCP tool surface compact).",
+    "blade": "Backward-compatible alias for faber plugin.",
+    "stage": "CLI-first native UX/UI mocking studio (keeps MCP tool surface compact)."
+  },
+  "sub_allowlist": {
+    "review serve": "Human-facing loopback browser preview bridge for interactive review sessions.",
+    "review blade": "Local Blade SDK scaffolder, validator, and conformance harness."
+  },
+  "cli_commands": {
+    "status": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_status"
+    },
+    "doctor": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_doctor"
+    },
+    "smoke": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_target"
+    },
+    "target": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_target"
+    },
+    "app": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_app"
+    },
+    "inspect": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_inspect"
+    },
+    "act": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_act"
+    },
+    "matrix": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_matrix"
+    },
+    "diff": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_diff"
+    },
+    "baseline": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_baseline"
+    },
+    "audit": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_audit"
+    },
+    "hig": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_hig"
+    },
+    "pins": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_pins"
+    },
+    "targets": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "init": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "icon-edit": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "icon-discover": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "icon-compare": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "validate": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "build": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "import-foreground": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "sample-background": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_icon"
+    },
+    "spec": {
+      "mode": "mcp_1to1",
+      "mcp_tool": "faber_spec"
+    },
+    "onboard": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_onboard"
+      ]
+    },
+    "machines": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_onboard"
+      ]
+    },
+    "permissions": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_status"
+      ]
+    },
+    "update": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_status"
+      ]
+    },
+    "design": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_design_read",
+        "faber_design_run",
+        "faber_design_source"
+      ]
+    },
+    "review": {
+      "mode": "mcp_multi_op",
+      "mcp_tools": [
+        "faber_review_read",
+        "faber_review_run"
+      ]
+    },
+    "mcp": {
+      "mode": "cli_only_allowlisted"
+    },
+    "daemon": {
+      "mode": "cli_only_allowlisted"
+    },
+    "harvest": {
+      "mode": "cli_only_allowlisted"
+    },
+    "gate": {
+      "mode": "cli_only_allowlisted"
+    },
+    "routes": {
+      "mode": "cli_only_allowlisted"
+    },
+    "live": {
+      "mode": "cli_only_allowlisted"
+    },
+    "screen-sharing": {
+      "mode": "cli_only_allowlisted"
+    },
+    "vm": {
+      "mode": "cli_only_allowlisted"
+    },
+    "contact-sheet": {
+      "mode": "cli_only_allowlisted"
+    },
+    "skill": {
+      "mode": "cli_only_allowlisted"
+    },
+    "logs": {
+      "mode": "cli_only_allowlisted"
+    },
+    "plugin": {
+      "mode": "cli_only_allowlisted"
+    },
+    "blade": {
+      "mode": "cli_only_allowlisted"
+    },
+    "stage": {
+      "mode": "cli_only_allowlisted"
+    }
+  },
+  "key_flag_contracts": [
+    {
+      "id": "inspect",
+      "cli_command": "inspect",
+      "cli_parser_file": "Sources/FaberCLI/InteractCommands.swift",
+      "mcp_tool": "faber_inspect",
+      "mcp_op": null,
+      "flags": {
+        "--target": "target",
+        "--mode": "mode",
+        "--include-image": "includeImage",
+        "--since-snapshot": "sinceSnapshot",
+        "--image-format": "imageFormat",
+        "--scale": "scale",
+        "--roi": "roi",
+        "--cache-ttl-ms": "cacheTtlMs",
+        "--after": "after",
+        "--limit": "limit",
+        "--depth": "depth"
+      }
+    },
+    {
+      "id": "act",
+      "cli_command": "act",
+      "cli_parser_file": "Sources/FaberCLI/InteractCommands.swift",
+      "mcp_tool": "faber_act",
+      "mcp_op": null,
+      "flags": {
+        "--target": "target",
+        "--mode": "mode",
+        "--steps": "steps",
+        "--return-only-final": "returnOnlyFinal",
+        "--extract": "extract",
+        "--stop-on-error": "stopOnError",
+        "--ref": "ref",
+        "--element": "element",
+        "--text": "text",
+        "--key": "key",
+        "--xy": "xy",
+        "--end": "end",
+        "--delta": "delta",
+        "--norm": "norm",
+        "--duration-ms": "durationMs",
+        "--timeout-ms": "timeoutMs",
+        "--snapshot": "snapshot",
+        "--epoch": "epoch",
+        "--action-id": "actionId",
+        "--expect-route": "expectRoute"
+      }
+    },
+    {
+      "id": "audit",
+      "cli_command": "audit",
+      "cli_parser_file": "Sources/FaberCLI/HIGCommands.swift",
+      "mcp_tool": "faber_audit",
+      "mcp_op": null,
+      "flags": {
+        "--platform": "platform",
+        "--target": "target",
+        "--path": "path",
+        "--manifest": "manifest",
+        "--mode": "mode",
+        "--baseline": "baseline"
+      }
+    },
+    {
+      "id": "target provision --from-lan",
+      "cli_command": "target",
+      "cli_parser_file": "Sources/FaberCLI/TargetCommands.swift",
+      "mcp_tool": "faber_target",
+      "mcp_op": "provision",
+      "flags": {
+        "--from-lan": "fromLan"
+      }
+    },
+    {
+      "id": "target set --manifest",
+      "cli_command": "target",
+      "cli_parser_file": "Sources/FaberCLI/TargetCommands.swift",
+      "mcp_tool": "faber_target",
+      "mcp_op": "set",
+      "flags": {
+        "--manifest": "manifest"
+      }
+    },
+    {
+      "id": "pins add",
+      "cli_command": "pins",
+      "cli_parser_file": "Sources/FaberCLI/PinCommands.swift",
+      "mcp_tool": "faber_pins",
+      "mcp_op": "add",
+      "flags": {
+        "--project": "project",
+        "--session": "session",
+        "--target": "target",
+        "--platform": "platform",
+        "--device": "device",
+        "--screen": "screen",
+        "--nx": "nx",
+        "--ny": "ny",
+        "--note": "note",
+        "--role": "role",
+        "--name": "name"
+      }
+    },
+    {
+      "id": "icon-edit",
+      "cli_command": "icon-edit",
+      "cli_parser_file": "Sources/FaberCLI/IconCommandAdapter.swift",
+      "mcp_tool": "faber_icon",
+      "mcp_op": "edit",
+      "flags": {
+        "--write": "write",
+        "--preview": "preview",
+        "--expected-digest": "expectedDigest"
+      }
+    },
+    {
+      "id": "hig eras",
+      "cli_command": "hig",
+      "cli_parser_file": "Sources/FaberCLI/HIGCommands.swift",
+      "mcp_tool": "faber_hig",
+      "mcp_op": "eras",
+      "flags": {
+        "--manifest": "manifest"
+      }
+    },
+    {
+      "id": "spec refresh",
+      "cli_command": "spec",
+      "cli_parser_file": "Sources/FaberCLI/HIGImmunityCommands.swift",
+      "mcp_tool": "faber_spec",
+      "mcp_op": "refresh",
+      "flags": {
+        "--due": "due",
+        "--force": "force",
+        "--auto-promote-safe": "autoPromoteSafe",
+        "--compact": "compact",
+        "--full": "full",
+        "--limit": "limit",
+        "--observe": "observe",
+        "--guidelines": "guidelines",
+        "--state": "state"
+      }
+    },
+    {
+      "id": "machines path",
+      "cli_command": "machines",
+      "cli_parser_file": "Sources/FaberCLI/MachinesCommands.swift",
+      "mcp_tool": "faber_onboard",
+      "mcp_op": "machines.path",
+      "flags": {}
+    },
+    {
+      "id": "onboard scan",
+      "cli_command": "onboard",
+      "cli_parser_file": "Sources/FaberCLI/OnboardCommands.swift",
+      "mcp_tool": "faber_onboard",
+      "mcp_op": "scan",
+      "flags": {}
+    }
+  ],
+  "studio_view_model_actions": {
+    "activePlatformTarget": { "kind": "gui_session_only", "reason": "Read-only preview target lookup." },
+    "addAllDiscoveredProjectIconsToCompare": { "kind": "cli_capability", "capability": "icon-compare:add" },
+    "addComparisonIcons": { "kind": "cli_capability", "capability": "icon-compare:add" },
+    "addComparisonImage": { "kind": "cli_capability", "capability": "icon-compare:add" },
+    "addDiscoveredProjectIconToCompare": { "kind": "cli_capability", "capability": "icon-compare:add" },
+    "addStarterEmblem": { "kind": "cli_capability", "capability": "init" },
+    "applyCustomGradient": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "applyCustomSolidColor": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "autoFitSelectedLayerScale": { "kind": "cli_capability", "capability": "icon-edit:transform" },
+    "backgroundStyle": { "kind": "gui_session_only", "reason": "Read-only query of platform background style." },
+    "bringLayerToFront": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "captureComparisonSnapshot": { "kind": "cli_capability", "capability": "icon-compare:snapshot" },
+    "clearUnpinnedComparisonItems": { "kind": "cli_capability", "capability": "icon-compare:clear" },
+    "comparisonImage": { "kind": "gui_session_only", "reason": "Read-only cached CGImage lookup for comparison UI." },
+    "deleteLayer": { "kind": "cli_capability", "capability": "icon-edit:delete" },
+    "editMetadata": { "kind": "gui_session_only", "reason": "In-memory IconWorkspace name/bundleId editor draft (persisted on save/init; tracked CLI gap if standalone rename is needed)." },
+    "ensureLiveComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:list" },
+    "enterStandaloneIconMode": { "kind": "gui_session_only", "reason": "Pure UI workspace mode toggle." },
+    "exportPlatforms": { "kind": "cli_capability", "capability": "build" },
+    "foregroundOnlyPreviewImage": { "kind": "gui_session_only", "reason": "Read-only preview render cache." },
+    "freeformDesktopPreviewImage": { "kind": "gui_session_only", "reason": "Read-only preview render cache." },
+    "fullBleedCanvasImage": { "kind": "gui_session_only", "reason": "Read-only preview render cache." },
+    "fullBleedPreviewImage": { "kind": "gui_session_only", "reason": "Read-only preview render cache." },
+    "importCustomTray": { "kind": "cli_capability", "capability": "icon-edit:tray-icon" },
+    "importDiscoveredIcons": { "kind": "cli_capability", "capability": "icon-discover" },
+    "importForeground": { "kind": "cli_capability", "capability": "import-foreground" },
+    "importTextureOverlay": { "kind": "cli_capability", "capability": "icon-edit:background-texture" },
+    "isLayerVisible": { "kind": "gui_session_only", "reason": "Read-only layer visibility accessor." },
+    "loadComparisonBoardState": { "kind": "cli_capability", "capability": "icon-compare:list" },
+    "loadComparisonItemIntoStudio": { "kind": "cli_capability", "capability": "icon-compare:select" },
+    "moveComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:move" },
+    "moveLayer": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "moveLayers": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "moveSelectedLayer": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "presentIsolatedExportFixture": { "kind": "gui_session_only", "reason": "Deterministic fixture presentation helper." },
+    "rebindLiveFileWatch": { "kind": "gui_session_only", "reason": "Local filesystem watcher lifecycle for hot reload." },
+    "reloadFromDiskNow": { "kind": "gui_session_only", "reason": "Reloads external CLI edits from disk into view model." },
+    "removeComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:remove" },
+    "resetSelectedLayerPlatformTransform": { "kind": "cli_capability", "capability": "icon-edit:transform" },
+    "resetSelectedLayerTransform": { "kind": "cli_capability", "capability": "icon-edit:reset" },
+    "resetTrayToAutoFromForeground": { "kind": "cli_capability", "capability": "icon-edit:tray-icon" },
+    "restoreLayerOrder": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "restorePendingUpdateRecoverySnapshotIfPresent": { "kind": "gui_session_only", "reason": "App self-update crash/restart UI recovery." },
+    "resumeStandaloneIconMode": { "kind": "gui_session_only", "reason": "Pure UI workspace mode toggle." },
+    "revealInFinder": { "kind": "gui_session_only", "reason": "macOS desktop Finder reveal shortcut." },
+    "sampleBackground": { "kind": "cli_capability", "capability": "sample-background" },
+    "savePendingUpdateRecoverySnapshot": { "kind": "gui_session_only", "reason": "App self-update crash/restart UI recovery." },
+    "scheduleLiveRender": { "kind": "gui_session_only", "reason": "Debounced UI canvas preview renderer." },
+    "scheduleSessionAutosave": { "kind": "gui_session_only", "reason": "Debounced local draft autosave lifecycle." },
+    "selectDiscoveredProjectIcon": { "kind": "cli_capability", "capability": "icon-discover" },
+    "selectGradientSwatch": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "selectPreset": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "selectSolidSwatch": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "selectTextureKind": { "kind": "cli_capability", "capability": "icon-edit:background-texture" },
+    "sendLayerToBack": { "kind": "cli_capability", "capability": "icon-edit:move" },
+    "setBackgroundFillMode": { "kind": "cli_capability", "capability": "icon-edit:background" },
+    "setBackgroundStyle": { "kind": "cli_capability", "capability": "icon-edit:platform-background" },
+    "setMaskSplitWipePosition": { "kind": "gui_session_only", "reason": "Ephemeral mask comparison wipe slider position." },
+    "setSelectedLayerPlatformScale": { "kind": "cli_capability", "capability": "icon-edit:transform" },
+    "setTextureEnabled": { "kind": "cli_capability", "capability": "icon-edit:background-texture" },
+    "setTextureIntensity": { "kind": "cli_capability", "capability": "icon-edit:background-texture" },
+    "stopLiveFileWatch": { "kind": "gui_session_only", "reason": "Local filesystem watcher lifecycle cleanup." },
+    "syncFromWorkbenchProject": { "kind": "gui_session_only", "reason": "UI host projection sync from open Workbench project." },
+    "thumbnailImage": { "kind": "gui_session_only", "reason": "Read-only thumbnail cache accessor." },
+    "toggleLayerVisibility": { "kind": "cli_capability", "capability": "icon-edit:layer-state" },
+    "togglePinComparisonItem": { "kind": "cli_capability", "capability": "icon-compare:pin" },
+    "updateSelectedLayer": { "kind": "cli_capability", "capability": "icon-edit:transform" },
+    "updateTraySpec": { "kind": "cli_capability", "capability": "icon-edit:tray-icon" },
+    "usesBackgroundPlate": { "kind": "gui_session_only", "reason": "Read-only query of platform background plate rule." }
+  },
+  "forbidden_zombie_files": [
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallView.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallViewModel.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallSessionActions.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallStateSync.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallMetrics.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallPinStore.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveSurfaceRepresentables.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallModels.swift",
+    "Sources/FaberPluginHostUI/Shell/FaberSidebarWindowCoordinator.swift"
+  ],
+  "forbidden_zombie_symbols": [
+    "LiveWallView",
+    "LiveWallViewModel",
+    "FaberSidebarWindowCoordinator"
+  ],
+  "appkit_allowlist": {
+    "Sources/FaberApp/FaberApp.swift": [
+      "NSApp?.activate(ignoringOtherApps: true)",
+      "NSApp?.terminate(nil)",
+      "NSApplication.shared.applicationIconImage"
+    ],
+    "Sources/FaberApp/Updates/FaberUpdateController.swift": [
+      "NSApp?.dockTile.badgeLabel =",
+      "NSApp?.terminate(nil)"
+    ],
+    "Sources/FaberPluginHostUI/FaberPermissionsManager.swift": [
+      "NSOpenPanel()"
+    ]
+  }
+}

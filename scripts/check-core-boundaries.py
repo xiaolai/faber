@@ -145,7 +145,28 @@ package_text = (root / "Package.swift").read_text()
 if "DirectStudio" in package_text:
     violations.append("Package.swift: retired DirectStudio dual-graph trait must stay removed")
 
-# 6. Anti-Toy Gate B (B1-B5).
+# 6. Decision #210 & Wave 3 zombie-file boundary guards.
+for zombie in (
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallView.swift",
+    "Sources/FaberPluginUICraft/LiveWall/LiveWallViewModel.swift",
+    "Sources/FaberPluginHostUI/Shell/FaberSidebarWindowCoordinator.swift",
+):
+    if (root / zombie).exists():
+        violations.append(f"{zombie}: resurrected Wave 3 zombie file")
+
+for ui_dir in ("Sources/FaberApp", "Sources/FaberPluginHostUI"):
+    base = root / ui_dir
+    if not base.is_dir():
+        continue
+    for swift_file in sorted(base.rglob("*.swift")):
+        rel = swift_file.relative_to(root).as_posix()
+        for n, line in enumerate(swift_file.read_text().splitlines(), 1):
+            if line.lstrip().startswith("//"):
+                continue
+            if m := re.search(r"\b(?:CADisplayLink|NSHostingView|NSApplicationDelegate|NSWindow\w*)\b", line):
+                violations.append(f"{rel}:{n} Decision #210 forbidden UIKit/AppKit symbol '{m.group(0)}'")
+
+# 7. Anti-Toy Gate B (B1-B10).
 anti_toy_script = root / "scripts/check-anti-toy-gates.py"
 if not anti_toy_script.is_file():
     violations.append("scripts/check-anti-toy-gates.py missing")
