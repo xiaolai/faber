@@ -506,8 +506,9 @@ public struct ReviewV2Engine: Sendable {
             let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
             let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
             let parsedFindings = Self.parseFindings(inspRaw["findings"])
-            let blockingCount = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
-            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity != "blocking" }.count
+            let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
+            let blockingCount = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
+            let advisoryCount = Self.int(inspRaw["advisory"]) ?? parsedFindings.all.filter { $0.severity.lowercased() != "blocking" }.count
             let liveReceipt = ReviewCheckReceiptV2(
                 source: Self.str(inspRaw["source"]) ?? blade.manifest.id,
                 status: status,
@@ -519,15 +520,18 @@ public struct ReviewV2Engine: Sendable {
                 truncated: parsedFindings.truncated ? true : nil
             )
             var updatedPacket = packet
-            let priorBlockers = packet.checkReceipts.filter { $0.blocking > 0 || $0.status == .fail }
+            let otherSourceBlockers = packet.checkReceipts.filter {
+                $0.source != liveReceipt.source && ($0.blocking > 0 || $0.status == .fail)
+            }
+            let sameSourceBlockers = packet.checkReceipts.filter {
+                $0.source == liveReceipt.source && ($0.blocking > 0 || $0.status == .fail)
+            }
             // Keep read-only packet/context strictly non-mutating (never overwrite SQLite or SEALED state),
-            // and never allow SKIPPED/lower live receipts to mask prior unresolved blockers.
-            if status == .skipped && !priorBlockers.isEmpty {
-                updatedPacket.checkReceipts = [liveReceipt] + priorBlockers
-            } else if !priorBlockers.isEmpty && blockingCount == 0 && status != .pass {
-                updatedPacket.checkReceipts = [liveReceipt] + priorBlockers
+            // and never mask prior unresolved blockers from other sources or on SKIPPED/non-PASS live checks.
+            if status == .skipped || (status != .pass && blockingCount == 0) {
+                updatedPacket.checkReceipts = [liveReceipt] + sameSourceBlockers + otherSourceBlockers
             } else {
-                updatedPacket.checkReceipts = [liveReceipt]
+                updatedPacket.checkReceipts = [liveReceipt] + otherSourceBlockers
             }
             return ReviewV2Receipt(
                 message: "Inspected via \(label): \(status.rawValue) (\(blockingCount) blocking, \(advisoryCount) advisory).",
@@ -639,34 +643,73 @@ public struct ReviewV2Engine: Sendable {
            let candidate = try loadLatestOrSpecificPacket(packetId: request.packetId, outputId: request.outputId) {
             let persistedBlocking = candidate.checkReceipts.reduce(0) { $0 + max(0, $1.blocking) }
             let isBundle = candidate.derivedArtifacts.contains(where: { $0.role == "bundle_manifest" })
-            if persistedBlocking == 0, !isBundle,
-               let staged = stageCASBlobWithOriginalExtension(
-                   digest: candidate.sourceRef.digest,
-                   sourceTitle: candidate.sourceTitle,
-                   mediaType: candidate.sourceRef.mediaType
-               ) {
-                defer { try? FileManager.default.removeItem(at: staged.tempDir) }
-                let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
-                if let (blade, _, entryMode, singleBinding) = resolveBlade(
-                    requestedId: candidate.bladeId,
-                    artifactURL: staged.fileURL,
-                    projectRoot: projectRoot
-                ), blade.trusted, singleBinding {
-                    var params: [String: JSONValue] = ["sourcePath": .string(staged.fileURL.path)]
-                    if let actionId = request.actionId, !actionId.isEmpty {
-                        params["actionId"] = .string(actionId)
+            if persistedBlocking == 0 {
+                let staged: (tempDir: URL, targetURL: URL)?
+                if isBundle {
+                    if let rawPath = request.path, !rawPath.isEmpty {
+                        let candURL = URL(fileURLWithPath: rawPath).standardizedFileURL
+                        var isDir: ObjCBool = false
+                        guard FileManager.default.fileExists(atPath: candURL.path, isDirectory: &isDir),
+                              isDir.boolValue,
+                              let computed = ReviewBundleManifestDigest.compute(
+                                  directoryURL: candURL,
+                                  maxFiles: Self.maxBundleFiles,
+                                  maxTotalBytes: UInt64(max(candidate.sourceRef.bytes, 0))
+                              ),
+                              computed.digest == candidate.sourceRef.digest else {
+                            return .failure("conflict", "Approval rejected: bundle directory digest mismatch or missing.")
+                        }
+                        staged = (tempDir: candURL, targetURL: candURL) // marker: do not delete caller dir
+                    } else if let casBundle = stageCASBundleDirectory(packet: candidate) {
+                        staged = (tempDir: casBundle.tempDir, targetURL: casBundle.bundleURL)
+                    } else {
+                        return .failure("conflict", "Approval rejected: unable to reconstruct verified bundle from CAS for live inspection.")
                     }
-                    if let inspRaw = try? registry.admitAndInvoke(
-                        blade: blade,
-                        entryMode: entryMode,
-                        method: "inspect",
-                        params: params,
-                        singleBinding: singleBinding
-                    ) {
+                } else if let casFile = stageCASBlobWithOriginalExtension(
+                    digest: candidate.sourceRef.digest,
+                    sourceTitle: candidate.sourceTitle,
+                    mediaType: candidate.sourceRef.mediaType
+                ) {
+                    staged = (tempDir: casFile.tempDir, targetURL: casFile.fileURL)
+                } else {
+                    return .failure("conflict", "Approval rejected: immutable CAS source blob missing for live inspection.")
+                }
+
+                if let staged {
+                    let shouldCleanup = staged.tempDir != staged.targetURL || !isBundle
+                    defer {
+                        if shouldCleanup { try? FileManager.default.removeItem(at: staged.tempDir) }
+                    }
+                    let projectRoot = request.projectRoot.map { URL(fileURLWithPath: $0) }
+                    if let (blade, _, entryMode, singleBinding) = resolveBlade(
+                        requestedId: candidate.bladeId,
+                        artifactURL: staged.targetURL,
+                        projectRoot: projectRoot
+                    ), blade.trusted, singleBinding {
+                        var params: [String: JSONValue] = ["sourcePath": .string(staged.targetURL.path)]
+                        if let actionId = request.actionId, !actionId.isEmpty {
+                            params["actionId"] = .string(actionId)
+                        }
+                        let inspRaw: [String: JSONValue]
+                        do {
+                            inspRaw = try registry.admitAndInvoke(
+                                blade: blade,
+                                entryMode: entryMode,
+                                method: "inspect",
+                                params: params,
+                                singleBinding: singleBinding
+                            )
+                        } catch {
+                            return .failure(
+                                "conflict",
+                                "Approval rejected: live inspection via \(blade.manifest.id) failed (\(error.localizedDescription))."
+                            )
+                        }
                         let statusStr = Self.str(inspRaw["status"]) ?? "SKIPPED"
                         let status = ReviewCheckStatus(rawValue: statusStr) ?? .skipped
                         let parsedFindings = Self.parseFindings(inspRaw["findings"])
-                        let liveBlocking = Self.int(inspRaw["blocking"]) ?? parsedFindings.all.filter { $0.severity == "blocking" }.count
+                        let foundBlocking = parsedFindings.all.filter { $0.severity.lowercased() == "blocking" }.count
+                        let liveBlocking = max(Self.int(inspRaw["blocking"]) ?? 0, foundBlocking)
                         if status == .fail || liveBlocking > 0 {
                             let count = max(liveBlocking, status == .fail ? 1 : 0)
                             return .failure(
@@ -1586,6 +1629,45 @@ public struct ReviewV2Engine: Sendable {
             return (parsed, Array(parsed.prefix(maxFindingsPerReceipt)), true)
         }
         return (parsed, parsed, false)
+    }
+
+    private func stageCASBundleDirectory(packet: ReviewPacketV2) -> (tempDir: URL, bundleURL: URL)? {
+        guard let manifestRef = packet.derivedArtifacts.first(where: { $0.role == "bundle_manifest" }),
+              let manifestBytes = try? artifacts.read(manifestRef.digest),
+              let manifest = try? JSONDecoder().decode(ReviewBundleManifestV1.self, from: manifestBytes) else {
+            return nil
+        }
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("faber-cas-bundle-\(UUID().uuidString)", isDirectory: true)
+        let rawTitle = packet.sourceTitle.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+        let bundleName = (!rawTitle.isEmpty && rawTitle != "." && rawTitle != ".." && !rawTitle.contains("/") && !rawTitle.contains("\0"))
+            ? rawTitle
+            : "bundle"
+        let bundleURL = tempDir.appendingPathComponent(bundleName, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: bundleURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for file in manifest.files {
+                guard !file.path.isEmpty,
+                      !file.path.hasPrefix("/"),
+                      !file.path.contains("\0"),
+                      !file.path.split(separator: "/").contains("..") else {
+                    try? FileManager.default.removeItem(at: tempDir)
+                    return nil
+                }
+                let leafBytes = try artifacts.read(file.sha256)
+                guard leafBytes.count == file.bytes else {
+                    try? FileManager.default.removeItem(at: tempDir)
+                    return nil
+                }
+                let dest = bundleURL.appendingPathComponent(file.path)
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try leafBytes.write(to: dest)
+            }
+            return (tempDir: tempDir, bundleURL: bundleURL)
+        } catch {
+            try? FileManager.default.removeItem(at: tempDir)
+            return nil
+        }
     }
 
     private func stageCASBlobWithOriginalExtension(

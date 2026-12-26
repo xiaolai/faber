@@ -667,7 +667,7 @@
   "Sources/FaberDaemonCore/ReviewV2Engine.swift": {
     "reason": "Enforces Rust SQL catalog (IDs 1..7, 10..30), atomic BEGIN IMMEDIATE seal checks (>50-safe), persisted operationId CAS idempotency, strictly read-only patchPreview, single-binding resolveBlade checks, CAS extension preservation, and static read-only projection helpers (Wave C, #3290).",
     "role": "adapter",
-    "sha256": "96bde8b2a36efc30b43494237bd175e9032166ab722019c24fee73e6d04a4fa4"
+    "sha256": "6b119534dd93eb8e99bf584bae412e2cfafaca1845713ff6f8fe7539fe98b60b"
   },
   "Sources/FaberDaemonCore/RuntimeDoctor.swift": {
     "reason": "Collects native and remote-runner health evidence, manages locks, invokes canary effects, and delegates cache/proof decisions to Rust.",

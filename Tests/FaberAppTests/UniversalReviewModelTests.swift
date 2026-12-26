@@ -454,7 +454,7 @@ struct UniversalReviewModelTests {
 
     @MainActor
     @Test("Wave F1 P0: inspect/render/match actions pass actionHook/actionId and image overlay mapping handles letterboxing & Retina 1:1")
-    func readOnlyActionDispatchAndFittedOverlayGeometry() async {
+    func readOnlyActionDispatchAndFittedOverlayGeometry() async throws {
         let pkt = ReviewPacketV2(
             packetId: "pkt_f1",
             outputId: "out_f1",
@@ -549,9 +549,9 @@ struct UniversalReviewModelTests {
 
         // P0-3 regression: directory bundles must match canonical bundle manifest digest.
         let bundleDir = FileManager.default.temporaryDirectory.appendingPathComponent("f1-bundle-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: bundleDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: bundleDir) }
-        try? "alpha\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        try "alpha\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
         if let computed = ReviewBundleManifestDigest.compute(directoryURL: bundleDir) {
             let bundlePkt = ReviewPacketV2(
                 packetId: "pkt_bnd",
@@ -569,7 +569,7 @@ struct UniversalReviewModelTests {
             await bModel.openArtifact(at: bundleDir)
             #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == bundleDir.path)
             // Equal-length replacement (6 bytes -> 6 bytes) proves digest check, not size check.
-            try? "bravo\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+            try "bravo\n".write(to: bundleDir.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
             #expect(bModel.verifiedLocalSourcePath(for: bundlePkt) == nil)
         } else {
             Issue.record("Failed to compute canonical bundle manifest digest")

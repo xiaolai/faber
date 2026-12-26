@@ -223,18 +223,27 @@ struct TrustP0DaemonRegressionTests {
                 res = {"matches": ok, "confidence": conf, "mediaType": "text/plain"}
             elif m == "inspect":
                 aid = p.get("actionId")
-                if aid == "act.skip":
+                if aid == "act.crash":
+                    raise RuntimeError("boom")
+                if aid == "act.zeroCountBlocker":
+                    st, blk = "PASS", 0
+                    findings = [{"id":"B1","severity":"blocking","message":"hidden blocker"}]
+                elif aid == "act.skip":
                     st, blk = "SKIPPED", 0
+                    findings = []
                 elif aid == "act.verify":
                     st, blk = "FAIL", 1
+                    findings = []
                 else:
                     st, blk = "PASS", 0
+                    findings = []
                 res = {
                     "source":"acme.act",
                     "status": st,
                     "blocking": blk,
                     "advisory": 0,
-                    "digest": hashlib.sha256(pathlib.Path(p["sourcePath"]).read_bytes()).hexdigest(),
+                    "findings": findings,
+                    "digest": hashlib.sha256(pathlib.Path(p["sourcePath"]).read_bytes()).hexdigest() if pathlib.Path(p["sourcePath"]).is_file() else "0" * 64,
                     "summary": f"inspect-call-{count}"
                 }
             elif m == "render":
@@ -297,12 +306,22 @@ struct TrustP0DaemonRegressionTests {
         let reloadedAfterInspect = engine.run(ReviewV2Request(op: .packet, outputId: pkt.outputId, packetId: pkt.packetId))
         #expect(reloadedAfterInspect.packet?.checkReceipts.first?.status == .pass)
 
-        // P0-2: live blocking inspection MUST reject approval even when persisted packet was PASS.
+        // P0-2: live blocking inspection, thrown inspection error, AND blocking finding with blocking=0 MUST reject approval.
         let blockedApprove = engine.run(ReviewV2Request(
             op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
             projectRoot: proj.path, actionId: "act.verify"
         ))
         #expect(!blockedApprove.ok && blockedApprove.code == "conflict")
+        let crashApprove = engine.run(ReviewV2Request(
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
+            projectRoot: proj.path, actionId: "act.crash"
+        ))
+        #expect(!crashApprove.ok && crashApprove.code == "conflict")
+        let zeroCountApprove = engine.run(ReviewV2Request(
+            op: .approve, outputId: pkt.outputId, packetId: pkt.packetId, revisionId: pkt.revisionId,
+            projectRoot: proj.path, actionId: "act.zeroCountBlocker"
+        ))
+        #expect(!zeroCountApprove.ok && zeroCountApprove.code == "conflict")
 
         // P0-B: sealing a passing revision stays immutable even after a subsequent live FAIL inspect.
         let approved = engine.run(ReviewV2Request(
@@ -364,5 +383,11 @@ struct TrustP0DaemonRegressionTests {
             projectRoot: proj.path, actionHook: "render", actionId: "act.variants"
         ))
         #expect(!tamperedBundle.ok && tamperedBundle.code == "conflict")
+        // Bundle approval MUST also reject live blocking inspection via CAS-staged bundle.
+        let bundleBlockedApprove = engine.run(ReviewV2Request(
+            op: .approve, outputId: bundlePkt.outputId, packetId: bundlePkt.packetId, revisionId: bundlePkt.revisionId,
+            projectRoot: proj.path, actionId: "act.verify"
+        ))
+        #expect(!bundleBlockedApprove.ok && bundleBlockedApprove.code == "conflict")
     }
 }
