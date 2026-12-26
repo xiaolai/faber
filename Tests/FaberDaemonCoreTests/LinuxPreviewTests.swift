@@ -511,4 +511,55 @@ struct LinuxPreviewTests {
             spec.executable.contains("limactl") || spec.arguments.contains { $0.contains("limactl") }
         })
     }
+
+    @Test("bare_metal_ssh target.set with viewport + theme navigates and records viewport in unverifiedSettings")
+    func bareMetalSSHTargetSetAllowsViewportAsUnverified() throws {
+        let root = URL(fileURLWithPath: "/tmp/faber-bm-vp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        final class RecordingExecutor: RuntimeCommandExecutor {
+            let specs = Mutex<[RuntimeCommandSpec]>([])
+            private static let onePixelPNG = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==") ?? Data()
+            private static let minimalAXJSON = #"{"controlType":"frame","name":"Vault","automationId":"vault","bounds":{"x":0,"y":0,"width":1280,"height":840},"isEnabled":true,"hasKeyboardFocus":false,"isOffscreen":false,"children":[]}"#
+            func execute(_ spec: RuntimeCommandSpec) throws -> RuntimeCommandOutput {
+                specs.withLock { $0.append(spec) }
+                let cmd = spec.displayString
+                if cmd.contains("grim") { return RuntimeCommandOutput(exitCode: 0, stdout: Self.onePixelPNG, stderr: Data()) }
+                if cmd.contains("pyatspi") || cmd.contains("Atspi") || cmd.contains("python3") {
+                    return RuntimeCommandOutput(exitCode: 0, stdoutString: Self.minimalAXJSON)
+                }
+                return RuntimeCommandOutput(exitCode: 0, stdoutString: "")
+            }
+        }
+        let paths = DaemonPaths(rootURL: root)
+        try FileManager.default.createDirectory(at: paths.machinesConfigURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+        {"schemaVersion":1,"machines":[{"id":"hp","name":"hp","kind":"lan_ssh","platforms":["linux"],"host":"linux-host.example","transport":"ssh","warmHelperInstalled":false,"linuxRemoteKind":"bare_metal_ssh","enabled":true}],"platforms":{"linux":{"activeMode":"lan_ssh","selectedMachineId":"hp"}}}
+        """.utf8).write(to: paths.machinesConfigURL)
+        let manifestURL = root.appendingPathComponent("faber.yaml")
+        try """
+        version: 1
+        project: {id: claviger, name: Claviger}
+        routes: {vault: {title: Vault, linux: {open: "claviger://route/vault"}}}
+        targets: {linux: {platform: linux, desktop: gnome, app: target/release/claviger, sourcePaths: [src], build: {on: target, argv: [cargo, build], timeoutMs: 300000}}}
+        """.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        let recorder = RecordingExecutor()
+        let runtime = RuntimeSessions(paths: paths, windows: LocalVMManager(executor: recorder, vmRootDirectory: root))
+        let router = try DaemonRouter(paths: paths, runtime: runtime, governor: ResourceGovernor(physicalRAM: 64 << 30, capacity: { _ in 100 << 30 }))
+        guard case .object(let started) = try router.handle("session.start", .object(["targetId": .string("linux"), "platform": .string("linux"), "posture": .string("desktop"), "manifestPath": .string(manifestURL.path)])),
+              case .string(let sid) = started["session"] else {
+            Issue.record("Expected session.start object reply")
+            return
+        }
+        defer { _ = try? router.handle("session.stop", .object(["session": .string(sid)])) }
+
+        let setReply = try router.handle("target.set", .object(["session": .string(sid), "routeId": .string("vault"), "viewport": .array([.integer(1280), .integer(840)]), "theme": .string("light")]))
+        guard case .object(let obj) = setReply, case .object(let bySid) = obj["resultsBySession"], case .object(let res) = bySid[sid] else {
+            Issue.record("Expected target.set resultsBySession reply, got \(setReply)")
+            return
+        }
+        #expect(res["unverifiedSettings"] == .array([.string("viewport")]))
+        #expect(recorder.specs.withLock { $0 }.contains { $0.displayString.contains("claviger://route/vault") })
+    }
 }

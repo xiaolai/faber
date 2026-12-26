@@ -640,9 +640,9 @@
     "sha256": "bd84ae0ccc5823d5018f12a86218b6056dc7cd0685ec8607481911aa5e9dcca8"
   },
   "Sources/FaberDaemonCore/RuntimeSessions.swift": {
-    "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218). Resolve manifestPath via explicit -> session -> workbench -> cwd fallback (target-scoped) and deduplicate web fixture query params (#3232).",
+    "reason": "Session binding and W3C act adapter; adds webGuest lookup, supports targeted W3C type/key, bounded swipe, and bounded wait, rejects local bare-metal SSH override, and canonicalizes physical mobile selectors (#3169/#3218). Resolve manifestPath via explicit -> session -> workbench -> cwd fallback (target-scoped) and deduplicate web fixture query params (#3232). Allow bare_metal_ssh remote Linux target.set viewport as unverified (#3253).",
     "role": "adapter",
-    "sha256": "12a0089dfba15ca70b224ac9f7335b536470e0482f6ae091e14893b718632838"
+    "sha256": "2a0a6dc7c9b5c61021eb9631b971296f090763e6f89db0017fd054db0c29be70"
   },
   "Sources/FaberDaemonCore/SQLiteLedger.swift": {
     "reason": "Converts SQLite rows to records, performs native serialization and dispatch, and restores the memory mirror after transaction failure. Rust owns statement plans, transactions, journal recovery, pin freshness and capability reuse.",

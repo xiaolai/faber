@@ -955,7 +955,7 @@ struct RuntimeSessions: SessionRuntime {
             throw JSONRPCError.offline("Missing live session")
         }
         // A fixture query parameter alone proves neither seeding nor readiness.
-        let unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
+        var unverified = ["contrast", "textScale", "locale", "fixture"].filter { values[$0] != nil }
 
         let isRemoteLinux = platform == .linux && (LinuxLiveAdapter.isBareMetalSSH(metadata: live.metadata) || (live.host != "local" && isBareMetalSSHLinux()))
         let preview = (platform == .linux && !isRemoteLinux) ? try LinuxPreview(path: session.manifestPath,
@@ -963,8 +963,11 @@ struct RuntimeSessions: SessionRuntime {
         let valid = preview != nil
             ? (change.posture == nil || change.posture == .desktop) && change.fixture == nil
                 && ["system", "light", "dark"].contains(change.theme ?? "system")
-            : change.viewport == nil && values["_rebuildLinux"] == nil
+            : (isRemoteLinux || change.viewport == nil) && values["_rebuildLinux"] == nil
                 && (change.theme == nil || change.theme.flatMap(LiveTheme.init(rawValue:)) != nil)
+        if isRemoteLinux && change.viewport != nil && !unverified.contains("viewport") {
+            unverified.append("viewport")
+        }
         let lane = AdapterWorkflow.targetLane(
             linux: preview != nil, web: platform == .web, valid: valid,
             route: change.routeId != nil || change.theme != nil || change.fixture != nil
