@@ -122,7 +122,8 @@ struct FaberApp: App {
             openProjectImporter: { uiCraft.requestOpenProjectImporter() },
             activateHostLens: { lensID in uiCraft.selectLensID(lensID) },
             switchToWorkbenchMode: { uiCraft.selectWorkspaceID("workbench") },
-            activeLensID: { uiCraft.activeLensID }
+            activeLensID: { uiCraft.activeLensID },
+            activeWorkspaceID: { uiCraft.activeWorkspaceID }
         )
     }
 

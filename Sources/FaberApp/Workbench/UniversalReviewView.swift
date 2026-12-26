@@ -103,21 +103,44 @@ final class UniversalReviewModel {
     }
 
     private static func loadSourcePaths(from url: URL) -> [String: String] {
-        guard let data = try? Data(contentsOf: url),
-              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
-            return [:]
-        }
-        return decoded
+        let store = AtomicLockedJSONStore<[String: String]>(
+            fileURL: url,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+        return (try? store.withLock(exclusive: false) {
+            guard let data = try store.readDataUnlocked() else { return [:] }
+            return try JSONDecoder().decode([String: String].self, from: data)
+        }) ?? [:]
     }
 
-    private func persistSourcePaths() {
-        let fm = FileManager.default
-        let dir = sourcePathsStoreURL.deletingLastPathComponent()
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        guard let data = try? encoder.encode(sourcePathsByOutputId) else { return }
-        try? data.write(to: sourcePathsStoreURL, options: .atomic)
+    private func persistSourcePath(outputId: String, path: String) {
+        let store = AtomicLockedJSONStore<[String: String]>(
+            fileURL: sourcePathsStoreURL,
+            mode: 0o600,
+            directoryMode: 0o700,
+            withoutEscapingSlashes: true
+        )
+        do {
+            let merged: [String: String] = try store.withLock(exclusive: true) {
+                var current: [String: String]
+                if let data = try store.readDataUnlocked() {
+                    current = try JSONDecoder().decode([String: String].self, from: data)
+                } else {
+                    current = [:]
+                }
+                current[outputId] = path
+                try store.writeUnlocked(current)
+                return current
+            }
+            sourcePathsByOutputId = merged
+        } catch {
+            sourcePathsByOutputId[outputId] = path
+            let formatted = Self.formatError(error)
+            lastError = "Could not persist source path mapping: \(formatted)"
+            setBanner("Opened locally, but failed to persist source path mapping: \(formatted)", isError: true)
+        }
     }
 
     var activePacket: ReviewPacketV2? {
@@ -256,8 +279,7 @@ final class UniversalReviewModel {
                 setBanner(receipt.message.isEmpty ? "Failed to open \(url.lastPathComponent)." : receipt.message, isError: true)
                 return
             }
-            sourcePathsByOutputId[packet.outputId] = url.path
-            persistSourcePaths()
+            persistSourcePath(outputId: packet.outputId, path: url.path)
             selectedPacketId = packet.packetId
             activeView = receipt.view
             if let idx = packets.firstIndex(where: { $0.packetId == packet.packetId }) {

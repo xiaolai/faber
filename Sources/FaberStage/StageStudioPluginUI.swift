@@ -148,7 +148,10 @@ public final class StageStudioViewModel {
             return false
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(exported.source, forType: .string)
+        guard NSPasteboard.general.setString(exported.source, forType: .string) else {
+            statusNote = "Failed to copy SwiftUI code to clipboard"
+            return false
+        }
         statusNote = "Copied SwiftUI code to clipboard"
         return true
     }
@@ -403,8 +406,13 @@ private struct StageStudioHeaderBar: View {
             allowedContentTypes: [.json],
             allowsMultipleSelection: false
         ) { result in
-            if case .success(let urls) = result, let url = urls.first {
-                viewModel.openMockDocument(from: url)
+            switch result {
+            case .success(let urls):
+                if let url = urls.first {
+                    viewModel.openMockDocument(from: url)
+                }
+            case .failure(let error):
+                viewModel.statusNote = "Failed to open mock JSON: \(error.localizedDescription)"
             }
         }
     }
@@ -416,7 +424,11 @@ private struct StageStudioHeaderBar: View {
         panel.allowedContentTypes = [.swiftSource]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
-        _ = try? viewModel.exportSwiftUIToFile(destination)
+        do {
+            try viewModel.exportSwiftUIToFile(destination)
+        } catch {
+            viewModel.statusNote = "Export failed: \(error.localizedDescription)"
+        }
     }
 }
 

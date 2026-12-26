@@ -500,28 +500,26 @@ struct AppDaemonBridge: AppDaemonBridgeProtocol, Sendable {
 
     func snapshotTarget(session: String) async throws -> Bool {
         let value = try await call(method: "target.snapshot", params: .object(["session": .string(session)]), timeout: 180)
-        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
-        return true
+        guard case .object(let obj) = value, case .bool(let ok) = obj["ok"] else { return false }
+        return ok
     }
 
     func restoreTarget(session: String) async throws -> Bool {
         let value = try await call(method: "target.restore", params: .object(["session": .string(session)]), timeout: 180)
-        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
-        return true
+        guard case .object(let obj) = value, case .bool(let ok) = obj["ok"] else { return false }
+        return ok
     }
 
     func suspendTarget(session: String) async throws -> Bool {
         let value = try await call(method: "target.suspend", params: .object(["session": .string(session)]), timeout: 180)
-        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] { return ok }
-        return true
+        guard case .object(let obj) = value, case .bool(let ok) = obj["ok"] else { return false }
+        return ok
     }
 
     func resumeSession(session: String) async throws -> Bool {
         let value = try await call(method: "target.resume", params: .object(["session": .string(session)]), timeout: 180)
-        if case .object(let obj) = value, case .bool(let ok) = obj["ok"] {
-            return ok
-        }
-        return true
+        guard case .object(let obj) = value, case .bool(let ok) = obj["ok"] else { return false }
+        return ok
     }
 
     func design(_ request: DesignRequest) async throws -> DesignReceipt {

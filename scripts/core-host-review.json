@@ -2,7 +2,7 @@
   "Sources/FaberApp/FaberApp.swift": {
     "reason": "SwiftUI scenes, lifecycle bindings, own-bundle UserDefaults guard and observable workspace navigation state, comparison file importer and layer reorder shortcuts.",
     "role": "presentation",
-    "sha256": "d88e5fb4cc0550efe272845b58ef5d55291022b50c6ae5ce99a0f9cc3d85de20"
+    "sha256": "1448b1b5bff0dcb5e5c28eb812066d90849bd8c2626320cb5a7d5bd52990b892"
   },
   "Sources/FaberApp/PluginBootstrap.swift": {
     "reason": "Sole compile-time Tier-2 plugin bootstrapper registering FaberPluginIconStudio into FaberPluginUIRegistry.",
@@ -32,7 +32,7 @@
   "Sources/FaberApp/Workbench/UniversalReviewView.swift": {
     "reason": "Pure SwiftUI Tier-1 review-view.v1 renderer for all 7 blades, anchor composer, dry-run patch preview, scar sheet, and Mochie chip export.",
     "role": "presentation",
-    "sha256": "fffd48845d171cbf25977adc954bad3524dcffd5fd06b0e005f5639ddcf72bba"
+    "sha256": "2731ac124e071d176a445e9fcdeb98edf173621fac77342ed9728369f51a0f10"
   },
   "Sources/FaberCLI/CLIHelp.swift": {
     "reason": "Command syntax, action names, and examples for CLI users including faber design, faber stage, and faber screen-sharing (#3096, #3103); Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
@@ -727,7 +727,7 @@
   "Sources/FaberPluginHostUI/FaberPluginUI.swift": {
     "reason": "Tier-2 compile-time SwiftUI FaberPluginUI mounting protocol, host callbacks, command slots, and FaberPluginUIRegistry.",
     "role": "contract",
-    "sha256": "fa40f5337e612bebccac9dc05c10303c830c7bb37f7d3441741b6c49ffd8dceb"
+    "sha256": "41640c328d61c4cba570d12748b79fa606fc12e5d3b573f073170c3c71668ba8"
   },
   "Sources/FaberPluginHostUI/FaberWorkbenchHostBridge.swift": {
     "reason": "Narrow host/plugin protocol decoupling FaberApp shell, Settings, and UniversalReviewView from FaberPluginUICraft and LiveWall.",
@@ -917,7 +917,7 @@
   "Sources/FaberPluginIconStudio/IconStudioPluginUI.swift": {
     "reason": "Tier-2 SwiftUI FaberPluginUI mounting adapter for Icon Studio sidebar, stage, inspector, dialogs, commands, and fixture config.",
     "role": "presentation",
-    "sha256": "f20ad17d295fcaab118cef0d304cfc2b9577abced05065922d109e7e0edfc8c9"
+    "sha256": "84b43d729df8cd0a1477c839bfc4feb61d81f0ac693b16816016fe28209e4384"
   },
   "Sources/FaberPluginIconStudio/UI/BackgroundFillPalette.swift": {
     "reason": "SwiftUI color conversion and swatches. Rust matches presets, colors and gradients.",
@@ -1067,7 +1067,7 @@
   "Sources/FaberPluginUICraft/LiveWall/AppDaemonBridge.swift": {
     "reason": "Sends typed overlay operations to the existing daemon; detaches media stream before session.stop (#3213).",
     "role": "transport",
-    "sha256": "1617011e7e67fadf31752642e122990e652d67815b37f15e182d1cfa52c3d174"
+    "sha256": "ea8469e934f79c1c055559d532f0b2c6e2318f4e60fe7b28cf6523a8b3cdf99d"
   },
   "Sources/FaberPluginUICraft/LiveWall/LiveSurfaceCoordinateMapper.swift": {
     "reason": "Aspect fit and native pixels for the displayed surface.",
@@ -1137,7 +1137,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorModel.swift": {
     "reason": "Doctor UI model keeping fast checks safe during live faberd lock (#3182).",
     "role": "presentation",
-    "sha256": "e3ca0f357388dbde4f8714e009e4163189019f4aa987b8c9cf60ae835ecf7538"
+    "sha256": "61b7a7d47d1364fb091aa74eedac75328efc73f8bde6178feef0aca00f84aeef"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorSheetView.swift": {
     "reason": "Unified 5-tab Health & Doctor native macOS sheet matching faber doctor layers 1:1.",
@@ -1147,7 +1147,7 @@
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsPrimary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 1-3 including Physical Device mode, Scan Phones, and Linux/Web remote kind selectors (#3074).",
     "role": "presentation",
-    "sha256": "4503b331c733245c233a9fb40011a8930ea448969be34ff49fa22fe597fbcf3b"
+    "sha256": "5bbb25609f55fbefbd525f72295db850eb8a70ab71eefa04df2cd0a9005fd6d1"
   },
   "Sources/FaberPluginUICraft/Onboarding/HealthDoctorTabsSecondary.swift": {
     "reason": "Pure SwiftUI views for Health & Doctor tabs 4-5 (Optional AI Providers with Keychain opt-in, Project & Errors with side-by-side YAML repair diff).",
@@ -1242,7 +1242,7 @@
   "Sources/FaberPluginUICraft/Workbench/ReviewStageView.swift": {
     "reason": "Delegates formal evidence status to ReviewEvidenceAvailability and renders diff images, badges and overlays.",
     "role": "presentation",
-    "sha256": "d34bef3ec1bd24f1c8f506d58cab0a008b5c8188d10c0ced1e2a8a2fe81e673a"
+    "sha256": "18fdf1f2611e986b3d1bef3d9a6659ee0806d6448d42fc3e84f4d539efa69156"
   },
   "Sources/FaberPluginUICraft/Workbench/ScreenSharingSheet.swift": {
     "reason": "Presents saved LAN machine picker, VNC/RDP selector, SSH tunnel toggle with sshPort/proxyJump forwarding, tunneled RDP fallback probe, non-fatal post-connect Keychain save warning, and shared ScreenSharing.isLocalHost check (#3096, #3117).",
@@ -1252,7 +1252,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchDaemonCoordinator.swift": {
     "reason": "Strict manifestPath scoping, foreign-project session tracking, filmstrip auto-subscription skipping suspended sessions, continue in stopAllForeignSessions, media error precedence, and daemon-side Bug G mismatch guard (#3213/#3219).",
     "role": "adapter",
-    "sha256": "7803b472bd22930a12802a49cb5d7941c2b68f3f3a4a59158438ae49226d7c8f"
+    "sha256": "c331480b9f3a2bf70d0a2a04b4c0d16bc8561b5c4e03c621c95599c356fc5944"
   },
   "Sources/FaberPluginUICraft/Workbench/WorkbenchManifestStore.swift": {
     "reason": "Loads manifests and clears foreignProjectSessions on project switch (#3213).",
@@ -1282,7 +1282,7 @@
   "Sources/FaberPluginUICraft/Workbench/WorkbenchViewModel.swift": {
     "reason": "Single-source effectiveStatusWord, isRemoteTarget, isBareMetalLinuxTarget, and foreign-project banner summary (#3213).",
     "role": "presentation",
-    "sha256": "e2423041e793e56dcb007d4a08124900c0bc31056600f7314bd553d036f114cb"
+    "sha256": "e243b4496f70713675ccf5f825d00328a57e87885482f6593dfa694f062d10c7"
   },
   "Sources/FaberPortableCore/HostCapability.swift": {
     "reason": "Builds typed capability receipts and human diagnostics from the Rust operation catalog and offline probe verdict. Uses canonical faber target provision macos remediation wording.",
@@ -1802,7 +1802,7 @@
   "Sources/FaberRuntime/LiveWallStateStore.swift": {
     "reason": "Reads and atomically publishes live state using Rust binding, failure and recovery decisions.",
     "role": "adapter",
-    "sha256": "64a350701266edcf73b7a0039f7db15c8e656e03cead4dc753f99d17db125bcd"
+    "sha256": "841c955325f986141ae6f0a2c8d7d9376ba02f90da483ae69c153b8af753d802"
   },
   "Sources/FaberRuntime/LiveWorkflow.swift": {
     "reason": "next and accepted marshal phase, frame and action facts to existing Rust live workflow functions.",
@@ -2227,7 +2227,7 @@
   "Sources/FaberStage/StageStudioPluginUI.swift": {
     "reason": "Pure SwiftUI FaberPluginUI adapter mounting FaberStage inside FaberPluginUIRegistry with narrow FaberPluginHostActions and zero coupling to WorkbenchViewModel.",
     "role": "presentation",
-    "sha256": "696a77a480fbc785b9fe9fbd88a0884936372cc24042d7de992ce8cf40a32936"
+    "sha256": "aa8bb8d84bb742b73752c2a380b3ad921ef22ae0c5dd78647242f98a77477e31"
   },
   "conformance/__init__.py": {
     "reason": "Re-exports the registry and finding types.",

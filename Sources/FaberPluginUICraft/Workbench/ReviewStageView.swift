@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 /// Never wakes VMs. Clicking any cell opens Focus frozen on that capture with Diff active.
 struct ReviewStageView: View {
     @Bindable var viewModel: WorkbenchViewModel
+    @State private var isShowingCompareImporter = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: WorkbenchMetrics.spaceMD) {
@@ -70,7 +71,24 @@ struct ReviewStageView: View {
                     .foregroundStyle(.secondary)
             }
 
-            if let message = viewModel.reviewStatusMessage, !message.isEmpty {
+            if let err = viewModel.reviewError, !err.isEmpty {
+                HStack(spacing: WorkbenchMetrics.spaceXS) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 0)
+                    Button("Dismiss") {
+                        viewModel.reviewError = nil
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                }
+                .padding(.horizontal, WorkbenchMetrics.spaceMD)
+                .padding(.vertical, WorkbenchMetrics.spaceXS)
+                .background(Color.red.opacity(WorkbenchMetrics.errorFillOpacity), in: RoundedRectangle(cornerRadius: WorkbenchMetrics.radiusSM))
+            } else if let message = viewModel.reviewStatusMessage, !message.isEmpty {
                 HStack(spacing: WorkbenchMetrics.spaceXS) {
                     Text(message)
                         .font(.caption)
@@ -120,6 +138,24 @@ struct ReviewStageView: View {
         }
         .padding(WorkbenchMetrics.spaceLG)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fileImporter(
+            isPresented: $isShowingCompareImporter,
+            allowedContentTypes: [.png],
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard urls.count == 2 else {
+                    if !urls.isEmpty {
+                        viewModel.reviewError = "Select exactly two PNG files to compare."
+                    }
+                    return
+                }
+                Task { await viewModel.compareTwoPNGs(beforeURL: urls[0], afterURL: urls[1]) }
+            case .failure(let error):
+                viewModel.reviewError = FaberErrorCatalog.describe(error).summary
+            }
+        }
     }
 
     private func reviewCellCard(_ cell: ReviewScenarioCell) -> some View {
@@ -186,7 +222,7 @@ struct ReviewStageView: View {
                     }
                 }
                 let cardState = Self.evidenceState(for: cell)
-                if !cardState.isFormallyPassed && (cardState.hasReadableAfter || cardState.hasReadableBefore) {
+                if !cardState.isFormallyPassed && cardState.hasReadableAfter {
                     HStack {
                         Spacer(minLength: 0)
                         Button(cardState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
@@ -219,7 +255,7 @@ struct ReviewStageView: View {
                 viewModel.openReviewCellInDiff(cell.id)
             }
             let menuState = Self.evidenceState(for: cell)
-            if menuState.hasReadableAfter || menuState.hasReadableBefore {
+            if menuState.hasReadableAfter {
                 Button(menuState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
                     _ = viewModel.saveReviewCellBaseline(cell.id)
                 }
@@ -287,21 +323,7 @@ struct ReviewStageView: View {
     }
 
     private func presentComparePNGsPanel() {
-        let panel = NSOpenPanel()
-        panel.title = "Select Two PNGs to Compare (Baseline, then Candidate)"
-        panel.prompt = "Compare"
-        panel.allowedContentTypes = [.png]
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK, panel.urls.count == 2 else {
-            if panel.urls.count != 0 && panel.urls.count != 2 {
-                viewModel.reviewStatusMessage = "Select exactly two PNG files to compare."
-            }
-            return
-        }
-        let sorted = panel.urls
-        Task { await viewModel.compareTwoPNGs(beforeURL: sorted[0], afterURL: sorted[1]) }
+        isShowingCompareImporter = true
     }
 
     private func loadPreviewImage(cell: ReviewScenarioCell) -> NSImage? {
@@ -419,7 +441,7 @@ struct ReviewDiffOverlay: View {
                         .foregroundStyle(evidenceState.isFormallyPassed ? Color.green : Color.red)
                 }
 
-                if evidenceState.hasReadableAfter || evidenceState.hasReadableBefore {
+                if evidenceState.hasReadableAfter {
                     Button(evidenceState.isIncomparable ? "Save as Baseline" : "Promote Candidate") {
                         _ = viewModel.saveReviewCellBaseline(cell.id)
                     }

@@ -226,7 +226,12 @@ public final class IconStudioPluginUI: FaberPluginUI {
 
     public func makeCommandSections(host: FaberPluginHostActions) -> [FaberPluginCommandSection] {
         let vm = viewModel
-        let inIconLens = (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID
+        func isIconLensActive() -> Bool {
+            let workspaceOK = (host.activeWorkspaceID() ?? "workbench") == "workbench"
+            let lensOK = (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID
+            return workspaceOK && lensOK
+        }
+        let inIconLens = isIconLensActive()
         return [
             FaberPluginCommandSection(
                 id: "faber.icon-asset.file",
@@ -240,7 +245,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: .command,
                         isDisabled: !inIconLens
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.isImportingForeground = true
                     },
                     FaberPluginCommandItem(
@@ -250,7 +255,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: [.command, .shift],
                         isDisabled: !inIconLens
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.isSamplingBackground = true
                     },
                     FaberPluginCommandItem(
@@ -260,7 +265,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: .command,
                         isDisabled: !inIconLens
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.isShowingExportSheet = true
                     },
                 ]
@@ -277,7 +282,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: .command,
                         isDisabled: !inIconLens
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.contextMode = .compare
                     },
                     FaberPluginCommandItem(
@@ -287,7 +292,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: [.command, .option],
                         isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.moveSelectedLayer(by: -1, undoManager: vm.activeUndoManager)
                     },
                     FaberPluginCommandItem(
@@ -297,7 +302,7 @@ public final class IconStudioPluginUI: FaberPluginUI {
                         shortcutModifiers: [.command, .option],
                         isDisabled: !inIconLens || vm.project.foregroundLayers.count < 2 || vm.selectedLayerID == nil
                     ) {
-                        guard (host.activeLensID() ?? IconStudioPlugin.lensID) == IconStudioPlugin.lensID else { return }
+                        guard isIconLensActive() else { return }
                         vm.moveSelectedLayer(by: 1, undoManager: vm.activeUndoManager)
                     },
                     .divider(id: "icon-grid-divider"),

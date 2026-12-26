@@ -1155,21 +1155,25 @@ extension WorkbenchViewModel {
     }
 
     func suspendTarget(_ targetId: String) async {
-        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
-              let sessionId = targets[idx].sessionId,
-              !targets[idx].isBusy else { return }
-        let title = targets[idx].displayTitle
+        guard let initialIdx = targets.firstIndex(where: { $0.id == targetId }),
+              let sessionId = targets[initialIdx].sessionId,
+              !targets[initialIdx].isBusy else { return }
+        let context = projectContext
+        let title = targets[initialIdx].displayTitle
         do {
             let ok = try await daemonClient.suspendTarget(session: sessionId)
+            guard context == projectContext,
+                  let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             if ok {
-                targets[idx].isAsleep = true
-                targets[idx].statusWord = .asleep
+                targets[updatedIdx].isAsleep = true
+                targets[updatedIdx].statusWord = .asleep
                 syncHealthLiveContext()
             } else {
                 daemonError = "Suspend failed for \(title)."
             }
             recordLedgerEntry(kind: "target.suspend", verdict: ok ? "OK" : "FAIL", detail: title)
         } catch {
+            guard context == projectContext else { return }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
             recordLedgerEntry(kind: "target.suspend", verdict: "ERROR", detail: "\(title): \(msg)")
@@ -1177,22 +1181,35 @@ extension WorkbenchViewModel {
     }
 
     func resumeTarget(_ targetId: String) async {
-        guard let idx = targets.firstIndex(where: { $0.id == targetId }),
-              let sessionId = targets[idx].sessionId,
-              !targets[idx].isBusy else { return }
-        let title = targets[idx].displayTitle
+        guard let initialIdx = targets.firstIndex(where: { $0.id == targetId }),
+              let sessionId = targets[initialIdx].sessionId,
+              !targets[initialIdx].isBusy else { return }
+        let context = projectContext
+        let title = targets[initialIdx].displayTitle
         do {
             let ok = try await daemonClient.resumeSession(session: sessionId)
+            guard context == projectContext,
+                  let updatedIdx = targets.firstIndex(where: { $0.id == targetId && $0.sessionId == sessionId }) else { return }
             if ok {
-                targets[idx].isAsleep = false
-                applyFrameStatus(at: idx)
+                targets[updatedIdx].isAsleep = false
+                // Force fresh media subscription after resume because daemon suspension terminates prior streams.
+                targets[updatedIdx].mediaTicket = nil
+                applyFrameStatus(at: updatedIdx)
                 syncHealthLiveContext()
                 await refreshSessionsFromDaemon(preservingErrors: true)
+                if context == projectContext,
+                   let live = targetState(id: targetId),
+                   live.sessionId == sessionId,
+                   !live.isAsleep,
+                   live.mediaTicket == nil {
+                    await subscribePreview(targetId: targetId, session: sessionId)
+                }
             } else {
                 daemonError = "Resume failed for \(title)."
             }
             recordLedgerEntry(kind: "target.resume", verdict: ok ? "OK" : "FAIL", detail: title)
         } catch {
+            guard context == projectContext else { return }
             let msg = FaberErrorCatalog.describe(error).summary
             daemonError = msg
             recordLedgerEntry(kind: "target.resume", verdict: "ERROR", detail: "\(title): \(msg)")
@@ -1221,6 +1238,7 @@ extension WorkbenchViewModel {
             activeDiffState = DiffComparisonState(cell: cell)
             reviewKeepsDiffInline = true
             activeLens = .review
+            reviewError = nil
             reviewStatusMessage = "Compared \(beforeURL.lastPathComponent) vs \(afterURL.lastPathComponent) (\(result.passed ? "PASS" : "DIFF"))."
             recordLedgerEntry(
                 kind: "diff.run",
@@ -1229,7 +1247,8 @@ extension WorkbenchViewModel {
             )
         } catch {
             let msg = FaberErrorCatalog.describe(error).summary
-            reviewStatusMessage = "PNG diff failed: \(msg)"
+            reviewStatusMessage = nil
+            reviewError = "PNG diff failed: \(msg)"
             recordLedgerEntry(kind: "diff.run", verdict: "ERROR", detail: msg)
         }
     }
@@ -1247,10 +1266,16 @@ extension WorkbenchViewModel {
                 designStatusError = describe.message
                 return
             }
+            // Query strictly by projectId (never pass runtime focusedTarget.sessionId, which belongs
+            // to a separate namespace from design_sessions and would hide active design leases).
+            guard let projectId = manifest?.project.id, !projectId.isEmpty else {
+                designStatusReceipt = nil
+                designStatusError = nil
+                return
+            }
             let statusReq = try DesignRequest(
                 op: .status,
-                projectId: manifest?.project.id,
-                session: focusedTarget?.sessionId
+                projectId: projectId
             )
             let status = try await daemonClient.design(statusReq)
             designStatusReceipt = status

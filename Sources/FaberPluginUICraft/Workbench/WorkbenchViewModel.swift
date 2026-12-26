@@ -246,6 +246,11 @@ final class WorkbenchViewModel {
     var reviewTargetFilter: String = ""
     var reviewScenarioFilter: String = ""
     var reviewStatusMessage: String?
+    var reviewError: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "workbench.reviewError", message: reviewError)
+        }
+    }
     var baselineStoreRootURL: URL?
     var activeDiffState: DiffComparisonState?
     /// When true, Review keeps the diff overlay inline instead of jumping to Focus.
@@ -257,7 +262,11 @@ final class WorkbenchViewModel {
     // MARK: - Design Contract v1 (Read-Only)
     var designDescribeReceipt: DesignReceipt?
     var designStatusReceipt: DesignReceipt?
-    var designStatusError: String?
+    var designStatusError: String? {
+        didSet {
+            errorStateStore?.mirrorGUIError(action: "workbench.designStatusError", message: designStatusError)
+        }
+    }
     var isLoadingDesignStatus: Bool = false
 
     var availableReviewTargets: [String] {
@@ -886,11 +895,12 @@ final class WorkbenchViewModel {
     func saveReviewCellBaseline(_ cellId: String) -> BaselineSaveReceipt? {
         guard let idx = reviewCells.firstIndex(where: { $0.id == cellId }) else { return nil }
         let cell = reviewCells[idx]
-        guard let sourcePath = [cell.afterImagePath, cell.beforeImagePath]
-            .compactMap({ $0 })
-            .first(where: { ReviewEvidenceAvailability.isReadableImage(at: $0) })
+        guard let sourcePath = cell.afterImagePath,
+              ReviewEvidenceAvailability.isReadableImage(at: sourcePath)
         else {
-            reviewStatusMessage = "No readable PNG available to save as baseline for \(cell.screenTitle)."
+            let msg = "No readable candidate PNG available to promote as baseline for \(cell.screenTitle)."
+            reviewStatusMessage = nil
+            reviewError = msg
             return nil
         }
 
@@ -905,6 +915,7 @@ final class WorkbenchViewModel {
                 theme: theme,
                 posture: posture
             )
+            // Saving a baseline never manufactures a formal A/B PASS; a fresh candidate must be compared.
             let updatedCell = ReviewScenarioCell(
                 id: cell.id,
                 targetId: cell.targetId,
@@ -914,23 +925,24 @@ final class WorkbenchViewModel {
                 scenarioName: cell.scenarioName,
                 appearance: cell.appearance,
                 beforeImagePath: receipt.baseline.imagePath,
-                afterImagePath: sourcePath,
+                afterImagePath: nil,
                 heatmapImagePath: nil,
-                passed: true,
-                ssim: 1.0,
+                passed: false,
+                ssim: nil,
                 observation: cell.observation,
                 findingTag: .none,
                 browserProduct: cell.browserProduct,
                 browserVersion: cell.browserVersion,
                 driverVersion: cell.driverVersion,
-                evidenceStatus: "PASS",
-                incomparableReason: nil
+                evidenceStatus: "BASELINE_SAVED",
+                incomparableReason: "Baseline updated from candidate — run matrix again to compare a fresh candidate."
             )
             reviewCells[idx] = updatedCell
             if activeDiffState?.cell.id == cellId {
                 activeDiffState?.cell = updatedCell
             }
-            reviewStatusMessage = "Saved baseline for \(cell.platform.displayTitle) · \(cell.screenTitle) (\(receipt.action))."
+            reviewError = nil
+            reviewStatusMessage = "Saved baseline for \(cell.platform.displayTitle) · \(cell.screenTitle) (\(receipt.action)). Run matrix again to verify a fresh candidate."
             recordLedgerEntry(
                 kind: "baseline.save",
                 verdict: "SAVED",
@@ -938,7 +950,9 @@ final class WorkbenchViewModel {
             )
             return receipt
         } catch {
-            reviewStatusMessage = "Failed to save baseline: \(FaberErrorCatalog.describe(error).summary)"
+            let msg = "Failed to save baseline: \(FaberErrorCatalog.describe(error).summary)"
+            reviewStatusMessage = nil
+            reviewError = msg
             return nil
         }
     }

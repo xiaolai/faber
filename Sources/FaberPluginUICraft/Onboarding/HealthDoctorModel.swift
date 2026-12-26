@@ -276,6 +276,7 @@ final class HealthDoctorModel {
     var environmentScan: EnvironmentScanReport?
     var dismissedBanner: Bool = false
     var allowHostWindow: Bool = false
+    @ObservationIgnored private var hostWindowRevokedThisSession: Bool = false
     var liveProjectURL: URL?
     var liveProjectReadyTargetCount: Int = 0
     var liveRunningTargetCount: Int = 0
@@ -501,6 +502,7 @@ final class HealthDoctorModel {
 
     /// Reverts macOS back to isolated VM mode for this session and clears any legacy persisted opt-in.
     func revertToIsolatedVM() {
+        hostWindowRevokedThisSession = true
         allowHostWindow = false
         if hasPersistedHostWindowMode {
             setPlatformMode(.macos, mode: .localVM)
@@ -1034,9 +1036,9 @@ final class HealthDoctorModel {
         machinesMigratedFrom = registry.migratedFrom
         syncDraftsFromDocument(registry.document)
         configuredRunners = registry.toRunnerProfileRegistry().profiles.filter { $0.value.transport == .ssh }
-        // Never auto-enable hostWindowOptIn from persisted machines.json across launches;
-        // explicit per-session opt-in or FABER_ALLOW_HOST_WINDOW=1 is required.
-        if ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1" {
+        // Never auto-enable hostWindowOptIn from persisted machines.json across launches,
+        // and honor explicit session revocation even when FABER_ALLOW_HOST_WINDOW=1 is set.
+        if !hostWindowRevokedThisSession && ProcessInfo.processInfo.environment["FABER_ALLOW_HOST_WINDOW"] == "1" {
             allowHostWindow = true
         }
         onMachinesChanged?()
@@ -1085,6 +1087,7 @@ final class HealthDoctorModel {
         do {
             // Host Window mode is strictly per-session and must never persist across launches.
             if platform == .macos && mode == .hostWindowOptIn {
+                hostWindowRevokedThisSession = false
                 allowHostWindow = true
                 statusMessage = "macOS switched to Host Window mode for this session only (reverts to Isolated VM on relaunch)."
                 onMachinesChanged?()

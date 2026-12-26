@@ -37,6 +37,7 @@ public struct FaberPluginHostActions {
     public var activateHostLens: (_ lensID: String) -> Void
     public var switchToWorkbenchMode: () -> Void
     public var activeLensID: () -> String?
+    public var activeWorkspaceID: () -> String?
 
     public init(
         projectDisplayName: @escaping () -> String,
@@ -46,7 +47,8 @@ public struct FaberPluginHostActions {
         openProjectImporter: @escaping () -> Void,
         activateHostLens: @escaping (_ lensID: String) -> Void,
         switchToWorkbenchMode: @escaping () -> Void,
-        activeLensID: @escaping () -> String? = { nil }
+        activeLensID: @escaping () -> String? = { nil },
+        activeWorkspaceID: @escaping () -> String? = { nil }
     ) {
         self.projectDisplayName = projectDisplayName
         self.projectURL = projectURL
@@ -56,6 +58,7 @@ public struct FaberPluginHostActions {
         self.activateHostLens = activateHostLens
         self.switchToWorkbenchMode = switchToWorkbenchMode
         self.activeLensID = activeLensID
+        self.activeWorkspaceID = activeWorkspaceID
     }
 }
 

@@ -1,4 +1,3 @@
-import AppKit
 import FaberProtocol
 import FaberRuntime
 import SwiftUI
@@ -331,17 +330,6 @@ struct HealthDaemonTabView: View {
             in: RoundedRectangle(cornerRadius: HealthDoctorMetrics.radiusSM, style: .continuous)
         )
     }
-
-    private func presentImageImporter(for platform: FaberPlatform) {
-        let panel = NSOpenPanel()
-        panel.title = "Import \(platform.displayTitle) Runtime Image"
-        panel.prompt = "Import"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await healthModel.importImage(for: platform, path: url.path) }
-    }
 }
 
 // MARK: - Tab 2: Machines, Local VMs & Provisioning (Layer 2)
@@ -349,6 +337,7 @@ struct HealthDaemonTabView: View {
 struct HealthLocalVMsTabView: View {
     @Bindable var healthModel: HealthDoctorModel
     let projectDir: String?
+    @State private var importImagePlatform: FaberPlatform?
 
     private var orderedPlatforms: [FaberPlatform] {
         [.macos, .windows, .linux, .ios, .android, .harmony, .web]
@@ -393,6 +382,24 @@ struct HealthLocalVMsTabView: View {
                 }
             }
             .padding(HealthDoctorMetrics.spaceXL)
+        }
+        .fileImporter(
+            isPresented: Binding(
+                get: { importImagePlatform != nil },
+                set: { if !$0 { importImagePlatform = nil } }
+            ),
+            allowedContentTypes: [.item, .folder],
+            allowsMultipleSelection: false
+        ) { result in
+            guard let platform = importImagePlatform else { return }
+            importImagePlatform = nil
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                Task { await healthModel.importImage(for: platform, path: url.path) }
+            case .failure(let error):
+                healthModel.errorMessage = FaberErrorCatalog.describe(error, platform: platform).summary
+            }
         }
     }
 
@@ -945,14 +952,7 @@ struct HealthLocalVMsTabView: View {
     }
 
     private func presentImageImporter(for platform: FaberPlatform) {
-        let panel = NSOpenPanel()
-        panel.title = "Import \(platform.displayTitle) Runtime Image"
-        panel.prompt = "Import"
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task { await healthModel.importImage(for: platform, path: url.path) }
+        importImagePlatform = platform
     }
 }
 

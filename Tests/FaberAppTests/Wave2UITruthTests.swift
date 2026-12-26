@@ -92,8 +92,9 @@ struct Wave2UITruthTests {
         var suspendCalls: [String] = []
         var resumeCalls: [String] = []
         var diffCalls: [(String, String)] = []
-        var designCalls: [DesignOp] = []
+        var designRequests: [DesignRequest] = []
         var reviewV2Calls: [ReviewV2Request] = []
+        var subscribeCalls: [String] = []
 
         func health() async throws -> DaemonHealthStatus {
             if let healthError { throw healthError }
@@ -144,7 +145,8 @@ struct Wave2UITruthTests {
             session: String, codecPref: String, maxFps: Int,
             disconnected: @escaping @MainActor @Sendable (String) -> Void
         ) async throws -> MediaSubscribeReceipt {
-            MediaSubscribeReceipt(streamToken: "tok", generation: 1)
+            subscribeCalls.append(session)
+            return MediaSubscribeReceipt(streamToken: "tok", generation: 1)
         }
         func addPin(
             projectId: String, session: String, targetId: String, platform: FaberPlatform,
@@ -156,7 +158,7 @@ struct Wave2UITruthTests {
         func verifyPin(pinId: String) async throws -> PinRecord? { nil }
         func resolvePin(pinId: String) async throws -> PinRecord? { nil }
         func design(_ request: DesignRequest) async throws -> DesignReceipt {
-            designCalls.append(request.op)
+            designRequests.append(request)
             if request.op == .describe {
                 return DesignReceipt(
                     op: .describe,
@@ -169,6 +171,7 @@ struct Wave2UITruthTests {
                 op: .status,
                 status: "ok",
                 session: request.session,
+                projectId: request.projectId,
                 ownerId: "agent-1",
                 writerId: "writer-1",
                 epoch: 3,
@@ -360,9 +363,32 @@ struct Wave2UITruthTests {
         #expect(receipt.ok == true)
         #expect(FileManager.default.fileExists(atPath: receipt.baseline.imagePath))
         let updated = try #require(vm.reviewCells.first { $0.id == "cell-web" })
-        #expect(updated.passed == true)
-        #expect(updated.evidenceStatus == "PASS")
+        // Saving a baseline must never fabricate a formal A/B PASS or SSIM 1.0.
+        #expect(updated.passed == false)
+        #expect(updated.ssim == nil)
+        #expect(updated.afterImagePath == nil)
+        #expect(updated.evidenceStatus == "BASELINE_SAVED")
         #expect(updated.beforeImagePath == receipt.baseline.imagePath)
+
+        // Baseline-only cell (no candidate afterImagePath) must be rejected cleanly.
+        let baselineOnlyID = "cell-baseline-only"
+        vm.reviewCells.append(
+            ReviewScenarioCell(
+                id: baselineOnlyID,
+                targetId: "web",
+                platform: .web,
+                screenId: "about",
+                screenTitle: "About",
+                scenarioName: "Typical",
+                appearance: .light,
+                beforeImagePath: receipt.baseline.imagePath,
+                afterImagePath: nil,
+                passed: false,
+                evidenceStatus: "INCOMPARABLE"
+            )
+        )
+        #expect(vm.saveReviewCellBaseline(baselineOnlyID) == nil)
+        #expect(vm.reviewError != nil)
     }
 
     @Test("UniversalReviewModel promoteScar sends apply=true and persists sourcePathsByOutputId")
@@ -378,8 +404,18 @@ struct Wave2UITruthTests {
             sourcePathsStoreURL: storeURL,
             errorStateStore: nil
         )
+        let modelConcurrent = UniversalReviewModel(
+            transport: bridge,
+            projectRootURL: dir,
+            sourcePathsStoreURL: storeURL,
+            errorStateStore: nil
+        )
         await model1.openArtifact(at: dir.appendingPathComponent("notes.md"))
         #expect(model1.sourcePathsByOutputId["out-1"] == dir.appendingPathComponent("notes.md").path)
+
+        // Concurrent save from a second pre-initialized instance must merge rather than wipe out-1.
+        await modelConcurrent.openArtifact(at: dir.appendingPathComponent("other.md"))
+        #expect(modelConcurrent.sourcePathsByOutputId["out-1"] == dir.appendingPathComponent("other.md").path)
 
         await model1.promoteScar()
         let scarReq = try #require(bridge.reviewV2Calls.first { $0.op == .promoteScar })
@@ -392,7 +428,7 @@ struct Wave2UITruthTests {
             sourcePathsStoreURL: storeURL,
             errorStateStore: nil
         )
-        #expect(model2.sourcePathsByOutputId["out-1"] == dir.appendingPathComponent("notes.md").path)
+        #expect(model2.sourcePathsByOutputId["out-1"] == dir.appendingPathComponent("other.md").path)
     }
 
     @Test("hostWindowOptIn is never sticky across launches and revertToIsolatedVM cleans legacy config")
@@ -498,6 +534,7 @@ struct Wave2UITruthTests {
         )
         let macIdx = try #require(vm.targets.firstIndex(where: { $0.id == "macos" }))
         vm.targets[macIdx].sessionId = "sess-mac"
+        vm.targets[macIdx].mediaTicket = UUID()
 
         await vm.snapshotTarget("macos")
         await vm.restoreTarget("macos")
@@ -505,6 +542,7 @@ struct Wave2UITruthTests {
         #expect(vm.targets[macIdx].isAsleep == true)
         await vm.resumeTarget("macos")
         #expect(vm.targets[macIdx].isAsleep == false)
+        #expect(bridge.subscribeCalls.contains("sess-mac"))
 
         #expect(bridge.snapshotCalls == ["sess-mac"])
         #expect(bridge.restoreCalls == ["sess-mac"])
@@ -513,11 +551,16 @@ struct Wave2UITruthTests {
 
         await vm.compareTwoPNGs(beforeURL: beforePNG, afterURL: afterPNG)
         #expect(bridge.diffCalls.count == 1)
-        #expect(vm.activeDiffState != nil)
+        #expect(bridge.diffCalls[0].0 == beforePNG.path)
+        #expect(bridge.diffCalls[0].1 == afterPNG.path)
+        #expect(vm.activeDiffState?.cell.passed == false)
+        #expect(vm.activeDiffState?.cell.ssim == 0.88)
         #expect(vm.reviewKeepsDiffInline == true)
 
         await vm.refreshDesignContractStatus()
-        #expect(bridge.designCalls == [.describe, .status])
+        #expect(bridge.designRequests.map(\.op) == [.describe, .status])
+        #expect(bridge.designRequests[1].session == nil)
+        #expect(bridge.designRequests[1].projectId == "wave2-demo")
         #expect(vm.designDescribeReceipt?.profile == .macDesignEnabled)
         #expect(vm.designStatusReceipt?.ownerId == "agent-1")
     }
@@ -561,6 +604,11 @@ struct Wave2UITruthTests {
 
         review.lastError = "Artifact unavailable"
         #expect(store.loadIfExists()?.lastBannerError?.action == "universal-review.error")
+
+        // Clearing the newest GUI error must restore the previous unresolved GUI error.
+        review.lastError = nil
+        #expect(store.loadIfExists()?.lastBannerError?.source == "gui")
+        #expect(store.loadIfExists()?.lastBannerError?.action == "health-doctor.error")
 
         // Clearing an unrelated CLI error must not be clobbered.
         _ = try store.update { state in
@@ -624,6 +672,24 @@ struct Wave2UITruthTests {
         #expect(outsideItems.count == 5)
         #expect(outsideItems.allSatisfy { $0.isDisabled && $0.shortcutKey == nil })
 
+        // Switching to Design Atlas while activeLensID still remembers "icon" must also disable Icon shortcuts.
+        let atlasHost = FaberPluginHostActions(
+            projectDisplayName: { "Demo" },
+            projectURL: { nil },
+            primaryBundleIdentifier: { nil },
+            canReplaceReview: { true },
+            openProjectImporter: {},
+            activateHostLens: { _ in },
+            switchToWorkbenchMode: {},
+            activeLensID: { IconStudioPlugin.lensID },
+            activeWorkspaceID: { "designAtlas" }
+        )
+        let atlasItems = plugin.makeCommandSections(host: atlasHost)
+            .flatMap(\.items)
+            .filter { scopedIDs.contains($0.id) }
+        #expect(atlasItems.count == 5)
+        #expect(atlasItems.allSatisfy { $0.isDisabled && $0.shortcutKey == nil })
+
         let iconHost = FaberPluginHostActions(
             projectDisplayName: { "Demo" },
             projectURL: { nil },
@@ -632,7 +698,8 @@ struct Wave2UITruthTests {
             openProjectImporter: {},
             activateHostLens: { _ in },
             switchToWorkbenchMode: {},
-            activeLensID: { IconStudioPlugin.lensID }
+            activeLensID: { IconStudioPlugin.lensID },
+            activeWorkspaceID: { "workbench" }
         )
         let iconItems = plugin.makeCommandSections(host: iconHost)
             .flatMap(\.items)

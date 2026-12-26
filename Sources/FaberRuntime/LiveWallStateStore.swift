@@ -404,6 +404,7 @@ public struct LiveWallState: Codable, Equatable, Hashable, Sendable {
     public var lastActionMessage: String?
     public var lastErrorMessage: String?
     public var lastBannerError: LiveBannerError?
+    public var activeGUIErrors: [String: LiveBannerError]?
     public var errorHistory: [LiveErrorHistoryEntry]?
     public var pinnedIssues: [LivePinnedIssue]?
     public var runtimeCapabilities: [String: RuntimeCapability]?
@@ -947,39 +948,69 @@ public final class LiveWallStateStore: @unchecked Sendable {
     }
 
     /// Mirrors an active GUI error message into `live-wall-state.json` (or clears the matching GUI error).
-    /// Never overwrites CLI errors or unrelated GUI actions on clear.
-    public func mirrorGUIError(action: String, message: String?) {
+    /// Retains active GUI errors per action so clearing one action restores any other unresolved GUI error.
+    /// Never overwrites CLI errors.
+    @discardableResult
+    public func mirrorGUIError(action: String, message: String?) -> Bool {
         let trimmed = message?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmed, !trimmed.isEmpty {
-            if let existing = loadIfExists(),
-               let banner = existing.lastBannerError,
-               banner.source == "gui",
-               banner.action == action,
-               banner.message == trimmed {
-                return
-            }
-            _ = try? update { state in
-                state.recordError(
-                    platform: nil,
-                    source: "gui",
-                    action: action,
-                    message: trimmed,
-                    updateFrameError: false
-                )
-            }
-        } else {
-            guard let existing = loadIfExists(),
-                  let banner = existing.lastBannerError,
-                  banner.source == "gui",
-                  banner.action == action else {
-                return
-            }
-            _ = try? update { state in
-                if state.lastBannerError?.source == "gui", state.lastBannerError?.action == action {
-                    state.lastBannerError = nil
-                    state.lastErrorMessage = nil
+        do {
+            if let trimmed, !trimmed.isEmpty {
+                if let existing = loadIfExists(),
+                   existing.activeGUIErrors?[action]?.message == trimmed,
+                   existing.lastBannerError?.source == "gui",
+                   existing.lastBannerError?.action == action,
+                   existing.lastBannerError?.message == trimmed {
+                    return true
+                }
+                _ = try update { state in
+                    let now = ISO8601DateFormatter().string(from: Date())
+                    var guiErrors = state.activeGUIErrors ?? [:]
+                    guiErrors[action] = LiveBannerError(
+                        message: trimmed,
+                        platform: nil,
+                        source: "gui",
+                        action: action,
+                        timestamp: now
+                    )
+                    state.activeGUIErrors = guiErrors
+                    state.recordError(
+                        platform: nil,
+                        source: "gui",
+                        action: action,
+                        message: trimmed,
+                        updateFrameError: false,
+                        timestamp: now
+                    )
+                }
+            } else {
+                guard let existing = loadIfExists(),
+                      (existing.activeGUIErrors?[action] != nil
+                       || (existing.lastBannerError?.source == "gui" && existing.lastBannerError?.action == action)) else {
+                    return true
+                }
+                _ = try update { state in
+                    var guiErrors = state.activeGUIErrors ?? [:]
+                    guiErrors.removeValue(forKey: action)
+                    state.activeGUIErrors = guiErrors.isEmpty ? nil : guiErrors
+                    if state.lastBannerError?.source == "gui", state.lastBannerError?.action == action {
+                        if let historyMatch = (state.errorHistory ?? []).reversed().first(where: {
+                            $0.source == "gui" && guiErrors[$0.action] != nil
+                        }), let remaining = guiErrors[historyMatch.action] {
+                            state.lastBannerError = remaining
+                            state.lastErrorMessage = remaining.message
+                        } else if let remaining = guiErrors.values.sorted(by: { $0.timestamp > $1.timestamp }).first {
+                            state.lastBannerError = remaining
+                            state.lastErrorMessage = remaining.message
+                        } else {
+                            state.lastBannerError = nil
+                            state.lastErrorMessage = nil
+                        }
+                    }
                 }
             }
+            return true
+        } catch {
+            return false
         }
     }
 }
