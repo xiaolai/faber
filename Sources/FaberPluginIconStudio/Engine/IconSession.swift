@@ -29,7 +29,7 @@ public enum IconSession {
         }
     }
 
-    private static func referencedAssetNames(in project: IconProject) -> [String] {
+    static func referencedAssetNames(in project: IconProject) -> [String] {
         var names: [String] = []
         for layer in project.foregroundLayers {
             names.append(layer.assetPath)

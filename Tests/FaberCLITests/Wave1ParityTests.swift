@@ -411,6 +411,26 @@ struct Wave1ParityTests {
         )
         let exportedManifest = try String(contentsOf: outDir.appendingPathComponent("apple/AppIcon.icon/icon.json"), encoding: .utf8)
         #expect(!exportedManifest.contains("hero.png"))
+        #expect(!FileManager.default.fileExists(atPath: outDir.appendingPathComponent("apple/AppIcon.icon/Assets/hero.png").path))
+
+        // Hidden foreground named bg_editorial_paper.png must never collide with or leak into procedural background
+        let collisionLayer = ForegroundLayer(name: "HiddenBG", assetPath: "bg_editorial_paper.png", visible: false)
+        let collisionProject = IconProject(
+            name: "CollisionTest",
+            background: .proceduralMaterial(.editorialPaper),
+            foregroundLayers: [collisionLayer]
+        )
+        let collisionDir = dir.appendingPathComponent("export-collision", isDirectory: true)
+        try FileManager.default.createDirectory(at: collisionDir, withIntermediateDirectories: true)
+        _ = try IconExportWorkflow.export(
+            project: collisionProject,
+            assets: ["bg_editorial_paper.png": hiddenPNG],
+            targets: [.apple],
+            to: collisionDir,
+            requireCar: false
+        )
+        let exportedBG = try Data(contentsOf: collisionDir.appendingPathComponent("apple/AppIcon.icon/Assets/bg_editorial_paper.png"))
+        #expect(exportedBG != hiddenPNG)
 
         // Restoring visible: true omits key from JSON
         #expect(runEdit(#"{"op":"layer-state","id":"\#(layer.id.uuidString)","visible":true}"#).exitCode == 0)

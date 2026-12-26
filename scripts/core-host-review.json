@@ -827,7 +827,7 @@
   "Sources/FaberPluginIconStudio/Engine/IconExportWorkflow.swift": {
     "reason": "Native compiler, codec and filesystem effects dispatched by the Rust export plan; honor persisted visibility during export (#3257).",
     "role": "adapter",
-    "sha256": "69742643e5926ab878725fedd6d5173cca1ad0a7f914048b58d4ca6e29dabcf4"
+    "sha256": "a5f9518abba11130f01f797b79a306aa298a924932d1cde900866fecbba8fbe3"
   },
   "Sources/FaberPluginIconStudio/Engine/IconFixturePolicy.swift": {
     "reason": "Encodes icon inputs and decodes Rust plans, invokes native digest provider.",
@@ -857,7 +857,7 @@
   "Sources/FaberPluginIconStudio/Engine/IconSession.swift": {
     "reason": "Reads and validates native session files and image assets. Performs staged document writes through Rust publication and recovery policies; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",
     "role": "adapter",
-    "sha256": "0012f1311b2ff6f1db09101dd08006840ca8833032dda035ac6e61694b335fea"
+    "sha256": "3059a792cfad5da69ca13ce526a32783404bda22089cb1a0c3e2d8be9eec4a1b"
   },
   "Sources/FaberPluginIconStudio/Engine/IconWorkspace.swift": {
     "reason": "Owns native document and image handles. Applies Rust restore and autosave decisions, editing plans and publication effects; Wave 1 CLI/MCP parity and shared Icon Studio edit/discovery routing (#3257).",

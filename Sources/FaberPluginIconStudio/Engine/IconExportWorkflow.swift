@@ -73,12 +73,15 @@ public enum IconExportWorkflow {
     }
 
     public static func export(
-        project rawProject: IconProject, assets: [String: Data], targets: [PlatformTarget], to root: URL,
+        project rawProject: IconProject, assets rawAssets: [String: Data], targets: [PlatformTarget], to root: URL,
         assetsDirectory: URL? = nil, existingBundle: AppleIconBundle? = nil,
         requireCar: Bool = true, appearance: IconAppearance = .defaultLight, previews: [IconAppearance] = []
     ) throws -> IconExportResult {
-        // Respect persisted `layer.visible == false` across CLI, MCP, and headless exports.
+        // Respect persisted `layer.visible == false` across CLI, MCP, and headless exports,
+        // and prune unreferenced hidden assets so they can never be emitted or collide with backgrounds.
         let project = IconSession.visible(rawProject, hiding: [])
+        let visibleAssetNames = Set(IconSession.referencedAssetNames(in: project))
+        let assets = rawAssets.filter { visibleAssetNames.contains($0.key) }
         let ids = targets.map(IconPolicy.platformID)
         let fm = FileManager.default
         let staging = root.appendingPathComponent(".faber-stage-\(UUID().uuidString)", isDirectory: true)
